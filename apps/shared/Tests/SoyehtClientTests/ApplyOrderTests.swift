@@ -1,6 +1,7 @@
 #if os(macOS)
   import Foundation
   import SoyehtProtocol
+  import os
   import Testing
 
   @testable import SoyehtClient
@@ -36,6 +37,16 @@
           entry, .object(["jsonrpc": .string("2.0"), "id": .string(id), "result": .object([:])]))
       }
 
+      /// An event the caller of an answer can tell apart: `reachability` is `nil` until it is applied.
+      var reachabilityEvent: Incoming {
+        .message(
+          .object([
+            "jsonrpc": .string("2.0"),
+            "method": .string(EventName.engineReachabilityChanged.rawValue),
+            "params": .object(["remote": .bool(true)]),
+          ]))
+      }
+
       /// A request is answered and an event follows its answer in the backlog; the apply loop
       /// (at `priority`) runs. Whether the caller, when it resumed, already saw the event.
       func callerSawTheEventBehindItsAnswer(priority: _Concurrency.TaskPriority?) async throws
@@ -48,14 +59,8 @@
           return client.reachability != nil
         }
         let reply = try await answered()
-        let behind = Incoming.message(
-          .object([
-            "jsonrpc": .string("2.0"),
-            "method": .string(EventName.engineReachabilityChanged.rawValue),
-            "params": .object(["remote": .bool(true)]),
-          ]))
         #expect(queue.push(reply))
-        #expect(queue.push(behind))
+        #expect(queue.push(reachabilityEvent))
         let (queue, wire) = (queue, wire)
         let applier = Task(priority: priority) { @MainActor in
           await client.apply(queue, from: wire)
@@ -74,15 +79,68 @@
       #expect(try await setup.callerSawTheEventBehindItsAnswer(priority: nil) == false)
     }
 
-    /// The caller goes first because the apply loop waits for it (`Acknowledgement`), not because
-    /// both run at one priority: an apply loop of the lowest priority still applies the frame
-    /// behind the answer after the caller.
-    @Test func aCallerStillGoesFirstWhenTheApplyLoopHasTheLowestPriority() async throws {
-      for _ in 0..<5 {
-        let setup = try await Setup()
-        defer { setup.stop() }
-        #expect(try await setup.callerSawTheEventBehindItsAnswer(priority: .background) == false)
+    /// The apply loop leaves an answer until its caller says it is back (`Acknowledgement`), and
+    /// not for a turn of the scheduler: the caller here is a request built by hand, whose
+    /// acknowledgement the test fires.
+    @Test func theApplyLoopWaitsForTheCallerToBeBackBeforeItAppliesTheFrameBehind() async throws {
+      let setup = try await Setup()
+      defer { setup.stop() }
+      let client = setup.client
+      let acknowledged = Acknowledgement()
+      let entry = EntryBox()
+      let caller = Task {
+        _ = try await withCheckedThrowingContinuation { continuation in
+          entry.set(
+            PendingRequests.Entry(
+              method: .usageList, params: .object([:]), startedAtNs: 0,
+              continuation: continuation, timeout: nil, delivery: .ordered, release: nil,
+              acknowledged: acknowledged))
+        }
       }
+      let request = try await entry.value()
+      #expect(
+        setup.queue.push(
+          .reply(
+            request,
+            .object(["jsonrpc": .string("2.0"), "id": .string("a"), "result": .object([:])]))
+        ))
+      #expect(setup.queue.push(setup.reachabilityEvent))
+      let (queue, wire) = (setup.queue, setup.wire)
+      let applier = Task { @MainActor in await client.apply(queue, from: wire) }
+      // The answer was applied and its caller resumed, and the event behind it waits.
+      _ = try await caller.value
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(client.reachability == nil)
+      acknowledged.fire()
+      try await until { client.reachability != nil }
+      queue.finish()
+      await applier.value
+    }
+
+    /// A caller on an actor that cannot run (here, one whose executor the test holds) does not
+    /// hold the frames behind its answer: it cannot read main-actor state without a suspension, so
+    /// the order means nothing to it.
+    @Test func aCallerOnAnActorThatCannotRunDoesNotHoldTheFramesBehindItsAnswer() async throws {
+      let setup = try await Setup()
+      let client = setup.client
+      let held = HeldCaller()
+      let call = Task { try await held.call(client.channel) }
+      defer {
+        held.release()
+        setup.stop()
+      }
+      let reply = try await setup.answered()
+      held.hold()
+      #expect(setup.queue.push(reply))
+      #expect(setup.queue.push(setup.reachabilityEvent))
+      let (queue, wire) = (setup.queue, setup.wire)
+      let applier = Task { @MainActor in await client.apply(queue, from: wire) }
+      // The event is applied while the caller's actor is held.
+      try await until(seconds: 5) { client.reachability != nil }
+      held.release()
+      try await call.value
+      queue.finish()
+      await applier.value
     }
 
     @Test func anAnswerReadBeforeTheConnectionEndedStillEndsItsRequest() async throws {
@@ -104,6 +162,49 @@
       #expect(ended.error is ClientFailure)
       setup.queue.finish()
       await applier.value
+    }
+  }
+
+  /// The request a test builds by hand, handed from the task that waits on it.
+  private final class EntryBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: PendingRequests.Entry?
+    func set(_ entry: PendingRequests.Entry) { lock.withLock { stored = entry } }
+    func value() async throws -> PendingRequests.Entry {
+      for _ in 0..<500 {
+        if let entry = lock.withLock({ stored }) { return entry }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      throw ClientFailure.timeout
+    }
+  }
+
+  /// An actor whose executor is a queue the test suspends: it is held with no thread blocked.
+  private actor HeldCaller {
+    private let queue = DispatchSerialQueue(label: "held-caller")
+    private let held = OSAllocatedUnfairLock(initialState: false)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    func call(_ channel: RequestChannel) async throws {
+      _ = try await channel.response(.usageList, .encoded(UsageListParams()), timeoutSeconds: 60)
+    }
+
+    nonisolated func hold() {
+      if held.withLock({ state in
+        defer { state = true }
+        return !state
+      }) {
+        queue.suspend()
+      }
+    }
+
+    nonisolated func release() {
+      if held.withLock({ state in
+        defer { state = false }
+        return state
+      }) {
+        queue.resume()
+      }
     }
   }
 

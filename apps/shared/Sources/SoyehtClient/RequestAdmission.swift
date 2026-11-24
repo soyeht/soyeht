@@ -32,6 +32,8 @@ final class RequestAdmission: Sendable {
     private var items: [Waiter] = []
     private var head = 0
 
+    var isEmpty: Bool { head >= items.count }
+
     mutating func append(_ waiter: Waiter) { items.append(waiter) }
 
     mutating func popFirst() -> Waiter? {
@@ -57,6 +59,16 @@ final class RequestAdmission: Sendable {
     /// Waiters that took a slot and are not on the wire yet, and whether a thread is starting them.
     var toStart = Line()
     var starting = false
+    /// The ids in `toStart` that still go out: one finished before the thread reached it is
+    /// dropped here and skipped.
+    var handed: Set<String> = []
+
+    /// Gives a place to `waiter`, which the thread that starts waiters puts on the wire.
+    mutating func hand(_ waiter: Waiter) {
+      holding.insert(waiter.id)
+      handed.insert(waiter.id)
+      toStart.append(waiter)
+    }
   }
 
   private let state: OSAllocatedUnfairLock<State>
@@ -74,6 +86,12 @@ final class RequestAdmission: Sendable {
     let now = state.withLock { state -> Bool in
       if state.queued.isEmpty && state.free > 0 {
         state.free -= 1
+        // While a thread is starting waiters that have a place, a new request goes out behind
+        // them, started by that thread: it would otherwise pass one not on the wire yet.
+        if state.starting {
+          state.hand(Waiter(id: id, start: start))
+          return false
+        }
         state.holding.insert(id)
         return true
       }
@@ -89,11 +107,12 @@ final class RequestAdmission: Sendable {
   func finish(_ id: String) {
     let run = state.withLock { state -> Bool in
       if state.holding.remove(id) != nil {
+        // Handed a place and finished before it went out: it does not go out.
+        state.handed.remove(id)
         var handed = false
         while let next = state.line.popFirst() {
           guard state.queued.remove(next.id) != nil else { continue }
-          state.holding.insert(next.id)
-          state.toStart.append(next)
+          state.hand(next)
           handed = true
           break
         }
@@ -105,16 +124,23 @@ final class RequestAdmission: Sendable {
       state.starting = true
       return true
     }
-    guard run else { return }
+    if run { startHanded() }
+  }
+
+  /// Puts the handed waiters on the wire.
+  private func startHanded() {
     // One thread starts them, one after the other. A start that is refused at once (the wire is
     // closed) comes back through `finish`, and must not go one level deeper for every request in
     // the line: it finds the thread running and returns.
+    // One that finishes after it was taken from here and before its `start` runs still goes out:
+    // the same as a deadline that passes just after a send, which the engine's answer then finds
+    // nobody waiting for.
     while let next = state.withLock({ state -> Waiter? in
-      guard let next = state.toStart.popFirst() else {
-        state.starting = false
-        return nil
+      while let next = state.toStart.popFirst() {
+        if state.handed.remove(next.id) != nil { return next }
       }
-      return next
+      state.starting = false
+      return nil
     }) {
       next.start()
     }

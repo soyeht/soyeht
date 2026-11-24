@@ -28,7 +28,8 @@ struct EngineResponse: Sendable {
 
 /// Says that a caller is back on its actor: the apply loop, which resumed it, waits for this before
 /// it applies the next frame, so the caller reads the state its answer left, whatever the priority
-/// of the tasks involved (ADR 0173).
+/// of the tasks involved. Only a caller on the main actor is waited for: the others are
+/// acknowledged when their request is registered (ADR 0173).
 final class Acknowledgement: Sendable {
   private struct State {
     var fired = false
@@ -88,7 +89,7 @@ final class PendingRequests: Sendable {
     /// Gives back the slot the request holds (`RequestSlots`), once it no longer waits.
     var release: (@Sendable () -> Void)?
     /// Fired when the caller of an `ordered` request is back on its actor with the answer.
-    var acknowledged = Acknowledgement()
+    var acknowledged: Acknowledgement
   }
 
   private struct State {
@@ -222,6 +223,10 @@ final class PendingRequests: Sendable {
     let acknowledged = Acknowledgement()
     // Whatever ends the wait, the caller is back on its actor here.
     defer { acknowledged.fire() }
+    // Only a caller on the main actor reads what the apply loop writes, and reads it at once. One
+    // on another actor, or on none, cannot, so the order means nothing to it, and the loop must
+    // not wait until that actor is free, which can be for ever (ADR 0173).
+    if isolation !== MainActor.shared { acknowledged.fire() }
     return try await withCheckedThrowingContinuation { continuation in
       state.withLock {
         $0.entries[id] = Entry(
