@@ -10,11 +10,24 @@ private final class Started: @unchecked Sendable {
   func add(_ id: String) { lock.withLock { ids.append(id) } }
 }
 
+/// Enters `ids` in order. Each start records its id, then runs what `inside` holds for it.
+private func enter(
+  _ ids: [String], into admission: RequestAdmission, _ started: Started,
+  inside: [String: @Sendable () -> Void] = [:]
+) {
+  for id in ids {
+    admission.enter(id: id, lane: .normal) {
+      started.add(id)
+      inside[id]?()
+    }
+  }
+}
+
 @Suite struct RequestAdmissionTests {
   @Test func onlyAsManyAsTheLimitStartAndTheRestStartInTheOrderTheyWereMade() {
     let admission = RequestAdmission(2)
     let started = Started()
-    for id in ["a", "b", "c", "d"] { admission.enter(id: id, lane: .normal) { started.add(id) } }
+    enter(["a", "b", "c", "d"], into: admission, started)
     #expect(started.values == ["a", "b"])
     admission.finish("a")
     #expect(started.values == ["a", "b", "c"])
@@ -44,7 +57,7 @@ private final class Started: @unchecked Sendable {
   @Test func aRequestThatLeavesBeforeItStartedTakesNoSlotAndLeavesTheLine() {
     let admission = RequestAdmission(1)
     let started = Started()
-    for id in ["a", "b", "c"] { admission.enter(id: id, lane: .normal) { started.add(id) } }
+    enter(["a", "b", "c"], into: admission, started)
     admission.finish("b")  // timed out while it waited
     #expect(admission.waiting == 1)
     admission.finish("a")
@@ -54,37 +67,33 @@ private final class Started: @unchecked Sendable {
   @Test func aRequestThatFindsAFreePlaceWhileWaitersAreBeingStartedGoesOutBehindThem() {
     let admission = RequestAdmission(2)
     let started = Started()
-    for id in ["a", "b", "c", "d"] {
-      admission.enter(id: id, lane: .normal) {
-        started.add("\(id) begins")
-        if id == "c" {
-          // Inside the start of c, which the thread that starts waiters runs: d is handed a place,
-          // and c's own place is freed too, so a place is free while d is not on the wire yet.
+    // Inside the start of c, which the thread that starts waiters runs: d is handed a place, and
+    // c's own place is freed too, so a place is free while d is not on the wire yet.
+    enter(
+      ["a", "b", "c", "d"], into: admission, started,
+      inside: [
+        "c": {
           admission.finish("b")
           admission.finish("c")
-          admission.enter(id: "e", lane: .normal) { started.add("e begins") }
+          admission.enter(id: "e", lane: .normal) { started.add("e") }
         }
-        started.add("\(id) ends")
-      }
-    }
+      ])
     admission.finish("a")
-    let order = ["a", "b", "c", "d"].flatMap { ["\($0) begins", "\($0) ends"] }
-    #expect(started.values == order + ["e begins"])
+    #expect(started.values == ["a", "b", "c", "d", "e"])
   }
 
   @Test func aWaiterThatFinishedBeforeItWasStartedDoesNotGoOut() {
     let admission = RequestAdmission(1)
     let started = Started()
-    for id in ["a", "b", "c"] {
-      admission.enter(id: id, lane: .normal) {
-        started.add(id)
-        if id == "b" {
-          // c is handed b's place, and finishes before the thread that starts waiters reaches it.
+    // c is handed b's place, and finishes before the thread that starts waiters reaches it.
+    enter(
+      ["a", "b", "c"], into: admission, started,
+      inside: [
+        "b": {
           admission.finish("b")
           admission.finish("c")
         }
-      }
-    }
+      ])
     admission.finish("a")
     #expect(started.values == ["a", "b"])
     #expect(admission.waiting == 0)
