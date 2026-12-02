@@ -48,7 +48,11 @@ request whose answer had to come back through the same turns before the next key
   the wait ends), so the caller reads the state that answer and everything before it left, before the frame
   behind the answer is applied (`pane.create`'s answer is applied and its caller selects the pane before the
   replay that follows is applied). This is an acknowledgement, not an assumption that the caller and the apply
-  loop run at one priority. What is read and not applied when the connection ends, the answer being applied
+  loop run at one priority. Only a caller on the main actor is waited for: it reads, as soon as it
+  resumes, what the apply loop writes. A caller on another actor, or on none, cannot read main-actor
+  state without a suspension, so the order means nothing to it, and its acknowledgement is fired when
+  the request is registered; otherwise an actor that stays busy (a probe measured 2 s) would hold every
+  event and frame behind its answer for as long. What is read and not applied when the connection ends, the answer being applied
   included, fails its request.
 - **The backlog is bounded.** More than `ClientPolicy.capsIncomingQueueBytes` waiting means the main actor
   has lost the screen: the connection ends with `invalidStream`, every request whose answer was read but not
@@ -65,7 +69,9 @@ request whose answer had to come back through the same turns before the next key
   meanwhile extends, below). Requests are queued for sending synchronously, in call order, so two requests
   made one after the other reach the engine in that order. When a place is freed the next waiters are started
   by one thread, one after the other: a start refused at once (the wire is closed) must not nest one level
-  deeper for every request in a line of thousands. Terminal input, and a request the engine is given longer than the usual wait for (it can hold its place
+  deeper for every request in a line of thousands. A request that finds a free place while that thread
+  is running goes out behind the waiters it has, started by that thread, and a waiter that finished before
+  the thread reached it does not go out. Terminal input, and a request the engine is given longer than the usual wait for (it can hold its place
   for a long time; the engine serves some methods concurrently), skip the line, so a key waits at most for the requests
   already sent, not for a burst of queue refreshes (in the run that measured this, keys reached the engine
   24 to 34 seconds late behind about 15 refreshes a second). Slots are given back when the answer is read,
