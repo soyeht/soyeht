@@ -75,6 +75,24 @@ pub(super) fn apply_recent_migrations(tx: &Transaction<'_>, version: u32) -> Res
             tx.execute_batch("PRAGMA user_version = 39;")?;
         }
     }
+    if version < 40 {
+        // A database built by a test from a few tables has no avatars to build.
+        if has_table(tx, "avatars")? {
+            for (column, definition) in [
+                ("build_state", "TEXT NOT NULL DEFAULT 'none'"),
+                ("build_failure", "TEXT"),
+                ("package_hash", "TEXT"),
+                ("package_files", "TEXT"),
+            ] {
+                if lacks_column(tx, "avatars", column)? {
+                    tx.execute_batch(&format!(
+                        "ALTER TABLE avatars ADD COLUMN {column} {definition};"
+                    ))?;
+                }
+            }
+        }
+        tx.execute_batch(include_str!("../../migrations/040-avatar-builds.sql"))?;
+    }
     Ok(())
 }
 

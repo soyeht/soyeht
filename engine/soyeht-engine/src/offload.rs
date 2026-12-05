@@ -216,6 +216,32 @@ pub struct Background {
     kick: Arc<tokio::sync::Notify>,
 }
 
+/// What a background job holds to have something done under the Core lock while it still runs (a
+/// progress event): the work is applied on the tick like the job's own result. Every post is a
+/// job of its own with a key of its own, so none ends the key of the job that posts it.
+#[derive(Clone)]
+pub(crate) struct Posts {
+    finished: Arc<Mutex<Vec<(String, ApplyJob)>>>,
+    wake: Arc<tokio::sync::Notify>,
+    kick: Arc<tokio::sync::Notify>,
+}
+
+impl Posts {
+    pub(crate) fn post(
+        &self,
+        key: String,
+        job: impl FnOnce(&mut Core) -> Result<()> + Send + 'static,
+    ) {
+        // The list only gains and loses whole jobs, so a poisoned lock still holds a valid one.
+        self.finished
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((key, Box::new(job)));
+        self.wake.notify_one();
+        self.kick.notify_one();
+    }
+}
+
 /// Set when a job on a thread of its own has ended and its result waits to be applied.
 pub(crate) struct Done {
     ended: Mutex<bool>,
@@ -493,6 +519,16 @@ impl Core {
                 .settle(&key, &Err(errors::internal(error.to_string())), now);
         }
         submitted
+    }
+
+    /// A handle for a job that is about to start, through which it has work applied under the lock
+    /// while it runs (see `Posts`).
+    pub(crate) fn posts(&self) -> Posts {
+        Posts {
+            finished: Arc::clone(&self.background.finished),
+            wake: Arc::clone(&self.background.wake),
+            kick: Arc::clone(&self.background.kick),
+        }
     }
 
     /// Applies every finished background job. A failure is logged for its

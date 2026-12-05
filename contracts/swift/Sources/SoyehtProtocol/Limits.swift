@@ -156,6 +156,8 @@ public enum ProtocolLimits {
     public static let avatarCatalogueIdChars = 128
     /// The longest `Avatar.kind` (in characters).
     public static let avatarKindChars = 32
+    /// The most files an avatar's package lists in `AvatarBuild.files`: the document and the pictures the format allows, with room.
+    public static let avatarPackageFiles = 80
     /// The longest project name (in characters) of `project.folder.create`.
     public static let projectNameChars = 128
     /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.

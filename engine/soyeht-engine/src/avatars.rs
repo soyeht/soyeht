@@ -38,7 +38,9 @@ const SOURCE_FILE: &str = "source.png";
 /// The kinds `avatar.create` takes. `preset` has no producer yet: presets come with the preset pack.
 const CREATABLE_KINDS: [&str; 2] = ["uploaded", "generated"];
 
+mod build;
 mod pane;
+pub(crate) use build::interrupt_builds;
 pub(crate) use pane::{Choice, follow_switch};
 
 /// A source picture that was sent with `avatar.create` and checked, with its hash.
@@ -56,6 +58,8 @@ pub(crate) fn handles(method: &str) -> bool {
             | method::AVATAR_RENAME
             | method::AVATAR_DELETE
             | method::AVATAR_ASSIGN
+            | method::AVATAR_BUILD
+            | method::AVATAR_PACKAGE_READ
     )
 }
 
@@ -146,6 +150,8 @@ pub(crate) fn avatar_request(
         method::AVATAR_RENAME => avatar_rename(core, connection, params)?,
         method::AVATAR_DELETE => avatar_delete(core, connection, params)?,
         method::AVATAR_ASSIGN => return avatar_assign(core, connection, params),
+        method::AVATAR_BUILD => build::avatar_build(core, connection, params)?,
+        method::AVATAR_PACKAGE_READ => return build::package_read(core, params),
         _ => return Err(errors::internal("Method is not an avatar method")),
     };
     Ok(Outcome::Reply(result))
@@ -192,6 +198,7 @@ fn avatar_create(
         image_model: request.image_model,
         voice: request.voice,
         created_at: crate::device_notices::time_text(core.now_unix())?,
+        build: Some(build::none()),
     };
     let result = model::to_value(&AvatarCreateResult {
         avatar: avatar.clone(),
@@ -232,7 +239,9 @@ fn avatar_rename(core: &mut Core, connection: &str, params: &Value) -> Result<Va
 /// Removes the avatar. One that an open workspace has is refused by the store (`pane_busy`).
 fn avatar_delete(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
     let request: AvatarDeleteParams = model::typed_params(params)?;
-    stored_avatar(core, &request.avatar_id)?;
+    if build::is_building(&stored_avatar(core, &request.avatar_id)?) {
+        return Err(errors::pane_busy("The avatar is being built"));
+    }
     let result = model::to_value(&AvatarDeleteResult {
         avatar_id: request.avatar_id.clone(),
         removed: true,

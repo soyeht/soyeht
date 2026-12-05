@@ -634,3 +634,16 @@ the package hash, the progress event, the ranged read of a ready package) is par
 
 The converted models are one person's repository on the model host, pinned by commit; a mirror under
 the project's control is a follow-up for the owner (as for the voice models of slice 7).
+
+## Slice 9b, part 2: what was built
+
+The engine's side of a build, as the slice text lists it, each with its owner and its expiry
+(`docs/contracts/19-avatar.md` section 7): `avatar.build` (the call that starts it, for a person; an agent
+runs the program on its own folder), `Avatar.build` (the state `none`, `building`, `ready` or `failed`, the
+failure kind and the package hash and files), `avatar.build.progress` (one event for each step of the program,
+not durable), `avatar.package.read` (a range of one file of a ready package as an attachment, under the hash
+the caller read) and migration 040. A build that was running when the engine stopped is failed as
+`interrupted` when it starts again. The engine starts the `soyeht` program rather than linking the ONNX
+runtime, so a crash of the runtime is a failed build and the engine's size and test time do not grow.
+Not built: the screens that use it (slice 10), the phone's fetch of a package (slice 12) and a client that
+reads the new fields (the generated Swift and TypeScript types carry them, nothing reads them yet).

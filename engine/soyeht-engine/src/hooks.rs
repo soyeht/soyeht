@@ -57,6 +57,12 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// The program that builds an avatar's package, in place of the `soyeht` command line the engine
+    /// starts. A test uses one that makes a package of a few bytes, or fails on demand.
+    fn avatar_builder(&self) -> Option<Arc<dyn crate::ports::AvatarBuilder>> {
+        None
+    }
+
     /// Whether the editor holds its autosaves.
     fn pause_editor_autosave(&self) -> bool {
         false

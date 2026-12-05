@@ -2,7 +2,9 @@
 
 mod support;
 
-use soyeht_protocol::{Avatar, AvatarBinding, AvatarHearing, AvatarVoice, Workspace};
+use soyeht_protocol::{
+    Avatar, AvatarBinding, AvatarBuild, AvatarHearing, AvatarPackageFile, AvatarVoice, Workspace,
+};
 use soyeht_store::{avatars, database::Error, database::Store};
 use support::{Profile, commit};
 
@@ -28,6 +30,16 @@ fn avatar(id: &str, name: &str) -> Avatar {
             voice_id: "default".into(),
         }),
         created_at: "2026-11-15T10:00:00Z".into(),
+        build: Some(never_built()),
+    }
+}
+
+fn never_built() -> AvatarBuild {
+    AvatarBuild {
+        state: "none".into(),
+        failure: None,
+        package_hash: None,
+        files: None,
     }
 }
 
@@ -276,4 +288,52 @@ fn the_persona_of_a_workspace_is_its_avatars_name_and_the_bindings_text() {
     // A workspace with no avatar has none.
     open_workspace(&mut store, "w2");
     assert_eq!(avatars::persona(&store, "w2").unwrap(), None);
+}
+
+#[test]
+fn the_build_of_an_avatar_is_kept_with_its_files_and_a_build_that_was_running_is_failed_as_interrupted()
+ {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    commit(&mut store, "insert", |change| {
+        avatars::insert_in(change, &avatar("a", "One"))?;
+        avatars::insert_in(change, &avatar("b", "Two"))
+    });
+    let ready = AvatarBuild {
+        state: "ready".into(),
+        failure: None,
+        package_hash: Some("c".repeat(64)),
+        files: Some(vec![AvatarPackageFile {
+            path: "eyes/half.png".into(),
+            bytes: "120".into(),
+            sha256: "d".repeat(64),
+        }]),
+    };
+    let running = AvatarBuild {
+        state: "building".into(),
+        ..never_built()
+    };
+    commit(&mut store, "builds", |change| {
+        assert!(avatars::set_build_in(change, "a", &ready)?);
+        assert!(avatars::set_build_in(change, "b", &running)?);
+        assert!(!avatars::set_build_in(change, "nobody", &running)?);
+        Ok(())
+    });
+    assert_eq!(
+        avatars::get(&store, "a").unwrap().unwrap().build,
+        Some(ready.clone())
+    );
+    commit(&mut store, "interrupt", |change| {
+        assert_eq!(avatars::interrupt_builds_in(change)?, ["b"]);
+        Ok(())
+    });
+    let b = avatars::get(&store, "b").unwrap().unwrap().build.unwrap();
+    assert_eq!(
+        (b.state.as_str(), b.failure.as_deref()),
+        ("failed", Some("interrupted"))
+    );
+    assert_eq!(
+        avatars::get(&store, "a").unwrap().unwrap().build,
+        Some(ready)
+    );
 }

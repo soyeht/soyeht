@@ -1615,6 +1615,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "soyeht-acp",
+ "soyeht-avatar",
  "soyeht-editor",
  "soyeht-engine",
  "soyeht-ink",

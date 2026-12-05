@@ -100,3 +100,17 @@ turned, a hand), a frame set from a real image model that was not already compos
 was proved on shifted and noisy copies of good frames, not on a model's actual redrawing), the look on a
 phone or on Windows and Linux, and the owner's look test of the photo-like faces (the spike's open
 question, ADR 0166 section 6).
+
+## The engine's side (part 2)
+
+`avatar.build`, `avatar.package.read`, `Avatar.build` and the event `avatar.build.progress`
+(`docs/contracts/19-avatar.md` section 7). The engine does not link the ONNX runtime: it starts the
+`soyeht` program that is next to it, with `--data-dir`, `--progress-file` and the avatar's own folder, through
+the bounded runner (`soyeht_process::run`, a deadline of ten minutes), as a background job on a thread of
+its own, so the Core lock is held for two changes of state and never while the program runs. A crash of
+the runtime ends the program and fails the build with a kind. While the program runs a thread of the job
+reads its progress file every 250 ms and has each new step published under the lock as a
+`avatar.build.progress` event (`Posts` of `offload.rs`). The program's report (the package hash and every
+file with its size and SHA-256) is checked by reading every file back before the package replaces the
+one before. A test replaces the program with `Hooks::avatar_builder` (a stand-in that makes a package of
+two files); `CliBuilder` itself is tested against a shell script that plays `soyeht avatar build`.

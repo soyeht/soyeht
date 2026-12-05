@@ -65,25 +65,38 @@ impl Built {
             .collect()
     }
 
-    /// The hash of the package: the SHA-256 of the lines `path`, then the SHA-256 of the file, for
-    /// every file of the folder (the document `avatar.json` among them) in the order of their
-    /// paths. It changes when any byte of any file does.
-    pub fn hash(&self) -> Result<String> {
+    /// Every file of the package, the document `avatar.json` among them, in the order of their
+    /// paths: the path, the size in bytes and the SHA-256 of the file.
+    pub fn listing(&self) -> Result<Vec<(String, u64, String)>> {
         let hex = |bytes: &[u8]| -> String {
             Sha256::digest(bytes)
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect()
         };
-        let mut lines: Vec<(String, String)> = self
+        let document = self.document()?;
+        let mut lines: Vec<(String, u64, String)> = self
             .files
             .iter()
-            .map(|(path, bytes)| (path.clone(), hex(bytes)))
+            .map(|(path, bytes)| (path.clone(), bytes.len() as u64, hex(bytes)))
             .collect();
-        lines.push((DOCUMENT.to_owned(), hex(&self.document()?)));
+        lines.push((DOCUMENT.to_owned(), document.len() as u64, hex(&document)));
         lines.sort();
-        let listing: String = lines.iter().map(|(p, h)| format!("{p}\n{h}\n")).collect();
-        Ok(hex(listing.as_bytes()))
+        Ok(lines)
+    }
+
+    /// The hash of the package: the SHA-256 of the lines `path`, then the SHA-256 of the file, of
+    /// every file of the listing. It changes when any byte of any file does.
+    pub fn hash(&self) -> Result<String> {
+        let listing: String = self
+            .listing()?
+            .iter()
+            .map(|(path, _, sha256)| format!("{path}\n{sha256}\n"))
+            .collect();
+        Ok(Sha256::digest(listing.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
     }
 
     /// Writes the package into `folder` (made when it is not there): the pictures first and the
