@@ -8,7 +8,7 @@ import os
 
 // MARK: - Fakes
 
-@MainActor private final class FakeAudio: VoiceAudio {
+@MainActor final class FakeAudio: VoiceAudio {
   var onFailure: (@MainActor (String) -> Void)?
   var startError: (any Error)?
   var startCount = 0
@@ -27,6 +27,14 @@ import os
     startCount += 1
     started = true
     self.onSamples = onSamples
+  }
+
+  var playbackOnlyCount = 0
+
+  func startPlayback() throws {
+    if let startError { throw startError }
+    playbackOnlyCount += 1
+    started = true
   }
 
   /// A buffer from the microphone, as the audio thread would deliver it.
@@ -55,7 +63,7 @@ import os
   }
 }
 
-@MainActor private final class FakeRecognizer: SpeechRecognizing {
+@MainActor final class LoopFakeRecognizer: SpeechRecognizing {
   var authorization = DictationAuthorization.authorized
   var gates: [CheckedContinuation<Void, Never>] = []
   var held = false
@@ -86,7 +94,7 @@ import os
   func cancel() { cancelled = true }
 }
 
-private actor FakeVoice: SpeechSynthesizing {
+actor FakeVoice: SpeechSynthesizing {
   private(set) var spoken: [String] = []
   private let delay: Duration
 
@@ -102,7 +110,7 @@ private actor FakeVoice: SpeechSynthesizing {
   }
 }
 
-private final class ScriptedActivity: VoiceActivityDetecting, @unchecked Sendable {
+final class ScriptedActivity: VoiceActivityDetecting, @unchecked Sendable {
   nonisolated(unsafe) var level = 0.0
   nonisolated(unsafe) var fails = false
 
@@ -114,7 +122,7 @@ private final class ScriptedActivity: VoiceActivityDetecting, @unchecked Sendabl
   func reset() {}
 }
 
-private struct ScriptedEndOfTurn: EndOfTurnDetecting {
+struct ScriptedEndOfTurn: EndOfTurnDetecting {
   var complete = true
   var fails = false
 
@@ -125,7 +133,7 @@ private struct ScriptedEndOfTurn: EndOfTurnDetecting {
 }
 
 @MainActor private final class RecognizerBox {
-  var all: [FakeRecognizer] = []
+  var all: [LoopFakeRecognizer] = []
 }
 
 /// Everything a test of the loop needs, wired.
@@ -140,7 +148,7 @@ private struct ScriptedEndOfTurn: EndOfTurnDetecting {
 
   init(
     voiceDelay: Duration = .zero, endOfTurn: any EndOfTurnDetecting = SilenceEndOfTurn(),
-    options requested: VoiceLoopOptions = VoiceLoopOptions(), recognizer: FakeRecognizer? = nil
+    options requested: VoiceLoopOptions = VoiceLoopOptions(), recognizer: LoopFakeRecognizer? = nil
   ) {
     // The fake never delivers a buffer unless a test says so: the real 10 s start deadline, in real
     // time, must not end the loop of a test on a loaded machine.
@@ -153,7 +161,7 @@ private struct ScriptedEndOfTurn: EndOfTurnDetecting {
     controller = VoiceLoopController(
       audio: audio,
       recognizer: {
-        let next = recognizer ?? FakeRecognizer()
+        let next = recognizer ?? LoopFakeRecognizer()
         made.all.append(next)
         return next
       }, synthesizer: voice, activity: activity, endOfTurn: endOfTurn, options: options)
@@ -161,7 +169,7 @@ private struct ScriptedEndOfTurn: EndOfTurnDetecting {
     controller.onCancelReply = { [weak self] in self?.cancelled += 1 }
   }
 
-  var lastRecognizer: FakeRecognizer? { box.all.last }
+  var lastRecognizer: LoopFakeRecognizer? { box.all.last }
 
   /// `frames` frames of audio the voice-activity model reads as `level`.
   func hear(_ frames: Int, level: Double) async {
@@ -244,6 +252,27 @@ private let reply = "Hi there, friend. How can I help you today?"
   try await rig.eventually { rig.controller.phase == .waiting }
   #expect(await rig.voice.spoken == ["Hi there, friend.", "How can I help you today?"])
   #expect(rig.controller.currentSpeech == nil)
+}
+
+@MainActor @Test func aLoopThatOnlySpeaksOpensNoMicrophoneAndReadsTheReplyAloud() async throws {
+  let rig = Rig()
+  try rig.controller.startSpeaking()
+  #expect(rig.audio.playbackOnlyCount == 1)
+  #expect(rig.audio.startCount == 0)
+  #expect(rig.controller.listens == false)
+  #expect(rig.controller.phase == .waiting)
+
+  rig.controller.replyUpdated(reply, final: true, id: "m1")
+  try await rig.eventually { rig.audio.played.count == 1 }
+  #expect(rig.controller.state == .speaking)
+  rig.audio.finishPlayback()
+  try await rig.eventually { rig.audio.played.count == 2 }
+  rig.audio.finishPlayback()
+  try await rig.eventually { rig.controller.phase == .waiting }
+  #expect(rig.turns.isEmpty)
+
+  rig.controller.stop()
+  #expect(rig.audio.started == false)
 }
 
 @MainActor @Test func theLastPartialTextIsUsedWhenTheRecognizerNeverFinishes() async throws {
@@ -491,7 +520,7 @@ private let reply = "Hi there, friend. How can I help you today?"
 // MARK: - Starting, stopping, failing
 
 @MainActor @Test func theLoopDoesNotStartWithoutPermission() async throws {
-  let recognizer = FakeRecognizer()
+  let recognizer = LoopFakeRecognizer()
   recognizer.authorization = .denied("Allow the microphone.")
   let rig = Rig(recognizer: recognizer)
   await #expect(throws: VoiceLoopError.notAuthorized("Allow the microphone.")) {
@@ -502,7 +531,7 @@ private let reply = "Hi there, friend. How can I help you today?"
 }
 
 @MainActor @Test func aStopWhileThePermissionIsAskedKeepsTheMicrophoneClosed() async throws {
-  let recognizer = FakeRecognizer()
+  let recognizer = LoopFakeRecognizer()
   recognizer.held = true
   let rig = Rig(recognizer: recognizer)
   let starting = Task { try await rig.controller.start() }
@@ -515,7 +544,7 @@ private let reply = "Hi there, friend. How can I help you today?"
 }
 
 @MainActor @Test func aSecondStartWhileTheFirstWaitsOpensTheMicrophoneOnce() async throws {
-  let recognizer = FakeRecognizer()
+  let recognizer = LoopFakeRecognizer()
   recognizer.held = true
   let rig = Rig(recognizer: recognizer)
   let first = Task { try await rig.controller.start() }
@@ -615,7 +644,7 @@ private let reply = "Hi there, friend. How can I help you today?"
   weak var weakController: VoiceLoopController?
   do {
     let controller = VoiceLoopController(
-      audio: audio, recognizer: { FakeRecognizer() }, synthesizer: FakeVoice(),
+      audio: audio, recognizer: { LoopFakeRecognizer() }, synthesizer: FakeVoice(),
       activity: ScriptedActivity())
     weakController = controller
     try await controller.start()

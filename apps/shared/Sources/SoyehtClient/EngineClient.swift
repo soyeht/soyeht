@@ -41,6 +41,9 @@ public final class EngineClient {
   public let usage = UsageReplica()
   /// The trust of each open workspace's folder; the client asks the engine, the replica keeps it.
   public let projectTrust = ProjectTrustReplica()
+  /// The avatars: the library and the avatar each workspace has (contract 19).
+  public let avatars = AvatarReplica()
+  let avatarSessions = AvatarPaneSessions()
   public internal(set) var slashSources = SlashSources()
   public internal(set) var editorFiles: [String: EditorFileView] = [:]
   public internal(set) var editorNavigationTarget: EditorNavigationTarget?
@@ -260,6 +263,7 @@ public final class EngineClient {
     try await loadPreferredHarness()
     _ = try await request(.eventsSubscribe, .object(["since": .string(String(cursor))]))
     try await loadUsage()
+    try await loadAvatars()
     if !pairedDevice { try await loadLocalServers() }
     try await settleConnection()
     await applier.value
@@ -403,8 +407,9 @@ public final class EngineClient {
       try applyWebEvent(eventName, params)
     case .settingsChanged: try applySettingsChanged(params.decoded(SettingsChangedEvent.self))
     case .engineReachabilityChanged: try applyReachability(params)
+    case .avatarChanged: try applyAvatarEvent(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
-      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged, .avatarChanged:
+      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

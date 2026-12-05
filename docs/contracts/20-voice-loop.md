@@ -1,6 +1,6 @@
 # Contract 20 · The voice loop
 
-Status: v1, slice 7 of ADR 0166 (the Apple clients; the Windows and Linux app implements the same rules in
+Status: v1, slice 7 of ADR 0166 (the Apple clients; section 6 is slice 11, the pane that uses the loop; the Windows and Linux app implements the same rules in
 slice 8a). The slice lands in three changes: this one holds the specification (sections 1 to 3: the policy, the
 vectors and the pure rules, `VoiceTurnMachine`, `SpeechText`, `SentenceChunker`, `ReplyFeed` and `HeardSpeech` in
 `apps/shared`); the second adds the two optional models (`VoiceModelCatalogue` in `apps/dictation`); the third
@@ -298,3 +298,43 @@ to the interface in this slice, so they are not changed here. The microphone is 
 conversation to its end, not while a button is held, and where on-device recognition is not supported a probe
 sends audio to the system's recognition service. `docs/app-store.md` ("The voice loop: strings and answers to
 change before the avatar pane ships", added with the third change) lists what to change.
+
+## 6. The avatar pane on the Apple clients (slice 11)
+
+The avatar pane is the workspace's `chief` agent pane (contract 19 section 6) with an avatar stage and one row of
+controls above the conversation the agent pane already draws (its transcript, composer, permissions and queue,
+unchanged). Nothing is duplicated between the voice and the keyboard: the loop's turn goes out as the pane's next
+`pane.prompt` with origin `human`, the same call as the composer's, and the agent's replies come back through the
+same `pane.update` stream the transcript draws. The pane is `AvatarPaneSession` in `apps/shared`; the Mac and the
+phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControls` and nothing else.
+
+- **Voice on** (the microphone button): the loop listens (`VoiceLoopController.start`). The microphone is open until
+  the person presses the button again, and the permission is asked then. A refusal, a missing device or a failed
+  audio leaves the button off and says why under the stage. Replies are spoken whether the words came by voice or by
+  keyboard.
+- **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
+  (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing). It
+  is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
+  behind another, or the screen is not showing it) is muted: nothing is read aloud for it.
+- **Neither**: the avatar only shows what the agent does (thinking while a turn runs).
+- **What the face shows** is `AvatarPaneRule.state`: speaking over everything; listening while the person talks (and
+  while the microphone waits with no turn running); thinking while the machine waits for the reply and while the
+  agent runs a turn that came by keyboard; idle otherwise. A loop that only speaks never makes the face listen.
+  The mouth follows the loudness of the sentence that plays (`AvatarStageVoice`, the energy tier of the package's
+  mouth); words and phoneme timings are a later input of the same shape.
+- **History is not spoken.** The pane is followed and its conversation read when the voice starts, and what it holds
+  then is skipped (`AvatarSpeechGate.begin`). The loop starts after that read.
+- **Talking over the avatar.** The loop's `onCancelReply` cancels the agent's turn (`pane.cancel`) and the pane
+  drops everything else of that turn, new message ids included, until the agent has left it (`AvatarSpeechGate.cancel`,
+  the section 3 rule). The words that follow go as the next prompt, preceded by one line that says how much of the
+  reply was heard (`AvatarPaneRule.prompt`); the persona is the agent's, not this line's.
+- **A prompt the engine does not take** (a refusal, a timeout) ends the wait (`replyEnded`) and shows the reason.
+- **The reply feed.** `AvatarReplyDiff` turns a pane's transcript into `AvatarReplyUpdate {id, markdown, final}`: the
+  messages the agent wrote to the person, as they grow, with no thought, tool call, subagent or other agent's
+  message. `AvatarPaneSession.onReply` gives each one to a relay that carries the avatar's words elsewhere (the
+  watch, slice W2) whether or not anything is spoken; setting it also keeps the pane followed.
+- **The face** comes from `<data>/avatar-faces/<avatarId>/avatar.json`, else from `<data>/avatar-faces/fixture`, read
+  only. A device with neither shows a line saying so, and the pane works the same. The builder (slice 9b) and the
+  library (slice 12) are what put real packages there.
+
+The Windows and Linux app implements the same pane in its own slice (8a for the rules, 11 for the view).

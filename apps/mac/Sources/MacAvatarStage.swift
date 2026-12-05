@@ -3,28 +3,39 @@ import SoyehtClient
 import SwiftUI
 
 /// The avatar of a workspace on the Mac: the shared stage on a flat surface of the palette. It
-/// only draws what the model gives it; the state of the conversation is the model's to set. The
-/// stage stops while its window is covered or minimised, and a package that did not load says so
-/// here, by its kind, in the palette's colours.
+/// only draws what the session gives it; the state of the conversation is the session's to set.
+/// The stage stops while its window is covered or minimised, and a package that did not load says
+/// so here, by its kind, in the palette's colours. A click on it stops the avatar speaking.
 struct MacAvatarStage: View {
-  let model: AvatarStageModel
+  let session: AvatarPaneSession
+  let isVisible: Bool
   @State private var covered = false
 
   var body: some View {
     ZStack {
-      AvatarStageView(model: model, visible: !covered)
-      if let text = model.failureText {
-        Text(verbatim: text)
-          .font(MacTheme.ui(MacTheme.TypeScale.control))
-          .foregroundStyle(MacTheme.secondary)
-          .multilineTextAlignment(.center)
-          .padding(MacTheme.Space.x8)
+      if let model = session.stage {
+        AvatarStageView(model: model, visible: !covered)
+        if let text = model.failureText { caption(text) }
+      } else {
+        caption("This avatar has no picture on this device yet")
       }
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(maxWidth: .infinity)
+    .frame(height: DesignTokens.Layout.avatarStageHeight)
     .background(MacTheme.canvas)
     .background(WindowCover(covered: $covered))
+    .contentShape(Rectangle())
+    .onTapGesture { session.interrupt() }
+    .onChange(of: isVisible, initial: true) { _, shown in session.setStageShown(shown) }
     .accessibilityIdentifier("avatar-stage")
+  }
+
+  private func caption(_ text: String) -> some View {
+    Text(verbatim: text)
+      .font(MacTheme.ui(MacTheme.TypeScale.control))
+      .foregroundStyle(MacTheme.secondary)
+      .multilineTextAlignment(.center)
+      .padding(MacTheme.Space.x8)
   }
 }
 

@@ -17,6 +17,9 @@
       Issue.record("Client connection: \(client.connectionText)")
       throw error
     }
+    // The real engine offers avatars and answers `avatar.list` with an empty library.
+    #expect(client.engineOffers(.avatars))
+    #expect(client.avatars.avatars.isEmpty && client.avatars.bindings.isEmpty)
     try await checkPreferredHarnessSetting(client)
     try await checkEmbeddedHarnessCatalogue(client)
     try await checkCustomHarnessManagement(client)

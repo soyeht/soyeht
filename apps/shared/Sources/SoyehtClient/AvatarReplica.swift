@@ -1,0 +1,63 @@
+import Foundation
+import Observation
+import SoyehtProtocol
+
+/// What the engine says of the avatars (contract 19): the library, and the avatar each open
+/// workspace has. The client reads it with `avatar.list` when it connects and follows
+/// `avatar.changed`; it owns no connection.
+@MainActor @Observable
+public final class AvatarReplica: ClientReplica {
+  /// Every avatar of the library, oldest first.
+  public private(set) var avatars: [Avatar] = []
+  /// The binding of each open workspace that has an avatar, by workspace.
+  public private(set) var bindings: [String: AvatarBinding] = [:]
+
+  func load(_ result: AvatarListResult) {
+    avatars = result.avatars
+    bindings = Dictionary(result.bindings.map { ($0.workspaceId, $0) }) { _, last in last }
+  }
+
+  func apply(_ event: AvatarChangedEvent) {
+    if event.removed == true {
+      avatars.removeAll { $0.avatarId == event.avatarId }
+      return
+    }
+    if let avatar = event.avatar {
+      if let index = avatars.firstIndex(where: { $0.avatarId == avatar.avatarId }) {
+        avatars[index] = avatar
+      } else {
+        avatars.append(avatar)
+      }
+    }
+    if let binding = event.binding, isNewer(binding, than: bindings[binding.workspaceId]) {
+      bindings[binding.workspaceId] = binding
+    }
+  }
+
+  /// A binding replaces the one held only when its revision is higher: an event that was
+  /// replayed late must not undo what the client has read since.
+  private func isNewer(_ binding: AvatarBinding, than held: AvatarBinding?) -> Bool {
+    guard let held else { return true }
+    return Self.revision(binding.revision, exceeds: held.revision)
+  }
+
+  /// Revisions are decimal strings that grow without a limit: by length, then by digits.
+  static func revision(_ a: String, exceeds b: String) -> Bool {
+    a.count != b.count ? a.count > b.count : a > b
+  }
+
+  func forget(_ workspaceId: String) { bindings[workspaceId] = nil }
+
+  func reset() {
+    avatars = []
+    bindings = [:]
+  }
+
+  func cancelInFlight() {}
+
+  public func binding(for workspaceId: String) -> AvatarBinding? { bindings[workspaceId] }
+
+  public func avatar(_ avatarId: String) -> Avatar? {
+    avatars.first { $0.avatarId == avatarId }
+  }
+}
