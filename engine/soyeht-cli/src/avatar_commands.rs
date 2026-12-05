@@ -15,6 +15,7 @@
 //! `avatar-builder` skill's, not this program's.
 
 use crate::args::{Flags, invalid};
+use crate::avatar_build_commands::{build_command, face_of, models_command};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_image::{Edit, Picture, Rect, Vault};
@@ -32,7 +33,9 @@ const USAGE: &str = "avatar providers | avatar frames | \
 avatar frame --provider ID --frame FRAME --source PNG --out PNG [--endpoint URL] [--model NAME] \
 [--seed N] [--extra TEXT] [--timeout SECONDS] | \
 avatar check --frame FRAME --source PNG --image PNG [--region X,Y,WIDTH,HEIGHT] | \
-avatar key set PROVIDER [--endpoint URL] | avatar key clear PROVIDER [--endpoint URL]";
+avatar key set PROVIDER [--endpoint URL] | avatar key clear PROVIDER [--endpoint URL] | \
+avatar models status | avatar models install | \
+avatar build --source PNG --frames DIR --out DIR [--progress true]";
 
 pub fn execute(directory: PathBuf, args: &[String]) -> Result<Value> {
     match args
@@ -44,7 +47,9 @@ pub fn execute(directory: PathBuf, args: &[String]) -> Result<Value> {
         ["providers"] => providers(&directory),
         ["frames"] => frames(),
         ["frame", rest @ ..] => frame(&directory, rest),
-        ["check", rest @ ..] => check(rest),
+        ["check", rest @ ..] => check(&directory, rest),
+        ["build", rest @ ..] => build_command(&directory, rest),
+        ["models", rest @ ..] => models_command(&directory, rest),
         ["key", "set", provider, rest @ ..] => set_key(&directory, provider, rest),
         ["key", "clear", provider, rest @ ..] => clear_key(&directory, provider, rest),
         _ => Err(invalid(USAGE)),
@@ -149,7 +154,7 @@ fn same_file(source: &Path, out: &Path) -> bool {
     }
 }
 
-fn check(rest: &[&str]) -> Result<Value> {
+fn check(directory: &Path, rest: &[&str]) -> Result<Value> {
     let flags = Flags::parse(rest, &["--frame", "--source", "--image", "--region"])?;
     let spec = soyeht_image::spec()?;
     let frame = spec.frame(flags.required("--frame")?)?;
@@ -157,7 +162,10 @@ fn check(rest: &[&str]) -> Result<Value> {
     let image = Picture::read(Path::new(flags.required("--image")?))?;
     let region = flags.get("--region").map(region).transpose()?;
     let report = soyeht_image::check(&spec, frame, &source, &image, region)?;
-    Ok(serde_json::to_value(report)?)
+    let mut checked = serde_json::to_value(report)?;
+    // Whether a face is found in the frame: the build cannot use one where there is none.
+    checked["face"] = face_of(directory, Path::new(flags.required("--image")?));
+    Ok(checked)
 }
 
 /// `X,Y,WIDTH,HEIGHT` in pixels.

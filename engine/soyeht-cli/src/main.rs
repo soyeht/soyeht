@@ -1,6 +1,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod args;
+mod avatar_build_commands;
 mod avatar_commands;
 mod commands;
 mod crash_commands;

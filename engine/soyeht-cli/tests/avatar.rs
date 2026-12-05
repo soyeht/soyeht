@@ -374,3 +374,54 @@ fn frame_makes_one_picture_with_the_provider_the_person_chose_and_writes_it() {
         (64.into(), 32.into())
     );
 }
+
+#[test]
+fn the_face_models_are_listed_and_neither_a_build_nor_a_check_of_a_face_runs_without_them() {
+    let data = Scratch::new("avatar-build-cli");
+    let (ok, status, stderr) = avatar(&data.0, &["models", "status"], "");
+    assert!(ok, "{stderr}");
+    let models = status["models"].as_array().unwrap();
+    assert_eq!(models.len(), 2);
+    for model in models {
+        assert_eq!(model["installed"], false);
+        assert_eq!(model["license"], "Apache-2.0");
+        assert_eq!(model["sha256"].as_str().unwrap().len(), 64);
+    }
+    let picture = data.0.join("source.png");
+    fs::write(&picture, rgba_png(300, 300, |_, _| [90, 70, 60, 255])).unwrap();
+    let source = picture.to_str().unwrap();
+    let frames = data.0.to_str().unwrap();
+    let out = data.0.join("package");
+    let (ok, _, stderr) = avatar(
+        &data.0,
+        &[
+            "build",
+            "--source",
+            source,
+            "--frames",
+            frames,
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert!(!ok);
+    assert!(stderr.contains("models install"), "{stderr}");
+    assert!(!out.exists());
+    // `check` still answers, and says that it could not look for a face.
+    let (ok, report, stderr) = avatar(
+        &data.0,
+        &[
+            "check", "--frame", "A", "--source", source, "--image", source,
+        ],
+        "",
+    );
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        report["face"],
+        serde_json::json!({"checked": false, "reason": "model_missing"})
+    );
+    let (ok, _, stderr) = avatar(&data.0, &["models", "uninstall"], "");
+    assert!(!ok);
+    assert!(stderr.contains("avatar models status"), "{stderr}");
+}

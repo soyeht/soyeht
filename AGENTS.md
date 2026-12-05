@@ -65,13 +65,21 @@ Each layer depends only on the layers listed above it.
      (kept in an owner-only file per provider and address, never on a command line), the frame spec and the
      deterministic check of an edited frame. It depends on `soyeht-platform` and
      `soyeht-process`; `soyeht-cli` (`soyeht avatar frame` and `check`) uses it.
+   - `soyeht-avatar-build`: the avatar build (ADR 0166, slice 9b, `docs/avatar-build.md`): the
+     face landmarks through the ONNX runtime (`ort`, linked statically; the two models are
+     installed on request, pinned by commit and SHA-256), the places of this face derived from
+     them, the frames composited over the source, the mouth mesh and the package writer, which
+     loads what it wrote with the loader of `soyeht-avatar`. It depends on the foundation and on
+     `soyeht-avatar` (the one block that depends on another, since it writes that crate's format);
+     only `soyeht-cli` (`soyeht avatar build`, `models` and `check`) uses it, so the engine
+     links no ONNX runtime.
    - `soyeht-service`: the service seam (ADR 0114), which renders and registers the launchd
      agent, systemd user unit or Task Scheduler task that starts the engine and the supervisor
      at login. Only the command line uses it; the engine does not register itself, and the Mac app
      registers the services by running the `soyeht` command line it carries in its bundle (ADR 0120).
 4. `engine/soyeht-engine`: assembles the crates above behind one local socket
-   and WebSocket API. The `soyeht-cli` binary uses protocol, platform, service and image
-   (its tests also use ptyd, store and avatar); the `soyeht-mcp` binary uses protocol, platform
+   and WebSocket API. The `soyeht-cli` binary uses protocol, platform, service, image and
+   avatar-build (its tests also use ptyd, store and avatar); the `soyeht-mcp` binary uses protocol, platform
    and skills. Neither depends on the engine crate.
 5. `apps/shared` (`SoyehtClient`): the shared Swift client. It holds the engine
    client, replicas, presentation policies, layout math and the theme. Put logic

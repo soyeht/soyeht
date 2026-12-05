@@ -19,6 +19,7 @@ pub enum Error {
     PaneBindingNotCurrent,
     Service(soyeht_service::Error),
     Image(soyeht_image::Error),
+    AvatarBuild(soyeht_avatar_build::Error),
     EngineUnavailable(Box<Error>),
 }
 
@@ -72,6 +73,7 @@ start it from a Soyeht terminal pane",
             Self::PaneBindingNotCurrent => formatter.write_str(PANE_BINDING_NOT_CURRENT),
             Self::Service(error) => write!(formatter, "service: {error}"),
             Self::Image(error) => error.fmt(formatter),
+            Self::AvatarBuild(error) => error.fmt(formatter),
             Self::EngineUnavailable(error) => {
                 write!(formatter, "cannot connect to the engine: {error}")
             }
@@ -86,6 +88,7 @@ impl std::error::Error for Error {
             Self::Protocol(error) => Some(error),
             Self::Json(error) => Some(error),
             Self::Image(error) => Some(error),
+            Self::AvatarBuild(error) => Some(error),
             Self::EngineUnavailable(error) => Some(error),
             _ => None,
         }
@@ -113,6 +116,12 @@ impl From<soyeht_service::Error> for Error {
 impl From<soyeht_image::Error> for Error {
     fn from(error: soyeht_image::Error) -> Self {
         Self::Image(error)
+    }
+}
+
+impl From<soyeht_avatar_build::Error> for Error {
+    fn from(error: soyeht_avatar_build::Error) -> Self {
+        Self::AvatarBuild(error)
     }
 }
 

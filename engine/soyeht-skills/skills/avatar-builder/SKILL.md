@@ -94,6 +94,20 @@ sooner. A frame you could not get is better reported than faked.
 
 ## When you are done
 
-Tell the person which frames are accepted, which are not and why, and where the files are. If
-`soyeht --help` lists `avatar build`, run it on the folder as the last step; if it does not, leave
-the accepted frames where they are and say that the packaging step is not in this version.
+Tell the person which frames are accepted, which are not and why, and where the files are. Then
+build the package, which needs the 16 frames the build reads (every frame except the two resting
+mouths, `smile` and `hm`) in one folder, each named `<id>.png`, next to the picture:
+
+1. `soyeht avatar models status`. If a model is not installed, tell the person that the build needs
+   two face models (5.3 MB, Apache-2.0, from the model host, checked against a pinned checksum) and
+   ask before running `soyeht avatar models install`: nothing downloads without their yes.
+2. `soyeht avatar build --source PICTURE.png --frames WORK --out PACKAGE`. It takes a few seconds.
+   It names the frame that stopped it (`missing_frame`, `frame_size`, `no_face`) or the face
+   (`face_too_small`, `face_near_edge`); redo that frame or the picture and run it again. Its result
+   lists, for each frame, how far it had to be moved and how many pixels differ from the picture: a
+   frame that changed far more pixels than the others, or a `shift` of more than a few pixels, is one to
+   look at again.
+3. Say where the package is. Do not edit its files.
+
+`soyeht avatar check` also says whether a face is found in a frame (`face.found`); a frame with
+no face cannot be built, so redo it.

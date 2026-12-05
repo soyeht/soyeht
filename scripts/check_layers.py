@@ -55,6 +55,10 @@ LAYERS: dict[str, set[str]] = {
     "soyeht-process": {"soyeht-platform"},
     **{block: set(FOUNDATION) for block in BLOCKS},
     "soyeht-vcs": {"soyeht-platform", "soyeht-process"},
+    # The avatar build (ADR 0166, slice 9b): it writes the package that `soyeht-avatar` loads and
+    # checks it with that loader, so it depends on it; its program (`soyeht avatar build`) is the
+    # only user, and the engine starts that program rather than linking the ONNX runtime.
+    "soyeht-avatar-build": FOUNDATION | {"soyeht-avatar"},
     # The service seam (ADR 0114): registers the engine and the supervisor with the system's
     # service manager. Only the command line uses it; the engine does not register itself.
     "soyeht-service": set(FOUNDATION),
@@ -71,6 +75,9 @@ LAYERS: dict[str, set[str]] = {
         "soyeht-avatar",
         # `soyeht avatar frame` and `check` read the image catalogue and the frame spec.
         "soyeht-image",
+        # `soyeht avatar build` finds the landmarks, derives the face's places and writes the
+        # package (ADR 0166, slice 9b).
+        "soyeht-avatar-build",
     },
     "soyeht-mcp": {"soyeht-protocol", "soyeht-platform", "soyeht-skills"},
     # Layer 7: the Rust desktop client, its own workspace.

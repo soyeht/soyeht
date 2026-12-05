@@ -102,7 +102,7 @@ squares and, when the agent gives `--region`, the squares outside it, and names 
 thresholds of each group are data and **have not been tuned on real outputs yet** (no image model
 was available when this was written); the first runs on the GPU host set them. The check cannot see
 identity, a head that tilted by a little, or whether a mouth looks like its sound: the agent looks
-at the frame, as the skill says. Face landmarks come with the build (slice 9b).
+at the frame, as the skill says. `check` also says whether a face is found in the frame (`face`, from the models of `soyeht avatar models install`, `docs/avatar-build.md`): the build cannot use a frame with none.
 
 ## The commands
 
@@ -138,7 +138,7 @@ each of the 6 to 8 presets:
    to `PRESET/frames`." The agent runs `soyeht avatar frame` and `check` for each frame. The
    lab measured about seven tries per frame and 14 seconds per try on an RTX 4090, so about 35 GPU
    minutes per preset.
-3. When `soyeht avatar build` exists (slice 9b), build the package from `PRESET/frames`.
+3. Build the package from `PRESET/frames` with `soyeht avatar build` (`docs/avatar-build.md`).
 4. Collect the packages as the downloadable pack, with its notice.
 
 The first run also measures what this document says is not measured: the thresholds of
