@@ -28,6 +28,8 @@ MAC = "apps/mac/Sources/"
 # them against, so the contract is their only source. Add one only for a rule that is new.
 ADDED_AFTER_GENERATION = {
     ("paneLayout", "headerTickerMinimumWidth"),
+    # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
+    ("layout", "avatarStageHeight"),
     ("paneLayout", "terminalFontSizeMinimum"),
     ("paneLayout", "terminalFontSizeMaximum"),
     ("paneLayout", "terminalFontSizeStep"),

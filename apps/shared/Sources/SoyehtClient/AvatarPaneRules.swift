@@ -1,0 +1,132 @@
+import Foundation
+import SoyehtProtocol
+
+/// The pure rules of an avatar pane (ADR 0166 section 7): which pane is the avatar's, what the
+/// avatar is doing, what the agent is told when the person talks over it, and which of the agent's
+/// replies are said aloud. Nothing here reads the wire or the audio, so the tests are plain values.
+public enum AvatarPaneRule {
+  /// A workspace's avatar pane is its chief agent pane (contract 19 section 6); a workspace with
+  /// no avatar binding has none.
+  static func isChiefAgent(_ pane: Pane) -> Bool {
+    pane.mode == .agent && pane.agent?.role == .chief
+  }
+
+  /// What the avatar's face shows. A person who talks is listened to; a reply that plays is
+  /// spoken; a turn that runs is thought about, whether it came by voice or by keyboard. The
+  /// turn machine of a loop that only speaks is "listening" while it waits, which is not a face
+  /// that listens: nobody is heard.
+  public static func state(
+    voice: VoiceTurnState, phase: VoiceTurnPhase, hearsPerson: Bool, agentWorking: Bool
+  ) -> AvatarState {
+    switch voice {
+    case .speaking: return .speaking
+    case .thinking: return .thinking
+    case .listening where hearsPerson && phase != .waiting: return .listening
+    case .listening where hearsPerson && !agentWorking: return .listening
+    case .listening, .idle: return agentWorking ? .thinking : .idle
+    }
+  }
+
+  /// The words that go to the agent for a turn the person spoke. When the person talked over a
+  /// reply, the agent is told how much of it was heard, as the ADR asks: what was said after
+  /// that was not.
+  public static func prompt(for turn: VoiceTurn) -> String {
+    guard let heard = turn.heardOfInterruptedReply else { return turn.text }
+    let note =
+      heard.isEmpty
+      ? "(I spoke over your last reply before hearing any of it.)"
+      : "(I spoke over your last reply. I heard only: \"\(heard)\")"
+    return note + "\n" + turn.text
+  }
+}
+
+/// One message of the avatar as it grows: the shape a pane gives a voice loop, and a relay that
+/// carries the avatar's words somewhere else (the watch) takes. `id` names the message: updates of
+/// one id are one reply, and `final` says it will not grow.
+public struct AvatarReplyUpdate: Equatable, Sendable {
+  public let id: String
+  public let markdown: String
+  public let final: Bool
+
+  public init(id: String, markdown: String, final: Bool) {
+    self.id = id
+    self.markdown = markdown
+    self.final = final
+  }
+}
+
+/// The replies of the agent in a pane's transcript, as the updates that came since the last look.
+/// A message is a reply when the agent wrote it to the person: not a thought, a tool call, another
+/// agent's message or a subagent's. What the transcript held when the diff was made is history and
+/// is not reported again.
+public struct AvatarReplyDiff: Sendable {
+  private struct Seen: Equatable {
+    let bytes: Int
+    let final: Bool
+  }
+
+  private var seen: [String: Seen] = [:]
+
+  public init(history: [TranscriptMessage] = []) {
+    for message in history where Self.isReply(message) {
+      seen[message.localId] = Seen(bytes: message.text.utf8.count, final: message.complete)
+    }
+  }
+
+  static func isReply(_ message: TranscriptMessage) -> Bool {
+    message.role == .assistant && message.kind == .message && message.subagentId == nil
+  }
+
+  /// The ids of the replies in `messages`.
+  static func replyIds(in messages: [TranscriptMessage]) -> [String] {
+    messages.filter(isReply).map(\.localId)
+  }
+
+  /// The replies that grew or finished since the last call, oldest first.
+  public mutating func updates(from messages: [TranscriptMessage]) -> [AvatarReplyUpdate] {
+    var changed: [AvatarReplyUpdate] = []
+    for message in messages where Self.isReply(message) {
+      let now = Seen(bytes: message.text.utf8.count, final: message.complete)
+      guard seen[message.localId] != now else { continue }
+      seen[message.localId] = now
+      guard now.bytes > 0 else { continue }
+      changed.append(
+        AvatarReplyUpdate(id: message.localId, markdown: message.text, final: message.complete))
+    }
+    return changed
+  }
+}
+
+/// Which updates of the replies are spoken. A reply that was in the transcript when the voice
+/// began is history. A reply that was cancelled is never spoken, nor is anything else of the turn
+/// that was cancelled: the loop knows no more than the ids it has seen, so the pane drops the
+/// messages of that turn, new ids included, until the agent has left it (contract 20 section 3).
+public struct AvatarSpeechGate: Sendable {
+  private var skipped: Set<String> = []
+  private var cancelledPrompt: String?
+
+  public init() {}
+
+  /// The voice begins: what the transcript holds is not said.
+  public mutating func begin(over messages: [TranscriptMessage]) {
+    skipped.formUnion(AvatarReplyDiff.replyIds(in: messages))
+    cancelledPrompt = nil
+  }
+
+  /// The reply was cancelled while the agent ran `activePrompt` (nil when it had finished).
+  public mutating func cancel(over messages: [TranscriptMessage], activePrompt: String?) {
+    skipped.formUnion(AvatarReplyDiff.replyIds(in: messages))
+    cancelledPrompt = activePrompt
+  }
+
+  public mutating func admits(_ update: AvatarReplyUpdate, activePrompt: String?) -> Bool {
+    if let cancelledPrompt {
+      if activePrompt == cancelledPrompt {
+        skipped.insert(update.id)
+      } else {
+        self.cancelledPrompt = nil
+      }
+    }
+    return !skipped.contains(update.id)
+  }
+}
