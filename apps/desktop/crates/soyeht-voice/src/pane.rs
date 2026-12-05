@@ -1,0 +1,150 @@
+//! The pure rules of an avatar pane (ADR 0166 section 7; contract 20, section 6): what the avatar's
+//! face shows, what the agent is told when the person talks over it, which of the agent's messages
+//! are replies, and which of them are said aloud. The Apple clients implement the same rules, and
+//! both pass `contracts/vectors/avatar-pane.json`.
+
+use crate::VoiceTurnPhase;
+use soyeht_protocol::{TranscriptKind, TranscriptMessage, TranscriptRole};
+use std::collections::{HashMap, HashSet};
+
+/// What the avatar's face shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Face {
+    Idle,
+    Listening,
+    Thinking,
+    Speaking,
+}
+
+/// What the face shows. A person who talks is listened to; a reply that plays is spoken; a turn
+/// that runs is thought about, whether it came by voice or by keyboard. The machine of a loop that
+/// only speaks is "listening" while it waits, which is not a face that listens: nobody is heard.
+pub fn face(phase: VoiceTurnPhase, hears_person: bool, agent_working: bool) -> Face {
+    use VoiceTurnPhase::{
+        Deciding, Finalizing, Hearing, Off, Playing, Probing, ProbingWait, Waiting, WaitingReply,
+    };
+    match phase {
+        Playing | Probing => Face::Speaking,
+        Finalizing | WaitingReply | ProbingWait => Face::Thinking,
+        Hearing | Deciding if hears_person => Face::Listening,
+        Waiting if hears_person && !agent_working => Face::Listening,
+        Hearing | Deciding | Waiting | Off if agent_working => Face::Thinking,
+        Hearing | Deciding | Waiting | Off => Face::Idle,
+    }
+}
+
+/// The words that go to the agent for a turn the person spoke. When the person talked over a
+/// reply, the agent is told how much of it was heard: what was said after that was not.
+pub fn prompt_for(text: &str, heard_of_interrupted_reply: Option<&str>) -> String {
+    match heard_of_interrupted_reply {
+        None => text.to_owned(),
+        Some("") => {
+            format!("(I spoke over your last reply before hearing any of it.)\n{text}")
+        }
+        Some(heard) => {
+            format!("(I spoke over your last reply. I heard only: \"{heard}\")\n{text}")
+        }
+    }
+}
+
+/// One message of the avatar as it grows: the shape a pane gives a voice loop, and a relay that
+/// carries the avatar's words somewhere else takes. `id` names the message: updates of one id are
+/// one reply, and `is_final` says it will not grow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneReply {
+    pub id: String,
+    pub markdown: String,
+    pub is_final: bool,
+}
+
+/// A message the agent wrote to the person: not a thought, a tool call, another agent's message or
+/// a subagent's.
+fn is_reply(message: &TranscriptMessage) -> bool {
+    message.role == TranscriptRole::Assistant
+        && message.kind == TranscriptKind::Message
+        && message.subagent_id.is_none()
+}
+
+fn reply_ids(messages: &[TranscriptMessage]) -> impl Iterator<Item = &str> {
+    messages
+        .iter()
+        .filter(|message| is_reply(message))
+        .map(|message| message.local_id.as_str())
+}
+
+/// The replies of a transcript, as the updates that came since the last look. What the transcript
+/// held when the diff was made is history and is not reported again.
+#[derive(Debug, Clone, Default)]
+pub struct ReplyDiff {
+    seen: HashMap<String, (usize, bool)>,
+}
+
+impl ReplyDiff {
+    pub fn with_history(history: &[TranscriptMessage]) -> Self {
+        let seen = history
+            .iter()
+            .filter(|message| is_reply(message))
+            .map(|message| {
+                (
+                    message.local_id.clone(),
+                    (message.text.len(), message.complete),
+                )
+            })
+            .collect();
+        Self { seen }
+    }
+
+    /// The replies that grew or finished since the last call, in the order of the transcript.
+    pub fn updates(&mut self, messages: &[TranscriptMessage]) -> Vec<PaneReply> {
+        let mut changed = Vec::new();
+        for message in messages.iter().filter(|message| is_reply(message)) {
+            let now = (message.text.len(), message.complete);
+            if self.seen.insert(message.local_id.clone(), now) == Some(now) {
+                continue;
+            }
+            if now.0 > 0 {
+                changed.push(PaneReply {
+                    id: message.local_id.clone(),
+                    markdown: message.text.clone(),
+                    is_final: message.complete,
+                });
+            }
+        }
+        changed
+    }
+}
+
+/// Which updates of the replies are spoken. A reply that was in the transcript when the voice began
+/// is history. A reply that was cancelled is never spoken, nor is anything else of the turn that
+/// was cancelled: the loop knows no more than the ids it has seen, so the pane drops the messages
+/// of that turn, new ids included, until the agent has left it (contract 20, section 3).
+#[derive(Debug, Clone, Default)]
+pub struct SpeechGate {
+    skipped: HashSet<String>,
+    cancelled_prompt: Option<String>,
+}
+
+impl SpeechGate {
+    /// The voice begins: what the transcript holds is not said.
+    pub fn begin(&mut self, messages: &[TranscriptMessage]) {
+        self.skipped.extend(reply_ids(messages).map(str::to_owned));
+        self.cancelled_prompt = None;
+    }
+
+    /// The reply was cancelled while the agent ran `active_prompt` (none when it had finished).
+    pub fn cancel(&mut self, messages: &[TranscriptMessage], active_prompt: Option<&str>) {
+        self.skipped.extend(reply_ids(messages).map(str::to_owned));
+        self.cancelled_prompt = active_prompt.map(str::to_owned);
+    }
+
+    pub fn admits(&mut self, id: &str, active_prompt: Option<&str>) -> bool {
+        if let Some(cancelled) = &self.cancelled_prompt {
+            if active_prompt == Some(cancelled.as_str()) {
+                self.skipped.insert(id.to_owned());
+            } else {
+                self.cancelled_prompt = None;
+            }
+        }
+        !self.skipped.contains(id)
+    }
+}

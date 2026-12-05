@@ -339,6 +339,7 @@ impl State {
         self.web_permissions.clear();
         let mut effects = vec![
             Effect::LoadUsage,
+            Effect::LoadAvatars,
             Effect::LoadHarnesses,
             Effect::LoadReadiness,
             Effect::LoadSupervisor,
@@ -567,6 +568,31 @@ impl State {
             .get(id)
             .filter(|view| !view.is_shown())
             .map(|_| id)
+    }
+
+    /// Something besides a screen starts or stops following the conversation of `pane_id` (an
+    /// avatar that reads its replies aloud, or relays them). It is kept as if shown while it does,
+    /// and the command that reads the newest page is returned when a turn ended without it.
+    pub fn follow_agent(&mut self, pane_id: &str, followed: bool) -> Option<Command> {
+        self.agents.get_mut(pane_id)?.set_followed(followed);
+        self.settle_agent_windows();
+        self.refill_transcript(pane_id)
+    }
+
+    /// The binding of the avatar behind `pane`, when it is its workspace's avatar pane.
+    pub fn avatar_binding_of(
+        &self,
+        pane: &soyeht_protocol::Pane,
+    ) -> Option<&soyeht_protocol::AvatarBinding> {
+        self.avatars.binding_of(pane)
+    }
+
+    /// The avatar's name, for the pane that has it.
+    pub fn avatar_name_of(&self, pane: &soyeht_protocol::Pane) -> Option<&str> {
+        let binding = self.avatars.binding_of(pane)?;
+        self.avatars
+            .avatar(&binding.avatar_id)
+            .map(|avatar| avatar.name.as_str())
     }
 
     /// The command that reads the newest page of a pane that is shown again with less than a page

@@ -97,6 +97,7 @@ LAYERS: dict[str, set[str]] = {
         "soyeht-platform",
         "soyeht-avatar",
         "soyeht-avatar-raster",
+        "soyeht-voice",
     },
     # Layer 8: the Android app's core (ADR 0134), its own workspace. It reuses the desktop client's
     # connection and replica and holds no rule of its own.

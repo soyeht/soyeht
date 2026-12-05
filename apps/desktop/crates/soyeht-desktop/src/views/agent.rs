@@ -132,6 +132,7 @@ impl Workbench {
             .min_h_0()
             // Files dropped anywhere on the conversation attach to the composer, and the pane
             // shows it will take them with an accent border, as the Mac's does.
+            .children(self.avatar_strip(&pane.pane_id, palette, cx))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                 this.attach_paths(&dropped, paths.paths().to_vec(), cx)
             }))

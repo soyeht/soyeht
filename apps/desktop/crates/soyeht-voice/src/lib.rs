@@ -8,22 +8,33 @@
 //! pass the same vector files, `contracts/vectors/voice-turns.json` and
 //! `contracts/vectors/speech-text.json`.
 //!
+//! The avatar pane's rules (`pane`: the face, the line to the agent, the replies of a transcript, which
+//! of them are spoken; vectors `contracts/vectors/avatar-pane.json`) and the conversation that wires
+//! them to a voice loop through the `VoiceLoop` seam (`conversation`) live here too: a pane works with
+//! no loop, and the loop of the app plugs in without a change to either.
+//!
 //! The speech text reads what the shared Markdown parser of `soyeht-client` (ADR 0087) gives, so
 //! this crate sits with the desktop client and not with the engine's building blocks.
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 mod chunker;
 mod config;
+mod conversation;
 mod heard;
 mod held_back;
 mod interruption;
 mod machine;
+mod pane;
 mod reply_feed;
 mod speech_text;
 mod text;
 
 pub use chunker::SentenceChunker;
 pub use config::VoiceTurnConfig;
+pub use conversation::{Conversation, Look, LoopOutput, StageVoice, Step, VoiceFactory, VoiceLoop};
 pub use heard::{WordTiming, heard_text};
 pub use machine::{VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase};
+pub use pane::{Face, PaneReply, ReplyDiff, SpeechGate, face, prompt_for};
 pub use reply_feed::{ReplyFeed, ReplyUpdate};
 pub use speech_text::speakable;

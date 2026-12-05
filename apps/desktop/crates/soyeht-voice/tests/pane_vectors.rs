@@ -1,0 +1,125 @@
+//! `contracts/vectors/avatar-pane.json`: the rules of an avatar pane, which the Apple clients pass
+//! too.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use serde_json::{Value, json};
+use soyeht_protocol::TranscriptMessage;
+use soyeht_voice::{Face, ReplyDiff, SpeechGate, VoiceTurnPhase, face, prompt_for};
+
+const VECTORS: &str = include_str!("../../../../../contracts/vectors/avatar-pane.json");
+
+fn cases(key: &str) -> Vec<Value> {
+    let vector: Value = serde_json::from_str(VECTORS).unwrap();
+    let cases = vector[key].as_array().unwrap().clone();
+    assert!(!cases.is_empty(), "no cases under {key}");
+    cases
+}
+
+fn name(case: &Value) -> &str {
+    case["name"].as_str().unwrap()
+}
+
+/// A message of the vector, as the wire carries it.
+fn message(entry: &Value) -> TranscriptMessage {
+    let subagent = entry["subagent"].as_bool().unwrap_or(false);
+    serde_json::from_value(json!({
+        "localId": entry["id"], "generation": 1, "seq": "1", "role": entry["role"],
+        "kind": entry["kind"], "text": entry["text"], "complete": entry["complete"],
+        "subagentId": subagent.then_some("sub"),
+    }))
+    .unwrap()
+}
+
+fn messages(entries: &Value) -> Vec<TranscriptMessage> {
+    entries.as_array().unwrap().iter().map(message).collect()
+}
+
+fn phase(word: &str) -> VoiceTurnPhase {
+    match word {
+        "off" => VoiceTurnPhase::Off,
+        "waiting" => VoiceTurnPhase::Waiting,
+        "hearing" => VoiceTurnPhase::Hearing,
+        "deciding" => VoiceTurnPhase::Deciding,
+        "finalizing" => VoiceTurnPhase::Finalizing,
+        "waitingReply" => VoiceTurnPhase::WaitingReply,
+        "probingWait" => VoiceTurnPhase::ProbingWait,
+        "playing" => VoiceTurnPhase::Playing,
+        "probing" => VoiceTurnPhase::Probing,
+        other => panic!("a phase the contract does not have: {other}"),
+    }
+}
+
+#[test]
+fn the_face_follows_the_phase_the_person_and_the_agent() {
+    for case in cases("face") {
+        let expected = match case["face"].as_str().unwrap() {
+            "idle" => Face::Idle,
+            "listening" => Face::Listening,
+            "thinking" => Face::Thinking,
+            "speaking" => Face::Speaking,
+            other => panic!("a face the contract does not have: {other}"),
+        };
+        let got = face(
+            phase(case["phase"].as_str().unwrap()),
+            case["hearsPerson"].as_bool().unwrap(),
+            case["agentWorking"].as_bool().unwrap(),
+        );
+        assert_eq!(got, expected, "{}", name(&case));
+    }
+}
+
+#[test]
+fn the_agent_is_told_how_much_of_its_reply_was_heard() {
+    for case in cases("prompt") {
+        let heard = case["heard"].as_str();
+        let got = prompt_for(case["text"].as_str().unwrap(), heard);
+        assert_eq!(got, case["prompt"].as_str().unwrap(), "{}", name(&case));
+    }
+}
+
+#[test]
+fn the_replies_of_a_transcript_are_reported_as_they_grow() {
+    for case in cases("replies") {
+        let mut diff = ReplyDiff::with_history(&messages(&case["history"]));
+        for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+            let got: Vec<Value> = diff
+                .updates(&messages(&step["messages"]))
+                .into_iter()
+                .map(|u| json!({"id": u.id, "markdown": u.markdown, "final": u.is_final}))
+                .collect();
+            let expected = step["updates"].as_array().unwrap().clone();
+            assert_eq!(got, expected, "{}, step {index}", name(&case));
+        }
+    }
+}
+
+#[test]
+fn a_cancelled_turn_is_dropped_whole_and_history_is_not_spoken() {
+    for case in cases("gate") {
+        let mut gate = SpeechGate::default();
+        gate.begin(&messages(&case["history"]));
+        for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+            let active = step["activePrompt"].as_str();
+            match step["op"].as_str().unwrap() {
+                "cancel" => {
+                    let held: Vec<Value> = step["ids"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|id| {
+                            json!({"id": id, "role": "assistant", "kind": "message",
+                            "text": "x", "complete": true})
+                        })
+                        .collect();
+                    gate.cancel(&messages(&Value::Array(held)), active);
+                }
+                "admits" => {
+                    let got = gate.admits(step["id"].as_str().unwrap(), active);
+                    let expected = step["admitted"].as_bool().unwrap();
+                    assert_eq!(got, expected, "{}, step {index}", name(&case));
+                }
+                other => panic!("an operation the vector does not have: {other}"),
+            }
+        }
+    }
+}

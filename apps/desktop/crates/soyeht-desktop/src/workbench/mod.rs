@@ -112,6 +112,10 @@ pub struct Workbench {
     pub(crate) diagnostics: diagnostics::Phase,
     /// What the pairing sheet and the list of devices keep: the field of each code.
     pub(crate) pairing_ui: PairingUi,
+    /// Makes the voice loop of an avatar pane when one starts. The window has none until the voice
+    /// loop of the app (audio and models, slice 8a) is plugged in here; an avatar pane then shows
+    /// its stage and what the avatar does, and no voice buttons.
+    pub(crate) voice: Option<soyeht_voice::VoiceFactory>,
     /// The crash reports the notice "Soyeht closed unexpectedly" shows, none when it is not on
     /// screen (contract 16).
     pub(crate) crash_notice: Vec<String>,
@@ -194,6 +198,7 @@ impl Workbench {
             places: Places::default(),
             web: None,
             web_shown: std::collections::HashSet::new(),
+            voice: None,
             updates: Updates::new(true, 0),
             update_loop: None,
             login_start: LoginStart::default(),

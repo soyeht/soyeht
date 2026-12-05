@@ -135,6 +135,8 @@ pub enum Command {
         pane_id: String,
     },
     LoadUsage,
+    /// Fetch the avatar library and the avatar each workspace has.
+    LoadAvatars,
     /// Ask the usage readers for a fresh reading, of one provider or of all.
     RefreshUsage {
         provider: Option<UsageProvider>,
@@ -397,7 +399,11 @@ impl Command {
     pub fn failure_is_shown_in_place(&self, error: &crate::Error) -> bool {
         matches!(
             self,
-            Self::SetLayout { .. } | Self::SetProjectTrust { .. } | Self::Pairing(_)
+            Self::SetLayout { .. }
+                | Self::SetProjectTrust { .. }
+                | Self::Pairing(_)
+                // An engine that does not offer avatars has none to show: not a failure.
+                | Self::LoadAvatars
         ) || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
     }
@@ -413,6 +419,7 @@ impl Command {
                 | Self::LoadOlder { .. }
                 | Self::LoadQueue { .. }
                 | Self::LoadUsage
+                | Self::LoadAvatars
                 | Self::LoadHarnesses { .. }
                 | Self::LoadCatalogue { .. }
                 | Self::LoadPreferences { .. }
