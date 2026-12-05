@@ -68,8 +68,10 @@ private struct Refused: LocalizedError {
   }
 
   func eventually(_ condition: @MainActor () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !condition(), ContinuousClock.now < deadline {
+    // Counted in turns of the loop, not in time: a busy main actor must not use up the wait.
+    var turns = 0
+    while !condition(), turns < 2_000 {
+      turns += 1
       try await Task.sleep(for: .milliseconds(5))
     }
     #expect(condition())
