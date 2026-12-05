@@ -101,7 +101,10 @@ pub(super) fn fill(
     if area == 0 {
         return;
     }
-    if area < 0 {
+    // A triangle walked the other way is drawn with its corners swapped, and what each corner
+    // reads goes with the corner.
+    let swapped = area < 0;
+    if swapped {
         corners.swap(1, 2);
         p.swap(1, 2);
         area = -area;
@@ -123,7 +126,11 @@ pub(super) fn fill(
     ]);
     let mut reads = [([0.0; 3], [0.0; 3], 0u32); MOST_READINGS];
     for (slot, reading) in reads.iter_mut().zip(readings) {
-        let [a, b, c] = reading.texel;
+        let [a, b, c] = if swapped {
+            [reading.texel[0], reading.texel[2], reading.texel[1]]
+        } else {
+            reading.texel
+        };
         let covers = (reading.alpha * WHOLE).round().clamp(0.0, WHOLE) as u32;
         *slot = (
             weigh([a[0] * w, b[0] * w, c[0] * w]),
@@ -310,6 +317,28 @@ mod tests {
         );
         assert_eq!(one, other);
         assert_ne!(one.at(3 * 8 + 3), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn the_texture_follows_the_corners_whichever_way_the_triangle_is_walked() {
+        // A strip reading a gradient left to right, drawn with a triangle of either winding: the
+        // texel at a pixel is the one at its place, as a mesh of real lips has triangles of both.
+        let bytes: Vec<u8> = (0..8u32).flat_map(|x| [(x * 32) as u8, 0, 0, 255]).collect();
+        let source = Pixmap::from_straight_rgba(8, 1, &bytes).unwrap();
+        let at = |x: f32, y: f32| Corner {
+            at: [x, y],
+            texel: [x / 8.0, 0.5],
+            alpha: 1.0,
+        };
+        let (a, b, c) = (at(0.0, 0.0), at(8.0, 0.0), at(0.0, 8.0));
+        let mut one = flat(8, 8, [0, 0, 0, 255]);
+        fill(&mut one, &source, [a, b, c], 1.0);
+        let mut other = flat(8, 8, [0, 0, 0, 255]);
+        fill(&mut other, &source, [a, c, b], 1.0);
+        assert_eq!(one, other);
+        for x in 0..4 {
+            assert_eq!(one.at(x)[0], (x * 32) as u8, "{x}");
+        }
     }
 
     #[test]
