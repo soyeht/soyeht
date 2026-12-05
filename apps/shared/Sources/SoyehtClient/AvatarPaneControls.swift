@@ -58,3 +58,49 @@ public struct AvatarPaneControls: View {
     .background(style.face)
   }
 }
+
+/// The avatar's stage in a pane: its face on a flat surface of the palette, or a line saying that
+/// this device has no picture for the avatar. A package that did not load says so by its kind. A
+/// click or a tap on it stops the avatar speaking. The host adds what is its own: the Mac stops
+/// the face while its window is covered, and each host says when the stage is shown.
+public struct AvatarPaneStage: View {
+  let session: AvatarPaneSession
+  let style: AgentConversationStyle
+  let background: Color
+  let visible: Bool
+
+  public init(
+    session: AvatarPaneSession, style: AgentConversationStyle, background: Color,
+    visible: Bool = true
+  ) {
+    self.session = session
+    self.style = style
+    self.background = background
+    self.visible = visible
+  }
+
+  public var body: some View {
+    ZStack {
+      if let model = session.stage {
+        AvatarStageView(model: model, visible: visible)
+        if let text = model.failureText { caption(text) }
+      } else {
+        caption("This avatar has no picture on this device yet")
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .frame(height: DesignTokens.Layout.avatarStageHeight)
+    .background(background)
+    .contentShape(Rectangle())
+    .onTapGesture { session.interrupt() }
+    .accessibilityIdentifier("avatar-stage")
+  }
+
+  private func caption(_ text: String) -> some View {
+    Text(verbatim: text)
+      .font(style.controlFont)
+      .foregroundStyle(style.secondary)
+      .multilineTextAlignment(.center)
+      .padding(PaneInteriorMetrics.cardPadding)
+  }
+}
