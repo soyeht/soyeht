@@ -216,11 +216,11 @@ impl Core {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use soyeht_protocol::HarnessLaunch;
 
-    fn state(id: &str) -> State {
+    pub(crate) fn state(id: &str) -> State {
         State::new(
             HarnessLaunch {
                 id: id.into(),

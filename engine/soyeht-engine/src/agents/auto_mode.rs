@@ -49,34 +49,21 @@ pub(crate) fn add_to(settings: &mut Value) {
 /// The parameters of a production `session/new` or `session/load`, with the setting added to a
 /// Claude Code session that has the Soyeht server: the session settings of the adapter's
 /// `_meta.claudeCode.options`.
-pub(crate) fn session_parameters(state: &State, mut params: Value) -> Value {
+pub(crate) fn session_parameters(state: &State, mut request: Value) -> Value {
     if state.mcp_enabled && is_claude_adapter(state) {
-        add_to(&mut params["_meta"]["claudeCode"]["options"]["settings"]);
+        add_to(&mut request["_meta"]["claudeCode"]["options"]["settings"]);
     }
-    params
+    request
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::state::State;
+    use crate::agents::hooks::tests::state as hook_state;
     use soyeht_acp::session::Initialization;
-    use soyeht_protocol::HarnessLaunch;
 
     fn state(id: &str, adapter: Option<&str>) -> State {
-        let mut state = State::new(
-            HarnessLaunch {
-                id: id.into(),
-                name: "Harness".into(),
-                command: "/bin/false".into(),
-                args: Vec::new(),
-                version: "1".into(),
-                environment: None,
-            },
-            "digest".into(),
-            None,
-        )
-        .unwrap();
+        let mut state = hook_state(id);
         state.initialized = adapter.map(|name| {
             Initialization::parse(&json!({"protocolVersion":1,"agentInfo":{"name":name}})).unwrap()
         });
