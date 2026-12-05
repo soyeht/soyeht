@@ -146,22 +146,6 @@ pub fn set_build_in(change: &Change<'_>, avatar_id: &str, build: &AvatarBuild) -
     Ok(updated == 1)
 }
 
-/// Fails every build that is still `building` with the kind `interrupted`, and returns the avatars
-/// it changed. A build runs for as long as the engine does, so one found at start was cut short.
-pub fn interrupt_builds_in(change: &Change<'_>) -> Result<Vec<String>> {
-    let connection = change.connection();
-    let mut statement = connection
-        .prepare("SELECT id FROM avatars WHERE build_state='building' ORDER BY created_seq")?;
-    let ids = statement
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    connection.execute(
-        "UPDATE avatars SET build_state='failed', build_failure='interrupted', package_hash=NULL, package_files=NULL WHERE build_state='building'",
-        [],
-    )?;
-    Ok(ids)
-}
-
 /// Renames the avatar. False when the library has none with that id.
 pub fn rename_in(change: &Change<'_>, avatar_id: &str, name: &str) -> Result<bool> {
     if name.is_empty() {

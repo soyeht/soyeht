@@ -291,8 +291,7 @@ fn the_persona_of_a_workspace_is_its_avatars_name_and_the_bindings_text() {
 }
 
 #[test]
-fn the_build_of_an_avatar_is_kept_with_its_files_and_a_build_that_was_running_is_failed_as_interrupted()
- {
+fn the_build_of_an_avatar_is_kept_with_its_files_and_a_state_that_is_running() {
     let profile = Profile::new();
     let mut store = profile.store();
     commit(&mut store, "insert", |change| {
@@ -321,19 +320,10 @@ fn the_build_of_an_avatar_is_kept_with_its_files_and_a_build_that_was_running_is
     });
     assert_eq!(
         avatars::get(&store, "a").unwrap().unwrap().build,
-        Some(ready.clone())
-    );
-    commit(&mut store, "interrupt", |change| {
-        assert_eq!(avatars::interrupt_builds_in(change)?, ["b"]);
-        Ok(())
-    });
-    let b = avatars::get(&store, "b").unwrap().unwrap().build.unwrap();
-    assert_eq!(
-        (b.state.as_str(), b.failure.as_deref()),
-        ("failed", Some("interrupted"))
-    );
-    assert_eq!(
-        avatars::get(&store, "a").unwrap().unwrap().build,
         Some(ready)
+    );
+    assert_eq!(
+        avatars::get(&store, "b").unwrap().unwrap().build,
+        Some(running)
     );
 }
