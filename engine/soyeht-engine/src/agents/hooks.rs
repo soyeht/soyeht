@@ -1,4 +1,7 @@
-//! Session-scoped harness hooks for experiment ground-truth labels.
+//! Session-scoped harness hooks for experiment ground-truth labels. They go to the packaged
+//! Claude Code adapter by its Soyeht id and to a Claude Code in a terminal pane; the
+//! description of a workspace that its auto mode reads is `auto_mode`, which also reaches an
+//! adapter registered under another id.
 //!
 //! The capability closes the convenient accidental-write path. It is not a
 //! security boundary against another process running as the same OS user: the
@@ -61,13 +64,8 @@ pub(crate) fn claude_hook_parameters(
     if state.launch.id != CLAUDE_HARNESS_ID {
         return Ok(params);
     }
-    params["_meta"] = json!({
-        "claudeCode":{
-            "options":{
-                "settings":terminal_hook_settings(data_directory, &state.hook_binding)?
-            }
-        }
-    });
+    let settings = terminal_hook_settings(data_directory, &state.hook_binding)?;
+    params["_meta"] = json!({"claudeCode":{"options":{"settings":settings}}});
     Ok(params)
 }
 
@@ -218,11 +216,11 @@ impl Core {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use soyeht_protocol::HarnessLaunch;
 
-    fn state(id: &str) -> State {
+    pub(crate) fn state(id: &str) -> State {
         State::new(
             HarnessLaunch {
                 id: id.into(),

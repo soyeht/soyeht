@@ -22,6 +22,10 @@ pub struct NativeAuth {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Initialization {
+    /// The `agentInfo.name` of the adapter: its package name for a packaged adapter. A harness
+    /// the person registered under an id of their own is still known by it.
+    #[serde(default)]
+    pub name: String,
     pub version: String,
     pub advertised_load: bool,
     pub auth_methods: Vec<NativeAuth>,
@@ -132,7 +136,12 @@ impl Initialization {
         if version.chars().count() > 256 {
             return Err(Error::AgentVersionTooLong);
         }
+        let name = value["agentInfo"]["name"]
+            .as_str()
+            .filter(|name| name.chars().count() <= 256)
+            .unwrap_or_default();
         Ok(Self {
+            name: name.into(),
             version: version.into(),
             advertised_load: value["agentCapabilities"]["loadSession"]
                 .as_bool()
@@ -274,6 +283,18 @@ pub fn update(owns: impl Fn(&str) -> bool, params: &Value) -> Result<Option<Upda
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_adapter_is_known_by_the_name_it_reports() {
+        let named = |name: Value| {
+            Initialization::parse(&json!({"protocolVersion":1,"agentInfo":{"name":name}})).unwrap()
+        };
+        assert_eq!(named(json!("@scope/adapter")).name, "@scope/adapter");
+        assert_eq!(named(json!(7)).name, "");
+        assert_eq!(named(json!("a".repeat(257))).name, "");
+        let anonymous = Initialization::parse(&json!({"protocolVersion":1})).unwrap();
+        assert_eq!(anonymous.name, "");
+    }
 
     #[test]
     fn capability_claims_do_not_turn_parameter_errors_into_proof() {
