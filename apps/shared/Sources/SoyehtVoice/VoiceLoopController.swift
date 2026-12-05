@@ -69,6 +69,8 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   /// The sentence being heard, with the audio and the timings the voice reported.
   public private(set) var currentSpeech: SynthesizedSpeech?
   public private(set) var currentSentence: String?
+  /// The microphone is open: the person can be heard. False while the loop only speaks.
+  public private(set) var listens = false
   /// Why the last thing failed (a recognizer, a voice, a model, the audio), until the next turn
   /// starts. A failure of the audio ends the loop.
   public private(set) var failure: String?
@@ -226,11 +228,25 @@ public enum VoiceLoopError: LocalizedError, Equatable {
         if !late { self.checkAudioFlows(within: watchdog, firstBuffer: first) }
       }
     }
+    listens = true
+    send(.start)
+  }
+
+  /// Speaks what the agent says and listens to nothing: no microphone, no permission. The person
+  /// types and the avatar answers aloud. Stop it and `start` it to talk.
+  public func startSpeaking() throws {
+    guard phase == .off else { return }
+    startToken += 1
+    try audio.startPlayback()
+    clock = 0
+    failure = nil
+    listens = false
     send(.start)
   }
 
   public func stop() {
     startToken += 1
+    listens = false
     send(.stop)
     feeding?.cancel()
     feeding = nil

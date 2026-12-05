@@ -199,11 +199,12 @@ developer runs no server and receives nothing, so no category applies.
 | Push token | Not requested in 0.1.0 | The release engine never offers push, so the app never asks Apple for a token. | `PhoneNotifications.swift:86-100` |
 | Crash logs | None from the app itself; Apple may pass crash logs of people who chose "Share with App Developers" through App Store Connect | That is Apple's service. | PRIVACY.md "Crash reports and diagnostics" |
 
-### The voice loop: strings and answers to change before the avatar pane ships
+### The voice loop: strings and answers, changed with the avatar pane
 
-Nothing in the app opens the voice loop yet, so this release keeps its microphone and speech-recognition
-usage strings and its answers as they are. They must change in the change that wires the avatar pane
-(ADR 0166, slices 10 and 11), because the loop is not dictation:
+The avatar pane (ADR 0166, slice 11) opens the voice loop when the person presses its microphone button, so
+the microphone and speech-recognition usage strings of both apps and `PRIVACY.md` were changed in that
+change. They had to change because the loop is not dictation. What they say, and what the answers must keep
+saying:
 
 - The microphone is open from the moment the person starts the conversation until they stop it, not
   while a button is held: the usage string must say so.
@@ -459,7 +460,7 @@ Every permission the code asks for, checked against `apps/ios/Info.plist`:
 | Permission | Code that asks | Key in Info.plist | Present | Specific enough |
 | --- | --- | --- | --- | --- |
 | Camera | `AVCaptureDevice.requestAccess(for: .video)` at `PhoneHome.swift:193`; `DataScannerViewController` at `QRScanner.swift:41` | `NSCameraUsageDescription`, line 30 | yes | **Yes.** "Scan the QR shown by Soyeht on the Mac to pair this iPhone or iPad." says the purpose and the object. |
-| Microphone | `AVAudioApplication.requestRecordPermission` at `MicrophoneCapture.swift:20` | `NSMicrophoneUsageDescription`, line 32 | yes | **Yes.** "Dictate messages to your agents: Soyeht listens only while the composer's mic is on." |
+| Microphone | `AVAudioApplication.requestRecordPermission` at `MicrophoneCapture.swift:20` | `NSMicrophoneUsageDescription`, line 32 | yes | **Yes.** "Dictate messages to your agents, or talk with the avatar of a workspace: Soyeht listens while the composer's mic is on, and from the moment you start a voice conversation until you end it." |
 | Speech recognition | `SFSpeechRecognizer.requestAuthorization` at `AppleSpeechRecognizer.swift:15` | `NSSpeechRecognitionUsageDescription`, line 34 | yes | **Weak.** It does not say that Apple may process the audio on its servers when the language cannot be recognised on the device (F4a). |
 | Local network | tailnet connection through `URLSessionWebSocketTask` at `Wire.swift:78-80` (the system shows the prompt for local addresses; a tailnet address usually does not) | `NSLocalNetworkUsageDescription`, line 36 | yes | **Weak.** "to read pane screens" understates what the connection does: it also sends what the person types and answers (F4b). |
 | Notifications | `requestAuthorization` at `PhoneNotifications.swift:92`, only if the engine offers push | none needed (notification permission has no usage string) | n/a | The release engine never offers push; no prompt in 0.1.0. |
