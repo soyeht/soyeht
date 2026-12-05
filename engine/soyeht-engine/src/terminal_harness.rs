@@ -63,7 +63,8 @@ impl TerminalHarnessSession {
         rows: u16,
     ) -> Result<(Self, String)> {
         let hook_binding = Binding::generate()?;
-        let settings = terminal_hook_settings(data_directory, &hook_binding)?;
+        let mut settings = terminal_hook_settings(data_directory, &hook_binding)?;
+        crate::agents::auto_mode::add_to(&mut settings);
         let settings = serde_json::to_string(&settings)
             .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?;
         let command = command
@@ -157,6 +158,9 @@ mod tests {
         assert_eq!(handler["args"][1], directory.to_string_lossy().as_ref());
         assert_eq!(handler["args"][2], "__experiment-hook");
         assert_eq!(handler["args"][3], session.hook_binding.expose());
+        // A Claude Code typed in a terminal pane is told what a Soyeht workspace is, as the adapter is.
+        assert_eq!(settings["autoMode"]["environment"][0], "$defaults");
+        assert!(settings.get("permissions").is_none());
         assert_eq!(session.harness.id(), Some(CLAUDE_HARNESS_ID));
         assert_eq!(session.spawn.generation, 7);
 

@@ -13,8 +13,6 @@ const BINDING_ENV: &str = "SOYEHT_MCP_BINDING";
 /// A name no user-level MCP configuration shares, so a harness that also
 /// loads the user's own Soyeht servers still routes this pane's tools here.
 pub(crate) const SERVER_NAME: &str = "soyeht-workspace";
-/// The tools of that server that find and reach another agent pane.
-pub(crate) const MESSAGING_TOOLS: [&str; 2] = ["list_agents", "message_agent"];
 
 pub fn declaration(
     store: &impl TaskStorePort,

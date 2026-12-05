@@ -845,6 +845,27 @@ sending and the retry and confirmation rules are not cut.
 - **A wrapper that hosts every harness behind a pty of its own.** It would make the harness a child of
   Soyeht's program and replace four TUIs' behaviour with ours.
 
+## Messaging in Claude Code's auto mode (2026-12-05)
+
+A Claude Code in auto mode judges each tool call with a classifier that treats only what the person
+typed as sanctioned. The real-harness acceptance of 2026-11-18, and again on main on 2026-12-05,
+showed it refusing the reply to a message another pane sent ("unsanctioned communication"): the ping
+arrived as a prompt, the reply was refused, and nothing was sent. No other harness has such a check.
+
+The fix describes the workspace to the classifier and grants nothing. A session of Claude Code, the
+adapter's (by its Soyeht id or by the name it reports at `initialize`, so an adapter registered under
+another id is included) and one typed in a terminal pane, receives the `autoMode.environment` setting of
+Claude Code's own settings schema (pinned adapter 0.100.0, SDK 0.3.316): the classifier's built-in
+entries (`$defaults`) and one entry saying that this is a Soyeht workspace and that answering a
+message from another pane through the Soyeht MCP server's tools is the person's workflow. The entry
+names the server and not its tools, so a tool that is added or renamed does not make it stale.
+
+It only changes auto mode. In `default`, plan or any stricter mode the harness asks as before, which
+is the protection this ADR relies on, and no `permissions.allow` rule is added, since a rule applies in
+every mode and would override a person who chose a stricter one. In auto mode the classifier still
+judges what a message asks for. The live proof is the real-harness acceptance, step
+`opencode_messages_claude`.
+
 ## What this does not stop
 
 - Any process with a pane's environment acts for that pane (section 1). The command-line path to agent
