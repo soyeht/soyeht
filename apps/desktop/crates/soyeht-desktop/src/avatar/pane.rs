@@ -93,61 +93,66 @@ fn folder_for(root: &std::path::Path, avatar_id: &str) -> Option<PathBuf> {
         .find(|folder| folder.join("avatar.json").is_file())
 }
 
-impl Workbench {
-    /// Looks for the face of the avatar pane `pane_id` once, and reads it off the main thread.
-    pub(crate) fn load_face(&mut self, pane_id: &str, avatar_id: &str, cx: &mut Context<Self>) {
-        let Some(ui) = self
-            .panes
-            .get_mut(pane_id)
-            .and_then(|ui| ui.avatar.as_mut())
-            .filter(|avatar| matches!(avatar.face, FaceSource::Unasked))
-        else {
-            return;
-        };
-        let folder = profile::data_directory_of_profile()
-            .ok()
-            .and_then(|data| folder_for(&data.join(FACES), avatar_id));
-        let Some(folder) = folder else {
-            ui.face = FaceSource::Missing;
-            return;
-        };
-        let conversation = Rc::clone(&ui.conversation);
-        let (owner, palette) = (pane_id.to_owned(), self.theme.palette());
-        let seed = owner
-            .bytes()
-            .fold(0u64, |h, b| h.wrapping_mul(31) ^ u64::from(b));
-        let reading = cx
-            .background_executor()
-            .spawn(async move { load_folder(&folder) });
-        let task = cx.spawn(async move |this, cx| {
-            let loaded = reading.await;
-            let landed = this.update(cx, |this, cx| {
-                this.face_loaded(&owner, loaded, conversation, palette, seed, cx)
-            });
-            if landed.is_err() {
-                // The window went away while the package was being read.
-            }
+/// Looks for the face of the avatar pane `pane_id` once, and reads it off the main thread.
+pub(crate) fn load_face(
+    wb: &mut Workbench,
+    pane_id: &str,
+    avatar_id: &str,
+    cx: &mut Context<Workbench>,
+) {
+    let Some(ui) = wb
+        .panes
+        .get_mut(pane_id)
+        .and_then(|ui| ui.avatar.as_mut())
+        .filter(|avatar| matches!(avatar.face, FaceSource::Unasked))
+    else {
+        return;
+    };
+    let folder = match profile::data_directory_of_profile() {
+        Ok(data) => folder_for(&data.join(FACES), avatar_id),
+        Err(error) => {
+            soyeht_platform::log::failure("desktop.avatar_data_directory_unknown", &error);
+            None
+        }
+    };
+    let Some(folder) = folder else {
+        ui.face = FaceSource::Missing;
+        return;
+    };
+    let conversation = Rc::clone(&ui.conversation);
+    let (owner, palette) = (pane_id.to_owned(), wb.theme.palette());
+    let seed = owner
+        .bytes()
+        .fold(0u64, |h, b| h.wrapping_mul(31) ^ u64::from(b));
+    let reading = cx
+        .background_executor()
+        .spawn(async move { load_folder(&folder) });
+    let task = cx.spawn(async move |this, cx| {
+        let loaded = reading.await;
+        let landed = this.update(cx, |this, cx| {
+            face_loaded(this, &owner, loaded, conversation, palette, seed, cx)
         });
-        ui.face = FaceSource::Loading { _reading: task };
-    }
+        if landed.is_err() {
+            // The window went away while the package was being read.
+        }
+    });
+    ui.face = FaceSource::Loading { _reading: task };
+}
 
-    fn face_loaded(
-        &mut self,
-        pane_id: &str,
-        loaded: Result<super::Avatar, super::LoadError>,
-        conversation: Rc<RefCell<Conversation>>,
-        palette: &'static Palette,
-        seed: u64,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(ui) = self
-            .panes
-            .get_mut(pane_id)
-            .and_then(|ui| ui.avatar.as_mut())
-        else {
-            return;
-        };
-        ui.face = match loaded {
+fn face_loaded(
+    wb: &mut Workbench,
+    pane_id: &str,
+    loaded: Result<super::Avatar, super::LoadError>,
+    conversation: Rc<RefCell<Conversation>>,
+    palette: &'static Palette,
+    seed: u64,
+    cx: &mut Context<Workbench>,
+) {
+    let Some(ui) = wb.panes.get_mut(pane_id).and_then(|ui| ui.avatar.as_mut()) else {
+        return;
+    };
+    ui.face =
+        match loaded {
             Ok(avatar) => FaceSource::Ready(cx.new(|_| {
                 AvatarStage::new(Arc::new(avatar), PaneDriver(conversation), seed, palette)
             })),
@@ -156,8 +161,7 @@ impl Workbench {
                 FaceSource::Failed
             }
         };
-        cx.notify();
-    }
+    cx.notify();
 }
 
 #[cfg(test)]
