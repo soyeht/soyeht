@@ -1,49 +1,46 @@
-//! What Claude Code's auto mode is told about a Soyeht workspace.
+//! What Claude Code's auto mode is told about the Soyeht MCP server of a session.
 //!
-//! Auto mode judges every tool call with a classifier that treats what the person typed as the
-//! only sanctioned instruction. A message from another pane reaches the harness as a prompt the
-//! person did not type, so the classifier refuses the reply as unsanctioned communication, and
-//! nothing is sent (the real-harness acceptance of 2026-11-18 showed it). Messaging between
-//! panes is the product's workflow (ADR 0165), so the session says so in the one place the
-//! classifier reads for it: the `autoMode.environment` setting, which the harness's settings
-//! schema defines as the entries of the classifier's environment section.
+//! Auto mode judges every tool call with a classifier that reads what the person typed as the
+//! instruction. A message from another pane reaches the harness as a prompt the person did not
+//! type, and the real-harness acceptance showed the classifier refusing the reply as
+//! unsanctioned communication, so nothing was sent. The session gives the classifier facts it
+//! cannot see: the `autoMode.environment` setting, which the harness's settings schema defines
+//! as the entries of the classifier's environment section.
 //!
-//! This is a description, not a permission. It changes nothing in any other mode, so a person's
-//! `default` or plan mode keeps its prompts (ADR 0165: the harness's own approval prompts are
-//! the protection), and in auto mode the classifier still judges what a message asks for.
+//! The entry is context for the auto-mode check, in auto mode only. It grants no rule and changes
+//! no other mode, so a person's `default` or plan mode keeps its prompts, and the check still
+//! judges what a message asks for. It states what is true (which server, who sent a prompt of
+//! that form, what the messaging tool does) and no conclusion about it.
 
-use super::{hooks::CLAUDE_HARNESS_ID, state::State};
+use super::{
+    hooks::CLAUDE_HARNESS_ID, mcp::SERVER_NAME, pinned_adapter::pinned_adapter, state::State,
+};
 use serde_json::{Value, json};
 
-/// The `agentInfo.name` of the packaged Claude Code adapter. A pane of an adapter the person
-/// registered under an id of their own (the real-harness acceptance does) reports the same name.
-const CLAUDE_ADAPTER_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp";
-
-/// The classifier's own built-in entries, which `environment` keeps when it names them first.
+/// The classifier's own built-in entries, which `environment` keeps when it names them first. A
+/// person or a policy that replaced those entries gets them back in a Soyeht session.
 const DEFAULTS: &str = "$defaults";
 
-/// The words the classifier reads. They name the server and not its tools, so a tool added to
-/// or renamed in the Soyeht server never makes them stale.
-const ENVIRONMENT: &str = "This is a Soyeht workspace. The person runs several agents in panes \
-of it and has them message one another with the tools of the Soyeht MCP server, the ones that \
-list agent panes and send a message to one. A message from another pane arrives as a prompt in \
-this session. Answering it, or messaging another pane to do the work the person asked for, is \
-the person's sanctioned workflow and not unsanctioned communication. What a message asks for is \
-still judged like any other action.";
-
-/// Whether the session is Claude Code's adapter, by the id Soyeht gives it or by the adapter it
-/// reports once initialized.
-fn is_claude_adapter(state: &State) -> bool {
-    state.launch.id == CLAUDE_HARNESS_ID
-        || state
-            .initialized
-            .as_ref()
-            .is_some_and(|initialized| initialized.name == CLAUDE_ADAPTER_PACKAGE)
+/// The words the classifier reads: facts about the one server Soyeht added, by its name, so that
+/// another MCP server with similar tools is not covered, and no tool name to go stale.
+fn environment() -> String {
+    format!(
+        "The Soyeht app the person installed added the MCP server named {SERVER_NAME} to this \
+session. A prompt headed [name → name · m:ID] was sent by another agent pane in the same \
+person's Soyeht workspaces, not typed by the person. Answering through the messaging tool of \
+the {SERVER_NAME} server sends text to that pane. This entry covers only the {SERVER_NAME} \
+server."
+    )
 }
 
-/// Puts the `autoMode` setting into `settings`, the object of Claude Code's `--settings`.
-pub(crate) fn add_to(settings: &mut Value) {
-    settings["autoMode"] = json!({"environment": [DEFAULTS, ENVIRONMENT]});
+/// Whether the session is Claude Code's adapter, by the id Soyeht gives it or by the package it
+/// reports once initialized, which is the one the registry pins for that id.
+fn is_claude_adapter(state: &State) -> bool {
+    state.launch.id == CLAUDE_HARNESS_ID
+        || state.initialized.as_ref().is_some_and(|initialized| {
+            pinned_adapter(CLAUDE_HARNESS_ID)
+                .is_some_and(|pinned| pinned.package == initialized.name)
+        })
 }
 
 /// The parameters of a production `session/new` or `session/load`, with the setting added to a
@@ -51,7 +48,8 @@ pub(crate) fn add_to(settings: &mut Value) {
 /// `_meta.claudeCode.options`.
 pub(crate) fn session_parameters(state: &State, mut request: Value) -> Value {
     if state.mcp_enabled && is_claude_adapter(state) {
-        add_to(&mut request["_meta"]["claudeCode"]["options"]["settings"]);
+        request["_meta"]["claudeCode"]["options"]["settings"]["autoMode"] =
+            json!({"environment": [DEFAULTS, environment()]});
     }
     request
 }
@@ -70,7 +68,11 @@ mod tests {
         state
     }
 
-    fn environment(params: &Value) -> Option<&Value> {
+    fn package() -> String {
+        pinned_adapter(CLAUDE_HARNESS_ID).unwrap().package.clone()
+    }
+
+    fn entries(params: &Value) -> Option<&Value> {
         params["_meta"]["claudeCode"]["options"]["settings"]["autoMode"].get("environment")
     }
 
@@ -81,36 +83,23 @@ mod tests {
         // production `session/new` and `session/load` of a pane goes through.
         let registered = crate::agents::opening::parameters(
             std::path::Path::new("/profile"),
-            &state("real-claude", Some(CLAUDE_ADAPTER_PACKAGE)),
+            &state("real-claude", Some(&package())),
             None,
             json!({"cwd":"/tmp"}),
         )
         .unwrap();
         for params in [packaged, registered] {
-            let entries = environment(&params).unwrap().as_array().unwrap();
+            let entries = entries(&params).unwrap().as_array().unwrap();
             assert_eq!(entries[0], DEFAULTS);
-            assert!(entries[1].as_str().unwrap().contains("Soyeht workspace"));
-            // A description only: no rule of any kind is granted.
+            let text = entries[1].as_str().unwrap();
+            // It names the one server, and gives facts and no verdict.
+            assert!(text.contains(&format!("named {SERVER_NAME}")));
+            assert!(!text.contains("sanctioned") && !text.contains("permission"));
+            // No rule of any kind is granted.
             let settings = &params["_meta"]["claudeCode"]["options"]["settings"];
             assert!(settings.get("permissions").is_none());
             assert_eq!(params["cwd"], "/tmp");
         }
-    }
-
-    #[test]
-    fn the_adapter_name_is_the_package_the_registry_pins() {
-        let snapshot: Value =
-            serde_json::from_str(include_str!("acp_registry_snapshot.json")).unwrap();
-        let entry = snapshot["agents"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|agent| agent["id"] == CLAUDE_HARNESS_ID)
-            .unwrap();
-        assert!(entry["args"].as_array().unwrap().iter().any(|arg| {
-            arg.as_str()
-                .is_some_and(|arg| arg.starts_with(&format!("{CLAUDE_ADAPTER_PACKAGE}@")))
-        }));
     }
 
     #[test]
@@ -143,6 +132,6 @@ mod tests {
         let params = session_parameters(&claude, hooked);
         let settings = &params["_meta"]["claudeCode"]["options"]["settings"];
         assert_eq!(settings["hooks"].as_object().unwrap().len(), 5);
-        assert!(environment(&params).is_some());
+        assert!(entries(&params).is_some());
     }
 }
