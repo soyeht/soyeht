@@ -61,14 +61,25 @@ pub(crate) fn claude_hook_parameters(
     if state.launch.id != CLAUDE_HARNESS_ID {
         return Ok(params);
     }
-    params["_meta"] = json!({
-        "claudeCode":{
-            "options":{
-                "settings":terminal_hook_settings(data_directory, &state.hook_binding)?
-            }
-        }
-    });
+    let mut settings = terminal_hook_settings(data_directory, &state.hook_binding)?;
+    if state.mcp_enabled {
+        settings["permissions"] = messaging_permissions();
+    }
+    params["_meta"] = json!({"claudeCode":{"options":{"settings":settings}}});
     Ok(params)
+}
+
+/// Allow rules for the two tools that reach another pane. Messaging is autonomous by design
+/// (ADR 0165, rule 4), and Claude Code's auto mode refuses the reply to a message that came
+/// from another pane as unsanctioned communication, since the person did not type it. A rule
+/// that names the tool is settled before that check; every other tool keeps the mode's own
+/// policy.
+fn messaging_permissions() -> Value {
+    let allow: Vec<String> = super::mcp::MESSAGING_TOOLS
+        .iter()
+        .map(|tool| format!("mcp__{}__{tool}", super::mcp::SERVER_NAME))
+        .collect();
+    json!({ "allow": allow })
 }
 
 pub(crate) fn terminal_hook_settings(
@@ -272,6 +283,30 @@ mod tests {
         let plain =
             claude_hook_parameters(Path::new("/profile"), &other, json!({"cwd":"/tmp"})).unwrap();
         assert!(plain.get("_meta").is_none());
+    }
+
+    #[test]
+    fn claude_session_may_reach_other_panes_without_the_auto_mode_check() {
+        // Auto mode refuses the reply to a message another pane sent; the rule settles it first.
+        let mut claude = state(CLAUDE_HARNESS_ID);
+        let params =
+            claude_hook_parameters(Path::new("/profile"), &claude, json!({"cwd":"/tmp"})).unwrap();
+        let settings = &params["_meta"]["claudeCode"]["options"]["settings"];
+        assert_eq!(
+            settings["permissions"]["allow"],
+            json!([
+                "mcp__soyeht-workspace__list_agents",
+                "mcp__soyeht-workspace__message_agent"
+            ])
+        );
+
+        // A pane without the Soyeht server has no tool to allow.
+        claude.mcp_enabled = false;
+        let params =
+            claude_hook_parameters(Path::new("/profile"), &claude, json!({"cwd":"/tmp"})).unwrap();
+        let settings = &params["_meta"]["claudeCode"]["options"]["settings"];
+        assert!(settings.get("permissions").is_none());
+        assert!(settings.get("hooks").is_some());
     }
 
     #[test]
