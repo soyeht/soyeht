@@ -709,7 +709,7 @@ fn with_an_avatar() -> State {
 }
 
 #[test]
-fn the_avatar_pane_is_the_chief_of_a_workspace_that_has_an_avatar_and_is_found_again_by_name() {
+fn the_avatar_pane_is_the_chief_of_a_workspace_that_has_an_avatar() {
     let state = with_an_avatar();
     let chief = state
         .panes()
@@ -722,7 +722,6 @@ fn the_avatar_pane_is_the_chief_of_a_workspace_that_has_an_avatar_and_is_found_a
         .find(|pane| pane.pane_id == "a2")
         .unwrap();
     assert!(state.avatar_binding_of(chief).is_some());
-    assert_eq!(state.avatar_name_of(chief), Some("Ada"));
     assert!(state.avatar_binding_of(worker).is_none());
 }
 
@@ -747,7 +746,7 @@ fn an_avatar_that_changes_or_goes_with_its_workspace_is_followed() {
         .iter()
         .find(|pane| pane.pane_id == "c1")
         .unwrap();
-    assert_eq!(state.avatar_name_of(chief), Some("Ada Lovelace"));
+    assert!(state.avatar_binding_of(chief).is_some());
     state.apply(notification(
         EventName::WorkspaceClosed,
         json!({"workspaceId": "w1", "eventId": "3", "at": "2026-12-05T10:00:00Z"}),

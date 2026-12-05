@@ -587,14 +587,6 @@ impl State {
         self.avatars.binding_of(pane)
     }
 
-    /// The avatar's name, for the pane that has it.
-    pub fn avatar_name_of(&self, pane: &soyeht_protocol::Pane) -> Option<&str> {
-        let binding = self.avatars.binding_of(pane)?;
-        self.avatars
-            .avatar(&binding.avatar_id)
-            .map(|avatar| avatar.name.as_str())
-    }
-
     /// The command that reads the newest page of a pane that is shown again with less than a page
     /// held, once each time it is shown.
     pub fn refill_transcript(&mut self, pane_id: &str) -> Option<Command> {
