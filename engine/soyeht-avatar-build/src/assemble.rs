@@ -1,0 +1,277 @@
+//! The package from what the build found: the base picture, the atlas of the nine mouth
+//! drawings, the eight eye patches, the mouth model and the warp, with every file as bytes and
+//! the document that names them. The package passes the loader of `soyeht-avatar` before the
+//! build says it is done (`Built::check`).
+
+use crate::composite::Composited;
+use crate::error::{Error, Result};
+use crate::geometry::{Ellipse, Geometry};
+use crate::mouth_mesh::{Lips, parts};
+use crate::picture::Picture;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use soyeht_avatar::{
+    ActingTune, AssetInfo, Atlas, EYE_IDS, FORMAT, FileDecl, MouthModel, Package, Patch, Size,
+    VERSION, png_size,
+};
+use soyeht_platform::fs::{WriteMode, write_atomic};
+use std::{fs, path::Path};
+
+/// The atlas has the nine drawings in a grid this many columns wide.
+const ATLAS_COLUMNS: u32 = 3;
+const ATLAS_ROWS: u32 = 3;
+/// An eye patch is the changed box grown by this much, so a feathered edge is inside it.
+const PATCH_MARGIN: u32 = 2;
+
+/// The file of the document in a package folder.
+pub const DOCUMENT: &str = "avatar.json";
+
+/// A package ready to be written: the document and the pictures it lists, each as the bytes of
+/// its file, with the path it has inside the folder.
+pub struct Built {
+    pub package: Package,
+    pub files: Vec<(String, Vec<u8>)>,
+    /// What each frame needed to become the source plus its own change: how far it was moved to
+    /// line up, and how many pixels of it differ from the source.
+    pub frames: Vec<FrameReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FrameReport {
+    pub id: String,
+    pub shift: [f64; 2],
+    #[serde(rename = "changedPixels")]
+    pub changed_pixels: u32,
+}
+
+impl Built {
+    /// The document as the bytes of `avatar.json`.
+    pub fn document(&self) -> Result<Vec<u8>> {
+        #[derive(Serialize)]
+        struct Document<'a>(&'a Package);
+        serde_json::to_vec(&Document(&self.package))
+            .map_err(|_| Error::Picture("a package that cannot be written"))
+    }
+
+    /// What a loader knows of each picture of the package: its path, its bytes and its size.
+    pub fn assets(&self) -> Vec<AssetInfo> {
+        self.files
+            .iter()
+            .map(|(path, bytes)| AssetInfo {
+                path: path.clone(),
+                bytes: bytes.len() as u64,
+                size: png_size(bytes),
+            })
+            .collect()
+    }
+
+    /// The hash of the package: the SHA-256 of the lines `path`, then the SHA-256 of the file, for
+    /// every file of the folder (the document `avatar.json` among them) in the order of their
+    /// paths. It changes when any byte of any file does.
+    pub fn hash(&self) -> Result<String> {
+        let hex = |bytes: &[u8]| -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        let mut lines: Vec<(String, String)> = self
+            .files
+            .iter()
+            .map(|(path, bytes)| (path.clone(), hex(bytes)))
+            .collect();
+        lines.push((DOCUMENT.to_owned(), hex(&self.document()?)));
+        lines.sort();
+        let listing: String = lines.iter().map(|(p, h)| format!("{p}\n{h}\n")).collect();
+        Ok(hex(listing.as_bytes()))
+    }
+
+    /// Writes the package into `folder` (made when it is not there): the pictures first and the
+    /// document last, so a reader that finds the document finds every picture it lists.
+    pub fn write(&self, folder: &Path) -> Result<()> {
+        for (path, bytes) in &self.files {
+            let target = folder.join(path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            write_atomic(&target, bytes, WriteMode::KeepPermissions)?;
+        }
+        write_atomic(
+            &folder.join(DOCUMENT),
+            &self.document()?,
+            WriteMode::KeepPermissions,
+        )?;
+        Ok(())
+    }
+
+    /// Loads the package the way a client does: the document against the sizes of the files. The
+    /// build fails rather than write a package no renderer would accept.
+    pub fn check(&self) -> Result<()> {
+        let assets = self.assets();
+        let document = self.document()?;
+        let text = String::from_utf8(document)
+            .map_err(|_| Error::Picture("a document that is not text"))?;
+        Package::load(&text, &assets)
+            .map(|_| ())
+            .map_err(Error::Package)
+    }
+}
+
+/// The box of the pixels that differ between two pictures of the same size, or `None` when they
+/// are the same: `x, y, width, height`.
+fn changed_box(a: &Picture, b: &Picture) -> Option<[u32; 4]> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+    for y in 0..a.height {
+        for x in 0..a.width {
+            if a.pixel(x, y) != b.pixel(x, y) {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    (x1 >= x0 && y1 >= y0).then(|| [x0, y0, x1 - x0 + 1, y1 - y0 + 1])
+}
+
+/// The patch of an eye frame: the box in which it differs from the base, a little larger. A frame
+/// that does not differ at all (a model that gave back the picture) is a patch of the place the
+/// eyes are, so the package still lists all eight.
+fn eye_patch(base: &Picture, frame: &Picture, eyes: &[Ellipse; 2]) -> Result<([u32; 4], Picture)> {
+    let [x, y, w, h] = changed_box(base, frame).unwrap_or_else(|| {
+        let left = eyes
+            .iter()
+            .map(|e| e.cx - e.rx)
+            .fold(f64::INFINITY, f64::min);
+        let top = eyes
+            .iter()
+            .map(|e| e.cy - e.ry)
+            .fold(f64::INFINITY, f64::min);
+        let right = eyes
+            .iter()
+            .map(|e| e.cx + e.rx)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bottom = eyes
+            .iter()
+            .map(|e| e.cy + e.ry)
+            .fold(f64::NEG_INFINITY, f64::max);
+        [
+            left as u32,
+            top as u32,
+            (right - left) as u32,
+            (bottom - top) as u32,
+        ]
+    });
+    let x0 = x.saturating_sub(PATCH_MARGIN);
+    let y0 = y.saturating_sub(PATCH_MARGIN);
+    let x1 = (x + w + PATCH_MARGIN).min(base.width);
+    let y1 = (y + h + PATCH_MARGIN).min(base.height);
+    let rect = [x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)];
+    Ok((rect, frame.crop(rect)?))
+}
+
+/// The atlas: the crop of each of the nine drawings, side by side in the order of the shapes.
+fn atlas(drawings: &[&Picture], crop: [u32; 4]) -> Result<Picture> {
+    let [x, y, w, h] = crop;
+    let mut out = Picture::new(w * ATLAS_COLUMNS, h * ATLAS_ROWS);
+    for (i, drawing) in drawings.iter().enumerate() {
+        let cell = drawing.crop([x, y, w, h])?;
+        let (ox, oy) = (
+            (i as u32 % ATLAS_COLUMNS) * w,
+            (i as u32 / ATLAS_COLUMNS) * h,
+        );
+        for row in 0..h {
+            for col in 0..w {
+                out.set_pixel(ox + col, oy + row, cell.pixel(col, row));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What the build knows when it assembles.
+pub(crate) struct Parts<'a> {
+    pub source: &'a Picture,
+    pub geometry: &'a Geometry,
+    /// The nine mouth drawings, `rest` first (the source itself), and the lip contours found in each.
+    pub mouth: Vec<(&'a Picture, Lips)>,
+    /// The eight eye frames by id.
+    pub eyes: Vec<(&'static str, &'a Composited)>,
+    pub frames: Vec<FrameReport>,
+}
+
+pub(crate) fn assemble(parts_in: &Parts<'_>) -> Result<Built> {
+    let source = parts_in.source;
+    let geometry = parts_in.geometry;
+    let [bx, by, bw, bh] = geometry.mouth_box();
+    geometry.mouth_box_inside(source.width, source.height)?;
+    let crop = [bx as u32, by as u32, bw as u32, bh as u32];
+    let drawings: Vec<&Picture> = parts_in.mouth.iter().map(|(p, _)| *p).collect();
+    let lips: Vec<Lips> = parts_in.mouth.iter().map(|(_, l)| l.clone()).collect();
+    let mesh = parts(&lips, geometry.boundary(), [bx, by, bw, bh]);
+    let atlas_picture = atlas(&drawings, crop)?;
+    let mut files = vec![
+        ("base.png".to_owned(), source.encode()?),
+        ("mouth_atlas.png".to_owned(), atlas_picture.encode()?),
+    ];
+    let mut decls = vec![
+        FileDecl {
+            path: "base.png".into(),
+            width: source.width,
+            height: source.height,
+        },
+        FileDecl {
+            path: "mouth_atlas.png".into(),
+            width: atlas_picture.width,
+            height: atlas_picture.height,
+        },
+    ];
+    let mut patches = Vec::new();
+    let ellipses = geometry.eye_ellipses();
+    for id in EYE_IDS {
+        let Some((_, frame)) = parts_in.eyes.iter().find(|(name, _)| *name == id) else {
+            return Err(Error::MissingFrame(id.to_owned()));
+        };
+        let (rect, picture) = eye_patch(source, &frame.picture, &ellipses)?;
+        let path = format!("eyes/{id}.png");
+        files.push((path.clone(), picture.encode()?));
+        decls.push(FileDecl {
+            path: path.clone(),
+            width: rect[2],
+            height: rect[3],
+        });
+        patches.push(Patch {
+            id: id.to_owned(),
+            file: path,
+            rect,
+        });
+    }
+    let package = Package {
+        format: FORMAT.to_owned(),
+        version: VERSION.to_owned(),
+        canvas: Size {
+            width: source.width,
+            height: source.height,
+        },
+        files: decls,
+        base: "base.png".to_owned(),
+        mouth: MouthModel {
+            atlas: Atlas {
+                file: "mouth_atlas.png".to_owned(),
+                columns: ATLAS_COLUMNS,
+                rows: ATLAS_ROWS,
+            },
+            parts: mesh,
+        },
+        eyes: patches,
+        warp: geometry.warp((source.width, source.height)),
+        acting: ActingTune::default(),
+    };
+    let built = Built {
+        package,
+        files,
+        frames: parts_in.frames.clone(),
+    };
+    built.check()?;
+    Ok(built)
+}

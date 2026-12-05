@@ -1,7 +1,7 @@
 # ADR 0166: A workspace is a project with one avatar agent
 
 - Status: proposed, and being built by slices (slices 1, 3, 6 and 13 are merged, slice 2 is in review,
-  the others are not started). The owner decided on 2026-11-14 that it is required for 0.1.0
+  slice 9b part 1, the build in Rust, is in review, the others are not started). The owner decided on 2026-11-14 that it is required for 0.1.0
 - Date: 2026-11-14; revised 2026-11-15 with the owner's decisions on the image model (see "Owner
   decisions") and the lab's measurements; slice 2 (this change) added `project.folder.create`, which the
   folder flow needs and the text below did not name, and chose the persona channel by measurement; slice 1 (PR #265) moved the build call, the package read, the
@@ -466,14 +466,14 @@ unverified.
 | Qwen-Image-Edit and Qwen-Image-Edit-2509 | Apache-2.0 (model cards read 2026-11-14) | A catalogue entry. The weights are never bundled; they run on the person's or their provider's machine. |
 | **Qwen-Image 2.1 (what the lab used, `qwen_image_2.1_int8_convrot`)** | Qwen Research License Agreement, release 2026-09-20 (model card and `LICENSE` read 2026-11-14): grants use, copying and modification "for non-commercial purposes only", defined as research or evaluation; commercial use needs a separate license from the vendor; recipients get a copy of the agreement and a notice; the agreement is under Chinese law | **A known point, decided by the owner on 2026-11-15**: the project's own presets, tests and build path use it (see "Owner decisions" for his reasons). Its catalogue descriptor carries the license name and flag like every other entry. The weights are never bundled. |
 | Image providers (cloud) | Their terms | Each catalogue entry shows its license name and flag; the person who builds with a cloud provider uses their own key and its terms. |
-| MediaPipe Face Landmarker and selfie multiclass models | MediaPipe code Apache-2.0 (`LICENSE` read 2026-11-14); the model files' license is from the lab notes, not re-read | Ship (the build tool, as ONNX or the original format, conversion to be confirmed). |
+| MediaPipe Face Landmarker (the BlazeFace detector and the 478-point face mesh, as ONNX files of `t9749/mediapipe-face-landmarker-onnx`, commit `5c3cc92b`) and the selfie multiclass model | MediaPipe code Apache-2.0 (`LICENSE` read 2026-11-14); the ONNX files' model card says `license: apache-2.0` and that they are tf2onnx conversions of the models inside Google's `face_landmarker.task` (read 2026-12-05); the selfie model is not used | Ship the two face networks as a download after the person's request, pinned by commit and checked by SHA-256 (`scripts/third_party/models.json`, slice 9b). The selfie model is not in the plan. |
 | NVIDIA Audio2Face-3D | SDK MIT; weights NVIDIA Open Model License (commercial allowed, to be read); NVIDIA GPU only | Not in the plan. |
 | HeadAudio, HeadTTS, three.js, three-vrm | MIT | Not in the plan. |
 | TalkingHead avatars (`brunette`, `avaturn`, `avatarsdk`) | CC BY-NC or other non-commercial | **Never ship.** `mpfb` is CC0. |
 | Live2D Cubism, OVRLipSync, Wav2Lip | Live2D's free tier excludes products that load user-made models; the others are non-commercial | Do not use. |
 | See-through (layer decomposition) | code Apache-2.0, **weights license not stated** | Not a dependency (avatar B, later). |
 | MuseTalk, LatentSync and other neural talking heads | not examined | Not tried; out of scope. |
-| `ort` (onnxruntime), `cpal`, whisper-rs | `ort` is MIT (`LICENSE-MIT` read 2026-11-14, dual-licensed); `cpal` and whisper-rs not read, to be confirmed by the notices check when added | Allowed class. |
+| `ort` (onnxruntime), `cpal`, whisper-rs | `ort` is MIT or Apache-2.0 (`LICENSE-MIT` read 2026-11-14, dual-licensed), and the ONNX Runtime it links statically is MIT (slice 9b links it through the crate's prebuilt library, checked against the checksum the crate carries); `cpal` and whisper-rs not read, to be confirmed by the notices check when added | Allowed class. |
 
 ## Risks
 
@@ -573,7 +573,7 @@ ComfyUI server and on a real cloud service, are owed when the GPU host is back.
 
 Not built, and not measured: the preset pack (the GPU host was not available), the thresholds of
 the check (they are data in `frames.json` and are set from the first real outputs), and the cost
-per image of a cloud entry. `check` has no landmark test; it arrives with the build of slice 9b.
+per image of a cloud entry. `check` has no landmark test; it arrives with the build of slice 9b (now built: `check` says whether a face is found).
 Delivering the skill to the build pane is the build job's (slices 1 and 2).
 
 ## Questions for the owner
@@ -608,3 +608,29 @@ Still open. Each one is **assumed until the owner answers**, with the recommenda
   `soyeht-protocol`), a Swift runtime, a CLI command group and a skill.
 - Two implementations of the mouth and turn logic exist and are tied by vectors, the repository's rule.
 - Windows and Linux get their first audio code; the cost is the largest single unknown after the animation.
+
+## Slice 9b, part 1: what was built
+
+`soyeht avatar build`, `models` and the landmark test of `check`, in the crate `soyeht-avatar-build`
+(`docs/avatar-build.md`); the engine's side of a build (the call that starts it, its state and failure kind,
+the package hash, the progress event, the ranged read of a ready package) is part 2.
+
+- Landmarks come from two ONNX networks of the MediaPipe Face Landmarker through `ort`, linked
+  statically; the models are installed on request, pinned by commit and SHA-256. The runtime and the
+  detector, the region of interest and the projection are our own code (about 250 lines).
+- The lab's hand-set constants became shares of the lips' width, the eye-to-mouth distance and the
+  height of the oval, and the avatar A comes back from its landmarks to within a few pixels
+  (`tests/lab_avatar.rs`). The mouth model has the lab's topology (221 vertices, 160, 120 and 60
+  triangles).
+- The build composites each frame over the source (the lab's method, ported: line up, match the tone,
+  take only what differs inside the region, feather), so the frames an image model redraws can be used
+  as they come. The first package of a real face showed a defect of the desktop rasteriser (a triangle
+  walked clockwise read the texels of the wrong corners, PR #304).
+- The two resting mouths are not read by the build: format 0.1 has them as parameters, not pictures.
+- Measured on avatar A and the spike's three faces: see "How good is it" in `docs/avatar-build.md`. The
+  owner's look test of the photo-like faces has not been done.
+- The format stays 0.x: the Swift and the desktop renderers and the build have now all consumed it, but
+  the engine's side of a build (part 2) and the phone's fetch have not.
+
+The converted models are one person's repository on the model host, pinned by commit; a mirror under
+the project's control is a follow-up for the owner (as for the voice models of slice 7).

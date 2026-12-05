@@ -1,0 +1,27 @@
+[package]
+name = "soyeht-avatar-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The ONNX runtime is linked statically from the prebuilt library the crate downloads at build
+# time and checks against the checksum it carries, so a computer that builds an avatar needs no
+# other runtime file. Only the models are fetched when the person asks (`models`).
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "download-binaries", "tls-rustls"] }
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+soyeht-avatar = { path = "../soyeht-avatar" }
+soyeht-platform = { path = "../soyeht-platform" }
+soyeht-process = { path = "../soyeht-process" }
+soyeht-protocol = { path = "../soyeht-protocol" }
+
+[dev-dependencies]
+soyeht-platform = { path = "../soyeht-platform", features = ["test-support"] }
+
+[lints]
+workspace = true

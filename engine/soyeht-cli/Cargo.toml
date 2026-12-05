@@ -11,6 +11,7 @@ name = "soyeht"
 path = "src/main.rs"
 
 [dependencies]
+soyeht-avatar-build = { path = "../soyeht-avatar-build" }
 soyeht-image = { path = "../soyeht-image" }
 soyeht-platform = { path = "../soyeht-platform" }
 soyeht-protocol = { path = "../soyeht-protocol" }

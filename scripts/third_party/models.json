@@ -59,6 +59,26 @@
         "adapted in ChinesePhonemizer.swift of the KokoroTTS target of speech-swift, which is linked but offers no language but English",
         "license: as stated by the comment of ChinesePhonemizer.swift in the pinned revision; the upstream license file was not read"
       ]
+    },
+    {
+      "name": "MediaPipe Face Landmarker as ONNX (t9749/mediapipe-face-landmarker-onnx): BlazeFace short-range face detector and the 478-point face mesh",
+      "version": "5c3cc92b90fee044d05504404ed52983b3fd8eab",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/t9749/mediapipe-face-landmarker-onnx",
+      "notes": [
+        "the two face networks that `soyeht avatar build` and `soyeht avatar check` read, downloaded after the person runs `soyeht avatar models install` and never bundled; fetched at this commit and checked against the SHA-256 and the size of each file (soyeht-avatar-build, models.rs)",
+        "license: the model card metadata (license: apache-2.0), which says the files are tf2onnx conversions of the models inside Google's face_landmarker.task (float16, Apache-2.0), read on 2026-12-05; the repository is one person's, a mirror under the project's control is a follow-up for the owner"
+      ]
+    },
+    {
+      "name": "ONNX Runtime (static library of the ort crate)",
+      "version": "1.24.2",
+      "license": "MIT",
+      "url": "https://github.com/microsoft/onnxruntime",
+      "notes": [
+        "linked statically into `soyeht` (soyeht-avatar-build) from the prebuilt library that the ort-sys crate downloads when it is built and checks against the checksum it carries (ort-sys 2.0.0-rc.12, build/download/dist.txt); the library is Microsoft's ONNX Runtime, MIT",
+        "license: the ort crate is MIT or Apache-2.0 (its LICENSE-MIT, read 2026-11-14); the ONNX Runtime's MIT license was not re-read: the repository could not be reached on 2026-12-05"
+      ]
     }
   ]
 }
