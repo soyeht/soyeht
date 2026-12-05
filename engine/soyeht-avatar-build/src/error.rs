@@ -54,30 +54,30 @@ impl Error {
 }
 
 impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(kind) => write!(formatter, "A file could not be read or written ({kind})"),
-            Self::Picture(reason) => write!(formatter, "A picture cannot be used: {reason}"),
-            Self::MissingFrame(id) => write!(formatter, "The folder has no picture for the frame {id}"),
+            Self::Io(kind) => write!(f, "A file could not be read or written: {kind}"),
+            Self::Picture(reason) => write!(f, "A picture cannot be used: {reason}"),
+            Self::MissingFrame(id) => write!(f, "The folder has no picture for the frame {id}"),
             Self::FrameSize(id) => {
-                write!(formatter, "The frame {id} is not the size of the source picture")
+                write!(f, "The frame {id} is not the size of the source picture")
             }
-            Self::NoFace(frame) => write!(formatter, "No face was found in {frame}"),
-            Self::FaceTooSmall => formatter.write_str(
+            Self::NoFace(frame) => write!(f, "No face was found in {frame}"),
+            Self::FaceTooSmall => f.write_str(
                 "The face is too small in the picture: use one where it fills at least a third of the height",
             ),
-            Self::FaceNearEdge => formatter.write_str(
+            Self::FaceNearEdge => f.write_str(
                 "The face is too near an edge of the picture: leave room around it",
             ),
             Self::ModelMissing(id) => write!(
-                formatter,
+                f,
                 "The face model {id} is not installed: run `soyeht avatar models install`"
             ),
-            Self::ModelChecksum(id) => write!(formatter, "The face model {id} is not the file that was pinned"),
-            Self::ModelDownload(reason) => write!(formatter, "The face models could not be downloaded: {reason}"),
-            Self::Runtime(reason) => write!(formatter, "The model runtime failed: {reason}"),
+            Self::ModelChecksum(id) => write!(f, "The face model {id} is not the file that was pinned"),
+            Self::ModelDownload(reason) => write!(f, "The face models could not be downloaded: {reason}"),
+            Self::Runtime(reason) => write!(f, "The model runtime failed: {reason}"),
             Self::Package(error) => write!(
-                formatter,
+                f,
                 "The package the build made fails the load rules ({} at {})",
                 error.kind.as_str(),
                 error.at
@@ -86,12 +86,12 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
-
 impl From<io::Error> for Error {
-    fn from(error: io::Error) -> Self {
-        Self::Io(error.kind())
+    fn from(source: io::Error) -> Self {
+        Self::Io(source.kind())
     }
 }
+
+impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;

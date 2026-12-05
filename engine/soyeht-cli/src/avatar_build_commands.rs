@@ -15,10 +15,10 @@ use soyeht_avatar_build::{
     Built, FaceModel, Inputs, ModelLandmarker, Progress, build, face_found, models,
 };
 use soyeht_cli::{Error, Result};
-use soyeht_platform::fs::read_regular_under;
+use soyeht_platform::{fs::read_regular_under, log};
 use soyeht_protocol::limits;
 use std::{
-    io::{self, Write as _},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -31,7 +31,10 @@ pub fn models_command(directory: &Path, rest: &[&str]) -> Result<Value> {
         ["install"] => {
             models::install(directory, |model| {
                 // The person asked for the install: say what is being fetched.
-                eprintln!("{}", json!({"installing": model.id, "bytes": model.bytes}));
+                log::event(
+                    "avatar.model_install",
+                    &[("model", model.id), ("bytes", &model.bytes.to_string())],
+                );
             })?;
             Ok(status(directory))
         }
@@ -98,7 +101,9 @@ pub fn face_of(directory: &Path, image: &Path) -> Value {
     match looked {
         Ok(found) => json!({"checked": true, "found": found}),
         Err(Error::AvatarBuild(error)) => json!({"checked": false, "reason": error.kind()}),
-        Err(_) => json!({"checked": false, "reason": "io"}),
+        Err(other) => {
+            json!({"checked": false, "reason": other.io_kind().map_or("unreadable", |_| "io")})
+        }
     }
 }
 
@@ -113,12 +118,16 @@ fn read_picture(path: &Path) -> Result<Vec<u8>> {
     Ok(read_regular_under(root, Path::new(name), PICTURE_BYTES)?)
 }
 
+/// One step of the build, as a log line on standard error (`--progress true`).
 fn report(step: Progress) {
-    let line = json!({"stage": step.stage, "done": step.done, "total": step.total});
-    // A progress line is best effort: a closed pipe does not stop the build.
-    if writeln!(io::stderr(), "{line}").is_err() {
-        // Nothing to do: the reader went away.
-    }
+    log::event(
+        "avatar.build_step",
+        &[
+            ("stage", step.stage),
+            ("done", &step.done.to_string()),
+            ("total", &step.total.to_string()),
+        ],
+    );
 }
 
 fn summary(built: &Built, out: &Path) -> Result<Value> {

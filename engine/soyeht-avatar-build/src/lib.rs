@@ -26,5 +26,7 @@ pub use assemble::{Built, DOCUMENT, FrameReport};
 pub use build::{CANVAS_SIDE, Inputs, Landmarker, ModelLandmarker, Progress, build, face_found};
 pub use detect::FaceModel;
 pub use error::{Error, Result};
-pub use landmarks::{Landmarks, POINTS};
+pub use landmarks::{
+    BROW_LEFT, BROW_RIGHT, EYE_LEFT, EYE_RIGHT, LIPS_IN, LIPS_OUT, Landmarks, OVAL, POINTS,
+};
 pub use picture::Picture;

@@ -7,30 +7,22 @@
 
 mod common;
 
-use soyeht_avatar_build::{Inputs, Landmarks, POINTS, build};
+use soyeht_avatar_build::{
+    BROW_LEFT, BROW_RIGHT, EYE_LEFT, EYE_RIGHT, Inputs, LIPS_IN, LIPS_OUT, Landmarks, OVAL, POINTS,
+    build,
+};
 use std::collections::VecDeque;
 
 /// The points the file keeps, in the order it keeps them: the oval, the outer and the inner lips,
 /// the two eyes and the two brows.
 const ORDER: [&[usize]; 7] = [
-    &[
-        10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
-        152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
-    ],
-    &[
-        61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185,
-    ],
-    &[
-        78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191,
-    ],
-    &[
-        33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246,
-    ],
-    &[
-        263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466,
-    ],
-    &[107, 66, 105, 63, 70, 46, 53, 52, 65, 55],
-    &[336, 296, 334, 293, 300, 276, 283, 282, 295, 285],
+    &OVAL,
+    &LIPS_OUT,
+    &LIPS_IN,
+    &EYE_LEFT,
+    &EYE_RIGHT,
+    &BROW_LEFT,
+    &BROW_RIGHT,
 ];
 
 fn lab_landmarks() -> Vec<Landmarks> {

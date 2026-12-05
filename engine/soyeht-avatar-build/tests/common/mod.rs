@@ -4,32 +4,16 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use soyeht_avatar_build::{Landmarker, Landmarks, POINTS, Picture, Result};
+use soyeht_avatar_build::{
+    BROW_LEFT, BROW_RIGHT, EYE_LEFT, EYE_RIGHT, LIPS_IN, LIPS_OUT, Landmarker, Landmarks, OVAL,
+    POINTS, Picture, Result,
+};
 use std::collections::VecDeque;
 
 pub const SIDE: u32 = 640;
 pub const CENTRE: [f64; 2] = [320.0, 330.0];
 /// The width of the lips of the made-up face, in pixels.
 pub const MOUTH: f64 = 120.0;
-
-const LIPS_OUT: [usize; 20] = [
-    61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185,
-];
-const LIPS_IN: [usize; 20] = [
-    78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191,
-];
-const EYE_LEFT: [usize; 16] = [
-    33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246,
-];
-const EYE_RIGHT: [usize; 16] = [
-    263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466,
-];
-const BROW_LEFT: [usize; 10] = [107, 66, 105, 63, 70, 46, 53, 52, 65, 55];
-const BROW_RIGHT: [usize; 10] = [336, 296, 334, 293, 300, 276, 283, 282, 295, 285];
-const OVAL: [usize; 36] = [
-    10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
-    148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
-];
 
 /// How open and how wide a drawing of the mouth is: the half width of the lips, the half height of
 /// the inner contour (0 is closed) and the thickness of the lips.

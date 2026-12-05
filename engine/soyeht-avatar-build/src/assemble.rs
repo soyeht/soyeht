@@ -53,6 +53,18 @@ impl Built {
             .map_err(|_| Error::Picture("a package that cannot be written"))
     }
 
+    /// What a loader knows of each picture of the package: its path, its bytes and its size.
+    pub fn assets(&self) -> Vec<AssetInfo> {
+        self.files
+            .iter()
+            .map(|(path, bytes)| AssetInfo {
+                path: path.clone(),
+                bytes: bytes.len() as u64,
+                size: png_size(bytes),
+            })
+            .collect()
+    }
+
     /// The hash of the package: the SHA-256 of the lines `path`, then the SHA-256 of the file, for
     /// every file of the folder (the document `avatar.json` among them) in the order of their
     /// paths. It changes when any byte of any file does.
@@ -95,15 +107,7 @@ impl Built {
     /// Loads the package the way a client does: the document against the sizes of the files. The
     /// build fails rather than write a package no renderer would accept.
     pub fn check(&self) -> Result<()> {
-        let assets: Vec<AssetInfo> = self
-            .files
-            .iter()
-            .map(|(path, bytes)| AssetInfo {
-                path: path.clone(),
-                bytes: bytes.len() as u64,
-                size: png_size(bytes),
-            })
-            .collect();
+        let assets = self.assets();
         let document = self.document()?;
         let text = String::from_utf8(document)
             .map_err(|_| Error::Picture("a document that is not text"))?;

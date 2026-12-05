@@ -16,6 +16,17 @@ const LEAST_OPAQUE: u8 = 224;
 /// What the decoder may allocate for one picture (bytes).
 const DECODE_BUDGET: usize = 128 * 1024 * 1024;
 
+/// The colour and the opacity of one pixel of 1 to 4 samples: gray, gray with alpha, RGB, RGBA.
+fn split_alpha(pixel: &[u8]) -> ([u8; 3], u8) {
+    match *pixel {
+        [gray] => ([gray; 3], u8::MAX),
+        [gray, alpha] => ([gray; 3], alpha),
+        [red, green, blue] => ([red, green, blue], u8::MAX),
+        [red, green, blue, alpha] => ([red, green, blue], alpha),
+        _ => ([0; 3], 0),
+    }
+}
+
 /// An 8-bit RGB picture. A picture that carries transparency is refused when it is read: a face
 /// on a see-through background has no colour to draw there.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,36 +60,22 @@ impl Picture {
         if width == 0 || height == 0 || width > MAX_INPUT_SIDE || height > MAX_INPUT_SIDE {
             return Err(Error::Picture("empty or larger than the library takes"));
         }
-        let size = reader
-            .output_buffer_size()
-            .ok_or(Error::Picture("larger than memory allows"))?;
-        let mut buffer = vec![0; size];
-        let frame = reader.next_frame(&mut buffer).map_err(unreadable)?;
-        let channels = match frame.color_type {
-            ColorType::Grayscale => 1,
-            ColorType::GrayscaleAlpha => 2,
-            ColorType::Rgb => 3,
-            ColorType::Rgba => 4,
-            ColorType::Indexed => {
-                return Err(Error::Picture("an indexed picture was not expanded"));
-            }
+        let Some(size) = reader.output_buffer_size() else {
+            return Err(Error::Picture("larger than memory allows"));
         };
+        let mut buffer = vec![0u8; size];
+        let frame = reader.next_frame(&mut buffer).map_err(unreadable)?;
+        let channels = frame.color_type.samples();
         let mut picture = Picture::new(width, height);
         let mut out = picture.rgb.as_chunks_mut::<3>().0.iter_mut();
         for row in buffer.chunks(frame.line_size).take(height as usize) {
             for pixel in row.chunks_exact(channels).take(width as usize) {
-                let (rgb, alpha) = match *pixel {
-                    [gray] => ([gray; 3], 255),
-                    [gray, alpha] => ([gray; 3], alpha),
-                    [red, green, blue] => ([red, green, blue], 255),
-                    [red, green, blue, alpha] => ([red, green, blue], alpha),
-                    _ => return Err(Error::Picture("a pixel with an unexpected size")),
-                };
+                let (rgb, alpha) = split_alpha(pixel);
                 if alpha < LEAST_OPAQUE {
                     return Err(Error::Picture("transparent: flatten it onto a background"));
                 }
                 if let Some(slot) = out.next() {
-                    slot.copy_from_slice(&rgb);
+                    *slot = rgb;
                 }
             }
         }
@@ -244,8 +241,20 @@ impl Plane {
             .collect();
         let total: f32 = kernel.iter().sum();
         kernel.iter_mut().for_each(|k| *k /= total);
-        let mirror = |i: isize, n: usize| -> usize {
-            let n = n as isize;
+        self.convolve(&kernel, radius, true)
+            .convolve(&kernel, radius, false)
+    }
+
+    /// The plane filtered along its rows (`across`) or its columns by a symmetric kernel, the edge
+    /// mirrored.
+    fn convolve(&self, kernel: &[f32], radius: isize, across: bool) -> Plane {
+        let (length, lines) = if across {
+            (self.width, self.height)
+        } else {
+            (self.height, self.width)
+        };
+        let mirror = |i: isize| -> usize {
+            let n = length as isize;
             let mut i = i;
             if n == 1 {
                 return 0;
@@ -255,29 +264,27 @@ impl Plane {
             }
             i as usize
         };
-        let mut across = Plane::zeros(self.width, self.height);
-        for y in 0..self.height {
-            for x in 0..self.width {
-                let mut sum = 0.0;
-                for (k, weight) in kernel.iter().enumerate() {
-                    let xx = mirror(x as isize + k as isize - radius, self.width);
-                    sum += weight * self.v[y * self.width + xx];
-                }
-                across.v[y * self.width + x] = sum;
+        let at = |line: usize, along: usize| {
+            if across {
+                line * self.width + along
+            } else {
+                along * self.width + line
+            }
+        };
+        let mut out = Plane::zeros(self.width, self.height);
+        for line in 0..lines {
+            for along in 0..length {
+                let sum: f32 = kernel
+                    .iter()
+                    .enumerate()
+                    .map(|(k, weight)| {
+                        weight * self.v[at(line, mirror(along as isize + k as isize - radius))]
+                    })
+                    .sum();
+                out.v[at(line, along)] = sum;
             }
         }
-        let mut down = Plane::zeros(self.width, self.height);
-        for y in 0..self.height {
-            for x in 0..self.width {
-                let mut sum = 0.0;
-                for (k, weight) in kernel.iter().enumerate() {
-                    let yy = mirror(y as isize + k as isize - radius, self.height);
-                    sum += weight * across.v[yy * self.width + x];
-                }
-                down.v[y * self.width + x] = sum;
-            }
-        }
-        down
+        out
     }
 }
 

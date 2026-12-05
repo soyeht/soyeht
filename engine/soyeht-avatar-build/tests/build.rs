@@ -8,8 +8,8 @@ mod common;
 
 use common::{SIDE, finder, frames, redrawn, source};
 use soyeht_avatar::{AssetInfo, ErrorKind, Package, Shape, png_size};
-use soyeht_avatar_build::{Built, Error, Inputs, Progress, build};
-use std::collections::HashMap;
+use soyeht_avatar_build::{Built, Error, Inputs, Landmarks, Progress, build};
+use std::collections::{HashMap, VecDeque};
 
 fn run(frames: HashMap<String, Vec<u8>>, source: &[u8]) -> Result<(Built, Vec<Progress>), Error> {
     let mut steps = Vec::new();
@@ -39,17 +39,8 @@ fn the_package_of_a_face_loads_and_the_rest_drawing_is_the_source() {
     let (built, steps) = made_up();
     built.check().unwrap();
     // The package is read back the way a client reads a folder: the document and the sizes.
-    let assets: Vec<AssetInfo> = built
-        .files
-        .iter()
-        .map(|(path, bytes)| AssetInfo {
-            path: path.clone(),
-            bytes: bytes.len() as u64,
-            size: png_size(bytes),
-        })
-        .collect();
     let document = String::from_utf8(built.document().unwrap()).unwrap();
-    let package = Package::load(&document, &assets).unwrap();
+    let package = Package::load(&document, &built.assets()).unwrap();
     assert_eq!(package.canvas.width, SIDE);
     assert_eq!(package.eyes.len(), 8);
     // In the rest drawing every vertex reads the place of the atlas it stands on: a mouth at
@@ -213,51 +204,41 @@ fn a_frame_that_is_missing_or_not_the_size_of_the_source_stops_the_build() {
     assert!(run(set, &source).is_ok());
 }
 
-#[test]
-fn no_face_and_a_face_too_small_or_too_near_an_edge_are_named() {
+/// The kind of the error a build of the made-up face ends with when the finder gives `first` for
+/// the source picture and nothing for what comes after.
+fn failure_kind(first: Option<Landmarks>) -> Option<&'static str> {
     let set: HashMap<String, Vec<u8>> = frames().into_iter().collect();
     let png = source().encode().unwrap();
     let mut read = |id: &str| Ok(set[id].clone());
-    let mut none = common::Fixed(std::collections::VecDeque::from([None]));
-    let failed = build(
-        &mut none,
-        Inputs {
-            source: &png,
-            frame: &mut read,
-        },
-        |_| (),
-    );
-    assert_eq!(failed.err().map(|e| e.kind()), Some("no_face"));
-    // The same face at a tenth of the size: lips of 12 pixels.
-    let mut small = common::landmarks(common::MOUTHS[0]);
-    for p in &mut small.points {
-        *p = [320.0 + (p[0] - 320.0) / 10.0, 330.0 + (p[1] - 330.0) / 10.0];
+    let mut finder = common::Fixed(VecDeque::from([first]));
+    let inputs = Inputs {
+        source: &png,
+        frame: &mut read,
+    };
+    build(&mut finder, inputs, |_| ()).err().map(|e| e.kind())
+}
+
+/// The landmarks of the made-up face moved and scaled about its centre.
+fn moved(scale: f64, down: f64) -> Landmarks {
+    let mut face = common::landmarks(common::MOUTHS[0]);
+    for p in &mut face.points {
+        *p = [
+            320.0 + (p[0] - 320.0) * scale,
+            330.0 + (p[1] - 330.0) * scale + down,
+        ];
     }
-    let mut finder = common::Fixed(std::collections::VecDeque::from([Some(small)]));
-    let failed = build(
-        &mut finder,
-        Inputs {
-            source: &png,
-            frame: &mut read,
-        },
-        |_| (),
+    face
+}
+
+#[test]
+fn no_face_and_a_face_too_small_or_too_near_an_edge_are_named() {
+    assert_eq!(failure_kind(None), Some("no_face"));
+    // The same face at a tenth of the size (lips of 12 pixels), and with the mouth against the lower edge.
+    assert_eq!(failure_kind(Some(moved(0.1, 0.0))), Some("face_too_small"));
+    assert_eq!(
+        failure_kind(Some(moved(1.0, 160.0))),
+        Some("face_near_edge")
     );
-    assert_eq!(failed.err().map(|e| e.kind()), Some("face_too_small"));
-    // The face with the mouth against the lower edge.
-    let mut low = common::landmarks(common::MOUTHS[0]);
-    for p in &mut low.points {
-        p[1] += 160.0;
-    }
-    let mut finder = common::Fixed(std::collections::VecDeque::from([Some(low)]));
-    let failed = build(
-        &mut finder,
-        Inputs {
-            source: &png,
-            frame: &mut read,
-        },
-        |_| (),
-    );
-    assert_eq!(failed.err().map(|e| e.kind()), Some("face_near_edge"));
 }
 
 #[test]
