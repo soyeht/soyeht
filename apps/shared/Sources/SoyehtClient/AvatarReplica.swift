@@ -12,9 +12,21 @@ public final class AvatarReplica: ClientReplica {
   /// The binding of each open workspace that has an avatar, by workspace.
   public private(set) var bindings: [String: AvatarBinding] = [:]
 
+  /// Reads the library and the bindings from an engine that offers `avatars`.
+  func load(from client: EngineClient) async throws {
+    guard client.engineOffers(.avatars) else { return }
+    load(
+      try await client.request(.avatarList, .encoded(AvatarListParams()))
+        .decoded(AvatarListResult.self))
+  }
+
   func load(_ result: AvatarListResult) {
     avatars = result.avatars
     bindings = Dictionary(result.bindings.map { ($0.workspaceId, $0) }) { _, last in last }
+  }
+
+  func apply(_ params: JsonValue) throws {
+    apply(try params.decoded(AvatarChangedEvent.self))
   }
 
   func apply(_ event: AvatarChangedEvent) {
@@ -56,6 +68,12 @@ public final class AvatarReplica: ClientReplica {
   func cancelInFlight() {}
 
   public func binding(for workspaceId: String) -> AvatarBinding? { bindings[workspaceId] }
+
+  /// The binding behind `pane` when it is its workspace's avatar pane: the chief agent pane of a
+  /// workspace that has an avatar (contract 19 section 6).
+  public func binding(of pane: Pane) -> AvatarBinding? {
+    AvatarPaneRule.isChiefAgent(pane) ? bindings[pane.workspaceId] : nil
+  }
 
   public func avatar(_ avatarId: String) -> Avatar? {
     avatars.first { $0.avatarId == avatarId }

@@ -43,7 +43,8 @@ public final class EngineClient {
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
   public let avatars = AvatarReplica()
-  let avatarSessions = AvatarPaneSessions()
+  /// The conversations with the avatars, one per avatar pane.
+  public let avatarPanes = AvatarPanes()
   public internal(set) var slashSources = SlashSources()
   public internal(set) var editorFiles: [String: EditorFileView] = [:]
   public internal(set) var editorNavigationTarget: EditorNavigationTarget?
@@ -263,7 +264,7 @@ public final class EngineClient {
     try await loadPreferredHarness()
     _ = try await request(.eventsSubscribe, .object(["since": .string(String(cursor))]))
     try await loadUsage()
-    try await loadAvatars()
+    try await avatars.load(from: self)
     if !pairedDevice { try await loadLocalServers() }
     try await settleConnection()
     await applier.value
@@ -407,7 +408,7 @@ public final class EngineClient {
       try applyWebEvent(eventName, params)
     case .settingsChanged: try applySettingsChanged(params.decoded(SettingsChangedEvent.self))
     case .engineReachabilityChanged: try applyReachability(params)
-    case .avatarChanged: try applyAvatarEvent(params)
+    case .avatarChanged: try avatars.apply(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged:
       break

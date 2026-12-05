@@ -41,7 +41,7 @@ private struct PhonePane: View {
         } else if pane.mode == .agent {
           PhoneAgentTicker(client: client, pane: pane)
           PhoneAgentEndedNotice(pane: pane)
-          if let session = client.avatarSession(for: pane) {
+          if let session = client.avatarPanes.session(for: pane, in: client) {
             PhoneAvatarStage(session: session)
             AvatarPaneControls(session: session, style: .standard)
           }

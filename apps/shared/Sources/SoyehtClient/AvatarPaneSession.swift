@@ -59,7 +59,7 @@ import SoyehtProtocol
 
   private enum Mode { case off, speaking, listening }
 
-  @ObservationIgnored private weak var host: (any AvatarPaneHost)?
+  @ObservationIgnored private let host: any AvatarPaneHost
   @ObservationIgnored private let makeLoop: @MainActor () -> VoiceLoopController
   @ObservationIgnored private let preferences: UserDefaults
   @ObservationIgnored private let speakKey: String
@@ -120,7 +120,7 @@ import SoyehtProtocol
     watching = false
     loop?.stop()
     mode = .off
-    host?.follow(paneId, viewer: viewer, false)
+    host.follow(paneId, viewer: viewer, false)
   }
 
   // MARK: Which of the loop's modes is wanted
@@ -160,8 +160,8 @@ import SoyehtProtocol
   /// The pane is followed: its conversation is read, and what it holds is history, neither
   /// reported nor spoken.
   private func catchUp() async {
-    await host?.refresh(paneId)
-    guard let host, following else { return }
+    await host.refresh(paneId)
+    guard following else { return }
     let messages = host.transcript(of: paneId)
     if !caughtUp {
       diff = AvatarReplyDiff(history: messages)
@@ -178,8 +178,7 @@ import SoyehtProtocol
   }
 
   private func send(_ turn: VoiceTurn) {
-    guard let host else { return }
-    let (paneId, text) = (paneId, AvatarPaneRule.prompt(for: turn))
+    let text = AvatarPaneRule.prompt(for: turn)
     Task {
       do {
         try await host.submit(text, to: paneId)
@@ -191,7 +190,6 @@ import SoyehtProtocol
   }
 
   private func replyCancelled() {
-    guard let host else { return }
     gate.cancel(over: host.transcript(of: paneId), activePrompt: host.activePrompt(of: paneId))
     host.cancelTurn(in: paneId)
   }
@@ -204,7 +202,7 @@ import SoyehtProtocol
     guard wanted != following else { return }
     following = wanted
     caughtUp = false
-    host?.follow(paneId, viewer: viewer, wanted)
+    host.follow(paneId, viewer: viewer, wanted)
     watch()
     // A voice that starts catches up itself, before it begins.
     if wanted, mode == .off { Task { await catchUp() } }
@@ -219,10 +217,9 @@ import SoyehtProtocol
   }
 
   private func look() -> Look {
-    let host = host
-    return Look(
-      messages: following ? host?.transcript(of: paneId) : nil,
-      activePrompt: host?.activePrompt(of: paneId),
+    Look(
+      messages: following ? host.transcript(of: paneId) : nil,
+      activePrompt: host.activePrompt(of: paneId),
       voice: loop.map { ($0.state, $0.phase, $0.listens) }, failure: loop?.failure)
   }
 

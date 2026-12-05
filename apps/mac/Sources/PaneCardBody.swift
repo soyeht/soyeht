@@ -48,7 +48,7 @@ struct PaneCardBody: View {
       {
         stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")
       }
-      if let session = client.avatarSession(for: pane) {
+      if let session = client.avatarPanes.session(for: pane, in: client) {
         MacAvatarStage(session: session, isVisible: isVisible)
         AvatarPaneControls(session: session, style: MacTheme.agentConversation)
       }

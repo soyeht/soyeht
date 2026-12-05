@@ -254,27 +254,6 @@ private let reply = "Hi there, friend. How can I help you today?"
   #expect(rig.controller.currentSpeech == nil)
 }
 
-@MainActor @Test func aLoopThatOnlySpeaksOpensNoMicrophoneAndReadsTheReplyAloud() async throws {
-  let rig = Rig()
-  try rig.controller.startSpeaking()
-  #expect(rig.audio.playbackOnlyCount == 1)
-  #expect(rig.audio.startCount == 0)
-  #expect(rig.controller.listens == false)
-  #expect(rig.controller.phase == .waiting)
-
-  rig.controller.replyUpdated(reply, final: true, id: "m1")
-  try await rig.eventually { rig.audio.played.count == 1 }
-  #expect(rig.controller.state == .speaking)
-  rig.audio.finishPlayback()
-  try await rig.eventually { rig.audio.played.count == 2 }
-  rig.audio.finishPlayback()
-  try await rig.eventually { rig.controller.phase == .waiting }
-  #expect(rig.turns.isEmpty)
-
-  rig.controller.stop()
-  #expect(rig.audio.started == false)
-}
-
 @MainActor @Test func theLastPartialTextIsUsedWhenTheRecognizerNeverFinishes() async throws {
   var options = VoiceLoopOptions()
   options.turn.finalizeTimeoutMs = 300

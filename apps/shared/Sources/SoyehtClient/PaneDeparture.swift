@@ -62,7 +62,7 @@ extension EngineClient {
   func removePane(_ paneId: String?) {
     guard let paneId else { return }
     closedPaneIds.insert(paneId)
-    avatarSessions.close(paneId)
+    avatarPanes.close(paneId)
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId
     paneStore.remove(paneId)

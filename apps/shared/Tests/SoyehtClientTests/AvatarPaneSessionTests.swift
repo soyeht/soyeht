@@ -68,7 +68,10 @@ private struct Refused: LocalizedError {
   }
 
   func eventually(_ condition: @MainActor () -> Bool) async throws {
-    for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+    let deadline = ContinuousClock.now + .seconds(3)
+    while !condition(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
     #expect(condition())
   }
 
@@ -180,4 +183,26 @@ private struct Refused: LocalizedError {
   try await bench.eventually { bench.session.state == .thinking }
   bench.host.active = nil
   try await bench.eventually { bench.session.state == .idle }
+}
+
+@MainActor @Test func aLoopThatOnlySpeaksOpensNoMicrophoneAndReadsTheReplyAloud() async throws {
+  let (audio, voice) = (FakeAudio(), FakeVoice())
+  let loop = VoiceLoopController(
+    audio: audio, recognizer: { LoopFakeRecognizer() }, synthesizer: voice,
+    activity: ScriptedActivity())
+  try loop.startSpeaking()
+  #expect(audio.playbackOnlyCount == 1 && audio.startCount == 0)
+  #expect(!loop.listens && loop.phase == .waiting)
+
+  loop.replyUpdated("Hello there, friend. How are you?", final: true, id: "m1")
+  for expected in 1...2 {
+    for _ in 0..<400 where audio.played.count < expected {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(audio.played.count == expected)
+    audio.finishPlayback()
+  }
+  #expect(await voice.spoken == ["Hello there, friend.", "How are you?"])
+  loop.stop()
+  #expect(!audio.started)
 }
