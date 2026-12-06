@@ -112,6 +112,13 @@ pub struct Workbench {
     pub(crate) diagnostics: diagnostics::Phase,
     /// What the pairing sheet and the list of devices keep: the field of each code.
     pub(crate) pairing_ui: PairingUi,
+    /// Makes the voice loop of an avatar pane when one starts. The window has none until the voice
+    /// loop of the app (audio and models, slice 8a) is plugged in here; an avatar pane then shows
+    /// its stage and what the avatar does, and no voice buttons.
+    pub(crate) voice: Option<soyeht_voice::SessionFactory>,
+    /// How a voice session asks the window to look at its avatar pane again (`avatar_wake`).
+    avatar_looks: async_channel::Sender<()>,
+    _avatar_looks_task: Task<()>,
     /// The crash reports the notice "Soyeht closed unexpectedly" shows, none when it is not on
     /// screen (contract 16).
     pub(crate) crash_notice: Vec<String>,
@@ -162,6 +169,14 @@ impl Workbench {
                 }
             }
         });
+        let (avatar_looks, asked) = async_channel::bounded::<()>(1);
+        let looks_task = cx.spawn(async move |this, cx| {
+            while asked.recv().await.is_ok() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             engine,
             state: State::default().with_sizing(crate::views::sizing),
@@ -194,6 +209,9 @@ impl Workbench {
             places: Places::default(),
             web: None,
             web_shown: std::collections::HashSet::new(),
+            voice: None,
+            avatar_looks,
+            _avatar_looks_task: looks_task,
             updates: Updates::new(true, 0),
             update_loop: None,
             login_start: LoginStart::default(),
@@ -206,6 +224,17 @@ impl Workbench {
         }
     }
 
+    /// What a voice session of an avatar pane calls, from any thread, when it has something the
+    /// window has not seen (a turn, a failure, the sentence that plays): the window looks again.
+    pub(crate) fn avatar_wake(&self) -> soyeht_voice::Wake {
+        let asked = self.avatar_looks.clone();
+        std::sync::Arc::new(move || {
+            if asked.try_send(()).is_err() {
+                // A look is already asked for, or the window is gone: nothing to add.
+            }
+        })
+    }
+
     pub fn screen(&self, pane_id: &str) -> Option<&TerminalScreen> {
         self.state.screen(pane_id)
     }
@@ -216,6 +245,9 @@ impl Workbench {
         let mut repaint = false;
         let web_panes_may_change = Self::may_change_web_panes(&events);
         for event in events {
+            if let Event::PromptReturned(returned) = &event {
+                crate::avatar_actions::prompt_returned(self, &returned.pane_id);
+            }
             repaint |= self.state.changes_view(&event);
             let effects = self.state.apply(event);
             self.run_effects(effects);

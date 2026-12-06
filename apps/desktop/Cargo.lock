@@ -5231,6 +5231,7 @@ dependencies = [
  "soyeht-client",
  "soyeht-platform",
  "soyeht-protocol",
+ "soyeht-voice",
  "soyeht-webview",
 ]
 

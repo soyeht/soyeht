@@ -57,7 +57,7 @@ private struct Refused: LocalizedError {
     host.messages = history
     let (audio, recognizer, voice, activity, box) = (audio, recognizer, voice, activity, box)
     session = AvatarPaneSession(
-      paneId: "p", workspaceId: "w", host: host, stage: nil, preferences: defaults,
+      paneId: "p", workspaceId: "w", avatarId: "a1", host: host, stage: nil, preferences: defaults,
       makeLoop: {
         let made = VoiceLoopController(
           audio: audio, recognizer: { recognizer }, synthesizer: voice, activity: activity)
@@ -207,4 +207,43 @@ private struct Refused: LocalizedError {
   #expect(await voice.spoken == ["Hello there, friend.", "How are you?"])
   loop.stop()
   #expect(!audio.started)
+}
+
+@MainActor @Test func aSessionDoesNotOutliveTheAvatarOrTheChiefPaneItWasMadeFor() throws {
+  let client = EngineClient(socket: "/tmp/sn-avatar-panes/engine.sock")
+  func pane(role: AgentPaneRole) -> Pane {
+    Pane(
+      paneId: "p", workspaceId: "w", name: "Ada", cwd: "/tmp", mode: .agent, state: .idle,
+      source: .protocol, confidence: 1, phrase: "", generation: 1, cols: 80, rows: 24,
+      record: true,
+      agent: AgentSession(
+        harness: "claude", version: "1", fingerprint: "f", options: [], authMethods: [],
+        queue: [], draft: false, role: role))
+  }
+  func bind(_ avatarId: String, revision: String) {
+    client.avatars.load(
+      AvatarListResult(
+        avatars: [],
+        bindings: [
+          AvatarBinding(
+            workspaceId: "w", avatarId: avatarId, harness: "claude", persona: "", revision: revision
+          )
+        ]))
+  }
+  let chief = pane(role: .chief)
+  client.panes = [chief]
+  bind("a1", revision: "1")
+  let first = try #require(client.avatarPanes.session(for: chief, in: client))
+  #expect(client.avatarPanes.session(for: chief, in: client) === first)
+
+  // Another avatar: the old session is closed and a new one is made.
+  bind("a2", revision: "2")
+  client.avatarPanes.settle(in: client)
+  let second = try #require(client.avatarPanes.session(for: chief, in: client))
+  #expect(second !== first && second.avatarId == "a2")
+
+  // A pane that is no longer the chief is no avatar pane: nothing is kept for it.
+  client.panes = [pane(role: .worker)]
+  client.avatarPanes.settle(in: client)
+  #expect(client.avatarPanes.session(for: pane(role: .worker), in: client) == nil)
 }

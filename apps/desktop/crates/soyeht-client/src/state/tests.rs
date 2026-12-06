@@ -682,3 +682,95 @@ fn closing_a_document_the_replica_holds_no_file_for_needs_no_question() {
         crate::pane_close::Closing::Immediately
     );
 }
+
+/// A state with an agent in each of two workspaces, where the first workspace's agent is its chief
+/// and the engine says the workspace has an avatar.
+fn with_an_avatar() -> State {
+    let (mut state, _) = connected(snapshot(
+        &["w1", "w2"],
+        &[("c1", "w1", "agent"), ("a2", "w2", "agent")],
+    ));
+    let mut chief = crate::testing::pane_json("c1", "w1", "agent");
+    chief["agent"] = json!({"harness": "claude", "version": "1", "fingerprint": "f", "options": [],
+        "authMethods": [], "queue": [], "draft": false, "role": "chief"});
+    state.apply(notification(
+        EventName::PaneUpdated,
+        json!({"pane": chief, "eventId": "9", "at": "2026-12-05T10:00:00Z"}),
+    ));
+    state.apply(Event::Avatars(
+        serde_json::from_value(json!({"avatars": [{"avatarId": "a1", "name": "Ada",
+            "kind": "uploaded", "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z"}],
+            "bindings": [{"workspaceId": "w1", "avatarId": "a1", "harness": "claude",
+            "persona": "", "revision": "1"}]}))
+        .unwrap(),
+    ));
+    state
+}
+
+#[test]
+fn a_connection_asks_for_the_avatars_only_of_an_engine_that_offers_them() {
+    let ask = |capabilities: Vec<Value>| {
+        let mut snapshot = snapshot(&["w"], &[("a1", "w", "agent")]);
+        snapshot.capabilities = capabilities;
+        connected(snapshot).1.contains(&Effect::LoadAvatars)
+    };
+    assert!(ask(vec![json!("terminal"), json!("avatars")]));
+    assert!(!ask(vec![json!("terminal")]));
+    assert!(Command::LoadAvatars.is_background());
+}
+
+#[test]
+fn an_avatar_that_changes_or_goes_with_its_workspace_is_followed() {
+    let mut state = with_an_avatar();
+    let event = json!({"eventId": "2", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+        "avatar": {"avatarId": "a1", "name": "Ada Lovelace", "kind": "uploaded",
+            "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z"}});
+    state.apply(notification(EventName::AvatarChanged, event));
+    let chief = state
+        .panes()
+        .iter()
+        .find(|pane| pane.pane_id == "c1")
+        .unwrap();
+    assert!(state.avatar_binding_of(chief).is_some());
+    state.apply(notification(
+        EventName::WorkspaceClosed,
+        json!({"workspaceId": "w1", "eventId": "3", "at": "2026-12-05T10:00:00Z"}),
+    ));
+    assert!(
+        state
+            .panes()
+            .iter()
+            .all(|pane| state.avatar_binding_of(pane).is_none())
+    );
+}
+
+#[test]
+fn an_agent_something_follows_is_read_again_first_and_kept_as_shown() {
+    let mut state = with_an_avatar();
+    state.select_workspace("w2");
+    assert!(!state.agent("c1").unwrap().is_shown());
+    // The view is new and has read nothing, yet it must not pass for current once followed.
+    let command = state.follow_agent("c1", true);
+    assert_eq!(
+        command,
+        Some(Command::LoadTranscript {
+            pane_id: "c1".into()
+        })
+    );
+    assert!(state.follow_agent("c1", true).is_none());
+    assert!(state.agent("c1").unwrap().is_shown());
+    assert!(!state.agent("c1").unwrap().is_current());
+    state.apply(Event::Transcript {
+        pane_id: "c1".into(),
+        items: Vec::new(),
+        next_cursor: None,
+        newest: true,
+    });
+    assert!(state.agent("c1").unwrap().is_current());
+    // Selecting another workspace does not undo it, and letting go does.
+    state.select_workspace("w1");
+    state.select_workspace("w2");
+    assert!(state.agent("c1").unwrap().is_shown());
+    state.follow_agent("c1", false);
+    assert!(!state.agent("c1").unwrap().is_shown());
+}

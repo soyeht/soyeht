@@ -32,6 +32,9 @@ pub struct LocalPreferences {
     /// (ADR 0136). The window asks once; the setting in Preferences stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_start_declined: Option<bool>,
+    /// The workspaces whose avatar reads its replies aloud while the person types.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_aloud: Vec<String>,
 }
 
 /// The directory the file lives in: the one `socket` is in, so a disposable engine
@@ -57,6 +60,19 @@ impl LocalPreferences {
         self.dismissed_notices
             .iter()
             .any(|dismissed| dismissed == id)
+    }
+
+    /// Whether the avatar of `workspace_id` reads its replies aloud.
+    pub fn reads_aloud(&self, workspace_id: &str) -> bool {
+        self.read_aloud.iter().any(|id| id == workspace_id)
+    }
+
+    /// Sets whether the avatar of `workspace_id` reads its replies aloud.
+    pub fn set_reads_aloud(&mut self, workspace_id: &str, on: bool) {
+        self.read_aloud.retain(|id| id != workspace_id);
+        if on {
+            self.read_aloud.push(workspace_id.to_owned());
+        }
     }
 
     /// Keeps the note `id` dismissed.
@@ -133,6 +149,21 @@ mod tests {
         replaced.save(&directory).unwrap();
         assert_eq!(LocalPreferences::load(&directory), replaced);
         let _ = fs::remove_dir_all(directory.parent().unwrap());
+    }
+
+    #[test]
+    fn reading_aloud_is_kept_for_each_workspace_apart() {
+        let mut saved = LocalPreferences::default();
+        saved.set_reads_aloud("w1", true);
+        saved.set_reads_aloud("w1", true);
+        saved.set_reads_aloud("w2", true);
+        saved.set_reads_aloud("w2", false);
+        let directory = scratch("read-aloud");
+        saved.save(&directory).unwrap();
+        let loaded = LocalPreferences::load(&directory);
+        assert!(loaded.reads_aloud("w1") && !loaded.reads_aloud("w2"));
+        assert_eq!(loaded.read_aloud.len(), 1);
+        let _ = fs::remove_dir_all(&directory);
     }
 
     #[test]

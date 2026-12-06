@@ -5,8 +5,8 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, ProjectTrust,
-    PromptItem, SkillsListResult, Task, TranscriptMessage, UsageReading, Workspace,
+    AgentCommand, AvatarListResult, EngineReadinessResult, EventName, HarnessInfo, LoopConfig,
+    ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage, UsageReading, Workspace,
 };
 
 /// What the connection tells the application, in the order it happened.
@@ -64,6 +64,8 @@ pub enum Event {
     LayoutRejected { workspace_id: String },
     /// The usage of every provider.
     Usage(Vec<UsageReading>),
+    /// The avatar library and the avatar each workspace has.
+    Avatars(AvatarListResult),
     /// The agent harnesses the engine can start.
     Harnesses(Vec<HarnessInfo>),
     /// The models and options a harness offers.

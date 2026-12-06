@@ -20,9 +20,18 @@ public final class AvatarReplica: ClientReplica {
         .decoded(AvatarListResult.self))
   }
 
+  /// The list replaces the library. A binding it lists replaces the one held only when its
+  /// revision is higher: the answer may have been read before an `avatar.changed` that was applied.
   func load(_ result: AvatarListResult) {
     avatars = result.avatars
-    bindings = Dictionary(result.bindings.map { ($0.workspaceId, $0) }) { _, last in last }
+    let held = bindings
+    bindings = Dictionary(
+      result.bindings.map { listed in
+        let known = held[listed.workspaceId]
+        let keep = known.map { Self.revision($0.revision, exceeds: listed.revision) } ?? false
+        return (listed.workspaceId, keep ? known ?? listed : listed)
+      }
+    ) { _, last in last }
   }
 
   func apply(_ params: JsonValue) throws {

@@ -34,6 +34,8 @@ import SoyehtProtocol
 /// avatar's words elsewhere (the watch).
 @MainActor @Observable public final class AvatarPaneSession {
   public let paneId: String
+  /// The avatar this session was made for.
+  let avatarId: String
   /// The face and its state; nil when the device has no package for this avatar.
   public let stage: AvatarStageModel?
   /// The person asked for a conversation by voice (and it has not ended).
@@ -57,15 +59,13 @@ import SoyehtProtocol
     didSet { watchReplies() }
   }
 
-  private enum Mode { case off, speaking, listening }
-
   @ObservationIgnored private let host: any AvatarPaneHost
   @ObservationIgnored private let makeLoop: @MainActor () -> VoiceLoopController
   @ObservationIgnored private let preferences: UserDefaults
   @ObservationIgnored private let speakKey: String
   @ObservationIgnored private let viewer = AgentPaneViewer()
   @ObservationIgnored private var loop: VoiceLoopController?
-  @ObservationIgnored private var mode = Mode.off
+  @ObservationIgnored private var mode = AvatarPaneMode.off
   @ObservationIgnored private var stageShown = false
   /// The loop has run since the mode began, so a loop that is off again has ended by itself.
   @ObservationIgnored private var ranOnce = false
@@ -80,11 +80,13 @@ import SoyehtProtocol
   @ObservationIgnored private var watching = false
 
   init(
-    paneId: String, workspaceId: String, host: any AvatarPaneHost, stage: AvatarStageModel?,
+    paneId: String, workspaceId: String, avatarId: String, host: any AvatarPaneHost,
+    stage: AvatarStageModel?,
     preferences: UserDefaults = .standard,
     makeLoop: @escaping @MainActor () -> VoiceLoopController
   ) {
     self.paneId = paneId
+    self.avatarId = avatarId
     self.host = host
     self.stage = stage
     self.preferences = preferences
@@ -126,7 +128,8 @@ import SoyehtProtocol
   // MARK: Which of the loop's modes is wanted
 
   private func reconcile() {
-    let wanted: Mode = voiceOn ? .listening : (speakReplies && stageShown ? .speaking : .off)
+    let wanted = AvatarPaneRule.mode(
+      voiceOn: voiceOn, speakReplies: speakReplies, stageShown: stageShown)
     guard wanted != mode else { return }
     loop?.stop()
     mode = wanted
