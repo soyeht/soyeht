@@ -456,6 +456,7 @@ impl State {
                 .or_insert_with(|| screen_for(pane));
             effects.push(Effect::SubscribeTerminal(pane.pane_id.clone()));
         }
+        self.avatars.note_capabilities(&snapshot.capabilities);
         effects.extend(self.adopt_agents(&snapshot.requests));
         effects.extend(self.adopt_pairing(
             &snapshot.capabilities,

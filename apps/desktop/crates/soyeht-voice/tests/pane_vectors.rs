@@ -4,7 +4,9 @@
 
 use serde_json::{Value, json};
 use soyeht_protocol::TranscriptMessage;
-use soyeht_voice::{Face, ReplyDiff, SpeechGate, VoiceTurnPhase, face, prompt_for};
+use soyeht_voice::{
+    Face, Mode, ReplyDiff, SpeechGate, VoiceTurnPhase, caption, face, mode, prompt_for,
+};
 
 const VECTORS: &str = include_str!("../../../../../contracts/vectors/avatar-pane.json");
 
@@ -49,16 +51,52 @@ fn phase(word: &str) -> VoiceTurnPhase {
     }
 }
 
+fn face_named(word: &str) -> Face {
+    match word {
+        "idle" => Face::Idle,
+        "listening" => Face::Listening,
+        "thinking" => Face::Thinking,
+        "speaking" => Face::Speaking,
+        other => panic!("a face the contract does not have: {other}"),
+    }
+}
+
+#[test]
+fn the_mode_follows_the_voice_the_speaker_and_the_stage() {
+    for case in cases("mode") {
+        let expected = match case["mode"].as_str().unwrap() {
+            "off" => Mode::Off,
+            "speaking" => Mode::Speaking,
+            "listening" => Mode::Listening,
+            other => panic!("a mode the contract does not have: {other}"),
+        };
+        let got = mode(
+            case["voiceOn"].as_bool().unwrap(),
+            case["speakReplies"].as_bool().unwrap(),
+            case["stageShown"].as_bool().unwrap(),
+        );
+        assert_eq!(got, expected, "{}", name(&case));
+    }
+}
+
+#[test]
+fn the_caption_names_the_state_and_gives_way_to_a_notice() {
+    for case in cases("caption") {
+        let got = caption(
+            face_named(case["face"].as_str().unwrap()),
+            case["notice"].as_str(),
+        );
+        let expected = case["text"]
+            .as_str()
+            .map(|text| (text.to_owned(), case["isNotice"].as_bool().unwrap()));
+        assert_eq!(got, expected, "{}", name(&case));
+    }
+}
+
 #[test]
 fn the_face_follows_the_phase_the_person_and_the_agent() {
     for case in cases("face") {
-        let expected = match case["face"].as_str().unwrap() {
-            "idle" => Face::Idle,
-            "listening" => Face::Listening,
-            "thinking" => Face::Thinking,
-            "speaking" => Face::Speaking,
-            other => panic!("a face the contract does not have: {other}"),
-        };
+        let expected = face_named(case["face"].as_str().unwrap());
         let got = face(
             phase(case["phase"].as_str().unwrap()),
             case["hearsPerson"].as_bool().unwrap(),

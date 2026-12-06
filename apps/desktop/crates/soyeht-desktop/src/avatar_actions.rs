@@ -1,79 +1,104 @@
 //! What the window does for the avatar panes (ADR 0166, slice 11): once a frame it looks at each
 //! avatar pane for the conversation, and it carries out what the conversation asks. The rules are
-//! `soyeht_voice::Conversation`'s; the voice loop of the app plugs in through `Workbench::voice`.
+//! `soyeht_voice::Conversation`'s; the voice session of the app plugs in through `Workbench::voice`.
 
 use crate::{avatar::pane::AvatarUi, workbench::Workbench};
 use gpui::Context;
 use soyeht_client::{Command, local_preferences::LocalPreferences};
-use soyeht_voice::{Conversation, Look, Step};
+use soyeht_voice::{Conversation, Look, SessionConfig, Step};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
-/// Looks at every avatar pane: makes the conversation of one that has none, finds its face,
-/// and gives the conversation what the pane says now.
-pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
-    let selected = wb.state.selected_workspace_id();
-    let avatars: Vec<(String, String, String)> = wb
-        .state
+/// An avatar pane as the state says it is now.
+struct Found {
+    pane_id: String,
+    workspace_id: String,
+    avatar_id: String,
+    config: SessionConfig,
+}
+
+fn avatar_panes(wb: &Workbench) -> Vec<Found> {
+    wb.state
         .panes()
         .iter()
         .filter_map(|pane| {
             let binding = wb.state.avatar_binding_of(pane)?;
-            Some((
-                pane.pane_id.clone(),
-                pane.workspace_id.clone(),
-                binding.avatar_id.clone(),
-            ))
+            let choice = wb.state.avatar_voice_of(pane)?;
+            Some(Found {
+                pane_id: pane.pane_id.clone(),
+                workspace_id: pane.workspace_id.clone(),
+                avatar_id: binding.avatar_id.clone(),
+                config: SessionConfig {
+                    hearing_provider: choice.hearing_provider,
+                    language: choice.language,
+                    voice_provider: choice.voice_provider,
+                    voice: choice.voice,
+                },
+            })
         })
-        .collect();
-    for (pane_id, workspace_id, avatar_id) in avatars {
-        ensure_avatar(wb, &pane_id, &workspace_id);
-        crate::avatar::pane::load_face(wb, &pane_id, &avatar_id, cx);
-        let shown = selected.as_deref() == Some(workspace_id.as_str());
-        let Some(conversation) = conversation_of(wb, &pane_id) else {
+        .collect()
+}
+
+/// Looks at every avatar pane: makes the conversation of one that has none (or has it for another
+/// avatar), drops those of panes that are no longer avatar panes, finds each face, and gives the
+/// conversation what the pane says now.
+pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    let selected = wb.state.selected_workspace_id();
+    let found = avatar_panes(wb);
+    let keep: HashSet<&str> = found.iter().map(|f| f.pane_id.as_str()).collect();
+    wb.panes.forget_avatars_except(&keep);
+    for avatar in &found {
+        ensure_avatar(wb, avatar);
+        crate::avatar::pane::load_face(wb, &avatar.pane_id, &avatar.avatar_id, cx);
+        let shown = selected.as_deref() == Some(avatar.workspace_id.as_str());
+        let Some(conversation) = conversation_of(wb, &avatar.pane_id) else {
             continue;
         };
         let mut steps = conversation.borrow_mut().set_stage_shown(shown);
-        steps.extend(observe_avatar(wb, &pane_id, &conversation));
-        carry_out(wb, &pane_id, steps);
+        steps.extend(observe_avatar(wb, avatar, &conversation));
+        carry_out(wb, &avatar.pane_id, steps);
     }
 }
 
-fn ensure_avatar(wb: &mut Workbench, pane_id: &str, workspace_id: &str) {
-    if wb.panes.get(pane_id).is_some_and(|ui| ui.avatar.is_some()) {
+/// The pane's avatar, made when it has none and again when the pane has another avatar now.
+fn ensure_avatar(wb: &mut Workbench, avatar: &Found) {
+    let current = wb
+        .panes
+        .get(&avatar.pane_id)
+        .and_then(|ui| ui.avatar.as_ref());
+    if current.is_some_and(|held| held.avatar_id == avatar.avatar_id) {
         return;
     }
-    let aloud = wb
-        .preferences
-        .as_deref()
-        .is_some_and(|directory| LocalPreferences::load(directory).reads_aloud(workspace_id));
-    let conversation = Conversation::new(wb.voice.clone(), aloud);
-    wb.panes.of(pane_id).avatar = Some(AvatarUi::new(conversation));
+    let aloud = wb.preferences.as_deref().is_some_and(|directory| {
+        LocalPreferences::load(directory).reads_aloud(&avatar.workspace_id)
+    });
+    let conversation = Conversation::new(wb.voice.clone(), wb.avatar_wake(), aloud);
+    // The old one, for another avatar, is dropped here, and its voice stops.
+    wb.panes.of(&avatar.pane_id).avatar = Some(AvatarUi::new(&avatar.avatar_id, conversation));
 }
 
-pub(crate) fn conversation_of(
-    wb: &Workbench,
-    pane_id: &str,
-) -> Option<std::rc::Rc<std::cell::RefCell<Conversation>>> {
+pub(crate) fn conversation_of(wb: &Workbench, pane_id: &str) -> Option<Rc<RefCell<Conversation>>> {
     let ui = wb.panes.get(pane_id)?.avatar.as_ref()?;
-    Some(std::rc::Rc::clone(&ui.conversation))
+    Some(Rc::clone(&ui.conversation))
 }
 
 fn observe_avatar(
     wb: &Workbench,
-    pane_id: &str,
-    conversation: &std::cell::RefCell<Conversation>,
+    avatar: &Found,
+    conversation: &RefCell<Conversation>,
 ) -> Vec<Step> {
-    let view = wb.state.agent(pane_id);
+    let view = wb.state.agent(&avatar.pane_id);
     let active = wb
         .state
         .panes()
         .iter()
-        .find(|pane| pane.pane_id == pane_id)
+        .find(|pane| pane.pane_id == avatar.pane_id)
         .and_then(|pane| pane.agent.as_ref())
         .and_then(|agent| agent.active_prompt_id.as_deref());
     conversation.borrow_mut().observe(Look {
         messages: view.map_or(&[], |view| view.messages()),
         current: view.is_some_and(soyeht_client::agent::AgentView::is_current),
         active_prompt: active,
+        config: &avatar.config,
     })
 }
 
@@ -87,17 +112,24 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>) {
                 }
             }
             Step::Send(text) => {
-                // The words of a turn the person spoke are not from the composer: a refusal is
-                // the problem line, as for any request.
+                // What the person said, as typed: an engine that does not take it gives it back to
+                // the composer, and `prompt_returned` tells the conversation.
                 wb.send(Command::Prompt {
                     pane_id: pane_id.to_owned(),
-                    text,
+                    text: text.clone(),
                     attachments: Vec::new(),
-                    typed: None,
+                    typed: Some(text),
                 });
             }
             Step::Cancel => wb.cancel_turn(pane_id),
         }
+    }
+}
+
+/// The engine did not take a message of `pane_id`: a conversation waiting for its reply is told.
+pub(crate) fn prompt_returned(wb: &Workbench, pane_id: &str) {
+    if let Some(conversation) = conversation_of(wb, pane_id) {
+        conversation.borrow_mut().turn_refused();
     }
 }
 

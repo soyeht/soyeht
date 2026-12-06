@@ -18,23 +18,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_voice::Face;
-
-/// What the line under the stage says, and whether it is a notice: why the voice is not running,
-/// or what the avatar is doing. Nothing while it is idle: the conversation below is the place for
-/// words.
-pub(super) fn caption_text(face: Face, notice: Option<&str>) -> Option<(String, bool)> {
-    if let Some(notice) = notice {
-        return Some((notice.to_owned(), true));
-    }
-    let word = match face {
-        Face::Idle => return None,
-        Face::Listening => "Listening",
-        Face::Thinking => "Thinking",
-        Face::Speaking => "Speaking",
-    };
-    Some((word.to_owned(), false))
-}
+use soyeht_voice::caption;
 
 /// The strip of an avatar pane, or nothing for a pane that is not one.
 pub(super) fn avatar_strip(
@@ -50,7 +34,7 @@ pub(super) fn avatar_strip(
         conversation.voice_on(),
         conversation.speak_replies(),
     );
-    let caption = caption_text(conversation.face(), conversation.notice());
+    let caption = caption(conversation.face(), conversation.notice());
     drop(conversation);
     let stage = match &ui.face {
         FaceSource::Ready(stage) => div().size_full().child(stage.clone()).into_any_element(),
@@ -144,26 +128,4 @@ fn note(text: &'static str, palette: &Palette) -> AnyElement {
         .text_color(rgb(palette.secondary))
         .child(text)
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_caption_names_what_the_avatar_does_and_gives_way_to_why_the_voice_stopped() {
-        assert_eq!(caption_text(Face::Idle, None), None);
-        assert_eq!(
-            caption_text(Face::Listening, None),
-            Some(("Listening".to_owned(), false))
-        );
-        assert_eq!(
-            caption_text(Face::Thinking, None),
-            Some(("Thinking".to_owned(), false))
-        );
-        assert_eq!(
-            caption_text(Face::Speaking, Some("No microphone")),
-            Some(("No microphone".to_owned(), true))
-        );
-    }
 }

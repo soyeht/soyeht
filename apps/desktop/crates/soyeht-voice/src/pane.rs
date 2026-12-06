@@ -33,6 +33,42 @@ pub fn face(phase: VoiceTurnPhase, hears_person: bool, agent_working: bool) -> F
     }
 }
 
+/// Which of the voice session's modes the pane wants: the microphone open (a conversation by
+/// voice), the speaker alone (replies read aloud while the person types), or none. Voice outranks
+/// reading aloud, and a stage that is not shown is muted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Off,
+    Speaking,
+    Listening,
+}
+
+pub fn mode(voice_on: bool, speak_replies: bool, stage_shown: bool) -> Mode {
+    if voice_on {
+        Mode::Listening
+    } else if speak_replies && stage_shown {
+        Mode::Speaking
+    } else {
+        Mode::Off
+    }
+}
+
+/// What the line under the stage says, and whether it is a notice: why the voice is not running,
+/// or what the avatar is doing. Nothing while it is idle: the conversation below is the place for
+/// words.
+pub fn caption(face: Face, notice: Option<&str>) -> Option<(String, bool)> {
+    if let Some(notice) = notice {
+        return Some((notice.to_owned(), true));
+    }
+    let word = match face {
+        Face::Idle => return None,
+        Face::Listening => "Listening",
+        Face::Thinking => "Thinking",
+        Face::Speaking => "Speaking",
+    };
+    Some((word.to_owned(), false))
+}
+
 /// The words that go to the agent for a turn the person spoke. When the person talked over a
 /// reply, the agent is told how much of it was heard: what was said after that was not.
 pub fn prompt_for(text: &str, heard_of_interrupted_reply: Option<&str>) -> String {
@@ -99,8 +135,14 @@ impl ReplyDiff {
         let mut changed = Vec::new();
         for message in messages.iter().filter(|message| is_reply(message)) {
             let now = (message.text.len(), message.complete);
-            if self.seen.insert(message.local_id.clone(), now) == Some(now) {
-                continue;
+            // The id is copied only for a reply seen for the first time: a look at a long
+            // transcript every frame costs lookups, not allocations.
+            match self.seen.get_mut(message.local_id.as_str()) {
+                Some(known) if *known == now => continue,
+                Some(known) => *known = now,
+                None => {
+                    self.seen.insert(message.local_id.clone(), now);
+                }
             }
             if now.0 > 0 {
                 changed.push(PaneReply {

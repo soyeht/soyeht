@@ -399,11 +399,7 @@ impl Command {
     pub fn failure_is_shown_in_place(&self, error: &crate::Error) -> bool {
         matches!(
             self,
-            Self::SetLayout { .. }
-                | Self::SetProjectTrust { .. }
-                | Self::Pairing(_)
-                // An engine that does not offer avatars has none to show: not a failure.
-                | Self::LoadAvatars
+            Self::SetLayout { .. } | Self::SetProjectTrust { .. } | Self::Pairing(_)
         ) || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
     }

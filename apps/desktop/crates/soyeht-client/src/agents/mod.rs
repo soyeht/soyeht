@@ -4,6 +4,7 @@
 use crate::{
     Command,
     agent::{self, AgentView},
+    avatars::AvatarVoiceChoice,
     layout,
     state::{Connection, Effect, Expected, State, same_panes},
     switch::{HarnessSwitchView, Phase},
@@ -339,11 +340,14 @@ impl State {
         self.web_permissions.clear();
         let mut effects = vec![
             Effect::LoadUsage,
-            Effect::LoadAvatars,
             Effect::LoadHarnesses,
             Effect::LoadReadiness,
             Effect::LoadSupervisor,
         ];
+        // Only an engine that offers avatars is asked for them; one that does not has none.
+        if self.avatars.offered() {
+            effects.push(Effect::LoadAvatars);
+        }
         for id in ids {
             let view = self.agents.entry(id.clone()).or_default();
             view.permission = None;
@@ -571,12 +575,21 @@ impl State {
     }
 
     /// Something besides a screen starts or stops following the conversation of `pane_id` (an
-    /// avatar that reads its replies aloud, or relays them). It is kept as if shown while it does,
-    /// and the command that reads the newest page is returned when a turn ended without it.
+    /// avatar that reads its replies aloud). It is kept as if shown while it does. When it begins,
+    /// the view is not current until the newest page lands, and the command that reads that page
+    /// is returned: what the pane said before is history, and a view that has not read it yet
+    /// must not be taken for one that has.
     pub fn follow_agent(&mut self, pane_id: &str, followed: bool) -> Option<Command> {
-        self.agents.get_mut(pane_id)?.set_followed(followed);
+        let began = self.agents.get_mut(pane_id)?.set_followed(followed);
         self.settle_agent_windows();
-        self.refill_transcript(pane_id)
+        began.then(|| Command::LoadTranscript {
+            pane_id: pane_id.to_owned(),
+        })
+    }
+
+    /// What a voice session of the avatar behind `pane` is made from.
+    pub fn avatar_voice_of(&self, pane: &soyeht_protocol::Pane) -> Option<AvatarVoiceChoice> {
+        self.avatars.voice_choice(pane)
     }
 
     /// The binding of the avatar behind `pane`, when it is its workspace's avatar pane.

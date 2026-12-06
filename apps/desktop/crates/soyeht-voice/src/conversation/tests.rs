@@ -15,11 +15,14 @@ struct Probe {
     refuse: Option<String>,
     outputs: Vec<LoopOutput>,
     made: usize,
+    /// What the last session was made from, and the wake it was given.
+    config: Option<SessionConfig>,
+    wake: Option<Wake>,
 }
 
 struct FakeLoop(Rc<RefCell<Probe>>);
 
-impl VoiceLoop for FakeLoop {
+impl FakeLoop {
     fn start(&mut self, listens: bool) -> Result<(), String> {
         let mut probe = self.0.borrow_mut();
         if let Some(reason) = probe.refuse.clone() {
@@ -28,6 +31,15 @@ impl VoiceLoop for FakeLoop {
         probe.starts.push(listens);
         probe.phase = Some(VoiceTurnPhase::Waiting);
         Ok(())
+    }
+}
+
+impl VoiceSession for FakeLoop {
+    fn listen(&mut self) -> Result<(), String> {
+        self.start(true)
+    }
+    fn speak_only(&mut self) -> Result<(), String> {
+        self.start(false)
     }
     fn stop(&mut self) {
         let mut probe = self.0.borrow_mut();
@@ -61,14 +73,34 @@ impl VoiceLoop for FakeLoop {
 }
 
 fn talking() -> (Conversation, Rc<RefCell<Probe>>) {
+    talking_with(no_wake())
+}
+
+fn talking_with(wake: Wake) -> (Conversation, Rc<RefCell<Probe>>) {
     let probe = Rc::new(RefCell::new(Probe::default()));
     let made = Rc::clone(&probe);
-    let factory: VoiceFactory = std::rc::Rc::new(move || {
-        made.borrow_mut().made += 1;
+    let factory: SessionFactory = Rc::new(move |config, wake| {
+        let mut probe = made.borrow_mut();
+        probe.made += 1;
+        probe.config = Some(config.clone());
+        probe.wake = Some(wake);
+        drop(probe);
         Box::new(FakeLoop(Rc::clone(&made)))
     });
-    (Conversation::new(Some(factory), false), probe)
+    (Conversation::new(Some(factory), wake, false), probe)
 }
+
+fn no_wake() -> Wake {
+    std::sync::Arc::new(|| {})
+}
+
+/// What a session is made from when the avatar has no voice of its own.
+static PLAIN: SessionConfig = SessionConfig {
+    hearing_provider: None,
+    language: None,
+    voice_provider: None,
+    voice: None,
+};
 
 fn reply(id: &str, text: &str, complete: bool) -> TranscriptMessage {
     serde_json::from_value(json!({"localId": id, "generation": 1, "seq": "1",
@@ -81,6 +113,7 @@ fn look<'a>(messages: &'a [TranscriptMessage], active: Option<&'a str>) -> Look<
         messages,
         current: true,
         active_prompt: active,
+        config: &PLAIN,
     }
 }
 
@@ -92,7 +125,7 @@ fn started(conversation: &mut Conversation, history: &[TranscriptMessage]) {
 
 #[test]
 fn a_conversation_with_no_voice_loop_works_and_says_nothing() {
-    let mut conversation = Conversation::new(None, true);
+    let mut conversation = Conversation::new(None, no_wake(), true);
     assert!(!conversation.can_talk());
     assert!(conversation.toggle_voice().is_empty());
     assert!(conversation.set_speak_replies(true).is_empty());
@@ -257,4 +290,43 @@ fn a_pane_that_closes_stops_its_voice_and_a_click_interrupts_it() {
     assert_eq!(probe.borrow().interrupts, 1);
     drop(conversation);
     assert_eq!(probe.borrow().stops, 1);
+}
+
+#[test]
+fn a_session_is_made_from_the_avatar_as_it_is_then_and_given_a_way_to_wake_the_window() {
+    let woke = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&woke);
+    let (mut conversation, probe) = talking_with(std::sync::Arc::new(move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    let spoken = SessionConfig {
+        hearing_provider: Some("apple".into()),
+        language: Some("pt-BR".into()),
+        voice_provider: Some("kokoro".into()),
+        voice: Some("af_heart".into()),
+    };
+    let history: [TranscriptMessage; 0] = [];
+    // The window says what the avatar is, then the person starts the voice.
+    conversation.observe(Look {
+        config: &spoken,
+        ..look(&history, None)
+    });
+    conversation.toggle_voice();
+    assert_eq!(probe.borrow().config.as_ref(), Some(&spoken));
+    // The session's own thread asks for a look through the wake it was handed.
+    let handed = probe.borrow().wake.clone().unwrap();
+    std::thread::spawn(move || handed()).join().unwrap();
+    assert_eq!(woke.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_turn_the_engine_did_not_take_ends_the_wait_and_says_so() {
+    let (mut conversation, probe) = talking();
+    started(&mut conversation, &[]);
+    conversation.turn_refused();
+    assert_eq!(probe.borrow().ended, 1);
+    assert_eq!(
+        conversation.notice(),
+        Some("The engine did not take your message.")
+    );
 }

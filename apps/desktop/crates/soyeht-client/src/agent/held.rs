@@ -126,8 +126,16 @@ impl AgentView {
 
     /// Something besides a screen follows the conversation, or stops. It does not change what is
     /// shown: the workspace being selected does that (`State::settle_agent_windows`).
-    pub(crate) fn set_followed(&mut self, followed: bool) {
+    /// True when it began to be followed: what the view holds may miss turns that went by while
+    /// nothing followed it, so it is not current until the newest page lands.
+    pub(crate) fn set_followed(&mut self, followed: bool) -> bool {
+        let began = followed && !self.followed;
         self.followed = followed;
+        if began {
+            self.stale = true;
+            self.reading = true;
+        }
+        began
     }
 
     pub(crate) fn is_followed(&self) -> bool {

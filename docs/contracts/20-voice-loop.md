@@ -345,11 +345,27 @@ grow (`replies`) and the speech gate (`gate`). `soyeht-voice` has them as `face`
 which of voice and reading aloud is on, when the loop starts after the pane was read as history, and what
 the window must do (`Step`: follow the pane, send words, cancel the turn).
 
-- The voice loop is a **seam**: `soyeht_voice::VoiceLoop` (start with or without the microphone, stop, the
-  replies in, the turns and cancels out, the phase, the failure, the voice that plays) made by the
-  `VoiceFactory` in `Workbench::voice`. The window has none until the loop of slice 8a (audio and models) is
-  plugged in there; until then an avatar pane shows its stage, what the avatar does (thinking while a turn
-  runs) and its conversation, and no voice buttons. Nothing in the pane opens a microphone or plays a sound.
+- The voice session is a **seam**: `soyeht_voice::VoiceSession` (`listen` with the microphone open,
+  `speak_only` with the speaker alone as Swift's `startSpeaking`, `stop`, the replies in, `reply_ended`, the
+  turns and cancels out through `poll`, the phase, the failure, the voice that plays), made by a
+  `SessionFactory` in `Workbench::voice`. The factory receives what the session is made from
+  (`SessionConfig`: the binding's hearing provider and language, and its voice, else the avatar's own, read
+  when the session starts, as Swift's `makeLoop(binding:voice:)`) and a `Wake`. **Nothing the trait does may
+  block**: the conversation calls it from the window's drawing, so `listen`, `speak_only` and `stop` return
+  at once, and a permission prompt, a device or a thread to join happens behind them, its outcome being the
+  phase and the failure. The session's own threads call the `Wake` (any thread, never blocking) when
+  something happened that the window has not seen, since the window only looks when it draws. A turn the
+  engine does not take is told to the conversation (`turn_refused`), which ends the loop's wait and shows
+  the reason. The window has no session until the loop of slice 8a (audio and models) is plugged in
+  there; until then an avatar pane shows its stage, what the avatar does (thinking while a turn runs) and
+  its conversation, and no voice buttons. Nothing in the pane opens a microphone or plays a sound.
+- A pane that begins to be followed is **not current** until its newest page lands
+  (`State::follow_agent` returns the command that reads it): what it said before is history, and a view that
+  has read nothing is not one that has read it. The avatar of a pane that is no longer its workspace's chief,
+  or that has another avatar, is dropped with its voice (`AvatarUi`, and `AvatarPanes.settle` on the Apple
+  clients).
+- `contracts/vectors/avatar-pane.json` also holds `mode` (voice, reading aloud and the stage shown against the
+  mode of the loop) and `caption` (the line under the stage).
 - The strip is the stage (`layout.avatarStageHeight`) over a line with the avatar's state and, when there is
   a loop, the two buttons. The conversation is the agent pane's own below it. Whether the avatar reads
   its replies aloud is a preference of the workspace on this device (`read_aloud` of the device's own

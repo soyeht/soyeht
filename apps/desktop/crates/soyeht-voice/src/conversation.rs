@@ -1,13 +1,13 @@
 //! The conversation with a workspace's avatar, as the Windows and Linux app holds it (contract 20,
 //! section 6): which of voice and reading aloud is on, when the loop starts and stops, what the
 //! face shows, and what of the agent's replies is said. The rules are those of `pane`; this wires
-//! them to a voice loop through the `VoiceLoop` seam and holds no clock, window or audio of its
+//! them to a voice session through the `VoiceSession` seam and holds no clock, window or audio of its
 //! own, so a pane works with no voice at all and the loop of slice 8a plugs in without a change
 //! here.
 
 use crate::{
     Face, ReplyDiff, SpeechGate, VoiceTurnPhase,
-    pane::{face, prompt_for},
+    pane::{Mode, face, mode, prompt_for},
 };
 use soyeht_protocol::TranscriptMessage;
 
@@ -19,7 +19,7 @@ pub struct StageVoice {
     pub level: f32,
 }
 
-/// What a voice loop tells the pane, in the order it happened.
+/// What a voice session tells the pane, in the order it happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoopOutput {
     /// The person finished a turn: send it to the agent. `heard` is how much of the reply the
@@ -29,19 +29,45 @@ pub enum LoopOutput {
     CancelReply,
 }
 
-/// The voice loop of an avatar pane: the microphone, the models and the turn machine decide when
-/// the person has spoken, and the agent's replies are cut into sentences and spoken. The loop of
-/// the app (audio, models) implements it; a test passes its own.
-pub trait VoiceLoop {
-    /// Starts the loop. With `listens` the microphone is open; without it only the replies are
-    /// spoken, and nothing is asked of the person. A permission that is refused, or a device that
-    /// is not there, is the loop's `failure` and a phase that is `Off`.
-    fn start(&mut self, listens: bool) -> Result<(), String>;
+/// What a voice session is made from: the avatar's binding as the window reads it (contract 19). A
+/// session is made when it starts, from the avatar as it is then, so a voice or a language the
+/// person changed is the next start's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionConfig {
+    /// The speech-to-text provider the binding names, and the BCP 47 tag of the language.
+    pub hearing_provider: Option<String>,
+    pub language: Option<String>,
+    /// The text-to-speech provider and voice: the binding's, else the avatar's own.
+    pub voice_provider: Option<String>,
+    pub voice: Option<String>,
+}
+
+/// Asks the window to look at the pane again. The session's own threads call it when something
+/// happened that the window has not seen (a turn, a failure, the sentence that plays), since the
+/// window only looks when it draws. It may be called from any thread and never blocks.
+pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// The voice session of an avatar pane: the microphone, the models and the turn machine decide when
+/// the person has spoken, and the agent's replies are cut into sentences and spoken. The voice loop
+/// of the app (audio, models) implements it; a test passes its own.
+///
+/// **Nothing here may block.** The conversation calls `listen`, `speak_only`, `stop` and the rest
+/// from the window's drawing, so each returns at once: a permission to ask, a device to open or a
+/// thread to join happens behind the call, and its outcome is `phase` and `failure`.
+pub trait VoiceSession {
+    /// Starts the session with the microphone open: the person is heard and may talk over the
+    /// avatar. A refusal that is known at once is the error; one that comes later (the permission
+    /// prompt, a device that is not there) is `failure` with a phase that is `Off`.
+    fn listen(&mut self) -> Result<(), String>;
+    /// Starts the session with the speaker alone: nothing is heard and nothing is asked of the
+    /// person; the replies are read aloud while they type (Swift's `startSpeaking`).
+    fn speak_only(&mut self) -> Result<(), String>;
     /// Stops playback and listening. The agent's work is not cancelled.
     fn stop(&mut self);
     /// The message `id` of the avatar has grown to `markdown`, whole when `is_final`.
     fn reply_updated(&mut self, markdown: &str, is_final: bool, id: &str);
-    /// The reply to the person's turn ended with nothing to say.
+    /// The reply to the person's turn ended with nothing to say, or the engine did not take the
+    /// turn: the wait is over.
     fn reply_ended(&mut self);
     /// The person pressed the key or clicked to stop the avatar.
     fn interrupt(&mut self);
@@ -54,8 +80,9 @@ pub trait VoiceLoop {
     fn poll(&mut self) -> Vec<LoopOutput>;
 }
 
-/// Makes a loop when one starts, from the avatar as it is then.
-pub type VoiceFactory = std::rc::Rc<dyn Fn() -> Box<dyn VoiceLoop>>;
+/// Makes a session when one starts, from the avatar as it is then; the `Wake` is the session's way
+/// to ask the window to look again.
+pub type SessionFactory = std::rc::Rc<dyn Fn(&SessionConfig, Wake) -> Box<dyn VoiceSession>>;
 
 /// What the pane asks the window to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,18 +104,17 @@ pub struct Look<'a> {
     pub current: bool,
     /// The prompt the agent is working on, or none.
     pub active_prompt: Option<&'a str>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Off,
-    Speaking,
-    Listening,
+    /// What a session started now is made from.
+    pub config: &'a SessionConfig,
 }
 
 pub struct Conversation {
-    factory: Option<VoiceFactory>,
-    voice: Option<Box<dyn VoiceLoop>>,
+    factory: Option<SessionFactory>,
+    /// Handed to every session, to ask the window to look again.
+    wake: Wake,
+    /// What the window last said a session is made from.
+    config: SessionConfig,
+    voice: Option<Box<dyn VoiceSession>>,
     voice_on: bool,
     speak_replies: bool,
     stage_shown: bool,
@@ -106,11 +132,13 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// A conversation with no voice: the face shows what the agent does and the replies are
-    /// reported, and nothing is spoken. `factory` makes the loop when there is one.
-    pub fn new(factory: Option<VoiceFactory>, speak_replies: bool) -> Self {
+    /// A conversation with no voice: the face shows what the agent does, and nothing is spoken.
+    /// `factory` makes the session when there is one, and gives it `wake`.
+    pub fn new(factory: Option<SessionFactory>, wake: Wake, speak_replies: bool) -> Self {
         Self {
             factory,
+            wake,
+            config: SessionConfig::default(),
             voice: None,
             voice_on: false,
             speak_replies,
@@ -181,6 +209,15 @@ impl Conversation {
         self.reconcile()
     }
 
+    /// The engine did not take a message of this pane (one the person spoke, or typed): a wait for
+    /// its reply is over, and the reason shows.
+    pub fn turn_refused(&mut self) {
+        self.notice = Some("The engine did not take your message.".to_owned());
+        if let Some(voice) = &mut self.voice {
+            voice.reply_ended();
+        }
+    }
+
     /// The person pressed the key or clicked to stop the avatar.
     pub fn interrupt(&mut self) {
         if let Some(voice) = &mut self.voice {
@@ -189,12 +226,8 @@ impl Conversation {
     }
 
     fn wanted(&self) -> Mode {
-        if !self.can_talk() {
-            Mode::Off
-        } else if self.voice_on {
-            Mode::Listening
-        } else if self.speak_replies && self.stage_shown {
-            Mode::Speaking
+        if self.can_talk() {
+            mode(self.voice_on, self.speak_replies, self.stage_shown)
         } else {
             Mode::Off
         }
@@ -212,11 +245,11 @@ impl Conversation {
         self.mode = wanted;
         self.started = false;
         self.ran_once = false;
-        // A loop is made when it starts, from the avatar as it is then.
+        // A session is made when it starts, from the avatar as it is then.
         if wanted != Mode::Off
             && let Some(factory) = &self.factory
         {
-            self.voice = Some(factory());
+            self.voice = Some(factory(&self.config, std::sync::Arc::clone(&self.wake)));
         }
         self.settle()
     }
@@ -235,6 +268,9 @@ impl Conversation {
     /// Looks at the pane: called whenever the window draws or the pane changes.
     pub fn observe(&mut self, look: Look<'_>) -> Vec<Step> {
         let mut steps = Vec::new();
+        if self.config != *look.config {
+            self.config = look.config.clone();
+        }
         if self.following && !self.caught_up && look.current {
             // What the pane held when it began to be followed is history, neither reported nor
             // spoken; the loop starts after it has been read.
@@ -276,7 +312,12 @@ impl Conversation {
         };
         self.gate.begin(look.messages);
         self.started = true;
-        if let Err(reason) = voice.start(self.mode == Mode::Listening) {
+        let started = if self.mode == Mode::Listening {
+            voice.listen()
+        } else {
+            voice.speak_only()
+        };
+        if let Err(reason) = started {
             self.notice = Some(reason);
             self.end_voice();
             steps.extend(self.settle());

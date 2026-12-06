@@ -4,9 +4,19 @@
 //! agent pane, when the workspace has an avatar.
 
 use soyeht_protocol::{
-    AgentPaneRole, Avatar, AvatarBinding, AvatarChangedEvent, AvatarListResult, Pane, PaneMode,
+    AgentPaneRole, Avatar, AvatarBinding, AvatarChangedEvent, AvatarListResult, EngineCapability,
+    Pane, PaneMode,
 };
 use std::collections::HashMap;
+
+/// What a voice session is made from, as the binding and the avatar say it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AvatarVoiceChoice {
+    pub hearing_provider: Option<String>,
+    pub language: Option<String>,
+    pub voice_provider: Option<String>,
+    pub voice: Option<String>,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Avatars {
@@ -14,16 +24,39 @@ pub struct Avatars {
     avatars: Vec<Avatar>,
     /// The binding of each open workspace that has an avatar, by workspace.
     bindings: HashMap<String, AvatarBinding>,
+    /// The engine of this connection offers `avatars` (its snapshot says so).
+    offered: bool,
 }
 
 impl Avatars {
-    /// The engine's list on a new connection replaces whatever was known.
+    /// What a new connection's snapshot says the engine offers: only an engine that offers
+    /// `avatars` is asked for them, and one that does not has none to show.
+    pub fn note_capabilities(&mut self, capabilities: &[serde_json::Value]) {
+        let avatars = serde_json::to_value(EngineCapability::Avatars).ok();
+        self.offered = capabilities
+            .iter()
+            .any(|value| Some(value) == avatars.as_ref());
+    }
+
+    pub fn offered(&self) -> bool {
+        self.offered
+    }
+
+    /// The engine's list replaces the library. A binding it lists replaces the one held only when
+    /// its revision is higher: the answer may have been read before an `avatar.changed` that has
+    /// already been applied.
     pub fn adopt(&mut self, list: AvatarListResult) {
         self.avatars = list.avatars;
+        let mut held = std::mem::take(&mut self.bindings);
         self.bindings = list
             .bindings
             .into_iter()
-            .map(|binding| (binding.workspace_id.clone(), binding))
+            .map(|listed| {
+                let kept = held
+                    .remove(&listed.workspace_id)
+                    .filter(|known| revision_exceeds(&known.revision, &listed.revision));
+                (listed.workspace_id.clone(), kept.unwrap_or(listed))
+            })
             .collect();
     }
 
@@ -55,14 +88,26 @@ impl Avatars {
         }
     }
 
-    pub fn forget(&mut self, workspace_id: &str) {
-        self.bindings.remove(workspace_id);
+    /// What a voice session of the avatar behind `pane` is made from: the speech-to-text provider
+    /// and language the binding names, and its voice, else the avatar's own.
+    pub fn voice_choice(&self, pane: &Pane) -> Option<AvatarVoiceChoice> {
+        let binding = self.binding_of(pane)?;
+        let own = self
+            .avatars
+            .iter()
+            .find(|avatar| avatar.avatar_id == binding.avatar_id)
+            .and_then(|avatar| avatar.voice.as_ref());
+        let voice = binding.voice.as_ref().or(own);
+        Some(AvatarVoiceChoice {
+            hearing_provider: binding.hearing.as_ref().map(|h| h.provider_id.clone()),
+            language: binding.hearing.as_ref().and_then(|h| h.language.clone()),
+            voice_provider: voice.map(|v| v.provider_id.clone()),
+            voice: voice.map(|v| v.voice_id.clone()),
+        })
     }
 
-    pub fn avatar(&self, avatar_id: &str) -> Option<&Avatar> {
-        self.avatars
-            .iter()
-            .find(|avatar| avatar.avatar_id == avatar_id)
+    pub fn forget(&mut self, workspace_id: &str) {
+        self.bindings.remove(workspace_id);
     }
 
     /// The binding behind `pane` when it is its workspace's avatar pane: the chief agent pane of
@@ -147,9 +192,56 @@ mod tests {
         let names: Vec<_> = avatars.avatars.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["Ada Lovelace", "Bo"]);
         avatars.changed(event("a2", None, None, true));
-        assert!(avatars.avatar("a2").is_none());
+        assert_eq!(avatars.avatars.len(), 1);
         avatars.forget("w");
         assert!(avatars.bindings.is_empty());
+    }
+
+    #[test]
+    fn a_list_read_before_an_event_does_not_undo_it_and_the_capability_decides_the_ask() {
+        let mut avatars = Avatars::default();
+        avatars.changed(event("a1", None, Some(binding("5", "five")), false));
+        avatars.adopt(AvatarListResult {
+            avatars: vec![],
+            bindings: vec![binding("4", "four")],
+        });
+        assert_eq!(avatars.bindings["w"].persona, "five");
+        avatars.adopt(AvatarListResult {
+            avatars: vec![],
+            bindings: vec![binding("6", "six")],
+        });
+        assert_eq!(avatars.bindings["w"].persona, "six");
+        assert!(!avatars.offered());
+        avatars.note_capabilities(&[json!("terminal"), json!("avatars")]);
+        assert!(avatars.offered());
+        avatars.note_capabilities(&[json!("terminal")]);
+        assert!(!avatars.offered());
+    }
+
+    #[test]
+    fn a_binding_without_a_voice_speaks_with_the_voice_of_its_avatar() {
+        let mut avatars = Avatars::default();
+        let mut ada = avatar("a1", "Ada");
+        ada.voice =
+            serde_json::from_value(json!({"providerId": "kokoro", "voiceId": "af"})).unwrap();
+        let mut own = binding("1", "");
+        avatars.adopt(AvatarListResult {
+            avatars: vec![ada],
+            bindings: vec![own.clone()],
+        });
+        let chief = pane("agent", "chief");
+        let choice = avatars.voice_choice(&chief).unwrap();
+        assert_eq!(choice.voice_provider.as_deref(), Some("kokoro"));
+        assert_eq!(choice.hearing_provider, None);
+        own.voice =
+            serde_json::from_value(json!({"providerId": "apple", "voiceId": "Samantha"})).unwrap();
+        own.hearing =
+            serde_json::from_value(json!({"providerId": "apple", "language": "pt-BR"})).unwrap();
+        own.revision = "2".into();
+        avatars.changed(event("a1", None, Some(own), false));
+        let choice = avatars.voice_choice(&chief).unwrap();
+        assert_eq!(choice.voice.as_deref(), Some("Samantha"));
+        assert_eq!(choice.language.as_deref(), Some("pt-BR"));
     }
 
     #[test]

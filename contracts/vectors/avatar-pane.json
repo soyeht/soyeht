@@ -1,5 +1,5 @@
 {
-  "_comment": "Cases of contract 20 section 6 that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarPaneRulesTests, soyeht-voice tests/pane_vectors.rs). A message is its id, role, kind, text, complete and whether it is a subagent's.",
+  "_comment": "Cases of contract 20 section 6 that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarPaneVectorTests, soyeht-voice tests/pane_vectors.rs). A message is its id, role, kind, text, complete and whether it is a subagent's.",
   "face": [
     {
       "name": "a reply that plays is spoken, whatever the agent does",
@@ -385,6 +385,108 @@
           "admitted": true
         }
       ]
+    }
+  ],
+  "mode": [
+    {
+      "name": "voice off, read aloud off, stage hidden",
+      "voiceOn": false,
+      "speakReplies": false,
+      "stageShown": false,
+      "mode": "off"
+    },
+    {
+      "name": "voice off, read aloud off, stage shown",
+      "voiceOn": false,
+      "speakReplies": false,
+      "stageShown": true,
+      "mode": "off"
+    },
+    {
+      "name": "voice off, read aloud on, stage hidden",
+      "voiceOn": false,
+      "speakReplies": true,
+      "stageShown": false,
+      "mode": "off"
+    },
+    {
+      "name": "voice off, read aloud on, stage shown",
+      "voiceOn": false,
+      "speakReplies": true,
+      "stageShown": true,
+      "mode": "speaking"
+    },
+    {
+      "name": "voice on, read aloud off, stage hidden",
+      "voiceOn": true,
+      "speakReplies": false,
+      "stageShown": false,
+      "mode": "listening"
+    },
+    {
+      "name": "voice on, read aloud off, stage shown",
+      "voiceOn": true,
+      "speakReplies": false,
+      "stageShown": true,
+      "mode": "listening"
+    },
+    {
+      "name": "voice on, read aloud on, stage hidden",
+      "voiceOn": true,
+      "speakReplies": true,
+      "stageShown": false,
+      "mode": "listening"
+    },
+    {
+      "name": "voice on, read aloud on, stage shown",
+      "voiceOn": true,
+      "speakReplies": true,
+      "stageShown": true,
+      "mode": "listening"
+    }
+  ],
+  "caption": [
+    {
+      "name": "an idle avatar says nothing",
+      "face": "idle",
+      "notice": null,
+      "text": null,
+      "isNotice": false
+    },
+    {
+      "name": "a listening avatar says so",
+      "face": "listening",
+      "notice": null,
+      "text": "Listening",
+      "isNotice": false
+    },
+    {
+      "name": "a thinking avatar says so",
+      "face": "thinking",
+      "notice": null,
+      "text": "Thinking",
+      "isNotice": false
+    },
+    {
+      "name": "a speaking avatar says so",
+      "face": "speaking",
+      "notice": null,
+      "text": "Speaking",
+      "isNotice": false
+    },
+    {
+      "name": "a notice gives way to nothing and outranks the state",
+      "face": "speaking",
+      "notice": "No microphone",
+      "text": "No microphone",
+      "isNotice": true
+    },
+    {
+      "name": "a notice shows while the avatar is idle",
+      "face": "idle",
+      "notice": "The audio device was removed.",
+      "text": "The audio device was removed.",
+      "isNotice": true
     }
   ]
 }

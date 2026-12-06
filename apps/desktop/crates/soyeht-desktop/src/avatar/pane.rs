@@ -34,16 +34,21 @@ pub(crate) enum FaceSource {
     Failed,
 }
 
-/// What the window keeps of an avatar pane: its conversation and its face.
+/// What the window keeps of an avatar pane: its conversation and its face. It is the pane's for as
+/// long as the pane is its workspace's avatar pane with this avatar: another avatar, or a pane that
+/// is no longer the avatar's, drops it, and with it the voice.
 pub(crate) struct AvatarUi {
+    /// The avatar this was made for.
+    pub avatar_id: String,
     /// Shared with the stage's driver, which asks it what the avatar does every frame.
     pub conversation: Rc<RefCell<Conversation>>,
     pub face: FaceSource,
 }
 
 impl AvatarUi {
-    pub fn new(conversation: Conversation) -> Self {
+    pub fn new(avatar_id: &str, conversation: Conversation) -> Self {
         Self {
+            avatar_id: avatar_id.to_owned(),
             conversation: Rc::new(RefCell::new(conversation)),
             face: FaceSource::Unasked,
         }
@@ -167,14 +172,6 @@ fn face_loaded(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_stage_follows_the_conversation_face_for_face() {
-        assert_eq!(state_of(Face::Idle), State::Idle);
-        assert_eq!(state_of(Face::Listening), State::Listening);
-        assert_eq!(state_of(Face::Thinking), State::Thinking);
-        assert_eq!(state_of(Face::Speaking), State::Speaking);
-    }
 
     #[test]
     fn a_level_is_given_to_the_mouth_in_decibels_and_silence_is_far_below_its_floor() {

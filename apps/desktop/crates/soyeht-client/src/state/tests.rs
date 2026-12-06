@@ -67,7 +67,6 @@ fn a_snapshot_lists_workspaces_and_panes_and_subscribes_every_terminal() {
             Effect::SubscribeTerminal("t1".into()),
             Effect::SubscribeTerminal("t2".into()),
             Effect::LoadUsage,
-            Effect::LoadAvatars,
             Effect::LoadHarnesses,
             Effect::LoadReadiness,
             Effect::LoadSupervisor,
@@ -709,29 +708,15 @@ fn with_an_avatar() -> State {
 }
 
 #[test]
-fn the_avatar_pane_is_the_chief_of_a_workspace_that_has_an_avatar() {
-    let state = with_an_avatar();
-    let chief = state
-        .panes()
-        .iter()
-        .find(|pane| pane.pane_id == "c1")
-        .unwrap();
-    let worker = state
-        .panes()
-        .iter()
-        .find(|pane| pane.pane_id == "a2")
-        .unwrap();
-    assert!(state.avatar_binding_of(chief).is_some());
-    assert!(state.avatar_binding_of(worker).is_none());
-}
-
-#[test]
-fn a_connection_asks_for_the_avatars_and_an_engine_that_has_none_is_no_failure() {
-    let (_, effects) = connected(snapshot(&["w"], &[("a1", "w", "agent")]));
-    assert!(effects.contains(&Effect::LoadAvatars));
-    assert_eq!(Effect::LoadAvatars.commands(), [Command::LoadAvatars]);
+fn a_connection_asks_for_the_avatars_only_of_an_engine_that_offers_them() {
+    let ask = |capabilities: Vec<Value>| {
+        let mut snapshot = snapshot(&["w"], &[("a1", "w", "agent")]);
+        snapshot.capabilities = capabilities;
+        connected(snapshot).1.contains(&Effect::LoadAvatars)
+    };
+    assert!(ask(vec![json!("terminal"), json!("avatars")]));
+    assert!(!ask(vec![json!("terminal")]));
     assert!(Command::LoadAvatars.is_background());
-    assert!(Command::LoadAvatars.failure_is_shown_in_place(&crate::Error::Busy));
 }
 
 #[test]
@@ -760,17 +745,32 @@ fn an_avatar_that_changes_or_goes_with_its_workspace_is_followed() {
 }
 
 #[test]
-fn an_agent_something_follows_is_kept_as_shown_while_its_workspace_is_not_selected() {
+fn an_agent_something_follows_is_read_again_first_and_kept_as_shown() {
     let mut state = with_an_avatar();
     state.select_workspace("w2");
     assert!(!state.agent("c1").unwrap().is_shown());
-    state.follow_agent("c1", true);
+    // The view is new and has read nothing, yet it must not pass for current once followed.
+    let command = state.follow_agent("c1", true);
+    assert_eq!(
+        command,
+        Some(Command::LoadTranscript {
+            pane_id: "c1".into()
+        })
+    );
+    assert!(state.follow_agent("c1", true).is_none());
     assert!(state.agent("c1").unwrap().is_shown());
-    // Selecting another workspace does not undo it.
+    assert!(!state.agent("c1").unwrap().is_current());
+    state.apply(Event::Transcript {
+        pane_id: "c1".into(),
+        items: Vec::new(),
+        next_cursor: None,
+        newest: true,
+    });
+    assert!(state.agent("c1").unwrap().is_current());
+    // Selecting another workspace does not undo it, and letting go does.
     state.select_workspace("w1");
     state.select_workspace("w2");
     assert!(state.agent("c1").unwrap().is_shown());
     state.follow_agent("c1", false);
     assert!(!state.agent("c1").unwrap().is_shown());
-    assert!(state.agent("c1").unwrap().is_current());
 }

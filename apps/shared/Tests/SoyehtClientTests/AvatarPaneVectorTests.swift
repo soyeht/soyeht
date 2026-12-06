@@ -81,3 +81,24 @@ private func messages(_ entries: JsonValue) throws -> [TranscriptMessage] {
     }
   }
 }
+
+@Test func theModeFollowsTheVoiceTheSpeakerAndTheStageAsInTheSharedVector() throws {
+  let vector = try ContractVector.load("avatar-pane")
+  for entry in ContractVector.cases(vector, "mode") {
+    let mode = AvatarPaneRule.mode(
+      voiceOn: try need(entry["voiceOn"].bool, "voiceOn"),
+      speakReplies: try need(entry["speakReplies"].bool, "speakReplies"),
+      stageShown: try need(entry["stageShown"].bool, "stageShown"))
+    #expect(mode.rawValue == entry["mode"].string, "\(entry["name"].string ?? "")")
+  }
+}
+
+@Test func theCaptionNamesTheStateAndGivesWayToANoticeAsInTheSharedVector() throws {
+  let vector = try ContractVector.load("avatar-pane")
+  for entry in ContractVector.cases(vector, "caption") {
+    let state = try need(AvatarState(rawValue: entry["face"].string ?? ""), "face")
+    let line = AvatarPaneCaption.line(state: state, notice: entry["notice"].string)
+    #expect(line?.text == entry["text"].string, "\(entry["name"].string ?? "")")
+    if line != nil { #expect(line?.isNotice == entry["isNotice"].bool) }
+  }
+}

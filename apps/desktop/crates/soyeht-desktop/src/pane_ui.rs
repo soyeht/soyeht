@@ -126,6 +126,16 @@ impl PaneUis {
         self.0.entry(pane_id.to_owned()).or_default()
     }
 
+    /// Drops the avatar of every pane that is not one of `keep`: a pane that stopped being its
+    /// workspace's avatar pane takes its voice with it.
+    pub fn forget_avatars_except(&mut self, keep: &std::collections::HashSet<&str>) {
+        for (pane_id, ui) in &mut self.0 {
+            if ui.avatar.is_some() && !keep.contains(pane_id.as_str()) {
+                ui.avatar = None;
+            }
+        }
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&String, &PaneUi)> {
         self.0.iter()
     }
@@ -319,7 +329,8 @@ mod tests {
             closing: Some(Closing::Immediately),
             web: WebUi::default(),
             avatar: Some(crate::avatar::pane::AvatarUi::new(
-                soyeht_voice::Conversation::new(None, false),
+                "avatar",
+                soyeht_voice::Conversation::new(None, std::sync::Arc::new(|| {}), false),
             )),
         }
     }
