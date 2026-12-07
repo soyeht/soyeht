@@ -4,6 +4,7 @@
 //! turn ends, as the Apple clients' cloud recognizer does.
 
 use crate::cloud::{CloudRequests, MAXIMUM_RECORDING_SECONDS, primary_language};
+use soyeht_platform::log;
 use soyeht_voice::{
     Authorization, CancelToken, RecognitionSink, SAMPLE_RATE, SpeechError, SpeechEvent,
     SpeechRecognizer, SpeechRecognizing, SpeechSession, SpeechSynthesizing, SynthesizedSpeech,
@@ -41,7 +42,13 @@ impl Transcriber for LocalTranscriber {
         let language = session.language.as_deref().and_then(primary_language);
         self.0
             .transcribe(audio, language.as_deref(), cancelled)
-            .map_err(|error| SpeechError(error.to_string()))
+            .map_err(|error| {
+                // A turn that was cancelled is not a failure.
+                if error != SpeechModelError::Cancelled {
+                    log::failure("voice.recognizer_failed", &error);
+                }
+                SpeechError(error.to_string())
+            })
     }
 }
 
@@ -63,7 +70,10 @@ impl Transcriber for CloudTranscriber {
     ) -> Result<String, SpeechError> {
         self.0
             .transcribe(audio, session.language.as_deref(), &session.vocabulary)
-            .map_err(|error| SpeechError(error.to_string()))
+            .map_err(|error| {
+                log::failure("voice.recognizer_failed", &error);
+                SpeechError(error.to_string())
+            })
     }
 }
 
@@ -181,7 +191,12 @@ impl SpeechSynthesizing for LocalVoice {
         let samples = self
             .kokoro
             .synthesize(sentence, &self.voice, self.speed, &|| cancel.is_cancelled())
-            .map_err(|error: SpeechModelError| SpeechError(error.to_string()))?;
+            .map_err(|error: SpeechModelError| {
+                if error != SpeechModelError::Cancelled {
+                    log::failure("voice.synthesis_failed", &error);
+                }
+                SpeechError(error.to_string())
+            })?;
         Ok(SynthesizedSpeech {
             samples,
             sample_rate: KOKORO_SAMPLE_RATE,
@@ -210,7 +225,10 @@ impl SpeechSynthesizing for CloudVoice {
         let spoken = self
             .requests
             .speak(sentence, self.voice.as_deref(), self.speed)
-            .map_err(|error| SpeechError(error.to_string()))?;
+            .map_err(|error| {
+                log::failure("voice.synthesis_failed", &error);
+                SpeechError(error.to_string())
+            })?;
         Ok(SynthesizedSpeech {
             samples: spoken.samples,
             sample_rate: spoken.sample_rate,

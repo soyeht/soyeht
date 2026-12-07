@@ -83,3 +83,9 @@ impl fmt::Display for CloudSpeechError {
 }
 
 impl std::error::Error for CloudSpeechError {}
+
+impl soyeht_platform::log::Failure for CloudSpeechError {
+    fn failure_kind(&self) -> String {
+        self.kind().to_owned()
+    }
+}

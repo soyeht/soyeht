@@ -21,6 +21,7 @@ use crate::ports::{
     BufferedRecognizing, CloudTranscriber, CloudVoice, LocalTranscriber, LocalVoice, Transcriber,
 };
 use crate::vault::ProviderKeyVault;
+use soyeht_platform::log;
 use soyeht_voice::{SpeechRecognizing, SpeechSynthesizing};
 use soyeht_voice_models::catalogue::PinnedModel;
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
@@ -73,6 +74,12 @@ impl std::fmt::Display for ProviderError {
 }
 
 impl std::error::Error for ProviderError {}
+
+impl soyeht_platform::log::Failure for ProviderError {
+    fn failure_kind(&self) -> String {
+        self.kind().to_owned()
+    }
+}
 
 /// The two local models, loaded once and kept.
 #[derive(Default)]
@@ -206,11 +213,18 @@ impl VoiceCatalogue {
     ) -> Result<(), InstallError> {
         // The runtime is a share of the work that is small beside the models'.
         const RUNTIME_SHARE: f64 = 0.1;
-        self.store
-            .install_runtime(&mut |share| report(share * RUNTIME_SHARE))?;
-        self.store.install(model, &mut |share| {
-            report(RUNTIME_SHARE + share * (1.0 - RUNTIME_SHARE))
-        })
+        let installed = self
+            .store
+            .install_runtime(&mut |share| report(share * RUNTIME_SHARE))
+            .and_then(|()| {
+                self.store.install(model, &mut |share| {
+                    report(RUNTIME_SHARE + share * (1.0 - RUNTIME_SHARE))
+                })
+            });
+        if let Err(error) = &installed {
+            log::failure_with("voice.model_install_failed", &[("model", model.id)], error);
+        }
+        installed
     }
 
     /// Takes the model off the disk, and the runtime when no other model of this catalogue needs it.
@@ -241,6 +255,7 @@ impl VoiceCatalogue {
     }
 
     fn model_error(error: SpeechModelError) -> ProviderError {
+        log::failure("voice.model_load_failed", &error);
         match error {
             SpeechModelError::Runtime => ProviderError::Runtime,
             other => ProviderError::Model(other),

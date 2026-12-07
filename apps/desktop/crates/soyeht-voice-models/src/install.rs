@@ -68,6 +68,12 @@ impl std::fmt::Display for InstallError {
 
 impl std::error::Error for InstallError {}
 
+impl soyeht_platform::log::Failure for InstallError {
+    fn failure_kind(&self) -> String {
+        self.kind().to_owned()
+    }
+}
+
 /// Where the files come from.
 pub(crate) trait Fetch {
     /// The bytes at `url`, at most `limit` of them.

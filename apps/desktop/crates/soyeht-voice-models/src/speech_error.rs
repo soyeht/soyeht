@@ -52,3 +52,9 @@ impl fmt::Display for SpeechModelError {
 }
 
 impl std::error::Error for SpeechModelError {}
+
+impl soyeht_platform::log::Failure for SpeechModelError {
+    fn failure_kind(&self) -> String {
+        self.kind().to_owned()
+    }
+}
