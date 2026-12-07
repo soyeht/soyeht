@@ -449,6 +449,7 @@ pub mod layout {
     pub const TASK_FIELD_HEIGHT: f32 = 40.0;
     pub const TASK_TOOLBAR_HEIGHT: f32 = 34.0;
     pub const AVATAR_STAGE_HEIGHT: f32 = 168.0;
+    pub const AVATAR_THUMBNAIL_SIZE: f32 = 72.0;
 }
 pub mod glyph {
     pub const RAIL: f32 = 18.0;

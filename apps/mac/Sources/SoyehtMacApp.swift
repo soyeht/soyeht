@@ -97,6 +97,9 @@ struct SoyehtMacApp: App {
         .keyboardShortcut(Self.keyboardShortcut(.softWrap))
         Button("Switch Dictation Engine", action: Self.switchDictationEngine)
           .keyboardShortcut(DictationShortcut.key, modifiers: DictationShortcut.modifiers)
+        Button("Avatar of This Workspace…") {
+          NotificationCenter.default.post(name: .showSoyehtAvatarSettings, object: nil)
+        }
         Divider()
         workspaceViewCommand("Agents", destination: .agents, key: "1")
         workspaceViewCommand("Editor", destination: .editor, key: "2")
@@ -342,6 +345,8 @@ final class AgentAttentionNotifications {
 
 extension Notification.Name {
   static let showSoyehtPreferences = Notification.Name("showSoyehtPreferences")
+  /// Opens the avatar screen of the workspace in `object`, or of the selected one when it is nil.
+  static let showSoyehtAvatarSettings = Notification.Name("showSoyehtAvatarSettings")
   static let toggleSoyehtAppBar = Notification.Name("toggleSoyehtAppBar")
   static let selectSoyehtWorkspaceView = Notification.Name("selectSoyehtWorkspaceView")
   static let showSoyehtEditorPalette = Notification.Name("showSoyehtEditorPalette")

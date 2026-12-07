@@ -15,15 +15,21 @@ public enum AvatarPaneCaption {
 }
 
 /// The line under the avatar's stage: what the avatar is doing, and the two buttons of the pane,
-/// one for reading the replies aloud and one for talking by voice. The composer below it is the
-/// agent's own; the two paths meet in the same conversation.
+/// one for reading the replies aloud and one for talking by voice, and the one that opens the
+/// avatar's settings. The composer below it is the agent's own; the two paths meet in the same
+/// conversation.
 public struct AvatarPaneControls: View {
   let session: AvatarPaneSession
   let style: AgentConversationStyle
+  let openSettings: () -> Void
 
-  public init(session: AvatarPaneSession, style: AgentConversationStyle) {
+  public init(
+    session: AvatarPaneSession, style: AgentConversationStyle,
+    openSettings: @escaping () -> Void
+  ) {
     self.session = session
     self.style = style
+    self.openSettings = openSettings
   }
 
   private var inset: CGFloat {
@@ -40,6 +46,9 @@ public struct AvatarPaneControls: View {
           .accessibilityIdentifier("avatar-caption")
       }
       Spacer(minLength: 0)
+      AgentComposerIconButton(systemImage: "slider.horizontal.3", style: style) { openSettings() }
+        .accessibilityLabel("Avatar settings")
+        .accessibilityIdentifier("avatar-settings-open")
       AgentComposerIconButton(
         systemImage: session.speakReplies ? "speaker.wave.2.fill" : "speaker.slash", style: style,
         active: session.speakReplies
