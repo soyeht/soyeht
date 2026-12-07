@@ -14,20 +14,56 @@ no screen yet.
 
 | | Mac, iPhone and iPad | Windows and Linux |
 | --- | --- | --- |
+| The avatar screen: add a picture, give a workspace an avatar, choose its agent, hearing, voice and persona, test the voice | Yes | Not yet |
 | The avatar pane of a workspace that has an avatar: stage, microphone and read-aloud buttons, then the agent's conversation | Yes | Not yet |
 | Talking to the avatar (the voice conversation) | Yes | Not yet |
 | Reading replies aloud | Yes | Not yet |
-| A screen to make an avatar, give it to a workspace, or choose its hearing and voice | Not yet | Not yet |
-| A screen to install the voice models | Not yet | Not yet |
+| An Install button for the hearing and voice models of that screen (Nemotron, Kokoro) | Yes | Not yet |
+| An install screen for the turn-taking models (Silero VAD, Smart Turn) | Not yet | Not yet |
+| A screen to add a cloud speech provider or to enter its key | Not yet | Not yet |
+| Drawing the avatar's speaking face from its picture | Not yet | Not yet |
 
-So an avatar pane appears only for a workspace whose engine already holds an avatar for it. The
-engine does the work (it lists, creates, renames and deletes avatars and gives one to a workspace),
-but no screen of the apps calls it yet. Building the face (the drawing the stage shows) from the frames
-of a picture is not in this version either. A device that has no face for the avatar shows "This avatar
-has no picture on this device yet", and the voice and the conversation work the same.
+Giving an avatar to a workspace works, and the pane then opens with the voice and the conversation.
+Building the speaking face (the drawing the stage shows) from the picture is not in this version, so
+the stage shows "This avatar has no picture on this device yet" and the voice and the conversation
+work the same.
 
-The sections below say how each part behaves where it exists, so the same page stays true as the
-screens arrive.
+## Give a workspace an avatar
+
+The avatar screen is offered only when the engine you are connected to supports avatars.
+
+- **On the Mac:** open the workspace and choose "Avatar of This Workspace…" in the View menu. It opens
+  a sheet. An avatar pane also has a settings button (the sliders, "Avatar settings") that opens the
+  same sheet.
+- **On the iPhone and iPad:** open the workspace's menu in the sidebar and choose "Avatar…". An avatar
+  pane has the same settings button next to its microphone and speaker buttons.
+
+The sheet has these sections, in this order. Nothing is sent until you choose "Save", and "Cancel"
+closes it with nothing changed.
+
+1. **Picture.** The avatars you already have, each with its face when this device has one (else its
+   initial), and "Upload". To add a picture, choose a file (on the iPhone and iPad also "Choose from
+   Photos"), give it a name and choose "Add to library". The picture is made smaller on the device when
+   it is larger than the engine takes, and the engine keeps it. This device keeps a small copy of each
+   picture it uploaded, in its own data folder (`avatar-pictures/`) to draw the tile; a picture
+   uploaded from another device shows its initial. Choose an avatar to select it, and edit its name
+   under "Name".
+2. **Agent.** "Thinks with" lists the agents you can use, then "Model" and "Effort" when that agent
+   offers them. Choosing another agent clears the model and the effort.
+3. **Hearing.** The engines of dictation, with each one's size, licence and what it needs, and "Language".
+4. **Voice.** The voices (see below), the voice to use, and "Test voice", which speaks one sample line
+   through the speaker and never opens the microphone.
+5. **Persona.** Plain text, at most the number of characters shown under it, for how the avatar speaks
+   and what you ask of it. It starts from a suggested text that you can keep, change or clear ("Use the
+   suggested text" brings it back).
+
+"Save" renames the avatar if you changed its name and gives the workspace the avatar with everything
+you chose. If the avatar of this workspace was changed from another device in the meantime, the sheet
+shows the new settings and asks you to make your change again. A line at the bottom says what stops
+Save: no avatar chosen, no agent, an agent that is not ready, a blank or too long name, a persona
+that is too long, or a hearing or voice that is not ready (install it or choose another). A provider
+that cannot run on the device is greyed with the reason, and a provider whose terms do not allow
+commercial use says "Research use only" before you choose it.
 
 ## The avatar pane
 
@@ -85,21 +121,24 @@ uses them.
 
 **A provider of your own.** The code can use a cloud service you add, for hearing and for voices, that
 answers the common `/audio/transcriptions` and `/audio/speech` requests: you give its address, the
-model names, the voices and a key. None is built in and no screen adds one yet. The key stays in the
-Keychain of the device that talks to the service. A service that hears you receives your recordings
+model names, the voices and a key. None is built in, no screen adds one or enters a key yet, and so none is
+listed on the avatar screen. The key stays in the Keychain of the device that talks to the service, and
+the screen would show what such a service receives before you choose it. A service that hears you receives your recordings
 and your dictation vocabulary, and a service that speaks receives the text it reads
 ([PRIVACY.md](../PRIVACY.md)).
 
 **Installing a model.** A model is never bundled and never downloaded by itself. It is fetched only after
-you press Install, from the Hugging Face model hub, with its size and licence shown, and you can
-remove it again. Nemotron has its Install button in Preferences today. Silero VAD, Smart Turn and Kokoro
-are in the app's catalogues and have no install screen yet, so they are not usable until it exists.
+you press Install, from the Hugging Face model hub, with its size and licence shown. Nemotron can be removed again in Preferences; the voice models have no remove button yet. Nemotron has an Install button in Preferences and in the "Hearing" list of the avatar
+screen, and Kokoro has one in the "Voice" list; each row says "Not installed. Download size: ..."
+until you install it, then "Installed. Works offline.", and it cannot be chosen before it is ready.
+Silero VAD and Smart Turn are in the app's catalogues but no screen installs them yet, so the
+avatar uses loudness and a pause until one does.
 Each model's licence is in `scripts/third_party/models.json`.
 
 ## The face and the picture
 
 An avatar is one picture of a face. The engine keeps the avatar library on the computer that runs it, and
-the picture is a PNG. To draw it speaking, the stage needs a package built from the picture and 18
+the picture is a PNG. The engine has no call that sends the picture back to a device. To draw it speaking, the stage needs a package built from the picture and 18
 edited copies of it (eight mouth shapes, a blink and the eyes). The edits are made by an image
 provider you choose, with the `soyeht avatar` command, which an agent drives with the
 `avatar-builder` skill ([docs/avatar-image-catalogue.md](avatar-image-catalogue.md)). That page

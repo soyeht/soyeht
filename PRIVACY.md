@@ -51,8 +51,12 @@ library in its data folder, in `avatars/`: for each avatar its name, the picture
 settings of that binding (the harness, model and effort it thinks with, the speech provider and
 language it hears with, the voice, and the persona text you wrote). The folders and files are
 readable only by your user, and the folder of an avatar is removed when you delete the avatar. The
-faces a phone, an iPad or a Mac draws are packages in its own data folder (`avatar-faces/`). The
-engine does not send a picture to a phone: what crosses to a paired phone is the avatar's id and
+faces a phone, an iPad or a Mac draws are packages in its own data folder (`avatar-faces/`). When
+you add a picture on the avatar screen (a file, or on an iPhone or iPad a photo you choose), the app
+makes it smaller if the engine's limit needs it and sends it to your own computer's engine, which keeps
+it; the device that added it keeps a small copy in its own data folder (`avatar-pictures/`) to draw the
+picture list, and nothing is sent before you choose "Add to library". The
+engine does not send a picture back to a phone: what crosses to a paired phone is the avatar's id and
 name, the settings above and the persona text, over the private connection described below
 (`docs/contracts/19-avatar.md`). The read-aloud switch of a workspace is kept in the preferences of the device that has
 the microphone, the microphone switch is not kept at all, and neither is sent to the engine.
@@ -177,14 +181,16 @@ them the app uses a loudness measure and a short pause, which need no download. 
 model, each is downloaded only after you press Install for it, from the Hugging Face model hub
 (`huggingface.co`). Silero VAD and Smart Turn are fetched at a fixed revision and each file is checked
 against its size and checksum before it is used; Kokoro is fetched by the speech library the app
-uses, from the same host. The download shows your IP address to that host and nothing else about you. You can remove a model
-again. Nothing is downloaded before you ask. This version of the app has no screen yet to install
-these three models (`scripts/third_party/models.json` lists them with their licences).
+uses, from the same host. The download shows your IP address to that host and nothing else about you. Nothing is downloaded
+before you ask. Kokoro has its Install button on the avatar screen, under Voice. Silero VAD and Smart
+Turn have no install screen yet, so they are not downloaded. The avatar screen has no button to remove
+these models yet; the dictation model has "Remove download" in Preferences
+(`scripts/third_party/models.json` lists the models with their licences).
 
 **A speech provider you add (cloud, optional).** Apple's speech and the on-device models are the only
 ones the apps list. A person or a build can add a cloud provider for hearing or for voices: a web
 address, the model names and a key (`CloudSpeechConfiguration.swift`). None is built in, no key is
-kept for any, and this version of the app has no screen that adds one, so nothing is sent to a cloud
+kept for any, and this version of the app has no screen that adds one or enters its key, so nothing is sent to a cloud
 speech provider unless you add one. When one is added, it is chosen by name, and its description says
 what it receives: a provider that hears you receives each recording of your speech and your dictation
 vocabulary; a provider that speaks receives the text it reads. The key is saved in the Keychain of
