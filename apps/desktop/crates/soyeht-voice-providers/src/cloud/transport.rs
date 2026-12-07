@@ -95,12 +95,13 @@ impl CurlTransport {
     pub fn new(folder: PathBuf) -> Self {
         if let Ok(entries) = std::fs::read_dir(&folder) {
             for entry in entries.flatten() {
-                let old = entry
-                    .metadata()
-                    .and_then(|metadata| metadata.modified())
-                    .ok()
-                    .and_then(|modified| modified.elapsed().ok())
-                    .is_some_and(|age| age > LEFTOVER);
+                let old = matches!(
+                    entry
+                        .metadata()
+                        .and_then(|metadata| metadata.modified())
+                        .map(|modified| modified.elapsed()),
+                    Ok(Ok(age)) if age > LEFTOVER
+                );
                 if old && entry.path().extension().is_some_and(|ext| ext == "wav") {
                     remove(&entry.path());
                 }

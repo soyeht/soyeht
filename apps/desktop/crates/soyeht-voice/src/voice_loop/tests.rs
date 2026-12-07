@@ -71,13 +71,18 @@ fn the_recognizer_is_given_the_audio_from_before_the_voice_and_then_every_frame(
     assert_eq!(recognizer.lock().unwrap().fed.len(), fed);
 }
 
-#[test]
-fn the_last_partial_text_is_used_when_the_recognizer_never_finishes() {
+/// A loop that gives a recognizer 300 ms after the end of a turn for its final text.
+fn rig_with_a_short_finalize_wait() -> Rig {
     let turn = VoiceTurnConfig {
         finalize_timeout_ms: 300,
         ..VoiceTurnConfig::default()
     };
-    let mut rig = Rig::started_with(turn, Arc::new(SilenceEndOfTurn));
+    Rig::started_with(turn, Arc::new(SilenceEndOfTurn))
+}
+
+#[test]
+fn the_last_partial_text_is_used_when_the_recognizer_never_finishes() {
+    let mut rig = rig_with_a_short_finalize_wait();
     rig.talk_then_pause("open the file");
     assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
     rig.hear(12, 0.1);
@@ -87,11 +92,7 @@ fn the_last_partial_text_is_used_when_the_recognizer_never_finishes() {
 
 #[test]
 fn a_turn_whose_recognizer_gives_nothing_in_time_is_lost_with_a_failure_shown() {
-    let turn = VoiceTurnConfig {
-        finalize_timeout_ms: 300,
-        ..VoiceTurnConfig::default()
-    };
-    let mut rig = Rig::started_with(turn, Arc::new(SilenceEndOfTurn));
+    let mut rig = rig_with_a_short_finalize_wait();
     rig.hear(3, 0.9);
     rig.hear(11, 0.1);
     assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
@@ -105,11 +106,7 @@ fn a_turn_whose_recognizer_gives_nothing_in_time_is_lost_with_a_failure_shown() 
 
 #[test]
 fn a_recognizer_that_asks_for_more_time_gets_it_and_one_that_does_not_say_still_times_out() {
-    let turn = VoiceTurnConfig {
-        finalize_timeout_ms: 300,
-        ..VoiceTurnConfig::default()
-    };
-    let mut rig = Rig::started_with(turn, Arc::new(SilenceEndOfTurn));
+    let mut rig = rig_with_a_short_finalize_wait();
     rig.hear(3, 0.9);
     rig.recognizer().lock().unwrap().final_wait = Some(2_000);
     rig.hear(11, 0.1);
