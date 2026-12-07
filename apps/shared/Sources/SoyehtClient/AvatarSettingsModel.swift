@@ -256,11 +256,14 @@ import SoyehtVoice
     defer { isSaving = false }
     do {
       let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-      if typed != avatar.name { _ = try await client.renameAvatar(avatar.avatarId, to: typed) }
-      let binding = try await client.assignAvatar(
+      if typed != avatar.name {
+        _ = try await client.avatars.rename(avatar.avatarId, to: typed, through: client)
+      }
+      let binding = try await client.avatars.assign(
         draft.assignment(
           workspaceId: workspaceId,
-          languageTag: hearingEngine?.languageTag(for: draft.hearingLanguage)))
+          languageTag: hearingEngine?.languageTag(for: draft.hearingLanguage)),
+        through: client)
       saved = AvatarSettingsDraft(binding: binding)
       draft = saved
       return true

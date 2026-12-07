@@ -96,8 +96,8 @@ import SoyehtProtocol
     failure = nil
     defer { isWorking = false }
     do {
-      let created = try await client.createAvatar(
-        name: trimmedName, picture: picture, cache: cache)
+      let created = try await client.avatars.create(
+        name: trimmedName, picture: picture, cache: cache, through: client)
       discard()
       return created
     } catch {

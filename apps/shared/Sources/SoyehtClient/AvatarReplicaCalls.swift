@@ -4,15 +4,16 @@ import SoyehtProtocol
 /// What the avatar screens ask of the engine (contract 19 section 2). Each answer is recorded in
 /// the replica at once, so the screen's next request names the revision it just got and does not
 /// wait for `avatar.changed` to arrive.
-extension EngineClient {
+extension AvatarReplica {
   /// The `kind` of an avatar made from a picture the person gave. The wire's kind is an open
   /// string with no generated form.
   static let uploadedAvatarKind = "uploaded"
 
   /// Adds `picture` to the library as a new avatar named `name`, and keeps a small copy of the
   /// face on this device for the picker.
-  public func createAvatar(
-    name: String, picture: AvatarPicture, cache: AvatarPictureCache = AvatarPictureCache()
+  public func create(
+    name: String, picture: AvatarPicture, cache: AvatarPictureCache = AvatarPictureCache(),
+    through client: EngineClient
   ) async throws -> Avatar {
     let reference = AttachmentRef(
       attachmentId: UUID().uuidString.lowercased(), mimeType: "image/png", name: "face.png",
@@ -20,11 +21,11 @@ extension EngineClient {
     let params = AvatarCreateParams(
       name: name, kind: Self.uploadedAvatarKind, picture: reference,
       idempotencyKey: UUID().uuidString)
-    let created = try await mutation(
+    let created = try await client.mutation(
       .avatarCreate, params,
       attachments: [WebHostAttachment(reference: reference, bytes: picture.png)]
     ).decoded(AvatarCreateResult.self).avatar
-    avatars.record(created)
+    record(created)
     do {
       try cache.keep(picture, for: created.avatarId)
     } catch {
@@ -33,18 +34,23 @@ extension EngineClient {
     return created
   }
 
-  public func renameAvatar(_ avatarId: String, to name: String) async throws -> Avatar {
+  public func rename(
+    _ avatarId: String, to name: String, through client: EngineClient
+  ) async throws -> Avatar {
     let params = AvatarRenameParams(
       avatarId: avatarId, name: name, idempotencyKey: UUID().uuidString)
-    let renamed = try await mutation(.avatarRename, params).decoded(AvatarRenameResult.self).avatar
-    avatars.record(renamed)
+    let renamed = try await client.mutation(.avatarRename, params)
+      .decoded(AvatarRenameResult.self).avatar
+    record(renamed)
     return renamed
   }
 
   /// Gives `workspaceId` the avatar and its settings, replacing the binding it had. The call names
   /// the revision this client holds, so an older copy cannot overwrite a newer binding.
-  public func assignAvatar(_ assignment: AvatarAssignment) async throws -> AvatarBinding {
-    let held = avatars.binding(for: assignment.workspaceId)
+  public func assign(
+    _ assignment: AvatarAssignment, through client: EngineClient
+  ) async throws -> AvatarBinding {
+    let held = binding(for: assignment.workspaceId)
     let params = AvatarAssignParams(
       workspaceId: assignment.workspaceId, avatarId: assignment.avatarId,
       harness: assignment.harness, model: assignment.model, effort: assignment.effort,
@@ -52,9 +58,9 @@ extension EngineClient {
       persona: assignment.persona,
       baseRevision: held?.revision ?? AvatarAssignment.noRevision,
       idempotencyKey: UUID().uuidString)
-    let binding = try await mutation(.avatarAssign, params).decoded(AvatarAssignResult.self)
-      .binding
-    avatars.record(binding)
+    let binding = try await client.mutation(.avatarAssign, params)
+      .decoded(AvatarAssignResult.self).binding
+    record(binding)
     return binding
   }
 }

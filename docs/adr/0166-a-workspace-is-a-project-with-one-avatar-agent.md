@@ -624,7 +624,6 @@ from the View menu ("Avatar of This Workspace…") and from the avatar pane; the
 from the avatar pane. Nothing is sent before Save, and the screen is offered only when the engine offers
 `avatars`.
 
-Not built: generating a face from an image model and the progress of a build (slice 9b adds
-`avatar.build`; the picture section is where that step sits), the desktop screen (GPUI), and the export and
+Not built: generating a face from an image model and the progress of a build (slice 9b adds the build call; the picture section is where that step sits), the desktop screen (GPUI), and the export and
 import of the library (slice 12). Not measured: the screen on a real device and with a real second voice
 provider; the iPhone layout is checked on the simulator only.

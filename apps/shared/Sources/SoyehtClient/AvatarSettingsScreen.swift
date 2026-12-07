@@ -97,7 +97,7 @@ struct AvatarSettingsGroup<Content: View>: View {
   }
 }
 
-/// A label on the left and a menu on the right: the line of the dictation screen's language.
+/// A label on the left and a menu on the right, on a well: the rows of the avatar screen.
 struct AvatarMenuRow<Items: View>: View {
   let title: String
   let value: String
@@ -106,39 +106,9 @@ struct AvatarMenuRow<Items: View>: View {
   @ViewBuilder let items: Items
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack {
-        label.fixedSize()
-        Spacer()
-        menu.fixedSize()
-      }
-      VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
-        label
-        menu
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .padding(.horizontal, PaneInteriorMetrics.cardPadding)
-    .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
-  }
-
-  private var label: some View { Text(title).font(style.bodyFont).foregroundStyle(style.ink) }
-
-  private var menu: some View {
-    Menu {
-      items
-    } label: {
-      HStack(spacing: AgentComposerMetrics.chipSpacing) {
-        Text(value).font(style.bodyFont).foregroundStyle(style.ink).lineLimit(1)
-        Image(systemName: "chevron.up.chevron.down")
-          .font(.system(size: AgentComposerMetrics.chevronSize))
-          .foregroundStyle(style.secondary)
-      }
-    }
-    .composerMenuStyle()
-    .accessibilityLabel(title)
-    .accessibilityValue(value)
-    .accessibilityIdentifier(identifier)
+    LabeledMenuRow(title: title, value: value, style: style, identifier: identifier) { items }
+      .padding(.horizontal, PaneInteriorMetrics.cardPadding)
+      .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
+      .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
   }
 }
