@@ -55,6 +55,8 @@ fn yes() -> bool {
 const NOT_A_URL: &str = "The address must be a full URL such as https://api.example.com/v1.";
 const NOT_HTTPS: &str =
     "The address must use https, unless the server runs on this computer or takes no key.";
+const USERINFO: &str =
+    "The address must not hold a user name or a password: the key is the key field's.";
 const NO_MODEL: &str = "Name a model the provider uses to transcribe or to speak.";
 const NO_VOICE: &str = "Name at least one voice for speech, or leave the speech model empty.";
 
@@ -63,6 +65,8 @@ struct Address<'a> {
     scheme: String,
     /// The scheme, the authority and nothing else.
     origin: &'a str,
+    /// The authority holds a user name, or a user name and a password.
+    userinfo: bool,
     host: &'a str,
     /// The path, with no trailing slash, and the query and fragment that follow it.
     path: &'a str,
@@ -104,6 +108,7 @@ fn parse(url: &str) -> Option<Address<'_>> {
     Some(Address {
         scheme: scheme.to_ascii_lowercase(),
         origin: &url[..url.len() - after.len() + end],
+        userinfo: authority.contains('@'),
         host,
         path: path.trim_end_matches('/'),
         rest,
@@ -141,6 +146,9 @@ impl CloudSpeechConfiguration {
             "http" if !self.requires_key || is_loopback(address.host) => {}
             _ => return Some(NOT_HTTPS),
         }
+        if address.userinfo {
+            return Some(USERINFO);
+        }
         if !self.transcribes() && !self.speaks() {
             return Some(NO_MODEL);
         }
@@ -165,8 +173,13 @@ impl CloudSpeechConfiguration {
     /// The address of an endpoint: `name` after the base's path (a trailing slash of the base is not
     /// doubled), and the query of the base, if any, after it.
     pub fn endpoint(&self, name: &str) -> String {
+        // `curl` reads a scheme in lowercase only.
         parse(&self.base_url).map_or_else(String::new, |address| {
-            format!("{}{}/{name}{}", address.origin, address.path, address.rest)
+            let origin = &address.origin[address.scheme.len()..];
+            format!(
+                "{}{origin}{}/{name}{}",
+                address.scheme, address.path, address.rest
+            )
         })
     }
 

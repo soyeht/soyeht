@@ -132,6 +132,8 @@ pub struct VoiceTurnMachine {
     /// audio the first one already heard.
     ended_at: i64,
     finalize_start: i64,
+    /// A longer wait than `finalize_timeout_ms` that the recognizer asked for this turn.
+    finalize_wait_ms: i64,
     interrupted: bool,
     needs_quiet: bool,
     probe_start: i64,
@@ -163,12 +165,20 @@ impl VoiceTurnMachine {
             carried: String::new(),
             ended_at: 0,
             finalize_start: 0,
+            finalize_wait_ms: 0,
             interrupted: false,
             needs_quiet: false,
             probe_start: 0,
             probe_finishing: false,
             spoken: Vec::new(),
         }
+    }
+
+    /// The recognizer of this turn needs `ms` to give its final text, which may be more than
+    /// `finalize_timeout_ms`: a recognizer that reads the whole turn at its end takes longer for a
+    /// longer turn. It holds for the turn that is finalizing, and no longer.
+    pub fn finalize_wait(&mut self, ms: i64) {
+        self.finalize_wait_ms = ms;
     }
 
     pub fn phase(&self) -> VoiceTurnPhase {
@@ -254,7 +264,8 @@ impl VoiceTurnMachine {
                 }
             }
             Phase::Finalizing => {
-                if at - self.finalize_start < self.config.finalize_timeout_ms {
+                let limit = self.config.finalize_timeout_ms.max(self.finalize_wait_ms);
+                if at - self.finalize_start < limit {
                     return Vec::new();
                 }
                 let text = self.partial.clone();
@@ -363,6 +374,7 @@ impl VoiceTurnMachine {
         }
         self.phase = Phase::Finalizing;
         self.finalize_start = at;
+        self.finalize_wait_ms = 0;
         vec![Action::FinalizeTurn]
     }
 

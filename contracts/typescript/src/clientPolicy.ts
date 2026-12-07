@@ -90,6 +90,7 @@ export const clientPolicy = {
     "silenceMs": 350,
     "incompleteSilenceMs": 2000,
     "finalizeTimeoutMs": 3000,
+    "bufferedFinalizeMsPerAudioSecond": 500,
     "bargeInMs": 350,
     "probeTimeoutMs": 1500,
     "halfDuplexTailMs": 300,

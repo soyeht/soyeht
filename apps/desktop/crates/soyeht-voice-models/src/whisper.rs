@@ -95,11 +95,9 @@ impl Whisper {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String, SpeechModelError> {
         let language = language.and_then(|code| self.text.language_token(code));
-        let windows = audio.len().div_ceil(WINDOW_SAMPLES).max(1);
-        let length = audio.len().div_ceil(windows);
         let mut graph = self.graph.lock().unwrap_or_else(|held| held.into_inner());
         let mut words = Vec::new();
-        for part in audio.chunks(length.max(1)) {
+        for part in windows(audio) {
             if cancelled() {
                 return Err(SpeechModelError::Cancelled);
             }
@@ -116,6 +114,36 @@ impl Whisper {
     }
 }
 
+/// How far before the end of a window a cut may be looked for, and how long a stretch is measured.
+const LOOK_BACK: usize = 2 * SAMPLE_RATE;
+const STRETCH: usize = SAMPLE_RATE / 50;
+
+/// The turn in parts of at most a window, each cut at the quietest stretch of 20 ms in the last two
+/// seconds of its window, where a word is least likely to be split.
+fn windows(audio: &[f32]) -> Vec<&[f32]> {
+    let mut parts = Vec::new();
+    let mut rest = audio;
+    while rest.len() > WINDOW_SAMPLES {
+        let from = WINDOW_SAMPLES - LOOK_BACK;
+        let quietest = rest[from..WINDOW_SAMPLES]
+            .chunks(STRETCH)
+            .enumerate()
+            .map(|(at, stretch)| {
+                (
+                    at,
+                    stretch.iter().map(|sample| sample * sample).sum::<f32>(),
+                )
+            })
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+            .map_or(0, |(at, _)| at);
+        let (head, tail) = rest.split_at(from + quietest * STRETCH + STRETCH / 2);
+        parts.push(head);
+        rest = tail;
+    }
+    parts.push(rest);
+    parts
+}
+
 fn likeliest(logits: &[f32], allowed: impl Fn(usize) -> bool) -> Option<i64> {
     logits
         .iter()
@@ -123,6 +151,27 @@ fn likeliest(logits: &[f32], allowed: impl Fn(usize) -> bool) -> Option<i64> {
         .filter(|(token, value)| allowed(*token) && value.is_finite())
         .max_by(|left, right| left.1.total_cmp(right.1))
         .and_then(|(token, _)| i64::try_from(token).ok())
+}
+
+/// The chance of no speech above which a window is taken for silence, as in OpenAI's own code.
+const NO_SPEECH_LIMIT: f64 = 0.6;
+/// How many times a run of tokens must repeat at the end of a text that ran out of room to be taken
+/// for the decoder going round in a circle, and the longest run it looks for.
+const REPEATS: usize = 4;
+const LONGEST_RUN: usize = 16;
+
+/// Keeps one copy of the run of tokens that ends `said` and repeats `REPEATS` times or more; says
+/// whether there was one.
+fn collapse_repeats(said: &mut Vec<i64>) -> bool {
+    for run in 1..=LONGEST_RUN.min(said.len() / REPEATS) {
+        let last = &said[said.len() - run..];
+        let repeats = said.rchunks(run).take_while(|chunk| *chunk == last).count();
+        if repeats >= REPEATS {
+            said.truncate(said.len() - (repeats - 1) * run);
+            return true;
+        }
+    }
+    false
 }
 
 /// The text of the window the encoder holds.
@@ -133,13 +182,16 @@ fn say(
     limit: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<String, SpeechModelError> {
+    // What the decoder says after the start token alone: whether there is speech, and which language.
+    let first = graph.begin(&[text.start])?;
+    if text.no_speech_probability(&first) > NO_SPEECH_LIMIT {
+        return Ok(String::new());
+    }
     let language = match language {
         Some(token) => token,
         None => {
-            // The decoder's own choice: the likeliest language token after the start token alone.
-            let logits = graph.begin(&[text.start])?;
             let languages: Vec<i64> = text.language_tokens().collect();
-            likeliest(&logits, |token| {
+            likeliest(&first, |token| {
                 i64::try_from(token).is_ok_and(|token| languages.contains(&token))
             })
             .ok_or(SpeechModelError::Run)?
@@ -149,6 +201,7 @@ fn say(
     let room = text.max_positions.saturating_sub(prompt.len());
     let mut logits = graph.begin(&prompt)?;
     let mut said = Vec::new();
+    let mut ended = false;
     for step in 0..limit.min(room) {
         if cancelled() {
             return Err(SpeechModelError::Cancelled);
@@ -158,10 +211,16 @@ fn say(
         })
         .ok_or(SpeechModelError::Run)?;
         if token == text.end {
+            ended = true;
             break;
         }
         said.push(token);
         logits = graph.step(token)?;
+    }
+    // A text that ran out of room, and ends in the same words over and over, is the decoder going
+    // round in a circle: it keeps one of them.
+    if !ended && collapse_repeats(&mut said) {
+        soyeht_platform::log::event("voice.whisper_repeated", &[]);
     }
     Ok(text.decode(&said))
 }
@@ -323,10 +382,14 @@ mod tests {
     struct Scripted {
         words: Vec<i64>,
         spoken: usize,
+        /// What it says after the start token alone: the language, or "no speech".
+        first: i64,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
     const VOCABULARY: usize = 12;
+    const LANGUAGE_PORTUGUESE: i64 = 7;
+    const NO_SPEECH: i64 = 9;
 
     fn logits_for(token: i64) -> Vec<f32> {
         let mut logits = vec![0.0; VOCABULARY];
@@ -346,9 +409,8 @@ mod tests {
 
         fn begin(&mut self, prompt: &[i64]) -> Result<Vec<f32>, SpeechModelError> {
             self.calls.lock().unwrap().push(format!("begin {prompt:?}"));
-            // Asked for its language it says Portuguese (7), else the first word.
             Ok(if prompt.len() == 1 {
-                logits_for(7)
+                logits_for(self.first)
             } else {
                 logits_for(self.words[0])
             })
@@ -366,17 +428,22 @@ mod tests {
         }
     }
 
-    fn whisper(words: &[i64]) -> (Whisper, Arc<Mutex<Vec<String>>>) {
+    fn whisper_hearing(first: i64, words: &[i64]) -> (Whisper, Arc<Mutex<Vec<String>>>) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let graph = Scripted {
             words: words.to_vec(),
             spoken: 0,
+            first,
             calls: calls.clone(),
         };
         (
             Whisper::with_graph(Box::new(graph), WhisperText::for_tests()),
             calls,
         )
+    }
+
+    fn whisper(words: &[i64]) -> (Whisper, Arc<Mutex<Vec<String>>>) {
+        whisper_hearing(LANGUAGE_PORTUGUESE, words)
     }
 
     #[test]
@@ -386,47 +453,104 @@ mod tests {
         assert_eq!(heard.as_deref(), Ok("helloorld"));
         let calls = calls.lock().unwrap().clone();
         assert_eq!(calls[0], format!("encode {}", MELS * 3000));
-        // The prompt: start, language, transcribe, no timestamps.
-        assert_eq!(calls[1], "begin [4, 6, 7, 8]");
-        assert_eq!(calls[2..], ["step 0", "step 2"]);
+        // After the start token alone (is there speech?), then the prompt: start, language,
+        // transcribe, no timestamps.
+        assert_eq!(calls[1], "begin [4]");
+        assert_eq!(calls[2], "begin [4, 6, 7, 8]");
+        assert_eq!(calls[3..], ["step 0", "step 2"]);
     }
 
     #[test]
-    fn with_no_language_the_decoder_chooses_one_first() {
-        let (model, calls) = whisper(&[0]);
+    fn with_no_language_or_one_whisper_does_not_know_the_decoder_chooses() {
+        for language in [None, Some("xx")] {
+            let (model, calls) = whisper(&[0]);
+            assert_eq!(
+                model
+                    .transcribe(&[0.1; 100], language, &|| false)
+                    .as_deref(),
+                Ok("hello")
+            );
+            // It said Portuguese (7) after the start token.
+            assert_eq!(calls.lock().unwrap()[2], "begin [4, 7, 7, 8]");
+        }
+    }
+
+    #[test]
+    fn a_window_the_decoder_calls_silent_is_empty_and_is_not_decoded() {
+        let (model, calls) = whisper_hearing(NO_SPEECH, &[0, 2]);
         assert_eq!(
-            model.transcribe(&[0.1; 100], None, &|| false).as_deref(),
-            Ok("hello")
+            model
+                .transcribe(&[0.0; 16_000], Some("en"), &|| false)
+                .as_deref(),
+            Ok("")
         );
-        let calls = calls.lock().unwrap().clone();
-        assert_eq!(calls[1], "begin [4]");
-        assert_eq!(calls[2], "begin [4, 7, 7, 8]");
-        // A code Whisper does not know is no language: the decoder chooses.
-        let (model, calls) = whisper(&[0]);
-        model.transcribe(&[0.1; 100], Some("xx"), &|| false).ok();
-        assert_eq!(calls.lock().unwrap()[1], "begin [4]");
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "the encoder and the start token only"
+        );
     }
 
     #[test]
     fn a_suppressed_word_is_never_chosen() {
-        // Token 3 is on the model's own list: the next likeliest is taken.
+        // Token 3 is on the model's own list: the next likeliest is the end.
         let (model, _) = whisper(&[3]);
         let heard = model.transcribe(&[0.1; 100], Some("en"), &|| false);
-        assert_ne!(heard.as_deref(), Ok("\u{e9}"));
+        assert_eq!(heard.as_deref(), Ok(""));
     }
 
     #[test]
-    fn a_decoder_that_never_stops_is_cut_by_the_length_of_the_audio() {
+    fn a_decoder_that_goes_round_in_a_circle_is_cut_by_the_audio_and_keeps_one_round() {
+        // One second allows 8 tokens and 12 more, and the room is 12: the circle is cut there.
         let (model, calls) = whisper(&[0; 500]);
         let heard = model.transcribe(&[0.1; 16_000], Some("en"), &|| false);
-        let said = heard.unwrap().matches("hello").count();
-        // One second allows 8 tokens and a margin of 12, and the text holds at most 16.
-        assert!(said <= 16, "{said}");
-        assert_eq!(calls.lock().unwrap().len(), 2 + said);
+        assert_eq!(heard.as_deref(), Ok("hello"));
+        // The encoder, the start token, the prompt, and 12 tokens.
+        assert_eq!(calls.lock().unwrap().len(), 3 + 12);
+        // A text that fills its room with other words is whole.
+        let words = [0, 1, 2, 2, 1, 0, 1, 1, 2, 0, 2, 2];
+        let (model, _) = whisper(&words);
+        let heard = model.transcribe(&[0.1; 16_000], Some("en"), &|| false);
+        assert_eq!(
+            heard.unwrap().matches(" w").count() + 1,
+            5,
+            "its words are all there"
+        );
     }
 
     #[test]
-    fn audio_longer_than_a_window_is_read_in_equal_parts_and_the_texts_joined() {
+    fn repeats_at_the_end_collapse_to_one_and_other_texts_stay() {
+        let mut said = vec![5, 6, 7, 7, 7, 7, 7];
+        assert!(collapse_repeats(&mut said));
+        assert_eq!(said, [5, 6, 7]);
+        let mut said = vec![1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3];
+        assert!(collapse_repeats(&mut said));
+        assert_eq!(said, [1, 2, 3]);
+        let mut said = vec![1, 2, 3, 1, 2, 3, 1, 2, 3];
+        assert!(!collapse_repeats(&mut said), "three rounds are not enough");
+        assert!(!collapse_repeats(&mut Vec::new()));
+    }
+
+    #[test]
+    fn a_long_turn_is_cut_in_the_quietest_stretch_before_the_end_of_a_window() {
+        let mut audio = vec![0.5; WINDOW_SAMPLES + 3 * SAMPLE_RATE];
+        // A pause 1.5 s before the end of the first window.
+        let pause = WINDOW_SAMPLES - SAMPLE_RATE * 3 / 2;
+        audio[pause..pause + 2 * STRETCH].fill(0.0);
+        let parts = windows(&audio);
+        assert_eq!(parts.len(), 2);
+        let cut = parts[0].len();
+        assert!(
+            (pause..=pause + 2 * STRETCH).contains(&cut),
+            "{cut} is not in the pause"
+        );
+        assert_eq!(parts[0].len() + parts[1].len(), audio.len());
+        assert_eq!(windows(&audio[..WINDOW_SAMPLES]).len(), 1);
+        assert_eq!(windows(&[]).len(), 1);
+    }
+
+    #[test]
+    fn audio_longer_than_a_window_is_read_in_parts_and_the_texts_joined() {
         let (model, calls) = whisper(&[0]);
         let heard = model.transcribe(&vec![0.1; WINDOW_SAMPLES + 10], Some("en"), &|| false);
         assert_eq!(heard.as_deref(), Ok("hello hello"));

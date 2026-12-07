@@ -171,6 +171,7 @@ public enum ClientPolicy {
     public static let voiceIncompleteSilenceSeconds: Double = 2.0
     public static let voiceFinalizeTimeoutMs = 3000
     public static let voiceFinalizeTimeoutSeconds: Double = 3.0
+    public static let voiceBufferedFinalizeMsPerAudioSecond = 500
     public static let voiceBargeInMs = 350
     public static let voiceBargeInSeconds: Double = 0.35
     public static let voiceProbeTimeoutMs = 1500

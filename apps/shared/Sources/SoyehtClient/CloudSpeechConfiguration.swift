@@ -62,6 +62,9 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
     default:
       return "The address must use https, unless the server runs on this computer or takes no key."
     }
+    if baseURL.user != nil || baseURL.password != nil {
+      return "The address must not hold a user name or a password: the key is the key field's."
+    }
     if !transcribes && !speaks {
       return "Name a model the provider uses to transcribe or to speak."
     }
@@ -79,7 +82,13 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
 
   var host: String { baseURL.host ?? "" }
 
-  func endpoint(_ name: String) -> URL { baseURL.appendingPathComponent(name) }
+  /// The address of an endpoint. The scheme is written in lowercase, which `curl` (the Windows and
+  /// Linux app's transport) reads only; this client's own reads either.
+  func endpoint(_ name: String) -> URL {
+    var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+    components?.scheme = components?.scheme?.lowercased()
+    return (components?.url ?? baseURL).appendingPathComponent(name)
+  }
 
   /// The key to send, or nil when the provider takes none. Throws why the provider cannot be
   /// used now: an address that is wrong, or a key that is not in the vault. This is the one place

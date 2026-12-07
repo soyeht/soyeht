@@ -68,13 +68,6 @@ pub struct ProviderInfo {
     pub cloud: Option<CloudProviderInfo>,
 }
 
-impl ProviderInfo {
-    /// A provider requires an install exactly when it has a model.
-    pub fn requires_install(&self) -> bool {
-        self.model.is_some()
-    }
-}
-
 /// How a recognizer is made.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RecognizerSource {

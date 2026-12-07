@@ -17,6 +17,8 @@ mod kokoro;
 mod loaded;
 mod mel;
 #[cfg(test)]
+mod real_models_tests;
+#[cfg(test)]
 mod reference_tests;
 mod runtime;
 mod silero;

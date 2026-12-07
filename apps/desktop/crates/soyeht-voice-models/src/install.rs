@@ -13,9 +13,11 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// How long a download may take, and how many redirects it may follow (the model host sends the file
-/// from another address).
-const DOWNLOAD_SECONDS: u64 = 900;
+/// How long a download may take: two minutes and, for each 256 KiB of the file, a second (a
+/// connection of two megabits at the least), as in the cloud requests' deadline; and how many
+/// redirects it may follow (the model host sends the file from another address).
+const DOWNLOAD_BASE_SECONDS: u64 = 120;
+const DOWNLOAD_BYTES_PER_SECOND: u64 = 256 << 10;
 const REDIRECTS: u32 = 5;
 /// What a download may hold beyond the size it is pinned to, so a file that is too long is refused
 /// and not kept in memory.
@@ -91,7 +93,7 @@ impl Fetch for Curl {
             .follow_redirects(REDIRECTS)
             .send(
                 &curl::system_program(),
-                Duration::from_secs(DOWNLOAD_SECONDS),
+                Duration::from_secs(download_seconds(limit)),
                 limit,
             )
             .map_err(|_| InstallError::Fetch)?;
@@ -101,6 +103,12 @@ impl Fetch for Curl {
             Err(InstallError::Status(response.status))
         }
     }
+}
+
+/// The time a download of at most `limit` bytes may take.
+fn download_seconds(limit: usize) -> u64 {
+    DOWNLOAD_BASE_SECONDS
+        .saturating_add(u64::try_from(limit).unwrap_or(u64::MAX) / DOWNLOAD_BYTES_PER_SECOND)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -134,6 +142,12 @@ pub struct VoiceModelStore {
 impl VoiceModelStore {
     pub fn new(root: PathBuf) -> Self {
         Self { root }
+    }
+
+    /// The folder for what the providers send out and must not leave behind: the recordings. It is
+    /// the app's own, beside the models, and not a temporary folder another user could prepare.
+    pub fn upload_folder(&self) -> PathBuf {
+        self.root.join("uploads")
     }
 
     /// The file the runtime loads: the first of the model's files.
@@ -360,6 +374,13 @@ mod tests {
             );
             assert!(!store.is_installed(&model()));
         }
+    }
+
+    #[test]
+    fn a_download_has_the_time_its_size_needs() {
+        assert_eq!(download_seconds(0), 120);
+        // A decoder of 157 MB gets about ten minutes more than a file of a few kilobytes.
+        assert!((700..800).contains(&download_seconds(157_000_000 + SLACK)));
     }
 
     #[test]

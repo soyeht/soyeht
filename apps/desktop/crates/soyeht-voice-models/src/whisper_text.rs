@@ -23,8 +23,11 @@ pub(crate) struct WhisperText {
     pub(crate) no_timestamps: i64,
     /// Language code and token id, in the order of the ids.
     languages: Vec<(String, i64)>,
-    suppress: Vec<i64>,
+    /// Whether each id up to the end is never said (the model's list), as a table to look up.
+    never: Vec<bool>,
     begin_suppress: Vec<i64>,
+    /// The token that says there is no speech in the window.
+    no_speech: Option<i64>,
     pub(crate) shape: Shape,
     /// The longest text the decoder holds, the prompt included.
     pub(crate) max_positions: usize,
@@ -95,14 +98,28 @@ impl WhisperText {
             languages.push((code.to_owned(), id(token_id)?));
         }
         languages.sort_by_key(|(_, token_id)| *token_id);
+        let end = id(&generation["eos_token_id"])?;
+        let mut never = vec![false; usize::try_from(end).map_or(0, |end| end + 1)];
+        for token in ids(&generation["suppress_tokens"]) {
+            if let Some(slot) = usize::try_from(token).ok().and_then(|at| never.get_mut(at)) {
+                *slot = true;
+            }
+        }
+        let no_speech = tokenizer["added_tokens"].as_array().and_then(|tokens| {
+            tokens
+                .iter()
+                .find(|token| token["content"] == "<|nocaptions|>")
+                .and_then(|token| token["id"].as_i64())
+        });
         Ok(Self {
             pieces,
             start: id(&generation["decoder_start_token_id"])?,
-            end: id(&generation["eos_token_id"])?,
+            end,
             transcribe: id(&generation["task_to_id"]["transcribe"])?,
             no_timestamps: id(&generation["no_timestamps_token_id"])?,
             languages,
-            suppress: ids(&generation["suppress_tokens"]),
+            never,
+            no_speech,
             begin_suppress: ids(&generation["begin_suppress_tokens"]),
             shape: Shape {
                 layers: size(&config["decoder_layers"])?,
@@ -133,8 +150,28 @@ impl WhisperText {
     /// timestamp, one of the model's own list, and at the first step the ones of its begin list.
     pub(crate) fn suppressed(&self, token: i64, first: bool) -> bool {
         (token > self.end)
-            || self.suppress.contains(&token)
+            || usize::try_from(token)
+                .ok()
+                .and_then(|at| self.never.get(at))
+                .copied()
+                .unwrap_or(false)
             || (first && self.begin_suppress.contains(&token))
+    }
+
+    /// The chance, from 0 to 1, that the window holds no speech, which the decoder says by its
+    /// answer at the start token: the share of the token that stands for it among all the tokens.
+    pub(crate) fn no_speech_probability(&self, logits: &[f32]) -> f64 {
+        let Some(token) = self.no_speech.and_then(|token| usize::try_from(token).ok()) else {
+            return 0.0;
+        };
+        let largest = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let total: f64 = logits
+            .iter()
+            .map(|logit| f64::from(logit - largest).exp())
+            .sum();
+        logits
+            .get(token)
+            .map_or(0.0, |logit| f64::from(logit - largest).exp() / total)
     }
 
     /// The text of the tokens, without the special ones, in UTF-8 (a character cut in two between
@@ -166,8 +203,9 @@ impl WhisperText {
             transcribe: 7,
             no_timestamps: 8,
             languages: vec![("en".to_owned(), 6), ("pt".to_owned(), 7)],
-            suppress: vec![3],
+            never: vec![false, false, false, true, false, false],
             begin_suppress: vec![1],
+            no_speech: Some(9),
             shape: Shape {
                 layers: 2,
                 heads: 2,

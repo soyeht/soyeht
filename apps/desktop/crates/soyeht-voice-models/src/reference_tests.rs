@@ -92,7 +92,7 @@ fn the_log_mel_features_are_those_of_the_reference_implementation() {
 }
 
 /// The installed store, and the runtime's library: the one the store holds, or the one named.
-fn installed() -> (VoiceModelStore, PathBuf) {
+pub(crate) fn installed() -> (VoiceModelStore, PathBuf) {
     let store = VoiceModelStore::new(PathBuf::from(
         std::env::var_os("SOYEHT_VOICE_STORE").unwrap(),
     ));

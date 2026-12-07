@@ -5,6 +5,10 @@
 
 use crate::cloud::{CloudRequests, MAXIMUM_RECORDING_SECONDS, primary_language};
 use soyeht_platform::log;
+use soyeht_protocol::client_policy::{
+    VOICE_BUFFERED_FINALIZE_MS_PER_AUDIO_SECOND, VOICE_CLOUD_DEADLINE_BASE_SECONDS,
+    VOICE_FINALIZE_TIMEOUT_MS,
+};
 use soyeht_voice::{
     Authorization, CancelToken, RecognitionSink, SAMPLE_RATE, SpeechError, SpeechEvent,
     SpeechRecognizer, SpeechRecognizing, SpeechSession, SpeechSynthesizing, SynthesizedSpeech,
@@ -66,8 +70,13 @@ impl Transcriber for CloudTranscriber {
         &self,
         audio: &[f32],
         session: &SpeechSession,
-        _cancelled: &dyn Fn() -> bool,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<String, SpeechError> {
+        // A request that has begun runs to its end (the runner cannot interrupt `curl`), but one
+        // that has not begun is not sent for a turn that was dropped.
+        if cancelled() {
+            return Err(SpeechError("The turn was dropped.".to_owned()));
+        }
         self.0
             .transcribe(audio, session.language.as_deref(), &session.vocabulary)
             .map_err(|error| {
@@ -104,6 +113,7 @@ impl SpeechRecognizing for BufferedRecognizing {
                 session: session.clone(),
                 events,
                 samples: Vec::new(),
+                heard: 0,
                 cancelled: Arc::new(AtomicBool::new(false)),
             })),
             Authorization::Denied(reason) | Authorization::Unavailable(reason) => {
@@ -119,6 +129,8 @@ struct Turn {
     session: SpeechSession,
     events: RecognitionSink,
     samples: Vec<f32>,
+    /// How many samples the turn held, which `finish` takes away.
+    heard: usize,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -129,6 +141,19 @@ impl SpeechRecognizer for Turn {
         let room = limit.saturating_sub(self.samples.len());
         self.samples
             .extend_from_slice(&samples[..samples.len().min(room)]);
+        self.heard = self.samples.len();
+    }
+
+    /// The loop's own wait, and for each second of the turn `bufferedFinalizeMsPerAudioSecond`: the
+    /// model reads the turn at its end, a provider takes its upload (the policy assumes an uplink
+    /// of 64 KiB/s). At most the deadline of a request; a turn that outlasts it is lost, and the
+    /// loop says so.
+    fn final_wait_ms(&self) -> Option<i64> {
+        let seconds = self.heard as f64 / SAMPLE_RATE as f64;
+        let wait = VOICE_FINALIZE_TIMEOUT_MS as f64
+            + VOICE_BUFFERED_FINALIZE_MS_PER_AUDIO_SECOND as f64 * seconds;
+        let longest = VOICE_CLOUD_DEADLINE_BASE_SECONDS as f64 * 1_000.0;
+        Some(wait.min(longest) as i64)
     }
 
     fn finish(&mut self) {
@@ -379,5 +404,16 @@ mod tests {
             refused,
             Some(SpeechError("Add the provider's API key first.".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_longer_turn_is_given_a_longer_wait_for_its_words_up_to_a_ceiling() {
+        let (mut recognizer, _events) = turn(Scripted::saying(Ok("x")));
+        let wait = |recognizer: &dyn SpeechRecognizer| recognizer.final_wait_ms().unwrap();
+        assert_eq!(wait(recognizer.as_ref()), 3_000);
+        recognizer.feed(&[0.0; SAMPLE_RATE * 10]);
+        assert_eq!(wait(recognizer.as_ref()), 3_000 + 10 * 500);
+        recognizer.feed(&vec![0.0; SAMPLE_RATE * 400]);
+        assert_eq!(wait(recognizer.as_ref()), 120_000);
     }
 }

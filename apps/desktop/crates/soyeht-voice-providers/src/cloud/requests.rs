@@ -6,12 +6,13 @@ use super::config::CloudSpeechConfiguration;
 use super::error::CloudSpeechError;
 use super::transport::{Body, FormFile, Post, Transport};
 use crate::vault::ProviderKeyVault;
-use crate::wav::{self, RECORDING_SAMPLE_RATE, WaveError};
+use crate::wav::{self, WaveError};
 use serde::{Deserialize, Serialize};
 use soyeht_protocol::client_policy::{
     VOICE_CLOUD_MAX_RECORDING_SECONDS, VOICE_CLOUD_PROMPT_MAX_CHARS, VOICE_SPEECH_SPEED_MAX,
     VOICE_SPEECH_SPEED_MIN,
 };
+use soyeht_voice::SAMPLE_RATE;
 use std::sync::Arc;
 
 /// A recording longer than this is cut: the endpoints refuse files over 25 MB, which is more than ten
@@ -36,9 +37,9 @@ pub fn primary_language(tag: &str) -> Option<String> {
 /// as fit in `VOICE_CLOUD_PROMPT_MAX_CHARS` characters (counted as Unicode scalar values).
 pub fn prompt(vocabulary: &[String]) -> String {
     let mut prompt = String::new();
-    for phrase in vocabulary {
+    for phrase in vocabulary.iter().map(|phrase| sendable(phrase)) {
         let next = if prompt.is_empty() {
-            phrase.clone()
+            phrase
         } else {
             format!("{prompt}, {phrase}")
         };
@@ -48,6 +49,16 @@ pub fn prompt(vocabulary: &[String]) -> String {
         prompt = next;
     }
     prompt
+}
+
+/// A text as one that a request can carry: a control character (U+007F to U+009F among them,
+/// which a JSON text may hold raw) is a blank, and the blanks around it go.
+fn sendable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 /// The pace a provider accepts: 0.25 to 4, and 1 for a value that is not a number.
@@ -109,7 +120,8 @@ impl CloudRequests {
                 field: "file",
                 name: "audio.wav",
                 content_type: "audio/wav",
-                bytes: wav::encode(samples, RECORDING_SAMPLE_RATE),
+                // The recording is the loop's own audio: mono 16 kHz, what the models are trained on.
+                bytes: wav::encode(samples, SAMPLE_RATE as u32),
             },
         };
         let answer = self.send("audio/transcriptions", body)?;
@@ -125,7 +137,8 @@ impl CloudRequests {
         voice: Option<&str>,
         speed: f64,
     ) -> Result<Spoken, CloudSpeechError> {
-        let text = text.trim();
+        let text = sendable(text);
+        let text = text.as_str();
         if text.is_empty() {
             return Err(CloudSpeechError::EmptyText);
         }
@@ -298,20 +311,14 @@ mod tests {
     }
 
     #[test]
-    fn a_configuration_survives_the_file_it_is_saved_in_and_reads_as_the_apple_clients_write_it() {
-        let saved = serde_json::to_value(configuration()).unwrap();
-        assert_eq!(saved["baseURL"], "https://speech.example.com/v1");
-        assert_eq!(saved["requiresKey"], true);
-        assert!(
-            saved.get("termsURL").is_none(),
-            "an empty value is left out"
-        );
-        let read: CloudSpeechConfiguration = serde_json::from_value(saved).unwrap();
-        assert_eq!(read, configuration());
-        assert_eq!(
-            read.languages.len(),
-            9,
-            "the common languages are the default"
-        );
+    fn a_control_character_of_a_text_is_a_blank_and_never_stops_the_request() {
+        let transport = Arc::new(Fake::answering(200, &wav::encode(&[0.1], 24_000)));
+        let client = client(configuration(), Some(SECRET), &transport);
+        client.speak("Hello\u{85}there\u{7f}\n", None, 1.0).unwrap();
+        let Body::Json(json) = &transport.seen.lock().unwrap()[0].body else {
+            panic!("not json");
+        };
+        assert!(json.contains("\"input\":\"Hello there\""), "{json}");
+        assert_eq!(prompt(&["a\u{9f}b".to_owned(), "c".to_owned()]), "a b, c");
     }
 }

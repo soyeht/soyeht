@@ -86,25 +86,23 @@ fn install(store: &VoiceModelStore, with_runtime: bool) {
 fn list(catalogue: &VoiceCatalogue) {
     for provider in catalogue.recognizers() {
         println!(
-            "recognizer {} ({}): {:?}, installed {}, needs an install {}",
+            "recognizer {} ({}): {:?}, installed {}",
             provider.info.id,
             provider.info.name,
             catalogue.recognizer_availability(provider),
             provider
                 .info
                 .model
-                .is_none_or(|model| catalogue.is_installed(model)),
-            provider.info.requires_install()
+                .is_none_or(|model| catalogue.is_installed(model))
         );
     }
     for provider in catalogue.synthesizers() {
         println!(
-            "voice {} ({}): {:?}, {} voices, needs an install {}",
+            "voice {} ({}): {:?}, {} voices",
             provider.info.id,
             provider.info.name,
             catalogue.synthesizer_availability(provider),
-            provider.voices.len(),
-            provider.info.requires_install()
+            provider.voices.len()
         );
     }
 }

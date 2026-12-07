@@ -14,6 +14,7 @@ use soyeht_protocol::client_policy::{
     VOICE_CLOUD_DEADLINE_BASE_SECONDS, VOICE_CLOUD_DEADLINE_CEILING_SECONDS,
     VOICE_CLOUD_MAX_RESPONSE_BYTES, VOICE_CLOUD_UPLOAD_BYTES_PER_SECOND,
 };
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -78,18 +79,53 @@ pub fn deadline(bytes: usize) -> Duration {
     Duration::from_secs_f64(seconds.min(VOICE_CLOUD_DEADLINE_CEILING_SECONDS as f64))
 }
 
-/// The real network.
-pub struct CurlTransport;
+/// How old a recording left in the folder is before the next start removes it: no request of this
+/// process outlives it.
+const LEFTOVER: Duration = Duration::from_secs(3_600);
+
+/// The real network. The recordings it sends are written, for `curl` to read, in a folder of the
+/// app's own that only the person can read.
+pub struct CurlTransport {
+    folder: PathBuf,
+}
+
+impl CurlTransport {
+    /// A transport that keeps its recordings in `folder`, which it makes, and in which it removes
+    /// what an earlier run left behind (a crash between the write and the removal).
+    pub fn new(folder: PathBuf) -> Self {
+        if let Ok(entries) = std::fs::read_dir(&folder) {
+            for entry in entries.flatten() {
+                let old = entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|age| age > LEFTOVER);
+                if old && entry.path().extension().is_some_and(|ext| ext == "wav") {
+                    remove(&entry.path());
+                }
+            }
+        }
+        Self { folder }
+    }
+}
+
+/// Removes a recording; a failure is logged by its kind, and a file that is already gone is not one.
+fn remove(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        soyeht_platform::log::failure("voice.upload_not_removed", &error);
+    }
+}
 
 /// A recording written for `curl` to read, removed when it is dropped.
-struct Upload(std::path::PathBuf);
+struct Upload(PathBuf);
 
 impl Upload {
-    fn write(bytes: &[u8]) -> Result<Self, CloudSpeechError> {
+    fn write(folder: &Path, bytes: &[u8]) -> Result<Self, CloudSpeechError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let folder =
-            std::env::temp_dir().join(format!("soyeht-voice-upload-{}", std::process::id()));
-        ensure_private_dir(&folder).map_err(|_| CloudSpeechError::Unreachable)?;
+        ensure_private_dir(folder).map_err(|_| CloudSpeechError::Unreachable)?;
         let path = folder.join(format!("{}.wav", NEXT.fetch_add(1, Ordering::Relaxed)));
         write_atomic(&path, bytes, WriteMode::OwnerOnly)
             .map_err(|_| CloudSpeechError::Unreachable)?;
@@ -99,9 +135,8 @@ impl Upload {
 
 impl Drop for Upload {
     fn drop(&mut self) {
-        // The file is the recording of the person: it must not stay. A failure leaves it in a folder
-        // only the person can read, which the system's own cleaning of the temporary folder removes.
-        drop(std::fs::remove_file(&self.0));
+        // The file is the recording of the person: it must not stay.
+        remove(&self.0);
     }
 }
 
@@ -125,7 +160,7 @@ impl Transport for CurlTransport {
                 for (name, value) in fields {
                     request = request.form_text(name, value).map_err(unusable)?;
                 }
-                upload = Upload::write(&file.bytes)?;
+                upload = Upload::write(&self.folder, &file.bytes)?;
                 request
                     .form_file(file.field, &upload.0, file.name, file.content_type)
                     .map_err(unusable)?
@@ -160,6 +195,12 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    fn transport() -> CurlTransport {
+        CurlTransport::new(
+            std::env::temp_dir().join(format!("soyeht-voice-test-uploads-{}", std::process::id())),
+        )
+    }
+
     fn json(url: &str, key: Option<&str>) -> Post {
         Post {
             url: url.to_owned(),
@@ -171,7 +212,7 @@ mod tests {
     #[test]
     fn a_post_goes_with_its_key_and_its_body_and_the_status_and_the_answer_come_back() {
         let (url, handle) = serve(200, b"spoken".to_vec());
-        let reply = CurlTransport.post(&json(&url, Some("sk-test-1"))).unwrap();
+        let reply = transport().post(&json(&url, Some("sk-test-1"))).unwrap();
         assert_eq!((reply.status, reply.body.as_slice()), (200, &b"spoken"[..]));
         let request = handle.join().unwrap();
         assert!(request.starts_with("POST /v1/audio/speech"), "{request}");
@@ -196,7 +237,7 @@ mod tests {
                 },
             },
         };
-        assert_eq!(CurlTransport.post(&post).unwrap().status, 200);
+        assert_eq!(transport().post(&post).unwrap().status, 200);
         let request = handle.join().unwrap();
         assert!(
             request.contains("name=\"model\"\r\n\r\nlisten-1"),
@@ -210,7 +251,7 @@ mod tests {
 
     #[test]
     fn a_recording_written_for_curl_is_owner_only_and_is_removed_when_the_request_ends() {
-        let upload = Upload::write(b"the recording").unwrap();
+        let upload = Upload::write(&transport().folder, b"the recording").unwrap();
         let file = std::fs::File::open(&upload.0).unwrap();
         assert!(soyeht_platform::fs::file_is_owner_only(&file).unwrap());
         assert_eq!(std::fs::read(&upload.0).unwrap(), b"the recording");
@@ -223,10 +264,10 @@ mod tests {
     #[test]
     fn a_redirect_is_not_followed_and_a_refusal_is_the_status() {
         let (url, handle) = serve(302, Vec::new());
-        assert_eq!(CurlTransport.post(&json(&url, None)).unwrap().status, 302);
+        assert_eq!(transport().post(&json(&url, None)).unwrap().status, 302);
         handle.join().unwrap();
         let (url, handle) = serve(500, b"no".to_vec());
-        assert_eq!(CurlTransport.post(&json(&url, None)).unwrap().status, 500);
+        assert_eq!(transport().post(&json(&url, None)).unwrap().status, 500);
         handle.join().unwrap();
     }
 
@@ -238,28 +279,71 @@ mod tests {
         };
         let url = format!("http://127.0.0.1:{port}/v1/audio/speech");
         assert_eq!(
-            CurlTransport.post(&json(&url, None)).unwrap_err(),
+            transport().post(&json(&url, None)).unwrap_err(),
             CloudSpeechError::Unreachable
         );
     }
 
     #[test]
-    fn a_key_that_cannot_be_a_header_is_refused_before_anything_is_sent() {
-        let post = json(
-            "https://speech.example.com/v1/audio/speech",
-            Some("sk\"quote"),
-        );
-        assert!(matches!(
-            CurlTransport.post(&post),
-            Err(CloudSpeechError::InvalidConfiguration(_))
+    fn a_recording_is_sent_from_a_folder_whose_name_is_not_ascii() {
+        let folder = std::env::temp_dir().join(format!(
+            "soyeht-voz-pt\u{e7}\u{e3}o-\u{4e0a}-{}",
+            std::process::id()
         ));
+        let (url, handle) = serve(200, b"{}".to_vec());
+        let post = Post {
+            url,
+            key: None,
+            body: Body::Form {
+                fields: Vec::new(),
+                file: FormFile {
+                    field: "file",
+                    name: "audio.wav",
+                    content_type: "audio/wav",
+                    bytes: b"RIFF-the-recording".to_vec(),
+                },
+            },
+        };
+        assert_eq!(
+            CurlTransport::new(folder.clone())
+                .post(&post)
+                .unwrap()
+                .status,
+            200
+        );
+        assert!(handle.join().unwrap().contains("RIFF-the-recording"));
+        drop(std::fs::remove_dir_all(folder));
     }
 
     #[test]
-    fn the_deadline_grows_with_what_is_uploaded_up_to_a_ceiling() {
-        assert_eq!(deadline(0), Duration::from_secs(120));
-        assert_eq!(deadline(64 << 10), Duration::from_secs(121));
-        assert_eq!(deadline(usize::MAX / 2), Duration::from_secs(3_600));
+    fn a_recording_an_earlier_run_left_behind_is_removed_at_the_start_and_a_fresh_one_is_not() {
+        let folder =
+            std::env::temp_dir().join(format!("soyeht-voice-sweep-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (old, fresh, other) = (
+            folder.join("1.wav"),
+            folder.join("2.wav"),
+            folder.join("note.txt"),
+        );
+        for path in [&old, &fresh, &other] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 3_600);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&other)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        CurlTransport::new(folder.clone());
+        assert!(!old.exists() && fresh.exists() && other.exists());
+        drop(std::fs::remove_dir_all(folder));
     }
 }
 

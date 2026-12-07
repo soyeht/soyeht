@@ -2,8 +2,6 @@
 //! out as 16-bit PCM, and the speech that comes back as 16-bit PCM or 32-bit float. The rules are the
 //! Apple clients' (`WaveAudio`), and both pass the cases of `contracts/vectors/voice-providers.json`.
 
-/// The rate a recording is sent at: what the Whisper-class models are trained on.
-pub const RECORDING_SAMPLE_RATE: u32 = 16_000;
 /// The rates a provider's speech may have; anything else is not speech this client plays.
 const SPEECH_RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 

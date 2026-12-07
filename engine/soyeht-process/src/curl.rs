@@ -23,6 +23,9 @@ const STATUS_PREFIX: &str = "SOYEHT_STATUS:";
 const RETRY_PREFIX: &str = "SOYEHT_RETRY:";
 const WRITE_OUT: &str = "\nSOYEHT_STATUS:%{http_code}\nSOYEHT_RETRY:%header{retry-after}\n";
 const CONNECT_SECONDS: &str = "10";
+/// A request to this computer never goes through a proxy that the environment names (`http_proxy`):
+/// a recording or a key sent to a server on the loopback would otherwise leave the machine.
+const NO_PROXY: &str = "localhost,127.0.0.1,::1,[::1]";
 /// How long past the request's own limit the runner waits before it kills `curl`.
 const KILL_GRACE: Duration = Duration::from_secs(5);
 
@@ -226,6 +229,8 @@ impl Request {
             "-",
             "--silent",
             "--globoff",
+            "--noproxy",
+            NO_PROXY,
             "--connect-timeout",
             CONNECT_SECONDS,
             "--proto",
@@ -317,6 +322,8 @@ mod tests {
         let arguments = request.arguments(Duration::from_secs(30));
         assert_eq!(arguments[0], "--disable");
         assert!(arguments.contains(&"--globoff".to_owned()));
+        let at = arguments.iter().position(|a| a == "--noproxy").unwrap();
+        assert_eq!(arguments[at + 1], NO_PROXY, "loopback is never sent to a proxy");
         assert_eq!(
             arguments.last().map(String::as_str),
             Some("https://example.test/a")

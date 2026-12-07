@@ -86,6 +86,42 @@ fn the_last_partial_text_is_used_when_the_recognizer_never_finishes() {
 }
 
 #[test]
+fn a_turn_whose_recognizer_gives_nothing_in_time_is_lost_with_a_failure_shown() {
+    let turn = VoiceTurnConfig {
+        finalize_timeout_ms: 300,
+        ..VoiceTurnConfig::default()
+    };
+    let mut rig = Rig::started_with(turn, Arc::new(SilenceEndOfTurn));
+    rig.hear(3, 0.9);
+    rig.hear(11, 0.1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
+    rig.hear(12, 0.1);
+    assert!(rig.turns().is_empty());
+    assert_eq!(
+        rig.failure().as_deref(),
+        Some("The recognizer did not answer in time, so what you said was lost.")
+    );
+}
+
+#[test]
+fn a_recognizer_that_asks_for_more_time_gets_it_and_one_that_does_not_say_still_times_out() {
+    let turn = VoiceTurnConfig {
+        finalize_timeout_ms: 300,
+        ..VoiceTurnConfig::default()
+    };
+    let mut rig = Rig::started_with(turn, Arc::new(SilenceEndOfTurn));
+    rig.hear(3, 0.9);
+    rig.recognizer().lock().unwrap().final_wait = Some(2_000);
+    rig.hear(11, 0.1);
+    // 12 frames of 32 ms are past the 300 ms of the loop and well inside the 2 s the recognizer asked.
+    rig.hear(12, 0.1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
+    rig.recognized(SpeechEvent::Final("a long turn".to_owned()));
+    assert_eq!(rig.turns()[0].text, "a long turn");
+    assert_eq!(rig.failure(), None);
+}
+
+#[test]
 fn a_recognizer_that_fails_in_a_pause_still_gives_the_turn_its_words() {
     let mut rig = Rig::started();
     rig.talk_then_pause("open the file");

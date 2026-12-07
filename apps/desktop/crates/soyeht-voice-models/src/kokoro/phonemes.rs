@@ -83,11 +83,35 @@ fn tokenize(text: &str) -> Vec<Token> {
             }
             tokens.push(Token::Mark(if end - at > 1 { '…' } else { character }));
             at = end;
+        } else if character == '-'
+            && characters.get(at + 1).is_some_and(char::is_ascii_digit)
+            && (at == 0 || !characters[at - 1].is_ascii_alphanumeric())
+        {
+            // "-5" is "minus five"; the hyphen of "10-20" is inside its run.
+            tokens.push(Token::Word("minus".to_owned()));
+            at += 1;
         } else {
             at += 1;
         }
     }
     tokens
+}
+
+/// A number alone, as digits (with commas and a point) and perhaps the end of an ordinal: "1,204",
+/// "3.14", "21st"; not "2x4" or "3-4".
+fn is_plain_number(run: &str) -> bool {
+    let end = run
+        .find(|c: char| !(c.is_ascii_digit() || c == ',' || c == '.'))
+        .unwrap_or(run.len());
+    run.starts_with(|first: char| first.is_ascii_digit())
+        && matches!(&run[end..], "" | "st" | "nd" | "rd" | "th")
+}
+
+/// An acronym with its plural, "APIs" or "GPU's": the stem of capitals.
+fn plural_acronym(word: &str) -> Option<&str> {
+    let stem = word.strip_suffix("'s").or_else(|| word.strip_suffix('s'))?;
+    ((2..=6).contains(&stem.len()) && stem.chars().all(|letter| letter.is_ascii_uppercase()))
+        .then_some(stem)
 }
 
 /// A run cut into the words it is made of: at `_` and `-`, between a letter and a digit, and at the
@@ -196,10 +220,22 @@ impl Lexicon {
     /// A run as the words it holds, whole when the lists hold it so.
     fn say_run(&self, run: &str, units: &mut Vec<Unit>) {
         let whole = run.trim_matches('\'');
-        if whole.starts_with(|first: char| first.is_ascii_digit()) {
+        if is_plain_number(whole) {
             return self.say_number(whole, units);
         }
-        if self.find(whole).is_some() || !whole.contains(['_', '-']) && parts(whole).len() == 1 {
+        // "10-20" is a range; "2026-12-07" and "2x4" are numbers and words, each said on its own.
+        if let Some((from, to)) = whole.split_once('-')
+            && is_plain_number(from)
+            && is_plain_number(to)
+        {
+            self.say_number(from, units);
+            self.say_word("to", units);
+            return self.say_number(to, units);
+        }
+        if self.find(whole).is_some()
+            || plural_acronym(whole).is_some()
+            || !whole.contains(['_', '-']) && parts(whole).len() == 1
+        {
             return self.say_word(whole, units);
         }
         for part in parts(whole) {
@@ -263,7 +299,18 @@ impl Lexicon {
         match word.to_lowercase().as_str() {
             "" => {}
             "the" => units.push(Unit::The),
-            "a" => units.push(Unit::Phonemes("ɐ".to_owned())),
+            "a" => {
+                // "A" that starts a sentence is the article; elsewhere ("Plan A") it is the letter.
+                let starts = units.last().is_none_or(|last| {
+                    matches!(last, Unit::Mark('.' | '!' | '?' | '…' | '\u{201c}'))
+                });
+                let letter = word == "A" && !starts;
+                units.push(Unit::Phonemes(if letter {
+                    spell("a")
+                } else {
+                    "ɐ".to_owned()
+                }));
+            }
             _ => {
                 let phonemes = self.word(word);
                 if !phonemes.is_empty() {
@@ -275,6 +322,10 @@ impl Lexicon {
 
     /// The phonemes of a word of letters.
     fn word(&self, word: &str) -> String {
+        if let Some(stem) = plural_acronym(word) {
+            let spelled = spell(stem);
+            return format!("{spelled}{}", plural(&spelled));
+        }
         if let Some(phonemes) = self.known(word) {
             return phonemes;
         }
@@ -520,6 +571,34 @@ mod tests {
         );
         assert!(lexicon().passes("... !? -- ", 100).is_empty());
         assert!(lexicon().passes("", 100).is_empty());
+    }
+
+    #[test]
+    fn numbers_beside_hyphens_signs_and_letters_are_each_said() {
+        for (written, said_as) in [
+            ("10-20 cat", "10 to 20 cat"),
+            ("2026-12-07", "2026 12 07"),
+            ("3-4 dog", "3 to 4 dog"),
+            ("2x4", "2 x 4"),
+            ("-5 cat", "minus 5 cat"),
+            ("a -5", "a minus 5"),
+        ] {
+            assert_eq!(said(written), said(said_as), "{written}");
+        }
+        // A hyphen after a word is a join, not a sign.
+        assert_eq!(said("lock-5"), said("lock 5"));
+    }
+
+    #[test]
+    fn an_acronym_in_the_plural_is_its_letters_and_a_z_and_a_capital_a_alone_is_a_letter() {
+        assert_eq!(said("APIs"), "ˈA pˈi ˈIz");
+        assert_eq!(
+            said("PRs and GPU's"),
+            "pˈi ˈɑɹz ænd ʤˈi pˈi jˈuz".replace("ænd", &said("and"))
+        );
+        assert_eq!(said("A cat"), "ɐ kˈæt");
+        assert_eq!(said("a cat. A cat"), "ɐ kˈæt. ɐ kˈæt");
+        assert_eq!(said("Plan A"), format!("{} ˈA", said("Plan")));
     }
 
     #[test]
