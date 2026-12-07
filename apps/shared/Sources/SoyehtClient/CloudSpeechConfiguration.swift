@@ -86,7 +86,8 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
   /// Linux app's transport) reads only; this client's own reads either.
   func endpoint(_ name: String) -> URL {
     var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-    components?.scheme = components?.scheme?.lowercased()
+    let scheme = components?.scheme?.lowercased()
+    components?.scheme = scheme
     return (components?.url ?? baseURL).appendingPathComponent(name)
   }
 

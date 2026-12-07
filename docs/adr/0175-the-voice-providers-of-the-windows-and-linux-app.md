@@ -57,4 +57,7 @@ ids and cloud rules must reach a person on the other system, and they must not b
   the encoder always reads thirty seconds. Where that is too slow for `finalizeTimeoutMs`, a smaller model (base,
   Portuguese worse) or a partial text from a recognizer that runs while the person talks are the options; the
   numbers of the target machine decide, and they are not measured yet.
+- A recognizer that reads the whole turn at its end needs more than the 3 s the turn machine gives; the
+  recognizer says how long it needs (a policy number per second of speech), and a turn that is lost shows a failure.
+  The Apple clients' cloud recognizer has the same short wait and is moved to the rule in a change of its own.
 - A local model with a better phonemizer, or Piper-class voices for Portuguese, are later ADRs.
