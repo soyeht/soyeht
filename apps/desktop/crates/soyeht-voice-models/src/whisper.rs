@@ -12,19 +12,19 @@
 use crate::catalogue::PinnedModel;
 use crate::install::VoiceModelStore;
 use crate::mel::{LogMel, MELS, WHISPER};
-use crate::runtime::{environment_at, environment_of, session_with_threads, speech_threads};
+use crate::runtime::{session_with_threads, speech_threads};
 use crate::speech_catalogue::{
     WHISPER_CONFIG, WHISPER_DECODER, WHISPER_ENCODER, WHISPER_GENERATION, WHISPER_SMALL,
     WHISPER_TOKENIZER,
 };
 use crate::speech_error::SpeechModelError;
+use crate::speech_model::SpeechModel;
 use crate::whisper_text::{Shape, WhisperText};
 use ort::environment::Environment;
 use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor};
 use soyeht_voice::SAMPLE_RATE;
 use std::borrow::Cow;
-use std::path::Path;
 use std::sync::Mutex;
 
 /// A window of audio, in samples: what the encoder reads at a time.
@@ -51,22 +51,7 @@ pub struct Whisper {
     text: WhisperText,
 }
 
-impl Whisper {
-    /// Loads the model that `store` holds, on the runtime it holds.
-    pub fn load_installed(store: &VoiceModelStore) -> Result<Self, SpeechModelError> {
-        let environment = environment_of(store)?;
-        Self::load(&environment, store)
-    }
-
-    /// Loads the model that `store` holds, on the runtime library at `library`.
-    pub fn load_from_library(
-        library: &Path,
-        store: &VoiceModelStore,
-    ) -> Result<Self, SpeechModelError> {
-        let environment = environment_at(library)?;
-        Self::load(&environment, store)
-    }
-
+impl SpeechModel for Whisper {
     /// Loads the model of `store` into `environment`: two sessions of several threads, and the three
     /// small files. The model must be installed.
     fn load(environment: &Environment, store: &VoiceModelStore) -> Result<Self, SpeechModelError> {
@@ -90,7 +75,9 @@ impl Whisper {
         let graph = OrtWhisper::new(load(WHISPER_ENCODER)?, load(WHISPER_DECODER)?, text.shape);
         Ok(Self::with_graph(Box::new(graph), text))
     }
+}
 
+impl Whisper {
     pub(crate) fn with_graph(graph: Box<dyn WhisperGraph>, text: WhisperText) -> Self {
         Self {
             graph: Mutex::new(graph),

@@ -15,19 +15,20 @@ mod numbers;
 mod phonemes;
 
 use crate::install::VoiceModelStore;
-use crate::runtime::{environment_at, environment_of, session_with_threads, speech_threads};
+use crate::runtime::{session_with_threads, speech_threads};
 use crate::speech_catalogue::{
     KOKORO, KOKORO_FIRST_VOICE, KOKORO_GB_GOLD, KOKORO_GB_SILVER, KOKORO_MODEL, KOKORO_TOKENS,
     KOKORO_US_GOLD, KOKORO_US_SILVER, VOICE_BYTES,
 };
 use crate::speech_error::SpeechModelError;
+use crate::speech_model::SpeechModel;
 use lexicon::Lexicon;
 use ort::environment::Environment;
 use ort::value::Tensor;
 use serde_json::Value;
 use soyeht_protocol::client_policy::VOICE_KOKORO_GAP_SECONDS;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// What Kokoro writes: mono samples at this rate.
@@ -90,22 +91,7 @@ fn token_table(tokenizer: &[u8]) -> Result<HashMap<char, i64>, SpeechModelError>
     Ok(table)
 }
 
-impl Kokoro {
-    /// Loads the model that `store` holds, on the runtime it holds.
-    pub fn load_installed(store: &VoiceModelStore) -> Result<Self, SpeechModelError> {
-        let environment = environment_of(store)?;
-        Self::load(&environment, store)
-    }
-
-    /// Loads the model that `store` holds, on the runtime library at `library`.
-    pub fn load_from_library(
-        library: &Path,
-        store: &VoiceModelStore,
-    ) -> Result<Self, SpeechModelError> {
-        let environment = environment_at(library)?;
-        Self::load(&environment, store)
-    }
-
+impl SpeechModel for Kokoro {
     /// Loads the model of `store` into `environment`. The model must be installed.
     fn load(environment: &Environment, store: &VoiceModelStore) -> Result<Self, SpeechModelError> {
         let paths: Vec<PathBuf> = (0..KOKORO.files.len())
@@ -122,7 +108,9 @@ impl Kokoro {
             paths,
         ))
     }
+}
 
+impl Kokoro {
     pub(crate) fn with_graph(
         graph: Box<dyn KokoroGraph>,
         tokens: HashMap<char, i64>,

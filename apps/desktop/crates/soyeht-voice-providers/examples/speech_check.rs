@@ -14,7 +14,7 @@
 
 use soyeht_voice::{CancelToken, FRAME_SAMPLES, RecognitionSink, SpeechEvent, SpeechSession};
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
-use soyeht_voice_models::{KOKORO_SAMPLE_RATE, Kokoro, VoiceModelStore, Whisper};
+use soyeht_voice_models::{KOKORO_SAMPLE_RATE, Kokoro, SpeechModel, VoiceModelStore, Whisper};
 use soyeht_voice_providers::{FileKeyVault, VoiceCatalogue, wav};
 use std::path::PathBuf;
 use std::process::ExitCode;

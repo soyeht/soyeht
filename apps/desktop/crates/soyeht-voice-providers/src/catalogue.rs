@@ -25,7 +25,9 @@ use soyeht_platform::log;
 use soyeht_voice::{SpeechRecognizing, SpeechSynthesizing};
 use soyeht_voice_models::catalogue::PinnedModel;
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
-use soyeht_voice_models::{InstallError, Kokoro, SpeechModelError, VoiceModelStore, Whisper};
+use soyeht_voice_models::{
+    InstallError, Kokoro, SpeechModel, SpeechModelError, VoiceModelStore, Whisper,
+};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Why a recognizer or a voice could not be made.

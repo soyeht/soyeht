@@ -23,6 +23,7 @@ mod silero;
 mod smart_turn;
 pub mod speech_catalogue;
 mod speech_error;
+mod speech_model;
 mod whisper;
 mod whisper_text;
 
@@ -33,4 +34,5 @@ pub use runtime::{RuntimeError, environment};
 pub use silero::SileroVoiceActivity;
 pub use smart_turn::SmartTurnEndOfTurn;
 pub use speech_error::SpeechModelError;
+pub use speech_model::SpeechModel;
 pub use whisper::Whisper;
