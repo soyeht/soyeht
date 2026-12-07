@@ -1,18 +1,24 @@
-//! The pure rules of the voice loop, as the Windows and Linux app implements them (ADR 0166,
-//! slice 8a; contract 20, `docs/contracts/20-voice-loop.md`): the turn machine, the speech text of
-//! a reply, the sentence chunker, the reply feed and the part of a reply the person heard.
+//! The rules of the voice loop, as the Windows and Linux app implements them (ADR 0166, slice 8a;
+//! contract 20, `docs/contracts/20-voice-loop.md`): the turn machine, the speech text of a reply,
+//! the sentence chunker, the reply feed, the part of a reply the person heard, the front end that
+//! frames the microphone for the voice models, and the loop that drives them.
 //!
-//! Nothing here records, plays, recognises, speaks or keeps a clock. Time is data: the stamp of
-//! each input, in milliseconds on the microphone's clock. Every number is `x-clientPolicy.voice`
-//! (`soyeht_protocol::client_policy::VOICE_...`). The rules are the Apple clients' too, and both
-//! pass the same vector files, `contracts/vectors/voice-turns.json` and
-//! `contracts/vectors/speech-text.json`.
+//! The rules are pure: no recording, playing, recognising or speaking, and no clock. Time is data:
+//! the stamp of each input, in milliseconds on the microphone's clock. Every number is
+//! `x-clientPolicy.voice` (`soyeht_protocol::client_policy::VOICE_...`). The rules are the Apple
+//! clients' too, and both pass the same vector files, `contracts/vectors/voice-turns.json`,
+//! `contracts/vectors/speech-text.json` and `contracts/vectors/voice-front-end.json`. The loop
+//! reaches the microphone, the speaker, the recognizer and the voice only through the traits of
+//! `voice_loop`, which `soyeht-voice-audio` (cpal), `soyeht-voice-models` (ONNX) and the providers
+//! of slice 8b implement.
 //!
 //! The speech text reads what the shared Markdown parser of `soyeht-client` (ADR 0087) gives, so
 //! this crate sits with the desktop client and not with the engine's building blocks.
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod chunker;
 mod config;
+mod front_end;
 mod heard;
 mod held_back;
 mod interruption;
@@ -20,10 +26,24 @@ mod machine;
 mod reply_feed;
 mod speech_text;
 mod text;
+mod voice_loop;
 
 pub use chunker::SentenceChunker;
 pub use config::VoiceTurnConfig;
+pub use front_end::{
+    EndOfTurn, EnergyVoiceActivity, FRAME_SAMPLES, Frame, FrontEnd, ModelError, Processed,
+    SAMPLE_RATE, SilenceEndOfTurn, TURN_WINDOW_SAMPLES, VoiceActivity, checked_probability,
+    pad_turn_window, rms, speech_level,
+};
 pub use heard::{WordTiming, heard_text};
-pub use machine::{VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase};
+pub use machine::{
+    VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase, VoiceTurnState,
+};
 pub use reply_feed::{ReplyFeed, ReplyUpdate};
 pub use speech_text::speakable;
+pub use voice_loop::{
+    AudioError, Authorization, CancelToken, LoopStatus, MicSink, Microphone, PlaybackDone,
+    RecognitionSink, Speaker, SpeechError, SpeechEvent, SpeechRecognizer, SpeechRecognizing,
+    SpeechSession, SpeechSynthesizing, SynthesizedSpeech, VoiceHooks, VoiceLoop, VoiceLoopError,
+    VoiceLoopOptions, VoicePorts, VoiceTurn,
+};

@@ -36,6 +36,16 @@ public enum VoiceModelError: LocalizedError, Equatable {
   }
 }
 
+extension VoiceFrames {
+  /// What the end-of-turn model reads of a turn: the last eight seconds, the newest audio last, with
+  /// zeros in front when the turn is shorter. The Windows and Linux app pads the same way
+  /// (`voice-front-end.json`, `paddedTurn`).
+  public static func paddedTurn(_ audio: [Float]) -> [Float] {
+    let tail = audio.suffix(turnWindow)
+    return [Float](repeating: 0, count: turnWindow - tail.count) + tail
+  }
+}
+
 /// A voice-activity model: how likely one frame of audio is speech. It keeps state from frame to
 /// frame, so one instance serves one stream. The models of the catalogue
 /// (`VoiceModelProvider`) implement it, and one needs no download: the loudness of the frame.
@@ -66,14 +76,14 @@ public struct SilenceEndOfTurn: EndOfTurnDetecting {
 /// the room has been lately. It is the floor of the catalogue: it needs no model, and it takes any
 /// loud noise for speech, which the recognizer then answers with no words.
 public final class EnergyVoiceActivity: VoiceActivityDetecting, @unchecked Sendable {
-  /// How many decibels above the room a frame must be to count at all, and to count fully.
-  static let marginDb = 6.0
-  static let spanDb = 12.0
-  /// The estimate of the room rises this much per frame, so it follows a room that gets louder but
-  /// not a person who keeps talking.
-  static let riseDb = 0.05
-  /// Below this level nothing is speech, whatever the room.
-  static let silenceDb = -60.0
+  /// How many decibels above the room a frame must be to count at all, and to count fully; how much
+  /// the estimate of the room rises per frame, so it follows a room that gets louder but not a
+  /// person who keeps talking; and the level below which nothing is speech, whatever the room.
+  /// They are `x-clientPolicy.voice`: the Windows and Linux app reads the same numbers.
+  static let marginDb = ClientPolicy.voiceEnergyMarginDb
+  static let spanDb = ClientPolicy.voiceEnergySpanDb
+  static let riseDb = ClientPolicy.voiceEnergyRiseDb
+  static let silenceDb = ClientPolicy.voiceEnergySilenceDb
 
   private let lock = NSLock()
   private var floorDb: Double?

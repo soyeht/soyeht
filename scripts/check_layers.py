@@ -81,6 +81,13 @@ LAYERS: dict[str, set[str]] = {
     # The pure rules of the voice loop (ADR 0166, contract 20). The speech text reads the shared
     # Markdown parser, which is the client's, so the crate cannot sit with the engine's blocks.
     "soyeht-voice": {"soyeht-client", "soyeht-protocol"},
+    # The microphone and the loudspeaker of the voice loop (ADR 0166, slice 8a), through cpal: the one
+    # crate that talks to the system's audio, behind the loop's `Microphone` and `Speaker`.
+    "soyeht-voice-audio": {"soyeht-voice"},
+    # Silero VAD and Smart Turn on the ONNX Runtime, loaded at run time, and the pinned download of
+    # their files: the loop's `VoiceActivity` and `EndOfTurn`. The download goes through the bounded
+    # runner, the install into the user's own folder.
+    "soyeht-voice-models": {"soyeht-voice", "soyeht-platform", "soyeht-process"},
     # Soyeht's Apache-2.0 stand-in for Zed's GPL-3.0 `ztracing` (ADR 0149): a proc-macro that does
     # nothing, patched in for the crate that GPUI's `sum_tree` uses. It depends on nothing.
     "ztracing": set(),

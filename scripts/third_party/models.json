@@ -21,6 +21,36 @@
       ]
     },
     {
+      "name": "Silero VAD ONNX (snakers4/silero-vad, silero_vad.onnx)",
+      "version": "7e30209a3e901f9842f81b225f3e93d8199902b1",
+      "license": "MIT",
+      "url": "https://github.com/snakers4/silero-vad",
+      "notes": [
+        "the voice-activity model of the voice loop on the Windows and Linux app (ADR 0166, slice 8a), run by the ONNX Runtime; downloaded after the person presses Install and never bundled; fetched at this commit (the `v6.2.1` tag) and checked against its size and SHA-256 (`apps/desktop/crates/soyeht-voice-models/src/catalogue.rs`)",
+        "license: the repository's LICENSE file at that commit, the MIT license of the Silero Team (read on 2026-12-05)"
+      ]
+    },
+    {
+      "name": "Smart Turn v3.2 ONNX (pipecat-ai/smart-turn-v3, smart-turn-v3.2-cpu.onnx)",
+      "version": "f766f81d3cfdf7737ac64aad813d91bbfd56bf93",
+      "license": "BSD-2-Clause",
+      "url": "https://huggingface.co/pipecat-ai/smart-turn-v3",
+      "notes": [
+        "the end-of-turn model of the voice loop on the Windows and Linux app (ADR 0166, slice 8a), run by the ONNX Runtime; downloaded after the person presses Install and never bundled; fetched at this commit and checked against its size and SHA-256 (`apps/desktop/crates/soyeht-voice-models/src/catalogue.rs`)",
+        "license: the model card metadata (license: bsd-2-clause) and the LICENSE file of the upstream pipecat-ai/smart-turn repository, a BSD 2-Clause notice of Daily (read on 2026-12-05)"
+      ]
+    },
+    {
+      "name": "ONNX Runtime (microsoft/onnxruntime, the onnxruntime wheel of the Python Package Index)",
+      "version": "1.32.0",
+      "license": "MIT",
+      "url": "https://onnxruntime.ai",
+      "notes": [
+        "the runtime that runs the two voice models on the Windows and Linux app, loaded at run time by `ort` from a library the person installs with the models; fetched as the project's own wheel for the system (Windows and Linux, x86-64 and Arm64), checked against its size and SHA-256, and only the library, its LICENSE and its ThirdPartyNotices.txt are taken out of it and kept together",
+        "license: the LICENSE file of the wheel, the MIT license of Microsoft (read on 2026-12-05); the wheel's ThirdPartyNotices.txt lists the licenses of what the library contains and is kept beside it"
+      ]
+    },
+    {
       "name": "Kokoro-82M CoreML (aufklarer/Kokoro-82M-CoreML)",
       "version": "",
       "license": "Apache-2.0",
