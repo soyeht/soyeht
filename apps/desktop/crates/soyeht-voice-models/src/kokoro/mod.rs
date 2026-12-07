@@ -15,7 +15,7 @@ mod numbers;
 mod phonemes;
 
 use crate::install::VoiceModelStore;
-use crate::runtime::{environment, session_with_threads, speech_threads};
+use crate::runtime::{environment_at, environment_of, session_with_threads, speech_threads};
 use crate::speech_catalogue::{
     KOKORO, KOKORO_FIRST_VOICE, KOKORO_GB_GOLD, KOKORO_GB_SILVER, KOKORO_MODEL, KOKORO_TOKENS,
     KOKORO_US_GOLD, KOKORO_US_SILVER, VOICE_BYTES,
@@ -93,8 +93,8 @@ fn token_table(tokenizer: &[u8]) -> Result<HashMap<char, i64>, SpeechModelError>
 impl Kokoro {
     /// Loads the model that `store` holds, on the runtime it holds.
     pub fn load_installed(store: &VoiceModelStore) -> Result<Self, SpeechModelError> {
-        let library = store.runtime_library().ok_or(SpeechModelError::Runtime)?;
-        Self::load_from_library(&library, store)
+        let environment = environment_of(store)?;
+        Self::load(&environment, store)
     }
 
     /// Loads the model that `store` holds, on the runtime library at `library`.
@@ -102,7 +102,7 @@ impl Kokoro {
         library: &Path,
         store: &VoiceModelStore,
     ) -> Result<Self, SpeechModelError> {
-        let environment = environment(library).map_err(|_| SpeechModelError::Runtime)?;
+        let environment = environment_at(library)?;
         Self::load(&environment, store)
     }
 

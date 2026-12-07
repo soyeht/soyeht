@@ -12,7 +12,7 @@
 //! files must be 16 kHz.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use soyeht_voice::{CancelToken, RecognitionSink, SpeechEvent, SpeechSession};
+use soyeht_voice::{CancelToken, FRAME_SAMPLES, RecognitionSink, SpeechEvent, SpeechSession};
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
 use soyeht_voice_models::{KOKORO_SAMPLE_RATE, Kokoro, VoiceModelStore, Whisper};
 use soyeht_voice_providers::{FileKeyVault, VoiceCatalogue, wav};
@@ -227,7 +227,7 @@ fn listen_through(
     let mut recognizer = recognizing
         .start(&session, sink)
         .map_err(|error| error.to_string())?;
-    for chunk in audio.chunks(512) {
+    for chunk in audio.chunks(FRAME_SAMPLES) {
         recognizer.feed(chunk);
     }
     recognizer.finish();

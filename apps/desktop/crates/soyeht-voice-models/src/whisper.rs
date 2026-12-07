@@ -12,7 +12,7 @@
 use crate::catalogue::PinnedModel;
 use crate::install::VoiceModelStore;
 use crate::mel::{LogMel, MELS, WHISPER};
-use crate::runtime::{environment, session_with_threads, speech_threads};
+use crate::runtime::{environment_at, environment_of, session_with_threads, speech_threads};
 use crate::speech_catalogue::{
     WHISPER_CONFIG, WHISPER_DECODER, WHISPER_ENCODER, WHISPER_GENERATION, WHISPER_SMALL,
     WHISPER_TOKENIZER,
@@ -54,8 +54,8 @@ pub struct Whisper {
 impl Whisper {
     /// Loads the model that `store` holds, on the runtime it holds.
     pub fn load_installed(store: &VoiceModelStore) -> Result<Self, SpeechModelError> {
-        let library = store.runtime_library().ok_or(SpeechModelError::Runtime)?;
-        Self::load_from_library(&library, store)
+        let environment = environment_of(store)?;
+        Self::load(&environment, store)
     }
 
     /// Loads the model that `store` holds, on the runtime library at `library`.
@@ -63,7 +63,7 @@ impl Whisper {
         library: &Path,
         store: &VoiceModelStore,
     ) -> Result<Self, SpeechModelError> {
-        let environment = environment(library).map_err(|_| SpeechModelError::Runtime)?;
+        let environment = environment_at(library)?;
         Self::load(&environment, store)
     }
 

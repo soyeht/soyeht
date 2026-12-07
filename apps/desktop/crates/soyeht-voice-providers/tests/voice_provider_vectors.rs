@@ -78,6 +78,21 @@ fn requests(configuration: CloudSpeechConfiguration) -> (CloudRequests, Arc<Reco
     (requests, transport)
 }
 
+fn text(value: &Value) -> String {
+    value.as_str().unwrap().to_owned()
+}
+
+/// The catalogue of this app with no cloud provider, over folders that hold nothing.
+fn catalogue() -> VoiceCatalogue {
+    VoiceCatalogue::new(
+        Arc::new(soyeht_voice_models::VoiceModelStore::new(
+            std::env::temp_dir(),
+        )),
+        Arc::new(FileKeyVault::new(std::env::temp_dir())),
+        &[],
+    )
+}
+
 fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
         .step_by(2)
@@ -190,12 +205,7 @@ fn requests_of(groups: &mut Groups) {
         let want: Vec<(String, String)> = case
             .array("fields")
             .iter()
-            .map(|pair| {
-                (
-                    pair[0].as_str().unwrap().to_owned(),
-                    pair[1].as_str().unwrap().to_owned(),
-                )
-            })
+            .map(|pair| (text(&pair[0]), text(&pair[1])))
             .collect();
         assert_eq!(fields, want, "{name}");
         assert_eq!(
@@ -382,13 +392,7 @@ fn voices(groups: &mut Groups) {
             case.string("name"),
             case.string("language"),
         );
-        let catalogue = VoiceCatalogue::new(
-            Arc::new(soyeht_voice_models::VoiceModelStore::new(
-                std::env::temp_dir(),
-            )),
-            Arc::new(FileKeyVault::new(std::env::temp_dir())),
-            &[],
-        );
+        let catalogue = catalogue();
         let kokoro = &catalogue.synthesizers()[0];
         assert!(
             kokoro.voices.iter().any(|voice| (
@@ -430,13 +434,7 @@ fn the_vector_lists_every_voice_of_the_catalogue_in_its_order() {
         .iter()
         .map(|voice| voice["id"].as_str().unwrap())
         .collect();
-    let catalogue = VoiceCatalogue::new(
-        Arc::new(soyeht_voice_models::VoiceModelStore::new(
-            std::env::temp_dir(),
-        )),
-        Arc::new(FileKeyVault::new(std::env::temp_dir())),
-        &[],
-    );
+    let catalogue = catalogue();
     let ids: Vec<&str> = catalogue.synthesizers()[0]
         .voices
         .iter()

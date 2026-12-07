@@ -79,3 +79,18 @@ pub(crate) fn speech_threads() -> usize {
         .map_or(1, std::num::NonZeroUsize::get)
         .clamp(1, 8)
 }
+
+/// The environment of the runtime library at `library`, whose failure is the speech models' own.
+pub(crate) fn environment_at(library: &Path) -> Result<Arc<Environment>, crate::SpeechModelError> {
+    environment(library).map_err(|_| crate::SpeechModelError::Runtime)
+}
+
+/// The environment of the runtime that `store` holds.
+pub(crate) fn environment_of(
+    store: &crate::VoiceModelStore,
+) -> Result<Arc<Environment>, crate::SpeechModelError> {
+    let library = store
+        .runtime_library()
+        .ok_or(crate::SpeechModelError::Runtime)?;
+    environment_at(&library)
+}

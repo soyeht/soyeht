@@ -12,24 +12,10 @@ import Testing
 /// not need, or lacks, fails the test.
 private func vector() throws -> JsonValue { try ContractVector.load("voice-providers") }
 
-private func expectKeys(_ value: JsonValue, _ keys: Set<String>, _ what: String) throws {
-  guard case .object(let fields) = value else {
-    throw ContractVectorError(description: "\(what) is not an object")
-  }
-  let unknown = Set(fields.keys).subtracting(keys)
-  guard unknown.isEmpty else {
-    throw ContractVectorError(description: "\(what) has keys nothing reads: \(unknown.sorted())")
-  }
-}
-
-private func strings(_ value: JsonValue, _ what: String) throws -> [String] {
-  try need(value.array, what).map { try need($0.string, what) }
-}
-
 /// A configuration as the vector writes it, built through the initializer (the vector omits the
 /// languages, which have a default).
 private func configuration(_ value: JsonValue) throws -> CloudSpeechConfiguration {
-  try expectKeys(
+  try ContractVector.expectKeys(
     value,
     [
       "id", "name", "baseURL", "transcriptionModel", "speechModel", "voices", "requiresKey",
@@ -39,7 +25,7 @@ private func configuration(_ value: JsonValue) throws -> CloudSpeechConfiguratio
     baseURL: try need(URL(string: try need(value["baseURL"].string, "baseURL")), "a URL"),
     transcriptionModel: value["transcriptionModel"].string,
     speechModel: value["speechModel"].string,
-    voices: try strings(value["voices"], "voices"),
+    voices: try ContractVector.strings(value["voices"], "voices"),
     requiresKey: try need(value["requiresKey"].bool, "requiresKey"))
 }
 
@@ -56,7 +42,7 @@ private func hex(_ text: String) -> Data {
 
 @Test func theConfigurationsAreUsableOrNotAsTheVectorSaysAndHaveTheEndpointsItNames() throws {
   for value in ContractVector.cases(try vector(), "configurations") {
-    try expectKeys(
+    try ContractVector.expectKeys(
       value,
       [
         "name", "configuration", "problem", "sentUnencrypted", "host", "speechEndpoint",
@@ -90,7 +76,8 @@ private func hex(_ text: String) -> Data {
 
 @Test func theKeyIsReadAsTheVectorSays() throws {
   for value in ContractVector.cases(try vector(), "credentials") {
-    try expectKeys(value, ["name", "configuration", "vault", "expect", "reads"], "credentials")
+    try ContractVector.expectKeys(
+      value, ["name", "configuration", "vault", "expect", "reads"], "credentials")
     let name = try need(value["name"].string, "name")
     guard case .object(let held) = value["vault"] else {
       throw ContractVectorError(description: name)
@@ -123,18 +110,19 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
 @Test func aTranscriptionRequestHoldsTheFieldsTheVectorNames() async throws {
   let shapes = try vector()["requests"]
   for value in try need(shapes["transcriptions"].array, "transcriptions") {
-    try expectKeys(value, ["name", "configuration", "language", "vocabulary", "fields"], "request")
+    try ContractVector.expectKeys(
+      value, ["name", "configuration", "language", "vocabulary", "fields"], "request")
     let name = try need(value["name"].string, "name")
     let transport = FakeSpeechTransport { _ in (200, Data(#"{"text":" hello \n"}"#.utf8)) }
     let text = try await requests(try configuration(value["configuration"]), transport).transcribe(
       [0, 0.5], language: value["language"].string,
-      vocabulary: try strings(value["vocabulary"], "vocabulary"))
+      vocabulary: try ContractVector.strings(value["vocabulary"], "vocabulary"))
     #expect(text == "hello", "\(name)")
     let body = String(
       decoding: try need(transport.requests.first?.httpBody, "a body"), as: UTF8.self)
     var named: Set<String> = []
     for pair in try need(value["fields"].array, "fields") {
-      let field = try strings(pair, "a field")
+      let field = try ContractVector.strings(pair, "a field")
       named.insert(field[0])
       #expect(body.contains("name=\"\(field[0])\"\r\n\r\n\(field[1])\r\n"), "\(name): \(field[0])")
     }
@@ -148,7 +136,8 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
 @Test func aSpeechRequestHoldsTheBodyTheVectorNames() async throws {
   let shapes = try vector()["requests"]
   for value in try need(shapes["speech"].array, "speech") {
-    try expectKeys(value, ["name", "configuration", "text", "voice", "speed", "body"], "request")
+    try ContractVector.expectKeys(
+      value, ["name", "configuration", "text", "voice", "speed", "body"], "request")
     let name = try need(value["name"].string, "name")
     let transport = FakeSpeechTransport { _ in (200, WaveAudio.encode([0.25], sampleRate: 24_000)) }
     let configuration = try configuration(value["configuration"])
@@ -163,24 +152,24 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
 
 @Test func theLanguageTheDeadlineThePromptAndThePaceAreWhatTheVectorSays() throws {
   for value in ContractVector.cases(try vector(), "primaryLanguages") {
-    try expectKeys(value, ["tag", "code"], "primaryLanguages")
+    try ContractVector.expectKeys(value, ["tag", "code"], "primaryLanguages")
     let tag = try need(value["tag"].string, "tag")
     #expect(CloudSpeechRequests.primaryLanguage(tag) == value["code"].string)
   }
   for value in ContractVector.cases(try vector(), "prompts") {
-    try expectKeys(value, ["name", "vocabulary", "prompt"], "prompts")
-    let vocabulary = try strings(value["vocabulary"], "vocabulary")
+    try ContractVector.expectKeys(value, ["name", "vocabulary", "prompt"], "prompts")
+    let vocabulary = try ContractVector.strings(value["vocabulary"], "vocabulary")
     let name = try need(value["name"].string, "name")
     #expect(CloudSpeechRequests.prompt(from: vocabulary) == value["prompt"].string, "\(name)")
   }
   for value in ContractVector.cases(try vector(), "deadlines") {
-    try expectKeys(value, ["bytes", "seconds"], "deadlines")
+    try ContractVector.expectKeys(value, ["bytes", "seconds"], "deadlines")
     let bytes = try need(value["bytes"].int, "bytes")
     let seconds = try need(value["seconds"].double, "seconds")
     #expect(abs(URLSessionSpeechTransport.deadline(forBodyBytes: bytes) - seconds) < 1e-6)
   }
   for value in ContractVector.cases(try vector(), "speeds") {
-    try expectKeys(value, ["speed", "kept"], "speeds")
+    try ContractVector.expectKeys(value, ["speed", "kept"], "speeds")
     let speed = value["speed"].double ?? .nan
     #expect(SpeechSynthesisOptions(speed: speed).speed == value["kept"].double)
   }
@@ -191,7 +180,7 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
     let name = try need(value["name"].string, "name")
     let data = hex(try need(value["hex"].string, "hex"))
     if let kind = value["error"].string {
-      try expectKeys(value, ["name", "hex", "error", "reason"], "decodes")
+      try ContractVector.expectKeys(value, ["name", "hex", "error", "reason"], "decodes")
       do {
         _ = try WaveAudio.decode(data)
         Issue.record("\(name) decoded")
@@ -201,7 +190,7 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
         #expect(kind == "unsupportedAudio" && reason == value["reason"].string, "\(name)")
       }
     } else {
-      try expectKeys(value, ["name", "hex", "sampleRate", "samples"], "decodes")
+      try ContractVector.expectKeys(value, ["name", "hex", "sampleRate", "samples"], "decodes")
       let speech = try WaveAudio.decode(data)
       #expect(speech.sampleRate == value["sampleRate"].int, "\(name)")
       let want = try need(value["samples"].array, "samples").compactMap(\.double)
@@ -210,7 +199,7 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
     }
   }
   for value in ContractVector.cases(try vector(), "encodes") {
-    try expectKeys(value, ["name", "sampleRate", "samples", "hex"], "encodes")
+    try ContractVector.expectKeys(value, ["name", "sampleRate", "samples", "hex"], "encodes")
     let samples = try need(value["samples"].array, "samples").map { Float($0.double ?? .nan) }
     let rate = try need(value["sampleRate"].int, "sampleRate")
     let expected = hex(try need(value["hex"].string, "hex"))
@@ -221,7 +210,7 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
 
 @Test func theFailuresAreToldInTheWordsOfTheVector() throws {
   for value in ContractVector.cases(try vector(), "errors") {
-    try expectKeys(value, ["error", "text"], "errors")
+    try ContractVector.expectKeys(value, ["error", "text"], "errors")
     let name = try need(value["error"].string, "error")
     let error: any Error
     switch name {
@@ -247,7 +236,9 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
 
 @Test func kokoroOffersTheVoicesTheVectorListsInTheOrderItListsThem() throws {
   let listed = ContractVector.cases(try vector(), "kokoroVoices")
-  for value in listed { try expectKeys(value, ["id", "name", "language"], "kokoroVoices") }
+  for value in listed {
+    try ContractVector.expectKeys(value, ["id", "name", "language"], "kokoroVoices")
+  }
   #expect(KokoroVoices.all.map(\.id) == listed.compactMap { $0["id"].string })
   #expect(KokoroVoices.all.map(\.name) == listed.compactMap { $0["name"].string })
   #expect(KokoroVoices.all.map(\.language) == listed.compactMap { $0["language"].string })
