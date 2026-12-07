@@ -38,7 +38,7 @@ import SoyehtProtocol
 @MainActor @Observable public final class AvatarPaneSession {
   public let paneId: String
   /// The avatar this session was made for.
-  let avatarId: String
+  public let avatarId: String
   /// The face and its state; nil when the device has no package for this avatar.
   public let stage: AvatarStageModel?
   /// The person asked for a conversation by voice (and it has not ended).
