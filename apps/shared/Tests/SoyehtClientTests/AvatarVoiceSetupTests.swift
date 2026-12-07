@@ -49,7 +49,8 @@ private struct Hush: SpeechSynthesizing {
 
 private func voice(_ id: String, model: FakeModel? = nil) -> SpeechSynthesisProvider {
   SpeechSynthesisProvider(
-    id: id, name: "Voice \(id)", summary: "Speaks \(id)", platforms: Set(DictationPlatform.allCases),
+    id: id, name: "Voice \(id)", summary: "Speaks \(id)",
+    platforms: Set(DictationPlatform.allCases),
     license: ProviderLicense(name: "MIT", commercialUse: true),
     voices: { [SpeechVoice(id: "\(id)-1", name: "One", language: "en-US")] },
     model: model?.info, make: { Hush() })
@@ -67,15 +68,7 @@ private func turnModel(_ model: FakeModel) -> EndOfTurnProvider {
   DictationEngine(
     id: "listener", name: "Listener", badge: "L", summary: "Hears on this device",
     platforms: Set(DictationPlatform.allCases), languages: [.system], model: model.info,
-    make: { SilentRecognizer() })
-}
-
-@MainActor private final class SilentRecognizer: SpeechRecognizing {
-  func authorize() async -> DictationAuthorization { .authorized }
-  func start(_ options: SpeechSessionOptions, onEvent: @escaping @MainActor (SpeechEvent) -> Void)
-    throws {}
-  func finish() {}
-  func cancel() {}
+    make: { LoopFakeRecognizer() })
 }
 
 @MainActor private func settle(until condition: () -> Bool) async {
@@ -90,7 +83,8 @@ private func turnModel(_ model: FakeModel) -> EndOfTurnProvider {
 
   init(
     voices: [SpeechSynthesisProvider] = [], listeners: [DictationEngine] = [],
-    turns: [EndOfTurnProvider] = [], transport: any SpeechHTTPTransport = FakeSpeechTransport {
+    turns: [EndOfTurnProvider] = [],
+    transport: any SpeechHTTPTransport = FakeSpeechTransport {
       _ in (200, Data())
     }
   ) {
@@ -109,8 +103,9 @@ private func turnModel(_ model: FakeModel) -> EndOfTurnProvider {
     client.connected = true
     model = AvatarSettingsModel(
       client: client, workspaceId: "w", kit: kit, makeAudio: { FakeAudio() },
-      cache: AvatarPictureCache(root: FileManager.default.temporaryDirectory.appending(
-        path: "voice-setup-\(UUID().uuidString)")))
+      cache: AvatarPictureCache(
+        root: FileManager.default.temporaryDirectory.appending(
+          path: "voice-setup-\(UUID().uuidString)")))
   }
 }
 
@@ -260,7 +255,8 @@ private func form(
   #expect(!store.hasKey(id) && store.failure == nil)
 }
 
-@MainActor @Test func theTestAsksTheProviderForOneAnswerOfEachKindAndNeverQuotesItsText() async throws
+@MainActor @Test func theTestAsksTheProviderForOneAnswerOfEachKindAndNeverQuotesItsText()
+  async throws
 {
   let transport = FakeSpeechTransport { request in
     let path = request.url?.path ?? ""
@@ -272,11 +268,15 @@ private func form(
 
   await setup.model.cloud.check(id)
 
-  let lines = try #require({ () -> [CloudSpeechCheckLine]? in
-    if case .finished(let lines) = setup.model.cloud.checks[id] { lines } else { nil }
-  }())
+  let lines = try #require(
+    { () -> [CloudSpeechCheckLine]? in
+      if case .finished(let lines) = setup.model.cloud.checks[id] { lines } else { nil }
+    }())
   #expect(lines.map(\.what) == ["Hearing", "Voice"])
   #expect(lines[0].problem == nil)
   #expect(lines[1].problem == "The provider did not accept the key.")
-  #expect(transport.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test-0123456789" })
+  #expect(
+    transport.requests.allSatisfy {
+      $0.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test-0123456789"
+    })
 }

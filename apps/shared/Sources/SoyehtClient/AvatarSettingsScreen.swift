@@ -114,3 +114,13 @@ struct AvatarMenuRow<Items: View>: View {
       .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
   }
 }
+
+extension View {
+  /// A card of the settings screens: padded, as wide as its column, on the canvas well. The
+  /// avatar screen's rows and the dictation Preferences' rows are drawn this way.
+  func settingsCard(style: AgentConversationStyle) -> some View {
+    padding(PaneInteriorMetrics.cardPadding)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+  }
+}

@@ -86,9 +86,7 @@ struct DictationEngineRow: View {
       .accessibilityIdentifier("dictation-engine-\(choice.id)")
       detail
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+    .settingsCard(style: style)
     .overlay {
       if choice.isInstallPrompt {
         RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius)

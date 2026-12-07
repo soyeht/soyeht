@@ -36,9 +36,7 @@ struct AvatarModelRow: View {
       DictationModelStatus(
         info: entry.info, store: entry.store, style: style, actions: entry.actions)
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+    .settingsCard(style: style)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("avatar-model-\(entry.id)")
   }
@@ -71,7 +69,9 @@ struct AvatarCloudSection: View {
           adding = false
         }
       } else {
-        if let failure = store.failure { Text(failure).font(style.captionFont).foregroundStyle(style.danger) }
+        if let failure = store.failure {
+          Text(failure).font(style.captionFont).foregroundStyle(style.danger)
+        }
         Button("Add a provider") { adding = true }
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
           .accessibilityIdentifier("avatar-cloud-add")
@@ -115,9 +115,7 @@ struct AvatarCloudRow: View {
           .accessibilityIdentifier("avatar-cloud-remove-\(configuration.id)")
       }
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+    .settingsCard(style: style)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("avatar-cloud-\(configuration.id)")
   }
@@ -153,7 +151,8 @@ struct AvatarCloudForm: View {
   var body: some View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
       field("Name", $form.name, "avatar-cloud-name")
-      field("Address, for example https://api.example.com/v1", $form.address, "avatar-cloud-address")
+      field(
+        "Address, for example https://api.example.com/v1", $form.address, "avatar-cloud-address")
       field("Model that hears (leave empty if none)", $form.hearingModel, "avatar-cloud-hearing")
       field("Model that speaks (leave empty if none)", $form.speechModel, "avatar-cloud-speech")
       field("Voices, separated by commas", $form.voices, "avatar-cloud-voices")
@@ -176,9 +175,7 @@ struct AvatarCloudForm: View {
           .accessibilityIdentifier("avatar-cloud-submit")
       }
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+    .settingsCard(style: style)
   }
 
   private func field(_ label: String, _ text: Binding<String>, _ identifier: String)

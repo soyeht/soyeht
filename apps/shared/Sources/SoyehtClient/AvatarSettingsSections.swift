@@ -174,9 +174,7 @@ struct AvatarUploadForm: View {
       )
       .font(style.captionFont).foregroundStyle(style.muted)
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+    .settingsCard(style: style)
     .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image]) { result in
       if case .success(let url) = result { Task { await intake.choose(contentsOf: url) } }
     }

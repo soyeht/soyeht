@@ -50,7 +50,8 @@ private final class LoopbackProvider: @unchecked Sendable {
         buffer.append(data ?? Data())
         if let request = Self.complete(buffer) {
           connection.send(
-            content: self.answer(to: request), completion: .contentProcessed { _ in
+            content: self.answer(to: request),
+            completion: .contentProcessed { _ in
               connection.cancel()
             })
         } else if done {
@@ -95,16 +96,11 @@ private final class LoopbackProvider: @unchecked Sendable {
   }
 
   private static func response(_ status: String, headers: [String], body: Data = Data()) -> Data {
-    let head = (["HTTP/1.1 \(status)"] + headers + ["Content-Length: \(body.count)", "Connection: close"])
+    let head =
+      (["HTTP/1.1 \(status)"] + headers + ["Content-Length: \(body.count)", "Connection: close"])
       .joined(separator: "\r\n")
     return Data((head + "\r\n\r\n").utf8) + body
   }
-}
-
-@MainActor private func provider(base: String) -> (CloudSpeechStore, MemoryProviderKeyVault) {
-  let vault = MemoryProviderKeyVault()
-  let defaults = UserDefaults(suiteName: "loopback-\(UUID().uuidString)") ?? .standard
-  return (CloudSpeechStore(defaults: defaults, vault: vault), vault)
 }
 
 private func form(port: UInt16, path: String) -> CloudSpeechForm {
@@ -118,41 +114,34 @@ private func form(port: UInt16, path: String) -> CloudSpeechForm {
   return form
 }
 
-@MainActor @Test func theTestReachesAServerOnThisComputerOverTheRealTransportWithTheKey() async throws
-{
+/// Adds a provider at `path` of a fresh loopback server, runs its test, and gives back what the
+/// test found and what the server saw.
+@MainActor private func checked(path: String) async throws -> (
+  lines: [CloudSpeechCheckLine], seen: [LoopbackProvider.Seen]
+) {
   let server = try LoopbackProvider()
   try await server.start()
   defer { server.stop() }
-  let (store, _) = provider(base: "")
-  let id = try #require(store.add(form(port: server.port, path: "/v1")))
-
+  let defaults = UserDefaults(suiteName: "loopback-\(UUID().uuidString)") ?? .standard
+  let store = CloudSpeechStore(defaults: defaults, vault: MemoryProviderKeyVault())
+  let id = try #require(store.add(form(port: server.port, path: path)))
   await store.check(id)
+  guard case .finished(let lines) = store.checks[id] else { return ([], server.seen) }
+  return (lines, server.seen)
+}
 
-  guard case .finished(let lines) = store.checks[id] else {
-    Issue.record("no result")
-    return
-  }
-  #expect(lines == [
-    CloudSpeechCheckLine(what: "Hearing", problem: nil),
-    CloudSpeechCheckLine(what: "Voice", problem: nil),
-  ])
-  #expect(server.seen.map(\.path) == ["/v1/audio/transcriptions", "/v1/audio/speech"])
-  #expect(server.seen.allSatisfy { $0.authorization == "Bearer sk-loopback-0123456789" })
+@MainActor @Test func theTestReachesAServerOnThisComputerOverTheRealTransportWithTheKey()
+  async throws
+{
+  let (lines, seen) = try await checked(path: "/v1")
+  #expect(lines.map(\.what) == ["Hearing", "Voice"] && lines.allSatisfy { $0.problem == nil })
+  #expect(seen.map(\.path) == ["/v1/audio/transcriptions", "/v1/audio/speech"])
+  #expect(seen.allSatisfy { $0.authorization == "Bearer sk-loopback-0123456789" })
 }
 
 @MainActor @Test func aProviderThatRedirectsIsNeverFollowed() async throws {
-  let server = try LoopbackProvider()
-  try await server.start()
-  defer { server.stop() }
-  let (store, _) = provider(base: "")
-  let id = try #require(store.add(form(port: server.port, path: "/moved/v1")))
-
-  await store.check(id)
-
-  guard case .finished(let lines) = store.checks[id] else {
-    Issue.record("no result")
-    return
-  }
-  #expect(lines.map(\.problem) == Array(repeating: CloudSpeechError.redirected.localizedDescription, count: 2))
-  #expect(server.seen.map(\.path) == ["/moved/v1/audio/transcriptions", "/moved/v1/audio/speech"])
+  let (lines, seen) = try await checked(path: "/moved/v1")
+  #expect(lines.count == 2)
+  #expect(lines.allSatisfy { $0.problem == CloudSpeechError.redirected.localizedDescription })
+  #expect(seen.map(\.path) == ["/moved/v1/audio/transcriptions", "/moved/v1/audio/speech"])
 }

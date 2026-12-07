@@ -95,9 +95,7 @@ struct AvatarProviderRowView: View {
       .accessibilityIdentifier(identifier)
       notes
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+    .settingsCard(style: style)
   }
 
   @ViewBuilder private var notes: some View {
@@ -111,7 +109,8 @@ struct AvatarProviderRowView: View {
       Text(disclosure).font(style.captionFont).foregroundStyle(style.muted)
     }
     if row.unavailableReason == nil, row.needsModel {
-      Text(AvatarSettingsText.modelNotReady).font(style.captionFont).foregroundStyle(style.secondary)
+      Text(AvatarSettingsText.modelNotReady).font(style.captionFont).foregroundStyle(
+        style.secondary)
     }
   }
 }
