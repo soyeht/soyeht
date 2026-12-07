@@ -29,18 +29,11 @@ pub enum LoopOutput {
     CancelReply,
 }
 
-/// What a voice session is made from: the avatar's binding as the window reads it (contract 19). A
+/// What a voice session is made from: the avatar's binding as the client reads it (contract 19),
+/// the hearing provider and language and the voice (the binding's, else the avatar's own). The
 /// session is made when it starts, from the avatar as it is then, so a voice or a language the
 /// person changed is the next start's.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SessionConfig {
-    /// The speech-to-text provider the binding names, and the BCP 47 tag of the language.
-    pub hearing_provider: Option<String>,
-    pub language: Option<String>,
-    /// The text-to-speech provider and voice: the binding's, else the avatar's own.
-    pub voice_provider: Option<String>,
-    pub voice: Option<String>,
-}
+pub type SessionConfig = soyeht_client::avatars::AvatarVoiceChoice;
 
 /// Asks the window to look at the pane again. The session's own threads call it when something
 /// happened that the window has not seen (a turn, a failure, the sentence that plays), since the
@@ -90,8 +83,10 @@ pub enum Step {
     /// Follow the pane's conversation (its growing replies are not skipped while it is not on
     /// screen), or stop.
     Follow(bool),
-    /// Send these words as the pane's next prompt.
-    Send(String),
+    /// Send `text` as the pane's next prompt. `spoken` is what the person said, without the line
+    /// that tells the agent how much of its reply was heard: the engine gives it back as typed
+    /// when it does not take the prompt.
+    Send { text: String, spoken: String },
     /// Cancel the agent's turn.
     Cancel,
 }
@@ -112,8 +107,6 @@ pub struct Conversation {
     factory: Option<SessionFactory>,
     /// Handed to every session, to ask the window to look again.
     wake: Wake,
-    /// What the window last said a session is made from.
-    config: SessionConfig,
     voice: Option<Box<dyn VoiceSession>>,
     voice_on: bool,
     speak_replies: bool,
@@ -128,6 +121,11 @@ pub struct Conversation {
     diff: ReplyDiff,
     gate: SpeechGate,
     notice: Option<String>,
+    /// The engine did not take a message: shown until the next turn begins, whatever the session
+    /// does meanwhile.
+    refusal: Option<String>,
+    /// What the person said in the turns sent and not yet known to be taken.
+    spoken: Vec<String>,
     face: Face,
 }
 
@@ -138,7 +136,6 @@ impl Conversation {
         Self {
             factory,
             wake,
-            config: SessionConfig::default(),
             voice: None,
             voice_on: false,
             speak_replies,
@@ -152,6 +149,8 @@ impl Conversation {
             diff: ReplyDiff::default(),
             gate: SpeechGate::default(),
             notice: None,
+            refusal: None,
+            spoken: Vec::new(),
             face: Face::Idle,
         }
     }
@@ -173,9 +172,9 @@ impl Conversation {
         self.face
     }
 
-    /// Why the voice is not running, in words for the person, until the next attempt.
+    /// Why the voice is not running, or what the engine did not take, in words for the person.
     pub fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
+        self.refusal.as_deref().or(self.notice.as_deref())
     }
 
     /// The avatar's voice as the stage hears it now.
@@ -191,6 +190,7 @@ impl Conversation {
         }
         self.voice_on = !self.voice_on;
         self.notice = None;
+        self.refusal = None;
         self.reconcile()
     }
 
@@ -209,10 +209,15 @@ impl Conversation {
         self.reconcile()
     }
 
-    /// The engine did not take a message of this pane (one the person spoke, or typed): a wait for
-    /// its reply is over, and the reason shows.
-    pub fn turn_refused(&mut self) {
-        self.notice = Some("The engine did not take your message.".to_owned());
+    /// The engine did not take the turn the person said as `typed` (it gave it back): the wait for
+    /// its reply is over, and the reason shows until the next turn begins. A message the person
+    /// typed is no business of the voice and is not this.
+    pub fn turn_refused(&mut self, typed: &str) {
+        let Some(sent) = self.spoken.iter().position(|spoken| spoken == typed) else {
+            return;
+        };
+        self.spoken.remove(sent);
+        self.refusal = Some("The engine did not take what you said.".to_owned());
         if let Some(voice) = &mut self.voice {
             voice.reply_ended();
         }
@@ -245,12 +250,6 @@ impl Conversation {
         self.mode = wanted;
         self.started = false;
         self.ran_once = false;
-        // A session is made when it starts, from the avatar as it is then.
-        if wanted != Mode::Off
-            && let Some(factory) = &self.factory
-        {
-            self.voice = Some(factory(&self.config, std::sync::Arc::clone(&self.wake)));
-        }
         self.settle()
     }
 
@@ -268,9 +267,6 @@ impl Conversation {
     /// Looks at the pane: called whenever the window draws or the pane changes.
     pub fn observe(&mut self, look: Look<'_>) -> Vec<Step> {
         let mut steps = Vec::new();
-        if self.config != *look.config {
-            self.config = look.config.clone();
-        }
         if self.following && !self.caught_up && look.current {
             // What the pane held when it began to be followed is history, neither reported nor
             // spoken; the loop starts after it has been read.
@@ -292,6 +288,11 @@ impl Conversation {
             }
         }
         let busy = look.active_prompt.is_some();
+        if busy && !self.working {
+            // A turn began: the engine took what was sent.
+            self.refusal = None;
+            self.spoken.clear();
+        }
         if self.working
             && !busy
             && let Some(voice) = &mut self.voice
@@ -306,6 +307,13 @@ impl Conversation {
     fn start_loop(&mut self, look: &Look<'_>, steps: &mut Vec<Step>) {
         if self.started || self.mode == Mode::Off || !self.caught_up {
             return;
+        }
+        // The session is made here, from what the pane says the avatar is now.
+        if self.voice.is_none() {
+            self.voice = self
+                .factory
+                .as_ref()
+                .map(|factory| factory(look.config, std::sync::Arc::clone(&self.wake)));
         }
         let Some(voice) = &mut self.voice else {
             return;
@@ -331,7 +339,11 @@ impl Conversation {
         for output in voice.poll() {
             match output {
                 LoopOutput::Turn { text, heard } => {
-                    steps.push(Step::Send(prompt_for(&text, heard.as_deref())));
+                    steps.push(Step::Send {
+                        text: prompt_for(&text, heard.as_deref()),
+                        spoken: text.clone(),
+                    });
+                    self.spoken.push(text);
                 }
                 LoopOutput::CancelReply => {
                     self.gate.cancel(look.messages, look.active_prompt);

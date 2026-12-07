@@ -117,9 +117,20 @@ fn look<'a>(messages: &'a [TranscriptMessage], active: Option<&'a str>) -> Look<
     }
 }
 
-/// Voice on, the pane read, and the loop started.
+/// What the window sees of a pane it has just begun to follow: its view is new and has read
+/// nothing, so it is not current, whatever it holds.
+fn unread<'a>(messages: &'a [TranscriptMessage], active: Option<&'a str>) -> Look<'a> {
+    Look {
+        current: false,
+        ..look(messages, active)
+    }
+}
+
+/// Voice on, in the window's order: the person presses the button, the window follows the pane
+/// (its view is not current until the newest page lands), the page lands, and the loop starts.
 fn started(conversation: &mut Conversation, history: &[TranscriptMessage]) {
     assert_eq!(conversation.toggle_voice(), [Step::Follow(true)]);
+    conversation.observe(unread(&[], None));
     conversation.observe(look(history, None));
 }
 
@@ -187,10 +198,15 @@ fn a_turn_goes_out_as_a_prompt_and_says_how_much_of_the_reply_was_heard() {
     assert_eq!(
         steps,
         [
-            Step::Send(
-                "(I spoke over your last reply. I heard only: \"I'd pick\")\nno, the other".into()
-            ),
-            Step::Send("ok".into()),
+            Step::Send {
+                text: "(I spoke over your last reply. I heard only: \"I'd pick\")\nno, the other"
+                    .into(),
+                spoken: "no, the other".into()
+            },
+            Step::Send {
+                text: "ok".into(),
+                spoken: "ok".into()
+            },
         ]
     );
 }
@@ -229,13 +245,18 @@ fn reading_aloud_with_voice_off_opens_no_microphone_and_is_muted_while_the_stage
     let (mut conversation, probe) = talking();
     // The preference is on but the stage is not shown: nothing starts.
     assert!(conversation.set_speak_replies(true).is_empty());
+    // The stage is shown: the window follows the pane, and the new view has read nothing.
     assert_eq!(conversation.set_stage_shown(true), [Step::Follow(true)]);
+    conversation.observe(unread(&[], None));
+    assert!(probe.borrow().starts.is_empty());
     conversation.observe(look(&[], None));
     assert_eq!(probe.borrow().starts, [false]);
     assert_eq!(conversation.set_stage_shown(false), [Step::Follow(false)]);
     assert_eq!(probe.borrow().stops, 1);
-    // A loop is made each time it starts.
-    conversation.set_stage_shown(true);
+    // A session is made each time one starts.
+    assert_eq!(conversation.set_stage_shown(true), [Step::Follow(true)]);
+    conversation.observe(unread(&[], None));
+    conversation.observe(look(&[], None));
     assert_eq!(probe.borrow().made, 2);
 }
 
@@ -293,12 +314,8 @@ fn a_pane_that_closes_stops_its_voice_and_a_click_interrupts_it() {
 }
 
 #[test]
-fn a_session_is_made_from_the_avatar_as_it_is_then_and_given_a_way_to_wake_the_window() {
-    let woke = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counter = std::sync::Arc::clone(&woke);
-    let (mut conversation, probe) = talking_with(std::sync::Arc::new(move || {
-        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }));
+fn the_first_session_is_made_from_what_the_pane_says_the_avatar_is_at_its_first_look() {
+    let (mut conversation, probe) = talking();
     let spoken = SessionConfig {
         hearing_provider: Some("apple".into()),
         language: Some("pt-BR".into()),
@@ -306,27 +323,44 @@ fn a_session_is_made_from_the_avatar_as_it_is_then_and_given_a_way_to_wake_the_w
         voice: Some("af_heart".into()),
     };
     let history: [TranscriptMessage; 0] = [];
-    // The window says what the avatar is, then the person starts the voice.
+    // The person presses the button before the window has looked at the pane at all.
+    assert_eq!(conversation.toggle_voice(), [Step::Follow(true)]);
+    conversation.observe(Look {
+        config: &spoken,
+        ..unread(&history, None)
+    });
     conversation.observe(Look {
         config: &spoken,
         ..look(&history, None)
     });
-    conversation.toggle_voice();
     assert_eq!(probe.borrow().config.as_ref(), Some(&spoken));
-    // The session's own thread asks for a look through the wake it was handed.
-    let handed = probe.borrow().wake.clone().unwrap();
-    std::thread::spawn(move || handed()).join().unwrap();
-    assert_eq!(woke.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(probe.borrow().made, 1);
 }
 
 #[test]
-fn a_turn_the_engine_did_not_take_ends_the_wait_and_says_so() {
+fn a_spoken_turn_the_engine_gave_back_ends_the_wait_and_the_reason_stays_until_a_turn_begins() {
     let (mut conversation, probe) = talking();
     started(&mut conversation, &[]);
-    conversation.turn_refused();
+    probe.borrow_mut().outputs = vec![LoopOutput::Turn {
+        text: "run the tests".into(),
+        heard: None,
+    }];
+    conversation.observe(look(&[], None));
+    // A message the person typed that the engine gave back is not a turn of the voice.
+    conversation.turn_refused("something typed");
+    assert_eq!(probe.borrow().ended, 0);
+    assert_eq!(conversation.notice(), None);
+
+    conversation.turn_refused("run the tests");
     assert_eq!(probe.borrow().ended, 1);
-    assert_eq!(
-        conversation.notice(),
-        Some("The engine did not take your message.")
-    );
+    let reason = "The engine did not take what you said.";
+    assert_eq!(conversation.notice(), Some(reason));
+    // No look, with or without a session, erases it.
+    for _ in 0..3 {
+        conversation.observe(look(&[], None));
+        assert_eq!(conversation.notice(), Some(reason));
+    }
+    // The next turn that begins does, whether it came by voice or by keyboard.
+    conversation.observe(look(&[], Some("p1")));
+    assert_eq!(conversation.notice(), None);
 }

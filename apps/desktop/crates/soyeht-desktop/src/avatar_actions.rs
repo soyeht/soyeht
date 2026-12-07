@@ -22,17 +22,11 @@ fn avatar_panes(wb: &Workbench) -> Vec<Found> {
         .iter()
         .filter_map(|pane| {
             let binding = wb.state.avatar_binding_of(pane)?;
-            let choice = wb.state.avatar_voice_of(pane)?;
             Some(Found {
                 pane_id: pane.pane_id.clone(),
                 workspace_id: pane.workspace_id.clone(),
                 avatar_id: binding.avatar_id.clone(),
-                config: SessionConfig {
-                    hearing_provider: choice.hearing_provider,
-                    language: choice.language,
-                    voice_provider: choice.voice_provider,
-                    voice: choice.voice,
-                },
+                config: wb.state.avatar_voice_of(pane)?,
             })
         })
         .collect()
@@ -45,7 +39,10 @@ pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let selected = wb.state.selected_workspace_id();
     let found = avatar_panes(wb);
     let keep: HashSet<&str> = found.iter().map(|f| f.pane_id.as_str()).collect();
-    wb.panes.forget_avatars_except(&keep);
+    // A pane that stopped being an avatar pane lets go of its agent's conversation as well.
+    for dropped in wb.panes.forget_avatars_except(&keep) {
+        carry_out(wb, &dropped, vec![Step::Follow(false)]);
+    }
     for avatar in &found {
         ensure_avatar(wb, avatar);
         crate::avatar::pane::load_face(wb, &avatar.pane_id, &avatar.avatar_id, cx);
@@ -53,8 +50,11 @@ pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
         let Some(conversation) = conversation_of(wb, &avatar.pane_id) else {
             continue;
         };
-        let mut steps = conversation.borrow_mut().set_stage_shown(shown);
-        steps.extend(observe_avatar(wb, avatar, &conversation));
+        // What the stage being shown asks (to follow the pane) is done before the look: the
+        // look must see the view as the follow left it, not current until its page has landed.
+        let steps = conversation.borrow_mut().set_stage_shown(shown);
+        carry_out(wb, &avatar.pane_id, steps);
+        let steps = observe_avatar(wb, avatar, &conversation);
         carry_out(wb, &avatar.pane_id, steps);
     }
 }
@@ -68,11 +68,16 @@ fn ensure_avatar(wb: &mut Workbench, avatar: &Found) {
     if current.is_some_and(|held| held.avatar_id == avatar.avatar_id) {
         return;
     }
+    let replacing = current.is_some();
     let aloud = wb.preferences.as_deref().is_some_and(|directory| {
         LocalPreferences::load(directory).reads_aloud(&avatar.workspace_id)
     });
     let conversation = Conversation::new(wb.voice.clone(), wb.avatar_wake(), aloud);
-    // The old one, for another avatar, is dropped here, and its voice stops.
+    // The old one, for another avatar, is dropped here and its voice stops; its follow of the
+    // agent ends with it, so the new one's begins with a read of its own.
+    if replacing {
+        carry_out(wb, &avatar.pane_id, vec![Step::Follow(false)]);
+    }
     wb.panes.of(&avatar.pane_id).avatar = Some(AvatarUi::new(&avatar.avatar_id, conversation));
 }
 
@@ -111,26 +116,41 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>) {
                     wb.send(command);
                 }
             }
-            Step::Send(text) => {
-                // What the person said, as typed: an engine that does not take it gives it back to
-                // the composer, and `prompt_returned` tells the conversation.
-                wb.send(Command::Prompt {
+            Step::Send { text, spoken } => {
+                // What the person said, as typed: an engine that does not take it gives it back
+                // to the composer, and `prompt_returned` tells the conversation. A request the
+                // window cannot even queue is told the same way.
+                let queued = wb.send(Command::Prompt {
                     pane_id: pane_id.to_owned(),
-                    text: text.clone(),
+                    text,
                     attachments: Vec::new(),
-                    typed: Some(text),
+                    typed: Some(spoken.clone()),
                 });
+                if !queued {
+                    prompt_returned(wb, pane_id, &spoken);
+                }
             }
             Step::Cancel => wb.cancel_turn(pane_id),
         }
     }
 }
 
-/// The engine did not take a message of `pane_id`: a conversation waiting for its reply is told.
-pub(crate) fn prompt_returned(wb: &Workbench, pane_id: &str) {
+/// The engine did not take what `typed` holds, for `pane_id`: a conversation that sent it as a turn
+/// the person spoke is told, and ends its wait.
+pub(crate) fn prompt_returned(wb: &Workbench, pane_id: &str, typed: &str) {
     if let Some(conversation) = conversation_of(wb, pane_id) {
-        conversation.borrow_mut().turn_refused();
+        conversation.borrow_mut().turn_refused(typed);
     }
+}
+
+/// What a voice session calls, from any thread, to have the window look again: it asks through a
+/// channel of room for one look, since one look sees everything that happened before it.
+pub(crate) fn wake_of(asked: async_channel::Sender<()>) -> soyeht_voice::Wake {
+    std::sync::Arc::new(move || {
+        if asked.try_send(()).is_err() {
+            // A look is already asked for, or the window is gone: nothing to add.
+        }
+    })
 }
 
 /// Gives the conversation of the pane something to do and carries out what it asks.
@@ -176,4 +196,27 @@ pub(crate) fn interrupt_avatar(wb: &mut Workbench, pane_id: &str, cx: &mut Conte
         conversation.interrupt();
         Vec::new()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wake_from_another_thread_asks_for_one_look_and_never_blocks() {
+        let (asked, looks) = async_channel::bounded::<()>(1);
+        let wake = wake_of(asked);
+        let there = std::sync::Arc::clone(&wake);
+        std::thread::spawn(move || {
+            // Many calls, a channel of room for one: none of them waits.
+            for _ in 0..5 {
+                there();
+            }
+        })
+        .join()
+        .unwrap();
+        wake();
+        assert_eq!(looks.try_recv(), Ok(()));
+        assert!(looks.try_recv().is_err());
+    }
 }

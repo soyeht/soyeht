@@ -209,6 +209,22 @@ private struct Refused: LocalizedError {
   #expect(!audio.started)
 }
 
+@MainActor @Test func aClosedSessionStaysClosedWhenItsStageDisappearsAfterwards() async throws {
+  let bench = Bench(speakReplies: true)
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  bench.session.close()
+  try await bench.eventually { !bench.audio.started }
+  // The phone's stage goes away after the pane's session was closed: nothing starts again.
+  bench.session.setStageShown(false)
+  bench.session.setStageShown(true)
+  bench.session.toggleVoice()
+  try await Task.sleep(for: .milliseconds(150))
+  #expect(!bench.audio.started)
+  #expect(bench.audio.playbackOnlyCount == 1 && bench.audio.startCount == 0)
+  #expect(!bench.host.following)
+}
+
 @MainActor @Test func aSessionDoesNotOutliveTheAvatarOrTheChiefPaneItWasMadeFor() throws {
   let client = EngineClient(socket: "/tmp/sn-avatar-panes/engine.sock")
   func pane(role: AgentPaneRole) -> Pane {

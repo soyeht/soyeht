@@ -4,7 +4,6 @@
 use crate::{
     Command,
     agent::{self, AgentView},
-    avatars::AvatarVoiceChoice,
     layout,
     state::{Connection, Effect, Expected, State, same_panes},
     switch::{HarnessSwitchView, Phase},
@@ -572,32 +571,6 @@ impl State {
             .get(id)
             .filter(|view| !view.is_shown())
             .map(|_| id)
-    }
-
-    /// Something besides a screen starts or stops following the conversation of `pane_id` (an
-    /// avatar that reads its replies aloud). It is kept as if shown while it does. When it begins,
-    /// the view is not current until the newest page lands, and the command that reads that page
-    /// is returned: what the pane said before is history, and a view that has not read it yet
-    /// must not be taken for one that has.
-    pub fn follow_agent(&mut self, pane_id: &str, followed: bool) -> Option<Command> {
-        let began = self.agents.get_mut(pane_id)?.set_followed(followed);
-        self.settle_agent_windows();
-        began.then(|| Command::LoadTranscript {
-            pane_id: pane_id.to_owned(),
-        })
-    }
-
-    /// What a voice session of the avatar behind `pane` is made from.
-    pub fn avatar_voice_of(&self, pane: &soyeht_protocol::Pane) -> Option<AvatarVoiceChoice> {
-        self.avatars.voice_choice(pane)
-    }
-
-    /// The binding of the avatar behind `pane`, when it is its workspace's avatar pane.
-    pub fn avatar_binding_of(
-        &self,
-        pane: &soyeht_protocol::Pane,
-    ) -> Option<&soyeht_protocol::AvatarBinding> {
-        self.avatars.binding_of(pane)
     }
 
     /// The command that reads the newest page of a pane that is shown again with less than a page

@@ -67,6 +67,7 @@ import SoyehtProtocol
   @ObservationIgnored private var loop: VoiceLoopController?
   @ObservationIgnored private var mode = AvatarPaneMode.off
   @ObservationIgnored private var stageShown = false
+  @ObservationIgnored private var closed = false
   /// The loop has run since the mode began, so a loop that is off again has ended by itself.
   @ObservationIgnored private var ranOnce = false
   @ObservationIgnored private var diff = AvatarReplyDiff()
@@ -118,9 +119,11 @@ import SoyehtProtocol
 
   /// The pane is gone: the voice stops and nothing is watched.
   func close() {
+    closed = true
     generation += 1
     watching = false
     loop?.stop()
+    loop = nil
     mode = .off
     host.follow(paneId, viewer: viewer, false)
   }
@@ -128,8 +131,12 @@ import SoyehtProtocol
   // MARK: Which of the loop's modes is wanted
 
   private func reconcile() {
-    let wanted = AvatarPaneRule.mode(
-      voiceOn: voiceOn, speakReplies: speakReplies, stageShown: stageShown)
+    // A session that was closed is final: a stage that disappears afterwards does not restart it.
+    let wanted =
+      closed
+      ? AvatarPaneMode.off
+      : AvatarPaneRule.mode(
+        voiceOn: voiceOn, speakReplies: speakReplies, stageShown: stageShown)
     guard wanted != mode else { return }
     loop?.stop()
     mode = wanted
@@ -201,7 +208,7 @@ import SoyehtProtocol
 
   /// The replies are followed while something wants them: the voice, or a relay.
   private func watchReplies() {
-    let wanted = mode != .off || onReply != nil
+    let wanted = !closed && (mode != .off || onReply != nil)
     guard wanted != following else { return }
     following = wanted
     caughtUp = false
@@ -228,6 +235,7 @@ import SoyehtProtocol
 
   /// Looks, and looks again when anything looked at changes: one look is armed at a time.
   private func watch() {
+    guard !closed else { return }
     generation += 1
     watching = true
     let mine = generation

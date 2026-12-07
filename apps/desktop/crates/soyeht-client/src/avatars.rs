@@ -32,10 +32,7 @@ impl Avatars {
     /// What a new connection's snapshot says the engine offers: only an engine that offers
     /// `avatars` is asked for them, and one that does not has none to show.
     pub fn note_capabilities(&mut self, capabilities: &[serde_json::Value]) {
-        let avatars = serde_json::to_value(EngineCapability::Avatars).ok();
-        self.offered = capabilities
-            .iter()
-            .any(|value| Some(value) == avatars.as_ref());
+        self.offered = crate::snapshot::offers(capabilities, EngineCapability::Avatars);
     }
 
     pub fn offered(&self) -> bool {
@@ -198,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_read_before_an_event_does_not_undo_it_and_the_capability_decides_the_ask() {
+    fn a_list_read_before_an_event_does_not_undo_it() {
         let mut avatars = Avatars::default();
         avatars.changed(event("a1", None, Some(binding("5", "five")), false));
         avatars.adopt(AvatarListResult {
@@ -211,11 +208,6 @@ mod tests {
             bindings: vec![binding("6", "six")],
         });
         assert_eq!(avatars.bindings["w"].persona, "six");
-        assert!(!avatars.offered());
-        avatars.note_capabilities(&[json!("terminal"), json!("avatars")]);
-        assert!(avatars.offered());
-        avatars.note_capabilities(&[json!("terminal")]);
-        assert!(!avatars.offered());
     }
 
     #[test]

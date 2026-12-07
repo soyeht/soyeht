@@ -9,10 +9,10 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, AttentionItem, AvatarChangedEvent, EngineReadinessResult, EventName, HarnessInfo,
-    LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent, PaneMode, PaneStateChangedEvent,
-    PaneUpdatedEvent, ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult,
-    UsageReading, WebNavigatedEvent, Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent,
+    AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, Pane,
+    PaneClosedEvent, PaneCreatedEvent, PaneMode, PaneStateChangedEvent, PaneUpdatedEvent,
+    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
+    WebNavigatedEvent, Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent,
     WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
@@ -365,10 +365,7 @@ impl State {
                 self.usage = readings;
                 Vec::new()
             }
-            Event::Avatars(list) => {
-                self.avatars.adopt(list);
-                Vec::new()
-            }
+            Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::Harnesses(items) => {
                 self.harnesses = items;
                 self.harnesses_loaded = true;
@@ -569,11 +566,7 @@ impl State {
                 self.pairing.notified(&name, params)?;
                 Vec::new()
             }
-            EventName::AvatarChanged => {
-                self.avatars
-                    .changed(serde_json::from_value::<AvatarChangedEvent>(params)?);
-                Vec::new()
-            }
+            EventName::AvatarChanged => self.avatar_changed(params)?,
             EventName::ProjectTrustChanged => {
                 let changed = serde_json::from_value::<ProjectTrustChangedEvent>(params)?;
                 self.trust.changed(changed.workspace_ids, changed.trust);
@@ -780,6 +773,7 @@ fn screen_for(pane: &Pane) -> TerminalScreen {
     TerminalScreen::new(rows, cols)
 }
 
+mod avatars;
 mod editor;
 mod effect;
 mod pairing;
@@ -794,5 +788,7 @@ mod workspaces;
 pub use workspaces::{
     FolderOpening, FolderPathProblem, RecentFolder, RenameTarget, Started, name_of, submission,
 };
+#[cfg(test)]
+mod avatar_tests;
 #[cfg(test)]
 mod tests;

@@ -227,12 +227,7 @@ impl Workbench {
     /// What a voice session of an avatar pane calls, from any thread, when it has something the
     /// window has not seen (a turn, a failure, the sentence that plays): the window looks again.
     pub(crate) fn avatar_wake(&self) -> soyeht_voice::Wake {
-        let asked = self.avatar_looks.clone();
-        std::sync::Arc::new(move || {
-            if asked.try_send(()).is_err() {
-                // A look is already asked for, or the window is gone: nothing to add.
-            }
-        })
+        crate::avatar_actions::wake_of(self.avatar_looks.clone())
     }
 
     pub fn screen(&self, pane_id: &str) -> Option<&TerminalScreen> {
@@ -246,7 +241,7 @@ impl Workbench {
         let web_panes_may_change = Self::may_change_web_panes(&events);
         for event in events {
             if let Event::PromptReturned(returned) = &event {
-                crate::avatar_actions::prompt_returned(self, &returned.pane_id);
+                crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
             }
             repaint |= self.state.changes_view(&event);
             let effects = self.state.apply(event);

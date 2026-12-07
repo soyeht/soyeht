@@ -138,6 +138,12 @@ impl AgentView {
         began
     }
 
+    /// The command that reads the newest page was asked for by something other than the refill of
+    /// a shown pane: the refill does not ask a second time.
+    pub(crate) fn read_asked(&mut self) {
+        self.refilled = true;
+    }
+
     pub(crate) fn is_followed(&self) -> bool {
         self.followed
     }
@@ -177,8 +183,9 @@ impl AgentView {
                 page,
             );
         self.refilled |= wanted;
-        // The mark stays until the page arrives, so a reload that fails is made again.
-        self.reading = wanted && self.stale;
+        // The mark stays until the page arrives, so a reload that fails is made again. A read that
+        // something else began (`set_followed`) is not this refill's to clear.
+        self.reading |= wanted && self.stale;
         wanted
     }
 
