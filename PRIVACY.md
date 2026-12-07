@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-11-13
+Last updated: 2026-12-06
 
 This policy covers Soyeht Next: the Mac app, the Windows and Linux app, the iPhone and iPad app,
 the Android app (not yet released) and the engine and command line that run on your computer. Soyeht is
@@ -21,8 +21,9 @@ against the source in that repository.
   live on the computer that runs the engine. Your iPhone, iPad or Android phone talks only to that
   computer, over your own private network.
 - **A few requests leave your devices, and each one is listed in this document**: the update check,
-  dictation, optional model downloads (and, on Android, the diagnostics and usage metrics of
-  Google's handwriting library), the usage meters, and the agents and web pages you choose to run.
+  dictation and the voice conversation with an avatar, optional model downloads (and, on Android,
+  the diagnostics and usage metrics of Google's handwriting library), the usage meters, the speech
+  or image provider you add yourself, and the agents and web pages you choose to run.
   None of them goes to a server run by Soyeht. Push notifications are not part of this release
   (see "Push notifications" below).
 
@@ -43,6 +44,18 @@ such as the theme and the terminal text size are kept in the app's own preferenc
 reads the pairing QR code on the device; the image is not stored or sent. When you pair, the
 device's name (as iOS gives it to the app) is sent to your own computer, which shows it in
 its list of paired devices; it goes nowhere else.
+
+**An avatar** (the face of a workspace) lives where it is made. The engine keeps the avatar
+library in its data folder, in `avatars/`: for each avatar its name, the picture it was made from
+(`source.png`), the voice it speaks with if you chose one, and for each workspace that has one the
+settings of that binding (the harness, model and effort it thinks with, the speech provider and
+language it hears with, the voice, and the persona text you wrote). The folders and files are
+readable only by your user, and the folder of an avatar is removed when you delete the avatar. The
+faces a phone, an iPad or a Mac draws are packages in its own data folder (`avatar-faces/`). The
+engine does not send a picture to a phone: what crosses to a paired phone is the avatar's id and
+name, the settings above and the persona text, over the private connection described below
+(`docs/contracts/19-avatar.md`). The read-aloud switch of a workspace is kept in the preferences of the device that has
+the microphone, the microphone switch is not kept at all, and neither is sent to the engine.
 
 **On Android** (the app is not published yet), the credential is sealed with a key in the Android
 Keystore, in the app's private storage, and the app opts out of backup. It asks for two
@@ -132,12 +145,79 @@ recognise on the device, the system's speech service may process the audio on Ap
 Apple documents; Soyeht does not receive that audio. The optional NVIDIA Nemotron engine always
 runs on the device. The audio never goes to us.
 
+### The avatar and voice conversations (Mac, iPhone and iPad)
+
+A workspace can have an avatar: a face you talk to, which thinks with the agent you chose
+(`docs/avatar.md` says how it works). It adds three things that can leave your devices: your voice,
+the reply text it reads aloud, and the pictures and instructions of an image provider you add
+yourself. Nothing is on until you turn it on, and none of it goes to a server run by Soyeht.
+
+**The microphone.** The "Talk by voice" button of the avatar pane opens a voice conversation. The
+microphone is open from that press until you press the button again, and not only while you speak.
+The audio is read on your device by Apple's speech recognition, which is asked to work on the
+device whenever your language supports it (`apps/shared/Sources/SoyehtClient/AppleSpeechRecognizer.swift`).
+For a language the device cannot recognise on the device, the system's speech service may process
+the audio on Apple's servers, as Apple documents. That includes the short recognition that listens
+to you talk over the avatar while it speaks. Soyeht does not receive that audio. The optional
+Nemotron engine, if you chose it for hearing, runs only on the device. Only the words go on: the
+text of what you said is sent to your computer as your next message to the avatar's agent, exactly as
+if you had typed it, and from there to that agent's provider, as in "The agents you run" below. The
+persona you wrote for the avatar goes to the agent's provider the same way.
+
+**Reading replies aloud.** The "Read replies aloud" button reads the avatar's replies with a
+voice, with no microphone and no permission asked. With the system's own voices the speech is made on the
+device. The optional Kokoro voice (English only) also runs on the device and sends nothing. Code
+blocks, tables and web addresses are not read. If you add a cloud voice (below), the text of each
+sentence is sent to that provider.
+
+**Models that run on the device.** Three optional models help the conversation, and all three run
+on the device and send nothing: Silero VAD (tells a voice from other sounds, about 1 MB), Smart Turn
+(tells whether you have finished speaking, about 17 MB) and the Kokoro voice (about 333 MB). Without
+them the app uses a loudness measure and a short pause, which need no download. Like the dictation
+model, each is downloaded only after you press Install for it, from the Hugging Face model hub
+(`huggingface.co`). Silero VAD and Smart Turn are fetched at a fixed revision and each file is checked
+against its size and checksum before it is used; Kokoro is fetched by the speech library the app
+uses, from the same host. The download shows your IP address to that host and nothing else about you. You can remove a model
+again. Nothing is downloaded before you ask. This version of the app has no screen yet to install
+these three models (`scripts/third_party/models.json` lists them with their licences).
+
+**A speech provider you add (cloud, optional).** Apple's speech and the on-device models are the only
+ones the apps list. A person or a build can add a cloud provider for hearing or for voices: a web
+address, the model names and a key (`CloudSpeechConfiguration.swift`). None is built in, no key is
+kept for any, and this version of the app has no screen that adds one, so nothing is sent to a cloud
+speech provider unless you add one. When one is added, it is chosen by name, and its description says
+what it receives: a provider that hears you receives each recording of your speech and your dictation
+vocabulary; a provider that speaks receives the text it reads. The key is saved in the Keychain of
+the device that calls the provider (`WhenUnlockedThisDeviceOnly`, so it does not leave in a backup).
+It is sent only to that provider's own address, and only over HTTPS or to a server on the same
+computer (a server that takes no key may use plain HTTP, and then no key is sent). It is never sent
+to your computer or to us, never written to a setting and never shown again once saved. The text of
+a provider's error is not shown, because it can echo part of what was sent. A redirect is not
+followed, so a key or a recording never goes to another address. The provider's own terms and privacy policy govern what it does next.
+
+**An image provider you add (optional).** To make an avatar's frames (the edited copies of one
+picture of a face) the `soyeht avatar` command asks an image provider. A provider on a computer of
+yours (a ComfyUI server, by default on this computer) receives the picture and the instruction, and
+they go no farther than your own computers. A cloud provider (any service that answers the
+OpenAI-style image-edit request) is one whose address and model you give, with your own key, and it
+receives the picture and the instruction of every frame. The key is stored by `soyeht avatar key set`
+in the engine computer's data folder (`image-keys/`), in a file readable only by your user, for
+that provider and that address only, and is never printed, logged or sent to another address
+(`docs/avatar-image-catalogue.md`). The agent that runs the command may also look at the pictures to
+check them, which sends them to that agent's provider as any file it reads. The apps hold no image
+key, and a phone that uses an avatar needs none.
+
+**Apple Watch.** There is no Apple Watch app in this version, and nothing in the code sends anything
+to a watch. A watch app is planned as a companion of the iPhone app. The iPhone app has one place
+where such a companion would receive the text of the avatar's replies, with nothing attached to it. This
+document will say what a watch app does in the same change that adds it.
+
 ### Model downloads (optional)
 
 The Nemotron dictation model (about 642 MB) is downloaded only after you press Install in
 Preferences. It is fetched from the Hugging Face model hub (`huggingface.co`) and then runs
 entirely on your device; nothing about you is sent beyond what any download request reveals, such as
-the IP address. You can delete it again with "Remove download" in Preferences. Nothing is downloaded before you ask.
+the IP address. You can delete it again with "Remove download" in Preferences. Nothing is downloaded before you ask. The models of the avatar's voice conversation are listed above, under "The avatar and voice conversations".
 
 ### Handwriting on Android (optional, off by default)
 
@@ -226,7 +306,9 @@ For the App Store listing of Soyeht Next for iPhone and iPad, the data-collectio
 Not Collected**. The app sends nothing to the developer or to any third party that the developer
 controls, and the listing's privacy manifest is `apps/ios/Resources/PrivacyInfo.xcprivacy`. The
 sections above describe the system services that act on your behalf: Apple's speech services,
-and downloads you start yourself.
+and downloads you start yourself. A speech or image provider you add yourself, with your own key,
+is your choice of a service for your own data and not a service of the developer; the sections above
+say what each receives.
 
 ## Children
 

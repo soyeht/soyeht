@@ -127,6 +127,14 @@ A paired phone can type in your terminals and answer your agents, so it has the 
 person at the Mac. In the same sheet, "Revoke" ends a phone's access; on the phone, "Forget this
 Mac" removes the pairing.
 
+## Talk to a workspace's avatar
+
+A workspace can have an avatar, a face you talk to by voice or by text. On the Mac, iPhone and iPad
+its pane has a microphone button, to talk, and a speaker button, to read the replies aloud. The
+screens to make an avatar and give it to a workspace are not in the apps yet.
+[docs/avatar.md](avatar.md) says what works on each system and what each part sends, and
+[PRIVACY.md](../PRIVACY.md) says what leaves your devices.
+
 ## Logs and diagnostics
 
 When something goes wrong, use "Copy diagnostics". It puts a report of this Soyeht and its recent
