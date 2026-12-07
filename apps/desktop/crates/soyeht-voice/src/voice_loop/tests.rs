@@ -133,8 +133,7 @@ fn a_reply_no_voice_turn_asked_for_is_spoken_and_one_with_nothing_to_say_ends_th
 #[test]
 fn a_second_message_is_a_reply_of_its_own_and_is_spoken_after_the_first() {
     let mut rig = Rig::started();
-    rig.replied("First message here, long enough.", true, "a");
-    rig.replied("Second message here, long enough.", true, "b");
+    rig.two_messages();
     assert_eq!(rig.played(), 1);
     rig.finish_playback();
     assert_eq!(rig.played(), 2);
@@ -558,8 +557,7 @@ fn the_pane_is_told_only_when_what_the_stage_reads_changed() {
 #[test]
 fn a_speaker_that_fails_is_closed_and_the_next_sentence_plays() {
     let mut rig = Rig::started();
-    rig.replied("First message here, long enough.", true, "a");
-    rig.replied("Second message here, long enough.", true, "b");
+    rig.two_messages();
     assert_eq!(rig.played(), 1);
     let stopped = rig.speaker.lock().unwrap().stopped;
     let done = rig.speaker.lock().unwrap().done.remove(0);

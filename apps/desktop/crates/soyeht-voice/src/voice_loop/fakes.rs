@@ -369,6 +369,12 @@ impl Rig {
         self.pump();
     }
 
+    /// Two messages of the avatar, whole, one after the other.
+    pub(super) fn two_messages(&mut self) {
+        self.replied("First message here, long enough.", true, "a");
+        self.replied("Second message here, long enough.", true, "b");
+    }
+
     pub(super) fn finish_playback(&mut self) {
         let done = self.speaker.lock().unwrap().done.remove(0);
         done.finish(Ok(()));
