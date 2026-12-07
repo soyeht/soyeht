@@ -9,6 +9,7 @@ enum PhoneWorkspaceAction: Hashable, Identifiable {
   case newPane(workspaceId: String?)
   case newWorkspace
   case renameWorkspace(String)
+  case avatar(workspaceId: String)
   case closePane(String)
   case closeWorkspace(String)
 
@@ -41,6 +42,8 @@ private struct PhoneWorkspaceActions: ViewModifier {
           PhoneNewWorkspaceSheet(client: client) { workspace in
             action = .newPane(workspaceId: workspace.workspaceId)
           }
+        case .avatar(let workspaceId):
+          PhoneAvatarSettingsSheet(client: client, workspaceId: workspaceId) { action = nil }
         default:
           EmptyView()
         }
@@ -76,7 +79,7 @@ private struct PhoneWorkspaceActions: ViewModifier {
     Binding(
       get: {
         switch action {
-        case .newPane, .newWorkspace: action
+        case .newPane, .newWorkspace, .avatar: action
         default: nil
         }
       },
@@ -85,7 +88,7 @@ private struct PhoneWorkspaceActions: ViewModifier {
 
   private func clearIfSheet() {
     switch action {
-    case .newPane, .newWorkspace: action = nil
+    case .newPane, .newWorkspace, .avatar: action = nil
     default: break
     }
   }
@@ -181,6 +184,7 @@ struct PhoneAddMenu: View {
 /// A workspace's name in the sidebar, with the actions that belong to it.
 struct PhoneWorkspaceHeader: View {
   let workspace: Workspace
+  let offersAvatar: Bool
   @Binding var action: PhoneWorkspaceAction?
 
   var body: some View {
@@ -197,6 +201,13 @@ struct PhoneWorkspaceHeader: View {
           action = .renameWorkspace(workspace.workspaceId)
         } label: {
           Label("Rename", systemImage: "pencil")
+        }
+        if offersAvatar {
+          Button {
+            action = .avatar(workspaceId: workspace.workspaceId)
+          } label: {
+            Label("Avatar…", systemImage: "person.crop.square")
+          }
         }
         Button(role: .destructive) {
           action = .closeWorkspace(workspace.workspaceId)
