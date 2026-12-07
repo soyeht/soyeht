@@ -4,7 +4,9 @@
 
 use crate::{avatar::pane::AvatarUi, workbench::Workbench};
 use gpui::Context;
-use soyeht_client::{Command, local_preferences::LocalPreferences};
+use soyeht_client::{
+    Command, Event, composer::ReturnedPrompt, local_preferences::LocalPreferences,
+};
 use soyeht_voice::{Conversation, Look, SessionConfig, Step};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
@@ -41,10 +43,10 @@ pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let keep: HashSet<&str> = found.iter().map(|f| f.pane_id.as_str()).collect();
     // A pane that stopped being an avatar pane lets go of its agent's conversation as well.
     for dropped in wb.panes.forget_avatars_except(&keep) {
-        carry_out(wb, &dropped, vec![Step::Follow(false)]);
+        carry_out(wb, &dropped, vec![Step::Follow(false)], cx);
     }
     for avatar in &found {
-        ensure_avatar(wb, avatar);
+        ensure_avatar(wb, avatar, cx);
         crate::avatar::pane::load_face(wb, &avatar.pane_id, &avatar.avatar_id, cx);
         let shown = selected.as_deref() == Some(avatar.workspace_id.as_str());
         let Some(conversation) = conversation_of(wb, &avatar.pane_id) else {
@@ -53,14 +55,14 @@ pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
         // What the stage being shown asks (to follow the pane) is done before the look: the
         // look must see the view as the follow left it, not current until its page has landed.
         let steps = conversation.borrow_mut().set_stage_shown(shown);
-        carry_out(wb, &avatar.pane_id, steps);
+        carry_out(wb, &avatar.pane_id, steps, cx);
         let steps = observe_avatar(wb, avatar, &conversation);
-        carry_out(wb, &avatar.pane_id, steps);
+        carry_out(wb, &avatar.pane_id, steps, cx);
     }
 }
 
 /// The pane's avatar, made when it has none and again when the pane has another avatar now.
-fn ensure_avatar(wb: &mut Workbench, avatar: &Found) {
+fn ensure_avatar(wb: &mut Workbench, avatar: &Found, cx: &mut Context<Workbench>) {
     let current = wb
         .panes
         .get(&avatar.pane_id)
@@ -76,7 +78,7 @@ fn ensure_avatar(wb: &mut Workbench, avatar: &Found) {
     // The old one, for another avatar, is dropped here and its voice stops; its follow of the
     // agent ends with it, so the new one's begins with a read of its own.
     if replacing {
-        carry_out(wb, &avatar.pane_id, vec![Step::Follow(false)]);
+        carry_out(wb, &avatar.pane_id, vec![Step::Follow(false)], cx);
     }
     wb.panes.of(&avatar.pane_id).avatar = Some(AvatarUi::new(&avatar.avatar_id, conversation));
 }
@@ -108,7 +110,7 @@ fn observe_avatar(
 }
 
 /// Does what the conversation asked of the window.
-fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>) {
+fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Context<Workbench>) {
     for step in steps {
         match step {
             Step::Follow(on) => {
@@ -118,8 +120,8 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>) {
             }
             Step::Send { text, spoken } => {
                 // What the person said, as typed: an engine that does not take it gives it back
-                // to the composer, and `prompt_returned` tells the conversation. A request the
-                // window cannot even queue is told the same way.
+                // to the composer, and the conversation is told when it does (`Workbench::apply`).
+                // A request the window cannot even queue comes back the same way.
                 let queued = wb.send(Command::Prompt {
                     pane_id: pane_id.to_owned(),
                     text,
@@ -127,7 +129,14 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>) {
                     typed: Some(spoken.clone()),
                 });
                 if !queued {
-                    prompt_returned(wb, pane_id, &spoken);
+                    wb.apply(
+                        vec![Event::PromptReturned(ReturnedPrompt {
+                            pane_id: pane_id.to_owned(),
+                            typed: spoken,
+                            attachments: Vec::new(),
+                        })],
+                        cx,
+                    );
                 }
             }
             Step::Cancel => wb.cancel_turn(pane_id),
@@ -164,7 +173,7 @@ fn with_conversation(
         return;
     };
     let steps = act(&mut conversation.borrow_mut());
-    carry_out(wb, pane_id, steps);
+    carry_out(wb, pane_id, steps, cx);
     cx.notify();
 }
 

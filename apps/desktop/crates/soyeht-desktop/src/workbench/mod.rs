@@ -234,7 +234,7 @@ impl Workbench {
         self.state.screen(pane_id)
     }
 
-    fn apply(&mut self, events: Vec<Event>, cx: &mut Context<Self>) {
+    pub(crate) fn apply(&mut self, events: Vec<Event>, cx: &mut Context<Self>) {
         // A frame costs the same however little changed in it, and on a machine without a GPU that
         // is long: output of terminals the window does not show asks for none.
         let mut repaint = false;
