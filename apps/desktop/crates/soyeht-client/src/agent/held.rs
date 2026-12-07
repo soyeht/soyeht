@@ -9,7 +9,9 @@ use super::AgentView;
 use crate::Result;
 use soyeht_protocol::{
     TranscriptKind, TranscriptMessage, TranscriptRole,
-    client_policy::{CAPS_HELD_MESSAGES, CAPS_OFFSCREEN_MESSAGES, PAGE_SIZE_TRANSCRIPT},
+    client_policy::{
+        CAPS_FOLLOWED_READ_TRIES, CAPS_HELD_MESSAGES, CAPS_OFFSCREEN_MESSAGES, PAGE_SIZE_TRANSCRIPT,
+    },
 };
 
 /// The sizes of the window: a pane that is shown and one that is not. A merge trims only past
@@ -132,8 +134,7 @@ impl AgentView {
         let began = followed && !self.followed;
         self.followed = followed;
         if began {
-            self.stale = true;
-            self.reading = true;
+            self.expect_read();
         }
         began
     }
@@ -144,7 +145,20 @@ impl AgentView {
         if self.followed {
             self.stale = true;
             self.reading = true;
+            self.read_tries = 1;
         }
+    }
+
+    /// Whether a read that something followed asked for, and that has not landed, is asked for
+    /// again now: a read can be lost (a request that failed, a connection that went), and the
+    /// avatar stays silent until one lands. Called when the pane has news; at most `CAPS_FOLLOWED_READ_TRIES`
+    /// asks in all.
+    pub(crate) fn retry_read(&mut self) -> bool {
+        let again = self.followed && self.reading && self.read_tries < CAPS_FOLLOWED_READ_TRIES;
+        if again {
+            self.read_tries += 1;
+        }
+        again
     }
 
     /// The command that reads the newest page was asked for by something other than the refill of
@@ -211,6 +225,7 @@ impl AgentView {
         self.merge_page(page)?;
         if newest && std::mem::take(&mut self.reading) {
             self.stale = false;
+            self.read_tries = 0;
         }
         Ok(())
     }

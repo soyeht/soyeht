@@ -120,8 +120,9 @@ fn seq_of(message: &TranscriptMessage) -> Option<u64> {
 #[derive(Debug, Clone, Default)]
 pub struct ReplyDiff {
     seen: HashMap<String, (usize, bool)>,
-    /// The highest `seq` of any message seen so far.
-    newest: u64,
+    /// The highest `seq` of any message seen so far; none until one has been (the engine's first
+    /// `seq` is 0, so a number cannot stand for "nothing").
+    newest: Option<u64>,
 }
 
 impl ReplyDiff {
@@ -136,8 +137,13 @@ impl ReplyDiff {
                 )
             })
             .collect();
-        let newest = history.iter().filter_map(seq_of).max().unwrap_or(0);
+        let newest = history.iter().filter_map(seq_of).max();
         Self { seen, newest }
+    }
+
+    /// Whether the reply `id` was seen before: a pane read again holds replies it had not.
+    pub fn knows(&self, id: &str) -> bool {
+        self.seen.contains_key(id)
     }
 
     /// The replies that grew or finished since the last call, in the order of the transcript.
@@ -146,7 +152,7 @@ impl ReplyDiff {
         let before = self.newest;
         for message in messages {
             let seq = seq_of(message);
-            self.newest = self.newest.max(seq.unwrap_or(0));
+            self.newest = self.newest.max(seq);
             if !is_reply(message) {
                 continue;
             }
@@ -159,7 +165,7 @@ impl ReplyDiff {
                 None => {
                     self.seen.insert(message.local_id.clone(), now);
                     // First seen, but older than what was already there: history, not news.
-                    if seq.is_some_and(|seq| seq <= before) {
+                    if seq.zip(before).is_some_and(|(seq, before)| seq <= before) {
                         continue;
                     }
                 }
@@ -191,6 +197,17 @@ impl SpeechGate {
     pub fn begin(&mut self, messages: &[TranscriptMessage]) {
         self.skipped.extend(reply_ids(messages).map(str::to_owned));
         self.cancelled_prompt = None;
+    }
+
+    /// The pane was read again (a connection began, a session started): the replies it holds that
+    /// `diff` had not seen are history, whatever they say, and are not spoken. A reply the voice was
+    /// speaking stays in, and so does a cancellation: the voice goes on with what it knew.
+    pub fn skip_unknown(&mut self, messages: &[TranscriptMessage], diff: &ReplyDiff) {
+        self.skipped.extend(
+            reply_ids(messages)
+                .filter(|id| !diff.knows(id))
+                .map(str::to_owned),
+        );
     }
 
     /// The reply was cancelled while the agent ran `active_prompt` (none when it had finished).

@@ -265,6 +265,7 @@ extension EngineClient {
     agentTranscriptRevisions = agentTranscriptRevisions.filter { paneIds.contains($0.key) }
     agentTranscriptLoadsInFlight = agentTranscriptLoadsInFlight.filter { paneIds.contains($0.key) }
     for pane in panes where pane.mode == .agent {
+      agentReadEpochs[pane.paneId, default: 0] &+= 1
       agentPanes.noteTurn(of: pane)
       agentPanes.update(pane.paneId) { view in
         view.permission = nil
@@ -343,6 +344,8 @@ extension EngineClient {
     case .paneSessionStarted:
       let event = try params.decoded(PaneSessionStartedEvent.self)
       agentPanes[event.paneId, default: AgentPaneView()].notice = nil
+      // The engine replays the session: what is stored then has ids of its own.
+      agentReadEpochs[event.paneId, default: 0] &+= 1
       refreshAgent(event.paneId, replacing: true)
       refreshHarnesses()
     case .paneTurnEnded:
@@ -383,6 +386,7 @@ extension EngineClient {
       view.notice = nil
       view.authMethods = []
       agentPanes[event.paneId] = view
+      agentReadEpochs[event.paneId, default: 0] &+= 1
       refreshAgent(event.paneId, replacing: false)
     case .paneHarnessSwitchFailed:
       let event = try params.decoded(PaneHarnessSwitchFailedEvent.self)

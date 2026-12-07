@@ -30,6 +30,7 @@ pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
 pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_OFFSCREEN_MESSAGES: usize = 50;
+pub const CAPS_FOLLOWED_READ_TRIES: usize = 3;
 pub const CAPS_DIAGNOSTICS_REPORT_BYTES: usize = 4194304;
 pub const CAPS_INCOMING_QUEUE_BYTES: usize = 33554432;
 pub const CAPS_REQUEST_WINDOWS: usize = 2;

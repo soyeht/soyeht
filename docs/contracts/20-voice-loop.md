@@ -372,10 +372,15 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
 - **History is also what is older than what the pane has seen.** A reply first seen with a `seq` at or below
   the newest `seq` the pane had already seen (an earlier page merged in front: "Load earlier") is not news
   and is not spoken or reported (`ReplyDiff`, `AvatarReplyDiff`, the cases of `replies` that name an earlier
-  page). A connection that begins reads the pane again, and a followed pane is not current until that read
-  lands (Rust: `AgentView::expect_read`; Swift: the host's connection revision), so what the agent said while
-  nobody was connected is history too.
-- `contracts/vectors/avatar-pane.json` also holds `mode` (voice, reading aloud and the stage shown against the
+  page); the engine's first `seq` is 0, so "nothing seen yet" is an absence, not a number.
+- **A pane read again is not read as new.** A connection that begins, a session the engine loads again (its
+  replay has ids of its own) and a harness switch read the pane again, and a followed pane is not current
+  until that read lands (Rust: `AgentView::expect_read`; Swift: the pane's read epoch). A read that does not
+  land is asked for again when the pane has news, at most `caps.followedReadTries` asks in all. When it
+  lands, the replies first seen in it are history: they are not spoken (`SpeechGate::skip_unknown`) but the
+  relay (`onReply`) still receives them. A reply the voice was already speaking is known, stays out of the
+  gate and goes on to its end, and a cancelled turn stays cancelled (`reread` cases of the vector).
+- `contracts/vectors/avatar-pane.json` also holds `reread` (a pane read again), `mode` (voice, reading aloud and the stage shown against the
   mode of the loop) and `caption` (the line under the stage).
 - The strip is the stage (`layout.avatarStageHeight`) over a line with the avatar's state and, when there is
   a loop, the two buttons. The conversation is the agent pane's own below it. Whether the avatar reads

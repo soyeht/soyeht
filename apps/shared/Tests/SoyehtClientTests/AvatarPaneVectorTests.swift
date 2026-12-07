@@ -10,7 +10,7 @@ import Testing
 private func message(_ entry: JsonValue) throws -> TranscriptMessage {
   TranscriptMessage(
     localId: try need(entry["id"].string, "id"), generation: 1,
-    seq: entry["seq"].string ?? "1",
+    seq: try need(entry["seq"].string, "seq"),
     role: try need(TranscriptRole(rawValue: entry["role"].string ?? ""), "role"),
     kind: try need(TranscriptKind(rawValue: entry["kind"].string ?? ""), "kind"),
     text: try need(entry["text"].string, "text"),
@@ -77,6 +77,38 @@ private func messages(_ entries: JsonValue) throws -> [TranscriptMessage] {
         #expect(
           gate.admits(update, activePrompt: active) == step["admitted"].bool,
           "\(entry["name"].string ?? "") \(step["id"].string ?? "")")
+      default: Issue.record("an operation the vector does not have")
+      }
+    }
+  }
+}
+
+@Test func aPaneReadAgainKeepsTheReplyThatWasSpokenAndTheCancellationAsInTheSharedVector() throws {
+  let vector = try ContractVector.load("avatar-pane")
+  for entry in ContractVector.cases(vector, "reread") {
+    let history = try messages(entry["history"])
+    var diff = AvatarReplyDiff(history: history)
+    var gate = AvatarSpeechGate()
+    gate.begin(over: history)
+    for step in entry["steps"].array ?? [] {
+      let active = step["activePrompt"].string
+      switch step["op"].string {
+      case "look":
+        let got = try diff.updates(from: messages(step["messages"])).map {
+          "\($0.id) \($0.final) \(gate.admits($0, activePrompt: active))"
+        }
+        let expected = try (step["updates"].array ?? []).map {
+          "\(try need($0["id"].string, "id")) \(try need($0["final"].bool, "final")) "
+            + "\(try need($0["spoken"].bool, "spoken"))"
+        }
+        #expect(got == expected, "\(entry["name"].string ?? "")")
+      case "reread":
+        gate.skipUnknown(in: try messages(step["messages"]), to: diff)
+      case "cancel":
+        let held = (step["ids"].array ?? []).compactMap(\.string).map {
+          transcriptMessage($0, "x")
+        }
+        gate.cancel(over: held, activePrompt: active)
       default: Issue.record("an operation the vector does not have")
       }
     }

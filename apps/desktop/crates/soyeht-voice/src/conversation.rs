@@ -116,7 +116,10 @@ pub struct Conversation {
     started: bool,
     ran_once: bool,
     following: bool,
+    /// The pane has been read since it began to be followed (or since it was read again).
     caught_up: bool,
+    /// The diff and the gate were made for this follow: a later read adds to them.
+    baselined: bool,
     working: bool,
     diff: ReplyDiff,
     gate: SpeechGate,
@@ -124,7 +127,7 @@ pub struct Conversation {
     /// The engine did not take a message: shown until the next turn begins, whatever the session
     /// does meanwhile.
     refusal: Option<String>,
-    /// What the person said in the turns sent and not yet known to be taken.
+    /// What the person said in the turns sent and not yet known to be taken, oldest first.
     spoken: Vec<String>,
     face: Face,
 }
@@ -145,6 +148,7 @@ impl Conversation {
             ran_once: false,
             following: false,
             caught_up: false,
+            baselined: false,
             working: false,
             diff: ReplyDiff::default(),
             gate: SpeechGate::default(),
@@ -261,6 +265,7 @@ impl Conversation {
         }
         self.following = wanted;
         self.caught_up = false;
+        self.baselined = false;
         vec![Step::Follow(wanted)]
     }
 
@@ -268,15 +273,22 @@ impl Conversation {
     pub fn observe(&mut self, look: Look<'_>) -> Vec<Step> {
         let mut steps = Vec::new();
         if self.following && self.caught_up && !look.current {
-            // The pane is being read again (a connection began): what it said meanwhile is history
-            // too, once it has landed.
+            // The pane is being read again (a connection began, a session started): until the page
+            // lands, what it holds is not what happened.
             self.caught_up = false;
         }
         if self.following && !self.caught_up && look.current {
-            // What the pane held when it began to be followed is history, neither reported nor
-            // spoken; the loop starts after it has been read.
-            self.diff = ReplyDiff::with_history(look.messages);
-            self.gate.begin(look.messages);
+            if self.baselined {
+                // Read again: a reply first seen in this read is history, but the one the voice
+                // was speaking, and a cancellation, go on.
+                self.gate.skip_unknown(look.messages, &self.diff);
+            } else {
+                // What the pane held when it began to be followed is history, neither reported nor
+                // spoken; the loop starts after it has been read.
+                self.diff = ReplyDiff::with_history(look.messages);
+                self.gate.begin(look.messages);
+                self.baselined = true;
+            }
             self.caught_up = true;
         }
         self.start_loop(&look, &mut steps);
@@ -294,9 +306,12 @@ impl Conversation {
         }
         let busy = look.active_prompt.is_some();
         if busy && !self.working {
-            // A turn began: the engine took what was sent.
+            // A turn began: the engine took the one sent first (the turns it takes are the turns
+            // sent, in order), and what it refused earlier is over.
             self.refusal = None;
-            self.spoken.clear();
+            if !self.spoken.is_empty() {
+                self.spoken.remove(0);
+            }
         }
         if self.working
             && !busy

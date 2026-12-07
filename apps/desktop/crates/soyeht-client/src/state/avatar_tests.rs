@@ -139,3 +139,79 @@ fn a_followed_pane_is_not_current_again_after_a_reconnect_until_its_page_lands()
     state.apply(newest_page("c1"));
     assert!(state.agent("c1").unwrap().is_current());
 }
+
+/// An event of the pane `c1` with the fields every event carries.
+fn note(state: &mut State, name: EventName, mut params: serde_json::Value) -> Vec<Effect> {
+    params["paneId"] = json!("c1");
+    params["eventId"] = json!("9");
+    params["at"] = json!("2026-12-05T10:00:00Z");
+    state.apply(Event::Notification { name, params })
+}
+
+fn ask() -> Effect {
+    Effect::LoadTranscript("c1".into())
+}
+
+#[test]
+fn a_session_the_engine_loads_again_is_read_again_before_a_followed_pane_is_current() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    state.follow_agent("c1", true);
+    state.apply(newest_page("c1"));
+    assert!(state.agent("c1").unwrap().is_current());
+    // The replay replaces the stored transcript with messages of other ids: what the page brings
+    // is not news, so the view is not current until it lands.
+    let effects = note(
+        &mut state,
+        EventName::PaneSessionStarted,
+        json!({"harness": "claude", "version": "1", "sessionId": "s2", "generation": 2,
+            "options": []}),
+    );
+    assert!(effects.contains(&ask()));
+    assert!(!state.agent("c1").unwrap().is_current());
+    state.apply(newest_page("c1"));
+    assert!(state.agent("c1").unwrap().is_current());
+}
+
+#[test]
+fn a_read_that_never_landed_is_asked_for_again_when_the_pane_has_news_and_not_without_end() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    // The one command the follow returned was lost: nothing lands.
+    assert!(state.follow_agent("c1", true).is_some());
+    let news = |state: &mut State| {
+        note(
+            state,
+            EventName::PaneSessionLost,
+            json!({"reason": "gone", "recovery": "resumed"}),
+        )
+    };
+    assert!(news(&mut state).contains(&ask()));
+    assert!(news(&mut state).contains(&ask()));
+    // The follow and two more: the number the client policy gives.
+    assert!(!news(&mut state).contains(&ask()));
+    // A page that lands ends it, and a pane that is current asks for nothing.
+    state.apply(newest_page("c1"));
+    assert!(state.agent("c1").unwrap().is_current());
+    assert!(!news(&mut state).contains(&ask()));
+}
+
+#[test]
+fn a_reconnect_whose_read_never_lands_is_asked_for_again_by_the_next_event_of_the_pane() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    state.follow_agent("c1", true);
+    state.apply(newest_page("c1"));
+    state.apply(Event::Disconnected("gone".into()));
+    let connected = state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w1"), workspace("w2")],
+        panes: vec![pane("c1", "w1", "agent"), pane("a2", "w2", "agent")],
+        cursor: 2,
+        ..Snapshot::default()
+    }));
+    assert!(connected.contains(&ask()));
+    // The read was lost; the pane says something.
+    let again = note(
+        &mut state,
+        EventName::PaneSessionLost,
+        json!({"reason": "gone", "recovery": "resumed"}),
+    );
+    assert!(again.contains(&ask()));
+}

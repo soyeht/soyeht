@@ -78,6 +78,9 @@ pub struct AgentView {
     stale: bool,
     /// The page that covers it was asked for.
     reading: bool,
+    /// How many times the page that covers it was asked for since the pane was marked: a read that
+    /// does not land is asked again, a few times (`AgentView::retry_read`).
+    read_tries: usize,
     /// How long the running turn has been going.
     pub turn: TurnClock,
     /// The request the agent is waiting on, if any.

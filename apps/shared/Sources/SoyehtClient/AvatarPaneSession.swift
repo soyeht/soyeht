@@ -7,13 +7,15 @@ import SoyehtProtocol
 @MainActor protocol AvatarPaneHost: AnyObject {
   /// The transcript of the pane. Reading it is what the session watches.
   func transcript(of paneId: String) -> [TranscriptMessage]
-  /// Reads the pane's conversation again, so that what it says now is known.
-  func refresh(_ paneId: String) async
+  /// Reads the pane's conversation again, so that what it says now is known; false when it could
+  /// not be read.
+  func refresh(_ paneId: String) async -> Bool
   /// The prompt the agent is working on, or nil when it is not.
   func activePrompt(of paneId: String) -> String?
-  /// A number that changes with each connection: what the pane said while one was away is read
-  /// again, and is history.
-  func connectionRevision() -> UInt64
+  /// A number that changes each time the pane is read again for a reason of its own (a connection
+  /// began, its session was loaded again): what it holds then that was not seen before is
+  /// history.
+  func readEpoch(of paneId: String) -> UInt64
   /// Sends the person's words as the pane's next prompt; throws when the engine did not take them.
   func submit(_ text: String, to paneId: String) async throws
   func cancelTurn(in paneId: String)
@@ -38,7 +40,7 @@ import SoyehtProtocol
 @MainActor @Observable public final class AvatarPaneSession {
   public let paneId: String
   /// The avatar this session was made for.
-  public let avatarId: String
+  let avatarId: String
   /// The face and its state; nil when the device has no package for this avatar.
   public let stage: AvatarStageModel?
   /// The person asked for a conversation by voice (and it has not ended).
@@ -71,8 +73,13 @@ import SoyehtProtocol
   @ObservationIgnored private var mode = AvatarPaneMode.off
   @ObservationIgnored private var stageShown = false
   @ObservationIgnored private var closed = false
-  /// The connection the last look saw, none before the first look.
-  @ObservationIgnored private var connection: UInt64?
+  /// The read epoch the last look saw, none before the first look.
+  @ObservationIgnored private var epoch: UInt64?
+  /// The diff and the gate were made for this follow: a later read adds to them.
+  @ObservationIgnored private var baselined = false
+  /// A read of the pane did not land and is asked for again by the next look, a few times.
+  @ObservationIgnored private var readFailed = false
+  @ObservationIgnored private var readTries = 0
   /// The loop has run since the mode began, so a loop that is off again has ended by itself.
   @ObservationIgnored private var ranOnce = false
   @ObservationIgnored private var diff = AvatarReplyDiff()
@@ -107,6 +114,7 @@ import SoyehtProtocol
 
   /// The microphone button: a conversation by voice starts, or ends.
   public func toggleVoice() {
+    guard !closed else { return }
     voiceOn.toggle()
     notice = nil
     reconcile()
@@ -157,7 +165,7 @@ import SoyehtProtocol
     watch()
     Task {
       // The loop starts after what the pane said before now is read as history.
-      await catchUp()
+      await catchUp(voiceStarts: true)
       guard mode == wanted else { return }
       do {
         if wanted == .speaking { try loop.startSpeaking() } else { try await loop.start() }
@@ -173,16 +181,33 @@ import SoyehtProtocol
   }
 
   /// The pane is followed: its conversation is read, and what it holds is history, neither
-  /// reported nor spoken.
-  private func catchUp() async {
-    await host.refresh(paneId)
+  /// reported nor spoken. Read again (a connection began, a session was loaded again), what it
+  /// holds that was not seen is history too, and what the voice was speaking, and a cancellation,
+  /// go on. `voiceStarts`: the voice begins now, and what is said now is not for it.
+  private func catchUp(voiceStarts: Bool = false) async {
+    let landed = await host.refresh(paneId)
     guard following else { return }
+    guard landed else {
+      readFailed = true
+      return
+    }
+    readFailed = false
+    readTries = 0
     let messages = host.transcript(of: paneId)
     if !caughtUp {
-      diff = AvatarReplyDiff(history: messages)
+      if baselined {
+        gate.skipUnknown(in: messages, to: diff)
+      } else {
+        diff = AvatarReplyDiff(history: messages)
+        gate.begin(over: messages)
+        baselined = true
+      }
       caughtUp = true
+      // What the page holds past the baseline (a reply that goes on) is reported by a look now:
+      // nothing may change after it to bring one.
+      watch()
     }
-    gate.begin(over: messages)
+    if voiceStarts { gate.begin(over: messages) }
   }
 
   private func makeConnectedLoop() -> VoiceLoopController {
@@ -217,6 +242,9 @@ import SoyehtProtocol
     guard wanted != following else { return }
     following = wanted
     caughtUp = false
+    baselined = false
+    readFailed = false
+    readTries = 0
     host.follow(paneId, viewer: viewer, wanted)
     watch()
     // A voice that starts catches up itself, before it begins.
@@ -227,7 +255,7 @@ import SoyehtProtocol
   private struct Look {
     var messages: [TranscriptMessage]?
     var activePrompt: String?
-    var connection: UInt64 = 0
+    var epoch: UInt64 = 0
     var voice: (state: VoiceTurnState, phase: VoiceTurnPhase, listens: Bool)?
     var failure: String?
   }
@@ -235,7 +263,7 @@ import SoyehtProtocol
   private func look() -> Look {
     Look(
       messages: following ? host.transcript(of: paneId) : nil,
-      activePrompt: host.activePrompt(of: paneId), connection: host.connectionRevision(),
+      activePrompt: host.activePrompt(of: paneId), epoch: host.readEpoch(of: paneId),
       voice: loop.map { ($0.state, $0.phase, $0.listens) }, failure: loop?.failure)
   }
 
@@ -257,12 +285,19 @@ import SoyehtProtocol
   }
 
   private func take(_ look: Look) {
-    if let known = connection, known != look.connection, following, caughtUp {
-      // A connection began: the pane is read again, and what it said meanwhile is history too.
+    if let known = epoch, known != look.epoch, following {
+      // The pane is read again: what it said meanwhile is history too.
       caughtUp = false
+      readFailed = false
+      readTries = 0
+      Task { await catchUp() }
+    } else if readFailed, following, readTries + 1 < ClientPolicy.capsFollowedReadTries {
+      // A read that did not land is asked for again when the pane has news, a few times.
+      readFailed = false
+      readTries += 1
       Task { await catchUp() }
     }
-    connection = look.connection
+    epoch = look.epoch
     let hears = look.voice?.listens ?? false
     let new = AvatarPaneRule.state(
       voice: look.voice?.state ?? .idle, phase: look.voice?.phase ?? .off, hearsPerson: hears,

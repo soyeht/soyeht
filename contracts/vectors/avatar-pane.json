@@ -455,6 +455,31 @@
           ]
         }
       ]
+    },
+    {
+      "name": "the first message of an empty pane has seq 0 and is reported",
+      "history": [],
+      "steps": [
+        {
+          "messages": [
+            {
+              "id": "m0",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Hello.",
+              "complete": true,
+              "seq": "0"
+            }
+          ],
+          "updates": [
+            {
+              "id": "m0",
+              "markdown": "Hello.",
+              "final": true
+            }
+          ]
+        }
+      ]
     }
   ],
   "gate": [
@@ -536,6 +561,394 @@
           "id": "m4",
           "activePrompt": "p3",
           "admitted": true
+        }
+      ]
+    }
+  ],
+  "reread": [
+    {
+      "name": "a reply being spoken when the connection dropped goes on, one that began while it was away is history that is still reported",
+      "history": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "kind": "message",
+          "text": "Before.",
+          "complete": true,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence.",
+              "complete": false,
+              "seq": "2"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": true
+            }
+          ]
+        },
+        {
+          "op": "reread",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": true
+            },
+            {
+              "id": "m3",
+              "final": true,
+              "spoken": false
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence. Done.",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ],
+          "activePrompt": null,
+          "updates": [
+            {
+              "id": "m2",
+              "final": true,
+              "spoken": true
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence. Done.",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            },
+            {
+              "id": "m4",
+              "role": "assistant",
+              "kind": "message",
+              "text": "A new one.",
+              "complete": true,
+              "seq": "4"
+            }
+          ],
+          "activePrompt": "p2",
+          "updates": [
+            {
+              "id": "m4",
+              "final": true,
+              "spoken": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a cancelled turn stays cancelled across a read of the pane",
+      "history": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "kind": "message",
+          "text": "Before.",
+          "complete": true,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence.",
+              "complete": false,
+              "seq": "2"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": true
+            }
+          ]
+        },
+        {
+          "op": "cancel",
+          "ids": [
+            "m1",
+            "m2"
+          ],
+          "activePrompt": "p1"
+        },
+        {
+          "op": "reread",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            },
+            {
+              "id": "m4",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Later in the cancelled turn.",
+              "complete": true,
+              "seq": "4"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": false
+            },
+            {
+              "id": "m3",
+              "final": true,
+              "spoken": false
+            },
+            {
+              "id": "m4",
+              "final": true,
+              "spoken": false
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            },
+            {
+              "id": "m4",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Later in the cancelled turn.",
+              "complete": true,
+              "seq": "4"
+            },
+            {
+              "id": "m5",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Next turn.",
+              "complete": true,
+              "seq": "5"
+            }
+          ],
+          "activePrompt": "p2",
+          "updates": [
+            {
+              "id": "m5",
+              "final": true,
+              "spoken": true
+            }
+          ]
         }
       ]
     }

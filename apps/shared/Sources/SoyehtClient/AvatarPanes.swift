@@ -56,7 +56,7 @@ import SoyehtProtocol
 
   func activePrompt(of paneId: String) -> String? { client?.pane(paneId)?.agent?.activePromptId }
 
-  func connectionRevision() -> UInt64 { client?.connectionRevision ?? 0 }
+  func readEpoch(of paneId: String) -> UInt64 { client?.agentReadEpochs[paneId] ?? 0 }
 
   func submit(_ text: String, to paneId: String) async throws {
     try await client?.sendPromptNow(paneId, text: text)
@@ -68,11 +68,13 @@ import SoyehtProtocol
     client?.agentPaneShown(viewer, paneId, following)
   }
 
-  func refresh(_ paneId: String) async {
+  func refresh(_ paneId: String) async -> Bool {
     do {
       try await client?.loadAgentConversation(paneId)
+      return client != nil
     } catch {
       ClientDiagnostics.reportOnce("avatar_refresh_failed", key: paneId, error: error)
+      return false
     }
   }
 }

@@ -410,12 +410,31 @@ impl State {
         effects
     }
 
-    /// Events about agents, usage and layout. Unknown names change nothing.
+    /// Events about agents, usage and layout. Unknown names change nothing. A pane that something
+    /// follows and whose newest page has not landed asks for it again when it has news.
     pub(crate) fn agent_notification(
         &mut self,
         name: EventName,
         params: Value,
     ) -> serde_json::Result<Vec<Effect>> {
+        let pane_id = params
+            .get("paneId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut effects = self.agent_event(name, params)?;
+        if let Some(pane_id) = pane_id
+            && let Some(view) = self.agents.get_mut(&pane_id)
+            && view.retry_read()
+        {
+            let again = Effect::LoadTranscript(pane_id);
+            if !effects.contains(&again) {
+                effects.push(again);
+            }
+        }
+        Ok(effects)
+    }
+
+    fn agent_event(&mut self, name: EventName, params: Value) -> serde_json::Result<Vec<Effect>> {
         Ok(match name {
             EventName::PaneUpdate => {
                 // A pane that is not shown is not followed message by message: what it receives
@@ -451,6 +470,7 @@ impl State {
                 self.clear_sign_in(&event.pane_id);
                 if let Some(view) = self.agents.get_mut(&event.pane_id) {
                     view.notice = None;
+                    view.expect_read();
                 }
                 self.reload_transcript(&params)
             }
@@ -462,6 +482,9 @@ impl State {
                 }
                 if let Some(view) = self.agents.get_mut(&event.pane_id) {
                     view.notice = None;
+                    // The session was loaded again: the transcript the engine keeps is the replay,
+                    // with messages of other ids, so what follows it reads the page as a new one.
+                    view.expect_read();
                 }
                 let mut effects = self.reload_transcript(&params);
                 effects.push(Effect::LoadHarnesses);

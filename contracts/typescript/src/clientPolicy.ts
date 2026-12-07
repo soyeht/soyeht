@@ -35,6 +35,7 @@ export const clientPolicy = {
     "tickerHistory": 3,
     "heldMessages": 300,
     "offscreenMessages": 50,
+    "followedReadTries": 3,
     "diagnosticsReportBytes": 4194304,
     "incomingQueueBytes": 33554432,
     "requestWindows": 2,
