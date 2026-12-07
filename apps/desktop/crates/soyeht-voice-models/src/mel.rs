@@ -1,9 +1,11 @@
-//! The input of Smart Turn: the log-mel spectrogram of eight seconds of audio, as Whisper's feature
-//! extractor computes it (the model's backbone is Whisper's encoder). The Apple clients' CoreML
-//! conversion has this front end inside the model; the ONNX file wants it outside.
+//! The input of Smart Turn and of Whisper: the log-mel spectrogram of a fixed window of audio, as
+//! Whisper's feature extractor computes it (Smart Turn's backbone is Whisper's encoder). The Apple
+//! clients' CoreML conversion of Smart Turn has this front end inside the model; the ONNX files want
+//! it outside.
 //!
-//! The steps are those of `WhisperFeatureExtractor(chunk_length=8)` as the model's own inference code
-//! calls it: the samples are normalised to zero mean and unit variance, reflected 200 samples at each
+//! The steps are those of `WhisperFeatureExtractor` as the models' own inference code calls it, with
+//! a window of eight seconds for Smart Turn (its samples normalised to zero mean and unit variance)
+//! and of thirty for Whisper (its samples as they are): the samples are reflected 200 samples at each
 //! end, cut into frames of 400 samples every 160 under a periodic Hann window, turned into power
 //! spectra, taken through 80 mel filters (Slaney scale and norm, 0 to 8000 Hz), floored at 1e-10 and
 //! put through log10; the last frame is dropped, the values are floored at 8 below the largest, and
@@ -21,6 +23,33 @@ const BINS: usize = FFT / 2 + 1;
 pub(crate) const MELS: usize = 80;
 /// The frames of eight seconds: 800 (the 801st is dropped).
 pub(crate) const FRAMES: usize = TURN_WINDOW_SAMPLES / HOP;
+
+/// The audio a feature matrix is made of.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Window {
+    /// Exactly this many samples: a buffer is cut or padded with zeros at its end.
+    pub(crate) samples: usize,
+    /// Zero mean and unit variance over the window, as the extractor's `do_normalize` does.
+    pub(crate) normalise: bool,
+}
+
+impl Window {
+    pub(crate) const fn frames(self) -> usize {
+        self.samples / HOP
+    }
+}
+
+/// What Smart Turn reads: the last eight seconds.
+pub(crate) const TURN: Window = Window {
+    samples: TURN_WINDOW_SAMPLES,
+    normalise: true,
+};
+
+/// What Whisper reads: thirty seconds, 3000 frames.
+pub(crate) const WHISPER: Window = Window {
+    samples: 30 * SAMPLE_RATE,
+    normalise: false,
+};
 const MAX_HERTZ: f64 = 8_000.0;
 const MEL_FLOOR: f64 = 1e-10;
 /// The variance of the normalisation is floored by this, as the extractor does.
@@ -88,17 +117,21 @@ impl LogMel {
         }
     }
 
-    /// The features of exactly eight seconds of audio: 80 rows of 800 values, row by row. A buffer of
-    /// another length is cut or padded with zeros at its end to that length.
-    pub(crate) fn features(&self, audio: &[f32]) -> Vec<f32> {
-        let normalised = normalise(audio);
-        let padded = reflect(&normalised);
-        let mut spectra = vec![0.0_f64; MELS * (FRAMES + 1)];
+    /// The features of exactly `window` of audio: 80 rows of one value per frame, row by row.
+    pub(crate) fn features(&self, audio: &[f32], window: Window) -> Vec<f32> {
+        let frames = window.frames();
+        let samples = fixed_length(audio, window.samples);
+        let padded = reflect(&if window.normalise {
+            normalise(&samples)
+        } else {
+            samples
+        });
+        let mut spectra = vec![0.0_f64; MELS * (frames + 1)];
         let mut input = self.fft.make_input_vec();
         let mut output = self.fft.make_output_vec();
         let mut scratch = self.fft.make_scratch_vec();
         let mut power = vec![0.0_f64; BINS];
-        for frame in 0..=FRAMES {
+        for frame in 0..=frames {
             let start = frame * HOP;
             for (index, slot) in input.iter_mut().enumerate() {
                 *slot = padded.get(start + index).copied().unwrap_or(0.0) * self.window[index];
@@ -122,16 +155,16 @@ impl LogMel {
                     .zip(&power)
                     .map(|(weight, power)| weight * power)
                     .sum();
-                spectra[mel * (FRAMES + 1) + frame] = sum.max(MEL_FLOOR).log10();
+                spectra[mel * (frames + 1) + frame] = sum.max(MEL_FLOOR).log10();
             }
         }
         // The last frame is dropped; the rest is floored at 8 below the largest and scaled.
         let largest = (0..MELS)
-            .flat_map(|mel| spectra[mel * (FRAMES + 1)..mel * (FRAMES + 1) + FRAMES].iter())
+            .flat_map(|mel| spectra[mel * (frames + 1)..mel * (frames + 1) + frames].iter())
             .fold(f64::NEG_INFINITY, |largest, value| largest.max(*value));
-        let mut features = Vec::with_capacity(MELS * FRAMES);
+        let mut features = Vec::with_capacity(MELS * frames);
         for mel in 0..MELS {
-            for value in &spectra[mel * (FRAMES + 1)..mel * (FRAMES + 1) + FRAMES] {
+            for value in &spectra[mel * (frames + 1)..mel * (frames + 1) + frames] {
                 features.push(((value.max(largest - 8.0) + 4.0) / 4.0) as f32);
             }
         }
@@ -139,11 +172,15 @@ impl LogMel {
     }
 }
 
-/// Zero mean and unit variance over the eight seconds, as the extractor's `do_normalize` does.
-fn normalise(audio: &[f32]) -> Vec<f64> {
-    let samples: Vec<f64> = (0..TURN_WINDOW_SAMPLES)
+/// `audio` cut or padded with zeros at its end to `length` samples.
+fn fixed_length(audio: &[f32], length: usize) -> Vec<f64> {
+    (0..length)
         .map(|index| f64::from(audio.get(index).copied().unwrap_or(0.0)))
-        .collect();
+        .collect()
+}
+
+/// Zero mean and unit variance over the window, as the extractor's `do_normalize` does.
+fn normalise(samples: &[f64]) -> Vec<f64> {
     let mean = samples.iter().sum::<f64>() / samples.len() as f64;
     let variance = samples
         .iter()
@@ -205,7 +242,7 @@ mod tests {
         let audio: Vec<f32> = (0..TURN_WINDOW_SAMPLES)
             .map(|index| 0.3 * (index as f32 * 0.05).sin())
             .collect();
-        let features = LogMel::new().features(&audio);
+        let features = LogMel::new().features(&audio, TURN);
         assert_eq!(features.len(), MELS * FRAMES);
         // After the floor and the scale the values lie within 2 of each other: (max - 8 + 4) / 4.
         let largest = features

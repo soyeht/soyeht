@@ -130,14 +130,29 @@ impl VoiceModelStore {
         Self { root }
     }
 
+    /// The file the runtime loads: the first of the model's files.
     pub fn model_path(&self, model: &PinnedModel) -> PathBuf {
-        self.root.join(model.directory).join(model.file.name)
+        self.file_path(model, 0)
     }
 
-    /// The model is on disk with the size that is pinned (its checksum was checked when it was
-    /// fetched).
+    /// Where the install keeps the `index`th file of the model: its pinned name in the model's
+    /// folder. An index past the files is the folder itself.
+    pub fn file_path(&self, model: &PinnedModel, index: usize) -> PathBuf {
+        let folder = self.root.join(model.directory);
+        model
+            .files
+            .get(index)
+            .map_or(folder.clone(), |file| folder.join(file.name))
+    }
+
+    /// Every file of the model is on disk with the size that is pinned (each one's checksum was
+    /// checked when it was fetched).
     pub fn is_installed(&self, model: &PinnedModel) -> bool {
-        has_size(&self.model_path(model), model.file.size)
+        model
+            .files
+            .iter()
+            .enumerate()
+            .all(|(index, file)| has_size(&self.file_path(model, index), file.size))
     }
 
     /// The runtime's library, which the loader opens, when it is installed.
@@ -154,8 +169,8 @@ impl VoiceModelStore {
         self.root.join(RUNTIME_DIRECTORY).join(entry.name)
     }
 
-    /// Fetches the model and keeps it only if it is the pinned file. `report` gets the share of the
-    /// bytes done, before and after.
+    /// Fetches the model's files and keeps each only if it is the pinned one. `report` gets the share
+    /// of the bytes done, before the first file and after each.
     pub fn install(
         &self,
         model: &PinnedModel,
@@ -171,11 +186,16 @@ impl VoiceModelStore {
         report: &mut dyn FnMut(f64),
     ) -> Result<(), InstallError> {
         report(0.0);
-        if !self.is_installed(model) {
-            let bytes = download(fetch, &model.file)?;
-            write(&self.model_path(model), &bytes)?;
+        let total: u64 = model.files.iter().map(|file| file.size).sum();
+        let mut done = 0;
+        for (index, file) in model.files.iter().enumerate() {
+            let path = self.file_path(model, index);
+            if !has_size(&path, file.size) {
+                write(&path, &download(fetch, file)?)?;
+            }
+            done += file.size;
+            report(done as f64 / total.max(1) as f64);
         }
-        report(1.0);
         Ok(())
     }
 
@@ -263,12 +283,12 @@ mod tests {
             license_url: "https://example.test/license",
             commercial_use: true,
             size_description: "tiny",
-            file: PinnedFile {
+            files: &[PinnedFile {
                 name: "m.onnx",
                 url: "https://example.test/m.onnx",
                 size: 3,
                 sha256: ABC,
-            },
+            }],
         }
     }
 
@@ -463,18 +483,25 @@ mod tests {
 
     #[test]
     fn what_this_build_pins_is_well_formed() {
-        for model in [crate::catalogue::SILERO_VAD, crate::catalogue::SMART_TURN] {
-            assert!(model.file.url.starts_with("https://"));
-            assert_eq!(model.file.sha256.len(), 64);
-            assert!(
-                model
-                    .file
-                    .sha256
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit())
-            );
+        let models = [
+            crate::catalogue::SILERO_VAD,
+            crate::catalogue::SMART_TURN,
+            crate::speech_catalogue::WHISPER_SMALL,
+            crate::speech_catalogue::KOKORO,
+        ];
+        for file in models.iter().flat_map(|model| model.files) {
+            assert!(file.url.starts_with("https://"), "{}", file.name);
+            assert_eq!(file.sha256.len(), 64, "{}", file.name);
+            assert!(file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
             // The address names a commit, not a branch.
-            assert!(!model.file.url.contains("/main/"));
+            assert!(!file.url.contains("/main/"), "{}", file.name);
+            assert!(!file.url.contains("/master/"), "{}", file.name);
+        }
+        for model in &models {
+            let mut names: Vec<_> = model.files.iter().map(|file| file.name).collect();
+            names.sort_unstable();
+            names.dedup();
+            assert_eq!(names.len(), model.files.len(), "{}", model.id);
         }
         if let Some(runtime) = RUNTIME {
             assert!(

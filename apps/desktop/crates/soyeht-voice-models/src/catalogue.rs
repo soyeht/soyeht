@@ -29,7 +29,9 @@ pub struct PinnedModel {
     pub license_url: &'static str,
     pub commercial_use: bool,
     pub size_description: &'static str,
-    pub file: PinnedFile,
+    /// The files of the model; the first is the one the runtime loads, and the model is installed
+    /// only when every one of them is.
+    pub files: &'static [PinnedFile],
 }
 
 /// Silero VAD 6.2.1 (MIT): the speech probability of every 32 ms of audio. The file is the one of the
@@ -42,12 +44,12 @@ pub const SILERO_VAD: PinnedModel = PinnedModel {
     license_url: "https://opensource.org/license/mit",
     commercial_use: true,
     size_description: "about 2 MB",
-    file: PinnedFile {
+    files: &[PinnedFile {
         name: "silero_vad.onnx",
         url: "https://raw.githubusercontent.com/snakers4/silero-vad/7e30209a3e901f9842f81b225f3e93d8199902b1/src/silero_vad/data/silero_vad.onnx",
         size: 2_327_524,
         sha256: "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
-    },
+    }],
 };
 
 /// Smart Turn 3.2 (BSD-2-Clause): the probability that the person has finished, read from the last
@@ -60,12 +62,12 @@ pub const SMART_TURN: PinnedModel = PinnedModel {
     license_url: "https://opensource.org/license/bsd-2-clause",
     commercial_use: true,
     size_description: "about 9 MB",
-    file: PinnedFile {
+    files: &[PinnedFile {
         name: "smart-turn-v3.2-cpu.onnx",
         url: "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx",
         size: 8_679_182,
         sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
-    },
+    }],
 };
 
 /// One file of a wheel, and what it must be once taken out.

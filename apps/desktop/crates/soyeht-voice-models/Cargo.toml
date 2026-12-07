@@ -8,15 +8,14 @@ publish.workspace = true
 
 [dependencies]
 soyeht-voice = { path = "../soyeht-voice" }
+soyeht-protocol.workspace = true
 soyeht-platform.workspace = true
 soyeht-process.workspace = true
 ort.workspace = true
 realfft.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 zip.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

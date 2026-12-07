@@ -1,0 +1,1346 @@
+{
+  "policy": "x-clientPolicy.voice",
+  "configurations": [
+    {
+      "name": "a key travels over https",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://speech.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "https://speech.example.com/v1/audio/transcriptions"
+    },
+    {
+      "name": "or to localhost",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://localhost:8880/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "localhost",
+      "speechEndpoint": "http://localhost:8880/v1/audio/speech",
+      "transcriptionEndpoint": "http://localhost:8880/v1/audio/transcriptions"
+    },
+    {
+      "name": "or to 127.0.0.1",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://127.0.0.1:8880/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "127.0.0.1",
+      "speechEndpoint": "http://127.0.0.1:8880/v1/audio/speech",
+      "transcriptionEndpoint": "http://127.0.0.1:8880/v1/audio/transcriptions"
+    },
+    {
+      "name": "or to ::1, with its brackets",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://[::1]:8880/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "::1",
+      "speechEndpoint": "http://[::1]:8880/v1/audio/speech",
+      "transcriptionEndpoint": "http://[::1]:8880/v1/audio/transcriptions"
+    },
+    {
+      "name": "localhost in capitals is localhost",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://LOCALHOST:8880/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "LOCALHOST",
+      "speechEndpoint": "http://LOCALHOST:8880/v1/audio/speech",
+      "transcriptionEndpoint": "http://LOCALHOST:8880/v1/audio/transcriptions"
+    },
+    {
+      "name": "a server that wants a key is not reached over plain http",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": "The address must use https, unless the server runs on this computer or takes no key.",
+      "sentUnencrypted": true,
+      "host": "speech.example.com",
+      "speechEndpoint": "http://speech.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "http://speech.example.com/v1/audio/transcriptions"
+    },
+    {
+      "name": "nor on the own network",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://192.168.1.20:8880/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": "The address must use https, unless the server runs on this computer or takes no key.",
+      "sentUnencrypted": true,
+      "host": "192.168.1.20",
+      "speechEndpoint": "http://192.168.1.20:8880/v1/audio/speech",
+      "transcriptionEndpoint": "http://192.168.1.20:8880/v1/audio/transcriptions"
+    },
+    {
+      "name": "a name that starts with localhost is not localhost",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://localhost.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": "The address must use https, unless the server runs on this computer or takes no key.",
+      "sentUnencrypted": true,
+      "host": "localhost.example.com",
+      "speechEndpoint": "http://localhost.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "http://localhost.example.com/v1/audio/transcriptions"
+    },
+    {
+      "name": "ftp is never",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "ftp://speech.example.com",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": "The address must use https, unless the server runs on this computer or takes no key.",
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "ftp://speech.example.com/audio/speech",
+      "transcriptionEndpoint": "ftp://speech.example.com/audio/transcriptions"
+    },
+    {
+      "name": "an address that is not one",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "not a url",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": "The address must be a full URL such as https://api.example.com/v1.",
+      "sentUnencrypted": false,
+      "host": null,
+      "speechEndpoint": null,
+      "transcriptionEndpoint": null
+    },
+    {
+      "name": "an address with no host",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https:///v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": "The address must be a full URL such as https://api.example.com/v1.",
+      "sentUnencrypted": false,
+      "host": null,
+      "speechEndpoint": null,
+      "transcriptionEndpoint": null
+    },
+    {
+      "name": "a server that takes no key may be reached over plain http on the own network",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://192.168.1.20:8880/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": false
+      },
+      "problem": null,
+      "sentUnencrypted": true,
+      "host": "192.168.1.20",
+      "speechEndpoint": "http://192.168.1.20:8880/v1/audio/speech",
+      "transcriptionEndpoint": "http://192.168.1.20:8880/v1/audio/transcriptions"
+    },
+    {
+      "name": "or at a name on a tailnet",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://my-machine.tailnet.example:8880/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": false
+      },
+      "problem": null,
+      "sentUnencrypted": true,
+      "host": "my-machine.tailnet.example",
+      "speechEndpoint": "http://my-machine.tailnet.example:8880/v1/audio/speech",
+      "transcriptionEndpoint": "http://my-machine.tailnet.example:8880/v1/audio/transcriptions"
+    },
+    {
+      "name": "but never over ftp",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "ftp://192.168.1.20",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": false
+      },
+      "problem": "The address must use https, unless the server runs on this computer or takes no key.",
+      "sentUnencrypted": false,
+      "host": "192.168.1.20",
+      "speechEndpoint": "ftp://192.168.1.20/audio/speech",
+      "transcriptionEndpoint": "ftp://192.168.1.20/audio/transcriptions"
+    },
+    {
+      "name": "a provider that only speaks",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://speech.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "https://speech.example.com/v1/audio/transcriptions"
+    },
+    {
+      "name": "a provider that only listens",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "",
+        "voices": [],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://speech.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "https://speech.example.com/v1/audio/transcriptions"
+    },
+    {
+      "name": "a provider needs a model for one of the two",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1",
+        "speechModel": "",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": "Name a model the provider uses to transcribe or to speak.",
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://speech.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "https://speech.example.com/v1/audio/transcriptions"
+    },
+    {
+      "name": "a voice for speech",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [],
+        "requiresKey": true
+      },
+      "problem": "Name at least one voice for speech, or leave the speech model empty.",
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://speech.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "https://speech.example.com/v1/audio/transcriptions"
+    },
+    {
+      "name": "a trailing slash of the base is not doubled",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1/",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://speech.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "https://speech.example.com/v1/audio/transcriptions"
+    },
+    {
+      "name": "a base with no path",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://speech.example.com/audio/speech",
+      "transcriptionEndpoint": "https://speech.example.com/audio/transcriptions"
+    },
+    {
+      "name": "a query stays after the path",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1?api-version=1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://speech.example.com/v1/audio/speech?api-version=1",
+      "transcriptionEndpoint": "https://speech.example.com/v1/audio/transcriptions?api-version=1"
+    },
+    {
+      "name": "the user and the port are not the host",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://user:pw@speech.example.com:8443/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "https://user:pw@speech.example.com:8443/v1/audio/speech",
+      "transcriptionEndpoint": "https://user:pw@speech.example.com:8443/v1/audio/transcriptions"
+    },
+    {
+      "name": "the scheme is read in lowercase",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "HTTPS://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "problem": null,
+      "sentUnencrypted": false,
+      "host": "speech.example.com",
+      "speechEndpoint": "HTTPS://speech.example.com/v1/audio/speech",
+      "transcriptionEndpoint": "HTTPS://speech.example.com/v1/audio/transcriptions"
+    }
+  ],
+  "credentials": [
+    {
+      "name": "the key of the provider",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "vault": {
+        "cloud.example": "sk-test-0123456789"
+      },
+      "expect": "key",
+      "reads": 1
+    },
+    {
+      "name": "no key",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "vault": {},
+      "expect": "missingKey",
+      "reads": 1
+    },
+    {
+      "name": "an empty key is no key",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "https://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "vault": {
+        "cloud.example": ""
+      },
+      "expect": "missingKey",
+      "reads": 1
+    },
+    {
+      "name": "a server that takes none is not asked for one",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://localhost:8880/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": false
+      },
+      "vault": {},
+      "expect": "none",
+      "reads": 0
+    },
+    {
+      "name": "an address that cannot be used is refused before the key is read",
+      "configuration": {
+        "id": "cloud.example",
+        "name": "Example speech",
+        "baseURL": "http://speech.example.com/v1",
+        "transcriptionModel": "listen-1",
+        "speechModel": "speak-1",
+        "voices": [
+          "river",
+          "stone"
+        ],
+        "requiresKey": true
+      },
+      "vault": {
+        "cloud.example": "sk-1"
+      },
+      "expect": "invalidConfiguration",
+      "reads": 0
+    }
+  ],
+  "requests": {
+    "transcriptions": [
+      {
+        "name": "the model, the format, the language code and the vocabulary",
+        "configuration": {
+          "id": "cloud.example",
+          "name": "Example speech",
+          "baseURL": "https://speech.example.com/v1",
+          "transcriptionModel": "listen-1",
+          "speechModel": "speak-1",
+          "voices": [
+            "river",
+            "stone"
+          ],
+          "requiresKey": true
+        },
+        "language": "pt-BR",
+        "vocabulary": [
+          "Soyeht",
+          "ptyd"
+        ],
+        "fields": [
+          [
+            "model",
+            "listen-1"
+          ],
+          [
+            "response_format",
+            "json"
+          ],
+          [
+            "language",
+            "pt"
+          ],
+          [
+            "prompt",
+            "Soyeht, ptyd"
+          ]
+        ]
+      },
+      {
+        "name": "no language and no vocabulary leave their fields out",
+        "configuration": {
+          "id": "cloud.example",
+          "name": "Example speech",
+          "baseURL": "https://speech.example.com/v1",
+          "transcriptionModel": "listen-1",
+          "speechModel": "speak-1",
+          "voices": [
+            "river",
+            "stone"
+          ],
+          "requiresKey": true
+        },
+        "language": null,
+        "vocabulary": [],
+        "fields": [
+          [
+            "model",
+            "listen-1"
+          ],
+          [
+            "response_format",
+            "json"
+          ]
+        ]
+      }
+    ],
+    "speech": [
+      {
+        "name": "the model, the text trimmed, the voice, a wave file and the pace",
+        "configuration": {
+          "id": "cloud.example",
+          "name": "Example speech",
+          "baseURL": "https://speech.example.com/v1",
+          "transcriptionModel": "listen-1",
+          "speechModel": "speak-1",
+          "voices": [
+            "river",
+            "stone"
+          ],
+          "requiresKey": true
+        },
+        "text": "  Good morning.  ",
+        "voice": "stone",
+        "speed": 1.25,
+        "body": {
+          "model": "speak-1",
+          "input": "Good morning.",
+          "voice": "stone",
+          "response_format": "wav",
+          "speed": 1.25
+        }
+      },
+      {
+        "name": "the first voice of the provider is the default",
+        "configuration": {
+          "id": "cloud.example",
+          "name": "Example speech",
+          "baseURL": "https://speech.example.com/v1",
+          "transcriptionModel": "listen-1",
+          "speechModel": "speak-1",
+          "voices": [
+            "river",
+            "stone"
+          ],
+          "requiresKey": true
+        },
+        "text": "Hi",
+        "voice": null,
+        "speed": 1.0,
+        "body": {
+          "model": "speak-1",
+          "input": "Hi",
+          "voice": "river",
+          "response_format": "wav",
+          "speed": 1.0
+        }
+      },
+      {
+        "name": "the pace is kept within what the endpoints take",
+        "configuration": {
+          "id": "cloud.example",
+          "name": "Example speech",
+          "baseURL": "https://speech.example.com/v1",
+          "transcriptionModel": "listen-1",
+          "speechModel": "speak-1",
+          "voices": [
+            "river",
+            "stone"
+          ],
+          "requiresKey": true
+        },
+        "text": "Hi",
+        "voice": null,
+        "speed": 10.0,
+        "body": {
+          "model": "speak-1",
+          "input": "Hi",
+          "voice": "river",
+          "response_format": "wav",
+          "speed": 4.0
+        }
+      }
+    ]
+  },
+  "primaryLanguages": [
+    {
+      "tag": "pt-BR",
+      "code": "pt"
+    },
+    {
+      "tag": "en_US",
+      "code": "en"
+    },
+    {
+      "tag": "ja",
+      "code": "ja"
+    },
+    {
+      "tag": "ZH-hans-CN",
+      "code": "zh"
+    },
+    {
+      "tag": "-x",
+      "code": "x"
+    },
+    {
+      "tag": "",
+      "code": null
+    }
+  ],
+  "prompts": [
+    {
+      "name": "phrases are joined by commas",
+      "vocabulary": [
+        "Soyeht",
+        "ptyd"
+      ],
+      "prompt": "Soyeht, ptyd"
+    },
+    {
+      "name": "no vocabulary is no prompt",
+      "vocabulary": [],
+      "prompt": ""
+    },
+    {
+      "name": "a phrase that does not fit ends the prompt, and the ones after it",
+      "vocabulary": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "c"
+      ],
+      "prompt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "a prompt is not cut in the middle of a phrase",
+      "vocabulary": [
+        "phrase-0",
+        "phrase-1",
+        "phrase-2",
+        "phrase-3",
+        "phrase-4",
+        "phrase-5",
+        "phrase-6",
+        "phrase-7",
+        "phrase-8",
+        "phrase-9",
+        "phrase-10",
+        "phrase-11",
+        "phrase-12",
+        "phrase-13",
+        "phrase-14",
+        "phrase-15",
+        "phrase-16",
+        "phrase-17",
+        "phrase-18",
+        "phrase-19",
+        "phrase-20",
+        "phrase-21",
+        "phrase-22",
+        "phrase-23",
+        "phrase-24",
+        "phrase-25",
+        "phrase-26",
+        "phrase-27",
+        "phrase-28",
+        "phrase-29",
+        "phrase-30",
+        "phrase-31",
+        "phrase-32",
+        "phrase-33",
+        "phrase-34",
+        "phrase-35",
+        "phrase-36",
+        "phrase-37",
+        "phrase-38",
+        "phrase-39",
+        "phrase-40",
+        "phrase-41",
+        "phrase-42",
+        "phrase-43",
+        "phrase-44",
+        "phrase-45",
+        "phrase-46",
+        "phrase-47",
+        "phrase-48",
+        "phrase-49",
+        "phrase-50",
+        "phrase-51",
+        "phrase-52",
+        "phrase-53",
+        "phrase-54",
+        "phrase-55",
+        "phrase-56",
+        "phrase-57",
+        "phrase-58",
+        "phrase-59",
+        "phrase-60",
+        "phrase-61",
+        "phrase-62",
+        "phrase-63",
+        "phrase-64",
+        "phrase-65",
+        "phrase-66",
+        "phrase-67",
+        "phrase-68",
+        "phrase-69",
+        "phrase-70",
+        "phrase-71",
+        "phrase-72",
+        "phrase-73",
+        "phrase-74",
+        "phrase-75",
+        "phrase-76",
+        "phrase-77",
+        "phrase-78",
+        "phrase-79",
+        "phrase-80",
+        "phrase-81",
+        "phrase-82",
+        "phrase-83",
+        "phrase-84",
+        "phrase-85",
+        "phrase-86",
+        "phrase-87",
+        "phrase-88",
+        "phrase-89",
+        "phrase-90",
+        "phrase-91",
+        "phrase-92",
+        "phrase-93",
+        "phrase-94",
+        "phrase-95",
+        "phrase-96",
+        "phrase-97",
+        "phrase-98",
+        "phrase-99",
+        "phrase-100",
+        "phrase-101",
+        "phrase-102",
+        "phrase-103",
+        "phrase-104",
+        "phrase-105",
+        "phrase-106",
+        "phrase-107",
+        "phrase-108",
+        "phrase-109",
+        "phrase-110",
+        "phrase-111",
+        "phrase-112",
+        "phrase-113",
+        "phrase-114",
+        "phrase-115",
+        "phrase-116",
+        "phrase-117",
+        "phrase-118",
+        "phrase-119",
+        "phrase-120",
+        "phrase-121",
+        "phrase-122",
+        "phrase-123",
+        "phrase-124",
+        "phrase-125",
+        "phrase-126",
+        "phrase-127",
+        "phrase-128",
+        "phrase-129",
+        "phrase-130",
+        "phrase-131",
+        "phrase-132",
+        "phrase-133",
+        "phrase-134",
+        "phrase-135",
+        "phrase-136",
+        "phrase-137",
+        "phrase-138",
+        "phrase-139",
+        "phrase-140",
+        "phrase-141",
+        "phrase-142",
+        "phrase-143",
+        "phrase-144",
+        "phrase-145",
+        "phrase-146",
+        "phrase-147",
+        "phrase-148",
+        "phrase-149",
+        "phrase-150",
+        "phrase-151",
+        "phrase-152",
+        "phrase-153",
+        "phrase-154",
+        "phrase-155",
+        "phrase-156",
+        "phrase-157",
+        "phrase-158",
+        "phrase-159",
+        "phrase-160",
+        "phrase-161",
+        "phrase-162",
+        "phrase-163",
+        "phrase-164",
+        "phrase-165",
+        "phrase-166",
+        "phrase-167",
+        "phrase-168",
+        "phrase-169",
+        "phrase-170",
+        "phrase-171",
+        "phrase-172",
+        "phrase-173",
+        "phrase-174",
+        "phrase-175",
+        "phrase-176",
+        "phrase-177",
+        "phrase-178",
+        "phrase-179",
+        "phrase-180",
+        "phrase-181",
+        "phrase-182",
+        "phrase-183",
+        "phrase-184",
+        "phrase-185",
+        "phrase-186",
+        "phrase-187",
+        "phrase-188",
+        "phrase-189",
+        "phrase-190",
+        "phrase-191",
+        "phrase-192",
+        "phrase-193",
+        "phrase-194",
+        "phrase-195",
+        "phrase-196",
+        "phrase-197",
+        "phrase-198",
+        "phrase-199"
+      ],
+      "prompt": "phrase-0, phrase-1, phrase-2, phrase-3, phrase-4, phrase-5, phrase-6, phrase-7, phrase-8, phrase-9, phrase-10, phrase-11, phrase-12, phrase-13, phrase-14, phrase-15, phrase-16, phrase-17, phrase-18, phrase-19, phrase-20, phrase-21, phrase-22, phrase-23, phrase-24, phrase-25, phrase-26, phrase-27, phrase-28, phrase-29, phrase-30, phrase-31, phrase-32, phrase-33, phrase-34, phrase-35, phrase-36, phrase-37, phrase-38, phrase-39, phrase-40, phrase-41, phrase-42, phrase-43, phrase-44, phrase-45, phrase-46, phrase-47, phrase-48, phrase-49, phrase-50, phrase-51, phrase-52, phrase-53, phrase-54"
+    }
+  ],
+  "deadlines": [
+    {
+      "bytes": 0,
+      "seconds": 120.0
+    },
+    {
+      "bytes": 65536,
+      "seconds": 121.0
+    },
+    {
+      "bytes": 19200000,
+      "seconds": 412.96875
+    },
+    {
+      "bytes": 1000000000000,
+      "seconds": 3600
+    }
+  ],
+  "speeds": [
+    {
+      "speed": 1.25,
+      "kept": 1.25
+    },
+    {
+      "speed": 0.0,
+      "kept": 0.25
+    },
+    {
+      "speed": -3.0,
+      "kept": 0.25
+    },
+    {
+      "speed": 10.0,
+      "kept": 4.0
+    },
+    {
+      "speed": null,
+      "kept": 1.0
+    }
+  ],
+  "decodes": [
+    {
+      "name": "16-bit PCM",
+      "hex": "524946462e00000057415645666d74201000000001000100c05d000080bb000002001000646174610a0000000000004000c0ff7f0080",
+      "sampleRate": 24000,
+      "samples": [
+        0.0,
+        0.5,
+        -0.5,
+        0.999969482421875,
+        -1.0
+      ]
+    },
+    {
+      "name": "32-bit float, clamped, and not a number is silence",
+      "hex": "524946463400000057415645666d74201000000003000100803e000000fa00000400200064617461100000000000803e00000040000000c00000c07f",
+      "sampleRate": 16000,
+      "samples": [
+        0.25,
+        1.0,
+        -1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "the first channel of two",
+      "hex": "524946462c00000057415645666d74201000000001000200c05d000000770100040010006461746108000000e80318fcd00730f8",
+      "sampleRate": 24000,
+      "samples": [
+        0.030517578125,
+        0.06103515625
+      ]
+    },
+    {
+      "name": "a chunk it does not know, padded to an even size",
+      "hex": "524946463200000057415645666d74201000000001000100c05d000080bb0000020010004c495354030000006162630064617461020000000040",
+      "sampleRate": 24000,
+      "samples": [
+        0.5
+      ]
+    },
+    {
+      "name": "a size that is not declared is read to the end",
+      "hex": "524946462800000057415645666d74201000000001000100c05d000080bb00000200100064617461ffffffff004000c0",
+      "sampleRate": 24000,
+      "samples": [
+        0.5,
+        -0.5
+      ]
+    },
+    {
+      "name": "a size past the end is read to the end",
+      "hex": "524946462800000057415645666d74201000000001000100c05d000080bb00000200100064617461e8030000004000c0",
+      "sampleRate": 24000,
+      "samples": [
+        0.5,
+        -0.5
+      ]
+    },
+    {
+      "name": "not a WAV file",
+      "hex": "494433206d7033206279746573",
+      "error": "unsupportedAudio",
+      "reason": "not a WAV file"
+    },
+    {
+      "name": "a file that is too short",
+      "hex": "52494646",
+      "error": "unsupportedAudio",
+      "reason": "not a WAV file"
+    },
+    {
+      "name": "no data chunk",
+      "hex": "524946462400000057415645666d74201000000001000100c05d000080bb000002001000",
+      "error": "unsupportedAudio",
+      "reason": "no audio data"
+    },
+    {
+      "name": "data before the format",
+      "hex": "52494646260000005741564564617461020000000100666d74201000000001000100c05d000080bb000002001000",
+      "error": "unsupportedAudio",
+      "reason": "no format"
+    },
+    {
+      "name": "8-bit PCM",
+      "hex": "524946462600000057415645666d74201000000001000100c05d0000c05d00000100080064617461020000008090",
+      "error": "unsupportedAudio",
+      "reason": "format 1 with 8 bits"
+    },
+    {
+      "name": "a compressed format",
+      "hex": "524946462600000057415645666d74201000000007000100c05d0000c05d00000100080064617461020000000102",
+      "error": "unsupportedAudio",
+      "reason": "format 7 with 8 bits"
+    },
+    {
+      "name": "a rate that is not speech",
+      "hex": "524946462800000057415645666d74201000000001000100a00f0000401f000002001000646174610400000001000200",
+      "error": "unsupportedAudio",
+      "reason": "invalid format"
+    },
+    {
+      "name": "a rate that is too high",
+      "hex": "524946462800000057415645666d74201000000001000100400d0300801a060002001000646174610400000001000200",
+      "error": "unsupportedAudio",
+      "reason": "invalid format"
+    },
+    {
+      "name": "no channel",
+      "hex": "524946462800000057415645666d74201000000001000000c05d00000000000000001000646174610400000001000200",
+      "error": "unsupportedAudio",
+      "reason": "invalid format"
+    },
+    {
+      "name": "no sample",
+      "hex": "524946462400000057415645666d74201000000001000100c05d000080bb0000020010006461746100000000",
+      "error": "noAudio",
+      "reason": null
+    }
+  ],
+  "encodes": [
+    {
+      "name": "silence, full scale, the clamp and what is not a number",
+      "sampleRate": 16000,
+      "samples": [
+        0.0,
+        1.0,
+        -1.0,
+        2.0,
+        -2.0,
+        "nan"
+      ],
+      "hex": "524946463000000057415645666d74201000000001000100803e0000007d000002001000646174610c0000000000ff7f0180ff7f01800000"
+    },
+    {
+      "name": "a quarter and a thousandth",
+      "sampleRate": 24000,
+      "samples": [
+        0.25,
+        -0.25,
+        0.001
+      ],
+      "hex": "524946462a00000057415645666d74201000000001000100c05d000080bb0000020010006461746106000000002000e02100"
+    }
+  ],
+  "errors": [
+    {
+      "error": "invalidConfiguration",
+      "text": "The address must be a full URL such as https://api.example.com/v1."
+    },
+    {
+      "error": "missingKey",
+      "text": "Add the provider's API key first."
+    },
+    {
+      "error": "rejected 401",
+      "text": "The provider did not accept the key."
+    },
+    {
+      "error": "rejected 403",
+      "text": "The provider did not accept the key."
+    },
+    {
+      "error": "rejected 429",
+      "text": "The provider is limiting requests. Try again in a moment."
+    },
+    {
+      "error": "rejected 500",
+      "text": "The provider answered with an error (HTTP 500)."
+    },
+    {
+      "error": "redirected",
+      "text": "The provider's address redirects to another one. Enter the address the provider gives for its API; a recording, a text or a key is never sent to a different one."
+    },
+    {
+      "error": "responseTooLarge",
+      "text": "The provider's answer is too large."
+    },
+    {
+      "error": "timedOut",
+      "text": "The provider did not answer in time."
+    },
+    {
+      "error": "badResponse",
+      "text": "The provider's answer could not be read."
+    },
+    {
+      "error": "notOffered",
+      "text": "This provider does not offer that."
+    },
+    {
+      "error": "emptyText",
+      "text": "There is nothing to say."
+    },
+    {
+      "error": "noVoice",
+      "text": "No voice is available for this language."
+    },
+    {
+      "error": "noAudio",
+      "text": "The voice returned no audio."
+    },
+    {
+      "error": "unsupportedAudio not a WAV file",
+      "text": "The voice returned audio that cannot be read: not a WAV file"
+    }
+  ],
+  "kokoroVoices": [
+    {
+      "id": "af_heart",
+      "name": "Heart",
+      "language": "en-US"
+    },
+    {
+      "id": "af_alloy",
+      "name": "Alloy",
+      "language": "en-US"
+    },
+    {
+      "id": "af_aoede",
+      "name": "Aoede",
+      "language": "en-US"
+    },
+    {
+      "id": "af_bella",
+      "name": "Bella",
+      "language": "en-US"
+    },
+    {
+      "id": "af_jessica",
+      "name": "Jessica",
+      "language": "en-US"
+    },
+    {
+      "id": "af_kore",
+      "name": "Kore",
+      "language": "en-US"
+    },
+    {
+      "id": "af_nicole",
+      "name": "Nicole",
+      "language": "en-US"
+    },
+    {
+      "id": "af_nova",
+      "name": "Nova",
+      "language": "en-US"
+    },
+    {
+      "id": "af_river",
+      "name": "River",
+      "language": "en-US"
+    },
+    {
+      "id": "af_sarah",
+      "name": "Sarah",
+      "language": "en-US"
+    },
+    {
+      "id": "af_sky",
+      "name": "Sky",
+      "language": "en-US"
+    },
+    {
+      "id": "am_adam",
+      "name": "Adam",
+      "language": "en-US"
+    },
+    {
+      "id": "am_echo",
+      "name": "Echo",
+      "language": "en-US"
+    },
+    {
+      "id": "am_eric",
+      "name": "Eric",
+      "language": "en-US"
+    },
+    {
+      "id": "am_fenrir",
+      "name": "Fenrir",
+      "language": "en-US"
+    },
+    {
+      "id": "am_liam",
+      "name": "Liam",
+      "language": "en-US"
+    },
+    {
+      "id": "am_michael",
+      "name": "Michael",
+      "language": "en-US"
+    },
+    {
+      "id": "am_onyx",
+      "name": "Onyx",
+      "language": "en-US"
+    },
+    {
+      "id": "am_puck",
+      "name": "Puck",
+      "language": "en-US"
+    },
+    {
+      "id": "am_santa",
+      "name": "Santa",
+      "language": "en-US"
+    },
+    {
+      "id": "bf_alice",
+      "name": "Alice",
+      "language": "en-GB"
+    },
+    {
+      "id": "bf_emma",
+      "name": "Emma",
+      "language": "en-GB"
+    },
+    {
+      "id": "bf_isabella",
+      "name": "Isabella",
+      "language": "en-GB"
+    },
+    {
+      "id": "bf_lily",
+      "name": "Lily",
+      "language": "en-GB"
+    },
+    {
+      "id": "bm_daniel",
+      "name": "Daniel",
+      "language": "en-GB"
+    },
+    {
+      "id": "bm_fable",
+      "name": "Fable",
+      "language": "en-GB"
+    },
+    {
+      "id": "bm_george",
+      "name": "George",
+      "language": "en-GB"
+    },
+    {
+      "id": "bm_lewis",
+      "name": "Lewis",
+      "language": "en-GB"
+    }
+  ]
+}

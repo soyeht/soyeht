@@ -58,6 +58,25 @@ pub(crate) fn session(
     environment: &Environment,
     model: &Path,
 ) -> Result<ort::session::Session, ort::Error> {
-    let mut builder = ort::session::Session::builder(environment)?.with_intra_threads(1)?;
+    session_with_threads(environment, model, 1)
+}
+
+/// A session that may use `threads` threads for one inference.
+pub(crate) fn session_with_threads(
+    environment: &Environment,
+    model: &Path,
+    threads: usize,
+) -> Result<ort::session::Session, ort::Error> {
+    let mut builder = ort::session::Session::builder(environment)?.with_intra_threads(threads)?;
     builder.commit_from_file(model)
+}
+
+/// The threads a speech model of this size uses: half the machine's, at least one and at most four.
+/// The loop's own thread, the audio and the window need the rest, and a model of this size gains
+/// little past four.
+pub(crate) fn speech_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .div_ceil(2)
+        .clamp(1, 4)
 }

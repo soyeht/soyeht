@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/soyeht-avatar-raster", "crates/soyeht-client", "crates/soyeht-desktop", "crates/soyeht-voice", "crates/soyeht-voice-audio", "crates/soyeht-voice-models", "crates/soyeht-webview", "crates/ztracing", "shims/wayland-protocols-plasma"]
+members = ["crates/soyeht-avatar-raster", "crates/soyeht-client", "crates/soyeht-desktop", "crates/soyeht-voice", "crates/soyeht-voice-audio", "crates/soyeht-voice-models", "crates/soyeht-voice-providers", "crates/soyeht-webview", "crates/ztracing", "shims/wayland-protocols-plasma"]
 resolver = "3"
 
 [workspace.package]

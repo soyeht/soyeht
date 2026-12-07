@@ -5630,8 +5630,22 @@ dependencies = [
  "sha2",
  "soyeht-platform",
  "soyeht-process",
+ "soyeht-protocol",
  "soyeht-voice",
  "zip",
+]
+
+[[package]]
+name = "soyeht-voice-providers"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "soyeht-platform",
+ "soyeht-process",
+ "soyeht-protocol",
+ "soyeht-voice",
+ "soyeht-voice-models",
 ]
 
 [[package]]

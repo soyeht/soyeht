@@ -3,7 +3,7 @@
 //! audio is padded to eight seconds as the model's own code pads it (zeros in front, the newest
 //! audio last), turned into Whisper's log-mel features, and read by the model.
 
-use crate::mel::{FRAMES, LogMel, MELS};
+use crate::mel::{FRAMES, LogMel, MELS, TURN};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
@@ -43,7 +43,7 @@ impl SmartTurnEndOfTurn {
 
     /// The probability that the turn in `audio` is complete.
     pub(crate) fn probability(&self, audio: &[f32]) -> Result<f64, ModelError> {
-        let features = self.mel.features(&pad_turn_window(audio));
+        let features = self.mel.features(&pad_turn_window(audio), TURN);
         let mut graph = self.graph.lock().unwrap_or_else(|held| held.into_inner());
         checked_probability(f64::from(graph.run(&features)?))
     }
