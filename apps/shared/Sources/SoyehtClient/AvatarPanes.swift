@@ -56,6 +56,8 @@ import SoyehtProtocol
 
   func activePrompt(of paneId: String) -> String? { client?.pane(paneId)?.agent?.activePromptId }
 
+  func connectionRevision() -> UInt64 { client?.connectionRevision ?? 0 }
+
   func submit(_ text: String, to paneId: String) async throws {
     try await client?.sendPromptNow(paneId, text: text)
   }

@@ -9,6 +9,7 @@ import Testing
 @MainActor @Observable private final class FakeHost: AvatarPaneHost {
   var messages: [TranscriptMessage] = []
   var active: String?
+  var revision: UInt64 = 0
   @ObservationIgnored var submitted: [String] = []
   @ObservationIgnored var cancels = 0
   @ObservationIgnored var following = false
@@ -17,6 +18,7 @@ import Testing
 
   func transcript(of paneId: String) -> [TranscriptMessage] { messages }
   func activePrompt(of paneId: String) -> String? { active }
+  func connectionRevision() -> UInt64 { revision }
   func refresh(_ paneId: String) async { refreshes += 1 }
   func submit(_ text: String, to paneId: String) async throws {
     if let refusal { throw refusal }
@@ -111,7 +113,7 @@ private struct Refused: LocalizedError {
   bench.session.speakReplies = true
   bench.session.setStageShown(true)
   try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
-  bench.say("A new reply to read.", id: "new")
+  bench.say("A new reply to read.", id: "m1")
   try await bench.eventually { bench.audio.played.count == 1 }
   #expect(await bench.voice.spoken == ["A new reply to read."])
   #expect(bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
@@ -207,6 +209,27 @@ private struct Refused: LocalizedError {
   #expect(await voice.spoken == ["Hello there, friend.", "How are you?"])
   loop.stop()
   #expect(!audio.started)
+}
+
+@MainActor @Test func whatTheAgentSaidWhileTheConnectionWasAwayIsHistoryAndNotSpoken() async throws
+{
+  let bench = Bench(speakReplies: true)
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  bench.say("Said before the connection was lost.", id: "m1")
+  try await bench.eventually { bench.audio.played.count == 1 }
+  bench.audio.finishPlayback()
+
+  // The connection is lost and comes back: the read brings a reply that finished meanwhile.
+  bench.host.messages.append(transcriptMessage("m2", "Finished while away."))
+  bench.host.revision += 1
+  try await bench.eventually { bench.host.refreshes >= 2 }
+  try await Task.sleep(for: .milliseconds(150))
+  #expect(bench.audio.played.count == 1)
+
+  bench.say("Said now, with the connection back.", id: "m3")
+  try await bench.eventually { bench.audio.played.count == 2 }
+  #expect(await bench.voice.spoken.last == "Said now, with the connection back.")
 }
 
 @MainActor @Test func aClosedSessionStaysClosedWhenItsStageDisappearsAfterwards() async throws {

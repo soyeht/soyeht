@@ -116,3 +116,26 @@ fn a_pane_followed_from_another_workspace_is_kept_as_shown_until_it_is_let_go() 
     state.follow_agent("c1", false);
     assert!(!state.agent("c1").unwrap().is_shown());
 }
+
+#[test]
+fn a_followed_pane_is_not_current_again_after_a_reconnect_until_its_page_lands() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    state.follow_agent("c1", true);
+    state.apply(newest_page("c1"));
+    assert!(state.agent("c1").unwrap().is_current());
+    // The connection is lost and another begins: the snapshot queues a read of every agent.
+    state.apply(Event::Disconnected("gone".into()));
+    state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w1"), workspace("w2")],
+        panes: vec![pane("c1", "w1", "agent"), pane("a2", "w2", "agent")],
+        cursor: 2,
+        ..Snapshot::default()
+    }));
+    assert!(!state.agent("c1").unwrap().is_current());
+    assert!(
+        state.agent("a2").unwrap().is_current(),
+        "nothing follows it"
+    );
+    state.apply(newest_page("c1"));
+    assert!(state.agent("c1").unwrap().is_current());
+}

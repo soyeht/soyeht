@@ -25,7 +25,7 @@ fn name(case: &Value) -> &str {
 fn message(entry: &Value) -> TranscriptMessage {
     let subagent = entry["subagent"].as_bool().unwrap_or(false);
     serde_json::from_value(json!({
-        "localId": entry["id"], "generation": 1, "seq": "1", "role": entry["role"],
+        "localId": entry["id"], "generation": 1, "seq": entry["seq"], "role": entry["role"],
         "kind": entry["kind"], "text": entry["text"], "complete": entry["complete"],
         "subagentId": subagent.then_some("sub"),
     }))
@@ -146,7 +146,7 @@ fn a_cancelled_turn_is_dropped_whole_and_history_is_not_spoken() {
                         .iter()
                         .map(|id| {
                             json!({"id": id, "role": "assistant", "kind": "message",
-                            "text": "x", "complete": true})
+                            "text": "x", "complete": true, "seq": "1"})
                         })
                         .collect();
                     gate.cancel(&messages(&Value::Array(held)), active);

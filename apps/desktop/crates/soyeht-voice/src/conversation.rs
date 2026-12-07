@@ -267,6 +267,11 @@ impl Conversation {
     /// Looks at the pane: called whenever the window draws or the pane changes.
     pub fn observe(&mut self, look: Look<'_>) -> Vec<Step> {
         let mut steps = Vec::new();
+        if self.following && self.caught_up && !look.current {
+            // The pane is being read again (a connection began): what it said meanwhile is history
+            // too, once it has landed.
+            self.caught_up = false;
+        }
         if self.following && !self.caught_up && look.current {
             // What the pane held when it began to be followed is history, neither reported nor
             // spoken; the loop starts after it has been read.

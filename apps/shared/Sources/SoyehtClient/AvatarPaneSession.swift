@@ -11,6 +11,9 @@ import SoyehtProtocol
   func refresh(_ paneId: String) async
   /// The prompt the agent is working on, or nil when it is not.
   func activePrompt(of paneId: String) -> String?
+  /// A number that changes with each connection: what the pane said while one was away is read
+  /// again, and is history.
+  func connectionRevision() -> UInt64
   /// Sends the person's words as the pane's next prompt; throws when the engine did not take them.
   func submit(_ text: String, to paneId: String) async throws
   func cancelTurn(in paneId: String)
@@ -68,6 +71,8 @@ import SoyehtProtocol
   @ObservationIgnored private var mode = AvatarPaneMode.off
   @ObservationIgnored private var stageShown = false
   @ObservationIgnored private var closed = false
+  /// The connection the last look saw, none before the first look.
+  @ObservationIgnored private var connection: UInt64?
   /// The loop has run since the mode began, so a loop that is off again has ended by itself.
   @ObservationIgnored private var ranOnce = false
   @ObservationIgnored private var diff = AvatarReplyDiff()
@@ -222,6 +227,7 @@ import SoyehtProtocol
   private struct Look {
     var messages: [TranscriptMessage]?
     var activePrompt: String?
+    var connection: UInt64 = 0
     var voice: (state: VoiceTurnState, phase: VoiceTurnPhase, listens: Bool)?
     var failure: String?
   }
@@ -229,7 +235,7 @@ import SoyehtProtocol
   private func look() -> Look {
     Look(
       messages: following ? host.transcript(of: paneId) : nil,
-      activePrompt: host.activePrompt(of: paneId),
+      activePrompt: host.activePrompt(of: paneId), connection: host.connectionRevision(),
       voice: loop.map { ($0.state, $0.phase, $0.listens) }, failure: loop?.failure)
   }
 
@@ -251,6 +257,12 @@ import SoyehtProtocol
   }
 
   private func take(_ look: Look) {
+    if let known = connection, known != look.connection, following, caughtUp {
+      // A connection began: the pane is read again, and what it said meanwhile is history too.
+      caughtUp = false
+      Task { await catchUp() }
+    }
+    connection = look.connection
     let hears = look.voice?.listens ?? false
     let new = AvatarPaneRule.state(
       voice: look.voice?.state ?? .idle, phase: look.voice?.phase ?? .off, hearsPerson: hears,

@@ -138,6 +138,15 @@ impl AgentView {
         began
     }
 
+    /// A new connection reads the newest page of every agent: a view something follows is not
+    /// current until it lands, whatever it held before.
+    pub(crate) fn expect_read(&mut self) {
+        if self.followed {
+            self.stale = true;
+            self.reading = true;
+        }
+    }
+
     /// The command that reads the newest page was asked for by something other than the refill of
     /// a shown pane: the refill does not ask a second time.
     pub(crate) fn read_asked(&mut self) {

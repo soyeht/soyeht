@@ -9,7 +9,8 @@ import Testing
 /// app passes too.
 private func message(_ entry: JsonValue) throws -> TranscriptMessage {
   TranscriptMessage(
-    localId: try need(entry["id"].string, "id"), generation: 1, seq: "1",
+    localId: try need(entry["id"].string, "id"), generation: 1,
+    seq: entry["seq"].string ?? "1",
     role: try need(TranscriptRole(rawValue: entry["role"].string ?? ""), "role"),
     kind: try need(TranscriptKind(rawValue: entry["kind"].string ?? ""), "kind"),
     text: try need(entry["text"].string, "text"),

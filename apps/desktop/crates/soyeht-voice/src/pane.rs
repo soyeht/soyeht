@@ -108,11 +108,20 @@ fn reply_ids(messages: &[TranscriptMessage]) -> impl Iterator<Item = &str> {
         .map(|message| message.local_id.as_str())
 }
 
+/// The order of a message in its pane's transcript, when it says so.
+fn seq_of(message: &TranscriptMessage) -> Option<u64> {
+    message.seq.parse().ok()
+}
+
 /// The replies of a transcript, as the updates that came since the last look. What the transcript
-/// held when the diff was made is history and is not reported again.
+/// held when the diff was made is history and is not reported again, and neither is a reply that
+/// is first seen from before the newest message the diff had seen: an earlier page of the
+/// conversation merged in front ("Load earlier") is older than what is happening now.
 #[derive(Debug, Clone, Default)]
 pub struct ReplyDiff {
     seen: HashMap<String, (usize, bool)>,
+    /// The highest `seq` of any message seen so far.
+    newest: u64,
 }
 
 impl ReplyDiff {
@@ -127,13 +136,20 @@ impl ReplyDiff {
                 )
             })
             .collect();
-        Self { seen }
+        let newest = history.iter().filter_map(seq_of).max().unwrap_or(0);
+        Self { seen, newest }
     }
 
     /// The replies that grew or finished since the last call, in the order of the transcript.
     pub fn updates(&mut self, messages: &[TranscriptMessage]) -> Vec<PaneReply> {
         let mut changed = Vec::new();
-        for message in messages.iter().filter(|message| is_reply(message)) {
+        let before = self.newest;
+        for message in messages {
+            let seq = seq_of(message);
+            self.newest = self.newest.max(seq.unwrap_or(0));
+            if !is_reply(message) {
+                continue;
+            }
             let now = (message.text.len(), message.complete);
             // The id is copied only for a reply seen for the first time: a look at a long
             // transcript every frame costs lookups, not allocations.
@@ -142,6 +158,10 @@ impl ReplyDiff {
                 Some(known) => *known = now,
                 None => {
                     self.seen.insert(message.local_id.clone(), now);
+                    // First seen, but older than what was already there: history, not news.
+                    if seq.is_some_and(|seq| seq <= before) {
+                        continue;
+                    }
                 }
             }
             if now.0 > 0 {

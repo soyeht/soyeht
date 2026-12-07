@@ -369,6 +369,12 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   has read nothing is not one that has read it. The avatar of a pane that is no longer its workspace's chief,
   or that has another avatar, is dropped with its voice (`AvatarUi`, and `AvatarPanes.settle` on the Apple
   clients).
+- **History is also what is older than what the pane has seen.** A reply first seen with a `seq` at or below
+  the newest `seq` the pane had already seen (an earlier page merged in front: "Load earlier") is not news
+  and is not spoken or reported (`ReplyDiff`, `AvatarReplyDiff`, the cases of `replies` that name an earlier
+  page). A connection that begins reads the pane again, and a followed pane is not current until that read
+  lands (Rust: `AgentView::expect_read`; Swift: the host's connection revision), so what the agent said while
+  nobody was connected is history too.
 - `contracts/vectors/avatar-pane.json` also holds `mode` (voice, reading aloud and the stage shown against the
   mode of the loop) and `caption` (the line under the stage).
 - The strip is the stage (`layout.avatarStageHeight`) over a line with the avatar's state and, when there is

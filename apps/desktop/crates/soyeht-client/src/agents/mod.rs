@@ -350,6 +350,9 @@ impl State {
         for id in ids {
             let view = self.agents.entry(id.clone()).or_default();
             view.permission = None;
+            // What a followed pane said while the connection was away comes with the read that is
+            // queued below: until it lands the view is not current.
+            view.expect_read();
             effects.push(Effect::LoadTranscript(id));
         }
         for pane in &self.panes {

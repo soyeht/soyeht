@@ -69,7 +69,8 @@ public struct AvatarReplyUpdate: Equatable, Sendable {
 /// The replies of the agent in a pane's transcript, as the updates that came since the last look.
 /// A message is a reply when the agent wrote it to the person: not a thought, a tool call, another
 /// agent's message or a subagent's. What the transcript held when the diff was made is history and
-/// is not reported again.
+/// is not reported again, and neither is a reply first seen from before the newest message the diff
+/// had seen: an earlier page merged in front ("Load earlier") is older than what is happening now.
 public struct AvatarReplyDiff: Sendable {
   private struct Seen: Equatable {
     let bytes: Int
@@ -77,16 +78,23 @@ public struct AvatarReplyDiff: Sendable {
   }
 
   private var seen: [String: Seen] = [:]
+  /// The highest `seq` of any message seen so far.
+  private var newest: UInt64 = 0
 
   public init(history: [TranscriptMessage] = []) {
-    for message in history where Self.isReply(message) {
-      seen[message.localId] = Seen(bytes: message.text.utf8.count, final: message.complete)
+    for message in history {
+      newest = max(newest, Self.seq(of: message) ?? 0)
+      if Self.isReply(message) {
+        seen[message.localId] = Seen(bytes: message.text.utf8.count, final: message.complete)
+      }
     }
   }
 
   static func isReply(_ message: TranscriptMessage) -> Bool {
     message.role == .assistant && message.kind == .message && message.subagentId == nil
   }
+
+  private static func seq(of message: TranscriptMessage) -> UInt64? { UInt64(message.seq) }
 
   /// The ids of the replies in `messages`.
   static func replyIds(in messages: [TranscriptMessage]) -> [String] {
@@ -96,10 +104,17 @@ public struct AvatarReplyDiff: Sendable {
   /// The replies that grew or finished since the last call, oldest first.
   public mutating func updates(from messages: [TranscriptMessage]) -> [AvatarReplyUpdate] {
     var changed: [AvatarReplyUpdate] = []
-    for message in messages where Self.isReply(message) {
+    let before = newest
+    for message in messages {
+      let seq = Self.seq(of: message)
+      newest = max(newest, seq ?? 0)
+      guard Self.isReply(message) else { continue }
       let now = Seen(bytes: message.text.utf8.count, final: message.complete)
-      guard seen[message.localId] != now else { continue }
+      let known = seen[message.localId]
+      guard known != now else { continue }
       seen[message.localId] = now
+      // First seen, but older than what was already there: history, not news.
+      if known == nil, let seq, seq <= before { continue }
       guard now.bytes > 0 else { continue }
       changed.append(
         AvatarReplyUpdate(id: message.localId, markdown: message.text, final: message.complete))

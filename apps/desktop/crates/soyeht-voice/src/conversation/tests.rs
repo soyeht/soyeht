@@ -102,9 +102,16 @@ static PLAIN: SessionConfig = SessionConfig {
     voice: None,
 };
 
+/// A reply of the agent. Its place in the transcript follows its name: `old` first, then `m1`, `m2`.
 fn reply(id: &str, text: &str, complete: bool) -> TranscriptMessage {
-    serde_json::from_value(json!({"localId": id, "generation": 1, "seq": "1",
-        "role": "assistant", "kind": "message", "text": text, "complete": complete}))
+    let seq = id
+        .trim_start_matches(char::is_alphabetic)
+        .parse::<u64>()
+        .map_or(1, |number| number + 1);
+    serde_json::from_value(
+        json!({"localId": id, "generation": 1, "seq": seq.to_string(),
+        "role": "assistant", "kind": "message", "text": text, "complete": complete}),
+    )
     .unwrap()
 }
 
@@ -363,4 +370,27 @@ fn a_spoken_turn_the_engine_gave_back_ends_the_wait_and_the_reason_stays_until_a
     // The next turn that begins does, whether it came by voice or by keyboard.
     conversation.observe(look(&[], Some("p1")));
     assert_eq!(conversation.notice(), None);
+}
+
+#[test]
+fn what_the_agent_said_while_the_connection_was_away_is_history_once_the_pane_is_read_again() {
+    let (mut conversation, probe) = talking();
+    started(&mut conversation, &[]);
+    let before = [reply("m1", "Said before.", true)];
+    conversation.observe(look(&before, None));
+    let spoken = probe.borrow().replies.len();
+    assert_eq!(spoken, 1);
+    // A connection begins: the pane is read again and is not current until the page lands.
+    conversation.observe(unread(&before, None));
+    // The page brings a reply that finished while nobody was connected, and the one now arriving.
+    let after = [before[0].clone(), reply("m2", "Finished while away.", true)];
+    conversation.observe(look(&after, None));
+    assert_eq!(probe.borrow().replies.len(), spoken);
+    let now = [
+        after[0].clone(),
+        after[1].clone(),
+        reply("m3", "Said now.", true),
+    ];
+    conversation.observe(look(&now, Some("p1")));
+    assert_eq!(probe.borrow().replies.last().unwrap().2, "m3");
 }
