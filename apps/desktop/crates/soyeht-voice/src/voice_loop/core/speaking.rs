@@ -177,6 +177,8 @@ impl LoopCore {
             self.clear_current();
             self.speaking = Speaking::Idle;
             self.publish(|status| status.failure = Some(error.to_string()));
+            // A loudspeaker that could not play is closed, so that the next sentence opens it again.
+            self.speaker.stop();
             self.advance();
         }
     }
@@ -193,7 +195,10 @@ impl LoopCore {
         self.clear_current();
         match result {
             Ok(()) => self.played.push(sentence),
-            Err(error) => self.publish(|status| status.failure = Some(error.to_string())),
+            Err(error) => {
+                self.publish(|status| status.failure = Some(error.to_string()));
+                self.speaker.stop();
+            }
         }
         self.advance();
     }

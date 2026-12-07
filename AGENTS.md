@@ -110,7 +110,7 @@ Each layer depends only on the layers listed above it.
    for the models; the speech text reads the shared Markdown parser, which is `soyeht-client`'s,
    so the crate sits on it) and the loop that drives them, which reaches the microphone, the
    speaker, the recognizer and the voice only through its own traits, with no audio, no model
-   and no clock of its own. `soyeht-voice-audio` implements the microphone and the speaker with
+   and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
    cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
    voice-activity and end-of-turn models on the ONNX Runtime, loaded at run time from a file the
    person installs with the models, and the pinned, checked, opt-in download of those files

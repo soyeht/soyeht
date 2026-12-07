@@ -87,7 +87,7 @@ LAYERS: dict[str, set[str]] = {
     # Silero VAD and Smart Turn on the ONNX Runtime, loaded at run time, and the pinned download of
     # their files: the loop's `VoiceActivity` and `EndOfTurn`. The download goes through the bounded
     # runner, the install into the user's own folder.
-    "soyeht-voice-models": {"soyeht-voice", "soyeht-platform", "soyeht-process"},
+    "soyeht-voice-models": {"soyeht-voice", "soyeht-platform", "soyeht-process", "soyeht-protocol"},
     # Soyeht's Apache-2.0 stand-in for Zed's GPL-3.0 `ztracing` (ADR 0149): a proc-macro that does
     # nothing, patched in for the crate that GPUI's `sum_tree` uses. It depends on nothing.
     "ztracing": set(),

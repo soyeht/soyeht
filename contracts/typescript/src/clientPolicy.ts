@@ -84,6 +84,8 @@ export const clientPolicy = {
     "turnWindowSeconds": 8,
     "startThreshold": 0.5,
     "endThreshold": 0.35,
+    "endOfTurnThreshold": 0.5,
+    "levelWindowMs": 32,
     "speechStartMs": 96,
     "preRollMs": 320,
     "historyMs": 2000,

@@ -6,7 +6,7 @@
 
 use soyeht_protocol::client_policy::{
     VOICE_ENERGY_MARGIN_DB, VOICE_ENERGY_RISE_DB, VOICE_ENERGY_SILENCE_DB, VOICE_ENERGY_SPAN_DB,
-    VOICE_FRAME_MS, VOICE_SAMPLE_RATE, VOICE_TURN_WINDOW_SECONDS,
+    VOICE_FRAME_MS, VOICE_LEVEL_WINDOW_MS, VOICE_SAMPLE_RATE, VOICE_TURN_WINDOW_SECONDS,
 };
 use std::fmt;
 
@@ -107,7 +107,7 @@ pub fn speech_level(samples: &[f32], sample_rate: u32, position: f64) -> f32 {
     }
     let rate = f64::from(sample_rate);
     let start = (position * rate) as usize;
-    let window = ((0.032 * rate) as usize).max(1);
+    let window = ((VOICE_LEVEL_WINDOW_MS as f64 / 1_000.0 * rate) as usize).max(1);
     let end = samples.len().min(start.saturating_add(window));
     samples.get(start..end).map_or(0.0, rms)
 }

@@ -242,7 +242,7 @@ impl Rig {
         end_of_turn: Arc<dyn EndOfTurn>,
         first_buffer_ms: i64,
     ) -> Self {
-        let (sender, events) = mpsc::channel();
+        let (mailbox, events) = Mailbox::new();
         let (mic, speaker) = (Arc::default(), Arc::default());
         let recognizers: Arc<Mutex<Recognizers>> = Arc::default();
         let voice = Arc::new(FakeVoice::default());
@@ -279,7 +279,7 @@ impl Rig {
             },
             clock.clone(),
             workers.clone(),
-            Mailbox(sender),
+            mailbox,
             status.clone(),
         );
         Self {
@@ -311,21 +311,19 @@ impl Rig {
     }
 
     pub(super) fn start_as(&mut self, listening: bool) -> Result<(), VoiceLoopError> {
-        let (reply, answer) = mpsc::channel();
-        self.core.handle(Event::Start {
-            listening,
-            reply: Some(reply),
-        });
+        let result = self.core.begin(listening, 0);
+        self.core.notify();
         self.pump();
-        answer.recv().unwrap()
+        result
     }
 
     /// `frames` frames of audio the voice model reads as `level`.
     pub(super) fn hear(&mut self, frames: usize, level: f64) {
         self.level
             .store((level * 1_000.0) as u32, Ordering::Relaxed);
-        self.core
-            .handle(Event::Samples(vec![0.0; frames * FRAME_SAMPLES]));
+        // What the microphone's own thread does.
+        let sink = self.mic.lock().unwrap().sink.clone().unwrap();
+        sink.samples(vec![0.0; frames * FRAME_SAMPLES]);
         self.pump();
     }
 

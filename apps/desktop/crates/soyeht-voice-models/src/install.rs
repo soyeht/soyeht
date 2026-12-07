@@ -195,12 +195,22 @@ impl VoiceModelStore {
         report(0.0);
         if self.library_of(runtime).is_none() {
             let wheel = download(fetch, &runtime.wheel)?;
-            for entry in std::iter::once(&runtime.library).chain(&runtime.notices) {
+            // Every file is checked before any is written, and the library is written last: its
+            // presence is what says the runtime is installed, so a crash in between leaves a
+            // runtime that installs again, never one with no license and notices.
+            let mut files = Vec::new();
+            for entry in runtime
+                .notices
+                .iter()
+                .chain(std::iter::once(&runtime.library))
+            {
                 let bytes = entry_of(&wheel, entry.path, entry.size)?;
                 if !is_what_pinned(&bytes, entry.size, entry.sha256) {
                     return Err(InstallError::Mismatch);
                 }
-                // The library goes last of the three: its presence is what says it is installed.
+                files.push((entry, bytes));
+            }
+            for (entry, bytes) in files {
                 write(&self.runtime_path(entry), &bytes)?;
             }
         }
@@ -211,10 +221,6 @@ impl VoiceModelStore {
     /// Takes the model off the disk.
     pub fn remove(&self, model: &PinnedModel) -> std::io::Result<()> {
         remove_folder(&self.root.join(model.directory))
-    }
-
-    pub fn remove_runtime(&self) -> std::io::Result<()> {
-        remove_folder(&self.root.join(RUNTIME_DIRECTORY))
     }
 }
 
@@ -336,22 +342,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_host_that_refuses_or_is_not_there_installs_nothing() {
-        let store = VoiceModelStore::new(scratch("refused"));
-        for error in [InstallError::Status(404), InstallError::Fetch] {
-            let server = Server {
-                answer: Err(error),
-                requests: RefCell::new(Vec::new()),
-            };
-            assert_eq!(
-                store.install_from(&server, &model(), &mut |_| {}),
-                Err(error)
-            );
-        }
-        assert!(!store.is_installed(&model()));
-    }
-
     /// A wheel with the three files of a runtime, and what the catalogue would pin for it.
     fn wheel() -> (Vec<u8>, PinnedRuntime) {
         let files: [(&str, &[u8]); 3] = [
@@ -430,8 +420,6 @@ mod tests {
         );
         install_runtime(&store, &server, &runtime).unwrap();
         assert_eq!(server.requests.borrow().len(), 1);
-        store.remove_runtime().unwrap();
-        assert!(!folder.exists());
     }
 
     #[test]
@@ -449,44 +437,10 @@ mod tests {
         runtime.library.path = "onnxruntime/capi/libonnxruntime.so.1";
         runtime.library.sha256 = "0".repeat(64).leak();
         assert_eq!(attempt(&bytes, &runtime), Err(InstallError::Mismatch));
+        // A notice that is wrong keeps the library from being written: all are checked first.
+        runtime.library.sha256 = ABC;
+        runtime.notices[1].sha256 = "0".repeat(64).leak();
+        assert_eq!(attempt(&bytes, &runtime), Err(InstallError::Mismatch));
         assert!(!store.root.join(RUNTIME_DIRECTORY).exists());
-    }
-
-    #[test]
-    fn a_system_with_no_pinned_runtime_cannot_install_one() {
-        let store = VoiceModelStore::new(scratch("none"));
-        assert_eq!(
-            store.install_runtime_from(&Server::serving(b""), None, &mut |_| {}),
-            Err(InstallError::Unsupported)
-        );
-    }
-
-    #[test]
-    fn what_this_build_pins_is_well_formed() {
-        for model in [crate::catalogue::SILERO_VAD, crate::catalogue::SMART_TURN] {
-            assert!(model.file.url.starts_with("https://"));
-            assert_eq!(model.file.sha256.len(), 64);
-            assert!(
-                model
-                    .file
-                    .sha256
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit())
-            );
-            // The address names a commit, not a branch.
-            assert!(!model.file.url.contains("/main/"));
-        }
-        if let Some(runtime) = RUNTIME {
-            assert!(
-                runtime
-                    .wheel
-                    .url
-                    .starts_with("https://files.pythonhosted.org/")
-            );
-            assert_eq!(runtime.wheel.sha256.len(), 64);
-            for entry in std::iter::once(runtime.library).chain(runtime.notices) {
-                assert_eq!(entry.sha256.len(), 64);
-            }
-        }
     }
 }

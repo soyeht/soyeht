@@ -5630,6 +5630,7 @@ dependencies = [
  "sha2",
  "soyeht-platform",
  "soyeht-process",
+ "soyeht-protocol",
  "soyeht-voice",
  "zip",
 ]

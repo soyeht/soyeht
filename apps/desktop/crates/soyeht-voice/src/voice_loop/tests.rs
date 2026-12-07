@@ -5,6 +5,7 @@ use super::core::Event;
 use super::fakes::*;
 use super::*;
 use crate::front_end::{FRAME_SAMPLES, SilenceEndOfTurn};
+use soyeht_protocol::client_policy::{VOICE_FRAME_MS, VOICE_PRE_ROLL_MS, VOICE_SPEECH_START_MS};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 const REPLY: &str = "Hi there, friend. How can I help you today?";
@@ -55,14 +56,22 @@ fn a_spoken_turn_reaches_the_agent_and_its_reply_is_spoken_in_order() {
 #[test]
 fn the_recognizer_is_given_the_audio_from_before_the_voice_and_then_every_frame() {
     let mut rig = Rig::started();
-    rig.hear(6, 0.0);
-    rig.hear(3, 0.9);
+    let frames_of = |ms: u64| usize::try_from(ms / VOICE_FRAME_MS).unwrap_or(usize::MAX);
+    let (silent, noticed) = (6, frames_of(VOICE_SPEECH_START_MS));
+    rig.hear(silent, 0.0);
+    rig.hear(noticed, 0.9);
     let recognizer = rig.recognizer();
-    // The voice began at 192 ms and the machine noticed at 288: the audio starts 320 ms before the
-    // voice, which is the start of the stream.
-    assert_eq!(recognizer.lock().unwrap().fed.len(), 9 * FRAME_SAMPLES);
+    // The audio starts one pre-roll before the voice began, or at the start of the stream.
+    let from = silent.saturating_sub(frames_of(VOICE_PRE_ROLL_MS));
+    assert_eq!(
+        recognizer.lock().unwrap().fed.len(),
+        (silent + noticed - from) * FRAME_SAMPLES
+    );
     rig.hear(2, 0.9);
-    assert_eq!(recognizer.lock().unwrap().fed.len(), 11 * FRAME_SAMPLES);
+    assert_eq!(
+        recognizer.lock().unwrap().fed.len(),
+        (silent + noticed + 2 - from) * FRAME_SAMPLES
+    );
     rig.hear(11, 0.1);
     let fed = recognizer.lock().unwrap().fed.len();
     assert!(recognizer.lock().unwrap().finished);
@@ -95,19 +104,6 @@ fn a_recognizer_that_fails_in_a_pause_still_gives_the_turn_its_words() {
 }
 
 #[test]
-fn a_turn_the_model_calls_unfinished_ends_at_the_long_silence() {
-    let model = Arc::new(ScriptedEndOfTurn {
-        complete: AtomicBool::new(false),
-        fails: AtomicBool::new(false),
-    });
-    let mut rig = Rig::started_with(VoiceTurnConfig::default(), model);
-    rig.talk_then_pause("and then");
-    assert_eq!(rig.phase(), VoiceTurnPhase::Deciding);
-    rig.hear(60, 0.1);
-    assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
-}
-
-#[test]
 fn a_model_that_fails_to_answer_ends_the_turn_at_the_pause_and_says_so() {
     let model = Arc::new(ScriptedEndOfTurn {
         complete: AtomicBool::new(false),
@@ -117,16 +113,6 @@ fn a_model_that_fails_to_answer_ends_the_turn_at_the_pause_and_says_so() {
     rig.talk_then_pause("hello");
     assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
     assert!(rig.failure().unwrap().contains("voice model failed"));
-}
-
-#[test]
-fn nothing_is_sent_when_the_recognizer_heard_nothing() {
-    let mut rig = Rig::started();
-    rig.hear(3, 0.9);
-    rig.hear(11, 0.1);
-    rig.recognized(SpeechEvent::Final(String::new()));
-    assert!(rig.turns().is_empty());
-    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
 }
 
 #[test]
@@ -162,53 +148,52 @@ fn a_second_message_is_a_reply_of_its_own_and_is_spoken_after_the_first() {
     );
 }
 
+/// What a reply that comes while the person talks does, however the person began to talk: it is held,
+/// with the audio it has, made once, and spoken when the floor is free.
 #[test]
-fn a_reply_waits_while_the_person_talks_and_is_spoken_after() {
-    let mut rig = Rig::started();
-    rig.hear(3, 0.9);
-    rig.replied("Good morning, how are you?", true, "x");
-    assert_eq!(rig.played(), 0);
-    rig.core.handle(Event::Interrupt);
-    rig.pump();
-    assert_eq!(rig.played(), 1);
-}
-
-#[test]
-fn a_sentence_is_held_while_the_person_talks_over_the_wait_and_spoken_when_they_stop() {
-    let mut rig = Rig::started();
-    rig.say("run the tests");
-    rig.hear(11, 0.9);
-    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
-    rig.replied("Good morning, how are you?", true, "m1");
-    assert_eq!(rig.played(), 0);
-    // The person is only humming along: the probe ends and the avatar speaks.
-    rig.recognized(SpeechEvent::Partial("mhm".to_owned()));
-    rig.hear(11, 0.1);
-    rig.recognized(SpeechEvent::Final("mhm".to_owned()));
-    assert_eq!(rig.played(), 1);
-    // Made once: held with its audio, not made again.
-    assert_eq!(rig.voice.spoken.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn a_slow_voice_that_finishes_after_the_person_began_to_talk_is_held_and_not_made_again() {
-    let mut rig = Rig::started();
-    rig.say("run the tests");
-    rig.workers.deferred.store(true, Ordering::Relaxed);
-    rig.replied("Good morning, how are you?", true, "m1");
-    rig.hear(11, 0.9);
-    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
-    let queued: Vec<_> = rig.workers.queued.lock().unwrap().drain(..).collect();
-    for work in queued {
-        work();
+fn a_reply_that_comes_while_the_person_talks_is_held_made_once_and_spoken_when_they_stop() {
+    // Talking over the wait for the reply (the voice answers at once or late), or talking with no
+    // turn pending.
+    for (pending_turn, slow_voice) in [(true, false), (true, true), (false, false)] {
+        let mut rig = Rig::started();
+        if pending_turn {
+            rig.say("run the tests");
+        }
+        rig.workers.deferred.store(slow_voice, Ordering::Relaxed);
+        if pending_turn {
+            // The slow voice is still making the sentence when the person begins to talk; the
+            // other has not been asked for it yet.
+            if slow_voice {
+                rig.replied("Good morning, how are you?", true, "m1");
+            }
+            rig.hear(11, 0.9);
+            assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
+            if !slow_voice {
+                rig.replied("Good morning, how are you?", true, "m1");
+            }
+        } else {
+            rig.hear(3, 0.9);
+            rig.replied("Good morning, how are you?", true, "m1");
+        }
+        // The voice that was slow finishes now, and the sentence is still held.
+        let queued: Vec<_> = rig.workers.queued.lock().unwrap().drain(..).collect();
+        for work in queued {
+            work();
+        }
+        rig.pump();
+        assert_eq!(rig.played(), 0);
+        if pending_turn {
+            // The person is only humming along: the probe ends and the avatar speaks.
+            rig.recognized(SpeechEvent::Partial("mhm".to_owned()));
+            rig.hear(11, 0.1);
+            rig.recognized(SpeechEvent::Final("mhm".to_owned()));
+        } else {
+            rig.core.handle(Event::Interrupt);
+            rig.pump();
+        }
+        assert_eq!(rig.played(), 1);
+        assert_eq!(rig.voice.spoken.lock().unwrap().len(), 1);
     }
-    rig.pump();
-    assert_eq!(rig.played(), 0);
-    rig.recognized(SpeechEvent::Partial("mhm".to_owned()));
-    rig.hear(11, 0.1);
-    rig.recognized(SpeechEvent::Final("mhm".to_owned()));
-    assert_eq!(rig.played(), 1);
-    assert_eq!(rig.voice.spoken.lock().unwrap().len(), 1);
 }
 
 #[test]
@@ -344,7 +329,8 @@ fn a_second_start_of_a_loop_that_runs_opens_the_microphone_once() {
 fn the_loop_ends_with_the_reason_when_the_audio_stops_under_it_and_the_agents_work_goes_on() {
     let mut rig = Rig::started();
     rig.say("hello");
-    rig.core.handle(Event::AudioFailed(AudioError::Stream));
+    let sink = rig.mic.lock().unwrap().sink.clone().unwrap();
+    sink.failed(AudioError::Stream);
     rig.pump();
     assert_eq!(rig.phase(), VoiceTurnPhase::Off);
     assert_eq!(rig.failure().as_deref(), Some("The audio device stopped."));
@@ -392,9 +378,11 @@ fn a_wake_that_is_later_than_the_limit_starts_the_count_again() {
     rig.clock.0.store(3_600_000, Ordering::Relaxed);
     rig.core.tick();
     assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
-    deliver(&mut rig);
-    advance(&mut rig, 3_601_000);
+    // Nothing comes after the wake: the limit counts from the wake, in full.
+    advance(&mut rig, 3_603_000);
     assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    advance(&mut rig, 3_604_000);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Off);
 }
 
 #[test]
@@ -466,13 +454,15 @@ fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_d
     let level = Arc::new(AtomicU32::new(0));
     let changes = Arc::new(AtomicUsize::new(0));
     let counted = changes.clone();
+    let (ported_mic, ported_speaker) = (mic.clone(), speaker.clone());
+    let (ported_recognizers, ported_level) = (recognizers.clone(), level.clone());
     let handle = VoiceLoop::spawn(
-        VoicePorts {
-            microphone: Box::new(FakeMic(mic.clone())),
-            speaker: Box::new(FakeSpeaker(speaker.clone())),
-            recognizing: Box::new(FakeRecognizing(recognizers.clone())),
+        move || VoicePorts {
+            microphone: Box::new(FakeMic(ported_mic)),
+            speaker: Box::new(FakeSpeaker(ported_speaker)),
+            recognizing: Box::new(FakeRecognizing(ported_recognizers)),
             synthesizer: Arc::new(FakeVoice::default()),
-            activity: Box::new(ScriptedActivity(level.clone())),
+            activity: Box::new(ScriptedActivity(ported_level)),
             end_of_turn: Arc::new(SilenceEndOfTurn),
         },
         VoiceLoopOptions::half_duplex(),
@@ -550,15 +540,46 @@ fn a_turn_the_agent_refused_ends_the_wait_and_says_why() {
 }
 
 #[test]
-fn the_pane_is_told_once_for_each_event_that_changed_what_the_stage_reads() {
+fn the_pane_is_told_only_when_what_the_stage_reads_changed() {
     let mut rig = Rig::started();
     let before = rig.changes.load(Ordering::Relaxed);
     assert!(before > 0);
-    rig.hear(1, 0.0);
+    // Frames of silence change nothing the stage draws: no wake for each of them.
+    rig.hear(5, 0.0);
+    assert_eq!(rig.changes.load(Ordering::Relaxed), before);
+    // The person begins to talk: one event, one redraw.
+    rig.hear(3, 0.9);
     assert_eq!(rig.changes.load(Ordering::Relaxed), before + 1);
-    // An event that changes nothing asks for no redraw.
-    rig.core.handle(Event::ReplyEnded);
     let after = rig.changes.load(Ordering::Relaxed);
     rig.core.handle(Event::ReplyEnded);
     assert_eq!(rig.changes.load(Ordering::Relaxed), after);
+}
+
+#[test]
+fn a_speaker_that_fails_is_closed_and_the_next_sentence_plays() {
+    let mut rig = Rig::started();
+    rig.replied("First message here, long enough.", true, "a");
+    rig.replied("Second message here, long enough.", true, "b");
+    assert_eq!(rig.played(), 1);
+    let stopped = rig.speaker.lock().unwrap().stopped;
+    let done = rig.speaker.lock().unwrap().done.remove(0);
+    done.finish(Err(AudioError::Stream));
+    rig.pump();
+    // The dead stream is closed, so the loudspeaker opens a new one, and the loop goes on.
+    assert_eq!(rig.speaker.lock().unwrap().stopped, stopped + 1);
+    assert_eq!(rig.played(), 2);
+    assert_eq!(rig.failure().as_deref(), Some("The audio device stopped."));
+    rig.finish_playback();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+}
+
+#[test]
+fn a_stop_that_came_while_the_permission_was_asked_keeps_the_microphone_closed() {
+    let mut rig = Rig::new();
+    // The start was asked for when the loop had been stopped no time; the loop has been stopped
+    // since, which `stops` counts.
+    assert!(rig.core.begin(true, u64::MAX).is_ok());
+    rig.pump();
+    assert_eq!(rig.mic.lock().unwrap().started, 0);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Off);
 }

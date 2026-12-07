@@ -51,7 +51,7 @@ cpal = "0.18.2"
 # never has it. MIT OR Apache-2.0. The release candidate is pinned: its API changes between them.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17"] }
 # The real FFT of the log-mel features that Smart Turn reads (400 points, which no power-of-two
-# transform gives). MIT OR Apache-2.0.
+# transform gives). MIT.
 realfft = "3.5"
 # Reads one file out of the ONNX Runtime wheel the runtime is installed from (a zip, deflated).
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }

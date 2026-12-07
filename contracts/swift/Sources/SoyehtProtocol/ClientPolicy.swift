@@ -159,6 +159,9 @@ public enum ClientPolicy {
     public static let voiceTurnWindowSeconds = 8
     public static let voiceStartThreshold: Double = 0.5
     public static let voiceEndThreshold: Double = 0.35
+    public static let voiceEndOfTurnThreshold: Double = 0.5
+    public static let voiceLevelWindowMs = 32
+    public static let voiceLevelWindowSeconds: Double = 0.032
     public static let voiceSpeechStartMs = 96
     public static let voiceSpeechStartSeconds: Double = 0.096
     public static let voicePreRollMs = 320

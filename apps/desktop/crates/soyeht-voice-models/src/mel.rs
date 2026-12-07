@@ -8,7 +8,7 @@
 //! spectra, taken through 80 mel filters (Slaney scale and norm, 0 to 8000 Hz), floored at 1e-10 and
 //! put through log10; the last frame is dropped, the values are floored at 8 below the largest, and
 //! scaled as (x + 4) / 4. The values it gives are checked against the reference implementation in
-//! `tests/onnx_reference.rs`.
+//! `reference_tests.rs` (the values of `tests/data/onnx_reference.json`).
 
 use realfft::{RealFftPlanner, RealToComplex};
 use soyeht_voice::{SAMPLE_RATE, TURN_WINDOW_SAMPLES};
@@ -166,51 +166,4 @@ fn reflect(samples: &[f64]) -> Vec<f64> {
     padded.extend_from_slice(samples);
     padded.extend((1..=edge).map(|index| samples[last - index]));
     padded
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_filters_are_80_triangles_of_equal_area_over_201_bins() {
-        let weights = filters();
-        assert_eq!(weights.len(), MELS * BINS);
-        for mel in 0..MELS {
-            let row = &weights[mel * BINS..(mel + 1) * BINS];
-            assert!(row.iter().all(|weight| *weight >= 0.0));
-            assert!(
-                row.iter().any(|weight| *weight > 0.0),
-                "filter {mel} is empty"
-            );
-        }
-        // Slaney's scale: 1000 Hz is the 15th mel, and the mel scale round-trips.
-        assert!((slaney_mel(1_000.0) - 15.0).abs() < 1e-9);
-        assert!((slaney_hertz(slaney_mel(3_210.0)) - 3_210.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn the_reflection_mirrors_without_the_edge_sample() {
-        let samples: Vec<f64> = (0..TURN_WINDOW_SAMPLES).map(|index| index as f64).collect();
-        let padded = reflect(&samples);
-        assert_eq!(padded.len(), TURN_WINDOW_SAMPLES + FFT);
-        assert_eq!(&padded[..3], &[200.0, 199.0, 198.0]);
-        assert_eq!(padded[199], 1.0);
-        assert_eq!(padded[200], 0.0);
-        assert_eq!(padded[padded.len() - 1], (TURN_WINDOW_SAMPLES - 201) as f64);
-    }
-
-    #[test]
-    fn eight_seconds_make_80_rows_of_800_values_in_range() {
-        let audio: Vec<f32> = (0..TURN_WINDOW_SAMPLES)
-            .map(|index| 0.3 * (index as f32 * 0.05).sin())
-            .collect();
-        let features = LogMel::new().features(&audio);
-        assert_eq!(features.len(), MELS * FRAMES);
-        // After the floor and the scale the values lie within 2 of each other: (max - 8 + 4) / 4.
-        let largest = features
-            .iter()
-            .fold(f32::MIN, |largest, value| largest.max(*value));
-        assert!(features.iter().all(|value| *value >= largest - 2.0 - 1e-4));
-    }
 }

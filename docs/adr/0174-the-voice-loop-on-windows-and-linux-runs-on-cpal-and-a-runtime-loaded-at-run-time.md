@@ -26,9 +26,17 @@ or runs the app, and a person who never turns the voice on would carry them anyw
   starts without one; a person who turns the voice models on installs the runtime with them. The library is
   the project's own wheel on the Python Package Index (Windows and Linux, x86-64 and Arm64), fetched at a
   pinned address, checked whole against its SHA-256, and read with a zip reader: only the library, its license
-  and its notices are kept, each checked again. It is opened by its full path, so the runtime that Windows keeps
-  in its system folder is never taken for it. A runtime that is missing or will not load leaves the floor in
-  its place (the loudness detector; the pause alone), with a sentence for the person.
+  and its notices are kept, each checked again (all three before any is written, the library last, so a
+  crash leaves a runtime that installs again and never one with no license). It is opened by its full path, so
+  the runtime that Windows keeps in its system folder is never taken for it. The two pinned Windows libraries
+  import the Visual C++ runtime (`MSVCP140`, `VCRUNTIME140` and, on x86-64, `VCRUNTIME140_1`), which the wheel
+  does not carry, and the standard search order would look for those in the current folder and in `PATH`, where
+  a program of the same person could plant a file. The library is therefore opened first through
+  `soyeht_platform::library::preload` (`LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32 |
+  LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`; a no-op that only checks the file elsewhere) and kept open, so the loader
+  crate's own open by the same path finds it loaded. A computer without the Visual C++ runtime gets its own
+  sentence (`RuntimeError::MissingDependency`) and the floor. A runtime that is missing or will not load leaves
+  the floor in its place (the loudness detector; the pause alone), with a sentence for the person.
 - **The models are the ONNX files of the same versions, pinned like the Apple ones.** Silero VAD 6.2.1 from the
   project's repository at the commit of its tag, Smart Turn 3.2 (the int8 CPU file) from the model repository
   at a pinned commit; each is downloaded only when the person asks (`VoiceModelStore::install`, through the
@@ -42,7 +50,13 @@ or runs the app, and a person who never turns the voice on would carry them anyw
   the work that takes time (a voice, the end-of-turn model) on threads that answer by events, so every wait of
   the Swift loop (a sentence held while the person talks, a voice that finishes late, a microphone that goes
   silent) is a state of one thread and is tested without a clock or a device. The recognizer and the voice are
-  traits (`SpeechRecognizing`, `SpeechSynthesizing`): slice 8b implements them.
+  traits (`SpeechRecognizing`, `SpeechSynthesizing`): slice 8b implements them. The loop's thread builds the
+  ports itself (`VoiceLoop::spawn` takes a function that makes them), because opening the runtime and two ONNX
+  sessions takes as long as it takes and the window that asks for the loop must not wait for it. The mailbox is
+  bounded and never waits (a post is safe on an audio thread), a stop is counted when it is asked and so also
+  cancels a start that was waiting for a permission, and the pane is told only when what the stage reads has
+  changed, not for each frame of silence. A loudspeaker whose stream ended (the default device changed or went
+  away) is closed, and the next sentence opens a new one.
 - **Dependencies.** `cpal` (Apache-2.0), `ort` (MIT OR Apache-2.0, pinned at its release candidate, whose API
   changes between candidates), `realfft` (MIT; Whisper's transform is 400 points, which no power-of-two FFT
   gives) and `zip` (MIT; reads one entry of a wheel). The models and the runtime are rows of

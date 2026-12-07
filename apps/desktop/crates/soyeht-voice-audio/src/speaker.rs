@@ -17,12 +17,25 @@ pub struct CpalSpeaker {
     rate: u32,
 }
 
+impl CpalSpeaker {
+    fn close(&mut self) {
+        if let Some(mut thread) = self.running.take() {
+            thread.stop();
+        }
+    }
+}
+
 impl Speaker for CpalSpeaker {
     fn play(
         &mut self,
         speech: Arc<SynthesizedSpeech>,
         done: PlaybackDone,
     ) -> Result<(), AudioError> {
+        // A stream that ended (the default device changed, the device went away) is closed and a
+        // new one is opened on the device that is the default now.
+        if self.player.take_failed() {
+            self.close();
+        }
         if self.running.is_none() {
             let player = self.player.clone();
             let (thread, rate) = StreamThread::start("soyeht-voice-speaker", move || open(player))?;
@@ -38,9 +51,7 @@ impl Speaker for CpalSpeaker {
 
     fn stop(&mut self) {
         self.player.clear();
-        if let Some(mut thread) = self.running.take() {
-            thread.stop();
-        }
+        self.close();
     }
 
     fn position(&self) -> f64 {
