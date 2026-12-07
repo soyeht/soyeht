@@ -134,7 +134,6 @@ pub(crate) fn ask_found<Table, View, T>(
 }
 
 /// The calls of a view that read what it shares: the facade of each back end has them as they are.
-#[cfg_attr(not(any(target_os = "linux", windows)), allow(unused_macros))]
 macro_rules! shared_view_calls {
     () => {
         /// The latest picture the page drew, once; `None` when it has drawn nothing since.
@@ -167,7 +166,6 @@ macro_rules! shared_view_calls {
         }
     };
 }
-#[cfg_attr(not(any(target_os = "linux", windows)), allow(unused_imports))]
 pub(crate) use shared_view_calls;
 
 /// An answer to a request that the thread of the views makes, or does not.
