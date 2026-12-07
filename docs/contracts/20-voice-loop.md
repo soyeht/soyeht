@@ -1,22 +1,25 @@
 # Contract 20 · The voice loop
 
-Status: v1, slice 7 of ADR 0166 (the Apple clients) and slice 8a (the Windows and Linux app). The Apple
+Status: v1, slice 7 of ADR 0166 (the Apple clients), slice 8a (the Windows and Linux app) and slice 8b (its
+providers). The Apple
 slice landed in three changes: the specification (sections 1 to 3: the policy, the vectors and the pure rules,
 `VoiceTurnMachine`, `SpeechText`, `SentenceChunker`, `ReplyFeed` and `HeardSpeech` in `apps/shared`); the two
 optional models (`VoiceModelCatalogue` in `apps/dictation`); and the audio session and `VoiceLoopController`.
 Section 4 says what the models and the audio must do on the Apple clients, section 5 what the front end of the
 models shares with every client, section 6 the avatar pane on the Apple clients (slice 11), section 7 what the
-Windows and Linux app does, section 8 privacy. Vectors:
+Windows and Linux app does, section 8 privacy, section 9 what listens and what speaks on the Windows
+and Linux app (slice 8b). Vectors:
 `contracts/vectors/voice-turns.json`, `contracts/vectors/speech-text.json` and
-`contracts/vectors/voice-front-end.json`, written by `contracts/voice_vectors.py`. Numbers: the `voice` group of
+`contracts/vectors/voice-front-end.json` and `contracts/vectors/voice-providers.json`, written by
+`contracts/voice_vectors.py`. Numbers: the `voice` group of
 `x-clientPolicy` in `contracts/protocol.json` (`ClientPolicy.voice...` in Swift, `client_policy::VOICE_...` in
 Rust).
 
 The Rust implementation of sections 1 to 3 and 5 is the `soyeht-voice` crate of the desktop workspace
-(`apps/desktop/crates/soyeht-voice`, slice 8a of ADR 0166): it passes the three vector files, and it sits on the
+(`apps/desktop/crates/soyeht-voice`, slice 8a of ADR 0166): it passes the first three vector files, and it sits on the
 client's Markdown parser because the speech text is read from it. The same crate holds the loop that drives the
-rules (section 7); the audio and the models are two crates of their own, `soyeht-voice-audio` and
-`soyeht-voice-models`.
+rules (section 7); the audio, the models and the providers are three crates of their own, `soyeht-voice-audio`,
+`soyeht-voice-models` and `soyeht-voice-providers`.
 
 The loop runs in the client that has the microphone and speaker. Speech is recognised and spoken on that
 device; only text crosses the wire, as the person's next prompt and the agent's reply. This contract adds
@@ -441,8 +444,156 @@ sends audio to the system's recognition service. `docs/app-store.md` ("The voice
 change before the avatar pane ships", added with the third change) lists what to change.
 
 On the Windows and Linux app the microphone is open in the same way, while the loop runs, and nothing leaves
-the machine in this slice: the two models run on the device, and the only requests are the downloads of their
-files, which the person asks for (the addresses of `soyeht_voice_models::catalogue`, and nothing about the
-person in them). A recognizer or a voice that sends audio or text to a provider (slice 8b) says so where the
+the machine unless the person chose a cloud provider: the local recognizer and voice run on the device, and
+the only other requests are the downloads of the files of the models, which the person asks for (the
+addresses of `soyeht_voice_models::catalogue` and `speech_catalogue`, and nothing about the person in
+them). A recognizer or a voice that sends audio or text to a provider (section 9) says so where the
 person chooses it. Windows asks the person in its microphone privacy setting, and a Linux account needs access to
 its sound devices: the app reports a refusal as `AudioError::Denied` and does not work around it.
+
+## 9. What listens and what speaks on the Windows and Linux app (slice 8b)
+
+`soyeht-voice-providers` (`apps/desktop/crates/soyeht-voice-providers`) is the catalogue the voice screen is
+made from, and it makes the loop's `SpeechRecognizing` and `SpeechSynthesizing` (section 7) from it. Its
+rules are the Apple clients' (`DictationEngine`, `SpeechSynthesisProvider`, `CloudSpeech...` of
+`apps/shared`), held by the cases of `contracts/vectors/voice-providers.json`, which both pass; the numbers
+are `x-clientPolicy.voice` (`cloud...`, `speechSpeed...`, `kokoroGapSeconds`).
+
+| Provider | Id | Kind | What it needs | License |
+| --- | --- | --- | --- | --- |
+| Whisper (small) | `whisper-small` | listens, on this device | its model (about 250 MB) and the runtime; no key, nothing is sent | MIT |
+| Kokoro (English) | `kokoro` | speaks, on this device | its model, its voices and its word lists (about 120 MB); no key, nothing is sent | Apache-2.0 |
+| a cloud provider | the configuration's `id` (`cloud.<name>`) | listens, speaks, or both | its base URL, its models and, unless it takes none, a key | the provider's own terms |
+
+**The ids and what the person sets are the Apple clients'.** `kokoro` is the same id with the same 28 English
+voices (`af_heart` and the rest, `en-US` and `en-GB`), in the same order, with the same names; a cloud provider
+is a `CloudSpeechConfiguration` that reads and writes as the Apple clients' `Codable` shape does (the `saved`
+cases). The Apple clients' own speech, Nemotron and the system voices are Apple's; Whisper is the recognizer
+this system has. A provider that has no model for what it is asked is not offered for it (a configuration
+with only a transcription model is a recognizer and no voice), and an id already in the list is ignored, so a
+cloud provider never takes the name of a local one.
+
+**No fallback.** The Apple catalogues start with the entry that needs no download, no key and no network, which
+the loop uses until the person installs another. This system has none: the app ships no voice and no
+recognizer, and the platform's own (SAPI, speech dispatcher) are not wired. A recognizer or a voice that is not
+ready is an error with its reason (`ProviderError`: not installed, runtime missing, unavailable with the words
+the person is told, no voice for the language), the loop does not start with it, and the avatar only shows
+what the agent does; a reply is never spoken by a voice the person did not choose.
+
+**Install.** Nothing is fetched before the person asks (`VoiceCatalogue::install`). Each file is fetched at a
+pinned address (a commit, never a branch) through the bounded `curl` runner, HTTPS only, and kept only with the
+size and SHA-256 of `soyeht_voice_models::speech_catalogue`; the ONNX Runtime of section 7 is installed with
+the first model. A model that is installed loads from disk with no network. The licenses are rows of
+`scripts/third_party/models.json`.
+
+### Whisper small, on the processor
+
+The int8 ONNX export of OpenAI's Whisper small (encoder, decoder with its cache, tokenizer and two small
+configuration files) on the ONNX Runtime: the log-mel features of thirty seconds (the 8a front end, with no
+normalising), the encoder once, and the decoder greedy, one token at a time, until its end or until the
+text is as long as the audio allows (8 tokens a second and 12). The ids of the special tokens, the
+languages, the tokens never to say and the shape of the cache are read from the pinned files. The
+recognizer answers once, when the turn ends (`finish`): it gives no partial text, which half duplex
+does not need, and it must finish within `finalizeTimeoutMs` (3000 ms) or the turn is lost: the loop then
+takes the last partial text, which is none.
+
+- **Language.** `SpeechSession.language` is a BCP-47 tag; its first part (`pt` for `pt-BR`) is the language
+  token when Whisper knows it, else, and with no tag, the decoder chooses by itself (one extra decoder step).
+- **The vocabulary** is not given to the model (`usesVocabulary` is false): that needs the tokenizer in the
+  other direction. The Apple recognizers and the cloud ones use it.
+- **A turn longer than thirty seconds** is cut into equal parts of at most thirty, each read on its own, the
+  texts joined; a cut may split a word. A turn longer than ten minutes is cut (the cloud limit, below).
+- **Why small.** The smallest Whisper that is good enough for English and Portuguese. Word error rate of the
+  int8 files, with the same decoding, on six English and twelve Portuguese sentences spoken by the voices of
+  macOS (synthetic speech, a weak test; the tiny model was tried on the first eight only):
+
+  | Model | English | Portuguese |
+  | --- | --- | --- |
+  | tiny (about 41 MB) | 6% (3 of 52 words) | 32% (18 of 57) |
+  | base (about 77 MB) | 3% (2 of 76) | 26% (31 of 120) |
+  | small (about 250 MB) | 3% (2 of 76) | 12% (15 of 120) |
+
+  Tiny and base mishear Portuguese too often to listen to a person; small reads it as it reads English. Real
+  speech is harder than the voices of the test, and no real recording was used.
+
+### Kokoro, in English, on the processor
+
+Kokoro 82M v1.0 as the 8-bit ONNX file of the `onnx-community` export, the 28 voices of its repository, and the
+pronunciation lists of misaki (the American and the British, each a gold and a silver list). The text
+becomes phonemes the model reads (`soyeht-voice-models`, `kokoro::phonemes`), in this order for each word: the
+article ("the" before a vowel is not said as before a consonant, "a" is not stressed); the lists (the default
+reading, there is no tagger); the word without its ending (`-s`, `-es`, `-ies`, `'s`, `-ed`, `-ing`, `-ly`,
+`-er`); an acronym, or a word with no vowel, spelled by the names of its letters; two listed words joined
+("lockfile"); and last a guess from the spelling. Numbers are said as words (a cardinal, an ordinal, a year in
+pairs: "twenty twenty six", a decimal digit by digit), `$`, `%`, `&`, `@`, `+` and `=` are read, identifiers
+are split at `_`, `-`, digits and capitals, and what is no word and no mark of Kokoro's is a break. The
+pronunciation of a word the lists do not hold is a guess, and it is a weaker one than the neural model the
+Apple bundle has for those words.
+
+A text is said in passes of at most 220 phonemes, cut at a word, with `kokoroGapSeconds` (0.12) of silence between
+them, as the Apple voice does between its pieces (whose own limit, 60 characters, is the CoreML model's). The
+voice is `af_...`, `am_...` (American lists) or `bf_...`, `bm_...` (British lists). The pace is the model's
+`speed`, kept within `speechSpeedMin` to `speechSpeedMax` (0.25 to 4). The model answers with 24 kHz audio and no
+timings; the mouth follows the loudness of what plays.
+
+**English only, the way the Apple voice says it.** The phonemizer other languages need (espeak-ng) is GPL and
+is not used (ADR 0149), so there is no Portuguese voice on this system. A request for another language (a
+language tag that does not start with `en`) is refused with `ProviderError::NoVoice`, "No voice is available for
+this language.", as `KokoroEngine` refuses it, and so is a voice the model does not have. A person who wants
+Portuguese speech chooses a cloud voice.
+
+A check of the whole path: eight sentences with identifiers, numbers and acronyms were spoken by four voices
+and read back by Whisper small. The word error rate was 3% (4 of 127 words): "lockfile" was heard as "lock
+file", and "3 p.m." as "3p. M.".
+
+### The cloud providers
+
+The person's own base URL, key and models, over the OpenAI-compatible endpoints several providers share:
+
+- `POST <base>/audio/transcriptions`: a multipart form with `model`, `response_format` = `json`, the
+  `language` (the first part of the tag, when there is one), the `prompt` (the vocabulary, the phrases joined
+  by commas, as many as fit in `cloudPromptMaxChars`, 600 characters) and the recording as `audio.wav` (16-bit
+  mono 16 kHz). The answer is `{"text": ...}`, trimmed.
+- `POST <base>/audio/speech`: JSON with `model`, `input` (the sentence, trimmed), `voice` (the provider's first
+  when none is chosen), `response_format` = `wav` and `speed`. The answer is a WAV file (16-bit or float
+  PCM, 8 000 to 192 000 Hz, the first channel); any other is `unsupportedAudio`.
+- **The address.** A key only travels over HTTPS or to this computer (`localhost`, `127.0.0.1`, `::1`). Plain HTTP
+  is for a server that takes no key (the person's own machine or network) and for loopback, and the descriptor
+  says what is sent in clear (`sentUnencrypted`). A provider needs a model for one of the two things and,
+  when it speaks, a voice. The texts of these problems are the Apple clients'.
+- **The key** is held by a `ProviderKeyVault`: on this system `FileKeyVault`, one file per provider in a folder
+  only the person can read (owner-only; `soyeht_platform::fs`), written whole and replaced in one step. It is
+  never sent to the engine, never a setting, never in an error, and it is a `Secret`, which never prints. A key
+  with a blank, a quote or a non-ASCII character is refused when it is saved. The vault is read once per
+  request, and not at all for a provider that takes no key.
+- **The transport** is `soyeht_process::curl` (the system's `curl` through the bounded runner): the key, the form
+  and the body go in the configuration `curl` reads on standard input, never on the command line; no redirect
+  is followed (a 3xx is `redirected`: a recording, a text or a key is never sent to another address);
+  the answer is cut at `cloudMaxResponseBytes` (16 MiB, `responseTooLarge`); and the whole request has a deadline of
+  `cloudDeadlineBaseSeconds` (120) plus one second for each `cloudUploadBytesPerSecond` (64 KiB) of the body,
+  at most `cloudDeadlineCeilingSeconds` (an hour): `timedOut`. The recording goes to `curl` as a file in a folder only
+  the person can read, removed when the request ends. The Apple transport also has an idle limit
+  (`cloudIdleSeconds`); `curl` as the runner uses it has only the connection's 10 seconds and the deadline.
+- **A recording** is cut at `cloudMaxRecordingSeconds` (600): the endpoints refuse files over 25 MB.
+- **Errors** are kinds with the Apple clients' words and never the provider's own text, which can echo part of
+  the key or of the audio: not offered, no key, a refusal (401 and 403: "did not accept the key", 429: "is
+  limiting requests", any other status), redirected, too large, timed out, unreachable, unreadable. A log line
+  carries the kind only.
+
+### What was measured
+
+Real-time factor is the time taken over the length of the audio, release build, the ONNX Runtime 1.32.0,
+`speech_threads` threads (half the machine's, at most four). The numbers are of two machines of this
+development, with other work running on the first; **the CPU of a target laptop was not measured**, and a
+laptop with fewer or slower cores will take longer, in particular for the encoder of Whisper, which always
+reads thirty seconds of features.
+
+| | Apple M1 Ultra (the Mac of this development, load about 9) | Arm64 Ubuntu 26.04 VM, 4 cores |
+| --- | --- | --- |
+| Whisper small, 14 sentences of 3 to 7 s | median 0.89 s each, real-time factor 0.14 to 0.28 (median 0.20) | VM_STT |
+| Kokoro, 8 sentences of 1 to 8 s | real-time factor 0.11 to 0.13 (median 0.114), 0.17 s for a sentence of 1.4 s | VM_TTS |
+| both models loaded | 0.9 s | VM_LOAD |
+
+Whisper's time is nearly the same for any sentence under thirty seconds (the encoder reads the whole window), so
+the turn's end waits for about that long after the person stops: well under `finalizeTimeoutMs` here, and a
+number to measure on the target before the launch.

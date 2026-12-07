@@ -83,6 +83,29 @@ fn main() -> ExitCode {
         Arc::new(FileKeyVault::new(folder.join("keys"))),
         &[],
     );
+    for provider in catalogue.recognizers() {
+        println!(
+            "recognizer {} ({}): {:?}, installed {}, needs an install {}",
+            provider.info.id,
+            provider.info.name,
+            catalogue.recognizer_availability(provider),
+            provider
+                .info
+                .model
+                .is_none_or(|model| catalogue.is_installed(model)),
+            provider.info.requires_install()
+        );
+    }
+    for provider in catalogue.synthesizers() {
+        println!(
+            "voice {} ({}): {:?}, {} voices, needs an install {}",
+            provider.info.id,
+            provider.info.name,
+            catalogue.synthesizer_availability(provider),
+            provider.voices.len(),
+            provider.info.requires_install()
+        );
+    }
     for job in &listen {
         let (path, language) = job
             .split_once(':')

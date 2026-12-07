@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn a_form_goes_with_its_fields_and_its_recording_and_leaves_no_file_behind() {
+    fn a_form_goes_with_its_fields_and_its_recording() {
         let (url, handle) = serve(200, b"{}".to_vec());
         let post = Post {
             url,
@@ -206,13 +206,18 @@ mod tests {
         assert!(request.contains("Content-Type: audio/wav"));
         assert!(request.contains("RIFF-the-recording"));
         assert!(!request.contains("Authorization"));
-        let folder =
-            std::env::temp_dir().join(format!("soyeht-voice-upload-{}", std::process::id()));
-        assert_eq!(
-            std::fs::read_dir(folder).unwrap().count(),
-            0,
-            "the recording was removed"
-        );
+    }
+
+    #[test]
+    fn a_recording_written_for_curl_is_owner_only_and_is_removed_when_the_request_ends() {
+        let upload = Upload::write(b"the recording").unwrap();
+        let file = std::fs::File::open(&upload.0).unwrap();
+        assert!(soyeht_platform::fs::file_is_owner_only(&file).unwrap());
+        assert_eq!(std::fs::read(&upload.0).unwrap(), b"the recording");
+        let path = upload.0.clone();
+        drop(file);
+        drop(upload);
+        assert!(!path.exists());
     }
 
     #[test]
