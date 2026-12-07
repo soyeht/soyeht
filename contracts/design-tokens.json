@@ -379,7 +379,8 @@
     "taskListTitleMinimumWidth": 220,
     "taskEditorHeight": 96,
     "taskFieldHeight": 40,
-    "taskToolbarHeight": 34
+    "taskToolbarHeight": 34,
+    "avatarStageHeight": 168
   },
   "glyph": {
     "rail": 18,

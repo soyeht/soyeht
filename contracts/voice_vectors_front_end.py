@@ -1,4 +1,4 @@
-"""The cases of voice-front-end.json, written from the rules of docs/contracts/20-voice-loop.md (section 4).
+"""The cases of voice-front-end.json, written from the rules of docs/contracts/20-voice-loop.md (section 5).
 
 `voice_vectors.py` lays them out. The cases are written for the values of `x-clientPolicy.voice`
 (a frame of 512 samples at 16 kHz, a window of 8 seconds, and the four numbers of the loudness detector).
@@ -63,7 +63,7 @@ def frames_of(samples):
 
 
 class Energy:
-    """The loudness detector of section 4, in double precision."""
+    """The loudness detector of section 5, in double precision."""
 
     def __init__(self):
         self.floor = None

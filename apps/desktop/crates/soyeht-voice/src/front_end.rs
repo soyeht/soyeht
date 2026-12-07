@@ -1,4 +1,4 @@
-//! The microphone's samples as the voice models read them (contract 20, section 4): mono floats
+//! The microphone's samples as the voice models read them (contract 20, section 5): mono floats
 //! at 16 kHz cut into frames of 32 ms, one voice-activity verdict for each, the last eight seconds
 //! kept for the end-of-turn model, and the two floors the catalogue falls back to when a model
 //! cannot answer (loudness; the pause alone). The rules are vectors in

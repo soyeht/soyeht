@@ -5,7 +5,8 @@ slice landed in three changes: the specification (sections 1 to 3: the policy, t
 `VoiceTurnMachine`, `SpeechText`, `SentenceChunker`, `ReplyFeed` and `HeardSpeech` in `apps/shared`); the two
 optional models (`VoiceModelCatalogue` in `apps/dictation`); and the audio session and `VoiceLoopController`.
 Section 4 says what the models and the audio must do on the Apple clients, section 5 what the front end of the
-models shares with every client, section 6 what the Windows and Linux app does, section 7 privacy. Vectors:
+models shares with every client, section 6 the avatar pane on the Apple clients (slice 11), section 7 what the
+Windows and Linux app does, section 8 privacy. Vectors:
 `contracts/vectors/voice-turns.json`, `contracts/vectors/speech-text.json` and
 `contracts/vectors/voice-front-end.json`, written by `contracts/voice_vectors.py`. Numbers: the `voice` group of
 `x-clientPolicy` in `contracts/protocol.json` (`ClientPolicy.voice...` in Swift, `client_policy::VOICE_...` in
@@ -14,7 +15,7 @@ Rust).
 The Rust implementation of sections 1 to 3 and 5 is the `soyeht-voice` crate of the desktop workspace
 (`apps/desktop/crates/soyeht-voice`, slice 8a of ADR 0166): it passes the three vector files, and it sits on the
 client's Markdown parser because the speech text is read from it. The same crate holds the loop that drives the
-rules (section 6); the audio and the models are two crates of their own, `soyeht-voice-audio` and
+rules (section 7); the audio and the models are two crates of their own, `soyeht-voice-audio` and
 `soyeht-voice-models`.
 
 The loop runs in the client that has the microphone and speaker. Speech is recognised and spoken on that
@@ -245,7 +246,7 @@ escape.
 
 This section says what the models and the audio of the Apple clients do: the catalogue of the models
 (`VoiceModelCatalogue`), `VoiceAudio` and `VoiceLoopController`, and the list of privacy strings in
-`docs/app-store.md` that section 7 names.
+`docs/app-store.md` that section 8 names.
 
 `VoiceActivityDetecting` (the speech probability of a 512-sample frame at 16 kHz) and `EndOfTurnDetecting`
 (whether the last 8 seconds of the turn are a finished turn) are the two model seams, listed in the
@@ -331,7 +332,47 @@ the frame the failure was reported on), `probabilities` and `envelope`. Samples 
 is a `constant`, an `alternating` sign, a `sine` (amplitude and step) or a `ramp` (start and step) of `count`
 samples, which every client expands the same way.
 
-## 6. The Windows and Linux app
+## 6. The avatar pane on the Apple clients (slice 11)
+
+The avatar pane is the workspace's `chief` agent pane (contract 19 section 6) with an avatar stage and one row of
+controls above the conversation the agent pane already draws (its transcript, composer, permissions and queue,
+unchanged). Nothing is duplicated between the voice and the keyboard: the loop's turn goes out as the pane's next
+`pane.prompt` with origin `human`, the same call as the composer's, and the agent's replies come back through the
+same `pane.update` stream the transcript draws. The pane is `AvatarPaneSession` in `apps/shared`; the Mac and the
+phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControls` and nothing else.
+
+- **Voice on** (the microphone button): the loop listens (`VoiceLoopController.start`). The microphone is open until
+  the person presses the button again, and the permission is asked then. A refusal, a missing device or a failed
+  audio leaves the button off and says why under the stage. Replies are spoken whether the words came by voice or by
+  keyboard.
+- **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
+  (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing). It
+  is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
+  behind another, or the screen is not showing it) is muted: nothing is read aloud for it.
+- **Neither**: the avatar only shows what the agent does (thinking while a turn runs).
+- **What the face shows** is `AvatarPaneRule.state`: speaking over everything; listening while the person talks (and
+  while the microphone waits with no turn running); thinking while the machine waits for the reply and while the
+  agent runs a turn that came by keyboard; idle otherwise. A loop that only speaks never makes the face listen.
+  The mouth follows the loudness of the sentence that plays (`AvatarStageVoice`, the energy tier of the package's
+  mouth); words and phoneme timings are a later input of the same shape.
+- **History is not spoken.** The pane is followed and its conversation read when the voice starts, and what it holds
+  then is skipped (`AvatarSpeechGate.begin`). The loop starts after that read.
+- **Talking over the avatar.** The loop's `onCancelReply` cancels the agent's turn (`pane.cancel`) and the pane
+  drops everything else of that turn, new message ids included, until the agent has left it (`AvatarSpeechGate.cancel`,
+  the section 3 rule). The words that follow go as the next prompt, preceded by one line that says how much of the
+  reply was heard (`AvatarPaneRule.prompt`); the persona is the agent's, not this line's.
+- **A prompt the engine does not take** (a refusal, a timeout) ends the wait (`replyEnded`) and shows the reason.
+- **The reply feed.** `AvatarReplyDiff` turns a pane's transcript into `AvatarReplyUpdate {id, markdown, final}`: the
+  messages the agent wrote to the person, as they grow, with no thought, tool call, subagent or other agent's
+  message. `AvatarPaneSession.onReply` gives each one to a relay that carries the avatar's words elsewhere (the
+  watch, slice W2) whether or not anything is spoken; setting it also keeps the pane followed.
+- **The face** comes from `<data>/avatar-faces/<avatarId>/avatar.json`, else from `<data>/avatar-faces/fixture`, read
+  only. A device with neither shows a line saying so, and the pane works the same. The builder (slice 9b) and the
+  library (slice 12) are what put real packages there.
+
+The Windows and Linux app implements the same pane in its own slice (8a for the rules, 11 for the view).
+
+## 7. The Windows and Linux app
 
 The loop is `VoiceLoop` of `soyeht-voice`; it runs on a thread of its own, and a person's pane drives it as
 `VoiceLoopController` is driven on Apple: `start` and `start_speaking` (which listens to nobody: no permission, no
@@ -391,7 +432,7 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   system's refusal of the microphone, a missing device and a stream that stops are `AudioError`s with fixed
   texts. No echo cancellation is attempted in this slice.
 
-## 7. Privacy
+## 8. Privacy
 
 The strings and the privacy answers of the apps must change **before the avatar pane ships**; nothing is wired
 to the interface in this slice, so they are not changed here. The microphone is open from the start of a

@@ -55,12 +55,14 @@ extension EngineClient {
     editorWorkspace.refusals[workspaceId] = nil
     editorWorkspace.missingFolders.remove(workspaceId)
     projectTrust.forget(workspaceId)
+    avatars.forget(workspaceId)
   }
   /// Forgets a pane and everything this client kept for it. When it was selected, the selection
   /// moves to another pane of the same workspace before any other workspace's.
   func removePane(_ paneId: String?) {
     guard let paneId else { return }
     closedPaneIds.insert(paneId)
+    avatarPanes.close(paneId)
     let closing = pane(paneId)
     let workspaceId = closing?.workspaceId
     paneStore.remove(paneId)

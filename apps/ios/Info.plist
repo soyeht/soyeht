@@ -30,9 +30,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the QR shown by Soyeht on the Mac to pair this iPhone or iPad.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Dictate messages to your agents: Soyeht listens only while the composer's mic is on.</string>
+	<string>Dictate messages to your agents, or talk with the avatar of a workspace: Soyeht listens while the composer's mic is on, and from the moment you start a voice conversation until you end it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Turn what you say into text in the agent composer. Soyeht asks Apple's speech recognition to work on this device when your language supports it; otherwise Apple may process the audio.</string>
+	<string>Turn what you say into text in the agent composer and in a voice conversation with the avatar. Soyeht asks Apple's speech recognition to work on this device when your language supports it; otherwise Apple may process the audio, also while the avatar speaks and you talk over it.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your own computer that runs Soyeht, to show and control its terminals and agents.</string>
 	<!-- HTTP and WebSocket use tailnet encryption. The parser only accepts tailnet and loopback addresses. Contract 06.

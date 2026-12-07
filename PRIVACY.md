@@ -59,10 +59,10 @@ feature that needs them. The wording on iPhone, iPad and Mac is the text in the 
 | App | Permission | What for |
 | --- | --- | --- |
 | iPhone and iPad | Camera: "Scan the QR shown by Soyeht on the Mac to pair this iPhone or iPad." | Reads the pairing QR code when you tap "Scan Mac QR". The camera stops once a code is read. The picture is not stored or sent. Without the camera, the pairing link can be pasted or opened in the app. |
-| iPhone and iPad | Microphone: "Dictate messages to your agents: Soyeht listens only while the composer's mic is on." | Dictation (see below). |
-| iPhone and iPad | Speech recognition: "Turn what you say into text in the agent composer. Soyeht asks Apple's speech recognition to work on this device when your language supports it; otherwise Apple may process the audio." | Dictation (see below). |
+| iPhone and iPad | Microphone: "Dictate messages to your agents, or talk with the avatar of a workspace: Soyeht listens while the composer's mic is on, and from the moment you start a voice conversation until you end it." | Dictation (see below), and the voice conversation with a workspace's avatar: the microphone is open from when you start it until you end it, not while a button is held. |
+| iPhone and iPad | Speech recognition: "Turn what you say into text in the agent composer and in a voice conversation with the avatar. Soyeht asks Apple's speech recognition to work on this device when your language supports it; otherwise Apple may process the audio, also while the avatar speaks and you talk over it." | Dictation (see below), and the voice conversation with the avatar, where a voice that cuts in over the avatar is recognised the same way. |
 | iPhone and iPad | Local network: "Connect to your own computer that runs Soyeht, to show and control its terminals and agents." | Reaches your computer. |
-| Mac | Microphone and speech recognition, with the same two texts | Dictation, on the first tap of the microphone. |
+| Mac | Microphone and speech recognition, with the same two texts | Dictation, on the first tap of the microphone, and the voice conversation with the avatar, on the first press of its microphone button. |
 | Android (not yet released) | `CAMERA` | Reads the pairing QR code when you tap "Scan QR code". ZXing reads the picture on the phone, with no network and no Google service; the picture is not stored or sent. The app does not require a camera, and the pairing link can be pasted instead. |
 | Android (not yet released) | `INTERNET` | Reaches your computer over your tailnet. |
 

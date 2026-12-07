@@ -77,6 +77,30 @@ enum VoiceAudioError: LocalizedError, Equatable {
     }
   }
 
+  /// The speaker alone: no microphone and no voice processing, so nothing is asked of the person
+  /// and a dictation does not join it (it is not the session recognizers join). Other audio is
+  /// lowered while the avatar speaks.
+  public func startPlayback() throws {
+    stop()
+    do {
+      #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try session.setActive(true)
+      #endif
+      engine.attach(player)
+      playerAttached = true
+      _ = engine.mainMixerNode
+      engine.prepare()
+      try engine.start()
+      running = true
+      observe()
+    } catch {
+      tearDown()
+      throw error
+    }
+  }
+
   private func configure(_ onSamples: @escaping @Sendable ([Float]) -> Void) throws {
     #if os(iOS)
       // A conversation takes the audio the way a call does: other apps' audio stops while it runs,

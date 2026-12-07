@@ -1,5 +1,5 @@
 //! The voice loop of an avatar pane on the Windows and Linux app (ADR 0166, slice 8a; contract 20
-//! section 4): the microphone, the voice-activity and end-of-turn models and the turn machine decide
+//! section 7): the microphone, the voice-activity and end-of-turn models and the turn machine decide
 //! when the person has spoken; a recognizer turns the audio into text that goes out as a
 //! [`VoiceTurn`]; the agent's replies come back as text, are cut into sentences, spoken one by one,
 //! and can be talked over (the Windows and Linux launch mode is half duplex: the microphone is not

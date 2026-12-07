@@ -160,7 +160,7 @@ starts with an empty library and no binding. Closing a workspace deletes its bin
 
 The package format, the runtime and the animation (slices 3 to 5); speech providers and the voice loop
 (slices 6 to 8); the builder, its calls, the `soyeht avatar` commands and the `avatar-builder` skill
-(slices 9a and 9b); the preset pack, which is what produces `kind: preset`; the screens (slices 10 to 12).
+(slices 9a and 9b); the preset pack, which is what produces `kind: preset`; the screens (slices 10 and 12). The avatar pane on the Apple clients (slice 11) is `docs/contracts/20-voice-loop.md` section 6.
 
 ## 6. The avatar pane (slice 2)
 
