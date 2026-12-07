@@ -582,18 +582,19 @@ The person's own base URL, key and models, over the OpenAI-compatible endpoints 
 
 ### What was measured
 
-Real-time factor is the time taken over the length of the audio, release build, the ONNX Runtime 1.32.0,
-`speech_threads` threads (half the machine's, at most four). The numbers are of two machines of this
-development, with other work running on the first; **the CPU of a target laptop was not measured**, and a
-laptop with fewer or slower cores will take longer, in particular for the encoder of Whisper, which always
-reads thirty seconds of features.
+Real-time factor is the time taken over the length of the audio, release build, the ONNX Runtime 1.32.0. The
+models use all the machine's cores up to eight (`speech_threads`): the end of a turn waits for the words and a
+sentence is made before it is heard, so nothing of the loop's own is running meanwhile. **The CPU of a target laptop
+was not measured**: a laptop with fewer or slower cores will take longer, in particular for the encoder of Whisper,
+which always reads thirty seconds of features.
 
-| | Apple M1 Ultra (the Mac of this development, load about 9) | Arm64 Ubuntu 26.04 VM, 4 cores |
+| | Apple M1 Ultra, 4 threads (the Mac of this development, other work running, load 9 to 13) | Arm64 Ubuntu 26.04 virtual machine, 4 vCPU, 4 threads, idle |
 | --- | --- | --- |
-| Whisper small, 14 sentences of 3 to 7 s | median 0.89 s each, real-time factor 0.14 to 0.28 (median 0.20) | VM_STT |
-| Kokoro, 8 sentences of 1 to 8 s | real-time factor 0.11 to 0.13 (median 0.114), 0.17 s for a sentence of 1.4 s | VM_TTS |
-| both models loaded | 0.9 s | VM_LOAD |
+| Whisper small, 14 sentences of 3 to 7 s, three times | median 0.89 s each, real-time factor 0.14 to 0.28 (median 0.20) | 0.85 to 1.5 s each (median 1.0 s), factor 0.16 to 0.34 (median 0.22); 1.9 s the first time, which loads the model |
+| Kokoro, 5 sentences of 1 to 8 s, three times | factor 0.11 to 0.13 (median 0.114) | factor 0.11 to 0.13 (median 0.116); 0.17 s for a sentence of 1.4 s |
+| both models loaded | 0.9 s | about 0.9 s (the first recognition) |
 
-Whisper's time is nearly the same for any sentence under thirty seconds (the encoder reads the whole window), so
-the turn's end waits for about that long after the person stops: well under `finalizeTimeoutMs` here, and a
-number to measure on the target before the launch.
+With two threads the virtual machine took 1.9 s for a sentence, which is why the models use every core: the time of
+Whisper is nearly the same for any sentence under thirty seconds (the encoder reads the whole window), so the
+turn's end waits for about that long after the person stops. That is well under `finalizeTimeoutMs` (3000 ms) on
+these two machines, and a number to measure on the target before the launch.

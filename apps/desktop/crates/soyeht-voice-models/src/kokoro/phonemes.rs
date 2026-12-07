@@ -223,17 +223,20 @@ impl Lexicon {
         let (whole, fraction) = value
             .split_once('.')
             .map_or((value.as_str(), ""), |(whole, fraction)| (whole, fraction));
-        let words: Vec<String> = match whole.parse::<u64>() {
-            Ok(number) if matches!(suffix, "st" | "nd" | "rd" | "th") && fraction.is_empty() => {
+        let ordinal_suffix = matches!(suffix, "st" | "nd" | "rd" | "th");
+        let words: Vec<String> = if let Ok(number) = whole.parse::<u64>() {
+            if ordinal_suffix && fraction.is_empty() {
                 ordinal(number)
+            } else {
+                year(number)
+                    .filter(|_| fraction.is_empty() && whole.len() == 4)
+                    .unwrap_or_else(|| cardinal(number))
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
             }
-            Ok(number) => year(number)
-                .filter(|_| fraction.is_empty() && whole.len() == 4)
-                .unwrap_or_else(|| cardinal(number))
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            Err(_) => Vec::new(),
+        } else {
+            Vec::new()
         };
         // A number too long to say is its digits.
         let words = if words.is_empty() {
@@ -250,7 +253,7 @@ impl Lexicon {
                 self.say_word(word, units);
             }
         }
-        if !suffix.is_empty() && !matches!(suffix, "st" | "nd" | "rd" | "th") {
+        if !suffix.is_empty() && !ordinal_suffix {
             self.say_word(suffix, units);
         }
     }

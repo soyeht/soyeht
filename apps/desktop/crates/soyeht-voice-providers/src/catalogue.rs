@@ -162,7 +162,7 @@ impl VoiceCatalogue {
 
     /// Whether the provider can run on this system now, short of an install: a system with no runtime
     /// to install, or a cloud provider with a wrong address or no key.
-    pub fn availability_of(
+    fn availability_of(
         &self,
         model: Option<&PinnedModel>,
         cloud: Option<&CloudSpeechConfiguration>,

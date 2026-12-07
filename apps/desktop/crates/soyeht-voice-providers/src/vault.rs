@@ -58,6 +58,12 @@ fn checked(key: &str) -> Result<&str, KeyFailure> {
     Ok(trimmed)
 }
 
+/// The store failed: said by the kind of the failure, never its message, which can carry a path.
+fn storage(error: &dyn soyeht_platform::log::Failure) -> KeyFailure {
+    soyeht_platform::log::failure("voice.key_store_failed", error);
+    KeyFailure::Storage
+}
+
 pub struct FileKeyVault {
     folder: PathBuf,
 }
@@ -88,22 +94,25 @@ impl ProviderKeyVault for FileKeyVault {
         match std::fs::read_to_string(self.path(provider)?) {
             Ok(text) => Ok(Some(Secret::new(text.trim()))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err(KeyFailure::Storage),
+            Err(error) => Err(storage(&error)),
         }
     }
 
     fn save(&self, provider: &str, key: &str) -> Result<(), KeyFailure> {
         let key = checked(key)?;
         let path = self.path(provider)?;
-        ensure_private_dir(&self.folder).map_err(|_| KeyFailure::Storage)?;
-        write_atomic(&path, key.as_bytes(), WriteMode::OwnerOnly).map_err(|_| KeyFailure::Storage)
+        ensure_private_dir(&self.folder).map_err(|_| {
+            soyeht_platform::log::event("voice.key_store_failed", &[("kind", "private_dir")]);
+            KeyFailure::Storage
+        })?;
+        write_atomic(&path, key.as_bytes(), WriteMode::OwnerOnly).map_err(|error| storage(&error))
     }
 
     fn forget(&self, provider: &str) -> Result<(), KeyFailure> {
         match std::fs::remove_file(self.path(provider)?) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(KeyFailure::Storage),
+            Err(error) => Err(storage(&error)),
         }
     }
 }

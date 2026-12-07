@@ -37,7 +37,8 @@ private func configuration(_ value: JsonValue) throws -> CloudSpeechConfiguratio
   return CloudSpeechConfiguration(
     id: try need(value["id"].string, "id"), name: try need(value["name"].string, "name"),
     baseURL: try need(URL(string: try need(value["baseURL"].string, "baseURL")), "a URL"),
-    transcriptionModel: value["transcriptionModel"].string, speechModel: value["speechModel"].string,
+    transcriptionModel: value["transcriptionModel"].string,
+    speechModel: value["speechModel"].string,
     voices: try strings(value["voices"], "voices"),
     requiresKey: try need(value["requiresKey"].bool, "requiresKey"))
 }
@@ -91,7 +92,9 @@ private func hex(_ text: String) -> Data {
   for value in ContractVector.cases(try vector(), "credentials") {
     try expectKeys(value, ["name", "configuration", "vault", "expect", "reads"], "credentials")
     let name = try need(value["name"].string, "name")
-    guard case .object(let held) = value["vault"] else { throw ContractVectorError(description: name) }
+    guard case .object(let held) = value["vault"] else {
+      throw ContractVectorError(description: name)
+    }
     let vault = MemoryProviderKeyVault(held.compactMapValues(\.string))
     let expected = try need(value["expect"].string, "expect")
     let got: String
@@ -127,7 +130,8 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
       [0, 0.5], language: value["language"].string,
       vocabulary: try strings(value["vocabulary"], "vocabulary"))
     #expect(text == "hello", "\(name)")
-    let body = String(decoding: try need(transport.requests.first?.httpBody, "a body"), as: UTF8.self)
+    let body = String(
+      decoding: try need(transport.requests.first?.httpBody, "a body"), as: UTF8.self)
     var named: Set<String> = []
     for pair in try need(value["fields"].array, "fields") {
       let field = try strings(pair, "a field")
@@ -221,7 +225,8 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
     let name = try need(value["error"].string, "error")
     let error: any Error
     switch name {
-    case "invalidConfiguration": error = CloudSpeechError.invalidConfiguration(try need(value["text"].string, "text"))
+    case "invalidConfiguration":
+      error = CloudSpeechError.invalidConfiguration(try need(value["text"].string, "text"))
     case "missingKey": error = CloudSpeechError.missingKey
     case "redirected": error = CloudSpeechError.redirected
     case "responseTooLarge": error = CloudSpeechError.responseTooLarge
@@ -231,7 +236,8 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
     case "emptyText": error = SpeechSynthesisError.emptyText
     case "noVoice": error = SpeechSynthesisError.noVoice
     case "noAudio": error = SpeechSynthesisError.noAudio
-    case "unsupportedAudio not a WAV file": error = SpeechSynthesisError.unsupportedAudio("not a WAV file")
+    case "unsupportedAudio not a WAV file":
+      error = SpeechSynthesisError.unsupportedAudio("not a WAV file")
     default:
       error = CloudSpeechError.rejected(try need(Int(name.dropFirst("rejected ".count)), name))
     }
