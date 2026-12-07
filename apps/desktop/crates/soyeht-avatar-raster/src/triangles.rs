@@ -323,7 +323,9 @@ mod tests {
     fn the_texture_follows_the_corners_whichever_way_the_triangle_is_walked() {
         // A strip reading a gradient left to right, drawn with a triangle of either winding: the
         // texel at a pixel is the one at its place, as a mesh of real lips has triangles of both.
-        let bytes: Vec<u8> = (0..8u32).flat_map(|x| [(x * 32) as u8, 0, 0, 255]).collect();
+        let bytes: Vec<u8> = (0..8u32)
+            .flat_map(|x| [(x * 32) as u8, 0, 0, 255])
+            .collect();
         let source = Pixmap::from_straight_rgba(8, 1, &bytes).unwrap();
         let at = |x: f32, y: f32| Corner {
             at: [x, y],
