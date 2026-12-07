@@ -128,6 +128,10 @@ fn the_provider_rules_are_those_of_the_vectors() {
             );
             case.done();
         }
+        for (path, case) in groups.group("saved") {
+            let read: CloudSpeechConfiguration = serde_json::from_value(case.clone()).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), *case, "{path}");
+        }
         for (path, case) in groups.group("credentials") {
             let mut case = Obj::new(case, path);
             let name = case.string("name");

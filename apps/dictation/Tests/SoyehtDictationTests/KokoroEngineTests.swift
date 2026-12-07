@@ -120,3 +120,18 @@ private struct EmptyVault: ProviderKeyVault {
   #expect(KokoroTextWindow.limit(forSpeed: 0.1) == 30)
   #expect(KokoroTextWindow.limit(forSpeed: 10) == 100)
 }
+
+/// The voices of `contracts/vectors/voice-providers.json`, which the Windows and Linux app's Kokoro
+/// offers too: the same ids, in the same order, with the same names and languages.
+@Test func kokoroOffersTheVoicesTheVectorListsInTheOrderItListsThem() throws {
+  let root = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let data = try Data(contentsOf: root.appendingPathComponent("contracts/vectors/voice-providers.json"))
+  let vector = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+  let listed = try #require(vector["kokoroVoices"] as? [[String: String]])
+  #expect(!listed.isEmpty)
+  #expect(KokoroEngine.voices.map(\.id) == listed.compactMap { $0["id"] })
+  #expect(KokoroEngine.voices.map(\.name) == listed.compactMap { $0["name"] })
+  #expect(KokoroEngine.voices.map(\.language) == listed.compactMap { $0["language"] })
+}

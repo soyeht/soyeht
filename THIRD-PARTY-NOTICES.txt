@@ -12,7 +12,7 @@ apps/desktop/ and apps/android/, the Package.resolved files of the Swift package
 apps/android/app/build.gradle.kts and scripts/third_party/. Do not edit it:
     uv run python scripts/third_party_notices.py generate
 
-1. Components (929)
+1. Components (932)
 
 Rust crates (852)
   accesskit 0.24.1  (MIT OR Apache-2.0)  [apps/desktop]
@@ -3185,7 +3185,7 @@ Fonts and icons (7)
   Nunito  (OFL-1.1)
       https://github.com/googlefonts/nunito
 
-Speech models, dictionaries and pronunciation tables (9)
+Speech models, dictionaries and pronunciation tables (12)
   Kokoro English pronunciation dictionaries (us_gold, us_silver)  (Apache-2.0)
       https://huggingface.co/aufklarer/Kokoro-82M-CoreML
       downloaded with the model; the model card states Apache-2.0 for the dictionaries and gives no upstream source for their data
@@ -3194,6 +3194,14 @@ Speech models, dictionaries and pronunciation tables (9)
       https://huggingface.co/aufklarer/Kokoro-82M-CoreML
       the text-to-speech model and its two grapheme-to-phoneme models, downloaded after the person presses Install and never bundled
       license: the model card metadata (license: apache-2.0), read on 2026-11-15; base model hexgrad/Kokoro-82M, also apache-2.0 in its card
+  Kokoro-82M v1.0 ONNX, 8-bit (onnx-community/Kokoro-82M-v1.0-ONNX; weights of hexgrad/Kokoro-82M) 1939ad2a8e416c0acfeecc08a694d14ef25f2231  (Apache-2.0)
+      https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
+      the text-to-speech model of the voice loop on the Windows and Linux app (ADR 0166, slice 8b), run by the ONNX Runtime: the 8-bit model file, its token table and the 28 English voices (the style files), downloaded after the person presses Install and never bundled; fetched at this commit and checked against the size and SHA-256 of each file
+      license: the model card metadata of the export (license: apache-2.0), read on 2026-12-06; base model hexgrad/Kokoro-82M, apache-2.0 in its card
+  misaki pronunciation lists (hexgrad/misaki: us_gold, us_silver, gb_gold, gb_silver) fba1236595f2d2bf21d414ba6e57d25256afada3  (Apache-2.0)
+      https://github.com/hexgrad/misaki
+      the English words and their phonemes that Kokoro was trained on, read by the grapheme-to-phoneme step of the Windows and Linux app's voice (ADR 0166, slice 8b), downloaded with the model and never bundled; fetched at this commit and checked against the size and SHA-256 of each file
+      license: the LICENSE file of the repository at that commit, the Apache License 2.0 (read on 2026-12-06)
   ONNX Runtime (microsoft/onnxruntime, the onnxruntime wheel of the Python Package Index) 1.32.0  (MIT)
       https://onnxruntime.ai
       the runtime that runs the two voice models on the Windows and Linux app, loaded at run time by `ort` from a library the person installs with the models; fetched as the project's own wheel for the system (Windows and Linux, x86-64 and Arm64), checked against its size and SHA-256, and only the library, its LICENSE and its ThirdPartyNotices.txt are taken out of it and kept together
@@ -3222,6 +3230,10 @@ Speech models, dictionaries and pronunciation tables (9)
       https://huggingface.co/pipecat-ai/smart-turn-v3
       the end-of-turn model of the voice loop on the Windows and Linux app (ADR 0166, slice 8a), run by the ONNX Runtime; downloaded after the person presses Install and never bundled; fetched at this commit and checked against its size and SHA-256 (`apps/desktop/crates/soyeht-voice-models/src/catalogue.rs`)
       license: the model card metadata (license: bsd-2-clause) and the LICENSE file of the upstream pipecat-ai/smart-turn repository, a BSD 2-Clause notice of Daily (read on 2026-12-05)
+  Whisper small ONNX, int8 (onnx-community/whisper-small; weights of openai/whisper-small) 36050c46d777d46dc4b5f43f6d90574fc38f8732  (MIT)
+      https://github.com/openai/whisper
+      the recognizer of the voice loop on the Windows and Linux app (ADR 0166, slice 8b), run by the ONNX Runtime; the encoder, the decoder with its cache, the tokenizer and two small configuration files, downloaded after the person presses Install and never bundled; fetched at this commit of the export repository and checked against the size and SHA-256 of each file (`apps/desktop/crates/soyeht-voice-models/src/speech_catalogue.rs`)
+      license: the README of github.com/openai/whisper, which releases the code and the model weights under the MIT License (read on 2026-12-06); the Hugging Face card of openai/whisper-small says Apache-2.0 and the export repository's card names no license, both permissive and both allowing commercial use
 
 2. License and notice texts
 
@@ -3235,13 +3247,16 @@ Used by: androidx.activity:activity-compose 1.9.3, androidx.camera:camera-camera
     androidx.work:work-runtime 2.7.0, async-http-client 1.36.2, codespan-reporting 0.13.1,
     com.google.zxing:core 3.5.3, compress-nio 1.4.2, cpal 0.18.2, gethostname 1.1.0, glutin_wgl_sys
     0.6.1, hummingbird 2.16.0, hummingbird-websocket 2.6.0, Kokoro English pronunciation
-    dictionaries (us_gold, us_silver), Kokoro-82M CoreML (aufklarer/Kokoro-82M-CoreML), Kotlin
-    standard library, AndroidX, Room, Firebase components, Datatransport, OkHttp and Okio libraries
-    (transitive), mlx-swift 0.31.6, net.java.dev.jna:jna 5.14.0, ring 0.17.14, ryu 1.0.23, self_cell
-    1.3.0, similar 3.2.0, spirv 0.4.0+sdk-1.4.341.0, stacksafe 0.1.4, stacksafe-macro 0.1.4,
-    swift-algorithms 1.2.1, swift-argument-parser 1.8.2, swift-asn1 1.7.3, swift-async-algorithms
-    1.1.7, swift-atomics 1.3.1, swift-certificates 1.21.0, swift-collections 1.7.2,
-    swift-configuration 1.2.2, swift-crypto 4.5.2, swift-distributed-tracing 1.5.0,
+    dictionaries (us_gold, us_silver), Kokoro-82M CoreML (aufklarer/Kokoro-82M-CoreML), Kokoro-82M
+    v1.0 ONNX, 8-bit (onnx-community/Kokoro-82M-v1.0-ONNX; weights of hexgrad/Kokoro-82M)
+    1939ad2a8e416c0acfeecc08a694d14ef25f2231, Kotlin standard library, AndroidX, Room, Firebase
+    components, Datatransport, OkHttp and Okio libraries (transitive), misaki pronunciation lists
+    (hexgrad/misaki: us_gold, us_silver, gb_gold, gb_silver)
+    fba1236595f2d2bf21d414ba6e57d25256afada3, mlx-swift 0.31.6, net.java.dev.jna:jna 5.14.0, ring
+    0.17.14, ryu 1.0.23, self_cell 1.3.0, similar 3.2.0, spirv 0.4.0+sdk-1.4.341.0, stacksafe 0.1.4,
+    stacksafe-macro 0.1.4, swift-algorithms 1.2.1, swift-argument-parser 1.8.2, swift-asn1 1.7.3,
+    swift-async-algorithms 1.1.7, swift-atomics 1.3.1, swift-certificates 1.21.0, swift-collections
+    1.7.2, swift-configuration 1.2.2, swift-crypto 4.5.2, swift-distributed-tracing 1.5.0,
     swift-http-structured-headers 1.7.0, swift-http-types 1.8.0, swift-huggingface 0.13.0,
     swift-jinja 2.5.1, swift-log 1.16.1, swift-markdown 0.9.0, swift-metrics 2.12.0, swift-nio
     2.104.0, swift-nio-extras 1.35.1, swift-nio-http2 1.46.0, swift-nio-ssl 2.37.5,
@@ -6932,17 +6947,18 @@ Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.3
     webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, weedle2 5.0.0, weezl 0.1.12, wgpu 29.0.3,
     wgpu-core 29.0.3, wgpu-core-deps-apple 29.0.3, wgpu-core-deps-emscripten 29.0.3,
     wgpu-core-deps-windows-linux-android 29.0.3, wgpu-hal 29.0.3, wgpu-naga-bridge 29.0.3,
-    wgpu-types 29.0.3, which 6.0.3, whisperkit 1.1.0, winapi 0.3.9, winapi-i686-pc-windows-gnu
-    0.4.0, winapi-util 0.1.11, winapi-x86_64-pc-windows-gnu 0.4.0, windows-capture 1.5.0, winnow
-    0.7.15, winnow 1.0.4, winsafe 0.0.19, wio 0.2.2, wit-bindgen 0.57.1, x11 2.21.0, x11-clipboard
-    0.9.3, x11rb 0.13.2, x11rb-protocol 0.13.2, xcb 1.7.1, xcursor 0.3.11, xim-ctext 0.3.0,
-    xim-parser 0.2.1, xkbcommon 0.8.0, xkeysym 0.2.1, xmlwriter 0.1.0, y4m 0.8.0, yazi 0.2.1,
-    yeslogic-fontconfig-sys 6.0.1, yyjson 0.12.0, zbus 5.19.0, zbus-lockstep 0.5.2,
-    zbus-lockstep-macros 0.5.2, zbus_macros 5.19.0, zbus_names 4.3.4, zbus_xml 5.2.1, zcheapstr
-    1.1.0, zed-font-kit 0.14.1-zed, zed-xim 0.4.0-zed, zeno 0.3.3, zerocopy 0.8.62, zerocopy 0.8.63,
-    zerocopy-derive 0.8.62, zerocopy-derive 0.8.63, zeroize 1.9.0, zeroize 1.9.1, zeroize_derive
-    1.5.0, zip 9.9.0, zmij 1.0.23, zune-core 0.5.3, zune-inflate 0.2.54, zune-jpeg 0.5.15, zvariant
-    5.15.0, zvariant_derive 5.15.0, zvariant_utils 4.2.0
+    wgpu-types 29.0.3, which 6.0.3, Whisper small ONNX, int8 (onnx-community/whisper-small; weights
+    of openai/whisper-small) 36050c46d777d46dc4b5f43f6d90574fc38f8732, whisperkit 1.1.0, winapi
+    0.3.9, winapi-i686-pc-windows-gnu 0.4.0, winapi-util 0.1.11, winapi-x86_64-pc-windows-gnu 0.4.0,
+    windows-capture 1.5.0, winnow 0.7.15, winnow 1.0.4, winsafe 0.0.19, wio 0.2.2, wit-bindgen
+    0.57.1, x11 2.21.0, x11-clipboard 0.9.3, x11rb 0.13.2, x11rb-protocol 0.13.2, xcb 1.7.1, xcursor
+    0.3.11, xim-ctext 0.3.0, xim-parser 0.2.1, xkbcommon 0.8.0, xkeysym 0.2.1, xmlwriter 0.1.0, y4m
+    0.8.0, yazi 0.2.1, yeslogic-fontconfig-sys 6.0.1, yyjson 0.12.0, zbus 5.19.0, zbus-lockstep
+    0.5.2, zbus-lockstep-macros 0.5.2, zbus_macros 5.19.0, zbus_names 4.3.4, zbus_xml 5.2.1,
+    zcheapstr 1.1.0, zed-font-kit 0.14.1-zed, zed-xim 0.4.0-zed, zeno 0.3.3, zerocopy 0.8.62,
+    zerocopy 0.8.63, zerocopy-derive 0.8.62, zerocopy-derive 0.8.63, zeroize 1.9.0, zeroize 1.9.1,
+    zeroize_derive 1.5.0, zip 9.9.0, zmij 1.0.23, zune-core 0.5.3, zune-inflate 0.2.54, zune-jpeg
+    0.5.15, zvariant 5.15.0, zvariant_derive 5.15.0, zvariant_utils 4.2.0
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

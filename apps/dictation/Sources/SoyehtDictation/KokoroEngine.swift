@@ -1,6 +1,7 @@
 import Foundation
 @preconcurrency import KokoroTTS
 import SoyehtClient
+import SoyehtProtocol
 
 /// Kokoro-82M (an 82-million-parameter StyleTTS 2 model) as the FP16 CoreML bundle of
 /// `aufklarer/Kokoro-82M-CoreML`, speaking English on this device. It is opt-in: it runs after a
@@ -26,7 +27,7 @@ public enum KokoroEngine {
   ]
 
   /// The silence between two pieces of one text.
-  private static let gap = 0.12
+  private static let gap = ClientPolicy.voiceKokoroGapSeconds
 
   /// The model card states Apache-2.0 for the weights, the grapheme-to-phoneme models and the
   /// English dictionaries.

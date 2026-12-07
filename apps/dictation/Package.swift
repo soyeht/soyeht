@@ -7,6 +7,7 @@ let package = Package(
     products: [.library(name: "SoyehtDictation", targets: ["SoyehtDictation"])],
     dependencies: [
         .package(path: "../shared"),
+        .package(path: "../../contracts/swift"),
         .package(
             url: "https://github.com/soniqo/speech-swift",
             revision: "2723d1c2754fae2921fd4c475eb2594e88f7de39"),
@@ -16,6 +17,7 @@ let package = Package(
             name: "SoyehtDictation",
             dependencies: [
                 .product(name: "SoyehtClient", package: "shared"),
+                .product(name: "SoyehtProtocol", package: "swift"),
                 .product(name: "AudioCommon", package: "speech-swift"),
                 .product(name: "KokoroTTS", package: "speech-swift"),
                 .product(name: "NemotronStreamingASR", package: "speech-swift"),

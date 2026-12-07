@@ -293,9 +293,25 @@ def kokoro_voices():
     return voices
 
 
+def saved():
+    """A configuration as a client saves it: the Apple clients' `Codable` shape, an empty value left out."""
+    full = {
+        "id": "cloud.full", "name": "Full", "baseURL": "https://api.example.com/v1",
+        "transcriptionModel": "whisper-1", "speechModel": "tts-1", "voices": ["alloy", "echo"],
+        "languages": ["en-US", "pt-BR"], "requiresKey": True, "termsURL": "https://example.com/terms",
+    }
+    minimal = {
+        "id": "cloud.minimal", "name": "Minimal", "baseURL": "http://localhost:8880/v1",
+        "voices": [], "languages": ["en-US"], "requiresKey": False,
+        "speechModel": "kokoro",
+    }
+    return [full, minimal]
+
+
 DATA = {
     "policy": "x-clientPolicy.voice",
     "configurations": configurations(),
+    "saved": saved(),
     "credentials": credentials(),
     "requests": requests(),
     "primaryLanguages": [

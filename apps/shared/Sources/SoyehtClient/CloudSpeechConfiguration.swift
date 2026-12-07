@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 
 /// A cloud provider the person added: a base URL, the models it offers and a key, over the audio
 /// endpoints that several providers share (`/audio/transcriptions` and `/audio/speech`). A
@@ -6,9 +7,8 @@ import Foundation
 /// `ProviderKeyVault` under `id`.
 public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendable {
   /// Common languages offered when the person does not choose their own.
-  public static let defaultLanguages = [
-    "en-US", "pt-BR", "es-ES", "fr-FR", "de-DE", "it-IT", "ja-JP", "ko-KR", "zh-CN",
-  ]
+  public static let defaultLanguages = ClientPolicy.voiceCloudDefaultLanguages
+    .split(separator: "|").map(String.init)
 
   /// Names the provider in the catalogue and the vault, for example `cloud.my-provider`.
   public let id: String

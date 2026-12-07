@@ -454,6 +454,36 @@
       "transcriptionEndpoint": "HTTPS://speech.example.com/v1/audio/transcriptions"
     }
   ],
+  "saved": [
+    {
+      "id": "cloud.full",
+      "name": "Full",
+      "baseURL": "https://api.example.com/v1",
+      "transcriptionModel": "whisper-1",
+      "speechModel": "tts-1",
+      "voices": [
+        "alloy",
+        "echo"
+      ],
+      "languages": [
+        "en-US",
+        "pt-BR"
+      ],
+      "requiresKey": true,
+      "termsURL": "https://example.com/terms"
+    },
+    {
+      "id": "cloud.minimal",
+      "name": "Minimal",
+      "baseURL": "http://localhost:8880/v1",
+      "voices": [],
+      "languages": [
+        "en-US"
+      ],
+      "requiresKey": false,
+      "speechModel": "kokoro"
+    }
+  ],
   "credentials": [
     {
       "name": "the key of the provider",
