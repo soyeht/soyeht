@@ -13430,7 +13430,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "description": "Why the last build failed, a stable kind and never a message: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_near_edge`, `model_missing`, `model_checksum`, `package`, `picture`, `runtime`, `unreadable_frames`, `build_program_missing`, `build_failed`, `timed_out` or `interrupted` (the engine stopped while it ran). Present only in the state `failed`."
+          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_near_edge`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`. Present only in the state `failed`."
         },
         "packageHash": {
           "type": "string",
@@ -13873,7 +13873,7 @@
         },
         "data": {
           "$ref": "#/$defs/AttachmentRef",
-          "description": "The bytes from `offset`, at most `length` and at most `attachmentPayloadBytes`, as attachment frames before this response. Fewer than asked (none at the end of the file) is not an error."
+          "description": "The bytes from `offset`, at most `length` and at most `attachmentPayloadBytes`, as attachment frames before this response: fewer than asked at the end of the file, and always at least one byte, since a read at or past the end is `invalid_params`."
         }
       },
       "required": [

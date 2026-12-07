@@ -675,4 +675,59 @@ mod tests {
         drop(core);
         std::fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn work_posted_by_a_running_job_is_applied_in_order_and_does_not_end_the_jobs_key() {
+        let (mut core, directory) = core();
+        let (release, gate) = mpsc::channel::<()>();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let posts = core.posts();
+        let (posted, ended) = (Arc::clone(&order), Arc::clone(&order));
+        core.spawn_background(
+            "test.posting:1".into(),
+            move || {
+                for number in 0..3 {
+                    let seen = Arc::clone(&posted);
+                    posts.post(format!("test.post:{number}"), move |_| {
+                        seen.lock().unwrap().push(format!("post {number}"));
+                        Ok(())
+                    });
+                }
+                gate.recv_timeout(Duration::from_secs(30)).ok();
+                Ok(())
+            },
+            move |_, result| {
+                result.unwrap();
+                ended.lock().unwrap().push("result".to_owned());
+                Ok(())
+            },
+        )
+        .unwrap();
+        // The posts are applied while the job still runs, and its key is still its own.
+        for _ in 0..500 {
+            core.apply_background();
+            if order.lock().unwrap().len() == 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*order.lock().unwrap(), ["post 0", "post 1", "post 2"]);
+        assert!(core.background.is_active("test.posting:1"));
+        assert!(!core.background.is_active("test.post:0"));
+        release.send(()).unwrap();
+        for _ in 0..500 {
+            core.apply_background();
+            if order.lock().unwrap().len() == 4 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            order.lock().unwrap().last().map(String::as_str),
+            Some("result")
+        );
+        assert!(!core.background.is_active("test.posting:1"));
+        drop(core);
+        std::fs::remove_dir_all(directory).ok();
+    }
 }

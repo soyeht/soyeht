@@ -209,11 +209,11 @@ result with the avatar.
 
 **`Avatar.build`** (`AvatarBuild`, in every `Avatar` and `avatar.changed` of an engine that builds):
 `state` is `none` (never built), `building`, `ready` or `failed`, an open string that a client reads as
-`failed` when it is another. A `failed` build has `failure`, a stable kind and never a message: the
-program's own `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_near_edge`, `model_missing`,
-`model_checksum`, `model_download`, `package`, `picture`, `runtime` or `io`, and the engine's
-`unreadable_frames`, `build_program_missing`, `build_failed` (anything else the program says), `timed_out`
-and `interrupted`. A `ready` build has `packageHash` and `files`.
+`failed` when it is another. A `failed` build has `failure`, a stable kind and never a message: the program's own `missing_frame`,
+`frame_size`, `no_face`, `face_too_small`, `face_near_edge`, `model_missing`, `model_checksum`,
+`model_download`, `package`, `picture`, `runtime` and `io` (`soyeht_avatar_build::Error::KINDS`), and the
+engine's `build_program_missing`, `build_failed` (anything else the program says), `timed_out` and
+`interrupted`. A package whose read-back or hash does not check out is `package`. A `ready` build has `packageHash` and `files`.
 
 **The package hash** is the SHA-256 of the lines `path` then the SHA-256 of the file, of every file of the
 package (`avatar.json` among them) in the order of their paths. It names one package for ever: a build that
@@ -228,8 +228,8 @@ avatar when it is deleted.
   frame of `soyeht avatar frames` that the package uses. For `human_local` and `human_device`; an `agent` or
   a `chief` gets `forbidden_role` (the agent that makes the frames runs `soyeht avatar build` on its own
   folder and a person starts the engine's build). `framesFolder` is an absolute path that is a folder, or
-  `invalid_params`; an unknown avatar is `not_found`; an avatar whose build is running is `pane_busy`, as is
-  `avatar.delete` of it. The build runs as a background job of its own, never under the Core lock, in the
+  `invalid_params`; an unknown avatar is `not_found`; a build while any build is running (the engine builds one avatar at a time) is
+  `pane_busy`, as is `avatar.delete` of the avatar being built. The build runs as a background job of its own, never under the Core lock, in the
   `soyeht` program that is next to the engine (a program that is not there fails the build with
   `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds.
   The result and the end of the build are `avatar.changed` events; a build can be started again whatever

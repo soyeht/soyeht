@@ -327,3 +327,23 @@ fn the_build_of_an_avatar_is_kept_with_its_files_and_a_state_that_is_running() {
         Some(running)
     );
 }
+
+#[test]
+fn an_avatar_of_a_database_of_schema_39_reads_back_as_never_built() {
+    let profile = Profile::new();
+    drop(profile.store());
+    // The table as migration 038 made it: none of the build's columns.
+    profile
+        .connection()
+        .execute_batch(
+            "ALTER TABLE avatars DROP COLUMN build_state; ALTER TABLE avatars DROP COLUMN build_failure;
+             ALTER TABLE avatars DROP COLUMN package_hash; ALTER TABLE avatars DROP COLUMN package_files;
+             INSERT INTO avatars(id,name,kind,source_hash,created_at,created_seq)
+               VALUES ('old','Old','uploaded','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','2026-11-15T10:00:00Z',1);
+             PRAGMA user_version = 39;",
+        )
+        .unwrap();
+    let store = profile.store();
+    let old = avatars::get(&store, "old").unwrap().unwrap();
+    assert_eq!(old.build, Some(never_built()));
+}

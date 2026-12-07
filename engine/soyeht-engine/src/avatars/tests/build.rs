@@ -3,26 +3,62 @@
 
 use super::*;
 
+use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step};
+use soyeht_protocol::AvatarPackageFile;
+use std::sync::{Arc, Mutex, mpsc};
+
+/// What a program that builds can get wrong in the report it gives the engine.
+#[derive(Clone, Copy)]
+enum Defect {
+    WrongSha,
+    WrongSize,
+    OutOfTheFolder,
+    Absolute,
+    NoDocument,
+    TooManyFiles,
+    WrongHash,
+}
+
 /// A program that makes a package of two files, or fails with a kind, and reports steps.
 struct StandIn {
     fails: Option<&'static str>,
     /// What the package holds, so two builds make two packages.
     payload: Vec<u8>,
+    defect: Option<Defect>,
+    /// The build waits for a message here after its first step.
+    gate: Option<Mutex<mpsc::Receiver<()>>>,
 }
 
-impl crate::avatar_builder::AvatarBuilder for StandIn {
+impl StandIn {
+    fn new(fails: Option<&'static str>, payload: Vec<u8>) -> Self {
+        Self {
+            fails,
+            payload,
+            defect: None,
+            gate: None,
+        }
+    }
+}
+
+impl AvatarBuilder for StandIn {
     fn build(
         &self,
-        job: &crate::avatar_builder::BuildJob,
-        step: &mut dyn FnMut(crate::avatar_builder::Step),
-    ) -> std::result::Result<crate::avatar_builder::BuildReport, &'static str> {
-        for done in 1..=2 {
-            step(crate::avatar_builder::Step {
-                stage: "frame".into(),
-                done,
-                total: 3,
-            });
+        job: &BuildJob,
+        step: &(dyn Fn(Step) + Sync),
+    ) -> std::result::Result<BuildReport, &'static str> {
+        let at = |done| Step {
+            stage: "frame".into(),
+            done,
+            total: 3,
+        };
+        step(at(1));
+        if let Some(gate) = &self.gate {
+            gate.lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap();
         }
+        step(at(2));
         assert!(job.frames.is_dir() && job.source.is_file());
         if let Some(kind) = self.fails {
             return Err(kind);
@@ -32,23 +68,54 @@ impl crate::avatar_builder::AvatarBuilder for StandIn {
         let mut files = Vec::new();
         for (path, bytes) in [("avatar.json", &document), ("eyes/half.png", &self.payload)] {
             std::fs::write(job.out.join(path), bytes).unwrap();
-            files.push(soyeht_protocol::AvatarPackageFile {
+            files.push(AvatarPackageFile {
                 path: path.into(),
                 bytes: bytes.len().to_string(),
                 sha256: hex_digest(bytes),
             });
         }
-        Ok(crate::avatar_builder::BuildReport {
-            hash: hex_digest(&self.payload),
-            files,
-        })
+        let listed = |path: &str, bytes: &[u8]| AvatarPackageFile {
+            path: path.into(),
+            bytes: bytes.len().to_string(),
+            sha256: hex_digest(bytes),
+        };
+        match self.defect {
+            None | Some(Defect::WrongHash) => {}
+            Some(Defect::WrongSha) => files[1].sha256 = hex_digest(b"another file"),
+            Some(Defect::WrongSize) => files[1].bytes = "1".into(),
+            // A file that is there, in the avatar's folder, and is not the package's.
+            Some(Defect::OutOfTheFolder) => {
+                files.push(listed(
+                    "../source.png",
+                    &std::fs::read(&job.source).unwrap(),
+                ));
+            }
+            Some(Defect::Absolute) => files.push(listed(
+                job.source.to_str().unwrap(),
+                &std::fs::read(&job.source).unwrap(),
+            )),
+            Some(Defect::NoDocument) => {
+                files.remove(0);
+            }
+            Some(Defect::TooManyFiles) => {
+                for number in 0..soyeht_avatar::MAX_FILES {
+                    std::fs::write(job.out.join(format!("{number}.png")), &document).unwrap();
+                    files.push(listed(&format!("{number}.png"), &document));
+                }
+            }
+        }
+        let hash = match self.defect {
+            Some(Defect::WrongHash) => "0".repeat(64),
+            _ => crate::avatars::build::package_hash(&files),
+        };
+        Ok(BuildReport { hash, files })
     }
 }
 
-struct Builds(std::sync::Arc<StandIn>);
+struct Builds(Arc<StandIn>);
 
 impl crate::hooks::Hooks for Builds {
-    fn avatar_builder(&self) -> Option<std::sync::Arc<dyn crate::avatar_builder::AvatarBuilder>> {
+    fn avatar_builder(&self) -> Option<Arc<dyn AvatarBuilder>> {
         Some(self.0.clone())
     }
 }
@@ -56,8 +123,11 @@ impl crate::hooks::Hooks for Builds {
 impl Rig {
     /// The engine builds with `payload` in its package, or fails with `fails`.
     fn builds(&mut self, fails: Option<&'static str>, payload: Vec<u8>) {
-        self.core.hooks =
-            std::sync::Arc::new(Builds(std::sync::Arc::new(StandIn { fails, payload })));
+        self.builds_with(StandIn::new(fails, payload));
+    }
+
+    fn builds_with(&mut self, stand_in: StandIn) {
+        self.core.hooks = Arc::new(Builds(Arc::new(stand_in)));
     }
 
     fn build(&mut self, avatar: &str) -> Result<Value> {
@@ -101,7 +171,8 @@ fn a_build_makes_a_package_that_is_read_back_in_ranges_under_its_hash() {
     let build = rig.build_of(&avatar);
     assert_eq!(build["state"], "ready");
     let hash = build["packageHash"].as_str().unwrap().to_owned();
-    assert_eq!(hash, hex_digest(&payload));
+    let files: Vec<AvatarPackageFile> = serde_json::from_value(build["files"].clone()).unwrap();
+    assert_eq!(hash, crate::avatars::build::package_hash(&files));
     assert_eq!(build["files"].as_array().unwrap().len(), 2);
     assert!(build.get("failure").is_none());
     // The building state and then the ready one were both published.
@@ -261,13 +332,141 @@ fn a_build_that_was_running_when_the_engine_stopped_is_failed_as_interrupted_and
     assert_eq!(rig.build_of(&avatar)["state"], "ready");
 }
 
+/// Every package a program can report wrongly is refused as `package`, and nothing of it stays.
 #[test]
-fn each_step_the_build_reports_is_a_progress_event_and_none_is_written_to_the_log() {
+fn a_package_the_engine_cannot_check_is_refused_and_leaves_nothing_in_the_avatars_folder() {
     let mut rig = Rig::new();
     let avatar = rig.avatar("Sabio").avatar_id;
-    let (outbox, receiver) = outbox::channel();
-    std::mem::forget(receiver);
-    let watcher = rig.core.connect(true, true, outbox.clone()).unwrap();
+    let folder = rig.directory.join("avatars").join(&avatar);
+    for defect in [
+        Defect::WrongSha,
+        Defect::WrongSize,
+        Defect::OutOfTheFolder,
+        Defect::Absolute,
+        Defect::NoDocument,
+        Defect::TooManyFiles,
+        Defect::WrongHash,
+    ] {
+        let mut stand_in = StandIn::new(None, vec![9; 100]);
+        stand_in.defect = Some(defect);
+        rig.builds_with(stand_in);
+        rig.build(&avatar).unwrap();
+        let build = rig.build_of(&avatar);
+        assert_eq!(
+            (build["state"].as_str(), build["failure"].as_str()),
+            (Some("failed"), Some("package")),
+            "{}",
+            defect as u8
+        );
+        assert!(build.get("packageHash").is_none() && build.get("files").is_none());
+        let left: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, ["source.png"], "{}", defect as u8);
+    }
+    // The same program, right, is a package.
+    rig.builds(None, vec![9; 100]);
+    rig.build(&avatar).unwrap();
+    assert_eq!(rig.build_of(&avatar)["state"], "ready");
+}
+
+#[test]
+fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_starts() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    let folder = rig.directory.join("avatars").join(&avatar);
+    for name in ["package.building-one", "package.building-two", "package"] {
+        std::fs::create_dir_all(folder.join(name)).unwrap();
+    }
+    std::fs::write(folder.join("build-progress.json"), b"{}").unwrap();
+    let running = soyeht_protocol::AvatarBuild {
+        state: "building".into(),
+        failure: None,
+        package_hash: None,
+        files: None,
+    };
+    crate::ports::StorePort::mutate(&mut rig.core.store, "engine", "key", "avatar.build", |tx| {
+        soyeht_store::avatars::set_build_in(tx, &avatar, &running)?;
+        Ok((json!({}), vec![]))
+    })
+    .unwrap();
+    rig.restart();
+    assert_eq!(rig.build_of(&avatar)["failure"], "interrupted");
+    let mut left: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["source.png"]);
+}
+
+#[test]
+fn only_one_build_runs_at_a_time() {
+    let mut rig = Rig::new();
+    let (first, second) = (rig.avatar("One").avatar_id, rig.avatar("Two").avatar_id);
+    let running = soyeht_protocol::AvatarBuild {
+        state: "building".into(),
+        failure: None,
+        package_hash: None,
+        files: None,
+    };
+    crate::ports::StorePort::mutate(&mut rig.core.store, "engine", "key", "avatar.build", |tx| {
+        soyeht_store::avatars::set_build_in(tx, &first, &running)?;
+        Ok((json!({}), vec![]))
+    })
+    .unwrap();
+    assert_eq!(kind(&rig.build(&second)), ErrorKind::PaneBusy);
+    assert_eq!(rig.build_of(&second)["state"], "none");
+}
+
+/// The kinds of the engine are the kinds the contract lists.
+#[test]
+fn the_failure_kinds_of_the_engine_are_the_ones_the_contract_lists() {
+    let schema: Value = serde_json::from_str(soyeht_protocol::SCHEMA).unwrap();
+    let text = schema["$defs"]["AvatarBuild"]["properties"]["failure"]["description"]
+        .as_str()
+        .unwrap();
+    let list = text
+        .split("The kinds are: ")
+        .nth(1)
+        .and_then(|rest| rest.split(". Present").next())
+        .unwrap();
+    let mut listed: Vec<&str> = list
+        .split(", ")
+        .map(|kind| kind.trim_matches('`'))
+        .collect();
+    let mut engine: Vec<&str> = crate::avatars::build::FAILURE_KINDS.to_vec();
+    listed.sort_unstable();
+    engine.sort_unstable();
+    assert_eq!(listed, engine);
+}
+
+/// Frames the watcher was sent since the last call, as `(method, detail)`.
+async fn heard(receiver: &mut outbox::Receiver) -> Vec<(String, Value)> {
+    let mut found = Vec::new();
+    while let Ok(Ok(Some(packet))) =
+        tokio::time::timeout(std::time::Duration::from_millis(20), receiver.next()).await
+    {
+        if let soyeht_protocol::frame::Frame::Json(bytes) = packet.frame {
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            let method = value["method"].as_str().unwrap().to_owned();
+            found.push((method, value["params"].clone()));
+        }
+    }
+    found
+}
+
+/// The build on a thread of its own, as the engine runs it: the program is held at its first step
+/// while the lock is free and requests are answered, the step is published when the tick applies
+/// it, and the end follows the steps.
+#[tokio::test]
+async fn a_build_runs_on_its_own_thread_and_its_steps_arrive_before_its_end() {
+    let mut rig = Rig::new();
+    rig.core.background = crate::offload::Background::default();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    let (outbox, mut receiver) = outbox::channel();
+    let watcher = rig.core.connect(true, true, outbox).unwrap();
     rig.core
         .dispatch(
             &watcher,
@@ -275,17 +474,77 @@ fn each_step_the_build_reports_is_a_progress_event_and_none_is_written_to_the_lo
             "client":"watcher","clientVersion":"1","protocolVersion":1}}),
         )
         .unwrap();
-    // The watcher hears events from now on.
     rig.core.clients.get_mut(&watcher).unwrap().events = true;
-    let before = outbox.queued();
-    rig.builds(None, vec![4; 10]);
-    rig.build(&avatar).unwrap();
-    // The two changes of state were published at once; the steps wait for the tick like any
-    // result of a job, and are published then (what is queued is a count of bytes).
-    let states = outbox.queued();
-    assert!(states > before);
-    rig.core.apply_background();
-    assert!(outbox.queued() > states);
+    let (release, gate) = mpsc::channel();
+    let mut stand_in = StandIn::new(None, vec![4; 10]);
+    stand_in.gate = Some(Mutex::new(gate));
+    rig.builds_with(stand_in);
+    let started = rig.build(&avatar).unwrap();
+    assert_eq!(started["avatar"]["build"]["state"], "building");
+    // The program is blocked, yet the engine answers, and the build is running: its key is active.
+    assert!(
+        rig.core
+            .background
+            .is_active(&format!("avatar-build:{avatar}"))
+    );
+    assert_eq!(rig.build_of(&avatar)["state"], "building");
+    let mut first = Vec::new();
+    for _ in 0..500 {
+        rig.core.apply_background();
+        first.extend(heard(&mut receiver).await);
+        if first
+            .iter()
+            .any(|(method, _)| method == "avatar.build.progress")
+        {
+            break;
+        }
+    }
+    assert_eq!(rig.build_of(&avatar)["state"], "building");
+    release.send(()).unwrap();
+    let mut rest = Vec::new();
+    for _ in 0..500 {
+        rig.core.apply_background();
+        rest.extend(heard(&mut receiver).await);
+        if rig.build_of(&avatar)["state"] == "ready" && !rest.is_empty() {
+            break;
+        }
+    }
+    let all: Vec<_> = first
+        .into_iter()
+        .chain(rest)
+        .filter(|(method, _)| method != "auth.challenge")
+        .collect();
+    let seen: Vec<(String, Value)> = all
+        .iter()
+        .map(|(method, params)| {
+            let detail = match method.as_str() {
+                "avatar.build.progress" => json!([
+                    params["stage"],
+                    params["done"],
+                    params["total"],
+                    params["avatarId"]
+                ]),
+                _ => params["avatar"]["build"]["state"].clone(),
+            };
+            (method.clone(), detail)
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("avatar.changed".to_owned(), json!("building")),
+            (
+                "avatar.build.progress".to_owned(),
+                json!(["frame", 1, 3, avatar])
+            ),
+            (
+                "avatar.build.progress".to_owned(),
+                json!(["frame", 2, 3, avatar])
+            ),
+            ("avatar.changed".to_owned(), json!("ready")),
+        ]
+    );
+    // A step is not an event of the log.
     assert!(
         rig.core
             .store

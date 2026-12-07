@@ -25,7 +25,7 @@ pub fn declaration(
 }
 
 /// The program called `name` that is built and installed next to the engine; Windows adds `.exe`.
-pub(super) fn sibling_executable(name: &str) -> Result<PathBuf> {
+pub(crate) fn sibling_executable(name: &str) -> Result<PathBuf> {
     Ok(std::env::current_exe()
         .map_err(errors::io)?
         .with_file_name(name)

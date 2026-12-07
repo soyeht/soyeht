@@ -5,14 +5,14 @@
 //! itself (`soyeht avatar build`), run by the bounded runner with a deadline, so the ONNX runtime
 //! never loads into the engine and a crash of it cannot take the engine down. The Core lock is held
 //! for the two changes of state only (to `building`, then to `ready` or `failed`), never while the
-//! build runs. The build writes its package into `<avatar>/package.building` and the finished
+//! build runs. The build writes its package into a folder of its own, `<avatar>/package.building-<id>`, and the finished
 //! package replaces `<avatar>/package` only after every file was read back and checked against the
 //! hash and the SHA-256 the program reported, so the package a client reads is whole or is not there.
 //!
 //! - **State**: `Avatar.build` (`none`, `building`, `ready`, `failed`); a failure is a stable kind
 //!   and never a message. An engine that stops while a build runs fails it with the kind
 //!   `interrupted` when it starts again, so `building` is only ever a build that is running. The
-//!   build belongs to the avatar: one at a time, and an avatar that is being built is not deleted.
+//!   engine builds one avatar at a time, and an avatar that is being built is not deleted.
 //! - **Progress**: `avatar.build.progress`, not durable, one event for each step the program
 //!   reports in its progress file, which a thread of the job reads while the program runs.
 //! - **Reading**: `avatar.package.read` answers a range of one file of a ready package as an
@@ -28,20 +28,17 @@ use crate::{
     immutable_file::hex_digest,
     model,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use soyeht_platform::fs::read_regular_under;
 use soyeht_protocol::{
-    AttachmentRef, AvatarBuild, AvatarBuildParams, AvatarBuildResult, AvatarPackageReadParams,
-    AvatarPackageReadResult, event, limits, method,
+    AttachmentRef, AvatarBuild, AvatarBuildParams, AvatarBuildProgressEvent, AvatarBuildResult,
+    AvatarPackageFile, AvatarPackageReadParams, AvatarPackageReadResult, event, limits, method,
 };
 use soyeht_store::avatars as library;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
+    sync::Arc,
 };
 use uuid::Uuid;
 
@@ -57,9 +54,9 @@ const BUILDING_STATE: &str = "building";
 const READY: &str = "ready";
 const FAILED: &str = "failed";
 
-/// The kinds a failure may have, which the contract lists. The program reports the first twelve;
-/// the engine itself finds the rest.
-const FAILURE_KINDS: [&str; 17] = [
+/// The kinds a failure may have, which the contract lists. The program reports the first twelve
+/// (`soyeht_avatar_build::Error::KINDS`); the engine itself finds the rest.
+pub(crate) const FAILURE_KINDS: [&str; 16] = [
     "missing_frame",
     "frame_size",
     "no_face",
@@ -72,7 +69,6 @@ const FAILURE_KINDS: [&str; 17] = [
     "picture",
     "runtime",
     "io",
-    "unreadable_frames",
     "build_program_missing",
     "build_failed",
     "timed_out",
@@ -130,10 +126,13 @@ pub(crate) fn is_building(avatar: &soyeht_protocol::Avatar) -> bool {
 pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
     let request: AvatarBuildParams = model::typed_params(params)?;
     let avatar = stored_avatar(core, &request.avatar_id)?;
-    if is_building(&avatar) {
-        return Err(errors::pane_busy(
-            "A build of this avatar is already running",
-        ));
+    // One build at a time: it is CPU work of seconds, and a second would only slow the first.
+    if library::list(&core.store)
+        .map_err(errors::storage)?
+        .iter()
+        .any(is_building)
+    {
+        return Err(errors::pane_busy("A build is already running"));
     }
     let frames = PathBuf::from(&request.frames_folder);
     if !frames.is_absolute() {
@@ -163,6 +162,11 @@ fn changed_with(avatar: &soyeht_protocol::Avatar, build: AvatarBuild) -> soyeht_
     }
 }
 
+/// The key of the job that builds for an avatar.
+fn job_key(avatar_id: &str) -> String {
+    format!("avatar-build:{avatar_id}")
+}
+
 /// Starts the job that builds. A job that cannot start fails the build at once.
 fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
     let directory = avatar_directory(core, avatar_id);
@@ -170,7 +174,7 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
         data: core.directory.clone(),
         source: directory.join(super::SOURCE_FILE),
         frames,
-        out: directory.join(BUILDING),
+        out: directory.join(format!("{BUILDING}-{}", Uuid::new_v4())),
         progress_file: directory.join(PROGRESS_FILE),
     };
     let builder = core
@@ -180,8 +184,14 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
     let posts = core.posts();
     let id = avatar_id.to_owned();
     let (worker_id, applied_id) = (id.clone(), id.clone());
-    // A key of its own: one that failed is held back for a while, and a build must not be.
-    let key = format!("avatar-build:{id}:{}", Uuid::new_v4());
+    let key = job_key(avatar_id);
+    // A key that is held back (a job of it failed to apply a moment ago) would drop the job without
+    // a word, and the state would say `building` for ever.
+    if !core.background.accepts(&key) {
+        soyeht_platform::log::event("engine.avatar_build_not_started", &[("kind", "held_back")]);
+        record(core, &id, failed("build_failed"));
+        return;
+    }
     core.background.run_alone(&key);
     let started = core.spawn_background(
         key,
@@ -200,14 +210,22 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
                     failed("build_failed")
                 }
             };
-            finish(core, &applied_id, build)
+            // Recorded or logged, never an error of the job: a job that failed to apply would hold
+            // its key back and keep a record of it for ever.
+            record(core, &applied_id, build);
+            Ok(())
         },
     );
     if let Err(error) = started {
         soyeht_platform::log::failure("engine.avatar_build_not_started", &error);
-        if let Err(error) = finish(core, &id, failed("build_failed")) {
-            soyeht_platform::log::failure("engine.avatar_build_not_recorded", &error);
-        }
+        record(core, &id, failed("build_failed"));
+    }
+}
+
+/// `finish`, with a failure to record it logged.
+fn record(core: &mut Core, avatar_id: &str, build: AvatarBuild) {
+    if let Err(error) = finish(core, avatar_id, build) {
+        soyeht_platform::log::failure("engine.avatar_build_not_recorded", &error);
     }
 }
 
@@ -221,25 +239,31 @@ fn run(
     posts: &crate::offload::Posts,
 ) -> std::result::Result<BuildReport, &'static str> {
     // The package of an earlier build goes at once: the state says `building`, and a build that
-    // fails leaves none.
+    // fails leaves none. So does the folder an earlier build left when the engine stopped.
     remove(&directory.join(PACKAGE));
-    remove(&job.out);
+    sweep(directory);
     remove(&job.progress_file);
-    let posted = AtomicU32::new(0);
+    let posted = std::sync::atomic::AtomicU32::new(0);
     let post = |step: Step| {
-        let number = posted.fetch_add(1, Ordering::Relaxed);
-        let params = json!({
-            "avatarId": avatar_id,
-            "stage": step.stage,
-            "done": step.done,
-            "total": step.total,
+        let number = posted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let event = AvatarBuildProgressEvent {
+            avatar_id: avatar_id.to_owned(),
+            stage: step.stage,
+            done: step.done,
+            total: step.total,
+        };
+        let key = format!("avatar-build-progress:{avatar_id}:{number}");
+        posts.post(key, move |core| {
+            // A client that is not told is no reason to hold a key back: it is logged.
+            let told = model::to_value(&event)
+                .and_then(|params| core.transient_event(event::AVATAR_BUILD_PROGRESS, params));
+            if let Err(error) = told {
+                soyeht_platform::log::failure("engine.avatar_build_progress_not_sent", &error);
+            }
+            Ok(())
         });
-        posts.post(
-            format!("avatar-build-progress:{avatar_id}:{number}"),
-            move |core| core.transient_event(event::AVATAR_BUILD_PROGRESS, params),
-        );
     };
-    let outcome = builder.build(job, &mut |step| post(step));
+    let outcome = builder.build(job, &post);
     remove(&job.progress_file);
     let report = match outcome {
         Ok(report) => report,
@@ -248,9 +272,10 @@ fn run(
             return Err(kind);
         }
     };
-    if let Err(kind) = verify(&job.out, &report) {
+    if let Err(reason) = verify(&job.out, &report) {
+        soyeht_platform::log::event("engine.avatar_package_refused", &[("kind", reason)]);
         remove(&job.out);
-        return Err(kind);
+        return Err("package");
     }
     let package = directory.join(PACKAGE);
     if let Err(error) = fs::rename(&job.out, &package) {
@@ -259,6 +284,20 @@ fn run(
         return Err("build_failed");
     }
     Ok(report)
+}
+
+/// Removes every folder a build made in the avatar's folder (`package.building-<id>`): at the start
+/// of a build and when the engine starts, since a program that outlives the engine may be writing
+/// in one until it ends.
+fn sweep(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(BUILDING) {
+            remove(&entry.path());
+        }
+    }
 }
 
 fn remove(path: &Path) {
@@ -274,8 +313,24 @@ fn remove(path: &Path) {
     }
 }
 
-/// Reads every file the program listed back and checks its size and its SHA-256: the engine does
-/// not publish a package it has not seen whole.
+/// The hash of a package: the SHA-256 of the lines `path`, then the SHA-256 of the file, of every
+/// file in the order of their paths (contract 19 section 7).
+pub(crate) fn package_hash(files: &[AvatarPackageFile]) -> String {
+    let mut lines: Vec<(&str, &str)> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.sha256.as_str()))
+        .collect();
+    lines.sort_unstable();
+    let listing: String = lines
+        .iter()
+        .map(|(path, sha256)| format!("{path}\n{sha256}\n"))
+        .collect();
+    hex_digest(listing.as_bytes())
+}
+
+/// Reads every file the program listed back and checks its size and its SHA-256, and that the hash
+/// it reported is the hash of that listing: the engine does not publish a package it has not seen
+/// whole. The reason it is refused is a fixed word, for the log.
 fn verify(out: &Path, report: &BuildReport) -> std::result::Result<(), &'static str> {
     let plain = |path: &str| {
         !path.is_empty()
@@ -284,22 +339,33 @@ fn verify(out: &Path, report: &BuildReport) -> std::result::Result<(), &'static 
                 .all(|part| matches!(part, Component::Normal(_)))
     };
     let listed = report.files.len();
-    if report.hash.len() != 64
-        || listed == 0
-        || listed > soyeht_avatar::MAX_FILES + 1
-        || !report.files.iter().any(|f| f.path == "avatar.json")
-    {
-        return Err("package");
+    if listed == 0 || listed > soyeht_avatar::MAX_FILES + 1 {
+        return Err("file_count");
+    }
+    if !report.files.iter().any(|f| f.path == "avatar.json") {
+        return Err("no_document");
+    }
+    let mut paths: Vec<&str> = report.files.iter().map(|f| f.path.as_str()).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    if paths.len() != listed {
+        return Err("repeated_path");
     }
     for file in &report.files {
         if !plain(&file.path) {
-            return Err("package");
+            return Err("path");
         }
         let bytes = read_regular_under(out, Path::new(&file.path), MAX_FILE_BYTES)
-            .map_err(|_| "package")?;
-        if bytes.len().to_string() != file.bytes || hex_digest(&bytes) != file.sha256 {
-            return Err("package");
+            .map_err(|_| "unreadable")?;
+        if bytes.len().to_string() != file.bytes {
+            return Err("size");
         }
+        if hex_digest(&bytes) != file.sha256 {
+            return Err("sha256");
+        }
+    }
+    if package_hash(&report.files) != report.hash {
+        return Err("hash");
     }
     Ok(())
 }
@@ -317,8 +383,10 @@ fn finish(core: &mut Core, avatar_id: &str, build: AvatarBuild) -> Result<()> {
     })
 }
 
-/// Fails the builds a stop of the engine cut short, with the kind `interrupted`. It runs as the
-/// engine opens, before any client is connected.
+/// Fails the builds a stop of the engine cut short, with the kind `interrupted`, and removes what
+/// they left: the folders of the build, the progress file and a package that was moved into place
+/// a moment before the stop (the state never said `ready`). It runs as the engine opens, before any
+/// client is connected.
 pub(crate) fn interrupt_builds(core: &mut Core) {
     let stuck = match library::list(&core.store) {
         Ok(all) => all.into_iter().filter(is_building).collect::<Vec<_>>(),
@@ -331,10 +399,11 @@ pub(crate) fn interrupt_builds(core: &mut Core) {
         }
     };
     for avatar in stuck {
-        if let Err(error) = finish(core, &avatar.avatar_id, failed("interrupted")) {
-            soyeht_platform::log::failure("engine.avatar_build_sweep_failed", &error);
-        }
-        remove(&avatar_directory(core, &avatar.avatar_id).join(BUILDING));
+        record(core, &avatar.avatar_id, failed("interrupted"));
+        let directory = avatar_directory(core, &avatar.avatar_id);
+        sweep(&directory);
+        remove(&directory.join(PACKAGE));
+        remove(&directory.join(PROGRESS_FILE));
     }
 }
 

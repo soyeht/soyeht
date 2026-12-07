@@ -1,44 +1,60 @@
 //! The program that builds: the `soyeht` command line the engine ships next to itself.
 
 use super::kind_named;
+use crate::agents::mcp::sibling_executable;
 use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step};
 use serde_json::Value;
 use soyeht_platform::log;
 use soyeht_process::Limits;
 use soyeht_protocol::AvatarPackageFile;
-use std::{fs, path::PathBuf, process::Command, thread, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
 
 /// How long a build may run before it is ended; it takes seconds, so this is a stuck one.
 const DEADLINE: Duration = Duration::from_secs(600);
 /// How often the progress file is read while the program runs.
-const POLL: Duration = Duration::from_millis(250);
+const POLL: Duration = Duration::from_millis(100);
 /// What the program may print on standard output: its report.
 const REPORT_BYTES: usize = 256 * 1024;
 /// The longest stage name taken from the program.
 const STAGE_CHARS: usize = 32;
 
-/// Builds with `soyeht`; `program` is where it is when it is not next to the engine (a test).
-#[derive(Default)]
+/// Builds with `soyeht`; `program` is where it is when it is not next to the engine (a test), and
+/// `deadline` is how long it may run.
 pub(crate) struct CliBuilder {
     program: Option<PathBuf>,
+    deadline: Duration,
+}
+
+impl Default for CliBuilder {
+    fn default() -> Self {
+        Self {
+            program: None,
+            deadline: DEADLINE,
+        }
+    }
 }
 
 /// The program's file: `soyeht` in the folder of the engine's own executable.
 fn program() -> Option<PathBuf> {
-    let name = if cfg!(windows) {
-        "soyeht.exe"
-    } else {
-        "soyeht"
-    };
-    let Ok(engine) = std::env::current_exe() else {
-        return None;
-    };
-    let path = engine.parent()?.join(name);
-    path.is_file().then_some(path)
+    match sibling_executable("soyeht") {
+        Ok(path) if path.is_file() => Some(path),
+        Ok(_) => None,
+        Err(error) => {
+            log::failure("engine.avatar_build_program_unknown", &error);
+            None
+        }
+    }
 }
 
 /// The step the progress file holds, when it holds one: the program writes it whole, in one rename.
-fn step_of(file: &std::path::Path) -> Option<Step> {
+fn step_of(file: &Path) -> Option<Step> {
     let Ok(bytes) = fs::read(file) else {
         return None;
     };
@@ -85,11 +101,29 @@ fn report_of(stdout: &[u8]) -> Option<BuildReport> {
     })
 }
 
+/// Calls `step` for each new step the progress file shows, until `stop` is raised and once more.
+fn watch(file: &Path, stop: &AtomicBool, step: &(dyn Fn(Step) + Sync)) {
+    let mut last: Option<(String, u32)> = None;
+    let mut look = || {
+        if let Some(now) = step_of(file)
+            && last.as_ref() != Some(&(now.stage.clone(), now.done))
+        {
+            last = Some((now.stage.clone(), now.done));
+            step(now);
+        }
+    };
+    while !stop.load(Ordering::Acquire) {
+        look();
+        thread::sleep(POLL);
+    }
+    look();
+}
+
 impl AvatarBuilder for CliBuilder {
     fn build(
         &self,
         job: &BuildJob,
-        step: &mut dyn FnMut(Step),
+        step: &(dyn Fn(Step) + Sync),
     ) -> Result<BuildReport, &'static str> {
         let program = self
             .program
@@ -108,35 +142,27 @@ impl AvatarBuilder for CliBuilder {
             .arg(&job.out)
             .arg("--progress-file")
             .arg(&job.progress_file);
+        // The program runs on the thread of the job, which is the one the bounded runner checks;
+        // a thread beside it reads the steps.
+        let stop = AtomicBool::new(false);
         let ran = thread::scope(|scope| {
-            let running = scope
-                .spawn(move || soyeht_process::run(command, Limits::new(DEADLINE, REPORT_BYTES)));
-            let mut last: Option<(String, u32)> = None;
-            let mut poll = |step: &mut dyn FnMut(Step)| {
-                if let Some(now) = step_of(&job.progress_file)
-                    && last.as_ref() != Some(&(now.stage.clone(), now.done))
-                {
-                    last = Some((now.stage.clone(), now.done));
-                    step(now);
-                }
-            };
-            while !running.is_finished() {
-                poll(step);
-                thread::sleep(POLL);
+            let watcher = scope.spawn(|| watch(&job.progress_file, &stop, step));
+            let ran = soyeht_process::run(command, Limits::new(self.deadline, REPORT_BYTES));
+            stop.store(true, Ordering::Release);
+            if watcher.join().is_err() {
+                log::event("engine.avatar_build_steps_stopped", &[]);
             }
-            poll(step);
-            running.join()
+            ran
         });
         match ran {
-            Ok(Ok(output)) if output.success() => report_of(&output.stdout).ok_or("build_failed"),
-            Ok(Ok(output)) => Err(failure_kind(&output.stderr)),
-            Ok(Err(soyeht_process::Error::TimedOut { .. })) => Err("timed_out"),
-            Ok(Err(error)) => {
+            Ok(output) if output.success() => report_of(&output.stdout).ok_or_else(|| {
+                log::event("engine.avatar_build_report_unreadable", &[]);
+                "build_failed"
+            }),
+            Ok(output) => Err(failure_kind(&output.stderr)),
+            Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
+            Err(error) => {
                 log::failure("engine.avatar_build_program_failed", &error);
-                Err("build_failed")
-            }
-            Err(panicked) => {
-                drop(panicked);
                 Err("build_failed")
             }
         }
@@ -147,28 +173,18 @@ impl AvatarBuilder for CliBuilder {
 mod tests {
     use super::*;
     use crate::immutable_file::hex_digest;
-    use std::os::unix::fs::PermissionsExt;
+    use std::{os::unix::fs::PermissionsExt, sync::Mutex};
 
-    /// A program that plays `soyeht avatar build`: it writes two steps to the progress file a
-    /// moment apart, makes a one-file package and reports it, or fails with `kind`.
-    fn program(folder: &std::path::Path, fails: Option<&str>) -> PathBuf {
-        let body = match fails {
-            Some(kind) => format!(
-                "echo 'noise' >&2\necho '{{\"error\":\"a message\",\"kind\":\"{kind}\"}}' >&2\nexit 1\n"
-            ),
-            None => format!(
-                "printf '{{\"stage\":\"frame\",\"done\":1,\"total\":3}}' > \"${{12}}\"\nsleep 0.7\n\
-                 printf '{{\"stage\":\"mesh\",\"done\":2,\"total\":3}}' > \"${{12}}\"\nsleep 0.7\n\
-                 mkdir -p \"${{10}}\"\nprintf '{{}}' > \"${{10}}/avatar.json\"\n\
-                 echo '{{\"hash\":\"{h}\",\"files\":[{{\"path\":\"avatar.json\",\"bytes\":2,\"sha256\":\"{s}\"}}]}}'\n",
-                h = "a".repeat(64),
-                s = hex_digest(b"{}"),
-            ),
-        };
+    /// A program that plays `soyeht avatar build`: the arguments are the engine's, so the output
+    /// folder is `${10}` and the progress file `${12}`.
+    fn program(folder: &Path, body: &str) -> CliBuilder {
         let path = folder.join("soyeht-stand-in");
         std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        CliBuilder {
+            program: Some(path),
+            deadline: Duration::from_secs(60),
+        }
     }
 
     /// A folder of its own, removed when the test ends.
@@ -179,7 +195,7 @@ mod tests {
         crate::test_paths::Folder::new(path)
     }
 
-    fn job(folder: &std::path::Path) -> BuildJob {
+    fn job(folder: &Path) -> BuildJob {
         BuildJob {
             data: folder.to_owned(),
             source: folder.join("source.png"),
@@ -189,45 +205,88 @@ mod tests {
         }
     }
 
+    fn failed_with(builder: &CliBuilder, folder: &Path) -> Option<&'static str> {
+        builder.build(&job(folder), &|_| ()).err()
+    }
+
     #[test]
-    fn the_steps_in_the_progress_file_are_seen_while_the_program_runs_and_its_report_is_read() {
+    fn the_steps_in_the_progress_file_are_each_seen_while_the_program_runs_and_its_report_is_read()
+    {
         let folder = scratch();
-        let builder = CliBuilder {
-            program: Some(program(&folder, None)),
-        };
-        let mut seen = Vec::new();
+        // The program writes a step and waits for a file the test makes when it has seen it, so
+        // no step can be missed or doubled however slow the host is.
+        let waiting = "P=\"${12}\"\nD=$(dirname \"$P\")\n\
+            wait_for() { n=0; while [ ! -f \"$1\" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done; }\n\
+            printf '{\"stage\":\"frame\",\"done\":1,\"total\":3}' > \"$P\"\nwait_for \"$D/go1\"\n\
+            printf '{\"stage\":\"mesh\",\"done\":2,\"total\":3}' > \"$P\"\nwait_for \"$D/go2\"\n";
+        let report = format!(
+            "mkdir -p \"${{10}}\"\nprintf '{{}}' > \"${{10}}/avatar.json\"\n\
+             echo '{{\"hash\":\"{h}\",\"files\":[{{\"path\":\"avatar.json\",\"bytes\":2,\"sha256\":\"{s}\"}}]}}'\n",
+            h = "a".repeat(64),
+            s = hex_digest(b"{}"),
+        );
+        let builder = program(&folder, &format!("{waiting}{report}"));
+        let seen = Mutex::new(Vec::new());
+        let go = folder.to_owned();
         let report = builder
-            .build(&job(&folder), &mut |step| {
-                seen.push((step.stage, step.done))
+            .build(&job(&folder), &|step| {
+                std::fs::write(go.join(format!("go{}", step.done)), b"").unwrap();
+                seen.lock().unwrap().push((step.stage, step.done));
             })
             .unwrap();
         assert_eq!(report.hash, "a".repeat(64));
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.files[0].sha256, hex_digest(b"{}"));
         assert_eq!(
-            seen,
+            *seen.lock().unwrap(),
             [("frame".to_owned(), 1), ("mesh".to_owned(), 2)],
             "each step once, in order"
         );
     }
 
     #[test]
-    fn a_program_that_fails_gives_the_kind_in_its_last_line_of_errors_and_one_that_is_missing_is_named()
-     {
+    fn a_program_that_fails_gives_the_kind_in_its_last_line_of_errors() {
         let folder = scratch();
         for (kind, named) in [("no_face", "no_face"), ("a made up kind", "build_failed")] {
-            let builder = CliBuilder {
-                program: Some(program(&folder, Some(kind))),
-            };
-            let failed = builder.build(&job(&folder), &mut |_| ());
-            assert_eq!(failed.err(), Some(named));
+            let body = format!(
+                "echo 'noise' >&2\necho '{{\"error\":\"a message\",\"kind\":\"{kind}\"}}' >&2\nexit 1\n"
+            );
+            assert_eq!(failed_with(&program(&folder, &body), &folder), Some(named));
         }
-        let missing = CliBuilder {
-            program: Some(folder.join("not-there")),
+        // No line that says a kind: the program's own word is nothing to go by.
+        let plain = program(&folder, "echo 'it broke' >&2\nexit 3\n");
+        assert_eq!(failed_with(&plain, &folder), Some("build_failed"));
+    }
+
+    #[test]
+    fn a_program_that_runs_too_long_prints_too_much_or_reports_nonsense_is_a_failed_build() {
+        let folder = scratch();
+        let slow = CliBuilder {
+            deadline: Duration::from_secs(1),
+            ..program(&folder, "sleep 30\n")
         };
-        assert_eq!(
-            missing.build(&job(&folder), &mut |_| ()).err(),
-            Some("build_failed")
+        assert_eq!(failed_with(&slow, &folder), Some("timed_out"));
+        let loud = program(&folder, "head -c 400000 /dev/zero | tr '\\0' a\n");
+        assert_eq!(failed_with(&loud, &folder), Some("build_failed"));
+        let nonsense = program(&folder, "echo 'not a report'\n");
+        assert_eq!(failed_with(&nonsense, &folder), Some("build_failed"));
+        let incomplete = program(
+            &folder,
+            "echo '{\"hash\":\"a\",\"files\":[{\"path\":\"x\"}]}'\n",
         );
+        assert_eq!(failed_with(&incomplete, &folder), Some("build_failed"));
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_named_and_one_that_cannot_start_is_a_failed_build() {
+        let folder = scratch();
+        // The test program has no `soyeht` next to it, as an engine installed wrongly has none.
+        let none = CliBuilder::default();
+        assert_eq!(failed_with(&none, &folder), Some("build_program_missing"));
+        let broken = CliBuilder {
+            program: Some(folder.join("not-there")),
+            deadline: DEADLINE,
+        };
+        assert_eq!(failed_with(&broken, &folder), Some("build_failed"));
     }
 }

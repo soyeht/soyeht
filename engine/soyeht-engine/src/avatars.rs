@@ -38,7 +38,7 @@ const SOURCE_FILE: &str = "source.png";
 /// The kinds `avatar.create` takes. `preset` has no producer yet: presets come with the preset pack.
 const CREATABLE_KINDS: [&str; 2] = ["uploaded", "generated"];
 
-mod build;
+pub(crate) mod build;
 mod pane;
 pub(crate) use build::interrupt_builds;
 pub(crate) use pane::{Choice, follow_switch};

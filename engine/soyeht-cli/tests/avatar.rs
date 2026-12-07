@@ -425,3 +425,28 @@ fn the_face_models_are_listed_and_neither_a_build_nor_a_check_of_a_face_runs_wit
     assert!(!ok);
     assert!(stderr.contains("avatar models status"), "{stderr}");
 }
+
+/// The kinds `AvatarBuild.failure` lists in the contract, from the sentence that lists them.
+fn contract_failure_kinds() -> std::collections::BTreeSet<String> {
+    let schema: Value = serde_json::from_str(soyeht_protocol::SCHEMA).unwrap();
+    let text = schema["$defs"]["AvatarBuild"]["properties"]["failure"]["description"]
+        .as_str()
+        .unwrap();
+    let list = text
+        .split("The kinds are: ")
+        .nth(1)
+        .and_then(|rest| rest.split(". Present").next())
+        .unwrap();
+    list.split(", ")
+        .map(|kind| kind.trim_matches('`').to_owned())
+        .collect()
+}
+
+#[test]
+fn every_kind_a_failed_build_can_have_is_one_the_contract_lists() {
+    let listed = contract_failure_kinds();
+    assert_eq!(listed.len(), 16, "{listed:?}");
+    for kind in soyeht_avatar_build::KINDS {
+        assert!(listed.contains(kind), "{kind}");
+    }
+}

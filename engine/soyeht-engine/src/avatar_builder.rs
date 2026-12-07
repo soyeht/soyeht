@@ -22,13 +22,13 @@ pub struct Step {
 }
 
 /// The program that builds the package. It makes the package in `job.out` and answers with what it
-/// made, or fails with a stable kind. `step` is called for each step it reports, from the thread of
+/// made, or fails with a stable kind. `step` is called for each step it reports, from a thread of
 /// the job and never under the Core lock.
 pub trait AvatarBuilder: Send + Sync {
     fn build(
         &self,
         job: &BuildJob,
-        step: &mut dyn FnMut(Step),
+        step: &(dyn Fn(Step) + Sync),
     ) -> std::result::Result<BuildReport, &'static str>;
 }
 
