@@ -48,6 +48,10 @@ public enum AvatarSettingsText {
     "Your own account at a speech provider that follows the common audio endpoints. What is "
     + "heard or spoken is sent to its address."
 
+  public static let addressStored =
+    "The address is kept on this device as typed, with any query it has: put a secret in the key "
+    + "field only."
+
   public static let keyStays =
     "The key is kept in this device's keychain. It is never sent to your Soyeht engine."
 

@@ -55,6 +55,7 @@ struct AvatarCloudSection: View {
   var body: some View {
     AvatarSettingsGroup(title: "Cloud providers", style: style) {
       Text(AvatarSettingsText.cloudIntro).font(style.captionFont).foregroundStyle(style.muted)
+        .onAppear { store.refreshKeys() }
       ForEach(store.configurations) { configuration in
         AvatarCloudRow(configuration: configuration, store: store, style: style)
       }
@@ -153,6 +154,7 @@ struct AvatarCloudForm: View {
       field("Name", $form.name, "avatar-cloud-name")
       field(
         "Address, for example https://api.example.com/v1", $form.address, "avatar-cloud-address")
+      Text(AvatarSettingsText.addressStored).font(style.captionFont).foregroundStyle(style.muted)
       field("Model that hears (leave empty if none)", $form.hearingModel, "avatar-cloud-hearing")
       field("Model that speaks (leave empty if none)", $form.speechModel, "avatar-cloud-speech")
       field("Voices, separated by commas", $form.voices, "avatar-cloud-voices")

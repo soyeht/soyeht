@@ -13,13 +13,16 @@ import SoyehtProtocol
   public var endOfTurn = EndOfTurnRegistry(fallback: .silence) { didSet { renewModels() } }
   public var recognizers = DictationEngineStore.shared
   /// The cloud providers the person added: their voices and their ears join the catalogues'.
-  public var cloud = CloudSpeechStore()
+  public var cloud: CloudSpeechStore
   /// The install state of the models of `synthesis`, `activity` and `endOfTurn`, one per model.
   public private(set) var models = VoiceModelStores()
   /// The folder of the avatars' packages, one folder per avatar (ADR 0166 section 6).
   public var faces = AvatarFaces()
 
-  public init() { renewModels() }
+  public init(cloud: CloudSpeechStore = CloudSpeechStore()) {
+    self.cloud = cloud
+    renewModels()
+  }
 
   private mutating func renewModels() {
     models = VoiceModelStores(synthesis: synthesis, activity: activity, endOfTurn: endOfTurn)
@@ -50,6 +53,8 @@ import SoyehtProtocol
     options.voice = SpeechSynthesisOptions(
       voice: voice?.voiceId, language: binding?.hearing?.language)
     let provider = voice.flatMap { speechProvider(id: $0.providerId) } ?? synthesis.fallback
+    // The voice's model is held in memory only from the first loop that uses it.
+    models.store(.voice, provider.id)?.loadIfInstalled()
     return VoiceLoopController(
       audio: VoiceAudioSession(), recognizer: { engine.make() }, synthesizer: provider.make(),
       activity: Self.best(of: activity) ?? EnergyVoiceActivity(),

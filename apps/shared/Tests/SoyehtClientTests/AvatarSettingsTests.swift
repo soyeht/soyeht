@@ -97,7 +97,7 @@ private func binding(
     var kit = AvatarVoiceKit()
     kit.synthesis = voices
     kit.recognizers = DictationEngineStore(
-      registry: .appleOnly, defaults: UserDefaults(suiteName: "bench-\(UUID().uuidString)")!)
+      registry: .appleOnly, defaults: scratchDefaults("bench"))
     let (calls, audio, client) = (calls, audio, client)
     client.requestStub = { method, params in
       calls.methods.append(method)
@@ -367,4 +367,25 @@ private func binding(
   bench.client.avatars.record(binding(revision: "10", persona: "newer"))
   bench.client.avatars.record(binding(revision: "9", persona: "older"))
   #expect(bench.client.avatars.binding(for: "w")?.persona == "newer")
+}
+
+@MainActor @Test func aProviderSetUpOnAnotherDeviceIsShownAsSuchBlocksNothingAndIsKept() async {
+  var elsewhere = binding()
+  elsewhere.voice = AvatarVoice(providerId: "cloud.mine-1a2b3c", voiceId: "river")
+  elsewhere.hearing = AvatarHearing(providerId: "cloud.mine-1a2b3c", language: nil)
+  let bench = Bench(bound: elsewhere)
+  let model = bench.model
+
+  #expect(model.blocker == nil)
+  #expect(model.voiceChoices.last?.name == "Set up on another device")
+  #expect(model.hearingChoices.last?.id == "cloud.mine-1a2b3c")
+  model.persona = "Another persona."
+  #expect(await model.save())
+  let sent = bench.calls.params[.avatarAssign]
+  #expect(sent?["voice"]["providerId"].string == "cloud.mine-1a2b3c")
+  #expect(sent?["hearing"]["providerId"].string == "cloud.mine-1a2b3c")
+
+  model.chooseVoiceProvider("local")
+  #expect(model.voiceProviderId == "local")
+  #expect(!model.voiceChoices.contains { $0.name == "Set up on another device" })
 }

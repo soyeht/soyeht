@@ -11,13 +11,18 @@ import Testing
 /// `hold` is set, which is how a download that the person stops looks to the store.
 private final class FakeModel: @unchecked Sendable {
   private let lock = NSLock()
-  private var state = (installed: false, runs: 0)
+  private var state = (installed: false, runs: 0, removedOnce: false)
   let hold: Bool
+  let failing: Bool
 
-  init(installed: Bool = false, hold: Bool = false) {
+  init(installed: Bool = false, hold: Bool = false, failing: Bool = false) {
     state.installed = installed
     self.hold = hold
+    self.failing = failing
   }
+
+  /// `remove` ran: a Retry started from nothing.
+  var removed: Bool { lock.withLock { state.removedOnce } }
 
   var runs: Int { lock.withLock { state.runs } }
   var installed: Bool { lock.withLock { state.installed } }
@@ -26,6 +31,9 @@ private final class FakeModel: @unchecked Sendable {
     DictationModelInfo(
       sizeDescription: "about 5 MB", licenseName: "MIT", commercialUse: true,
       install: { report in
+        if self.failing && self.lock.withLock({ !self.state.removedOnce }) {
+          throw CloudSpeechError.badResponse
+        }
         let held = self.lock.withLock { () -> Bool in
           self.state.runs += 1
           return self.hold && !self.state.installed
@@ -37,7 +45,12 @@ private final class FakeModel: @unchecked Sendable {
         self.lock.withLock { self.state.installed = true }
       },
       isInstalled: { self.lock.withLock { self.state.installed } },
-      remove: { self.lock.withLock { self.state.installed = false } })
+      remove: {
+        self.lock.withLock {
+          self.state.installed = false
+          self.state.removedOnce = true
+        }
+      })
   }
 }
 
@@ -88,16 +101,15 @@ private func turnModel(_ model: FakeModel) -> EndOfTurnProvider {
       _ in (200, Data())
     }
   ) {
-    let suite = "voice-setup-\(UUID().uuidString)"
-    defaults = UserDefaults(suiteName: suite) ?? .standard
+    defaults = scratchDefaults("voice-setup")
     vault = MemoryProviderKeyVault()
-    var kit = AvatarVoiceKit()
+    let cloud = CloudSpeechStore(defaults: defaults, vault: vault, transport: transport)
+    var kit = AvatarVoiceKit(cloud: cloud)
     kit.synthesis = SpeechSynthesisRegistry(fallback: voice("apple"), others: voices)
     kit.endOfTurn = EndOfTurnRegistry(fallback: .silence, others: turns)
     kit.recognizers = DictationEngineStore(
       registry: DictationEngineRegistry(fallback: .apple, others: listeners), defaults: defaults,
       platform: .mac)
-    kit.cloud = CloudSpeechStore(defaults: defaults, vault: vault, transport: transport)
     self.kit = kit
     let client = EngineClient(socket: "/tmp/voice-setup.sock")
     client.connected = true
@@ -189,17 +201,35 @@ private func form(
   #expect(setup.model.voiceChoices.map(\.id) == ["apple"])
 }
 
-@MainActor @Test func aModelThatFailsToLoadIsNotOfferedAndSaysSoInTheRow() async {
-  let broken = FakeModel(installed: true)
-  let store = DictationModelStore(
-    DictationModelInfo(
-      sizeDescription: "about 5 MB", licenseName: "MIT",
-      install: { _ in throw CloudSpeechError.badResponse },
-      isInstalled: { broken.installed }, remove: {}))
-  store.loadIfInstalled()
-  await settle(until: { if case .failed = store.phase { true } else { false } })
-  #expect(store.phase == .failed(CloudSpeechError.badResponse.localizedDescription))
-  #expect(!store.isReady && store.isInstalled)
+@MainActor @Test func aModelThatFailsToLoadIsNotOfferedAndTheRowSaysItIsNotReady() async {
+  let broken = FakeModel(installed: true, failing: true)
+  let setup = Setup(voices: [voice("broken", model: broken)])
+  let store = setup.kit.models.store(.voice, "broken")
+  await settle(until: { if case .failed = store?.phase { true } else { false } })
+
+  #expect(!(store?.isReady ?? true) && store?.isInstalled == true)
+  #expect(setup.model.voiceRows.last?.needsModel == true)
+  #expect(setup.model.voiceChoices.map(\.id) == ["apple"])
+  setup.model.chooseVoiceProvider("broken")
+  #expect(setup.model.voiceProviderId == "apple")
+  // Retry starts from nothing: files that are gone would fail an offline load every time.
+  store?.install()
+  await settle(until: { broken.removed })
+  #expect(broken.removed)
+}
+
+@MainActor @Test func onlyTheModelsOfTheKindsAskedForLoad() async {
+  let speech = FakeModel(installed: true)
+  let turns = FakeModel(installed: true)
+  let setup = Setup(voices: [voice("kokoro", model: speech)], turns: [turnModel(turns)])
+  await settle(until: { setup.kit.models.store(.voice, "kokoro")?.isReady == true })
+  // The setup's screen loads them all; a fresh set loads only what is asked.
+  let fresh = VoiceModelStores(
+    synthesis: setup.kit.synthesis, activity: setup.kit.activity, endOfTurn: setup.kit.endOfTurn)
+  fresh.loadInstalled([.endOfTurn])
+  await settle(until: { fresh.store(.endOfTurn, "turns")?.isReady == true })
+  #expect(fresh.store(.endOfTurn, "turns")?.isReady == true)
+  #expect(fresh.store(.voice, "kokoro")?.phase == .notInstalled)
 }
 
 // MARK: - Cloud providers
@@ -279,4 +309,63 @@ private func form(
     transport.requests.allSatisfy {
       $0.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test-0123456789"
     })
+}
+
+@MainActor @Test func cloudEnginesNeverJoinTheComposersDictationEngines() throws {
+  let setup = Setup()
+  let id = try #require(setup.model.cloud.add(form()))
+
+  #expect(setup.kit.hearingEngines.map(\.id) == ["apple", id])
+  #expect(setup.kit.recognizers.registry.engines.map(\.id) == ["apple"])
+  #expect(setup.kit.recognizers.choices.map(\.id) == ["apple"])
+}
+
+@MainActor @Test func aSecretInTheAddressIsRefusedAndAQueryIsKeptWithAWarning() throws {
+  let store = Setup().model.cloud
+  #expect(store.add(form(address: "https://user:pw@speech.example.com/v1")) == nil)
+  #expect(store.failure == CloudSpeechConfiguration.userInfoProblem)
+  #expect(store.add(form(address: "https://tok@speech.example.com/v1")) == nil)
+  let id = try #require(store.add(form(address: "https://speech.example.com/v1?api-version=3")))
+  #expect(store.configurations.first { $0.id == id }?.baseURL.query == "api-version=3")
+  #expect(AvatarSettingsText.addressStored.contains("kept on this device as typed"))
+}
+
+@MainActor @Test func listingTheProvidersNeverReadsAKey() throws {
+  let setup = Setup()
+  let id = try #require(setup.model.cloud.add(form()))
+  let reads = setup.vault.reads
+
+  _ = setup.model.hearingRows
+  _ = setup.model.voiceChoices
+  let reopened = CloudSpeechStore(defaults: setup.defaults, vault: setup.vault)
+  _ = reopened.engines.map { $0.unavailableReason(on: .mac) }
+
+  #expect(setup.vault.reads == reads && reopened.hasKey(id))
+}
+
+private func savedList(_ defaults: UserDefaults) throws -> [Any] {
+  let data = try #require(defaults.data(forKey: CloudSpeechStore.defaultsKey))
+  let list = try JSONSerialization.jsonObject(with: data)
+  return try #require(list as? [Any])
+}
+
+@MainActor @Test func anUnreadableSavedListIsNeverCutShortByTheNextChange() throws {
+  let setup = Setup()
+  let first = try #require(setup.model.cloud.add(form()))
+  let list = try savedList(setup.defaults) + [["id": "cloud.future", "somethingNew": 1]]
+  setup.defaults.set(
+    try JSONSerialization.data(withJSONObject: list), forKey: CloudSpeechStore.defaultsKey)
+
+  let reopened = CloudSpeechStore(defaults: setup.defaults, vault: setup.vault)
+  #expect(reopened.configurations.map(\.id) == [first] && reopened.failure != nil)
+  #expect(reopened.add(form()) != nil)
+
+  let saved = try savedList(setup.defaults).compactMap { $0 as? [String: Any] }
+  #expect(saved.count == 3 && saved.contains { $0["id"] as? String == "cloud.future" })
+
+  // A saved value that is not a list at all is left alone.
+  setup.defaults.set(Data("{}".utf8), forKey: CloudSpeechStore.defaultsKey)
+  let locked = CloudSpeechStore(defaults: setup.defaults, vault: setup.vault)
+  #expect(locked.add(form()) == nil && locked.configurations.isEmpty)
+  #expect(setup.defaults.data(forKey: CloudSpeechStore.defaultsKey) == Data("{}".utf8))
 }

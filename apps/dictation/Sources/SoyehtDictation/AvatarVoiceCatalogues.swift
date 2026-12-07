@@ -7,8 +7,8 @@ extension AvatarVoiceKit {
     installed.synthesis = VoiceCatalogue.synthesis
     installed.activity = VoiceModelCatalogue.activity
     installed.endOfTurn = VoiceModelCatalogue.endOfTurn
-    // The models the person installed in an earlier session load now, with no network: a loop
-    // started from a pane then finds them. Nothing here downloads.
-    installed.models.loadInstalled()
+    // The two small models of the loop (about 17 MB) load now, with no network. The voices
+    // (Kokoro is hundreds of megabytes in memory) load when a loop starts or a screen opens.
+    installed.models.loadInstalled([.activity, .endOfTurn])
   }
 }

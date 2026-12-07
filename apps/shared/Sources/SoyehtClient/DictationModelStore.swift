@@ -96,6 +96,17 @@ public enum DictationModelPhase: Equatable, Sendable {
     guard running == nil, phase != .ready else { return }
     self.whenReady = whenReady
     removalFailure = nil
+    // Retry of a model that is marked as installed but did not load: its files may be gone, and
+    // an offline load of them fails every time. Start from nothing.
+    if case .failed = phase, isInstalled {
+      do {
+        try info.remove()
+        isInstalled = false
+      } catch {
+        removalFailure = error.localizedDescription
+        return
+      }
+    }
     run(starting: .downloading(0))
   }
 
@@ -116,6 +127,9 @@ public enum DictationModelPhase: Equatable, Sendable {
     whenReady = nil
     isInstalled = info.isInstalled()
     phase = .notInstalled
+    // What was stopped was the load of a model that is on disk (a Retry): load it again, or the
+    // row would say "Installed" for a model that is not loaded.
+    loadIfInstalled()
   }
 
   /// Deletes the downloaded files. Not while an install runs.
@@ -142,6 +156,9 @@ public enum DictationModelPhase: Equatable, Sendable {
           Task { @MainActor in self?.apply(stage, of: mine) }
         }
         self?.finish(.ready, of: mine)
+      } catch is CancellationError {
+        // Never the raw text of a cancellation: a stopped install is not a failure.
+        self?.finish(.notInstalled, of: mine)
       } catch {
         self?.finish(.failed(error.localizedDescription), of: mine)
       }
@@ -157,7 +174,11 @@ public enum DictationModelPhase: Equatable, Sendable {
   }
 
   private func finish(_ result: DictationModelPhase, of mine: Int) {
-    guard mine == generation else { return }
+    guard mine == generation else {
+      // A run that was cancelled ends after the fact: the disk is what it says.
+      if running == nil { isInstalled = info.isInstalled() }
+      return
+    }
     running = nil
     phase = result
     isInstalled = info.isInstalled()

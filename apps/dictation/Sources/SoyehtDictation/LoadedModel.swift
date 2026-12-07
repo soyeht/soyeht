@@ -53,25 +53,38 @@ class LocalModelHolder<Model>: @unchecked Sendable {
   private let installing = OSAllocatedUnfairLock<Task<Void, any Error>?>(initialState: nil)
 
   func install(report: @escaping @Sendable (DictationModelStage) -> Void) async throws {
-    let task = installing.withLock { running -> Task<Void, any Error> in
-      if let running { return running }
-      let started = Task { try await self.perform(report: report) }
-      running = started
-      return started
-    }
-    defer { installing.withLock { if $0 == task { $0 = nil } } }
-    // The install runs in a task of its own so a second call can join it; stopping the caller
-    // (the Cancel button) must stop that task too.
-    try await withTaskCancellationHandler {
-      try await task.value
-    } onCancel: {
-      task.cancel()
+    while true {
+      // An install that was cancelled may still be winding down. A new one waits for it to end
+      // and then starts its own, so it never inherits the cancellation.
+      if let stale = installing.withLock({ $0?.isCancelled == true ? $0 : nil }) {
+        _ = await stale.result
+        installing.withLock { if $0 == stale { $0 = nil } }
+        continue
+      }
+      let task = installing.withLock { running -> Task<Void, any Error> in
+        if let running { return running }
+        let started = Task { try await self.perform(report: report) }
+        running = started
+        return started
+      }
+      defer { installing.withLock { if $0 == task { $0 = nil } } }
+      // The install runs in a task of its own so a second call can join it; stopping the caller
+      // (the Cancel button) must stop that task too.
+      try await withTaskCancellationHandler {
+        try await task.value
+      } onCancel: {
+        task.cancel()
+      }
+      return
     }
   }
 
   private func perform(report: @escaping @Sendable (DictationModelStage) -> Void) async throws {
     let installed = location.isInstalled
     let model = try await load(installed, location.directory, report)
+    // A stretch of the download that does not look at cancellation can end after Cancel: the
+    // model is then neither marked as installed nor kept loaded.
+    try Task.checkCancellation()
     if !installed { try location.markInstalled() }
     loaded.set(model)
   }

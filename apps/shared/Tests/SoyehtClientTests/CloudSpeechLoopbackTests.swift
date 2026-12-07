@@ -122,7 +122,7 @@ private func form(port: UInt16, path: String) -> CloudSpeechForm {
   let server = try LoopbackProvider()
   try await server.start()
   defer { server.stop() }
-  let defaults = UserDefaults(suiteName: "loopback-\(UUID().uuidString)") ?? .standard
+  let defaults = scratchDefaults("loopback")
   let store = CloudSpeechStore(defaults: defaults, vault: MemoryProviderKeyVault())
   let id = try #require(store.add(form(port: server.port, path: path)))
   await store.check(id)

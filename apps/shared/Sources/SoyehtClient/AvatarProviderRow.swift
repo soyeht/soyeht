@@ -35,6 +35,18 @@ public struct AvatarProviderRow: Identifiable, Equatable, Sendable {
     self.licenseLabel = licenseLabel
   }
 
+  /// The provider a workspace names that this device does not have: a cloud provider set up on
+  /// another device, or removed here. It is shown as chosen, and it blocks nothing: the binding
+  /// keeps naming it until the person chooses another one here.
+  static func elsewhere(id: String) -> AvatarProviderRow {
+    AvatarProviderRow(
+      id: id, name: "Set up on another device",
+      summary:
+        "This workspace uses a provider that this device does not have. It keeps working where it "
+        + "was set up. Choose another here to change it.",
+      unavailableReason: "Not set up on this device.")
+  }
+
   /// What a cloud provider receives, in one sentence the screen shows before the first use.
   static func disclosure(of cloud: CloudProviderInfo) -> String {
     let parts = CloudPayload.allCases.filter(cloud.sends.contains).map { payload in

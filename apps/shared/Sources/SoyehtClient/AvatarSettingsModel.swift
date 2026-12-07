@@ -144,7 +144,7 @@ import SoyehtVoice
   /// choice that stopped working blocks Save. An engine that is only missing an install is
   /// offered by the models list, and one this device cannot run is not offered at all.
   public var hearingChoices: [AvatarProviderRow] {
-    hearingRows.filter { $0.isUsable || $0.id == draft.hearingProvider }
+    choices(of: hearingRows, chosen: draft.hearingProvider)
   }
   public var hearingId: String { draft.hearingProvider }
 
@@ -171,7 +171,7 @@ import SoyehtVoice
 
   /// What the picker offers: see `hearingChoices`.
   public var voiceChoices: [AvatarProviderRow] {
-    voiceRows.filter { $0.isUsable || $0.id == draft.voiceProvider }
+    choices(of: voiceRows, chosen: draft.voiceProvider)
   }
   public var voiceProviderId: String { draft.voiceProvider }
 
@@ -194,6 +194,16 @@ import SoyehtVoice
 
   private func voices(of providerId: String) -> [SpeechVoice] {
     kit.speechProvider(id: providerId)?.voices() ?? []
+  }
+
+  /// The usable rows, and the chosen provider whatever its state: one this device knows keeps its
+  /// reason, one it does not know (set up on another device) is a row of its own.
+  private func choices(of rows: [AvatarProviderRow], chosen: String) -> [AvatarProviderRow] {
+    var offered = rows.filter { $0.isUsable || $0.id == chosen }
+    if !chosen.isEmpty, !rows.contains(where: { $0.id == chosen }) {
+      offered.append(.elsewhere(id: chosen))
+    }
+    return offered
   }
 
   private func usable(voiceRow id: String) -> Bool { row(of: voiceRows, id)?.isUsable == true }
@@ -229,11 +239,12 @@ import SoyehtVoice
     if draft.harness.isEmpty { return .noAgent }
     if client.harness(id: draft.harness)?.available != true { return .agentNotReady }
     if draft.persona.count > ProtocolLimits.avatarPersonaChars { return .personaTooLong }
-    if !draft.hearingProvider.isEmpty, row(of: hearingRows, draft.hearingProvider)?.isUsable != true
-    {
+    // A provider this device does not know is another device's: it is not this device's to
+    // block on, and saving keeps it as it is.
+    if let hearing = row(of: hearingRows, draft.hearingProvider), !hearing.isUsable {
       return .hearingNotReady
     }
-    if !draft.voiceProvider.isEmpty, !usable(voiceRow: draft.voiceProvider) {
+    if let voice = row(of: voiceRows, draft.voiceProvider), !voice.isUsable {
       return .voiceNotReady
     }
     return nil

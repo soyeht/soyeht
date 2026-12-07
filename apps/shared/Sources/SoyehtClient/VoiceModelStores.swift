@@ -41,8 +41,10 @@ import Foundation
     stores[Key(kind: kind, id: id)]
   }
 
-  /// Loads every model that is already on disk. It never downloads one.
-  public func loadInstalled() {
-    for store in stores.values { store.loadIfInstalled() }
+  /// Loads the models of `kinds` that are already on disk (all kinds when none is named). It never
+  /// downloads one. A model is held in memory once loaded, so the app asks for the large ones only
+  /// when something is about to use them.
+  public func loadInstalled(_ kinds: Set<Kind> = [.voice, .activity, .endOfTurn]) {
+    for (key, store) in stores where kinds.contains(key.kind) { store.loadIfInstalled() }
   }
 }
