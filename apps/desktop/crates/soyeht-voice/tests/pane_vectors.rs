@@ -48,6 +48,12 @@ fn held(ids: &Value) -> Vec<TranscriptMessage> {
         .collect()
 }
 
+/// The updates a step of the vector expects.
+fn expect_updates(got: &[Value], step: &Value, case: &Value, index: usize) {
+    let expected = step["updates"].as_array().unwrap();
+    assert_eq!(got, expected.as_slice(), "{}, step {index}", name(case));
+}
+
 fn phase(word: &str) -> VoiceTurnPhase {
     match word {
         "off" => VoiceTurnPhase::Off,
@@ -137,8 +143,7 @@ fn the_replies_of_a_transcript_are_reported_as_they_grow() {
                 .into_iter()
                 .map(|u| json!({"id": u.id, "markdown": u.markdown, "final": u.is_final}))
                 .collect();
-            let expected = step["updates"].as_array().unwrap().clone();
-            assert_eq!(got, expected, "{}, step {index}", name(&case));
+            expect_updates(&got, step, &case, index);
         }
     }
 }
@@ -151,9 +156,7 @@ fn a_cancelled_turn_is_dropped_whole_and_history_is_not_spoken() {
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
             let active = step["activePrompt"].as_str();
             match step["op"].as_str().unwrap() {
-                "cancel" => {
-                    gate.cancel(&held(&step["ids"]), active);
-                }
+                "cancel" => gate.cancel(&held(&step["ids"]), active),
                 "admits" => {
                     let got = gate.admits(step["id"].as_str().unwrap(), active);
                     let expected = step["admitted"].as_bool().unwrap();
@@ -184,13 +187,10 @@ fn a_pane_read_again_keeps_the_reply_that_was_spoken_and_the_cancellation() {
                             json!({"id": reply.id, "final": reply.is_final, "spoken": spoken})
                         })
                         .collect();
-                    let expected = step["updates"].as_array().unwrap().clone();
-                    assert_eq!(got, expected, "{}, step {index}", name(&case));
+                    expect_updates(&got, step, &case, index);
                 }
                 "reread" => gate.skip_unknown(&messages(&step["messages"]), &diff),
-                "cancel" => {
-                    gate.cancel(&held(&step["ids"]), active);
-                }
+                "cancel" => gate.cancel(&held(&step["ids"]), active),
                 other => panic!("an operation the vector does not have: {other}"),
             }
         }

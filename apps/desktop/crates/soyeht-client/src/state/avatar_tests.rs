@@ -119,18 +119,8 @@ fn a_pane_followed_from_another_workspace_is_kept_as_shown_until_it_is_let_go() 
 
 #[test]
 fn a_followed_pane_is_not_current_again_after_a_reconnect_until_its_page_lands() {
-    let (mut state, _) = with_an_avatar(Vec::new());
-    state.follow_agent("c1", true);
-    state.apply(newest_page("c1"));
-    assert!(state.agent("c1").unwrap().is_current());
-    // The connection is lost and another begins: the snapshot queues a read of every agent.
-    state.apply(Event::Disconnected("gone".into()));
-    state.apply(Event::Connected(Snapshot {
-        workspaces: vec![workspace("w1"), workspace("w2")],
-        panes: vec![pane("c1", "w1", "agent"), pane("a2", "w2", "agent")],
-        cursor: 2,
-        ..Snapshot::default()
-    }));
+    let mut state = followed_and_read();
+    reconnect(&mut state);
     assert!(!state.agent("c1").unwrap().is_current());
     assert!(
         state.agent("a2").unwrap().is_current(),
@@ -148,16 +138,33 @@ fn note(state: &mut State, name: EventName, mut params: serde_json::Value) -> Ve
     state.apply(Event::Notification { name, params })
 }
 
+/// An avatar pane that is followed and read, as it is while the avatar speaks.
+fn followed_and_read() -> State {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    state.follow_agent("c1", true);
+    state.apply(newest_page("c1"));
+    assert!(state.agent("c1").unwrap().is_current());
+    state
+}
+
+/// The connection is lost and another begins: the snapshot queues a read of every agent.
+fn reconnect(state: &mut State) -> Vec<Effect> {
+    state.apply(Event::Disconnected("gone".into()));
+    state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w1"), workspace("w2")],
+        panes: vec![pane("c1", "w1", "agent"), pane("a2", "w2", "agent")],
+        cursor: 2,
+        ..Snapshot::default()
+    }))
+}
+
 fn ask() -> Effect {
     Effect::LoadTranscript("c1".into())
 }
 
 #[test]
 fn a_session_the_engine_loads_again_is_read_again_before_a_followed_pane_is_current() {
-    let (mut state, _) = with_an_avatar(Vec::new());
-    state.follow_agent("c1", true);
-    state.apply(newest_page("c1"));
-    assert!(state.agent("c1").unwrap().is_current());
+    let mut state = followed_and_read();
     // The replay replaces the stored transcript with messages of other ids: what the page brings
     // is not news, so the view is not current until it lands.
     let effects = note(
@@ -196,17 +203,8 @@ fn a_read_that_never_landed_is_asked_for_again_when_the_pane_has_news_and_not_wi
 
 #[test]
 fn a_reconnect_whose_read_never_lands_is_asked_for_again_by_the_next_event_of_the_pane() {
-    let (mut state, _) = with_an_avatar(Vec::new());
-    state.follow_agent("c1", true);
-    state.apply(newest_page("c1"));
-    state.apply(Event::Disconnected("gone".into()));
-    let connected = state.apply(Event::Connected(Snapshot {
-        workspaces: vec![workspace("w1"), workspace("w2")],
-        panes: vec![pane("c1", "w1", "agent"), pane("a2", "w2", "agent")],
-        cursor: 2,
-        ..Snapshot::default()
-    }));
-    assert!(connected.contains(&ask()));
+    let mut state = followed_and_read();
+    assert!(reconnect(&mut state).contains(&ask()));
     // The read was lost; the pane says something.
     let again = note(
         &mut state,

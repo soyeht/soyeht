@@ -143,12 +143,7 @@ private struct Refused: LocalizedError {
 }
 
 @MainActor @Test func aReplyThatIsCancelledCancelsTheTurnAndNoLateWordOfItIsSpoken() async throws {
-  let bench = Bench()
-  bench.session.toggleVoice()
-  try await bench.eventually { bench.audio.startCount == 1 }
-  bench.host.active = "p1"
-  bench.say("The first words are these. And a", complete: false)
-  try await bench.eventually { bench.audio.played.count == 1 }
+  let bench = try await Bench.talkingInATurn()
 
   bench.loop?.onCancelReply?()
   #expect(bench.host.cancels == 1)
@@ -184,9 +179,7 @@ private struct Refused: LocalizedError {
 }
 
 @MainActor @Test func aTypedTurnThatEndsWithNothingToSayEndsTheFaceThinking() async throws {
-  let bench = Bench(speakReplies: true)
-  bench.session.setStageShown(true)
-  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  let bench = try await Bench.reading()
   #expect(bench.session.state == .idle)
   bench.host.active = "p1"
   try await bench.eventually { bench.session.state == .thinking }
@@ -218,9 +211,7 @@ private struct Refused: LocalizedError {
 
 @MainActor @Test func whatTheAgentSaidWhileTheConnectionWasAwayIsHistoryAndNotSpoken() async throws
 {
-  let bench = Bench(speakReplies: true)
-  bench.session.setStageShown(true)
-  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  let bench = try await Bench.reading()
   bench.say("Said before the connection was lost.", id: "m1")
   try await bench.eventually { bench.audio.played.count == 1 }
   bench.audio.finishPlayback()
@@ -238,9 +229,7 @@ private struct Refused: LocalizedError {
 }
 
 @MainActor @Test func aClosedSessionStaysClosedWhenItsStageDisappearsAfterwards() async throws {
-  let bench = Bench(speakReplies: true)
-  bench.session.setStageShown(true)
-  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  let bench = try await Bench.reading()
   bench.session.close()
   try await bench.eventually { !bench.audio.started }
   // The phone's stage goes away after the pane's session was closed: nothing starts again.
@@ -294,6 +283,25 @@ private struct Refused: LocalizedError {
 }
 
 extension Bench {
+  /// Reading the replies aloud with the stage shown: the loop that only speaks has started.
+  fileprivate static func reading() async throws -> Bench {
+    let bench = Bench(speakReplies: true)
+    bench.session.setStageShown(true)
+    try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+    return bench
+  }
+
+  /// The person talks, the agent is in a turn, and its reply has begun to be spoken.
+  fileprivate static func talkingInATurn() async throws -> Bench {
+    let bench = Bench()
+    bench.session.toggleVoice()
+    try await bench.eventually { bench.audio.startCount == 1 }
+    bench.host.active = "p1"
+    bench.say("The first words are these. And a", complete: false)
+    try await bench.eventually { bench.audio.played.count == 1 }
+    return bench
+  }
+
   /// Lets every sentence that plays end, until nothing more starts for a while.
   fileprivate func playEverything() async throws {
     for _ in 0..<60 {
@@ -306,9 +314,7 @@ extension Bench {
 @MainActor @Test func aReplyBeingSpokenWhenTheConnectionDroppedGoesOnAndOneThatBeganAwayIsHistory()
   async throws
 {
-  let bench = Bench(speakReplies: true)
-  bench.session.setStageShown(true)
-  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  let bench = try await Bench.reading()
   bench.say("The first words are these. And a", complete: false)
   try await bench.eventually { bench.audio.played.count == 1 }
   // The connection drops and begins again while the voice is in the reply: the read brings the
@@ -327,12 +333,7 @@ extension Bench {
 }
 
 @MainActor @Test func aTurnCancelledBeforeTheConnectionDroppedStaysCancelled() async throws {
-  let bench = Bench()
-  bench.session.toggleVoice()
-  try await bench.eventually { bench.audio.startCount == 1 }
-  bench.host.active = "p1"
-  bench.say("The first words are these. And a", complete: false)
-  try await bench.eventually { bench.audio.played.count == 1 }
+  let bench = try await Bench.talkingInATurn()
   bench.loop?.onCancelReply?()
   bench.audio.finishPlayback()
   bench.host.epoch += 1
@@ -346,9 +347,7 @@ extension Bench {
 }
 
 @MainActor @Test func aSessionTheEngineLoadsAgainIsHistoryNotNewReplies() async throws {
-  let bench = Bench(speakReplies: true)
-  bench.session.setStageShown(true)
-  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  let bench = try await Bench.reading()
   bench.say("Said before.", id: "m1")
   try await bench.eventually { bench.audio.played.count == 1 }
   bench.audio.finishPlayback()
@@ -391,7 +390,9 @@ extension Bench {
   try await bench.eventually { bench.audio.played.count == 1 }
 }
 
-@MainActor @Test func aSessionTheEngineLoadsAgainChangesTheEpochOfItsPaneAlone() throws {
+@MainActor @Test
+func aSessionTheEngineLoadsAgainChangesTheEpochOfItsPaneAloneAndAConnectionThatOfEveryPane() throws
+{
   let client = EngineClient(socket: "/tmp/sn-avatar-epoch/engine.sock")
   let started = try JSONDecoder().decode(
     JsonValue.self,
@@ -400,7 +401,11 @@ extension Bench {
       {"eventId": "9", "at": "2026-12-05T10:00:00Z", "paneId": "p", "harness": "claude",
        "version": "1", "sessionId": "s2", "generation": 2, "options": []}
       """.utf8))
-  #expect(client.agentReadEpochs["p"] == nil && client.agentReadEpochs["q"] == nil)
+  let before = (client.agentReadEpoch(of: "p"), client.agentReadEpoch(of: "q"))
   try client.applyAgentEvent(.paneSessionStarted, started)
-  #expect(client.agentReadEpochs["p"] == 1 && client.agentReadEpochs["q"] == nil)
+  #expect(client.agentReadEpoch(of: "p") != before.0 && client.agentReadEpoch(of: "q") == before.1)
+  // A connection that begins changes the epoch of every pane.
+  let loaded = client.agentReadEpoch(of: "p")
+  client.connectionRevision &+= 1
+  #expect(client.agentReadEpoch(of: "p") != loaded && client.agentReadEpoch(of: "q") != before.1)
 }

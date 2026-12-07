@@ -54,10 +54,16 @@ public final class EngineClient {
   public internal(set) var localServers: [LocalServer] = []
   public internal(set) var connected = false
   public internal(set) var connectionRevision: UInt64 = 0
-  /// Per agent pane, a number that changes each time the pane is read again for a reason of its
-  /// own: a connection began, or its session was loaded again. What it holds then that a follower
-  /// had not seen is history.
-  var agentReadEpochs: [String: UInt64] = [:]
+  /// Per agent pane, how many times the engine loaded its session again: it replays the stored
+  /// transcript with ids of its own, so what a follower reads then is not news.
+  var agentSessionStarts: [String: UInt64] = [:]
+
+  /// A number that changes each time an agent pane is read again for a reason of its own: a
+  /// connection began, or its session was loaded again. What it holds then that a follower had not
+  /// seen is history.
+  func agentReadEpoch(of paneId: String) -> UInt64 {
+    connectionRevision << 32 | (agentSessionStarts[paneId] ?? 0) & 0xFFFF_FFFF
+  }
   public private(set) var credentialRejected = false
   public internal(set) var connectionText = ActiveProfile.values.connectingText
   public var problem: String?

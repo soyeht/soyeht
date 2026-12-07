@@ -374,7 +374,7 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   and is not spoken or reported (`ReplyDiff`, `AvatarReplyDiff`, the cases of `replies` that name an earlier
   page); the engine's first `seq` is 0, so "nothing seen yet" is an absence, not a number.
 - **A pane read again is not read as new.** A connection that begins, a session the engine loads again (its
-  replay has ids of its own) and a harness switch read the pane again, and a followed pane is not current
+  replay has ids of its own) read the pane again, and a followed pane is not current
   until that read lands (Rust: `AgentView::expect_read`; Swift: the pane's read epoch). A read that does not
   land is asked for again when the pane has news, at most `caps.followedReadTries` asks in all. When it
   lands, the replies first seen in it are history: they are not spoken (`SpeechGate::skip_unknown`) but the

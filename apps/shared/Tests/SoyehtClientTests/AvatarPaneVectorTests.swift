@@ -22,6 +22,11 @@ private func messages(_ entries: JsonValue) throws -> [TranscriptMessage] {
   try (entries.array ?? []).map(message)
 }
 
+/// The replies the pane holds, named by their ids alone.
+private func held(_ ids: JsonValue) -> [TranscriptMessage] {
+  (ids.array ?? []).compactMap(\.string).map { transcriptMessage($0, "x") }
+}
+
 @Test func theFaceFollowsThePhaseThePersonAndTheAgentOfTheSharedVector() throws {
   let vector = try ContractVector.load("avatar-pane")
   for entry in ContractVector.cases(vector, "face") {
@@ -67,10 +72,7 @@ private func messages(_ entries: JsonValue) throws -> [TranscriptMessage] {
       let active = step["activePrompt"].string
       switch step["op"].string {
       case "cancel":
-        let held = (step["ids"].array ?? []).compactMap(\.string).map {
-          transcriptMessage($0, "x")
-        }
-        gate.cancel(over: held, activePrompt: active)
+        gate.cancel(over: held(step["ids"]), activePrompt: active)
       case "admits":
         let update = AvatarReplyUpdate(
           id: try need(step["id"].string, "id"), markdown: "x", final: false)
@@ -105,10 +107,7 @@ private func messages(_ entries: JsonValue) throws -> [TranscriptMessage] {
       case "reread":
         gate.skipUnknown(in: try messages(step["messages"]), to: diff)
       case "cancel":
-        let held = (step["ids"].array ?? []).compactMap(\.string).map {
-          transcriptMessage($0, "x")
-        }
-        gate.cancel(over: held, activePrompt: active)
+        gate.cancel(over: held(step["ids"]), activePrompt: active)
       default: Issue.record("an operation the vector does not have")
       }
     }

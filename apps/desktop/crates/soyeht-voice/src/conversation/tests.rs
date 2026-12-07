@@ -141,6 +141,28 @@ fn started(conversation: &mut Conversation, history: &[TranscriptMessage]) {
     conversation.observe(look(history, None));
 }
 
+/// A conversation by voice, started on an empty pane, and the loop it made.
+fn talking_started() -> (Conversation, Rc<RefCell<Probe>>) {
+    let (mut conversation, probe) = talking();
+    started(&mut conversation, &[]);
+    (conversation, probe)
+}
+
+/// A turn the loop hands over, with nothing heard of an interrupted reply.
+fn turn(text: &str) -> LoopOutput {
+    LoopOutput::Turn {
+        text: text.into(),
+        heard: None,
+    }
+}
+
+/// A reply said before, that the conversation has seen and spoken.
+fn said_before(conversation: &mut Conversation) -> [TranscriptMessage; 1] {
+    let before = [reply("m1", "Said before.", true)];
+    conversation.observe(look(&before, None));
+    before
+}
+
 #[test]
 fn a_conversation_with_no_voice_loop_works_and_says_nothing() {
     let mut conversation = Conversation::new(None, no_wake(), true);
@@ -382,10 +404,8 @@ fn a_spoken_turn_the_engine_gave_back_ends_the_wait_and_the_reason_stays_until_a
 
 #[test]
 fn what_the_agent_said_while_the_connection_was_away_is_history_once_the_pane_is_read_again() {
-    let (mut conversation, probe) = talking();
-    started(&mut conversation, &[]);
-    let before = [reply("m1", "Said before.", true)];
-    conversation.observe(look(&before, None));
+    let (mut conversation, probe) = talking_started();
+    let before = said_before(&mut conversation);
     let spoken = probe.borrow().replies.len();
     assert_eq!(spoken, 1);
     // A connection begins: the pane is read again and is not current until the page lands.
@@ -468,10 +488,8 @@ fn a_turn_cancelled_before_a_read_of_the_pane_stays_cancelled() {
 
 #[test]
 fn a_session_replayed_by_the_engine_is_read_as_history_not_as_new_replies() {
-    let (mut conversation, probe) = talking();
-    started(&mut conversation, &[]);
-    let before = [reply("m1", "Said before.", true)];
-    conversation.observe(look(&before, None));
+    let (mut conversation, probe) = talking_started();
+    let before = said_before(&mut conversation);
     assert_eq!(heard_ids(&probe), ["m1"]);
     // The engine loads the session again: its transcript is the replay, with ids of its own and
     // higher numbers. The view is read again, and none of it was said just now.
@@ -493,18 +511,8 @@ fn a_session_replayed_by_the_engine_is_read_as_history_not_as_new_replies() {
 
 #[test]
 fn two_turns_sent_in_one_look_are_told_apart_when_the_engine_takes_one_and_gives_back_the_other() {
-    let (mut conversation, probe) = talking();
-    started(&mut conversation, &[]);
-    probe.borrow_mut().outputs = vec![
-        LoopOutput::Turn {
-            text: "first".into(),
-            heard: None,
-        },
-        LoopOutput::Turn {
-            text: "second".into(),
-            heard: None,
-        },
-    ];
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("first"), turn("second")];
     conversation.observe(look(&[], None));
     // The engine takes the first: its turn begins.
     conversation.observe(look(&[], Some("p1")));

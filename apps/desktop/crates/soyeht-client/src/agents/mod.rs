@@ -470,7 +470,6 @@ impl State {
                 self.clear_sign_in(&event.pane_id);
                 if let Some(view) = self.agents.get_mut(&event.pane_id) {
                     view.notice = None;
-                    view.expect_read();
                 }
                 self.reload_transcript(&params)
             }
