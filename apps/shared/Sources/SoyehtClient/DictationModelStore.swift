@@ -78,6 +78,8 @@ public enum DictationModelPhase: Equatable, Sendable {
   public private(set) var removalFailure: String?
   @ObservationIgnored private let info: DictationModelInfo
   @ObservationIgnored private var running: Task<Void, Never>?
+  /// Which run is current, so a run that was cancelled never reports over the next one.
+  @ObservationIgnored private var generation = 0
   @ObservationIgnored private var whenReady: (@MainActor () -> Void)?
 
   public init(_ info: DictationModelInfo) {
@@ -104,6 +106,18 @@ public enum DictationModelPhase: Equatable, Sendable {
     run(starting: .preparing)
   }
 
+  /// The person stopped the install. Files already fetched are kept, so Install resumes where
+  /// it stopped; nothing is reported as a failure.
+  public func cancel() {
+    guard let task = running else { return }
+    generation += 1
+    task.cancel()
+    running = nil
+    whenReady = nil
+    isInstalled = info.isInstalled()
+    phase = .notInstalled
+  }
+
   /// Deletes the downloaded files. Not while an install runs.
   public func remove() {
     guard running == nil else { return }
@@ -119,28 +133,31 @@ public enum DictationModelPhase: Equatable, Sendable {
 
   private func run(starting stage: DictationModelPhase) {
     phase = stage
+    generation += 1
+    let mine = generation
     let install = info.install
     running = Task { [weak self] in
       do {
         try await install { stage in
-          Task { @MainActor in self?.apply(stage) }
+          Task { @MainActor in self?.apply(stage, of: mine) }
         }
-        self?.finish(.ready)
+        self?.finish(.ready, of: mine)
       } catch {
-        self?.finish(.failed(error.localizedDescription))
+        self?.finish(.failed(error.localizedDescription), of: mine)
       }
     }
   }
 
-  private func apply(_ stage: DictationModelStage) {
-    guard running != nil else { return }
+  private func apply(_ stage: DictationModelStage, of mine: Int) {
+    guard running != nil, mine == generation else { return }
     switch stage {
     case .downloading(let fraction): phase = .downloading(min(max(fraction, 0), 1))
     case .preparing: phase = .preparing
     }
   }
 
-  private func finish(_ result: DictationModelPhase) {
+  private func finish(_ result: DictationModelPhase, of mine: Int) {
+    guard mine == generation else { return }
     running = nil
     phase = result
     isInstalled = info.isInstalled()

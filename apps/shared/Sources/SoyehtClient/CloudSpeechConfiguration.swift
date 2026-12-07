@@ -49,12 +49,14 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
   public var transcribes: Bool { !(transcriptionModel ?? "").isEmpty }
   public var speaks: Bool { !(speechModel ?? "").isEmpty }
 
+  static let addressProblem = "The address must be a full URL such as https://api.example.com/v1."
+
   /// Why this configuration cannot be used, or nil. A key only travels over HTTPS or to this
   /// computer. Plain HTTP is for a server that takes no key (the person's own machine, or one on
   /// their own network) and for a loopback address.
   public var problem: String? {
     guard let scheme = baseURL.scheme?.lowercased(), let host = baseURL.host, !host.isEmpty else {
-      return "The address must be a full URL such as https://api.example.com/v1."
+      return Self.addressProblem
     }
     switch scheme {
     case "https": break

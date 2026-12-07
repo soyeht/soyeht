@@ -10,26 +10,27 @@ public struct AvatarProviderRow: Identifiable, Equatable, Sendable {
   public let summary: String
   /// Why this device cannot use the provider now (a chip, an operating system, a missing key).
   public let unavailableReason: String?
-  /// The download the provider needs before it can run, as its size ("about 333 MB"), or nil when
-  /// it needs none or has it.
-  public let installSize: String?
   /// What leaves the device when the provider is used, for a cloud provider.
   public let disclosure: String?
   /// A plain label when the provider's terms do not allow commercial use, else nil.
   public let licenseLabel: String?
 
-  /// The provider can be chosen: it runs here and has what it needs.
-  public var isUsable: Bool { unavailableReason == nil && installSize == nil }
+  /// The provider has a model that is not ready: not installed, being installed or loaded, or
+  /// failed to load.
+  public let needsModel: Bool
+
+  /// The provider can be chosen: it runs here and has what it needs, its model loaded.
+  public var isUsable: Bool { unavailableReason == nil && !needsModel }
 
   public init(
     id: String, name: String, summary: String, unavailableReason: String? = nil,
-    installSize: String? = nil, disclosure: String? = nil, licenseLabel: String? = nil
+    needsModel: Bool = false, disclosure: String? = nil, licenseLabel: String? = nil
   ) {
+    self.needsModel = needsModel
     self.id = id
     self.name = name
     self.summary = summary
     self.unavailableReason = unavailableReason
-    self.installSize = installSize
     self.disclosure = disclosure
     self.licenseLabel = licenseLabel
   }
@@ -54,34 +55,34 @@ public struct AvatarProviderRow: Identifiable, Equatable, Sendable {
     licenses.first { $0.commercialUse == false }.map { "Research use only (\($0.name))" }
   }
 
-  /// The voices of the catalogue. `models` holds the install state of each provider that has a
-  /// model.
-  @MainActor static func voices(
-    _ registry: SpeechSynthesisRegistry, models: [String: DictationModelStore],
-    platform: DictationPlatform
-  ) -> [AvatarProviderRow] {
-    registry.providers.map { provider in
-      let reason = provider.unavailableReason(on: platform)
-      let missing = reason == nil && models[provider.id]?.isInstalled == false
+  /// The voices of the catalogue and the person's own cloud ones, each with the install state of
+  /// its model.
+  @MainActor static func voices(_ kit: AvatarVoiceKit, platform: DictationPlatform)
+    -> [AvatarProviderRow]
+  {
+    kit.speechProviders.map { provider in
       var licenses: [(name: String, commercialUse: Bool?)] = [
         (provider.license.name, provider.license.commercialUse)
       ]
       if let model = provider.model { licenses.append((model.licenseName, model.commercialUse)) }
       return AvatarProviderRow(
         id: provider.id, name: provider.name, summary: provider.summary,
-        unavailableReason: reason, installSize: missing ? provider.model?.sizeDescription : nil,
+        unavailableReason: provider.unavailableReason(on: platform),
+        needsModel: provider.model != nil && kit.models.store(.voice, provider.id)?.isReady != true,
         disclosure: provider.cloud.map(disclosure(of:)), licenseLabel: licenseLabel(licenses))
     }
   }
 
-  /// The engines of the dictation catalogue, which the avatar hears with too.
-  @MainActor static func hearing(_ store: DictationEngineStore) -> [AvatarProviderRow] {
-    store.choices.map { choice in
-      let engine = choice.engine
-      return AvatarProviderRow(
+  /// The engines of the dictation catalogue, which the avatar hears with too, and the person's
+  /// own cloud ones.
+  @MainActor static func hearing(_ kit: AvatarVoiceKit, platform: DictationPlatform)
+    -> [AvatarProviderRow]
+  {
+    kit.hearingEngines.map { engine in
+      AvatarProviderRow(
         id: engine.id, name: engine.name, summary: engine.summary,
-        unavailableReason: choice.unavailableReason,
-        installSize: choice.needsInstall ? engine.model?.sizeDescription : nil,
+        unavailableReason: engine.unavailableReason(on: platform),
+        needsModel: engine.model != nil && kit.recognizers.model(for: engine)?.isReady != true,
         disclosure: engine.cloud.map(disclosure(of:)),
         licenseLabel: engine.model.flatMap {
           licenseLabel([($0.licenseName, $0.commercialUse)])

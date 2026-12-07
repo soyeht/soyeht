@@ -34,6 +34,8 @@ public struct AvatarSettingsScreen: View {
           AvatarAgentSection(model: model, style: style)
           AvatarHearingSection(model: model, style: style)
           AvatarVoiceSection(model: model, style: style)
+          AvatarModelsSection(model: model, style: style)
+          AvatarCloudSection(model: model, style: style)
           AvatarPersonaSection(model: model, style: style)
         }
         .padding(.horizontal, inset)

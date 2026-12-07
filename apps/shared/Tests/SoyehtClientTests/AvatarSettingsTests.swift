@@ -287,7 +287,7 @@ private func binding(
   let model = bench.model
   let rows = Dictionary(uniqueKeysWithValues: model.voiceRows.map { ($0.id, $0) })
   #expect(rows["local"]?.isUsable == true)
-  #expect(rows["later"]?.installSize == "about 9 MB" && rows["later"]?.isUsable == false)
+  #expect(rows["later"]?.needsModel == true && rows["later"]?.isUsable == false)
   #expect(
     rows["cloud"]?.disclosure
       == "Sends the words it speaks or hears to speech.example.com. It is sent over plain HTTP: others can read it."

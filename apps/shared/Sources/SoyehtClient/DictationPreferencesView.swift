@@ -28,7 +28,7 @@ public struct DictationPreferencesView: View {
   private func actions(for choice: DictationEngineStore.Choice) -> DictationEngineRow.Actions {
     DictationEngineRow.Actions(
       select: { store.select(choice.id) }, install: { store.install(engineID: choice.id) },
-      remove: { store.remove(engineID: choice.id) })
+      remove: { store.remove(engineID: choice.id) }, cancel: { store.cancel(engineID: choice.id) })
   }
 
   public var body: some View {
@@ -54,6 +54,11 @@ struct DictationEngineRow: View {
     let select: () -> Void
     let install: () -> Void
     let remove: () -> Void
+    let cancel: () -> Void
+
+    var model: DictationModelActions {
+      DictationModelActions(install: install, remove: remove, cancel: cancel)
+    }
   }
 
   let choice: DictationEngineStore.Choice
@@ -96,9 +101,16 @@ struct DictationEngineRow: View {
     if let reason = choice.unavailableReason {
       Text(reason).font(style.captionFont).foregroundStyle(style.secondary)
     } else if let info = choice.engine.model, let model = choice.model {
-      DictationModelStatus(info: info, store: model, style: style, actions: actions)
+      DictationModelStatus(info: info, store: model, style: style, actions: actions.model)
     }
   }
+}
+
+/// What the buttons of a model's install step do.
+struct DictationModelActions {
+  let install: () -> Void
+  let remove: () -> Void
+  let cancel: () -> Void
 }
 
 /// The install step of an engine with a model: what it is, its size and licence, and an Install
@@ -107,7 +119,7 @@ struct DictationModelStatus: View {
   let info: DictationModelInfo
   let store: DictationModelStore
   let style: AgentConversationStyle
-  let actions: DictationEngineRow.Actions
+  let actions: DictationModelActions
   @Environment(\.openURL) private var openURL
 
   var body: some View {
@@ -115,7 +127,13 @@ struct DictationModelStatus: View {
       switch store.phase {
       case .downloading(let fraction):
         ProgressView(value: fraction).tint(style.accent)
-        note("Downloading \(Int((fraction * 100).rounded()))% of \(info.sizeDescription)")
+        HStack(spacing: PaneInteriorMetrics.rowSpacing) {
+          note("Downloading \(Int((fraction * 100).rounded()))% of \(info.sizeDescription)")
+          Spacer(minLength: 0)
+          Button("Cancel", action: actions.cancel)
+            .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+            .accessibilityIdentifier("dictation-model-cancel")
+        }
       case .preparing:
         ProgressView().controlSize(.small).tint(style.accent)
         note("Preparing the model")

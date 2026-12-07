@@ -26,8 +26,6 @@ import SoyehtVoice
   @ObservationIgnored private let client: EngineClient
   @ObservationIgnored private let kit: AvatarVoiceKit
   @ObservationIgnored private let cache: AvatarPictureCache
-  /// The install state of each voice provider that needs a model, kept for as long as the screen.
-  private let voiceModels: [String: DictationModelStore]
 
   public init(
     client: EngineClient, workspaceId: String, kit: AvatarVoiceKit = .installed,
@@ -40,11 +38,7 @@ import SoyehtVoice
     self.cache = cache
     intake = AvatarPictureIntake(client: client, cache: cache)
     voiceTest = AvatarVoiceTest(makeAudio: makeAudio)
-    voiceModels = Dictionary(
-      uniqueKeysWithValues: kit.synthesis.providers.compactMap { provider in
-        provider.model.map { (provider.id, DictationModelStore($0)) }
-      })
-    for store in voiceModels.values { store.loadIfInstalled() }
+    kit.models.loadInstalled()
     let start = Self.startingDraft(client: client, workspaceId: workspaceId, kit: kit)
     draft = start
     saved = start
@@ -61,6 +55,9 @@ import SoyehtVoice
 
   /// The picture this device keeps of `avatar`, or nil (the picker draws its initial).
   public func face(of avatar: Avatar) -> CGImage? { cache.face(for: avatar.avatarId) }
+
+  /// The cloud providers the person added on this device, which the lists below offer too.
+  public var cloud: CloudSpeechStore { kit.cloud }
 
   public func select(_ avatar: Avatar) {
     guard avatar.avatarId != draft.avatarId else { return }
@@ -137,21 +134,24 @@ import SoyehtVoice
 
   // MARK: Hearing
 
-  public var hearingRows: [AvatarProviderRow] { AvatarProviderRow.hearing(kit.recognizers) }
+  /// Every engine the avatar can hear with, each with what it still needs.
+  public var hearingRows: [AvatarProviderRow] {
+    AvatarProviderRow.hearing(kit, platform: .current)
+  }
+
+  /// What the picker offers: the engines that work on this device now (an installed model, a
+  /// cloud provider with its key, Apple's speech), and the one chosen, so the person sees why a
+  /// choice that stopped working blocks Save. An engine that is only missing an install is
+  /// offered by the models list, and one this device cannot run is not offered at all.
+  public var hearingChoices: [AvatarProviderRow] {
+    hearingRows.filter { $0.isUsable || $0.id == draft.hearingProvider }
+  }
   public var hearingId: String { draft.hearingProvider }
 
   public func chooseHearing(_ id: String) {
     guard row(of: hearingRows, id)?.isUsable == true, id != draft.hearingProvider else { return }
     draft.hearingProvider = id
     draft.hearingLanguage = DictationLanguage.system.id
-  }
-
-  public func installHearing(_ id: String) {
-    kit.recognizers.registry.engine(id: id).flatMap(kit.recognizers.model(for:))?.install()
-  }
-
-  public func hearingModel(_ id: String) -> DictationModelStore? {
-    kit.recognizers.registry.engine(id: id).flatMap(kit.recognizers.model(for:))
   }
 
   public var hearingLanguages: [DictationLanguage] { hearingEngine?.languages ?? [] }
@@ -162,14 +162,16 @@ import SoyehtVoice
     draft.hearingLanguage = language.id
   }
 
-  private var hearingEngine: DictationEngine? {
-    kit.recognizers.registry.engine(id: draft.hearingProvider)
-  }
+  private var hearingEngine: DictationEngine? { kit.hearingEngine(id: draft.hearingProvider) }
 
   // MARK: Voice
 
-  public var voiceRows: [AvatarProviderRow] {
-    AvatarProviderRow.voices(kit.synthesis, models: voiceModels, platform: .current)
+  /// Every voice provider, each with what it still needs.
+  public var voiceRows: [AvatarProviderRow] { AvatarProviderRow.voices(kit, platform: .current) }
+
+  /// What the picker offers: see `hearingChoices`.
+  public var voiceChoices: [AvatarProviderRow] {
+    voiceRows.filter { $0.isUsable || $0.id == draft.voiceProvider }
   }
   public var voiceProviderId: String { draft.voiceProvider }
 
@@ -179,8 +181,8 @@ import SoyehtVoice
     draft.voiceId = voices(of: id).first?.id ?? ""
   }
 
-  public func installVoice(_ id: String) { voiceModels[id]?.install() }
-  public func voiceModel(_ id: String) -> DictationModelStore? { voiceModels[id] }
+  /// The on-device models the person can install or remove, for the models list.
+  var modelEntries: [AvatarModelEntry] { kit.modelEntries(platform: .current) }
 
   /// The voices of the chosen provider, read when asked: a provider lists what the device has.
   public var voices: [SpeechVoice] { voices(of: draft.voiceProvider) }
@@ -191,7 +193,7 @@ import SoyehtVoice
   public var voiceName: String? { voices.first { $0.id == draft.voiceId }?.name }
 
   private func voices(of providerId: String) -> [SpeechVoice] {
-    kit.synthesis.provider(id: providerId)?.voices() ?? []
+    kit.speechProvider(id: providerId)?.voices() ?? []
   }
 
   private func usable(voiceRow id: String) -> Bool { row(of: voiceRows, id)?.isUsable == true }
@@ -202,7 +204,7 @@ import SoyehtVoice
 
   /// Speaks a sample line with the chosen voice, or stops it when it is speaking.
   public func toggleVoiceTest() {
-    guard let provider = kit.synthesis.provider(id: draft.voiceProvider),
+    guard let provider = kit.speechProvider(id: draft.voiceProvider),
       usable(voiceRow: provider.id)
     else {
       voiceTest.fail("Choose a voice that is ready first.")

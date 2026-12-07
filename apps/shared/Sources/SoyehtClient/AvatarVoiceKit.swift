@@ -8,14 +8,36 @@ import SoyehtProtocol
 @MainActor public struct AvatarVoiceKit {
   public static var installed = AvatarVoiceKit()
 
-  public var synthesis = SpeechSynthesisRegistry(fallback: .apple)
-  public var activity = VoiceActivityRegistry(fallback: .energy)
-  public var endOfTurn = EndOfTurnRegistry(fallback: .silence)
+  public var synthesis = SpeechSynthesisRegistry(fallback: .apple) { didSet { renewModels() } }
+  public var activity = VoiceActivityRegistry(fallback: .energy) { didSet { renewModels() } }
+  public var endOfTurn = EndOfTurnRegistry(fallback: .silence) { didSet { renewModels() } }
   public var recognizers = DictationEngineStore.shared
+  /// The cloud providers the person added: their voices and their ears join the catalogues'.
+  public var cloud = CloudSpeechStore()
+  /// The install state of the models of `synthesis`, `activity` and `endOfTurn`, one per model.
+  public private(set) var models = VoiceModelStores()
   /// The folder of the avatars' packages, one folder per avatar (ADR 0166 section 6).
   public var faces = AvatarFaces()
 
-  public init() {}
+  public init() { renewModels() }
+
+  private mutating func renewModels() {
+    models = VoiceModelStores(synthesis: synthesis, activity: activity, endOfTurn: endOfTurn)
+  }
+
+  /// Every text-to-speech provider the person can use: the catalogue's, then their own cloud ones.
+  var speechProviders: [SpeechSynthesisProvider] { synthesis.providers + cloud.speechProviders }
+
+  func speechProvider(id: String) -> SpeechSynthesisProvider? {
+    speechProviders.first { $0.id == id }
+  }
+
+  /// Every speech engine the avatar can hear with: the dictation catalogue's, then the person's
+  /// own cloud ones. Cloud engines are not dictation engines: the composer's mic and its shortcut
+  /// never reach them, so a recording leaves the device only where the person chose it.
+  var hearingEngines: [DictationEngine] { recognizers.registry.engines + cloud.engines }
+
+  func hearingEngine(id: String) -> DictationEngine? { hearingEngines.first { $0.id == id } }
 
   /// The loop of an avatar with `binding`: the engine and the voice it names when this device
   /// can run them, else the ones the person uses everywhere, else the entries that need nothing.
@@ -27,7 +49,7 @@ import SoyehtProtocol
     options.vocabulary = engine.usesVocabulary ? recognizers.vocabulary.phrases : []
     options.voice = SpeechSynthesisOptions(
       voice: voice?.voiceId, language: binding?.hearing?.language)
-    let provider = voice.flatMap { synthesis.provider(id: $0.providerId) } ?? synthesis.fallback
+    let provider = voice.flatMap { speechProvider(id: $0.providerId) } ?? synthesis.fallback
     return VoiceLoopController(
       audio: VoiceAudioSession(), recognizer: { engine.make() }, synthesizer: provider.make(),
       activity: Self.best(of: activity) ?? EnergyVoiceActivity(),
@@ -36,7 +58,7 @@ import SoyehtProtocol
 
   private func recognizer(named id: String?) -> DictationEngine {
     let platform = DictationPlatform.current
-    if let id, let named = recognizers.registry.engine(id: id),
+    if let id, let named = hearingEngine(id: id),
       named.unavailableReason(on: platform) == nil,
       recognizers.model(for: named)?.isReady ?? true
     {

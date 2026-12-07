@@ -7,5 +7,8 @@ extension AvatarVoiceKit {
     installed.synthesis = VoiceCatalogue.synthesis
     installed.activity = VoiceModelCatalogue.activity
     installed.endOfTurn = VoiceModelCatalogue.endOfTurn
+    // The models the person installed in an earlier session load now, with no network: a loop
+    // started from a pane then finds them. Nothing here downloads.
+    installed.models.loadInstalled()
   }
 }

@@ -60,7 +60,13 @@ class LocalModelHolder<Model>: @unchecked Sendable {
       return started
     }
     defer { installing.withLock { if $0 == task { $0 = nil } } }
-    try await task.value
+    // The install runs in a task of its own so a second call can join it; stopping the caller
+    // (the Cancel button) must stop that task too.
+    try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
   }
 
   private func perform(report: @escaping @Sendable (DictationModelStage) -> Void) async throws {

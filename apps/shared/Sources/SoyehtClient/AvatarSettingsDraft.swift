@@ -36,6 +36,24 @@ public enum AvatarSettingsText {
     + "and no lists. When something is easier to see than to hear, open a pane in this project "
     + "to show it."
 
+  /// Under each list of choices: the lists show what works now.
+  public static let moreChoices =
+    "Only what works on this device is listed. Install a model or add a cloud provider below for more."
+
+  public static let modelsIntro =
+    "Optional. Nothing is downloaded until you press Install. Without them the avatar hears with "
+    + "Apple's speech, speaks with the device's voice and takes a pause for the end of your turn."
+
+  public static let cloudIntro =
+    "Your own account at a speech provider that follows the common audio endpoints. What is "
+    + "heard or spoken is sent to its address."
+
+  public static let keyStays =
+    "The key is kept in this device's keychain. It is never sent to your Soyeht engine."
+
+  /// A chosen provider whose model is not loaded.
+  public static let modelNotReady = "Its model is not ready. Install it below, or choose another."
+
   /// What the test button says, in the avatar's own name when it has one.
   public static func sample(name: String) -> String {
     name.isEmpty
