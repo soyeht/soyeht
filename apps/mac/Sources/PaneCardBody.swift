@@ -50,7 +50,10 @@ struct PaneCardBody: View {
       }
       if let session = client.avatarPanes.session(for: pane, in: client) {
         MacAvatarStage(session: session, isVisible: isVisible)
-        AvatarPaneControls(session: session, style: MacTheme.agentConversation)
+        AvatarPaneControls(session: session, style: MacTheme.agentConversation) {
+          NotificationCenter.default.post(
+            name: .showSoyehtAvatarSettings, object: pane.workspaceId)
+        }
       }
       AgentConversationView(
         client: client, paneId: pane.paneId, isVisible: isVisible,
