@@ -29,6 +29,7 @@ struct SoyehtMacApp: App {
     _client = State(initialValue: client)
     MacTheme.registerFonts()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
+    AvatarVoiceKit.installCatalogues()
   }
 
   var body: some Scene {

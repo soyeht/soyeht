@@ -104,6 +104,26 @@ public struct AvatarStageSettings: Sendable {
   }
 }
 
+/// The avatar's own voice as the stage hears it: where the audio that plays now is in its clip,
+/// and how loud it is. The mouth follows the level (the energy tier of ADR 0166); a clip with
+/// the words of the sentence is a later input of the same shape.
+public struct AvatarStageVoice: Equatable, Sendable {
+  /// Seconds of the sentence that have been heard.
+  public var position: Double
+  /// The loudness of what plays now, 0 to 1 (a root-mean-square level of samples in -1 to 1).
+  public var level: Float
+
+  public init(position: Double, level: Float) {
+    self.position = position
+    self.level = level
+  }
+
+  /// The level in dB, which the mouth reads; silence is far below its floor.
+  var audio: AvatarAudio {
+    AvatarAudio(position: position, db: level > 0 ? 20 * log10(Double(level)) : -120)
+  }
+}
+
 /// A finished picture, handed from the actor that drew it to the main actor that shows it.
 struct AvatarStagePicture: @unchecked Sendable {
   /// A `CGImage` is immutable once made, and the actor keeps no reference to it.
@@ -150,9 +170,11 @@ actor AvatarStageEngine {
 
   /// Step by `dt` and draw. `allowed` is the time the frame has, in seconds: frames that keep
   /// costing more shrink the picture, and frames that cost little for long make it larger again.
-  func frame(dt: Double, state: AvatarState, allowed: Double) -> AvatarStagePicture? {
+  func frame(
+    dt: Double, state: AvatarState, audio: AvatarAudio? = nil, allowed: Double
+  ) -> AvatarStagePicture? {
     let before = Self.cpuSeconds()
-    let frame = runtime.step(dt: dt, state: state, audio: nil)
+    let frame = runtime.step(dt: dt, state: state, audio: audio)
     let picture = draw(frame)
     let cost = Self.cpuSeconds() - before
     let elapsed = clock.now - started
@@ -200,9 +222,9 @@ actor AvatarStageEngine {
 }
 
 /// One avatar on a stage: its package loaded and drawn by an actor, the picture shown by the
-/// views. The state of the conversation goes in through `state`. The voice (the audio that plays,
-/// so the mouth speaks) is a later slice's input: until then the mouth holds the expression of the
-/// state and the head lives.
+/// views. The state of the conversation goes in through `state`, and the voice that plays (so the
+/// mouth speaks) through `voice`, read at every frame: without one the mouth holds the expression
+/// of the state and the head lives.
 ///
 /// Frames are paced by completion, not by a timer: the next frame starts when the last one has
 /// been drawn and shown, no sooner than 1/30 s after it started (1/60 s while speaking). The loop
@@ -212,6 +234,10 @@ actor AvatarStageEngine {
 public final class AvatarStageModel {
   /// What the avatar is doing: it listens, thinks, speaks or waits.
   public var state = AvatarState.idle
+
+  /// What the stage hears of the avatar's voice now, or nil when nothing plays. Read once per
+  /// frame, so the host gives a function of its own state, not a value to keep up to date.
+  @ObservationIgnored public var voice: (@MainActor () -> AvatarStageVoice?)?
 
   /// The picture of the last frame.
   private(set) var image: CGImage?
@@ -319,7 +345,8 @@ public final class AvatarStageModel {
       } else {
         stillState = nil
         picture = await engine.frame(
-          dt: Self.seconds(started - last), state: state, allowed: interval)
+          dt: Self.seconds(started - last), state: state, audio: voice?()?.audio,
+          allowed: interval)
       }
       last = started
       if let picture {

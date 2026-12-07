@@ -41,6 +41,10 @@ private struct PhonePane: View {
         } else if pane.mode == .agent {
           PhoneAgentTicker(client: client, pane: pane)
           PhoneAgentEndedNotice(pane: pane)
+          if let session = client.avatarPanes.session(for: pane, in: client) {
+            PhoneAvatarStage(session: session)
+            AvatarPaneControls(session: session, style: .standard)
+          }
           AgentConversationView(
             client: client, paneId: paneId,
             harnessControl: { PhoneHarnessMenu(client: client, paneId: paneId) })
