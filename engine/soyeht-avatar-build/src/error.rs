@@ -19,6 +19,15 @@ pub enum Error {
     NoFace(String),
     /// The face is too small in the picture for a mouth to be drawn on it.
     FaceTooSmall,
+    /// The face is so large that the mouth's pictures would pass what a package may hold.
+    FaceTooLarge,
+    /// The lips of this frame reach past the edge of the mouth's morph: opened wider than the
+    /// rest of the mouth lets the mesh hold.
+    LipsOutside(String),
+    /// The output folder holds something that a build did not make.
+    OutNotEmpty,
+    /// A frame's file could not be read (its id).
+    FrameUnreadable(String),
     /// The mouth or an eye lies so near an edge that the picture cannot hold what is drawn there.
     FaceNearEdge,
     /// A model the build needs is not installed.
@@ -43,6 +52,10 @@ impl Error {
             Self::FrameSize(_) => "frame_size",
             Self::NoFace(_) => "no_face",
             Self::FaceTooSmall => "face_too_small",
+            Self::FaceTooLarge => "face_too_large",
+            Self::LipsOutside(_) => "lips_outside",
+            Self::OutNotEmpty => "out_not_empty",
+            Self::FrameUnreadable(_) => "io",
             Self::FaceNearEdge => "face_near_edge",
             Self::ModelMissing(_) => "model_missing",
             Self::ModelChecksum(_) => "model_checksum",
@@ -64,8 +77,21 @@ impl fmt::Display for Error {
             }
             Self::NoFace(frame) => write!(f, "No face was found in {frame}"),
             Self::FaceTooSmall => f.write_str(
-                "The face is too small in the picture: use one where it fills at least a third of the height",
+                "The face is too small in the picture: its lips are under 40 pixels wide. Use a picture where the face is larger",
             ),
+            Self::FaceTooLarge => f.write_str(
+                "The face is too large in the picture: the mouth's pictures would pass what an avatar package may hold. Use a picture with room around the face",
+            ),
+            Self::LipsOutside(id) => write!(
+                f,
+                "In the frame {id} the lips reach past the edge of the mouth's morph: the mouth is opened wider than the mesh can hold; make the frame again with a smaller opening"
+            ),
+            Self::OutNotEmpty => f.write_str(
+                "The output folder is not empty and is not the package of an earlier build: give another folder",
+            ),
+            Self::FrameUnreadable(id) => {
+                write!(f, "The picture for the frame {id} could not be read")
+            }
             Self::FaceNearEdge => f.write_str(
                 "The face is too near an edge of the picture: leave room around it",
             ),

@@ -11,8 +11,8 @@ use crate::{
     error::{Error, Result},
     frames::{Frame, Spec},
 };
-use png::{ColorType, Decoder, Transformations};
 use serde::Serialize;
+use soyeht_platform::png_decode::{DecodeError, decode_png};
 use std::{fs::File, io::BufReader, path::Path};
 
 /// The longest side of a picture that is read; an avatar's picture is about a thousand pixels.
@@ -27,45 +27,16 @@ pub struct Picture {
 
 impl Picture {
     pub fn read(path: &Path) -> Result<Self> {
-        let unreadable = |_| Error::Picture("not a PNG that can be read");
-        let mut decoder = Decoder::new(BufReader::new(File::open(path)?));
-        decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
-        let mut reader = decoder.read_info().map_err(unreadable)?;
-        let (width, height) = (reader.info().width, reader.info().height);
-        if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
-            return Err(Error::Picture("empty or larger than 2048 pixels on a side"));
-        }
-        let size = reader
-            .output_buffer_size()
-            .ok_or(Error::Picture("larger than memory allows"))?;
-        let mut buffer = vec![0; size];
-        let frame = reader.next_frame(&mut buffer).map_err(unreadable)?;
-        let channels = match frame.color_type {
-            ColorType::Grayscale => 1,
-            ColorType::GrayscaleAlpha => 2,
-            ColorType::Rgb => 3,
-            ColorType::Rgba => 4,
-            ColorType::Indexed => {
-                return Err(Error::Picture("an indexed picture was not expanded"));
-            }
-        };
-        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
-        for row in buffer.chunks(frame.line_size).take(height as usize) {
-            for pixel in row.chunks(channels).take(width as usize) {
-                let (red, green, blue, alpha) = match *pixel {
-                    [gray] => (gray, gray, gray, 255),
-                    [gray, alpha] => (gray, gray, gray, alpha),
-                    [red, green, blue] => (red, green, blue, 255),
-                    [red, green, blue, alpha] => (red, green, blue, alpha),
-                    _ => return Err(Error::Picture("a pixel with an unexpected size")),
-                };
-                rgba.extend_from_slice(&[red, green, blue, alpha]);
-            }
-        }
+        let decoded = decode_png(BufReader::new(File::open(path)?), MAX_SIDE).map_err(|error| {
+            Error::Picture(match error {
+                DecodeError::Unreadable => "not a PNG that can be read",
+                DecodeError::Size => "empty or larger than 2048 pixels on a side",
+            })
+        })?;
         Ok(Self {
-            width,
-            height,
-            rgba,
+            width: decoded.width,
+            height: decoded.height,
+            rgba: decoded.pixels,
         })
     }
 

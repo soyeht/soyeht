@@ -6,10 +6,10 @@
 use crate::composite::Composited;
 use crate::error::{Error, Result};
 use crate::geometry::{Ellipse, Geometry};
+use crate::models::hex_digest;
 use crate::mouth_mesh::{Lips, parts};
 use crate::picture::Picture;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use soyeht_avatar::{
     ActingTune, AssetInfo, Atlas, EYE_IDS, FORMAT, FileDecl, MouthModel, Package, Patch, Size,
     VERSION, png_size,
@@ -50,7 +50,7 @@ impl Built {
         #[derive(Serialize)]
         struct Document<'a>(&'a Package);
         serde_json::to_vec(&Document(&self.package))
-            .map_err(|_| Error::Picture("a package that cannot be written"))
+            .map_err(|_| Error::Io(std::io::ErrorKind::InvalidData))
     }
 
     /// What a loader knows of each picture of the package: its path, its bytes and its size.
@@ -65,30 +65,70 @@ impl Built {
             .collect()
     }
 
-    /// The hash of the package: the SHA-256 of the lines `path`, then the SHA-256 of the file, for
-    /// every file of the folder (the document `avatar.json` among them) in the order of their
-    /// paths. It changes when any byte of any file does.
-    pub fn hash(&self) -> Result<String> {
-        let hex = |bytes: &[u8]| -> String {
-            Sha256::digest(bytes)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect()
-        };
-        let mut lines: Vec<(String, String)> = self
+    /// Every file of the package, the document `avatar.json` among them, in the order of their
+    /// paths: the path, the size in bytes and the SHA-256 of the file.
+    pub fn listing(&self) -> Result<Vec<(String, u64, String)>> {
+        let document = self.document()?;
+        let mut lines: Vec<(String, u64, String)> = self
             .files
             .iter()
-            .map(|(path, bytes)| (path.clone(), hex(bytes)))
+            .map(|(path, bytes)| (path.clone(), bytes.len() as u64, hex_digest(bytes)))
             .collect();
-        lines.push((DOCUMENT.to_owned(), hex(&self.document()?)));
+        lines.push((
+            DOCUMENT.to_owned(),
+            document.len() as u64,
+            hex_digest(&document),
+        ));
         lines.sort();
-        let listing: String = lines.iter().map(|(p, h)| format!("{p}\n{h}\n")).collect();
-        Ok(hex(listing.as_bytes()))
+        Ok(lines)
     }
 
-    /// Writes the package into `folder` (made when it is not there): the pictures first and the
-    /// document last, so a reader that finds the document finds every picture it lists.
+    /// The hash of the package: the SHA-256 of the lines `path`, then the SHA-256 of the file, of
+    /// every file of the listing. It changes when any byte of any file does.
+    pub fn hash(&self) -> Result<String> {
+        let listing: String = self
+            .listing()?
+            .iter()
+            .map(|(path, _, sha256)| format!("{path}\n{sha256}\n"))
+            .collect();
+        Ok(hex_digest(listing.as_bytes()))
+    }
+
+    /// Writes the package into `folder`, which becomes the package in one step: the files are
+    /// written (the pictures first and the document last) into a folder beside it, which then
+    /// takes its place. A `folder` that is there must be empty or be what an earlier build made
+    /// (a document of this format and only the files such a build writes): a person's own folder
+    /// is never written into, and never emptied.
     pub fn write(&self, folder: &Path) -> Result<()> {
+        if folder.exists() && !is_empty_or_an_earlier_build(folder)? {
+            return Err(Error::OutNotEmpty);
+        }
+        let name = folder
+            .file_name()
+            .map_or_else(|| "package".into(), |n| n.to_string_lossy().into_owned());
+        let beside = folder
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let temporary = beside.join(format!(".{name}.building-{}", std::process::id()));
+        if temporary.exists() {
+            fs::remove_dir_all(&temporary)?;
+        }
+        fs::create_dir_all(&temporary)?;
+        let written = self.write_files(&temporary).and_then(|()| {
+            if folder.exists() {
+                fs::remove_dir_all(folder)?;
+            }
+            fs::rename(&temporary, folder)?;
+            Ok(())
+        });
+        if written.is_err() && temporary.exists() {
+            fs::remove_dir_all(&temporary)?;
+        }
+        written
+    }
+
+    fn write_files(&self, folder: &Path) -> Result<()> {
         for (path, bytes) in &self.files {
             let target = folder.join(path);
             if let Some(parent) = target.parent() {
@@ -208,7 +248,7 @@ pub(crate) fn assemble(parts_in: &Parts<'_>) -> Result<Built> {
     let crop = [bx as u32, by as u32, bw as u32, bh as u32];
     let drawings: Vec<&Picture> = parts_in.mouth.iter().map(|(p, _)| *p).collect();
     let lips: Vec<Lips> = parts_in.mouth.iter().map(|(_, l)| l.clone()).collect();
-    let mesh = parts(&lips, geometry.boundary(), [bx, by, bw, bh]);
+    let mesh = parts(&lips, geometry.boundary(), [bx, by, bw, bh])?;
     let atlas_picture = atlas(&drawings, crop)?;
     let mut files = vec![
         ("base.png".to_owned(), source.encode()?),
@@ -274,4 +314,48 @@ pub(crate) fn assemble(parts_in: &Parts<'_>) -> Result<Built> {
     };
     built.check()?;
     Ok(built)
+}
+
+/// Whether `folder` is empty or holds only what an earlier build wrote: `avatar.json` of this format,
+/// `base.png`, `mouth_atlas.png` and PNGs in `eyes`.
+fn is_empty_or_an_earlier_build(folder: &Path) -> Result<bool> {
+    if !folder.is_dir() {
+        return Ok(false);
+    }
+    let mut entries = fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
+    if entries.is_empty() {
+        return Ok(true);
+    }
+    let known = |name: &str| {
+        matches!(
+            name,
+            "avatar.json" | "base.png" | "mouth_atlas.png" | "eyes"
+        )
+    };
+    if entries
+        .iter()
+        .any(|entry| !known(&entry.file_name().to_string_lossy()))
+    {
+        return Ok(false);
+    }
+    let Ok(document) = fs::read(folder.join(DOCUMENT)) else {
+        return Ok(false);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&document) else {
+        return Ok(false);
+    };
+    if value["format"] != FORMAT {
+        return Ok(false);
+    }
+    entries.retain(|entry| entry.file_name() == "eyes");
+    for eyes in entries {
+        let only_pictures = eyes.path().is_dir()
+            && fs::read_dir(eyes.path())?.all(|file| {
+                file.is_ok_and(|file| file.file_name().to_string_lossy().ends_with(".png"))
+            });
+        if !only_pictures {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

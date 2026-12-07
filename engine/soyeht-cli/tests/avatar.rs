@@ -381,11 +381,18 @@ fn the_face_models_are_listed_and_neither_a_build_nor_a_check_of_a_face_runs_wit
     let (ok, status, stderr) = avatar(&data.0, &["models", "status"], "");
     assert!(ok, "{stderr}");
     let models = status["models"].as_array().unwrap();
-    assert_eq!(models.len(), 2);
+    // The runtime first, then the two face models.
+    assert_eq!(models.len(), 3);
+    assert_eq!(models[0]["id"], "onnxruntime");
     for model in models {
         assert_eq!(model["installed"], false);
-        assert_eq!(model["license"], "Apache-2.0");
-        assert_eq!(model["sha256"].as_str().unwrap().len(), 64);
+        assert!(model["bytes"].as_u64().unwrap() > 0);
+        if model["id"] == "onnxruntime" {
+            assert_eq!(model["license"], "MIT");
+        } else {
+            assert_eq!(model["license"], "Apache-2.0");
+            assert_eq!(model["sha256"].as_str().unwrap().len(), 64);
+        }
     }
     let picture = data.0.join("source.png");
     fs::write(&picture, rgba_png(300, 300, |_, _| [90, 70, 60, 255])).unwrap();

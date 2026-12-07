@@ -3,7 +3,8 @@
 //! sampling the compositing and the landmark crop use. Nothing here knows about faces.
 
 use crate::error::{Error, Result};
-use png::{ColorType, Decoder, Limits, Transformations};
+use png::ColorType;
+use soyeht_platform::png_decode::{DecodeError, decode_png};
 use soyeht_protocol::limits;
 use std::io::Cursor;
 
@@ -13,19 +14,6 @@ const MAX_INPUT_SIDE: u32 = limits::AVATAR_PICTURE_DIMENSION as u32;
 /// The least opacity (of 255) a pixel may have: an image model's PNG often carries an alpha channel
 /// of 253 or 254, which is not transparency; a pixel more see-through than this is.
 const LEAST_OPAQUE: u8 = 224;
-/// What the decoder may allocate for one picture (bytes).
-const DECODE_BUDGET: usize = 128 * 1024 * 1024;
-
-/// The colour and the opacity of one pixel of 1 to 4 samples: gray, gray with alpha, RGB, RGBA.
-fn split_alpha(pixel: &[u8]) -> ([u8; 3], u8) {
-    match *pixel {
-        [gray] => ([gray; 3], u8::MAX),
-        [gray, alpha] => ([gray; 3], alpha),
-        [red, green, blue] => ([red, green, blue], u8::MAX),
-        [red, green, blue, alpha] => ([red, green, blue], alpha),
-        _ => ([0; 3], 0),
-    }
-}
 
 /// An 8-bit RGB picture. A picture that carries transparency is refused when it is read: a face
 /// on a see-through background has no colour to draw there.
@@ -47,37 +35,24 @@ impl Picture {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let unreadable = |_| Error::Picture("not a PNG that can be read");
-        let mut decoder = Decoder::new_with_limits(
-            Cursor::new(bytes),
-            Limits {
-                bytes: DECODE_BUDGET,
-            },
-        );
-        decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
-        let mut reader = decoder.read_info().map_err(unreadable)?;
-        let (width, height) = (reader.info().width, reader.info().height);
-        if width == 0 || height == 0 || width > MAX_INPUT_SIDE || height > MAX_INPUT_SIDE {
-            return Err(Error::Picture("empty or larger than the library takes"));
-        }
-        let Some(size) = reader.output_buffer_size() else {
-            return Err(Error::Picture("larger than memory allows"));
-        };
-        let mut buffer = vec![0u8; size];
-        let frame = reader.next_frame(&mut buffer).map_err(unreadable)?;
-        let channels = frame.color_type.samples();
-        let mut picture = Picture::new(width, height);
-        let mut out = picture.rgb.as_chunks_mut::<3>().0.iter_mut();
-        for row in buffer.chunks(frame.line_size).take(height as usize) {
-            for pixel in row.chunks_exact(channels).take(width as usize) {
-                let (rgb, alpha) = split_alpha(pixel);
-                if alpha < LEAST_OPAQUE {
-                    return Err(Error::Picture("transparent: flatten it onto a background"));
-                }
-                if let Some(slot) = out.next() {
-                    *slot = rgb;
-                }
+        let decoded = decode_png(Cursor::new(bytes), MAX_INPUT_SIDE).map_err(|error| {
+            Error::Picture(match error {
+                DecodeError::Unreadable => "not a PNG that can be read",
+                DecodeError::Size => "empty or larger than the library takes",
+            })
+        })?;
+        let mut picture = Picture::new(decoded.width, decoded.height);
+        for (slot, pixel) in picture
+            .rgb
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(decoded.pixels.as_chunks::<4>().0)
+        {
+            if pixel[3] < LEAST_OPAQUE {
+                return Err(Error::Picture("transparent: flatten it onto a background"));
             }
+            slot.copy_from_slice(&pixel[..3]);
         }
         Ok(picture)
     }
@@ -319,6 +294,19 @@ mod tests {
             Picture::decode(b"not a png"),
             Err(Error::Picture(_))
         ));
+    }
+
+    #[test]
+    fn a_side_over_what_the_library_takes_is_refused() {
+        let wide = limits::AVATAR_PICTURE_DIMENSION as u32 + 1;
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, wide, 1);
+        encoder.set_color(ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![0u8; wide as usize]).unwrap();
+        writer.finish().unwrap();
+        assert!(matches!(Picture::decode(&bytes), Err(Error::Picture(_))));
     }
 
     #[test]

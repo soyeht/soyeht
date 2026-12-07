@@ -35,6 +35,14 @@ impl Error {
         }
     }
 
+    /// The stable kind of a failed avatar build, which an engine that started the build reads.
+    pub fn avatar_build_kind(&self) -> Option<&'static str> {
+        match self {
+            Self::AvatarBuild(error) => Some(error.kind()),
+            _ => None,
+        }
+    }
+
     pub fn io_kind(&self) -> Option<io::ErrorKind> {
         match self {
             Self::Io(error) => Some(error.kind()),

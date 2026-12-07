@@ -473,7 +473,7 @@ unverified.
 | Live2D Cubism, OVRLipSync, Wav2Lip | Live2D's free tier excludes products that load user-made models; the others are non-commercial | Do not use. |
 | See-through (layer decomposition) | code Apache-2.0, **weights license not stated** | Not a dependency (avatar B, later). |
 | MuseTalk, LatentSync and other neural talking heads | not examined | Not tried; out of scope. |
-| `ort` (onnxruntime), `cpal`, whisper-rs | `ort` is MIT or Apache-2.0 (`LICENSE-MIT` read 2026-11-14, dual-licensed), and the ONNX Runtime it links statically is MIT (slice 9b links it through the crate's prebuilt library, checked against the checksum the crate carries); `cpal` and whisper-rs not read, to be confirmed by the notices check when added | Allowed class. |
+| `ort` (onnxruntime), `cpal`, whisper-rs | `ort` is MIT or Apache-2.0 (`LICENSE-MIT` read 2026-11-14, dual-licensed), and the ONNX Runtime it loads is MIT (slice 9b loads it at run time from the wheel the person installs, pinned and checked, never linked: Microsoft's `onnxruntime` 1.32.0 on the Python Package Index; its `LICENSE` and `ThirdPartyNotices.txt` were read on 2026-12-07); `cpal` and whisper-rs not read, to be confirmed by the notices check when added | Allowed class. |
 
 ## Risks
 
@@ -615,8 +615,9 @@ Still open. Each one is **assumed until the owner answers**, with the recommenda
 (`docs/avatar-build.md`); the engine's side of a build (the call that starts it, its state and failure kind,
 the package hash, the progress event, the ranged read of a ready package) is part 2.
 
-- Landmarks come from two ONNX networks of the MediaPipe Face Landmarker through `ort`, linked
-  statically; the models are installed on request, pinned by commit and SHA-256. The runtime and the
+- Landmarks come from two ONNX networks of the MediaPipe Face Landmarker through `ort`, which
+  loads the ONNX Runtime at run time from the file the person installs (pinned and checked, never
+  linked, so `soyeht` links nothing new); the models are installed on request, pinned by commit and SHA-256. The runtime and the
   detector, the region of interest and the projection are our own code (about 250 lines).
 - The lab's hand-set constants became shares of the lips' width, the eye-to-mouth distance and the
   height of the oval, and the avatar A comes back from its landmarks to within a few pixels

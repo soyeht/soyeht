@@ -123,7 +123,12 @@ fn main() {
     match printed {
         Ok(output) => println!("{output}"),
         Err(error) => {
-            eprintln!("{}", json!({"error":error.to_string()}));
+            // A build that stopped says why with a stable kind, which the engine that started it reads.
+            let reported = match error.avatar_build_kind() {
+                Some(kind) => json!({"error":error.to_string(),"kind":kind}),
+                None => json!({"error":error.to_string()}),
+            };
+            eprintln!("{reported}");
             std::process::exit(1);
         }
     }

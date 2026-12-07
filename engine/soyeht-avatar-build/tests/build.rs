@@ -168,9 +168,11 @@ fn frames_that_moved_and_drifted_are_put_back_on_the_source() {
 }
 
 #[test]
-fn a_package_is_written_with_the_document_last_and_loads_from_its_folder() {
+fn a_package_is_written_in_one_step_into_an_empty_or_earlier_build_folder_and_never_into_a_persons()
+{
     let (built, _) = made_up();
-    let folder = soyeht_platform::testing::scratch_dir("avatar-build-write");
+    let parent = soyeht_platform::testing::scratch_dir("avatar-build-write");
+    let folder = parent.join("package");
     built.write(&folder).unwrap();
     let document = std::fs::read_to_string(folder.join("avatar.json")).unwrap();
     let assets: Vec<AssetInfo> = built
@@ -187,6 +189,86 @@ fn a_package_is_written_with_the_document_last_and_loads_from_its_folder() {
         })
         .collect();
     assert!(Package::load(&document, &assets).is_ok());
+    // Again over what the build made: it is replaced, and nothing is left beside it.
+    built.write(&folder).unwrap();
+    let names = |dir: &std::path::Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&parent), ["package"]);
+    // A folder of the person's, an empty one and one with a document of another format.
+    let mine = parent.join("mine");
+    std::fs::create_dir(&mine).unwrap();
+    std::fs::write(mine.join("base.png"), b"my picture").unwrap();
+    assert_eq!(
+        built.write(&mine).err().map(|e| e.kind()),
+        Some("out_not_empty")
+    );
+    assert_eq!(std::fs::read(mine.join("base.png")).unwrap(), b"my picture");
+    std::fs::write(mine.join("avatar.json"), br#"{"format":"another"}"#).unwrap();
+    assert_eq!(
+        built.write(&mine).err().map(|e| e.kind()),
+        Some("out_not_empty")
+    );
+    assert_eq!(names(&mine), ["avatar.json", "base.png"]);
+    let empty = parent.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    built.write(&empty).unwrap();
+    assert!(empty.join("avatar.json").is_file());
+    // A file where the folder belongs is not a folder of a build.
+    let file = parent.join("file");
+    std::fs::write(&file, b"x").unwrap();
+    assert_eq!(
+        built.write(&file).err().map(|e| e.kind()),
+        Some("out_not_empty")
+    );
+}
+
+#[test]
+fn a_face_too_large_for_a_package_is_refused_before_any_frame_is_read() {
+    let png = source().encode().unwrap();
+    let mut read = |id: &str| Err(Error::MissingFrame(id.to_owned()));
+    // Lips of 300 pixels: the nine drawings would make an atlas wider than a package's pictures.
+    let mut finder = common::Fixed(VecDeque::from([Some(moved(2.5, 0.0))]));
+    let failed = build(
+        &mut finder,
+        Inputs {
+            source: &png,
+            frame: &mut read,
+        },
+        |_| (),
+    );
+    assert_eq!(failed.err().map(|e| e.kind()), Some("face_too_large"));
+}
+
+#[test]
+fn a_frame_whose_lips_reach_past_the_morph_is_refused_naming_the_frame() {
+    let set: HashMap<String, Vec<u8>> = frames().into_iter().collect();
+    let png = source().encode().unwrap();
+    let mut read = |id: &str| Ok(set[id].clone());
+    let mut finder = common::finder();
+    // The third landmark set is the A drawing's: its lips far wider than the mouth's morph.
+    finder.0[2] = Some(common::landmarks(common::Mouth {
+        half_width: 150.0,
+        opening: 26.0,
+        lip: 8.0,
+    }));
+    let failed = build(
+        &mut finder,
+        Inputs {
+            source: &png,
+            frame: &mut read,
+        },
+        |_| (),
+    );
+    match failed {
+        Err(Error::LipsOutside(id)) => assert_eq!(id, "A"),
+        other => panic!("{:?}", other.err().map(|e| e.kind())),
+    }
 }
 
 #[test]

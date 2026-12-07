@@ -66,7 +66,7 @@ Each layer depends only on the layers listed above it.
      deterministic check of an edited frame. It depends on `soyeht-platform` and
      `soyeht-process`; `soyeht-cli` (`soyeht avatar frame` and `check`) uses it.
    - `soyeht-avatar-build`: the avatar build (ADR 0166, slice 9b, `docs/avatar-build.md`): the
-     face landmarks through the ONNX runtime (`ort`, linked statically; the two models are
+     face landmarks through the ONNX runtime (`ort` with `load-dynamic`: the runtime is a pinned file the person installs, never linked; the two models are
      installed on request, pinned by commit and SHA-256), the places of this face derived from
      them, the frames composited over the source, the mouth mesh and the package writer, which
      loads what it wrote with the loader of `soyeht-avatar`. It depends on the foundation and on

@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::landmarks::{Landmarks, POINTS};
 use crate::models::{self, DETECTOR, LANDMARKER};
 use crate::picture::Picture;
-use ort::{session::Session, value::Tensor};
+use ort::{environment::Environment, session::Session, value::Tensor};
 use std::path::Path;
 
 /// The side of the detector's input and of the landmark model's.
@@ -50,8 +50,8 @@ fn runtime<T, E>(result: std::result::Result<T, E>, reason: &'static str) -> Res
     result.map_err(|_| Error::Runtime(reason))
 }
 
-fn session(bytes: &[u8]) -> Result<Session> {
-    let builder = runtime(Session::builder(), "no session builder")?;
+fn session(environment: &Environment, bytes: &[u8]) -> Result<Session> {
+    let builder = runtime(Session::builder(environment), "no session builder")?;
     let mut builder = runtime(builder.with_intra_threads(2), "threads")?;
     runtime(
         builder.commit_from_memory(bytes),
@@ -78,17 +78,128 @@ fn anchors() -> Vec<[f32; 2]> {
     out
 }
 
+/// The names of the tensors of the two networks, which the pinned files fix.
+const DETECTOR_INPUT: &str = "input";
+const DETECTOR_BOXES: &str = "regressors";
+const DETECTOR_SCORES: &str = "classificators";
+const LANDMARK_INPUT: &str = "input_12";
+const LANDMARK_POINTS: &str = "Identity";
+const LANDMARK_PRESENCE: &str = "Identity_1";
+
+/// How the picture sits in the detector's square input: scaled by `fit` and centred by a border of
+/// `offset` pixels each side (the detector's values are in that square).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Letterbox {
+    /// The picture's size in the square, in pixels.
+    inner: [u32; 2],
+    offset: [u32; 2],
+    /// The picture's size in its own pixels.
+    picture: [f64; 2],
+}
+
+impl Letterbox {
+    fn of(width: u32, height: u32) -> Self {
+        let fit = DETECTOR_SIDE as f64 / f64::from(width.max(height));
+        let inner = [
+            ((f64::from(width) * fit).round() as u32).max(1),
+            ((f64::from(height) * fit).round() as u32).max(1),
+        ];
+        Self {
+            inner,
+            offset: [
+                (DETECTOR_SIDE as u32 - inner[0]) / 2,
+                (DETECTOR_SIDE as u32 - inner[1]) / 2,
+            ],
+            picture: [f64::from(width), f64::from(height)],
+        }
+    }
+
+    /// A position of the detector's input (0 to 1 across the square) in the picture's pixels, the
+    /// border taken away.
+    fn unpad(&self, x: f32, y: f32) -> [f64; 2] {
+        let side = DETECTOR_SIDE as f64;
+        [
+            (f64::from(x) * side - f64::from(self.offset[0])) / f64::from(self.inner[0])
+                * self.picture[0],
+            (f64::from(y) * side - f64::from(self.offset[1])) / f64::from(self.inner[1])
+                * self.picture[1],
+        ]
+    }
+}
+
+/// The region of interest of the most confident detection, or `None` when none is sure enough.
+/// `regressors` are the 16 values of each anchor (box centre and size, then six keypoints, as
+/// offsets from the anchor in input pixels), `scores` the logits.
+fn best_region(
+    anchors: &[[f32; 2]],
+    regressors: &[f32],
+    scores: &[f32],
+    letterbox: Letterbox,
+) -> Option<Region> {
+    let (i, logit) = scores
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(i, v)| (i, *v))?;
+    if sigmoid(logit) < MIN_SCORE {
+        return None;
+    }
+    let (anchor, raw) = (anchors[i], &regressors[i * 16..(i + 1) * 16]);
+    let side = DETECTOR_SIDE as f32;
+    let (cx, cy) = (raw[0] / side + anchor[0], raw[1] / side + anchor[1]);
+    let key = |k: usize| {
+        letterbox.unpad(
+            raw[4 + 2 * k] / side + anchor[0],
+            raw[5 + 2 * k] / side + anchor[1],
+        )
+    };
+    // The two eyes (keypoints 0 and 1) turn the region so that the line between them is level.
+    let (first, second) = (key(0), key(1));
+    let rotation = -f64::atan2(-(second[1] - first[1]), second[0] - first[0]);
+    let rotation = rotation.sin().atan2(rotation.cos());
+    // The box's size is in input pixels; the border takes nothing from it.
+    let across = f64::from(raw[2]) / f64::from(letterbox.inner[0]) * letterbox.picture[0];
+    let down = f64::from(raw[3]) / f64::from(letterbox.inner[1]) * letterbox.picture[1];
+    let box_side = across.max(down);
+    Some(Region {
+        centre: letterbox.unpad(cx, cy),
+        side: box_side * ROI_SCALE,
+        rotation,
+    })
+}
+
+/// The points of the landmark model (`x, y, z` in the crop's pixels) in the picture, for the
+/// region the crop was cut from.
+fn project(points: &[f32], region: Region) -> Vec<[f64; 2]> {
+    let (sin, cos) = region.rotation.sin_cos();
+    points
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| {
+            let (dx, dy) = (
+                (f64::from(p[0]) / LANDMARK_SIDE as f64 - 0.5) * region.side,
+                (f64::from(p[1]) / LANDMARK_SIDE as f64 - 0.5) * region.side,
+            );
+            [
+                region.centre[0] + cos * dx - sin * dy,
+                region.centre[1] + sin * dx + cos * dy,
+            ]
+        })
+        .collect()
+}
+
 impl FaceModel {
-    /// Loads the installed models (each checked against its pinned checksum).
+    /// Loads the installed runtime and models (each checked against its pinned checksum). When
+    /// several faces are in the picture the most confident one is used.
     pub fn open(data: &Path) -> Result<Self> {
-        let detector = session(&models::read(data, DETECTOR)?)?;
-        let landmarker = session(&models::read(data, LANDMARKER)?)?;
-        let anchors = anchors();
-        debug_assert_eq!(anchors.len(), ANCHORS);
+        let environment = crate::runtime::load(data)?;
+        let detector = session(&environment, &models::read(data, DETECTOR)?)?;
+        let landmarker = session(&environment, &models::read(data, LANDMARKER)?)?;
         Ok(Self {
             detector,
             landmarker,
-            anchors,
+            anchors: anchors(),
         })
     }
 
@@ -97,21 +208,14 @@ impl FaceModel {
         if picture.width.min(picture.height) < SMALLEST_SIDE {
             return Err(Error::Picture("smaller than 256 pixels"));
         }
-        let (w, h) = (f64::from(picture.width), f64::from(picture.height));
-        let fit = DETECTOR_SIDE as f64 / w.max(h);
-        let (nw, nh) = (
-            ((w * fit).round() as u32).max(1),
-            ((h * fit).round() as u32).max(1),
-        );
-        let small = picture.shrink(nw, nh);
-        let (ox, oy) = (
-            (DETECTOR_SIDE as u32 - nw) / 2,
-            (DETECTOR_SIDE as u32 - nh) / 2,
-        );
+        let letterbox = Letterbox::of(picture.width, picture.height);
+        let small = picture.shrink(letterbox.inner[0], letterbox.inner[1]);
         let mut input = vec![0.0f32; DETECTOR_SIDE * DETECTOR_SIDE * 3];
-        for y in 0..nh {
-            for x in 0..nw {
-                let at = ((oy + y) as usize * DETECTOR_SIDE + (ox + x) as usize) * 3;
+        for y in 0..letterbox.inner[1] {
+            for x in 0..letterbox.inner[0] {
+                let at = ((letterbox.offset[1] + y) as usize * DETECTOR_SIDE
+                    + (letterbox.offset[0] + x) as usize)
+                    * 3;
                 for (c, v) in small.pixel(x, y).iter().enumerate() {
                     input[at + c] = f32::from(*v) / 127.5 - 1.0;
                 }
@@ -122,11 +226,11 @@ impl FaceModel {
             "an input that cannot be made",
         )?;
         let outputs = runtime(
-            self.detector.run(ort::inputs!["input" => tensor]),
+            self.detector.run(ort::inputs![DETECTOR_INPUT => tensor]),
             "the detector did not run",
         )?;
         let (Some(regressors), Some(scores)) =
-            (outputs.get("regressors"), outputs.get("classificators"))
+            (outputs.get(DETECTOR_BOXES), outputs.get(DETECTOR_SCORES))
         else {
             return Err(Error::Runtime("the detector has other outputs"));
         };
@@ -135,45 +239,7 @@ impl FaceModel {
         if regressors.len() != ANCHORS * 16 || scores.len() != ANCHORS {
             return Err(Error::Runtime("the detector has another shape"));
         }
-        let best = scores
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(i, v)| (i, *v));
-        let Some((i, logit)) = best else {
-            return Ok(None);
-        };
-        if sigmoid(logit) < MIN_SCORE {
-            return Ok(None);
-        }
-        let (anchor, raw) = (self.anchors[i], &regressors[i * 16..(i + 1) * 16]);
-        let side = DETECTOR_SIDE as f32;
-        // Box centre and size, then the two eyes (keypoints 0 and 1), in the detector's input;
-        // taking the border away puts them back in the picture.
-        let (cx, cy) = (raw[0] / side + anchor[0], raw[1] / side + anchor[1]);
-        let (bw, bh) = (raw[2] / side, raw[3] / side);
-        let unpad = |x: f32, y: f32| -> [f64; 2] {
-            [
-                (f64::from(x) * DETECTOR_SIDE as f64 - f64::from(ox)) / f64::from(nw) * w,
-                (f64::from(y) * DETECTOR_SIDE as f64 - f64::from(oy)) / f64::from(nh) * h,
-            ]
-        };
-        let key = |k: usize| {
-            unpad(
-                raw[4 + 2 * k] / side + anchor[0],
-                raw[5 + 2 * k] / side + anchor[1],
-            )
-        };
-        let (first, second) = (key(0), key(1));
-        let rotation = -f64::atan2(-(second[1] - first[1]), second[0] - first[0]);
-        let rotation = rotation.sin().atan2(rotation.cos());
-        let box_side = (f64::from(bw) * DETECTOR_SIDE as f64 / f64::from(nw) * w)
-            .max(f64::from(bh) * DETECTOR_SIDE as f64 / f64::from(nh) * h);
-        Ok(Some(Region {
-            centre: unpad(cx, cy),
-            side: box_side * ROI_SCALE,
-            rotation,
-        }))
+        Ok(best_region(&self.anchors, regressors, scores, letterbox))
     }
 
     /// The 478 landmarks of the face in `region` of the picture, or `None` when the model does not
@@ -209,10 +275,11 @@ impl FaceModel {
             "an input that cannot be made",
         )?;
         let outputs = runtime(
-            self.landmarker.run(ort::inputs!["input_12" => tensor]),
+            self.landmarker.run(ort::inputs![LANDMARK_INPUT => tensor]),
             "the landmark model did not run",
         )?;
-        let (Some(points), Some(presence)) = (outputs.get("Identity"), outputs.get("Identity_1"))
+        let (Some(points), Some(presence)) =
+            (outputs.get(LANDMARK_POINTS), outputs.get(LANDMARK_PRESENCE))
         else {
             return Err(Error::Runtime("the landmark model has other outputs"));
         };
@@ -224,22 +291,9 @@ impl FaceModel {
         if sigmoid(presence[0]) < MIN_PRESENCE {
             return Ok(None);
         }
-        let points = points
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|p| {
-                let (dx, dy) = (
-                    (f64::from(p[0]) / LANDMARK_SIDE as f64 - 0.5) * region.side,
-                    (f64::from(p[1]) / LANDMARK_SIDE as f64 - 0.5) * region.side,
-                );
-                [
-                    region.centre[0] + cos * dx - sin * dy,
-                    region.centre[1] + sin * dx + cos * dy,
-                ]
-            })
-            .collect();
-        Ok(Some(Landmarks { points }))
+        Ok(Some(Landmarks {
+            points: project(points, region),
+        }))
     }
 }
 
@@ -264,5 +318,108 @@ mod tests {
         assert_eq!(list[second], [0.5 / 8.0, 0.5 / 8.0]);
         assert_eq!(list[second + 5], list[second]);
         assert_eq!(list[second + 6], [1.5 / 8.0, 0.5 / 8.0]);
+    }
+
+    #[test]
+    fn a_picture_that_is_not_square_sits_in_the_middle_of_the_detectors_input() {
+        // 400 by 200 is 128 by 64 in the square, with 32 rows of border above and below.
+        let letterbox = Letterbox::of(400, 200);
+        assert_eq!(letterbox.inner, [128, 64]);
+        assert_eq!(letterbox.offset, [0, 32]);
+        // The middle of the square is the middle of the picture; the top of the picture is at a
+        // quarter of the square.
+        let middle = letterbox.unpad(0.5, 0.5);
+        assert!((middle[0] - 200.0).abs() < 1e-9 && (middle[1] - 100.0).abs() < 1e-9);
+        let top = letterbox.unpad(0.0, 0.25);
+        assert!(top[0].abs() < 1e-9 && top[1].abs() < 1e-9, "{top:?}");
+    }
+
+    /// The regressors of a detection at anchor `at`: a box of 32 by 24 input pixels at the anchor,
+    /// with the eyes `eye_gap` apart level, or the second eye `drop` lower.
+    fn detection(at: usize, drop: f32) -> (Vec<f32>, Vec<f32>) {
+        let mut regressors = vec![0.0f32; ANCHORS * 16];
+        let mut scores = vec![-10.0f32; ANCHORS];
+        scores[at] = 5.0;
+        let raw = &mut regressors[at * 16..(at + 1) * 16];
+        raw[2] = 32.0;
+        raw[3] = 24.0;
+        // Keypoints 0 and 1: the eyes, 20 pixels apart, the second one `drop` lower.
+        raw[4] = -10.0;
+        raw[6] = 10.0;
+        raw[7] = drop;
+        (regressors, scores)
+    }
+
+    #[test]
+    fn the_best_detection_gives_a_square_region_one_and_a_half_times_the_longer_side() {
+        let anchors = anchors();
+        let at = 512 + 6 * 9; // a cell of the 8 by 8 grid
+        let (regressors, scores) = detection(at, 0.0);
+        let letterbox = Letterbox::of(512, 512);
+        let region = best_region(&anchors, &regressors, &scores, letterbox).unwrap();
+        // 32 input pixels of 128 across a 512 picture: 128 pixels, times 1.5.
+        assert!((region.side - 192.0).abs() < 1e-6, "{}", region.side);
+        let expected = letterbox.unpad(anchors[at][0], anchors[at][1]);
+        assert!((region.centre[0] - expected[0]).abs() < 1e-6);
+        // Eyes level: no turn.
+        assert!(region.rotation.abs() < 1e-9);
+        // The second eye lower than the first (the line between the eyes slopes down to the
+        // right): the region turns by the angle that brings that line level.
+        let (regressors, scores) = detection(at, 5.0);
+        let turned = best_region(&anchors, &regressors, &scores, letterbox).unwrap();
+        let expected = -f64::atan2(-(5.0 * 4.0), 20.0 * 4.0);
+        assert!(
+            (turned.rotation - expected).abs() < 1e-6,
+            "{}",
+            turned.rotation
+        );
+        assert!(turned.rotation > 0.0);
+    }
+
+    #[test]
+    fn a_detector_that_is_not_sure_finds_no_face() {
+        let anchors = anchors();
+        let (regressors, mut scores) = detection(3, 0.0);
+        scores[3] = -1.0;
+        assert!(best_region(&anchors, &regressors, &scores, Letterbox::of(256, 256)).is_none());
+    }
+
+    #[test]
+    fn the_landmark_model_s_points_go_back_into_the_picture_through_the_region() {
+        // The middle of the crop is the middle of the region, and a point a quarter of the crop
+        // right of the middle is a quarter of the side to the right, in the region's turned frame.
+        let mut points = vec![0.0f32; 3 * 2];
+        points[0] = 128.0;
+        points[1] = 128.0;
+        points[3] = 192.0;
+        points[4] = 128.0;
+        let level = Region {
+            centre: [300.0, 200.0],
+            side: 200.0,
+            rotation: 0.0,
+        };
+        let projected = project(&points, level);
+        assert_eq!(projected[0], [300.0, 200.0]);
+        assert!((projected[1][0] - 350.0).abs() < 1e-9 && (projected[1][1] - 200.0).abs() < 1e-9);
+        let quarter_turn = Region {
+            rotation: std::f64::consts::FRAC_PI_2,
+            ..level
+        };
+        let turned = project(&points, quarter_turn);
+        assert!((turned[1][0] - 300.0).abs() < 1e-9 && (turned[1][1] - 250.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_tensors_are_the_ones_the_pinned_models_name() {
+        // Changing a name here means changing the pinned file: the models of `models.rs` are
+        // the ones these names were read from.
+        assert_eq!(
+            [DETECTOR_INPUT, DETECTOR_BOXES, DETECTOR_SCORES],
+            ["input", "regressors", "classificators"]
+        );
+        assert_eq!(
+            [LANDMARK_INPUT, LANDMARK_POINTS, LANDMARK_PRESENCE],
+            ["input_12", "Identity", "Identity_1"]
+        );
     }
 }

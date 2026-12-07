@@ -7,8 +7,8 @@ The build is CPU work of a few seconds (about 4 seconds for 1024-pixel pictures 
 engine and no network once the face models are installed.
 
 ```
-soyeht avatar models status                the two face models, and whether each is installed
-soyeht avatar models install               download the ones that are not (5.3 MB), checked by SHA-256
+soyeht avatar models status                the ONNX Runtime and the two face models, and whether each is installed
+soyeht avatar models install               download the ones that are not (about 28 MB), each checked by SHA-256
 soyeht avatar build --source PNG --frames DIR --out DIR [--progress true]
 soyeht avatar check ...                    now also says whether a face is found in the frame
 ```
@@ -20,10 +20,11 @@ soyeht avatar check ...                    now also says whether a face is found
 parameters of the continuous mouth (`acting.expression`), not as pictures. The command prints the
 package's hash, size and files, and what each frame needed (`frames`: how far it was moved and how
 many pixels differ from the source). With `--progress true` it writes one JSON line a step on
-standard error (`stage`, `done`, `total`: 1 + 16 + 9 + 1 + 1 steps).
+standard error (`stage`, `done`, `total`: 1 + 16 + 9 + 1 + 1 = 28 steps).
 
 A frame that is missing, is not the size of the source, or has no face the build can find stops it
-with a stable kind (`missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_near_edge`,
+with a stable kind (`missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_too_large`,
+`lips_outside`, `out_not_empty`, `face_near_edge`,
 `model_missing`, `package`, ...), never a path. The source may be up to the library's picture limit
 (`avatarPictureDimension`); the package's canvas is that picture made smaller to at most 1024 pixels
 on its longest side. A picture with transparency (alpha under 224) is refused; the almost-opaque
@@ -37,10 +38,18 @@ networks the lab's first avatar was built with. Nothing is bundled and nothing d
 `models install` fetches each file from the model host at a pinned commit and keeps it only if its
 size and SHA-256 are the pinned ones (`soyeht-avatar-build/src/models.rs`); a file in the models
 folder (`<data>/models/avatar/`) that is not the pinned one is never given to the runtime. The
-runtime is the ONNX Runtime through the `ort` crate, **linked statically** from the prebuilt library
-the crate downloads when it is built and checks against the checksum it carries (a computer that
-builds an avatar needs no other runtime file). The ONNX Runtime and `ort` are MIT; the models'
-license row is in `scripts/third_party/models.json` and ADR 0166.
+**ONNX Runtime** they run on is the person's own file too, and is **not linked** into `soyeht`: the
+`ort` crate loads it at run time (`load-dynamic`) by its full path. `models install` fetches the wheel
+of Microsoft's `onnxruntime` package (1.32.0, MIT) for this system from the Python Package Index,
+checks the wheel against its pinned size and SHA-256, takes only the library, `LICENSE` and
+`ThirdPartyNotices.txt` out of it and checks each again; the library is checked once more before every
+load. The pins of the five systems (macOS arm64, Linux x86_64 and aarch64, Windows x64 and arm64) are
+data, `scripts/third_party/onnxruntime.json`, one source for every program that needs the runtime
+(`soyeht-platform` `library::preload` opens the DLL on Windows through the system folder and the
+library's own folder only, and a missing Visual C++ runtime has its own message). So `soyeht` stays
+about the size it was, links nothing new on any system and builds with no network beyond the crates.
+`ort` is MIT or Apache-2.0; the models' and the runtime's license rows are in
+`scripts/third_party/models.json` and ADR 0166.
 
 The host of the converted files is one person's repository (`t9749/mediapipe-face-landmarker-onnx`).
 The commit is pinned, so its content cannot change, but if the repository goes away the install fails
@@ -48,7 +57,7 @@ with `model_download`; a mirror under the project's control is a follow-up for t
 
 ## The pipeline
 
-1. **Source.** The source picture is decoded and made smaller if it is larger than 1024. The BlazeFace
+1. **Source.** (When several faces are in the picture, the most confident one is used.) The source picture is decoded and made smaller if it is larger than 1024. The BlazeFace
    detector finds the face (the picture is kept square by a border and shrunk to 128 by 128; 896
    anchors; the best box above 0.5), the region of interest is 1.5 times the box, turned so the line
    between the eyes is level, and the landmark model reads it as 256 by 256 pixels and gives 478
@@ -93,7 +102,7 @@ faces (rebuilt from their accepted frames), 1024 by 1024 pixels, release build:
 | Frames shifted by (3.4, -2.3) px with a tone drift and noise, put back by the compositing | shift found 3.40, -2.30 (within 0.02 px); the package differs from the clean one by 0.4 to 0.7 gray levels in the mouth box |
 | Warp regions of avatar A from its landmarks against the lab's hand-set constants | pivot within 8 px, jaw 3 px, cheek 5 px, head radii 5 % larger |
 | Mouth model of avatar A against the lab's own mouth mesh | same triangulation and vertex order; lips and inner mouth within 1 px on average at rest, the skin's far ring within 4.5 px (the lab set its boundary by hand) |
-| Time | 3.6 to 4.7 s for a face in a release build, with the models loaded (under a second of it); a debug build takes about 35 s |
+| Time | 3.2 to 4.7 s for a face in a release build, with the runtime and the models loaded (under a second of it); a debug build takes about 35 s |
 
 What this does not prove: faces the three spike faces do not look like (glasses, a beard, a head
 turned, a hand), a frame set from a real image model that was not already composited (the compositing
