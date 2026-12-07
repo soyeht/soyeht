@@ -1,8 +1,9 @@
 //! The program that builds: the `soyeht` command line the engine ships next to itself.
 
 use super::kind_named;
-use crate::ports::{AvatarBuilder, BuildJob, BuildReport, Step};
+use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step};
 use serde_json::Value;
+use soyeht_platform::log;
 use soyeht_process::Limits;
 use soyeht_protocol::AvatarPackageFile;
 use std::{fs, path::PathBuf, process::Command, thread, time::Duration};
@@ -29,13 +30,21 @@ fn program() -> Option<PathBuf> {
     } else {
         "soyeht"
     };
-    let path = std::env::current_exe().ok()?.parent()?.join(name);
+    let Ok(engine) = std::env::current_exe() else {
+        return None;
+    };
+    let path = engine.parent()?.join(name);
     path.is_file().then_some(path)
 }
 
 /// The step the progress file holds, when it holds one: the program writes it whole, in one rename.
 fn step_of(file: &std::path::Path) -> Option<Step> {
-    let value: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    let Ok(bytes) = fs::read(file) else {
+        return None;
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return None;
+    };
     let stage = value["stage"].as_str()?;
     let (done, total) = (value["done"].as_u64()?, value["total"].as_u64()?);
     (stage.chars().count() <= STAGE_CHARS && total >= 1).then(|| Step {
@@ -50,13 +59,15 @@ fn failure_kind(stderr: &[u8]) -> &'static str {
     String::from_utf8_lossy(stderr)
         .lines()
         .rev()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .flat_map(serde_json::from_str::<Value>)
         .find_map(|value| value["kind"].as_str().map(kind_named))
         .unwrap_or("build_failed")
 }
 
 fn report_of(stdout: &[u8]) -> Option<BuildReport> {
-    let value: Value = serde_json::from_slice(stdout).ok()?;
+    let Ok(value) = serde_json::from_slice::<Value>(stdout) else {
+        return None;
+    };
     let files = value["files"]
         .as_array()?
         .iter()
@@ -120,7 +131,14 @@ impl AvatarBuilder for CliBuilder {
             Ok(Ok(output)) if output.success() => report_of(&output.stdout).ok_or("build_failed"),
             Ok(Ok(output)) => Err(failure_kind(&output.stderr)),
             Ok(Err(soyeht_process::Error::TimedOut { .. })) => Err("timed_out"),
-            Ok(Err(_)) | Err(_) => Err("build_failed"),
+            Ok(Err(error)) => {
+                log::failure("engine.avatar_build_program_failed", &error);
+                Err("build_failed")
+            }
+            Err(panicked) => {
+                drop(panicked);
+                Err("build_failed")
+            }
         }
     }
 }
@@ -153,6 +171,14 @@ mod tests {
         path
     }
 
+    /// A folder of its own, removed when the test ends.
+    fn scratch() -> crate::test_paths::Folder {
+        let path =
+            std::env::temp_dir().join(format!("soyeht-cli-builder-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        crate::test_paths::Folder::new(path)
+    }
+
     fn job(folder: &std::path::Path) -> BuildJob {
         BuildJob {
             data: folder.to_owned(),
@@ -165,10 +191,7 @@ mod tests {
 
     #[test]
     fn the_steps_in_the_progress_file_are_seen_while_the_program_runs_and_its_report_is_read() {
-        let folder = crate::test_paths::Folder::new(
-            std::env::temp_dir().join(format!("soyeht-cli-builder-{}", uuid::Uuid::new_v4())),
-        );
-        std::fs::create_dir_all(&*folder).unwrap();
+        let folder = scratch();
         let builder = CliBuilder {
             program: Some(program(&folder, None)),
         };
@@ -191,10 +214,7 @@ mod tests {
     #[test]
     fn a_program_that_fails_gives_the_kind_in_its_last_line_of_errors_and_one_that_is_missing_is_named()
      {
-        let folder = crate::test_paths::Folder::new(
-            std::env::temp_dir().join(format!("soyeht-cli-builder-{}", uuid::Uuid::new_v4())),
-        );
-        std::fs::create_dir_all(&*folder).unwrap();
+        let folder = scratch();
         for (kind, named) in [("no_face", "no_face"), ("a made up kind", "build_failed")] {
             let builder = CliBuilder {
                 program: Some(program(&folder, Some(kind))),

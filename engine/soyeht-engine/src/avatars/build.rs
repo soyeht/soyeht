@@ -19,14 +19,14 @@
 //!   attachment, under the hash the caller read, so a phone that fetches the package never mixes
 //!   two builds.
 
-use super::{avatar_directory, changed, stored_avatar};
+use super::{avatar_directory, changed, engine_change, stored_avatar};
 use crate::{
+    avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
     immutable_file::hex_digest,
     model,
-    ports::{AvatarBuilder, BuildJob, BuildReport, Step, StorePort},
 };
 use serde_json::{Value, json};
 use soyeht_platform::fs::read_regular_under;
@@ -139,10 +139,10 @@ pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) ->
     if !frames.is_absolute() {
         return Err(errors::invalid("The frames folder is an absolute path"));
     }
-    let frames = soyeht_platform::fs::canonicalize(&frames)
-        .ok()
-        .filter(|path| path.is_dir())
-        .ok_or_else(|| errors::invalid("The frames folder is not a folder"))?;
+    let frames = match soyeht_platform::fs::canonicalize(&frames) {
+        Ok(path) if path.is_dir() => path,
+        _ => return Err(errors::invalid("The frames folder is not a folder")),
+    };
     let started = changed_with(&avatar, building());
     let result = model::to_value(&AvatarBuildResult {
         avatar: started.clone(),
@@ -180,7 +180,8 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
     let posts = core.posts();
     let id = avatar_id.to_owned();
     let (worker_id, applied_id) = (id.clone(), id.clone());
-    let key = format!("avatar-build:{id}");
+    // A key of its own: one that failed is held back for a while, and a build must not be.
+    let key = format!("avatar-build:{id}:{}", Uuid::new_v4());
     core.background.run_alone(&key);
     let started = core.spawn_background(
         key,
@@ -194,7 +195,10 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
                     files: Some(report.files),
                 },
                 Ok(Err(kind)) => failed(kind),
-                Err(_) => failed("build_failed"),
+                Err(error) => {
+                    soyeht_platform::log::failure("engine.avatar_build_job_failed", &error);
+                    failed("build_failed")
+                }
             };
             finish(core, &applied_id, build)
         },
@@ -282,7 +286,7 @@ fn verify(out: &Path, report: &BuildReport) -> std::result::Result<(), &'static 
     let listed = report.files.len();
     if report.hash.len() != 64
         || listed == 0
-        || listed > limits::AVATAR_PACKAGE_FILES
+        || listed > soyeht_avatar::MAX_FILES + 1
         || !report.files.iter().any(|f| f.path == "avatar.json")
     {
         return Err("package");
@@ -308,18 +312,9 @@ fn finish(core: &mut Core, avatar_id: &str, build: AvatarBuild) -> Result<()> {
     };
     let updated = changed_with(&avatar, build.clone());
     let event = changed(&updated)?;
-    let mutation = StorePort::mutate(
-        &mut core.store,
-        "engine",
-        &Uuid::new_v4().to_string(),
-        method::AVATAR_BUILD,
-        |tx| {
-            library::set_build_in(tx, avatar_id, &build)?;
-            Ok((json!({}), vec![event]))
-        },
-    )
-    .map_err(errors::storage)?;
-    core.publish(&mutation.events)
+    engine_change(core, method::AVATAR_BUILD, event, |tx| {
+        library::set_build_in(tx, avatar_id, &build).map(drop)
+    })
 }
 
 /// Fails the builds a stop of the engine cut short, with the kind `interrupted`. It runs as the

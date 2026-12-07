@@ -217,7 +217,7 @@ and `interrupted`. A `ready` build has `packageHash` and `files`.
 
 **The package hash** is the SHA-256 of the lines `path` then the SHA-256 of the file, of every file of the
 package (`avatar.json` among them) in the order of their paths. It names one package for ever: a build that
-makes another gives another. `files` lists `{path, bytes, sha256}` for each, at most `avatarPackageFiles`.
+makes another gives another. `files` lists `{path, bytes, sha256}` for each: at most the 64 pictures the format allows (`soyeht_avatar::MAX_FILES`) and the document.
 The engine reads every file back and checks its size and SHA-256 against what the program reported before
 it publishes the package, and a package replaces the one before only then: a client reads a whole package
 or none. The files are in `<data>/avatars/<avatarId>/package/`, next to `source.png`, and go with the

@@ -13443,7 +13443,7 @@
           "items": {
             "$ref": "#/$defs/AvatarPackageFile"
           },
-          "description": "The files of the ready package, the document `avatar.json` among them, at most `avatarPackageFiles`. Present only in the state `ready`."
+          "description": "The files of the ready package, the document `avatar.json` among them: at most the 64 pictures the format allows and the document. Present only in the state `ready`."
         }
       },
       "required": [
@@ -15959,7 +15959,6 @@
     "avatarSettingChars": "The longest model or effort name (in characters) of a binding.",
     "avatarCatalogueIdChars": "The longest image provider or image model catalogue id (in characters) of an avatar.",
     "avatarKindChars": "The longest `Avatar.kind` (in characters).",
-    "avatarPackageFiles": "The most files an avatar's package lists in `AvatarBuild.files`: the document and the pictures the format allows, with room.",
     "projectNameChars": "The longest project name (in characters) of `project.folder.create`.",
     "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it."
   },
@@ -16093,7 +16092,6 @@
     "avatarSettingChars": 128,
     "avatarCatalogueIdChars": 128,
     "avatarKindChars": 32,
-    "avatarPackageFiles": 80,
     "projectNameChars": 128,
     "projectFolderNameChars": 48
   },

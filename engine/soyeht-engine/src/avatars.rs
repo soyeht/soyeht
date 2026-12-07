@@ -157,6 +157,29 @@ pub(crate) fn avatar_request(
     Ok(Outcome::Reply(result))
 }
 
+/// A change the engine itself decides, with no client asking (the end of a build, the end of a
+/// harness switch): `change` is applied and `event` recorded in one step, and the clients are
+/// told.
+pub(super) fn engine_change(
+    core: &mut Core,
+    method: &str,
+    event: (String, Value),
+    change: impl FnOnce(&soyeht_store::database::Change<'_>) -> soyeht_store::database::Result<()>,
+) -> Result<()> {
+    let mutation = soyeht_store::database::Store::mutate(
+        &mut core.store,
+        "engine",
+        &Uuid::new_v4().to_string(),
+        method,
+        |tx| {
+            change(tx)?;
+            Ok((json!({}), vec![event]))
+        },
+    )
+    .map_err(errors::storage)?;
+    core.publish(&mutation.events)
+}
+
 fn avatar_directory(core: &Core, avatar_id: &str) -> PathBuf {
     core.directory.join(AVATARS_DIRECTORY).join(avatar_id)
 }

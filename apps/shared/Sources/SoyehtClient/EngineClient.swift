@@ -404,7 +404,8 @@ public final class EngineClient {
     case .settingsChanged: try applySettingsChanged(params.decoded(SettingsChangedEvent.self))
     case .engineReachabilityChanged: try applyReachability(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
-      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged, .avatarChanged:
+      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged, .avatarChanged,
+      .avatarBuildProgress:
       break
     case .writingChanged: try applyWritingEvent(params)
     }
