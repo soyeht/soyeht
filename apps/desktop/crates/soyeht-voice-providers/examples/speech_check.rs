@@ -28,61 +28,62 @@ fn usage() -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn main() -> ExitCode {
+/// What the command line asks for.
+struct Job {
+    folder: PathBuf,
+    install: bool,
+    library: Option<PathBuf>,
+    listen: Vec<String>,
+    speak: Vec<String>,
+}
+
+fn parse() -> Option<Job> {
     let mut args = std::env::args().skip(1);
-    let Some(folder) = args.next().map(PathBuf::from) else {
-        return usage();
+    let mut job = Job {
+        folder: PathBuf::from(args.next()?),
+        install: false,
+        library: None,
+        listen: Vec::new(),
+        speak: Vec::new(),
     };
-    let (mut install, mut library) = (false, None);
-    let (mut listen, mut speak) = (Vec::new(), Vec::new());
     while let Some(flag) = args.next() {
         if flag == "--install" {
-            install = true;
+            job.install = true;
             continue;
         }
-        let Some(value) = args.next() else {
-            return usage();
-        };
+        let value = args.next()?;
         match flag.as_str() {
-            "--library" => library = Some(PathBuf::from(value)),
-            "--stt" => listen.push(value),
-            "--tts" => speak.push(value),
-            _ => return usage(),
+            "--library" => job.library = Some(PathBuf::from(value)),
+            "--stt" => job.listen.push(value),
+            "--tts" => job.speak.push(value),
+            _ => return None,
         }
     }
-    let store = Arc::new(VoiceModelStore::new(folder.join("models")));
-    if install {
-        let started = Instant::now();
-        if library.is_none() {
-            println!("install runtime: {:?}", store.install_runtime(&mut |_| {}));
-        }
-        let mut last = 0;
-        for model in [&WHISPER_SMALL, &KOKORO] {
-            let result = store.install(model, &mut |share| {
-                let percent = (share * 100.0) as u32;
-                if percent / 25 != last / 25 {
-                    println!("  {} {percent}%", model.id);
-                }
-                last = percent;
-            });
-            println!("install {}: {result:?}", model.id);
-        }
-        println!("installed in {:.1} s", started.elapsed().as_secs_f64());
+    Some(job)
+}
+
+/// Fetches what the catalogue pins, and says how long it took.
+fn install(store: &VoiceModelStore, with_runtime: bool) {
+    let started = Instant::now();
+    if with_runtime {
+        println!("install runtime: {:?}", store.install_runtime(&mut |_| {}));
     }
-    let mut failed = false;
-    // The models, directly on a library or through the catalogue.
-    let direct = library.as_ref().map(|library| {
-        let load = Instant::now();
-        let whisper = Whisper::load_from_library(library, &store).unwrap();
-        let kokoro = Kokoro::load_from_library(library, &store).unwrap();
-        println!("load both: {:.2} s", load.elapsed().as_secs_f64());
-        (whisper, kokoro)
-    });
-    let catalogue = VoiceCatalogue::new(
-        store.clone(),
-        Arc::new(FileKeyVault::new(folder.join("keys"))),
-        &[],
-    );
+    let mut last = 0;
+    for model in [&WHISPER_SMALL, &KOKORO] {
+        let result = store.install(model, &mut |share| {
+            let percent = (share * 100.0) as u32;
+            if percent / 25 != last / 25 {
+                println!("  {} {percent}%", model.id);
+            }
+            last = percent;
+        });
+        println!("install {}: {result:?}", model.id);
+    }
+    println!("installed in {:.1} s", started.elapsed().as_secs_f64());
+}
+
+/// What the voice screen would show about each provider.
+fn list(catalogue: &VoiceCatalogue) {
     for provider in catalogue.recognizers() {
         println!(
             "recognizer {} ({}): {:?}, installed {}, needs an install {}",
@@ -106,69 +107,105 @@ fn main() -> ExitCode {
             provider.info.requires_install()
         );
     }
-    for job in &listen {
-        let (path, language) = job
-            .split_once(':')
-            .map_or((job.as_str(), None), |(path, language)| {
-                (path, Some(language))
-            });
-        let audio = wav::decode(&std::fs::read(path).unwrap()).unwrap();
-        assert_eq!(audio.sample_rate, 16_000, "{path} is not 16 kHz");
-        let seconds = audio.samples.len() as f64 / 16_000.0;
-        let started = Instant::now();
-        let text = match &direct {
-            Some((whisper, _)) => whisper
-                .transcribe(&audio.samples, language, &|| false)
-                .map_err(|error| error.to_string()),
-            None => listen_through(&catalogue, &audio.samples, language),
-        };
-        let took = started.elapsed().as_secs_f64();
-        println!(
-            "stt {path} ({seconds:.1} s) in {took:.2} s, rtf {:.3}: {text:?}",
-            took / seconds
-        );
-        failed |= text.is_err();
-    }
-    for job in &speak {
-        let parts: Vec<&str> = job.split('|').collect();
-        let [text, voice, out] = parts[..] else {
-            return usage();
-        };
-        let started = Instant::now();
-        let spoken = match &direct {
-            Some((_, kokoro)) => kokoro
-                .synthesize(text, voice, 1.0, &|| false)
-                .map_err(|error| error.to_string()),
-            None => catalogue
-                .synthesizing("kokoro", Some(voice), None, 1.0)
-                .map_err(|error| error.to_string())
-                .and_then(|voice| {
-                    voice
-                        .synthesize(text, &CancelToken::default())
-                        .map(|speech| speech.samples)
-                        .map_err(|error| error.to_string())
-                }),
-        };
-        let took = started.elapsed().as_secs_f64();
-        match spoken {
-            Ok(samples) => {
-                let seconds = samples.len() as f64 / f64::from(KOKORO_SAMPLE_RATE);
-                println!(
-                    "tts {voice} {seconds:.1} s of audio in {took:.2} s, rtf {:.3}",
-                    took / seconds
-                );
-                std::fs::write(out, wav::encode(&samples, KOKORO_SAMPLE_RATE)).unwrap();
-            }
-            Err(error) => {
-                println!("tts failed: {error}");
-                failed = true;
-            }
+}
+
+/// The models, loaded directly on a runtime library.
+type Direct = (Whisper, Kokoro);
+
+/// Listens to `FILE.wav[:LANGUAGE]`; false when it failed.
+fn listen(job: &str, direct: Option<&Direct>, catalogue: &VoiceCatalogue) -> bool {
+    let (path, language) = job
+        .split_once(':')
+        .map_or((job, None), |(path, language)| (path, Some(language)));
+    let audio = wav::decode(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(audio.sample_rate, 16_000, "{path} is not 16 kHz");
+    let seconds = audio.samples.len() as f64 / 16_000.0;
+    let started = Instant::now();
+    let text = match direct {
+        Some((whisper, _)) => whisper
+            .transcribe(&audio.samples, language, &|| false)
+            .map_err(|error| error.to_string()),
+        None => listen_through(catalogue, &audio.samples, language),
+    };
+    let took = started.elapsed().as_secs_f64();
+    println!(
+        "stt {path} ({seconds:.1} s) in {took:.2} s, rtf {:.3}: {text:?}",
+        took / seconds
+    );
+    text.is_ok()
+}
+
+/// Speaks `TEXT|VOICE|OUT.wav`; false when it failed.
+fn speak(job: &str, direct: Option<&Direct>, catalogue: &VoiceCatalogue) -> bool {
+    let parts: Vec<&str> = job.split('|').collect();
+    let [text, voice, out] = parts[..] else {
+        return false;
+    };
+    let started = Instant::now();
+    let spoken = match direct {
+        Some((_, kokoro)) => kokoro
+            .synthesize(text, voice, 1.0, &|| false)
+            .map_err(|error| error.to_string()),
+        None => catalogue
+            .synthesizing("kokoro", Some(voice), None, 1.0)
+            .map_err(|error| error.to_string())
+            .and_then(|voice| {
+                voice
+                    .synthesize(text, &CancelToken::default())
+                    .map(|speech| speech.samples)
+                    .map_err(|error| error.to_string())
+            }),
+    };
+    let took = started.elapsed().as_secs_f64();
+    match spoken {
+        Ok(samples) => {
+            let seconds = samples.len() as f64 / f64::from(KOKORO_SAMPLE_RATE);
+            println!(
+                "tts {voice} {seconds:.1} s of audio in {took:.2} s, rtf {:.3}",
+                took / seconds
+            );
+            std::fs::write(out, wav::encode(&samples, KOKORO_SAMPLE_RATE)).unwrap();
+            true
+        }
+        Err(error) => {
+            println!("tts failed: {error}");
+            false
         }
     }
-    if failed {
-        ExitCode::FAILURE
-    } else {
+}
+
+fn main() -> ExitCode {
+    let Some(job) = parse() else {
+        return usage();
+    };
+    let store = Arc::new(VoiceModelStore::new(job.folder.join("models")));
+    if job.install {
+        install(&store, job.library.is_none());
+    }
+    let direct = job.library.as_ref().map(|library| {
+        let load = Instant::now();
+        let whisper = Whisper::load_from_library(library, &store).unwrap();
+        let kokoro = Kokoro::load_from_library(library, &store).unwrap();
+        println!("load both: {:.2} s", load.elapsed().as_secs_f64());
+        (whisper, kokoro)
+    });
+    let catalogue = VoiceCatalogue::new(
+        store.clone(),
+        Arc::new(FileKeyVault::new(job.folder.join("keys"))),
+        &[],
+    );
+    list(&catalogue);
+    let mut ok = true;
+    for item in &job.listen {
+        ok &= listen(item, direct.as_ref(), &catalogue);
+    }
+    for item in &job.speak {
+        ok &= speak(item, direct.as_ref(), &catalogue);
+    }
+    if ok {
         ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

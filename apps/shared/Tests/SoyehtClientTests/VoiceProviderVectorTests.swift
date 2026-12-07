@@ -238,3 +238,11 @@ private func requests(_ configuration: CloudSpeechConfiguration, _ transport: Fa
     #expect(error.localizedDescription == value["text"].string, "\(name)")
   }
 }
+
+@Test func kokoroOffersTheVoicesTheVectorListsInTheOrderItListsThem() throws {
+  let listed = ContractVector.cases(try vector(), "kokoroVoices")
+  for value in listed { try expectKeys(value, ["id", "name", "language"], "kokoroVoices") }
+  #expect(KokoroVoices.all.map(\.id) == listed.compactMap { $0["id"].string })
+  #expect(KokoroVoices.all.map(\.name) == listed.compactMap { $0["name"].string })
+  #expect(KokoroVoices.all.map(\.language) == listed.compactMap { $0["language"].string })
+}

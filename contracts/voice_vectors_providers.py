@@ -337,4 +337,17 @@ DATA = {
     "kokoroVoices": kokoro_voices(),
 }
 
-TEXT = json.dumps(DATA, indent=2, ensure_ascii=False) + "\n"
+def lay_out(value, indent=0):
+    """The file as lines: a group is a list with a case on each line, which keeps a case whole."""
+    pad = "  " * (indent + 1)
+    one = lambda item: json.dumps(item, ensure_ascii=False)
+    if isinstance(value, dict):
+        rows = [f"{pad}{one(key)}: {lay_out(item, indent + 1)}" for key, item in value.items()]
+        return "{\n" + ",\n".join(rows) + "\n" + "  " * indent + "}"
+    if isinstance(value, list) and any(isinstance(item, (dict, list)) for item in value):
+        rows = [f"{pad}{one(item)}" for item in value]
+        return "[\n" + ",\n".join(rows) + "\n" + "  " * indent + "]"
+    return one(value)
+
+
+TEXT = lay_out(DATA) + "\n"

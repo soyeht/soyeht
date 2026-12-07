@@ -71,12 +71,11 @@ pub(crate) fn session_with_threads(
     builder.commit_from_file(model)
 }
 
-/// The threads a speech model of this size uses: half the machine's, at least one and at most four.
-/// The loop's own thread, the audio and the window need the rest, and a model of this size gains
-/// little past four.
+/// The threads a speech model of this size uses: all the machine's, at most eight. The two models
+/// run while the loop waits for them (the end of a turn waits for the words, a sentence is made
+/// before it is heard), and the time of the recognizer is what the person waits.
 pub(crate) fn speech_threads() -> usize {
     std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
-        .div_ceil(2)
-        .clamp(1, 4)
+        .clamp(1, 8)
 }
