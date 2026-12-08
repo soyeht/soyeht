@@ -125,12 +125,12 @@ private struct MarkdownBlockView: View, Equatable {
   /// stays one text and can be selected whole.
   @ViewBuilder private func paragraph(_ runs: [MarkdownRun]) -> some View {
     #if os(macOS)
-      let lines = MarkdownReply.lines(of: runs)
-      if lines.count <= 1 {
+      let groups = MarkdownReply.lineGroups(of: runs)
+      if groups.count <= 1 {
         line(runs)
       } else {
         VStack(alignment: .leading, spacing: 0) {
-          ForEach(Array(lines.enumerated()), id: \.offset) { _, runs in line(runs) }
+          ForEach(Array(groups.enumerated()), id: \.offset) { _, runs in line(runs) }
         }
       }
     #else
@@ -187,7 +187,7 @@ private struct MarkdownBlockView: View, Equatable {
 /// One line of runs. A stack gives its text the full width and the leading edge already, so a
 /// line needs no frame of its own; a table cell does, to share the row's width with its
 /// neighbours.
-private struct MarkdownLineView: View, Equatable {
+struct MarkdownLineView: View, Equatable {
   let runs: [MarkdownRun]
   let bold: Bool
   let fills: Bool
