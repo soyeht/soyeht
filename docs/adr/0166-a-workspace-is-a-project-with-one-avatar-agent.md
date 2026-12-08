@@ -608,3 +608,22 @@ Still open. Each one is **assumed until the owner answers**, with the recommenda
   `soyeht-protocol`), a Swift runtime, a CLI command group and a skill.
 - Two implementations of the mouth and turn logic exist and are tied by vectors, the repository's rule.
 - Windows and Linux get their first audio code; the cost is the largest single unknown after the animation.
+
+## Slice 10, part 1: what was built
+
+Built: the avatar screen of a workspace on the Mac (a sheet) and on the phone and the iPad (a sheet), one
+`AvatarSettingsScreen` in `apps/shared` that both draw, over `AvatarSettingsModel`, which holds the rules
+and makes the calls. The person picks an avatar from the library (`avatar.list`, with the faces this
+device keeps), adds a picture to the library with `avatar.create` and the PNG attachment (the picture is
+scaled down to the engine's limits on the device when it exceeds them), names it (`avatar.rename`), chooses the agent, model and effort,
+how it hears (the dictation catalogue) and speaks (the voice catalogue, with a "Test voice" button that
+only plays on the speaker), and writes the persona, which starts from the suggested text of section 1.
+Save renames the avatar when its name changed and gives the workspace everything with `avatar.assign`,
+naming the revision the client holds (`stale_version` shows the engine's settings again). The Mac opens it
+from the View menu ("Avatar of This Workspace…") and from the avatar pane; the phone from the workspace's menu in the sidebar and
+from the avatar pane. Nothing is sent before Save, and the screen is offered only when the engine offers
+`avatars`.
+
+Not built: generating a face from an image model and the progress of a build (slice 9b adds the build call; the picture section is where that step sits), the desktop screen (GPUI), and the export and
+import of the library (slice 12). Not measured: the screen on a real device and with a real second voice
+provider; the iPhone layout is checked on the simulator only.
