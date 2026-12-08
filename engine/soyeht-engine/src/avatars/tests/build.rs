@@ -118,6 +118,18 @@ impl crate::hooks::Hooks for Builds {
     }
 }
 
+/// The names in a folder, in order.
+fn names_in(folder: &std::path::Path) -> Vec<String> {
+    let names: std::collections::BTreeSet<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names
+        .iter()
+        .map(|n| n.to_string_lossy().into_owned())
+        .collect()
+}
+
 impl Rig {
     /// The engine builds with `payload` in its package, or fails with `fails`.
     fn builds(&mut self, fails: Option<&'static str>, payload: Vec<u8>) {
@@ -268,12 +280,7 @@ fn a_build_makes_a_package_that_is_read_back_in_ranges_under_its_hash() {
     // The package is on disk where the avatar's folder keeps it, and nothing of the build is left.
     let folder = rig.directory.join("avatars").join(&avatar);
     assert!(folder.join("package/avatar.json").is_file());
-    let mut left: Vec<_> = std::fs::read_dir(&folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    left.sort();
-    assert_eq!(left, ["package", "source.png"]);
+    assert_eq!(names_in(&folder), ["package", "source.png"]);
 }
 
 #[test]
@@ -371,11 +378,7 @@ fn a_package_the_engine_cannot_check_is_refused_and_leaves_nothing_in_the_avatar
         rig.builds_with(stand_in);
         rig.build(&avatar).unwrap();
         rig.assert_failed(&avatar, "package");
-        let left: Vec<_> = std::fs::read_dir(&folder)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(left, ["source.png"], "{}", defect as u8);
+        assert_eq!(names_in(&folder), ["source.png"], "{}", defect as u8);
     }
     // The same program, right, is a package.
     rig.builds(None, vec![9; 100]);
@@ -399,12 +402,7 @@ fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_s
     rig.left_running(&avatar);
     rig.restart();
     assert_eq!(rig.build_of(&avatar)["failure"], "interrupted");
-    let mut left: Vec<_> = std::fs::read_dir(&folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    left.sort();
-    assert_eq!(left, ["source.png"]);
+    assert_eq!(names_in(&folder), ["source.png"]);
 }
 
 #[test]
