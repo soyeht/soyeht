@@ -1,0 +1,115 @@
+import SwiftUI
+
+/// What the line under the avatar's stage says: why the voice is not running, or what the avatar
+/// is doing. Nothing while it is idle: the conversation below is the place for words.
+public enum AvatarPaneCaption {
+  public static func text(state: AvatarState, notice: String?) -> String? {
+    if let notice { return notice }
+    switch state {
+    case .idle: return nil
+    case .listening: return "Listening"
+    case .thinking: return "Thinking"
+    case .speaking: return "Speaking"
+    }
+  }
+}
+
+/// The line under the avatar's stage: what the avatar is doing, and the two buttons of the pane,
+/// one for reading the replies aloud and one for talking by voice, and the one that opens the
+/// avatar's settings. The composer below it is the agent's own; the two paths meet in the same
+/// conversation.
+public struct AvatarPaneControls: View {
+  let session: AvatarPaneSession
+  let style: AgentConversationStyle
+  let openSettings: () -> Void
+
+  public init(
+    session: AvatarPaneSession, style: AgentConversationStyle,
+    openSettings: @escaping () -> Void
+  ) {
+    self.session = session
+    self.style = style
+    self.openSettings = openSettings
+  }
+
+  private var inset: CGFloat {
+    style.canonicalLayout ? PaneInteriorMetrics.cardPadding : PaneInteriorMetrics.phoneInset
+  }
+
+  public var body: some View {
+    HStack(spacing: PaneInteriorMetrics.compactSpacing) {
+      if let caption = AvatarPaneCaption.text(state: session.state, notice: session.notice) {
+        Text(caption)
+          .font(style.captionFont)
+          .foregroundStyle(session.notice == nil ? style.secondary : style.warning)
+          .lineLimit(2)
+          .accessibilityIdentifier("avatar-caption")
+      }
+      Spacer(minLength: 0)
+      AgentComposerIconButton(systemImage: "slider.horizontal.3", style: style) { openSettings() }
+        .accessibilityLabel("Avatar settings")
+        .accessibilityIdentifier("avatar-settings-open")
+      AgentComposerIconButton(
+        systemImage: session.speakReplies ? "speaker.wave.2.fill" : "speaker.slash", style: style,
+        active: session.speakReplies
+      ) { session.speakReplies.toggle() }
+      .accessibilityLabel("Read replies aloud")
+      .accessibilityValue(session.speakReplies ? "On" : "Off")
+      .accessibilityIdentifier("avatar-speak-replies")
+      AgentComposerIconButton(
+        systemImage: session.voiceOn ? "mic.fill" : "mic", style: style, active: session.voiceOn
+      ) { session.toggleVoice() }
+      .accessibilityLabel(session.voiceOn ? "End the voice conversation" : "Talk by voice")
+      .accessibilityIdentifier("avatar-voice")
+    }
+    .padding(.horizontal, inset)
+    .padding(.vertical, PaneInteriorMetrics.tightSpacing)
+    .background(style.face)
+  }
+}
+
+/// The avatar's stage in a pane: its face on a flat surface of the palette, or a line saying that
+/// this device has no picture for the avatar. A package that did not load says so by its kind. A
+/// click or a tap on it stops the avatar speaking. The host adds what is its own: the Mac stops
+/// the face while its window is covered, and each host says when the stage is shown.
+public struct AvatarPaneStage: View {
+  let session: AvatarPaneSession
+  let style: AgentConversationStyle
+  let background: Color
+  let visible: Bool
+
+  public init(
+    session: AvatarPaneSession, style: AgentConversationStyle, background: Color,
+    visible: Bool = true
+  ) {
+    self.session = session
+    self.style = style
+    self.background = background
+    self.visible = visible
+  }
+
+  public var body: some View {
+    ZStack {
+      if let model = session.stage {
+        AvatarStageView(model: model, visible: visible)
+        if let text = model.failureText { caption(text) }
+      } else {
+        caption("This avatar has no picture on this device yet")
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .frame(height: DesignTokens.Layout.avatarStageHeight)
+    .background(background)
+    .contentShape(Rectangle())
+    .onTapGesture { session.interrupt() }
+    .accessibilityIdentifier("avatar-stage")
+  }
+
+  private func caption(_ text: String) -> some View {
+    Text(verbatim: text)
+      .font(style.controlFont)
+      .foregroundStyle(style.secondary)
+      .multilineTextAlignment(.center)
+      .padding(PaneInteriorMetrics.cardPadding)
+  }
+}

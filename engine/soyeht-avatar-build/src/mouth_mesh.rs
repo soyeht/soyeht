@@ -7,6 +7,7 @@
 //! The method is the lab's (`rig/author/mouthmesh.py`, Apache-2.0, the same authors), with the
 //! constants of its first avatar written as shares of the mouth.
 
+use crate::error::{Error, Result};
 use crate::geometry::Ellipse;
 use crate::landmarks::{LIPS_IN, LIPS_OUT, Landmarks};
 use soyeht_avatar::{MeshPart, PartKind, Shape, ShapeMesh};
@@ -228,7 +229,7 @@ fn layout(lips: &[Lips], boundary: &[Point], centre: Point) -> Layout {
 
 /// The mesh of the mouth for the nine drawings' lips (in the order of `Shape::ALL`), the
 /// boundary of the morph and the crop `[x, y, width, height]` the atlas holds of each drawing.
-pub(crate) fn parts(lips: &[Lips], boundary: Ellipse, crop: [f64; 4]) -> Vec<MeshPart> {
+pub(crate) fn parts(lips: &[Lips], boundary: Ellipse, crop: [f64; 4]) -> Result<Vec<MeshPart>> {
     let rest = &lips[0].outer;
     let centre = mean(rest);
     let edge: Vec<Point> = rest
@@ -263,6 +264,17 @@ pub(crate) fn parts(lips: &[Lips], boundary: Ellipse, crop: [f64; 4]) -> Vec<Mes
             }
         })
         .collect();
+    // The skin runs from the lips out to the boundary: lips that reach it or pass it would fold the
+    // rings of the skin back on themselves.
+    let beyond = |p: &Point| {
+        ((p[0] - boundary.cx) / boundary.rx).powi(2) + ((p[1] - boundary.cy) / boundary.ry).powi(2)
+            >= 1.0
+    };
+    for (shape, (drawing, shown)) in Shape::ALL.iter().zip(drawn.iter().zip(&widened)) {
+        if drawing.outer.iter().chain(&shown.outer).any(beyond) {
+            return Err(Error::LipsOutside(shape.id().to_owned()));
+        }
+    }
     let in_picture = layout(&drawn, &edge, centre);
     let on_screen = layout(&widened, &edge, centre);
     let topology = &on_screen.topology;
@@ -325,11 +337,11 @@ pub(crate) fn parts(lips: &[Lips], boundary: Ellipse, crop: [f64; 4]) -> Vec<Mes
             shapes,
         }
     };
-    vec![
+    Ok(vec![
         build(PartKind::Skin, &topology.skin),
         build(PartKind::Lips, &topology.lips),
         build(PartKind::Inner, &topology.inner),
-    ]
+    ])
 }
 
 fn round(value: f64, factor: f64) -> f64 {
@@ -389,7 +401,7 @@ mod tests {
         let all: Vec<Lips> = (0..9)
             .map(|i| lips(30.0 + 3.0 * i as f64, 14.0, 4.0 + i as f64))
             .collect();
-        let mesh = parts(&all, boundary, [10.0, 0.0, 180.0, 100.0]);
+        let mesh = parts(&all, boundary, [10.0, 0.0, 180.0, 100.0]).unwrap();
         assert_eq!(mesh.len(), 3);
         for part in &mesh {
             let vertices = part.shapes[0].positions.len();
@@ -401,5 +413,22 @@ mod tests {
         let edge = &skin[2 * 60..2 * 61];
         let normalised = ((edge[0] - 100.0) / 80.0).powi(2) + ((edge[1] - 50.0) / 40.0).powi(2);
         assert!((normalised - 1.0).abs() < 1e-6, "{normalised}");
+    }
+
+    #[test]
+    fn lips_that_reach_the_edge_of_the_morph_are_refused_naming_the_frame() {
+        let boundary = Ellipse {
+            cx: 100.0,
+            cy: 50.0,
+            rx: 80.0,
+            ry: 40.0,
+            feather: 0.0,
+        };
+        let mut all: Vec<Lips> = (0..9).map(|_| lips(30.0, 14.0, 4.0)).collect();
+        assert!(parts(&all, boundary, [10.0, 0.0, 180.0, 100.0]).is_ok());
+        // The A drawing (the third) with an outer lip far below the boundary.
+        all[2].outer[5][1] = 50.0 + 60.0;
+        let refused = parts(&all, boundary, [10.0, 0.0, 180.0, 100.0]);
+        assert!(matches!(refused, Err(Error::LipsOutside(id)) if id == "A"));
     }
 }

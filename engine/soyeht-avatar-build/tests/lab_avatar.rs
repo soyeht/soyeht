@@ -54,10 +54,6 @@ fn the_places_of_the_lab_avatar_come_back_from_its_landmarks() {
     // 1024 pixels, as the lab's picture is. The frames are the made-up face's, scaled to it: only
     // the landmarks say where the face is.
     let picture = common::picture(|_, _| None);
-    let big = soyeht_avatar_build::Picture::decode(&picture.encode().unwrap())
-        .unwrap()
-        .shrink(640, 640);
-    assert_eq!(big.width, 640);
     let big = {
         let mut out = soyeht_avatar_build::Picture::new(1024, 1024);
         for y in 0..1024 {

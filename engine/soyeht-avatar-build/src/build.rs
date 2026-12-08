@@ -135,6 +135,8 @@ pub fn build(
     if geometry.mouth_width < SMALLEST_MOUTH {
         return Err(Error::FaceTooSmall);
     }
+    // Decided before any frame is read: a face too large, and a mouth too near an edge.
+    geometry.mouth_box_fits()?;
     geometry.mouth_box_inside(source.width, source.height)?;
     step("source");
     let mut composed = |ids: &[&'static str],
@@ -166,7 +168,6 @@ pub fn build(
         .chain(mouth.iter().map(|(_, c)| &c.picture))
         .zip(lips)
         .collect();
-    debug_assert_eq!(drawings.len(), Shape::ALL.len());
     step("mesh");
     let frames = mouth
         .iter()

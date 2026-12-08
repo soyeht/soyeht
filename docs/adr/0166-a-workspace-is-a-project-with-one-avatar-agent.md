@@ -473,7 +473,7 @@ unverified.
 | Live2D Cubism, OVRLipSync, Wav2Lip | Live2D's free tier excludes products that load user-made models; the others are non-commercial | Do not use. |
 | See-through (layer decomposition) | code Apache-2.0, **weights license not stated** | Not a dependency (avatar B, later). |
 | MuseTalk, LatentSync and other neural talking heads | not examined | Not tried; out of scope. |
-| `ort` (onnxruntime), `cpal`, whisper-rs | `ort` is MIT or Apache-2.0 (`LICENSE-MIT` read 2026-11-14, dual-licensed), and the ONNX Runtime it links statically is MIT (slice 9b links it through the crate's prebuilt library, checked against the checksum the crate carries); `cpal` and whisper-rs not read, to be confirmed by the notices check when added | Allowed class. |
+| `ort` (onnxruntime), `cpal`, whisper-rs | `ort` is MIT or Apache-2.0 (`LICENSE-MIT` read 2026-11-14, dual-licensed), and the ONNX Runtime it loads is MIT (slice 9b loads it at run time from the wheel the person installs, pinned and checked, never linked: Microsoft's `onnxruntime` 1.32.0 on the Python Package Index; its `LICENSE` and `ThirdPartyNotices.txt` were read on 2026-12-07); `cpal` and whisper-rs not read, to be confirmed by the notices check when added | Allowed class. |
 
 ## Risks
 
@@ -525,7 +525,7 @@ of each slice is included. A slice names its tests.
 | 9a | The image catalogue (descriptor, registry, local and cloud entries, the person's own key for a cloud one, no model hard-wired), the adapters, frame spec, `soyeht avatar frame` and `check`, the `avatar-builder` skill, preset pack generation with Qwen-Image 2.1 | M | 3 | 0 |
 | 9b | `soyeht avatar build` in Rust, and the engine's side of a build (the call that starts it, the build state and failure kind, the package hash, the progress event, the ranged read of a ready package, each with its owner and its expiry, and their migration): landmarks through `ort`, the per-face regions derived from them (mouth box, ellipses, eye regions, warp regions), mouth mesh, diff rectangles, atlas, package carrying the warp regions; reproduces the lab's avatar A from its frames and builds the spike's three faces | L | 6 | 3, 9a |
 | 10 | Configuration screens: Mac and iOS (SwiftUI), desktop (GPUI); picker, upload, generate (with the image model choice from the catalogue) and progress, harness, STT, TTS, persona, test voice | L | 5 | 1, 4, 5, 6, 9a, 9b (progress) |
-| 11 | The avatar pane: stage plus transcript plus composer on all clients, speak-replies toggle, voice on and off | M | 3 | 4, 5, 7 |
+| 11 | The avatar pane: stage plus transcript plus composer on all clients, speak-replies toggle, voice on and off (the Apple clients built: `docs/contracts/20-voice-loop.md` section 6; the Windows and Linux app is the second change) | M | 3 | 4, 5, 7 |
 | 12 | Library: rename, delete, export and import a package file, reuse across workspaces, phone fetches the package | M | 2 | 1, 4, 9b |
 | 13 | A project file as a web page (section 9) | S | 1 | none |
 | 14 | QA and hardening: voice matrix on real devices and the VMs, App Store strings and privacy answers, license notices, docs, the preset pack's notice | M | 4 | all |
@@ -615,8 +615,9 @@ Still open. Each one is **assumed until the owner answers**, with the recommenda
 (`docs/avatar-build.md`); the engine's side of a build (the call that starts it, its state and failure kind,
 the package hash, the progress event, the ranged read of a ready package) is part 2.
 
-- Landmarks come from two ONNX networks of the MediaPipe Face Landmarker through `ort`, linked
-  statically; the models are installed on request, pinned by commit and SHA-256. The runtime and the
+- Landmarks come from two ONNX networks of the MediaPipe Face Landmarker through `ort`, which
+  loads the ONNX Runtime at run time from the file the person installs (pinned and checked, never
+  linked, so `soyeht` links nothing new); the models are installed on request, pinned by commit and SHA-256. The runtime and the
   detector, the region of interest and the projection are our own code (about 250 lines).
 - The lab's hand-set constants became shares of the lips' width, the eye-to-mouth distance and the
   height of the oval, and the avatar A comes back from its landmarks to within a few pixels
@@ -647,3 +648,22 @@ the caller read) and migration 040. A build that was running when the engine sto
 runtime, so a crash of the runtime is a failed build and the engine's size and test time do not grow.
 Not built: the screens that use it (slice 10), the phone's fetch of a package (slice 12) and a client that
 reads the new fields (the generated Swift and TypeScript types carry them, nothing reads them yet).
+
+## Slice 10, part 1: what was built
+
+Built: the avatar screen of a workspace on the Mac (a sheet) and on the phone and the iPad (a sheet), one
+`AvatarSettingsScreen` in `apps/shared` that both draw, over `AvatarSettingsModel`, which holds the rules
+and makes the calls. The person picks an avatar from the library (`avatar.list`, with the faces this
+device keeps), adds a picture to the library with `avatar.create` and the PNG attachment (the picture is
+scaled down to the engine's limits on the device when it exceeds them), names it (`avatar.rename`), chooses the agent, model and effort,
+how it hears (the dictation catalogue) and speaks (the voice catalogue, with a "Test voice" button that
+only plays on the speaker), and writes the persona, which starts from the suggested text of section 1.
+Save renames the avatar when its name changed and gives the workspace everything with `avatar.assign`,
+naming the revision the client holds (`stale_version` shows the engine's settings again). The Mac opens it
+from the View menu ("Avatar of This Workspace…") and from the avatar pane; the phone from the workspace's menu in the sidebar and
+from the avatar pane. Nothing is sent before Save, and the screen is offered only when the engine offers
+`avatars`.
+
+Not built: generating a face from an image model and the progress of a build (slice 9b adds the build call; the picture section is where that step sits), the desktop screen (GPUI), and the export and
+import of the library (slice 12). Not measured: the screen on a real device and with a real second voice
+provider; the iPhone layout is checked on the simulator only.

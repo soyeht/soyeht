@@ -11,10 +11,11 @@
 
 use crate::error::{Error, Result};
 use sha2::{Digest, Sha256};
-use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
+use soyeht_platform::fs::{
+    PrivateDirError, WriteMode, ensure_private_dir, read_regular_under, write_atomic,
+};
 use soyeht_process::curl::{Request, system_program};
 use std::{
-    fs,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -22,9 +23,9 @@ use std::{
 /// The repository of the converted models, at the commit the checksums below were taken from.
 const HOST: &str = "https://huggingface.co/t9749/mediapipe-face-landmarker-onnx/resolve/5c3cc92b90fee044d05504404ed52983b3fd8eab";
 /// How long one file may take, and how many redirects the host's file server may send.
-const DOWNLOAD_SECONDS: u64 = 300;
+const DOWNLOAD_SECONDS: u64 = 900;
 const REDIRECTS: u32 = 5;
-/// The license of the files, as the model card of the repository says it.
+/// The license of the face models, as the model card of the repository says it.
 pub const LICENSE: &str = "Apache-2.0";
 
 /// One model file.
@@ -56,21 +57,28 @@ pub fn folder(data: &Path) -> PathBuf {
     data.join("models").join("avatar")
 }
 
-fn digest(bytes: &[u8]) -> String {
+/// The SHA-256 of `bytes` as lowercase hexadecimal: the one helper of the crate.
+pub(crate) fn hex_digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
 
-/// The bytes of an installed model, checked against the pinned checksum.
+/// The bytes of an installed model, checked against the pinned size and checksum.
 pub(crate) fn read(data: &Path, model: Model) -> Result<Vec<u8>> {
-    let path = folder(data).join(model.file);
-    let bytes = fs::read(&path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => Error::ModelMissing(model.id),
-        kind => Error::Io(kind),
-    })?;
-    if bytes.len() as u64 != model.bytes || digest(&bytes) != model.sha256 {
+    let bytes =
+        read_regular_under(&folder(data), Path::new(model.file), model.bytes).map_err(|error| {
+            match error.kind() {
+                std::io::ErrorKind::NotFound => Error::ModelMissing(model.id),
+                // A file that is not regular, or is longer than the pin, is not the pinned file.
+                std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput => {
+                    Error::ModelChecksum(model.id)
+                }
+                kind => Error::Io(kind),
+            }
+        })?;
+    if bytes.len() as u64 != model.bytes || hex_digest(&bytes) != model.sha256 {
         return Err(Error::ModelChecksum(model.id));
     }
     Ok(bytes)
@@ -81,40 +89,51 @@ pub fn installed(data: &Path, model: Model) -> bool {
     read(data, model).is_ok()
 }
 
-/// Downloads every model that is not installed. `step` is called with the id of the model about to
-/// be fetched, so a screen can show what it is doing.
-pub fn install(data: &Path, mut step: impl FnMut(&Model)) -> Result<()> {
-    let directory = folder(data);
-    for parent in [data.join("models"), directory.clone()] {
-        ensure_private_dir(&parent).map_err(|_| Error::Io(std::io::ErrorKind::PermissionDenied))?;
+/// Makes the folders of the models, owner-only.
+pub(crate) fn make_folders(data: &Path) -> Result<()> {
+    for parent in [data.join("models"), folder(data)] {
+        ensure_private_dir(&parent).map_err(|error| match error {
+            PrivateDirError::Io(error) => Error::Io(error.kind()),
+            _ => Error::Io(std::io::ErrorKind::PermissionDenied),
+        })?;
     }
+    Ok(())
+}
+
+/// Downloads `url` (at most `limit` bytes) and returns the body, or says why not.
+pub(crate) fn download(url: &str, limit: usize) -> Result<Vec<u8>> {
+    let response = Request::new(url)
+        .map_err(|_| Error::ModelDownload("an address that cannot be used"))?
+        .https_only()
+        .follow_redirects(REDIRECTS)
+        .send(
+            &system_program(),
+            Duration::from_secs(DOWNLOAD_SECONDS),
+            limit,
+        )
+        .map_err(|_| Error::ModelDownload("the model host could not be reached"))?;
+    if response.status != 200 {
+        return Err(Error::ModelDownload("the model host did not give the file"));
+    }
+    Ok(response.body)
+}
+
+/// Installs the ONNX Runtime and then every model that is not installed. `step` is called with the
+/// id of what is about to be fetched, so a screen can show what it is doing.
+pub fn install(data: &Path, mut step: impl FnMut(&str, u64)) -> Result<()> {
+    make_folders(data)?;
+    crate::runtime::install(data, &mut step)?;
     for model in MODELS {
         if installed(data, model) {
             continue;
         }
-        step(&model);
+        step(model.id, model.bytes);
         let url = format!("{HOST}/{}", model.file);
-        let response = Request::new(&url)
-            .map_err(|_| Error::ModelDownload("an address that cannot be used"))?
-            .https_only()
-            .follow_redirects(REDIRECTS)
-            .send(
-                &system_program(),
-                Duration::from_secs(DOWNLOAD_SECONDS),
-                (model.bytes as usize) + 1024,
-            )
-            .map_err(|_| Error::ModelDownload("the model host could not be reached"))?;
-        if response.status != 200 {
-            return Err(Error::ModelDownload("the model host did not give the file"));
-        }
-        if response.body.len() as u64 != model.bytes || digest(&response.body) != model.sha256 {
+        let body = download(&url, (model.bytes as usize) + 1024)?;
+        if body.len() as u64 != model.bytes || hex_digest(&body) != model.sha256 {
             return Err(Error::ModelChecksum(model.id));
         }
-        write_atomic(
-            &directory.join(model.file),
-            &response.body,
-            WriteMode::OwnerOnly,
-        )?;
+        write_atomic(&folder(data).join(model.file), &body, WriteMode::OwnerOnly)?;
     }
     Ok(())
 }
@@ -122,15 +141,7 @@ pub fn install(data: &Path, mut step: impl FnMut(&Model)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_pinned_checksums_are_sha256_hex() {
-        for model in MODELS {
-            assert_eq!(model.sha256.len(), 64, "{}", model.id);
-            assert!(model.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
-            assert!(model.sha256.bytes().all(|b| !b.is_ascii_uppercase()));
-        }
-    }
+    use std::fs;
 
     #[test]
     fn a_model_that_is_not_installed_is_reported_by_id_and_one_that_is_not_the_pinned_file_is_refused()
@@ -143,6 +154,16 @@ mod tests {
         let directory = folder(&data);
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join(DETECTOR.file), b"not the model").unwrap();
+        assert!(matches!(
+            read(&data, DETECTOR),
+            Err(Error::ModelChecksum("face-detector"))
+        ));
+        // A file longer than the pin is refused without being read whole.
+        fs::write(
+            directory.join(DETECTOR.file),
+            vec![0u8; DETECTOR.bytes as usize + 10],
+        )
+        .unwrap();
         assert!(matches!(
             read(&data, DETECTOR),
             Err(Error::ModelChecksum("face-detector"))

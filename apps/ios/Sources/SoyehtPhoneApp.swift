@@ -11,6 +11,7 @@ struct SoyehtPhoneApp: App {
 
   init() {
     DictationEngineStore.shared.install(DictationCatalogue.registry)
+    AvatarVoiceKit.installCatalogues()
   }
 
   var body: some Scene {

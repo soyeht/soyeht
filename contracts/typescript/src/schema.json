@@ -13430,7 +13430,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_near_edge`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`. Present only in the state `failed`."
+          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`, `out_not_empty`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`. Present only in the state `failed`."
         },
         "packageHash": {
           "type": "string",

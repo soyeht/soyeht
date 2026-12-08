@@ -159,7 +159,7 @@ state, the failure kind, the package hash and the file list to `avatars`; every 
 
 The package format, the runtime and the animation (slices 3 to 5); speech providers and the voice loop
 (slices 6 to 8); the frame tooling, the `soyeht avatar` commands and the `avatar-builder` skill (slice 9a);
-the preset pack, which is what produces `kind: preset`; the screens (slices 10 to 12).
+the preset pack, which is what produces `kind: preset`; the screens (slices 10 and 12). The avatar pane on the Apple clients (slice 11) is `docs/contracts/20-voice-loop.md` section 6.
 
 ## 6. The avatar pane (slice 2)
 
@@ -210,7 +210,8 @@ result with the avatar.
 **`Avatar.build`** (`AvatarBuild`, in every `Avatar` and `avatar.changed` of an engine that builds):
 `state` is `none` (never built), `building`, `ready` or `failed`, an open string that a client reads as
 `failed` when it is another. A `failed` build has `failure`, a stable kind and never a message: the program's own `missing_frame`,
-`frame_size`, `no_face`, `face_too_small`, `face_near_edge`, `model_missing`, `model_checksum`,
+`frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`,
+`out_not_empty`, `model_missing`, `model_checksum`,
 `model_download`, `package`, `picture`, `runtime` and `io` (`soyeht_avatar_build::Error::KINDS`), and the
 engine's `build_program_missing`, `build_failed` (anything else the program says), `timed_out` and
 `interrupted`. A package whose read-back or hash does not check out is `package`. A `ready` build has `packageHash` and `files`.

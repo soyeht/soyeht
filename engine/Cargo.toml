@@ -41,6 +41,8 @@ webpki-roots = "1"
 windows-sys = "0.61"
 zeroize = "1"
 png = "0.18"
+# Reads one file out of the ONNX Runtime wheel (a zip, deflated).
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 
 [patch.crates-io]
 # The parser does not panic on any output, which it does in 0.16.2 (ADR 0144). The fork is upstream's

@@ -71,13 +71,14 @@
       ]
     },
     {
-      "name": "ONNX Runtime (static library of the ort crate)",
-      "version": "1.24.2",
+      "name": "ONNX Runtime 1.32.0 (the onnxruntime wheel of the Python Package Index)",
+      "version": "1.32.0",
       "license": "MIT",
-      "url": "https://github.com/microsoft/onnxruntime",
+      "url": "https://pypi.org/project/onnxruntime/1.32.0/",
       "notes": [
-        "linked statically into `soyeht` (soyeht-avatar-build) from the prebuilt library that the ort-sys crate downloads when it is built and checks against the checksum it carries (ort-sys 2.0.0-rc.12, build/download/dist.txt); the library is Microsoft's ONNX Runtime, MIT",
-        "license: the ort crate is MIT or Apache-2.0 (its LICENSE-MIT, read 2026-11-14); the ONNX Runtime's MIT license was not re-read: the repository could not be reached on 2026-12-05"
+        "the runtime the avatar build's face models run on, downloaded after the person runs `soyeht avatar models install` and never bundled or linked: the wheel of this system (macOS arm64, Linux x86_64 and aarch64 manylinux_2_28, Windows x64 and arm64) is fetched from files.pythonhosted.org, checked against its pinned size and SHA-256, and only the library, LICENSE and ThirdPartyNotices.txt are taken out of it and checked again; the library is checked again before every load (soyeht-avatar-build, runtime.rs; the pins are scripts/third_party/onnxruntime.json)",
+        "distributor: Microsoft Corporation, as the onnxruntime package on the Python Package Index (the PyPI metadata says license MIT License, author Microsoft Corporation); license: the LICENSE file of the wheel, the MIT license of Microsoft Corporation (read on 2026-12-07 from the wheel of each system); the binary's third-party components are named in the ThirdPartyNotices.txt of the same wheel (334795 bytes on macOS and Linux, 341120 on Windows), which the install keeps next to the library",
+        "the `ort` crate (MIT OR Apache-2.0) loads the library by its full path (`load-dynamic`); nothing of the runtime is linked into the `soyeht` program"
       ]
     }
   ]

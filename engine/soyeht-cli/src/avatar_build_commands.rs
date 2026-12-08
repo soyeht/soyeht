@@ -1,9 +1,10 @@
 //! `soyeht avatar build` and `soyeht avatar models` (ADR 0166, slice 9b): the frames an agent made
 //! become the package the renderers draw. It works with no engine.
 //!
-//! - `models status` says whether the two face models are installed; `models install` downloads
-//!   the ones that are not, from the model host, at the pinned commit, and keeps a file only if
-//!   it is the pinned one. Nothing downloads by itself.
+//! - `models status` says whether the ONNX Runtime and the two face models are installed; `models
+//!   install` downloads the ones that are not (the runtime from the Python Package Index, the
+//!   models from the model host, at pinned addresses), and keeps a file only if it is the pinned
+//!   one. Nothing downloads by itself, and nothing of the runtime is linked into this program.
 //! - `build --source PNG --frames DIR --out DIR [--progress true]` reads the source picture and
 //!   the frames named for their ids in `DIR` (`soyeht avatar frames` lists them), finds the face,
 //!   derives the places of this face, writes the package into the output folder and prints what it
@@ -12,7 +13,7 @@
 use crate::args::{Flags, boolean, invalid};
 use serde_json::{Value, json};
 use soyeht_avatar_build::{
-    Built, FaceModel, Inputs, ModelLandmarker, Progress, build, face_found, models,
+    Built, FaceModel, Inputs, ModelLandmarker, Progress, build, face_found, models, runtime,
 };
 use soyeht_cli::{Error, Result};
 use soyeht_platform::{
@@ -32,11 +33,11 @@ pub fn models_command(directory: &Path, rest: &[&str]) -> Result<Value> {
     match rest {
         ["status"] => Ok(status(directory)),
         ["install"] => {
-            models::install(directory, |model| {
+            models::install(directory, |id, bytes| {
                 // The person asked for the install: say what is being fetched.
                 log::event(
                     "avatar.model_install",
-                    &[("model", model.id), ("bytes", &model.bytes.to_string())],
+                    &[("model", id), ("bytes", &bytes.to_string())],
                 );
             })?;
             Ok(status(directory))
@@ -46,7 +47,7 @@ pub fn models_command(directory: &Path, rest: &[&str]) -> Result<Value> {
 }
 
 fn status(directory: &Path) -> Value {
-    let listed: Vec<Value> = models::MODELS
+    let mut listed: Vec<Value> = models::MODELS
         .iter()
         .map(|model| {
             json!({
@@ -58,6 +59,16 @@ fn status(directory: &Path) -> Value {
             })
         })
         .collect();
+    // The runtime the models run on: one download of the size of its wheel for this system.
+    listed.insert(
+        0,
+        json!({
+            "id": runtime::ID,
+            "bytes": runtime::download_bytes().map_or(Value::Null, |bytes| json!(bytes)),
+            "license": runtime::license().map_or(Value::Null, |license| json!(license)),
+            "installed": runtime::installed(directory),
+        }),
+    );
     json!({"models": listed})
 }
 
@@ -86,7 +97,7 @@ pub fn build_command(directory: &Path, rest: &[&str]) -> Result<Value> {
         read_regular_under(&frames, Path::new(&format!("{id}.png")), PICTURE_BYTES).map_err(
             |error| match error.kind() {
                 io::ErrorKind::NotFound => soyeht_avatar_build::Error::MissingFrame(id.to_owned()),
-                kind => soyeht_avatar_build::Error::Io(kind),
+                _ => soyeht_avatar_build::Error::FrameUnreadable(id.to_owned()),
             },
         )
     };

@@ -299,6 +299,8 @@ public enum DesignTokens {
     public static let taskEditorHeight: CGFloat = 96
     public static let taskFieldHeight: CGFloat = 40
     public static let taskToolbarHeight: CGFloat = 34
+    public static let avatarStageHeight: CGFloat = 168
+    public static let avatarThumbnailSize: CGFloat = 72
   }
 
   public enum Glyph {

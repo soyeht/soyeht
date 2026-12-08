@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 use crate::landmarks::{
     BROW_LEFT, BROW_RIGHT, EYE_LEFT, EYE_RIGHT, LIPS_OUT, Landmarks, OVAL, bounds,
 };
-use soyeht_avatar::{Chest, Region, Warp};
+use soyeht_avatar::{Chest, MAX_SIDE, Region, Warp};
 
 /// The oval of the lab's first avatar, in pixels: what `Geometry::scale` is the share of.
 const REFERENCE_OVAL_HEIGHT: f64 = 323.0;
@@ -152,6 +152,17 @@ impl Geometry {
         let [x, y, w, h] = self.mouth_box();
         if x < 0.0 || y < 0.0 || x + w > f64::from(width) || y + h > f64::from(height) {
             return Err(Error::FaceNearEdge);
+        }
+        Ok(())
+    }
+
+    /// The crop of the nine drawings, three of them side by side in the atlas, must stay inside what
+    /// a picture of a package may be: a face as large as that is refused before any frame is read.
+    pub(crate) fn mouth_box_fits(&self) -> Result<()> {
+        let [_, _, w, h] = self.mouth_box();
+        let side = f64::from(MAX_SIDE);
+        if 3.0 * w > side || 3.0 * h > side {
+            return Err(Error::FaceTooLarge);
         }
         Ok(())
     }

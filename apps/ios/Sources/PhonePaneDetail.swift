@@ -22,6 +22,7 @@ struct PhonePaneDetail: View {
 private struct PhonePane: View {
   let client: EngineClient
   let paneId: String
+  @State private var avatarWorkspaceId: String?
   @Environment(\.horizontalSizeClass) private var sizeClass
   private let fontStore = TerminalFontSizeStore.shared
   private let sizeModes = TerminalSizeModeStore.shared
@@ -41,6 +42,12 @@ private struct PhonePane: View {
         } else if pane.mode == .agent {
           PhoneAgentTicker(client: client, pane: pane)
           PhoneAgentEndedNotice(pane: pane)
+          if let session = client.avatarPanes.session(for: pane, in: client) {
+            PhoneAvatarStage(session: session)
+            AvatarPaneControls(session: session, style: .standard) {
+              avatarWorkspaceId = pane.workspaceId
+            }
+          }
           AgentConversationView(
             client: client, paneId: paneId,
             harnessControl: { PhoneHarnessMenu(client: client, paneId: paneId) })
@@ -71,6 +78,16 @@ private struct PhonePane: View {
       .navigationTitle(client.pane(paneId)?.name ?? "Pane")
       .navigationBarTitleDisplayMode(.inline)
       .onAppear { client.select(paneId) }
+      .sheet(
+        isPresented: Binding(
+          get: { avatarWorkspaceId != nil }, set: { if !$0 { avatarWorkspaceId = nil } })
+      ) {
+        if let avatarWorkspaceId {
+          PhoneAvatarSettingsSheet(client: client, workspaceId: avatarWorkspaceId) {
+            self.avatarWorkspaceId = nil
+          }
+        }
+      }
       .toolbar {
         if client.pane(paneId)?.mode == .terminal {
           ToolbarItem(placement: .primaryAction) {

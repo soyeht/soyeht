@@ -54,13 +54,16 @@ const BUILDING_STATE: &str = "building";
 const READY: &str = "ready";
 const FAILED: &str = "failed";
 
-/// The kinds a failure may have, which the contract lists. The program reports the first twelve
+/// The kinds a failure may have, which the contract lists. The program reports the first fifteen
 /// (`soyeht_avatar_build::Error::KINDS`); the engine itself finds the rest.
-pub(crate) const FAILURE_KINDS: [&str; 16] = [
+pub(crate) const FAILURE_KINDS: [&str; 19] = [
     "missing_frame",
     "frame_size",
     "no_face",
     "face_too_small",
+    "face_too_large",
+    "lips_outside",
+    "out_not_empty",
     "face_near_edge",
     "model_missing",
     "model_checksum",
