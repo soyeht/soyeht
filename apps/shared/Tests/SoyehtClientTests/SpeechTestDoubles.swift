@@ -19,6 +19,11 @@ final class MemoryProviderKeyVault: ProviderKeyVault, @unchecked Sendable {
     }
   }
 
+  /// Asking whether a key exists is not reading it.
+  func hasKey(for provider: String) throws -> Bool {
+    lock.withLock { keys[provider] != nil }
+  }
+
   func save(_ key: String, for provider: String) throws {
     lock.withLock { keys[provider] = key }
   }
@@ -68,3 +73,35 @@ func silentBuffer(frames count: Int = 1_600) throws -> AVAudioPCMBuffer {
   buffer.frameLength = AVAudioFrameCount(count)
   return buffer
 }
+
+/// Preferences that live in memory: a test writes to them and nothing reaches the person's
+/// `~/Library/Preferences`, where a suite's file stays even after its domain is removed. It
+/// answers the accessors the app's stores use.
+final class MemoryDefaults: UserDefaults, @unchecked Sendable {
+  private let lock = NSLock()
+  private var values: [String: Any] = [:]
+
+  init() { super.init(suiteName: "soyeht-tests-memory-defaults-never-written")! }
+
+  private func value(_ key: String) -> Any? { lock.withLock { values[key] } }
+
+  override func object(forKey key: String) -> Any? { value(key) }
+  override func string(forKey key: String) -> String? { value(key) as? String }
+  override func data(forKey key: String) -> Data? { value(key) as? Data }
+  override func bool(forKey key: String) -> Bool { value(key) as? Bool ?? false }
+  override func integer(forKey key: String) -> Int { value(key) as? Int ?? 0 }
+  override func array(forKey key: String) -> [Any]? { value(key) as? [Any] }
+  override func stringArray(forKey key: String) -> [String]? { value(key) as? [String] }
+
+  override func set(_ value: Any?, forKey key: String) {
+    lock.withLock { values[key] = value }
+  }
+  override func set(_ value: Bool, forKey key: String) { set(value as Any?, forKey: key) }
+  override func set(_ value: Int, forKey key: String) { set(value as Any?, forKey: key) }
+  override func removeObject(forKey key: String) {
+    lock.withLock { _ = values.removeValue(forKey: key) }
+  }
+}
+
+/// Preferences for one test, in memory.
+func scratchDefaults(_ name: String) -> UserDefaults { MemoryDefaults() }

@@ -61,9 +61,7 @@ private struct Refused: LocalizedError {
   var replies: [AvatarReplyUpdate] = []
 
   init(speakReplies: Bool = false, history: [TranscriptMessage] = []) {
-    let suite = "avatar-pane-\(UUID().uuidString)"
-    defaults = UserDefaults(suiteName: suite) ?? .standard
-    defaults.removePersistentDomain(forName: suite)
+    defaults = scratchDefaults("avatar-pane")
     defaults.set(speakReplies, forKey: "soyeht.avatar.speak.w")
     host.messages = history
     let (audio, recognizer, voice, activity, box) = (audio, recognizer, voice, activity, box)
