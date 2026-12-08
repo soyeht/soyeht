@@ -442,6 +442,9 @@ fn notify_pane(on_change: &Mutex<Box<dyn FnMut() + Send>>) {
     (on_change.lock().unwrap_or_else(PoisonError::into_inner))();
 }
 
+/// What the pane says when the loop's own thread died (`core` has the texts for a worker that failed).
+pub(crate) const LOOP_DIED: &str = "The voice stopped unexpectedly.";
+
 /// Held by the loop's thread: when it ends by a panic (a model, a device), the pane would wait for
 /// ever for a loop that is gone, so the loop is off, with a failure, and the pane is told.
 struct DiedGuard {
@@ -463,7 +466,7 @@ impl Drop for DiedGuard {
             status.playback_position = 0.0;
             status.input_level = 0.0;
             status.output_level = 0.0;
-            status.failure = Some("The voice stopped unexpectedly.".to_owned());
+            status.failure = Some(LOOP_DIED.to_owned());
         }
         // A hook that panics while this thread already is would abort the process: it is not let, and
         // there is nothing more to do for a pane whose own hook failed.
