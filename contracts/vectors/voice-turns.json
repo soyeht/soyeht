@@ -411,7 +411,7 @@
         {"input": "transcript", "at": 600, "text": "what time", "final": false, "actions": [], "phase": "finalizing"},
         {"input": "transcript", "at": 700, "text": "  what time is it  ", "final": true, "actions": [{"do": "submit", "at": 700, "text": "what time is it", "interrupted": false}], "phase": "waitingReply"},
         {"input": "frames", "at": 800, "count": 58, "p": 0.9, "actions": [{"do": "probeInterruption", "at": 1120, "fromMs": 448}, {"do": "finishProbe", "at": 2624}], "phase": "probingWait"},
-        {"input": "transcript", "at": 2640, "text": "stop that please", "final": true, "actions": [{"do": "cancelReply", "at": 2640}, {"do": "startTurn", "at": 2640, "fromMs": 2640}], "phase": "hearing"}
+        {"input": "transcript", "at": 3424, "text": "stop that please", "final": true, "actions": [{"do": "cancelReply", "at": 3424}, {"do": "startTurn", "at": 3424, "fromMs": 2624}], "phase": "hearing"}
       ]
     },
     {
@@ -505,7 +505,7 @@
         {"input": "frames", "at": 2048, "count": 11, "p": 0.9, "actions": [{"do": "probeInterruption", "at": 2368, "fromMs": 1696}], "phase": "probing"},
         {"input": "frames", "at": 2400, "count": 11, "p": 0.1, "actions": [{"do": "finishProbe", "at": 2720}], "phase": "probing"},
         {"input": "transcript", "at": 2800, "text": "para", "final": true, "actions": [{"do": "stopPlayback", "at": 2800}, {"do": "cancelReply", "at": 2800}], "phase": "hearing"},
-        {"input": "frames", "at": 2816, "count": 3, "p": 0.9, "actions": [{"do": "checkEndOfTurn", "at": 2816, "id": 2}, {"do": "startTurn", "at": 2880, "fromMs": 2800}], "phase": "hearing"},
+        {"input": "frames", "at": 2816, "count": 3, "p": 0.9, "actions": [{"do": "checkEndOfTurn", "at": 2816, "id": 2}, {"do": "startTurn", "at": 2880, "fromMs": 2720}], "phase": "hearing"},
         {"input": "transcript", "at": 2900, "text": "again please", "final": false, "actions": [], "phase": "hearing"},
         {"input": "frames", "at": 2912, "count": 11, "p": 0.1, "actions": [{"do": "checkEndOfTurn", "at": 3232, "id": 3}], "phase": "deciding"},
         {"input": "endOfTurn", "at": 3250, "id": 3, "complete": true, "actions": [{"do": "finalizeTurn", "at": 3250}], "phase": "finalizing"},

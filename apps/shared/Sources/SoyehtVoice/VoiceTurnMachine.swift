@@ -28,7 +28,9 @@ public struct VoiceTurnConfig: Equatable, Sendable {
   /// How long the person must talk over the avatar, or over the wait for its reply, before it is
   /// worth hearing what they say.
   public var bargeInMs = ClientPolicy.voiceBargeInMs
-  /// A listen for an interruption that decided nothing in this time is dropped.
+  /// A listen for an interruption that has said something and decided nothing in this time is
+  /// dropped; one that has said nothing is asked for its words at this time (a recognizer that reads
+  /// the whole talk at its end says nothing before).
   public var probeTimeoutMs = ClientPolicy.voiceProbeTimeoutMs
   /// The microphone is not heard while the avatar speaks; only an explicit interrupt stops it.
   public var halfDuplex = false
@@ -354,9 +356,14 @@ public struct VoiceTurnMachine: Sendable {
 
   /// The recognizer of the turn ended with `text`. When the person is still talking, a recognizer
   /// starts at once for the rest; otherwise one starts if they speak again before the turn ends.
+  ///
+  /// The recognizer heard the audio only until it was asked to finish (a probe that was told to
+  /// finish at the pause or at the limit), and the audio spoken while it worked is for the next one:
+  /// `endedAt` is that moment, not the time the final text came.
   private mutating func ended(with text: String, at: Int) -> [VoiceTurnAction] {
     finalText = text
-    endedAt = at
+    endedAt = probeFinishing ? probeFinishStart : at
+    probeFinishing = false
     return phase == .hearing && wasInSpeech ? resume(at) : []
   }
 

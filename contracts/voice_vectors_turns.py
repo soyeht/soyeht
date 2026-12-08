@@ -251,7 +251,7 @@ case("a talk over the wait that goes on to the limit asks the recognizer for its
 case("a talk over the wait that goes on to the limit is the turn when the recognizer then has words", submitted() + [
     frames(800, 58, 0.9, "probingWait",
            [a("probeInterruption", 1120, fromMs=448), a("finishProbe", 2624)]),
-    step("transcript", 2640, "hearing", [a("cancelReply", 2640), a("startTurn", 2640, fromMs=2640)],
+    step("transcript", 3424, "hearing", [a("cancelReply", 3424), a("startTurn", 3424, fromMs=2624)],
          text="stop that please", final=True),
 ])
 case("a recognizer that does not answer in time after the limit is dropped", submitted() + [
@@ -294,7 +294,7 @@ case("speech after the final text of the probe gets a recognizer of its own and 
     frames(2400, 11, 0.1, "probing", [a("finishProbe", 2720)]),
     step("transcript", 2800, "hearing", [a("stopPlayback", 2800), a("cancelReply", 2800)],
          text="para", final=True),
-    frames(2816, 3, 0.9, "hearing", [a("checkEndOfTurn", 2816, id=2), a("startTurn", 2880, fromMs=2800)]),
+    frames(2816, 3, 0.9, "hearing", [a("checkEndOfTurn", 2816, id=2), a("startTurn", 2880, fromMs=2720)]),
     step("transcript", 2900, "hearing", text="again please", final=False),
     frames(2912, 11, 0.1, "deciding", [a("checkEndOfTurn", 3232, id=3)]),
     step("endOfTurn", 3250, "finalizing", [a("finalizeTurn", 3250)], id=3, complete=True),

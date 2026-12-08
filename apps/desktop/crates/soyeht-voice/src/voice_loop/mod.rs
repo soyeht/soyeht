@@ -334,11 +334,24 @@ impl VoiceLoop {
         let (mailbox, receiver) = Mailbox::new();
         let status = Arc::new(Mutex::new(LoopStatus::default()));
         let (own_mailbox, own_status) = (mailbox.clone(), status.clone());
+        // The loop's thread tells the pane that it died (a panic of a model or a device): its
+        // `on_change` is shared with the guard that does.
+        let on_change = Arc::new(Mutex::new(std::mem::replace(
+            &mut hooks.on_change,
+            Box::new(|| {}),
+        )));
+        let for_core = Arc::clone(&on_change);
+        hooks.on_change = Box::new(move || notify_pane(&for_core));
+        let guard_status = status.clone();
         // The thread ends by itself, on `Shutdown`.
         drop(
             std::thread::Builder::new()
                 .name("soyeht-voice-loop".to_owned())
                 .spawn(move || {
+                    let _died = DiedGuard {
+                        status: guard_status,
+                        on_change,
+                    };
                     let ports = match ports() {
                         Ok(ports) => ports,
                         Err(reason) => {
@@ -408,12 +421,6 @@ impl VoiceLoop {
         self.mailbox.post(Event::ReplyEnded);
     }
 
-    /// The agent did not take the person's turn (`VoiceHooks::on_turn` sent it and it was refused):
-    /// the loop stops waiting for a reply, and says why in `LoopStatus::failure`.
-    pub fn turn_refused(&self, reason: &str) {
-        self.mailbox.post(Event::TurnRefused(reason.to_owned()));
-    }
-
     pub fn status(&self) -> LoopStatus {
         self.status
             .lock()
@@ -428,6 +435,38 @@ impl Drop for VoiceLoop {
     fn drop(&mut self) {
         self.mailbox.note_stop();
         self.mailbox.post(Event::Shutdown);
+    }
+}
+
+fn notify_pane(on_change: &Mutex<Box<dyn FnMut() + Send>>) {
+    (on_change.lock().unwrap_or_else(PoisonError::into_inner))();
+}
+
+/// Held by the loop's thread: when it ends by a panic (a model, a device), the pane would wait for
+/// ever for a loop that is gone, so the loop is off, with a failure, and the pane is told.
+struct DiedGuard {
+    status: Arc<Mutex<LoopStatus>>,
+    on_change: Arc<Mutex<Box<dyn FnMut() + Send>>>,
+}
+
+impl Drop for DiedGuard {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        {
+            let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+            status.phase = VoiceTurnPhase::Off;
+            status.state = VoiceTurnState::Idle;
+            status.failure = Some("The voice stopped unexpectedly.".to_owned());
+        }
+        // A hook that panics while this thread already is would abort the process: it is not let, and
+        // there is nothing more to do for a pane whose own hook failed.
+        drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || {
+                notify_pane(&self.on_change);
+            },
+        )));
     }
 }
 

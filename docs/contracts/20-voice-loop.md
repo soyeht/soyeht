@@ -432,8 +432,8 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
 The loop is `VoiceLoop` of `soyeht-voice`; it runs on a thread of its own, and a person's pane drives it as
 `VoiceLoopController` is driven on Apple: `start` and `start_speaking` (which listens to nobody: no permission, no
 microphone and no recognizer, so the avatar only speaks what the agent says, and a key stops it), `reply_updated`
-with the message's identity, `reply_ended`, `turn_refused` (the agent did not take the person's turn: the wait ends
-and the reason is the status's `failure`), `interrupt` and `stop`. None of them waits: `start` returns at once, the
+with the message's identity, `reply_ended` (the reply ended with nothing to say, or the agent did not take the
+person's turn: the wait ends), `interrupt` and `stop`. None of them waits: `start` returns at once, the
 recognizer's permission and the microphone's opening are waited for on the loop's thread, and a refusal leaves the
 loop off with its reason in `LoopStatus::failure`; dropping the loop does not wait either (its thread closes the
 devices and ends). The person's turn and the cancelled reply come back through hooks that run on the loop's
@@ -550,11 +550,12 @@ second at the least, and a provider takes its upload (the policy assumes an upli
 second for each second of speech). So a recognizer may say how long it needs (`SpeechRecognizer::final_wait_ms`,
 `VoiceTurnMachine::finalize_wait`): the loop's wait for the turn that is finalizing is the longer of the two, and a
 probe that is finishing (speech while the agent thinks or speaks) is waited for that long, from the moment it was
-told to finish, past its own `probeTimeoutMs`. **Known limit:** no recognizer of this app gives a partial text, and a probe
-decides what the talk is (a listener's noise, an echo, a turn) from the text it has, so a person who talks over
-the avatar, or over the wait for its reply, for longer than `probeTimeoutMs` (1.5 s) is dropped at the limit with
-no partial to take and nothing shown, before the recognizer is asked at the pause. Giving the probe a partial text,
-or a wait that starts with the talk, belongs to the change that wires the loop to the window.
+told to finish, past its own `probeTimeoutMs`. A talk over the avatar, or over the wait for its reply, that lasts past `probeTimeoutMs` (1.5 s) is not
+dropped: no recognizer of this app gives a partial text, so the probe cannot know what the talk is, and the
+machine asks the recognizer for its words at the limit (section 2) and takes the turn from what it says. The
+probe is waited for the longer of `finalizeTimeoutMs` and what the recognizer asked for (`final_wait_ms`), from
+the moment it was told to finish; the speech spoken meanwhile belongs to the next recognizer, which starts from
+that moment (`ended_at`), so none of it is lost.
 The providers of this app ask for `finalizeTimeoutMs` plus `bufferedFinalizeMsPerAudioSecond` (500 ms) for each
 second of the turn, at most the 120 s of a cloud request. And a turn whose words do not come in the time it
 had is **lost with a failure shown** (`status.failure`: "The recognizer did not answer in time, so what you

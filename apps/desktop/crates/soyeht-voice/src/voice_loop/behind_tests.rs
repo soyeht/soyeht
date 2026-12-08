@@ -94,3 +94,15 @@ fn a_loop_that_is_behind_reads_the_latest_of_each_message_and_a_device_says_it_f
         1
     );
 }
+
+#[test]
+fn what_the_avatar_said_before_a_stop_is_not_spoken_after_it() {
+    let rig = Rig::started();
+    rig.mailbox.reply("Good morning, how are you?", false, "m1");
+    rig.mailbox.note_stop();
+    assert!(rig.mailbox.take_replies().is_empty());
+    // The announcement that was already in the mailbox finds nothing to read.
+    rig.mailbox
+        .reply("Another message that is long enough.", true, "m2");
+    assert_eq!(rig.mailbox.take_replies().len(), 1);
+}

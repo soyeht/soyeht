@@ -498,9 +498,17 @@ impl VoiceTurnMachine {
     /// The recognizer of the turn ended with `text`. When the person is still talking, a
     /// recognizer starts at once for the rest; otherwise one starts if they speak again before the
     /// turn ends.
+    ///
+    /// The recognizer heard the audio only until it was asked to finish (a probe that was told to
+    /// finish at the pause or at the limit), and the audio spoken while it worked is for the next
+    /// one: `ended_at` is that moment, not the time the final text came.
     fn ended(&mut self, text: &str, at: i64) -> Vec<Action> {
         self.final_text = Some(text.to_owned());
-        self.ended_at = at;
+        self.ended_at = if std::mem::take(&mut self.probe_finishing) {
+            self.probe_finish_at
+        } else {
+            at
+        };
         if self.phase == Phase::Hearing && self.was_in_speech {
             self.resume(at)
         } else {

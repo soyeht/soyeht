@@ -29,8 +29,6 @@ pub(crate) enum Event {
     /// The avatar's messages grew: read what the mailbox holds of them.
     Replies,
     ReplyEnded,
-    /// The agent did not take the person's turn: there is no reply to wait for.
-    TurnRefused(String),
     /// From the microphone that was started as `generation`: what a microphone that was stopped
     /// says late is not the one running now.
     Samples {
@@ -301,11 +299,6 @@ impl LoopCore {
                 }
             }
             Event::ReplyEnded => {
-                self.awaiting_reply = false;
-                self.pump();
-            }
-            Event::TurnRefused(reason) => {
-                self.publish(|status| status.failure = Some(reason));
                 self.awaiting_reply = false;
                 self.pump();
             }
