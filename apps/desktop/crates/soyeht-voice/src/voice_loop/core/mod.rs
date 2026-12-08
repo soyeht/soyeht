@@ -15,6 +15,20 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// Runs work of a worker thread (a voice, the end-of-turn model). A panic is caught, logged by its kind
+/// (never its message, which can carry a path or a sentence) and given back as `None`, so the loop is
+/// always answered: a worker that died without a word would leave the loop waiting for ever.
+pub(super) fn guarded<T>(what: &str, work: impl FnOnce() -> T) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(answer) => Some(answer),
+        Err(panic) => {
+            drop(panic);
+            soyeht_platform::log::event("voice.work_panicked", &[("work", what)]);
+            None
+        }
+    }
+}
+
 /// What reaches the loop's thread.
 pub(crate) enum Event {
     /// Start listening, or only speaking (no microphone, no recognizer). `stops` is how many times
@@ -675,7 +689,11 @@ impl LoopCore {
         let (model, mailbox) = (self.end_of_turn.clone(), self.mailbox.clone());
         let failed = mailbox.clone();
         let started = self.spawner.spawn(Box::new(move || {
-            let result = model.is_complete(&window);
+            let result =
+                guarded("end_of_turn", || model.is_complete(&window)).unwrap_or_else(|| {
+                    let reason = "The end-of-turn check stopped unexpectedly.".to_owned();
+                    Err(ModelError::Prediction(reason))
+                });
             mailbox.post(Event::EndOfTurn { epoch, id, result });
         }));
         if !started {

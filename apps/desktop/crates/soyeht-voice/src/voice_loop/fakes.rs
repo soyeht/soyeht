@@ -158,6 +158,8 @@ impl SpeechRecognizing for FakeRecognizing {
 pub(super) struct FakeVoice {
     pub(super) spoken: Mutex<Vec<String>>,
     pub(super) fail_on: Mutex<Option<String>>,
+    /// The sentence this voice panics on.
+    pub(super) panic_on: Mutex<Option<String>>,
 }
 
 impl SpeechSynthesizing for FakeVoice {
@@ -167,6 +169,9 @@ impl SpeechSynthesizing for FakeVoice {
         _cancel: &CancelToken,
     ) -> Result<SynthesizedSpeech, SpeechError> {
         self.spoken.lock().unwrap().push(sentence.to_owned());
+        if self.panic_on.lock().unwrap().as_deref() == Some(sentence) {
+            panic!("a voice panicked");
+        }
         if self.fail_on.lock().unwrap().as_deref() == Some(sentence) {
             return Err(SpeechError("scripted".to_owned()));
         }
@@ -192,10 +197,14 @@ impl VoiceActivity for ScriptedActivity {
 pub(super) struct ScriptedEndOfTurn {
     pub(super) complete: AtomicBool,
     pub(super) fails: AtomicBool,
+    pub(super) panics: AtomicBool,
 }
 
 impl EndOfTurn for ScriptedEndOfTurn {
     fn is_complete(&self, _audio: &[f32]) -> Result<bool, ModelError> {
+        if self.panics.load(Ordering::Relaxed) {
+            panic!("a model panicked");
+        }
         if self.fails.load(Ordering::Relaxed) {
             return Err(ModelError::Prediction("scripted".to_owned()));
         }

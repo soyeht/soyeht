@@ -458,7 +458,10 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   microphone, so the Apple rules for a foreign capture have no counterpart here.
 - **The same waits.** A voice that finishes after the person began to talk is held with its audio and is not made
   again; the voice works on the sentence after the one playing; a sentence that cannot be made is reported and the
-  next one is spoken; a thread that cannot start ends the sentence with a failure and does not hang the loop;
+  next one is spoken; a thread that cannot start, or a voice or an end-of-turn model that panics on its worker thread, ends the
+  sentence (or, for the model, the check, which then ends the turn at the pause) with a failure ("The voice
+  stopped unexpectedly.") and does not hang the loop; the panic is logged by its kind (`voice.work_panicked`, the work),
+  never its message;
   `stop` does not cancel the agent's work; a microphone that delivers nothing for `watchdogMs` (or nothing at all
   for `firstBufferMs` of the start) ends the loop with the reason, and a wake of the loop that is two beats late or
   more (a beat is a third of `watchdogMs`) starts the count again, in full (the machine's own sleep is not the

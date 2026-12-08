@@ -183,6 +183,7 @@ fn a_model_that_fails_to_answer_ends_the_turn_at_the_pause_and_says_so() {
     let model = Arc::new(ScriptedEndOfTurn {
         complete: AtomicBool::new(false),
         fails: AtomicBool::new(true),
+        panics: AtomicBool::new(false),
     });
     let mut rig = Rig::started_with(VoiceTurnConfig::default(), model);
     rig.talk_then_pause("hello");

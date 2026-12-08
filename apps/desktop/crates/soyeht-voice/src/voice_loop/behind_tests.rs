@@ -1,6 +1,6 @@
 //! A loop whose thread is busy elsewhere, or gone, while the pane and the devices go on talking to it: what waits
 //! in its mailbox is the latest of each message, the microphone's buffers are the only thing dropped, a stop is
-//! never lost, and a loop that cannot be built or dies says so.
+//! never lost, and a loop that cannot be built or dies, or a worker that panics, says so.
 
 use super::core::Event;
 use super::fakes::*;
@@ -194,4 +194,35 @@ fn a_hook_that_panics_on_a_thread_that_is_dying_does_not_abort_the_process() {
     .unwrap();
     eventually(|| handle.status().failure.as_deref() == Some("The voice stopped unexpectedly."));
     assert_eq!(handle.status().phase, VoiceTurnPhase::Off);
+}
+
+#[test]
+fn a_voice_that_panics_on_a_sentence_is_reported_and_the_next_sentence_is_spoken() {
+    let mut rig = Rig::new();
+    *rig.voice.panic_on.lock().unwrap() = Some("First sentence is fine, it is long.".to_owned());
+    rig.start().unwrap();
+    rig.replied(
+        "First sentence is fine, it is long. Second sentence follows right after that.",
+        true,
+        "m",
+    );
+    // The loop was answered for the sentence that died, and went on to the next.
+    assert_eq!(rig.played(), 1);
+    assert_eq!(
+        rig.failure().as_deref(),
+        Some("The voice stopped unexpectedly.")
+    );
+}
+
+#[test]
+fn an_end_of_turn_model_that_panics_ends_the_turn_at_the_pause_and_says_so() {
+    let model = Arc::new(ScriptedEndOfTurn {
+        complete: AtomicBool::new(false),
+        fails: AtomicBool::new(false),
+        panics: AtomicBool::new(true),
+    });
+    let mut rig = Rig::started_with(VoiceTurnConfig::default(), model);
+    rig.talk_then_pause("hello");
+    assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
+    assert!(rig.failure().unwrap().contains("stopped unexpectedly"));
 }
