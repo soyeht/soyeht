@@ -373,13 +373,24 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   the newest `seq` the pane had already seen (an earlier page merged in front: "Load earlier") is not news
   and is not spoken or reported (`ReplyDiff`, `AvatarReplyDiff`, the cases of `replies` that name an earlier
   page); the engine's first `seq` is 0, so "nothing seen yet" is an absence, not a number.
-- **A pane read again is not read as new.** A connection that begins, a session the engine loads again (its
-  replay has ids of its own) read the pane again, and a followed pane is not current
-  until that read lands (Rust: `AgentView::expect_read`; Swift: the pane's read epoch). A read that does not
-  land is asked for again when the pane has news, at most `caps.followedReadTries` asks in all. When it
+- **A pane read again is not read as new.** A connection that begins and a session the engine loads again
+  (its replay has ids of its own) read the pane again, and a followed pane is not current until that read
+  lands (Rust: `AgentView::expect_read`; Swift: the pane's `AvatarReadEpoch`). A read that began and landed
+  between two looks is read again all the same: the look compares the pane's read counter (Rust
+  `AgentView::read_epoch`, `Look.epoch`), not only whether the view was current. A read that fails is asked
+  for again, at most `caps.followedReadTries` asks in all, the first included (Rust `Event::TranscriptFailed`);
+  streaming news does not spend the asks of a read that may still land. When the read of a **connection**
   lands, the replies first seen in it are history: they are not spoken (`SpeechGate::skip_unknown`) but the
-  relay (`onReply`) still receives them. A reply the voice was already speaking is known, stays out of the
-  gate and goes on to its end, and a cancelled turn stays cancelled (`reread` cases of the vector).
+  relay (`onReply`) still receives them; a reply the voice was already speaking is known, stays out of the
+  gate and goes on to its end, and a cancelled turn stays cancelled (`reread` cases of the vector). When
+  the read of a **replayed session** lands, all of it is history, spoken by no one and told to the relay
+  by none (Swift rebuilds the diff; the Windows and Linux app has no relay yet and will take the same
+  split). A reply first seen through a live `pane.update` before the connection's counter changes may be
+  spoken on the Apple clients, where the Windows and Linux app, which compares the read counter, takes it
+  as history: the reply was said while the connection was being made.
+- A turn the person said is known to the conversation until the agent begins a turn (the active prompt
+  changes): the one whose message in the pane says what was sent, else the oldest. A turn the person typed
+  that begins first is not one of them.
 - `contracts/vectors/avatar-pane.json` also holds `reread` (a pane read again), `mode` (voice, reading aloud and the stage shown against the
   mode of the loop) and `caption` (the line under the stage).
 - The strip is the stage (`layout.avatarStageHeight`) over a line with the avatar's state and, when there is

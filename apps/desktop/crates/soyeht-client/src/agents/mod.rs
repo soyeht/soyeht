@@ -410,31 +410,12 @@ impl State {
         effects
     }
 
-    /// Events about agents, usage and layout. Unknown names change nothing. A pane that something
-    /// follows and whose newest page has not landed asks for it again when it has news.
+    /// Events about agents, usage and layout. Unknown names change nothing.
     pub(crate) fn agent_notification(
         &mut self,
         name: EventName,
         params: Value,
     ) -> serde_json::Result<Vec<Effect>> {
-        let pane_id = params
-            .get("paneId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let mut effects = self.agent_event(name, params)?;
-        if let Some(pane_id) = pane_id
-            && let Some(view) = self.agents.get_mut(&pane_id)
-            && view.retry_read()
-        {
-            let again = Effect::LoadTranscript(pane_id);
-            if !effects.contains(&again) {
-                effects.push(again);
-            }
-        }
-        Ok(effects)
-    }
-
-    fn agent_event(&mut self, name: EventName, params: Value) -> serde_json::Result<Vec<Effect>> {
         Ok(match name {
             EventName::PaneUpdate => {
                 // A pane that is not shown is not followed message by message: what it receives
@@ -596,6 +577,19 @@ impl State {
             .get(id)
             .filter(|view| !view.is_shown())
             .map(|_| id)
+    }
+
+    /// The read of the newest page of `pane_id` failed or was lost (a request refused, no answer, a
+    /// connection that went): when something follows the pane it is asked for again, a few times.
+    pub(crate) fn transcript_failed(&mut self, pane_id: &str) -> Vec<Effect> {
+        if self
+            .agents
+            .get_mut(pane_id)
+            .is_some_and(AgentView::retry_read)
+        {
+            return vec![Effect::LoadTranscript(pane_id.to_owned())];
+        }
+        Vec::new()
     }
 
     /// The command that reads the newest page of a pane that is shown again with less than a page

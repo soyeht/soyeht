@@ -146,7 +146,13 @@ impl AgentView {
             self.stale = true;
             self.reading = true;
             self.read_tries = 1;
+            self.read_epoch += 1;
         }
+    }
+
+    /// See `read_epoch`.
+    pub fn read_epoch(&self) -> u64 {
+        self.read_epoch
     }
 
     /// Whether a read that something followed asked for, and that has not landed, is asked for

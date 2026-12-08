@@ -58,11 +58,9 @@ public final class EngineClient {
   /// transcript with ids of its own, so what a follower reads then is not news.
   var agentSessionStarts: [String: UInt64] = [:]
 
-  /// A number that changes each time an agent pane is read again for a reason of its own: a
-  /// connection began, or its session was loaded again. What it holds then that a follower had not
-  /// seen is history.
-  func agentReadEpoch(of paneId: String) -> UInt64 {
-    connectionRevision << 32 | (agentSessionStarts[paneId] ?? 0) & 0xFFFF_FFFF
+  /// What changes each time an agent pane is read again for a reason of its own.
+  func agentReadEpoch(of paneId: String) -> AvatarReadEpoch {
+    AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
   }
   public private(set) var credentialRejected = false
   public internal(set) var connectionText = ActiveProfile.values.connectingText

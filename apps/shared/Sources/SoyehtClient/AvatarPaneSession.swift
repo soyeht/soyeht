@@ -2,6 +2,15 @@ import Foundation
 import Observation
 import SoyehtProtocol
 
+/// What changed about the way a pane is read: a connection that began (what the pane said while
+/// it was away is read again; the replies first seen in that read are not spoken, but are told to
+/// the relay), or its session loaded again (the engine replays the transcript with ids of its own:
+/// all of it is history, neither spoken nor told).
+struct AvatarReadEpoch: Equatable {
+  var connection: UInt64 = 0
+  var replays: UInt64 = 0
+}
+
 /// What an avatar pane asks of the client it lives in: the pane's conversation and the means to
 /// continue it. `EngineClient` is the host; a test passes its own.
 @MainActor protocol AvatarPaneHost: AnyObject {
@@ -12,10 +21,8 @@ import SoyehtProtocol
   func refresh(_ paneId: String) async -> Bool
   /// The prompt the agent is working on, or nil when it is not.
   func activePrompt(of paneId: String) -> String?
-  /// A number that changes each time the pane is read again for a reason of its own (a connection
-  /// began, its session was loaded again): what it holds then that was not seen before is
-  /// history.
-  func readEpoch(of paneId: String) -> UInt64
+  /// What changes each time the pane is read again for a reason of its own.
+  func readEpoch(of paneId: String) -> AvatarReadEpoch
   /// Sends the person's words as the pane's next prompt; throws when the engine did not take them.
   func submit(_ text: String, to paneId: String) async throws
   func cancelTurn(in paneId: String)
@@ -74,7 +81,9 @@ import SoyehtProtocol
   @ObservationIgnored private var stageShown = false
   @ObservationIgnored private var closed = false
   /// The read epoch the last look saw, none before the first look.
-  @ObservationIgnored private var epoch: UInt64?
+  @ObservationIgnored private var epoch: AvatarReadEpoch?
+  /// The session was loaded again since the last read landed: the next one is a replay.
+  @ObservationIgnored private var replayed = false
   /// The diff and the gate were made for this follow: a later read adds to them.
   @ObservationIgnored private var baselined = false
   /// A read of the pane did not land and is asked for again by the next look, a few times.
@@ -195,12 +204,13 @@ import SoyehtProtocol
     readTries = 0
     let messages = host.transcript(of: paneId)
     if !caughtUp {
-      if baselined {
+      if baselined, !replayed {
         gate.skipUnknown(in: messages, to: diff)
       } else {
         diff = AvatarReplyDiff(history: messages)
         gate.begin(over: messages)
         baselined = true
+        replayed = false
       }
       caughtUp = true
       // What the page holds past the baseline (a reply that goes on) is reported by a look now:
@@ -255,7 +265,7 @@ import SoyehtProtocol
   private struct Look {
     var messages: [TranscriptMessage]?
     var activePrompt: String?
-    var epoch: UInt64 = 0
+    var epoch = AvatarReadEpoch()
     var voice: (state: VoiceTurnState, phase: VoiceTurnPhase, listens: Bool)?
     var failure: String?
   }
@@ -290,6 +300,7 @@ import SoyehtProtocol
       caughtUp = false
       readFailed = false
       readTries = 0
+      if known.replays != look.epoch.replays { replayed = true }
       Task { await catchUp() }
     } else if readFailed, following, readTries + 1 < ClientPolicy.capsFollowedReadTries {
       // A read that did not land is asked for again when the pane has news, a few times.

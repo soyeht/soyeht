@@ -9,7 +9,7 @@ import Testing
 @MainActor @Observable private final class FakeHost: AvatarPaneHost {
   var messages: [TranscriptMessage] = []
   var active: String?
-  var epoch: UInt64 = 0
+  var epoch = AvatarReadEpoch()
   @ObservationIgnored var submitted: [String] = []
   @ObservationIgnored var cancels = 0
   @ObservationIgnored var following = false
@@ -20,7 +20,7 @@ import Testing
 
   func transcript(of paneId: String) -> [TranscriptMessage] { messages }
   func activePrompt(of paneId: String) -> String? { active }
-  func readEpoch(of paneId: String) -> UInt64 { epoch }
+  func readEpoch(of paneId: String) -> AvatarReadEpoch { epoch }
   func refresh(_ paneId: String) async -> Bool {
     refreshes += 1
     return refreshLands
@@ -218,7 +218,7 @@ private struct Refused: LocalizedError {
 
   // The connection is lost and comes back: the read brings a reply that finished meanwhile.
   bench.host.messages.append(transcriptMessage("m2", "Finished while away."))
-  bench.host.epoch += 1
+  bench.host.epoch.connection += 1
   try await bench.eventually { bench.host.refreshes >= 2 }
   try await Task.sleep(for: .milliseconds(150))
   #expect(bench.audio.played.count == 1)
@@ -321,7 +321,7 @@ extension Bench {
   // rest of it, and another reply that began and ended while nobody was connected.
   bench.say("The first words are these. And a late sentence. Then the end.", complete: true)
   bench.host.messages.append(transcriptMessage("m2", "Finished while away."))
-  bench.host.epoch += 1
+  bench.host.epoch.connection += 1
   try await bench.eventually { bench.host.refreshes >= 2 }
   try await bench.playEverything()
   let spoken = await bench.voice.spoken
@@ -336,7 +336,7 @@ extension Bench {
   let bench = try await Bench.talkingInATurn()
   bench.loop?.onCancelReply?()
   bench.audio.finishPlayback()
-  bench.host.epoch += 1
+  bench.host.epoch.connection += 1
   try await bench.eventually { bench.host.refreshes >= 2 }
   bench.say("Another message of the cancelled turn.", id: "m2")
   try await Task.sleep(for: .milliseconds(150))
@@ -355,10 +355,12 @@ extension Bench {
   bench.host.messages = [
     transcriptMessage("m10", "Said before."), transcriptMessage("m11", "Said before too."),
   ]
-  bench.host.epoch += 1
+  bench.host.epoch.replays += 1
   try await bench.eventually { bench.host.refreshes >= 2 }
   try await bench.playEverything()
   #expect(await bench.voice.spoken == ["Said before."])
+  // A replay is not a reply the relay missed: it is told of none of it.
+  #expect(bench.replies.map(\.markdown) == ["Said before."])
   bench.say("Now.", id: "m12")
   try await bench.eventually { bench.audio.played.count == 2 }
 }
@@ -384,7 +386,7 @@ extension Bench {
   #expect(bench.host.refreshes == asked, "and no more")
   // The connection begins again: the read is asked for, and this one lands.
   bench.host.refreshLands = true
-  bench.host.epoch += 1
+  bench.host.epoch.connection += 1
   try await bench.eventually { bench.host.refreshes > asked }
   bench.say("Now.", id: "m1")
   try await bench.eventually { bench.audio.played.count == 1 }
@@ -403,9 +405,12 @@ func aSessionTheEngineLoadsAgainChangesTheEpochOfItsPaneAloneAndAConnectionThatO
       """.utf8))
   let before = (client.agentReadEpoch(of: "p"), client.agentReadEpoch(of: "q"))
   try client.applyAgentEvent(.paneSessionStarted, started)
-  #expect(client.agentReadEpoch(of: "p") != before.0 && client.agentReadEpoch(of: "q") == before.1)
-  // A connection that begins changes the epoch of every pane.
+  #expect(client.agentReadEpoch(of: "p").replays != before.0.replays)
+  #expect(client.agentReadEpoch(of: "q") == before.1)
+  // A connection that begins changes the epoch of every pane, and no pane's replays.
   let loaded = client.agentReadEpoch(of: "p")
   client.connectionRevision &+= 1
-  #expect(client.agentReadEpoch(of: "p") != loaded && client.agentReadEpoch(of: "q") != before.1)
+  #expect(client.agentReadEpoch(of: "p").connection != loaded.connection)
+  #expect(client.agentReadEpoch(of: "p").replays == loaded.replays)
+  #expect(client.agentReadEpoch(of: "q").connection != before.1.connection)
 }

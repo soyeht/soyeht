@@ -385,6 +385,9 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
+            Self::LoadTranscript { pane_id } => Some(Event::TranscriptFailed {
+                pane_id: pane_id.clone(),
+            }),
             // The arrangement on screen goes back to the stored one, and the person is told.
             Self::SetLayout { workspace_id, .. } => Some(Event::LayoutRejected {
                 workspace_id: workspace_id.clone(),

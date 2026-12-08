@@ -58,6 +58,9 @@ pub enum Event {
     /// The engine did not take a message sent from the composer of `pane_id` (`Command::Prompt`):
     /// what was typed and the files attached to it, to put back.
     PromptReturned(ReturnedPrompt),
+    /// The read of the newest page of an agent pane's transcript (`Command::LoadTranscript`)
+    /// failed, for whatever reason: a read that something waits on is asked for again.
+    TranscriptFailed { pane_id: String },
     /// The request to open a pane that `ticket` names failed.
     OpenFailed { ticket: u64 },
     /// The engine did not store the arrangement of a workspace (`Command::SetLayout`).

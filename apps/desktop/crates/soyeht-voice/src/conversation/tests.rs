@@ -119,6 +119,7 @@ fn look<'a>(messages: &'a [TranscriptMessage], active: Option<&'a str>) -> Look<
     Look {
         messages,
         current: true,
+        epoch: 0,
         active_prompt: active,
         config: &PLAIN,
     }
@@ -526,4 +527,92 @@ fn two_turns_sent_in_one_look_are_told_apart_when_the_engine_takes_one_and_gives
         conversation.notice(),
         Some("The engine did not take what you said.")
     );
+}
+
+/// The window's look at a pane that was read again (`epoch` changed) before the look: the read
+/// began and landed between two draws, so no look found the view not current.
+fn read_again<'a>(
+    messages: &'a [TranscriptMessage],
+    active: Option<&'a str>,
+    epoch: u64,
+) -> Look<'a> {
+    Look {
+        epoch,
+        ..look(messages, active)
+    }
+}
+
+#[test]
+fn a_connection_that_began_and_whose_page_landed_between_two_looks_is_read_again_all_the_same() {
+    let (mut conversation, probe) = talking_started();
+    let before = said_before(&mut conversation);
+    let page = [before[0].clone(), reply("m2", "Finished while away.", true)];
+    // No look found the view not current: only the epoch changed.
+    conversation.observe(read_again(&page, None, 1));
+    assert_eq!(heard_ids(&probe), ["m1"]);
+    let now = [page[0].clone(), page[1].clone(), reply("m3", "Now.", true)];
+    conversation.observe(read_again(&now, Some("p1"), 1));
+    assert_eq!(heard_ids(&probe), ["m1", "m3"]);
+}
+
+#[test]
+fn a_session_replayed_and_read_between_two_looks_is_history_not_new_replies() {
+    let (mut conversation, probe) = talking_started();
+    said_before(&mut conversation);
+    let replay = [
+        reply("m10", "Said before.", true),
+        reply("m11", "Said before too.", true),
+    ];
+    conversation.observe(read_again(&replay, None, 1));
+    assert_eq!(heard_ids(&probe), ["m1"]);
+}
+
+#[test]
+fn the_reply_being_spoken_goes_on_when_the_read_landed_between_two_looks() {
+    let (mut conversation, probe) = talking_started();
+    conversation.observe(look(&[reply("m1", "First sentence.", false)], Some("p1")));
+    let grown = [
+        reply("m1", "First sentence. Second sentence.", false),
+        reply("m2", "Said while away.", true),
+    ];
+    conversation.observe(read_again(&grown, Some("p1"), 1));
+    assert_eq!(heard_ids(&probe), ["m1", "m1"]);
+}
+
+/// A message the person typed or spoke, as the pane holds it once the engine took it.
+fn said(prompt: &str, text: &str) -> TranscriptMessage {
+    serde_json::from_value(
+        json!({"localId": format!("u-{prompt}"), "generation": 1, "seq": "1",
+        "role": "user", "kind": "message", "text": text, "complete": true, "promptId": prompt}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn two_turns_that_follow_each_other_with_no_idle_between_are_both_taken() {
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("first"), turn("second")];
+    conversation.observe(look(&[], None));
+    // The agent goes from the first turn to the second with no look at it idle.
+    conversation.observe(look(&[said("p1", "first")], Some("p1")));
+    conversation.observe(look(
+        &[said("p1", "first"), said("p2", "second")],
+        Some("p2"),
+    ));
+    // A message typed later that says the same as one of them is no refusal of the voice.
+    conversation.turn_refused("second");
+    conversation.turn_refused("first");
+    assert_eq!(probe.borrow().ended, 0);
+    assert_eq!(conversation.notice(), None);
+}
+
+#[test]
+fn a_turn_the_person_typed_is_not_one_the_voice_sent() {
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("spoken")];
+    conversation.observe(look(&[], None));
+    // The typed turn goes first; the spoken one is queued behind it.
+    conversation.observe(look(&[said("p1", "typed")], Some("p1")));
+    conversation.turn_refused("spoken");
+    assert_eq!(probe.borrow().ended, 1, "the spoken turn is still waiting");
 }

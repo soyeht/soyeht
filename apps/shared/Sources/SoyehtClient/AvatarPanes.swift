@@ -56,7 +56,9 @@ import SoyehtProtocol
 
   func activePrompt(of paneId: String) -> String? { client?.pane(paneId)?.agent?.activePromptId }
 
-  func readEpoch(of paneId: String) -> UInt64 { client?.agentReadEpoch(of: paneId) ?? 0 }
+  func readEpoch(of paneId: String) -> AvatarReadEpoch {
+    client?.agentReadEpoch(of: paneId) ?? AvatarReadEpoch()
+  }
 
   func submit(_ text: String, to paneId: String) async throws {
     try await client?.sendPromptNow(paneId, text: text)

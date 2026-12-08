@@ -179,37 +179,85 @@ fn a_session_the_engine_loads_again_is_read_again_before_a_followed_pane_is_curr
     assert!(state.agent("c1").unwrap().is_current());
 }
 
-#[test]
-fn a_read_that_never_landed_is_asked_for_again_when_the_pane_has_news_and_not_without_end() {
-    let (mut state, _) = with_an_avatar(Vec::new());
-    // The one command the follow returned was lost: nothing lands.
-    assert!(state.follow_agent("c1", true).is_some());
-    let news = |state: &mut State| {
-        note(
-            state,
-            EventName::PaneSessionLost,
-            json!({"reason": "gone", "recovery": "resumed"}),
-        )
-    };
-    assert!(news(&mut state).contains(&ask()));
-    assert!(news(&mut state).contains(&ask()));
-    // The follow and two more: the number the client policy gives.
-    assert!(!news(&mut state).contains(&ask()));
-    // A page that lands ends it, and a pane that is current asks for nothing.
-    state.apply(newest_page("c1"));
-    assert!(state.agent("c1").unwrap().is_current());
-    assert!(!news(&mut state).contains(&ask()));
+fn failed() -> Event {
+    Event::TranscriptFailed {
+        pane_id: "c1".into(),
+    }
 }
 
 #[test]
-fn a_reconnect_whose_read_never_lands_is_asked_for_again_by_the_next_event_of_the_pane() {
+fn a_read_that_failed_is_asked_for_again_a_few_times_and_not_without_end() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    // The one command the follow returned failed.
+    assert!(state.follow_agent("c1", true).is_some());
+    assert_eq!(state.apply(failed()), [ask()]);
+    assert_eq!(state.apply(failed()), [ask()]);
+    // The follow and two more: the number the client policy gives.
+    assert!(state.apply(failed()).is_empty());
+    // A page that lands ends it, and a pane that is current asks for nothing.
+    state.apply(newest_page("c1"));
+    assert!(state.apply(failed()).is_empty());
+}
+
+#[test]
+fn the_news_of_a_pane_does_not_spend_the_asks_of_a_read_that_may_still_land() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    state.follow_agent("c1", true);
+    for _ in 0..5 {
+        let effects = note(
+            &mut state,
+            EventName::PaneSessionLost,
+            json!({"reason": "gone", "recovery": "resumed"}),
+        );
+        assert!(!effects.contains(&ask()));
+    }
+    assert_eq!(state.apply(failed()), [ask()]);
+}
+
+#[test]
+fn a_session_started_is_asked_for_three_times_in_all_and_a_reconnect_again() {
     let mut state = followed_and_read();
+    let started = json!({"harness": "claude", "version": "1", "sessionId": "s2", "generation": 2,
+        "options": []});
+    assert!(note(&mut state, EventName::PaneSessionStarted, started).contains(&ask()));
+    assert_eq!(state.apply(failed()), [ask()]);
+    assert_eq!(state.apply(failed()), [ask()]);
+    assert!(state.apply(failed()).is_empty());
+    // The connection begins again: the count begins again.
     assert!(reconnect(&mut state).contains(&ask()));
-    // The read was lost; the pane says something.
-    let again = note(
-        &mut state,
-        EventName::PaneSessionLost,
-        json!({"reason": "gone", "recovery": "resumed"}),
-    );
-    assert!(again.contains(&ask()));
+    assert_eq!(state.apply(failed()), [ask()]);
+}
+
+#[test]
+fn the_read_epoch_changes_when_a_read_begins_and_not_when_one_is_asked_again() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    let epoch = |state: &State| state.agent("c1").unwrap().read_epoch();
+    let unfollowed = epoch(&state);
+    state.follow_agent("c1", true);
+    let followed = epoch(&state);
+    assert_ne!(followed, unfollowed);
+    state.apply(failed());
+    assert_eq!(epoch(&state), followed);
+    state.apply(newest_page("c1"));
+    reconnect(&mut state);
+    let reconnected = epoch(&state);
+    assert_ne!(reconnected, followed);
+    state.apply(newest_page("c1"));
+    let started = json!({"harness": "claude", "version": "1", "sessionId": "s2", "generation": 2,
+        "options": []});
+    note(&mut state, EventName::PaneSessionStarted, started);
+    assert_ne!(epoch(&state), reconnected);
+}
+
+#[test]
+fn a_read_of_the_newest_page_that_fails_for_any_reason_says_so() {
+    let read = Command::LoadTranscript {
+        pane_id: "c1".into(),
+    };
+    for error in [crate::Error::Busy, crate::Error::Disconnected] {
+        assert!(matches!(
+            read.failure(&error),
+            Some(Event::TranscriptFailed { pane_id }) if pane_id == "c1"
+        ));
+    }
 }

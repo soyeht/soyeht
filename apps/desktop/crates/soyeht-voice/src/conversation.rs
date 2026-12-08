@@ -9,7 +9,7 @@ use crate::{
     Face, ReplyDiff, SpeechGate, VoiceTurnPhase,
     pane::{Mode, face, mode, prompt_for},
 };
-use soyeht_protocol::TranscriptMessage;
+use soyeht_protocol::{TranscriptKind, TranscriptMessage, TranscriptRole};
 
 /// The avatar's own voice as the stage hears it: where the audio that plays now is in its clip,
 /// and how loud it is (0 to 1, a root-mean-square level of samples in -1 to 1).
@@ -97,6 +97,9 @@ pub struct Look<'a> {
     pub messages: &'a [TranscriptMessage],
     /// The newest page was read since the pane was followed: the messages are current.
     pub current: bool,
+    /// Changes each time the pane is read again for a reason of its own. A look that finds it
+    /// changed with the messages current has missed the read: it landed between two looks.
+    pub epoch: u64,
     /// The prompt the agent is working on, or none.
     pub active_prompt: Option<&'a str>,
     /// What a session started now is made from.
@@ -120,15 +123,20 @@ pub struct Conversation {
     caught_up: bool,
     /// The diff and the gate were made for this follow: a later read adds to them.
     baselined: bool,
+    /// The read epoch the last baseline or read saw.
+    epoch: u64,
     working: bool,
+    /// The prompt the agent was working on at the last look.
+    prompt: Option<String>,
     diff: ReplyDiff,
     gate: SpeechGate,
     notice: Option<String>,
     /// The engine did not take a message: shown until the next turn begins, whatever the session
     /// does meanwhile.
     refusal: Option<String>,
-    /// What the person said in the turns sent and not yet known to be taken, oldest first.
-    spoken: Vec<String>,
+    /// The turns sent and not yet known to be taken, oldest first: the prompt as sent, and what the
+    /// person said.
+    spoken: Vec<(String, String)>,
     face: Face,
 }
 
@@ -149,7 +157,9 @@ impl Conversation {
             following: false,
             caught_up: false,
             baselined: false,
+            epoch: 0,
             working: false,
+            prompt: None,
             diff: ReplyDiff::default(),
             gate: SpeechGate::default(),
             notice: None,
@@ -217,7 +227,7 @@ impl Conversation {
     /// its reply is over, and the reason shows until the next turn begins. A message the person
     /// typed is no business of the voice and is not this.
     pub fn turn_refused(&mut self, typed: &str) {
-        let Some(sent) = self.spoken.iter().position(|spoken| spoken == typed) else {
+        let Some(sent) = self.spoken.iter().position(|(_, said)| said == typed) else {
             return;
         };
         self.spoken.remove(sent);
@@ -290,6 +300,11 @@ impl Conversation {
                 self.baselined = true;
             }
             self.caught_up = true;
+            self.epoch = look.epoch;
+        } else if self.following && self.caught_up && look.current && look.epoch != self.epoch {
+            // The read began and landed between two looks: it is read again all the same.
+            self.gate.skip_unknown(look.messages, &self.diff);
+            self.epoch = look.epoch;
         }
         self.start_loop(&look, &mut steps);
         self.take_from_loop(&look, &mut steps);
@@ -305,14 +320,13 @@ impl Conversation {
             }
         }
         let busy = look.active_prompt.is_some();
-        if busy && !self.working {
-            // A turn began: the engine took the one sent first (the turns it takes are the turns
-            // sent, in order), and what it refused earlier is over.
-            self.refusal = None;
-            if !self.spoken.is_empty() {
-                self.spoken.remove(0);
-            }
+        if let Some(began) = look
+            .active_prompt
+            .filter(|prompt| self.prompt.as_deref() != Some(*prompt))
+        {
+            self.turn_began(began, look.messages);
         }
+        self.prompt = look.active_prompt.map(str::to_owned);
         if self.working
             && !busy
             && let Some(voice) = &mut self.voice
@@ -322,6 +336,28 @@ impl Conversation {
         self.working = busy;
         self.face = self.face_of(busy);
         steps
+    }
+
+    /// The agent began the turn `prompt`: the engine took one of the turns sent, and what it
+    /// refused before is over. A turn of the person's own typing (its message is there and says
+    /// something else than what was sent) is none of the voice's.
+    fn turn_began(&mut self, prompt: &str, messages: &[TranscriptMessage]) {
+        self.refusal = None;
+        let said = messages.iter().rev().find(|message| {
+            message.role == TranscriptRole::User
+                && message.kind == TranscriptKind::Message
+                && message.prompt_id.as_deref() == Some(prompt)
+        });
+        let taken = match said {
+            Some(message) => self
+                .spoken
+                .iter()
+                .position(|(sent, _)| sent.trim() == message.text.trim()),
+            None => (!self.spoken.is_empty()).then_some(0),
+        };
+        if let Some(taken) = taken {
+            self.spoken.remove(taken);
+        }
     }
 
     fn start_loop(&mut self, look: &Look<'_>, steps: &mut Vec<Step>) {
@@ -359,11 +395,12 @@ impl Conversation {
         for output in voice.poll() {
             match output {
                 LoopOutput::Turn { text, heard } => {
+                    let sent = prompt_for(&text, heard.as_deref());
                     steps.push(Step::Send {
-                        text: prompt_for(&text, heard.as_deref()),
+                        text: sent.clone(),
                         spoken: text.clone(),
                     });
-                    self.spoken.push(text);
+                    self.spoken.push((sent, text));
                 }
                 LoopOutput::CancelReply => {
                     self.gate.cancel(look.messages, look.active_prompt);
