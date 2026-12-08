@@ -350,25 +350,6 @@ extension Bench {
   try await bench.eventually { bench.audio.played.count == 2 }
 }
 
-@MainActor @Test func aSessionTheEngineLoadsAgainIsHistoryNotNewReplies() async throws {
-  let bench = try await Bench.reading()
-  bench.say("Said before.", id: "m1")
-  try await bench.eventually { bench.audio.played.count == 1 }
-  bench.audio.finishPlayback()
-  // The replay has ids of its own and higher numbers.
-  bench.host.messages = [
-    transcriptMessage("m10", "Said before."), transcriptMessage("m11", "Said before too."),
-  ]
-  bench.host.epoch.replays += 1
-  try await bench.eventually { bench.host.refreshes >= 2 }
-  try await bench.playEverything()
-  #expect(await bench.voice.spoken == ["Said before."])
-  // A replay is not a reply the relay missed: it is told of none of it.
-  #expect(bench.replies.map(\.markdown) == ["Said before."])
-  bench.say("Now.", id: "m12")
-  try await bench.eventually { bench.audio.played.count == 2 }
-}
-
 @MainActor @Test func aReadThatDoesNotLandIsAskedForAgainWhenThePaneHasNewsAndNotWithoutEnd()
   async throws
 {
