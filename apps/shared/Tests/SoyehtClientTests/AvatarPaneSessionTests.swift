@@ -439,3 +439,25 @@ func aSessionTheEngineLoadsAgainChangesTheEpochOfItsPaneAloneAndAConnectionThatO
 {
   try await replayBetweenTwoReads(landing: [1, 0])
 }
+
+@MainActor @Test func aVoiceThatBeganWhileItsReadWasLostMakesWhatThePaneHeldHistoryWhenAReadLands()
+  async throws
+{
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  // A reply is under way before the voice begins.
+  bench.say("First part.", complete: false)
+  bench.host.holdRefreshes = true
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.host.held.count == 1 }
+  // The pane is read again before that read lands: it is dropped, and the voice starts all the same.
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.held.count == 2 }
+  bench.host.held[0].resume()
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  bench.host.held[1].resume()
+  try await Task.sleep(for: .milliseconds(50))
+  bench.say("First part. Second part.", complete: true)
+  try await bench.playEverything()
+  #expect(await bench.voice.spoken.isEmpty, "what the pane held when the voice began is not for it")
+}

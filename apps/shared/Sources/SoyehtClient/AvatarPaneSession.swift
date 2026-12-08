@@ -88,6 +88,9 @@ struct AvatarReadEpoch: Equatable {
   @ObservationIgnored private var baselined = false
   /// A read of the pane did not land and is asked for again by the next look, a few times.
   @ObservationIgnored private var readFailed = false
+  /// The voice began, and the read that makes what the pane holds history for it has not landed:
+  /// the next read that lands does it.
+  @ObservationIgnored private var voiceStartPending = false
   @ObservationIgnored private var readTries = 0
   /// The loop has run since the mode began, so a loop that is off again has ended by itself.
   @ObservationIgnored private var ranOnce = false
@@ -163,6 +166,7 @@ struct AvatarReadEpoch: Equatable {
     loop?.stop()
     mode = wanted
     ranOnce = false
+    voiceStartPending = false
     watchReplies()
     // A loop is made when it starts, from the avatar as it is then (its voice, its language).
     guard wanted != .off else {
@@ -194,6 +198,7 @@ struct AvatarReadEpoch: Equatable {
   /// holds that was not seen is history too, and what the voice was speaking, and a cancellation,
   /// go on. `voiceStarts`: the voice begins now, and what is said now is not for it.
   private func catchUp(voiceStarts: Bool = false) async {
+    if voiceStarts { voiceStartPending = true }
     let asked = host.readEpoch(of: paneId)
     let landed = await host.refresh(paneId)
     // A read asked for before the pane was read again (a session replayed) does not cover that
@@ -220,7 +225,10 @@ struct AvatarReadEpoch: Equatable {
       // nothing may change after it to bring one.
       watch()
     }
-    if voiceStarts { gate.begin(over: messages) }
+    if voiceStartPending {
+      gate.begin(over: messages)
+      voiceStartPending = false
+    }
   }
 
   private func makeConnectedLoop() -> VoiceLoopController {
