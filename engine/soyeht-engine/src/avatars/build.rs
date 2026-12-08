@@ -240,7 +240,7 @@ fn run(
     directory: &Path,
     avatar_id: &str,
     posts: &crate::offload::Posts,
-) -> std::result::Result<BuildReport, &'static str> {
+) -> crate::avatar_builder::Built {
     // The package of an earlier build goes at once: the state says `building`, and a build that
     // fails leaves none. So does the folder an earlier build left when the engine stopped.
     remove(&directory.join(PACKAGE));

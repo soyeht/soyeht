@@ -25,12 +25,11 @@ pub struct Step {
 /// made, or fails with a stable kind. `step` is called for each step it reports, from a thread of
 /// the job and never under the Core lock.
 pub trait AvatarBuilder: Send + Sync {
-    fn build(
-        &self,
-        job: &BuildJob,
-        step: &(dyn Fn(Step) + Sync),
-    ) -> std::result::Result<BuildReport, &'static str>;
+    fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built;
 }
+
+/// What a build answers: the report, or the stable kind it failed with.
+pub type Built = std::result::Result<BuildReport, &'static str>;
 
 /// What the program says it made: the hash of the package and every file of it.
 pub struct BuildReport {

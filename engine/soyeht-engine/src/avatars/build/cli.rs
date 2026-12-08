@@ -120,11 +120,7 @@ fn watch(file: &Path, stop: &AtomicBool, step: &(dyn Fn(Step) + Sync)) {
 }
 
 impl AvatarBuilder for CliBuilder {
-    fn build(
-        &self,
-        job: &BuildJob,
-        step: &(dyn Fn(Step) + Sync),
-    ) -> Result<BuildReport, &'static str> {
+    fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> crate::avatar_builder::Built {
         let program = self
             .program
             .clone()

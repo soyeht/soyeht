@@ -3,7 +3,7 @@
 
 use super::*;
 
-use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step};
+use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, Step};
 use soyeht_protocol::AvatarPackageFile;
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -41,11 +41,7 @@ impl StandIn {
 }
 
 impl AvatarBuilder for StandIn {
-    fn build(
-        &self,
-        job: &BuildJob,
-        step: &(dyn Fn(Step) + Sync),
-    ) -> std::result::Result<BuildReport, &'static str> {
+    fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built {
         let at = |done| Step {
             stage: "frame".into(),
             done,
@@ -136,6 +132,35 @@ impl Rig {
             "avatar.build",
             json!({"avatarId": avatar, "framesFolder": frames}),
         )
+    }
+
+    /// The state a build leaves when the engine stops before its job ends.
+    fn left_running(&mut self, avatar: &str) {
+        let running = soyeht_protocol::AvatarBuild {
+            state: "building".into(),
+            failure: None,
+            package_hash: None,
+            files: None,
+        };
+        crate::ports::StorePort::mutate(
+            &mut self.core.store,
+            "engine",
+            "key",
+            "avatar.build",
+            |tx| {
+                soyeht_store::avatars::set_build_in(tx, avatar, &running)?;
+                Ok((json!({}), vec![]))
+            },
+        )
+        .unwrap();
+    }
+
+    /// The build of `avatar` has failed with `kind` and holds no package.
+    fn assert_failed(&mut self, avatar: &str, kind: &str) {
+        let build = self.build_of(avatar);
+        assert_eq!(build["state"], "failed");
+        assert_eq!(build["failure"], kind);
+        assert!(build.get("packageHash").is_none() && build.get("files").is_none());
     }
 
     fn build_of(&mut self, avatar: &str) -> Value {
@@ -248,12 +273,7 @@ fn a_build_that_fails_says_why_with_a_kind_and_a_later_build_replaces_the_packag
     let avatar = rig.avatar("Sabio").avatar_id;
     rig.builds(Some("no_face"), vec![1; 10]);
     rig.build(&avatar).unwrap();
-    let build = rig.build_of(&avatar);
-    assert_eq!(
-        (build["state"].as_str(), build["failure"].as_str()),
-        (Some("failed"), Some("no_face"))
-    );
-    assert!(build.get("packageHash").is_none() && build.get("files").is_none());
+    rig.assert_failed(&avatar, "no_face");
     // A kind the contract does not list is `build_failed`, never the program's own word.
     rig.builds(Some("a message with /a/path"), vec![1; 10]);
     rig.build(&avatar).unwrap();
@@ -286,17 +306,7 @@ fn a_build_that_was_running_when_the_engine_stopped_is_failed_as_interrupted_and
     let mut rig = Rig::new();
     let avatar = rig.avatar("Sabio").avatar_id;
     // The state a running build leaves: the engine stops before the job ends.
-    let running = soyeht_protocol::AvatarBuild {
-        state: "building".into(),
-        failure: None,
-        package_hash: None,
-        files: None,
-    };
-    crate::ports::StorePort::mutate(&mut rig.core.store, "engine", "key", "avatar.build", |tx| {
-        soyeht_store::avatars::set_build_in(tx, &avatar, &running)?;
-        Ok((json!({}), vec![]))
-    })
-    .unwrap();
+    rig.left_running(&avatar);
     assert_eq!(kind(&rig.build(&avatar)), ErrorKind::PaneBusy);
     assert_eq!(
         kind(&rig.call("avatar.delete", json!({"avatarId": avatar}))),
@@ -351,14 +361,7 @@ fn a_package_the_engine_cannot_check_is_refused_and_leaves_nothing_in_the_avatar
         stand_in.defect = Some(defect);
         rig.builds_with(stand_in);
         rig.build(&avatar).unwrap();
-        let build = rig.build_of(&avatar);
-        assert_eq!(
-            (build["state"].as_str(), build["failure"].as_str()),
-            (Some("failed"), Some("package")),
-            "{}",
-            defect as u8
-        );
-        assert!(build.get("packageHash").is_none() && build.get("files").is_none());
+        rig.assert_failed(&avatar, "package");
         let left: Vec<_> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -380,17 +383,7 @@ fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_s
         std::fs::create_dir_all(folder.join(name)).unwrap();
     }
     std::fs::write(folder.join("build-progress.json"), b"{}").unwrap();
-    let running = soyeht_protocol::AvatarBuild {
-        state: "building".into(),
-        failure: None,
-        package_hash: None,
-        files: None,
-    };
-    crate::ports::StorePort::mutate(&mut rig.core.store, "engine", "key", "avatar.build", |tx| {
-        soyeht_store::avatars::set_build_in(tx, &avatar, &running)?;
-        Ok((json!({}), vec![]))
-    })
-    .unwrap();
+    rig.left_running(&avatar);
     rig.restart();
     assert_eq!(rig.build_of(&avatar)["failure"], "interrupted");
     let mut left: Vec<_> = std::fs::read_dir(&folder)
@@ -405,17 +398,7 @@ fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_s
 fn only_one_build_runs_at_a_time() {
     let mut rig = Rig::new();
     let (first, second) = (rig.avatar("One").avatar_id, rig.avatar("Two").avatar_id);
-    let running = soyeht_protocol::AvatarBuild {
-        state: "building".into(),
-        failure: None,
-        package_hash: None,
-        files: None,
-    };
-    crate::ports::StorePort::mutate(&mut rig.core.store, "engine", "key", "avatar.build", |tx| {
-        soyeht_store::avatars::set_build_in(tx, &first, &running)?;
-        Ok((json!({}), vec![]))
-    })
-    .unwrap();
+    rig.left_running(&first);
     assert_eq!(kind(&rig.build(&second)), ErrorKind::PaneBusy);
     assert_eq!(rig.build_of(&second)["state"], "none");
 }
@@ -424,22 +407,19 @@ fn only_one_build_runs_at_a_time() {
 #[test]
 fn the_failure_kinds_of_the_engine_are_the_ones_the_contract_lists() {
     let schema: Value = serde_json::from_str(soyeht_protocol::SCHEMA).unwrap();
-    let text = schema["$defs"]["AvatarBuild"]["properties"]["failure"]["description"]
-        .as_str()
+    let text = schema
+        .pointer("/$defs/AvatarBuild/properties/failure/description")
+        .and_then(Value::as_str)
         .unwrap();
-    let list = text
-        .split("The kinds are: ")
-        .nth(1)
-        .and_then(|rest| rest.split(". Present").next())
-        .unwrap();
-    let mut listed: Vec<&str> = list
-        .split(", ")
-        .map(|kind| kind.trim_matches('`'))
-        .collect();
-    let mut engine: Vec<&str> = crate::avatars::build::FAILURE_KINDS.to_vec();
-    listed.sort_unstable();
-    engine.sort_unstable();
-    assert_eq!(listed, engine);
+    let (_, after) = text.split_once("The kinds are: ").unwrap();
+    let (list, _) = after.split_once(". Present").unwrap();
+    for kind in crate::avatars::build::FAILURE_KINDS {
+        assert!(list.contains(&format!("`{kind}`")), "{kind}");
+    }
+    assert_eq!(
+        list.matches('`').count(),
+        2 * crate::avatars::build::FAILURE_KINDS.len()
+    );
 }
 
 /// Frames the watcher was sent since the last call, as `(method, detail)`.
