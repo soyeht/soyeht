@@ -243,13 +243,27 @@ case("a listener's noise while the agent thinks is dropped at the end of the pau
     frames(1152, 11, 0.1, "probingWait", [a("finishProbe", 1472)]),
     step("transcript", 1500, "waitingReply", [a("dropProbe", 1500)], text="mhm", final=True),
 ])
-case("a talk over the wait that decides nothing is dropped", submitted() + [
-    frames(800, 58, 0.9, "waitingReply",
-           [a("probeInterruption", 1120, fromMs=448), a("dropProbe", 2624)]),
+case("a talk over the wait that goes on to the limit asks the recognizer for its words, and none is dropped", submitted() + [
+    frames(800, 58, 0.9, "probingWait",
+           [a("probeInterruption", 1120, fromMs=448), a("finishProbe", 2624)]),
+    step("transcript", 2640, "waitingReply", [a("dropProbe", 2640)], text="", final=True),
+])
+case("a talk over the wait that goes on to the limit is the turn when the recognizer then has words", submitted() + [
+    frames(800, 58, 0.9, "probingWait",
+           [a("probeInterruption", 1120, fromMs=448), a("finishProbe", 2624)]),
+    step("transcript", 2640, "hearing", [a("cancelReply", 2640), a("startTurn", 2640, fromMs=2640)],
+         text="stop that please", final=True),
+])
+case("a recognizer that does not answer in time after the limit is dropped", submitted() + [
+    frames(800, 58, 0.9, "probingWait",
+           [a("probeInterruption", 1120, fromMs=448), a("finishProbe", 2624)]),
+    frames(2656, 93, 0.9, "probingWait"),
+    frames(5632, 1, 0.9, "waitingReply", [a("dropProbe", 5632)]),
 ])
 case("a talk over the wait that went on is not listened to again until a pause", submitted() + [
-    frames(800, 58, 0.9, "waitingReply",
-           [a("probeInterruption", 1120, fromMs=448), a("dropProbe", 2624)]),
+    frames(800, 58, 0.9, "probingWait",
+           [a("probeInterruption", 1120, fromMs=448), a("finishProbe", 2624)]),
+    step("transcript", 2640, "waitingReply", [a("dropProbe", 2640)], text="", final=True),
     frames(2656, 10, 0.9, "waitingReply"),
     frames(2976, 1, 0.1, "waitingReply"),
     frames(3008, 11, 0.9, "probingWait", [a("probeInterruption", 3328, fromMs=2656)]),
@@ -328,17 +342,26 @@ case("the probe's final text that is a listener's noise drops the probe", probin
     frames(2400, 11, 0.1, "probing", [a("finishProbe", 2720)]),
     step("transcript", 2800, "playing", [a("dropProbe", 2800)], text="Uh-huh.", final=True),
 ])
-case("a probe whose recognizer never answers is dropped at the limit", probing() + [
-    frames(2400, 47, 0.1, "playing", [a("finishProbe", 2720), a("dropProbe", 3872)]),
+case("a probe whose recognizer never answers is dropped a final wait after it was asked", probing() + [
+    frames(2400, 104, 0.1, "probing", [a("finishProbe", 2720)]),
+    frames(5728, 1, 0.1, "playing", [a("dropProbe", 5728)]),
 ])
-case("a probe that ends at exactly the limit", probing() + [
-    frames(2400, 46, 0.1, "probing", [a("finishProbe", 2720)]),
-    frames(3872, 1, 0.1, "playing", [a("dropProbe", 3872)]),
+case("a probe whose recognizer answers within the final wait, after the limit, is decided by its text", probing() + [
+    frames(2400, 60, 0.1, "probing", [a("finishProbe", 2720)]),
+    step("transcript", 4400, "hearing", [a("stopPlayback", 4400), a("cancelReply", 4400)],
+         text="stop that please", final=False),
+])
+case("a probe that reaches exactly the limit asks for the words", probing() + [
+    frames(2400, 47, 0.9, "probing", [a("finishProbe", 3872)]),
 ], {"probeTimeoutMs": 1504})
 case("a probe a millisecond short of the limit goes on", probing() + [
-    frames(2400, 47, 0.1, "probing", [a("finishProbe", 2720)]),
-    frames(3904, 1, 0.1, "playing", [a("dropProbe", 3904)]),
+    frames(2400, 47, 0.9, "probing"),
+    frames(3904, 1, 0.9, "probing", [a("finishProbe", 3904)]),
 ], {"probeTimeoutMs": 1505})
+case("a probe that has said something and decided nothing is dropped at the limit", probing() + [
+    step("transcript", 2400, "probing", text="it is half", final=False),
+    frames(2400, 48, 0.9, "playing", [a("dropProbe", 3872)]),
+])
 case("a talk of exactly the barge-in time is listened to", playing() + [
     frames(2048, 11, 0.9, "probing", [a("probeInterruption", 2368, fromMs=1696)]),
 ], {"bargeInMs": 352})
@@ -349,9 +372,10 @@ case("a talk a millisecond short of the barge-in time is not", playing() + [
 case("a short burst over the reply is not worth listening to", playing() + [
     frames(2048, 5, 0.9, "playing"), frames(2208, 20, 0.1, "playing"),
 ])
-case("a probe that decides nothing is dropped, and the next waits for a pause", playing() + [
-    frames(2048, 58, 0.9, "playing",
-           [a("probeInterruption", 2368, fromMs=1696), a("dropProbe", 3872)]),
+case("a probe that goes on to the limit and decides nothing is dropped, and the next waits for a pause", playing() + [
+    frames(2048, 58, 0.9, "probing",
+           [a("probeInterruption", 2368, fromMs=1696), a("finishProbe", 3872)]),
+    step("transcript", 3888, "playing", [a("dropProbe", 3888)], text="", final=True),
     frames(3904, 5, 0.9, "playing"),
     frames(4064, 1, 0.1, "playing"),
     frames(4096, 11, 0.9, "probing", [a("probeInterruption", 4416, fromMs=3744)]),
@@ -522,16 +546,18 @@ case("full duplex: speech that goes on past the end of the reply is heard at onc
 
 # ---- what the vectors above leave to the code
 case("the voice-gate hold goes on when the reply starts to play", submitted() + [
-    frames(800, 58, 0.9, "waitingReply",
-           [a("probeInterruption", 1120, fromMs=448), a("dropProbe", 2624)]),
+    frames(800, 58, 0.9, "probingWait",
+           [a("probeInterruption", 1120, fromMs=448), a("finishProbe", 2624)]),
+    step("transcript", 2626, "waitingReply", [a("dropProbe", 2626)], text="", final=True),
     step("sentenceStarted", 2630, "playing", text="It is half past three."),
     frames(2656, 11, 0.9, "playing"),
     frames(3008, 1, 0.1, "playing"),
     frames(3040, 11, 0.9, "probing", [a("probeInterruption", 3360, fromMs=2688)]),
 ])
 case("the voice-gate hold ends at a pause in any phase, so a later turn's talk over the wait is heard", submitted() + [
-    frames(800, 58, 0.9, "waitingReply",
-           [a("probeInterruption", 1120, fromMs=448), a("dropProbe", 2624)]),
+    frames(800, 58, 0.9, "probingWait",
+           [a("probeInterruption", 1120, fromMs=448), a("finishProbe", 2624)]),
+    step("transcript", 2626, "waitingReply", [a("dropProbe", 2626)], text="", final=True),
     step("replyFinished", 2630, "waiting"),
     frames(2656, 5, 0.1, "waiting"),
     frames(2816, 3, 0.9, "hearing", [a("startTurn", 2880, fromMs=2464)]),

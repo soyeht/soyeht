@@ -88,8 +88,12 @@ and whether the person interrupted a reply), `cancelReply`, `stopPlayback`.
   unbroken voiced frames while the agent thinks (`waitingReply`) or its reply plays (`playing`), a recognizer
   listens (`probingWait`, `probing`). A cough is not worth a probe. At the end of the talk (`silenceMs` of
   silence, and a silence of exactly that long is enough, as it is for a turn) the recognizer is finished, and
-  its final text decides; the probe is dropped at `probeTimeoutMs`
-  from its start whatever happens. The talk **takes the turn** unless the text is nothing, a **listener's
+  its final text decides. At `probeTimeoutMs` from its start a probe that has said nothing at all is
+  finished too, at that moment, if it was not already (a recognizer that reads the whole talk at its end, as
+  the Windows and Linux app's do, gives no partial text, so a talk that goes on past the limit would otherwise
+  be lost unread), and its final text is waited for as long as a turn's (`finalizeTimeoutMs` from the request);
+  a probe that said something and decided nothing is dropped at the limit, and one whose recognizer does not
+  answer in time is dropped. The talk **takes the turn** unless the text is nothing, a **listener's
   noise** or an **echo**. Taking the turn cancels the reply, and stops what plays; the words then go out as the
   next turn (with `interrupted` when a reply was playing). If the person goes on talking after the final text
   of that recognizer (after a pause), a recognizer starts for the new speech, and the words of both are one turn.

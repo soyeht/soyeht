@@ -136,6 +136,10 @@ pub struct VoiceTurnMachine {
     needs_quiet: bool,
     probe_start: i64,
     probe_finishing: bool,
+    /// When the probe's recognizer was asked for its words.
+    probe_finish_start: i64,
+    /// The probe's recognizer has said something (a listener's noise, an echo, a doubt).
+    probe_text: bool,
     /// The words of the last two sentences played: what an echo of the speaker would repeat.
     spoken: Vec<Vec<String>>,
 }
@@ -167,6 +171,8 @@ impl VoiceTurnMachine {
             needs_quiet: false,
             probe_start: 0,
             probe_finishing: false,
+            probe_finish_start: 0,
+            probe_text: false,
             spoken: Vec::new(),
         }
     }
@@ -285,13 +291,12 @@ impl VoiceTurnMachine {
             }
             Phase::Probing | Phase::ProbingWait => {
                 if at - self.probe_start >= self.config.probe_timeout_ms {
-                    return self.drop_probe(self.voiced);
+                    return self.probe_at_limit(at);
                 }
                 if in_speech || silence < self.config.silence_ms || self.probe_finishing {
                     return Vec::new();
                 }
-                self.probe_finishing = true;
-                vec![Action::FinishProbe]
+                self.finish_probe(at)
             }
         }
     }
@@ -340,10 +345,35 @@ impl VoiceTurnMachine {
         self.phase = to;
         self.probe_start = at;
         self.probe_finishing = false;
+        self.probe_text = false;
         self.begin_turn();
         vec![Action::ProbeInterruption {
             from_ms: self.restart(at),
         }]
+    }
+
+    /// The probe's recognizer is asked for its words.
+    fn finish_probe(&mut self, at: i64) -> Vec<Action> {
+        self.probe_finishing = true;
+        self.probe_finish_start = at;
+        vec![Action::FinishProbe]
+    }
+
+    /// The probe has lasted as long as it may. A recognizer that has said nothing is asked for its
+    /// words now, not given up on: one that reads the whole turn at its end (the local Whisper, the
+    /// cloud providers) gives no text before then, so a talk-over longer than the limit would be lost
+    /// with the words unread. The answer is waited for as long as a turn's final text is; a probe
+    /// that has been heard to say something (an echo, a listener's noise) or does not answer is
+    /// dropped.
+    fn probe_at_limit(&mut self, at: i64) -> Vec<Action> {
+        if self.probe_finishing {
+            if at - self.probe_finish_start < self.config.finalize_timeout_ms {
+                return Vec::new();
+            }
+        } else if !self.probe_text {
+            return self.finish_probe(at);
+        }
+        self.drop_probe(self.voiced)
     }
 
     fn drop_probe(&mut self, still_voiced: bool) -> Vec<Action> {
@@ -418,6 +448,7 @@ impl VoiceTurnMachine {
     /// text is final; anything else takes the turn.
     fn probe_transcript(&mut self, text: &str, is_final: bool, at: i64) -> Vec<Action> {
         let words = tokens(text);
+        self.probe_text |= !words.is_empty();
         let heard = if words.is_empty() || self.continuers.contains_only(&words) {
             Echo::Yes
         } else {
