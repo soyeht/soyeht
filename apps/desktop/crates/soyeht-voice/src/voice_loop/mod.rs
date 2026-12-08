@@ -12,6 +12,8 @@
 //! reply through [`VoiceHooks`]. The loop runs on a thread of its own; the hooks run on it, and
 //! must not wait for the loop.
 
+#[cfg(test)]
+mod behind_tests;
 mod core;
 #[cfg(test)]
 mod fakes;

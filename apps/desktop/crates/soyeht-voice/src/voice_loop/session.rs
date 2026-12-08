@@ -149,13 +149,10 @@ impl VoiceSession for RefusedSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::front_end::{FRAME_SAMPLES, SilenceEndOfTurn};
-    use crate::voice_loop::fakes::{
-        FakeMic, FakeRecognizing, FakeSpeaker, FakeVoice, MicState, Recognizers, ScriptedActivity,
-        SpeakerState,
-    };
+    use crate::front_end::FRAME_SAMPLES;
+    use crate::voice_loop::fakes::Fakes;
     use crate::voice_loop::{Authorization, SpeechEvent};
-    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     fn eventually(condition: impl Fn() -> bool) {
@@ -168,49 +165,22 @@ mod tests {
         assert!(condition());
     }
 
-    struct Fakes {
-        mic: Arc<Mutex<MicState>>,
-        speaker: Arc<Mutex<SpeakerState>>,
-        recognizers: Arc<Mutex<Recognizers>>,
-        level: Arc<AtomicU32>,
-        wakes: Arc<AtomicUsize>,
-    }
-
-    fn session() -> (LoopSession, Fakes) {
-        let fakes = Fakes {
-            mic: Arc::default(),
-            speaker: Arc::default(),
-            recognizers: Arc::default(),
-            level: Arc::new(AtomicU32::new(0)),
-            wakes: Arc::default(),
-        };
-        let (mic, speaker) = (fakes.mic.clone(), fakes.speaker.clone());
-        let (recognizers, level) = (fakes.recognizers.clone(), fakes.level.clone());
-        let counted = fakes.wakes.clone();
+    fn session() -> (LoopSession, Fakes, Arc<AtomicUsize>) {
+        let fakes = Fakes::new();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counted = wakes.clone();
         let wake: Wake = Arc::new(move || {
             counted.fetch_add(1, Ordering::Relaxed);
         });
-        let session = LoopSession::spawn(
-            move || {
-                Ok(VoicePorts {
-                    microphone: Box::new(FakeMic(mic)),
-                    speaker: Box::new(FakeSpeaker(speaker)),
-                    recognizing: Box::new(FakeRecognizing(recognizers)),
-                    synthesizer: Arc::new(FakeVoice::default()),
-                    activity: Box::new(ScriptedActivity(level)),
-                    end_of_turn: Arc::new(SilenceEndOfTurn),
-                })
-            },
-            VoiceLoopOptions::half_duplex(),
-            &wake,
-        )
-        .unwrap();
-        (session, fakes)
+        let ports = fakes.ports();
+        let session =
+            LoopSession::spawn(move || Ok(ports), VoiceLoopOptions::half_duplex(), &wake).unwrap();
+        (session, fakes, wakes)
     }
 
     #[test]
     fn a_spoken_turn_comes_out_of_poll_and_the_window_is_woken_for_it() {
-        let (mut session, fakes) = session();
+        let (mut session, fakes, wakes) = session();
         session.listen().unwrap();
         eventually(|| fakes.mic.lock().unwrap().sink.is_some());
         let sink = fakes.mic.lock().unwrap().sink.clone().unwrap();
@@ -237,14 +207,14 @@ mod tests {
                 heard: None
             }]
         );
-        assert!(fakes.wakes.load(Ordering::Relaxed) > 0);
+        assert!(wakes.load(Ordering::Relaxed) > 0);
         assert_ne!(session.phase(), VoiceTurnPhase::Off);
         assert!(session.poll().is_empty());
     }
 
     #[test]
     fn a_reply_is_spoken_and_the_stage_hears_where_it_is() {
-        let (mut session, fakes) = session();
+        let (mut session, fakes, _) = session();
         session.speak_only().unwrap();
         eventually(|| session.phase() == VoiceTurnPhase::Waiting);
         session.reply_updated("Good morning, how are you?", true, "m1");
@@ -260,7 +230,7 @@ mod tests {
 
     #[test]
     fn a_refusal_of_the_recognizer_is_the_failure_with_the_phase_off() {
-        let (mut session, fakes) = session();
+        let (mut session, fakes, _) = session();
         fakes.recognizers.lock().unwrap().refuse =
             Some(Authorization::Denied("No microphone for you.".to_owned()));
         session.listen().unwrap();

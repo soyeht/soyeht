@@ -6,7 +6,7 @@ use super::fakes::*;
 use super::*;
 use crate::front_end::{FRAME_SAMPLES, SilenceEndOfTurn};
 use soyeht_protocol::client_policy::{VOICE_FRAME_MS, VOICE_PRE_ROLL_MS, VOICE_SPEECH_START_MS};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const REPLY: &str = "Hi there, friend. How can I help you today?";
 
@@ -521,7 +521,7 @@ fn the_output_level_follows_the_audio_at_the_speakers_position() {
 }
 
 /// Waits, on the real clock, until `condition` holds: the loop's thread answers when it can.
-fn eventually(condition: impl Fn() -> bool) {
+pub(super) fn eventually(condition: impl Fn() -> bool) {
     for _ in 0..2_000 {
         if condition() {
             return;
@@ -534,25 +534,12 @@ fn eventually(condition: impl Fn() -> bool) {
 #[test]
 fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_dropped() {
     let (turns, arrived) = mpsc::channel();
-    let (mic, speaker): (Arc<Mutex<MicState>>, Arc<Mutex<SpeakerState>>) =
-        (Arc::default(), Arc::default());
-    let recognizers: Arc<Mutex<Recognizers>> = Arc::default();
-    let level = Arc::new(AtomicU32::new(0));
+    let fakes = Fakes::new();
     let changes = Arc::new(AtomicUsize::new(0));
     let counted = changes.clone();
-    let (ported_mic, ported_speaker) = (mic.clone(), speaker.clone());
-    let (ported_recognizers, ported_level) = (recognizers.clone(), level.clone());
+    let ports = fakes.ports();
     let handle = VoiceLoop::spawn(
-        move || {
-            Ok(VoicePorts {
-                microphone: Box::new(FakeMic(ported_mic)),
-                speaker: Box::new(FakeSpeaker(ported_speaker)),
-                recognizing: Box::new(FakeRecognizing(ported_recognizers)),
-                synthesizer: Arc::new(FakeVoice::default()),
-                activity: Box::new(ScriptedActivity(ported_level)),
-                end_of_turn: Arc::new(SilenceEndOfTurn),
-            })
-        },
+        move || Ok(ports),
         VoiceLoopOptions::half_duplex(),
         VoiceHooks {
             on_turn: Box::new(move |turn| drop(turns.send(turn))),
@@ -565,17 +552,17 @@ fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_d
     .unwrap();
     // `start` returns at once; the loop listens when its thread has opened the microphone.
     handle.start();
-    eventually(|| mic.lock().unwrap().sink.is_some());
-    let sink = mic.lock().unwrap().sink.clone().unwrap();
-    level.store(900, Ordering::Relaxed);
+    eventually(|| fakes.mic.lock().unwrap().sink.is_some());
+    let sink = fakes.mic.lock().unwrap().sink.clone().unwrap();
+    fakes.level.store(900, Ordering::Relaxed);
     sink.samples(vec![0.0; 4 * FRAME_SAMPLES]);
-    eventually(|| !recognizers.lock().unwrap().made.is_empty());
-    let events = recognizers.lock().unwrap().made[0].1.clone();
+    eventually(|| !fakes.recognizers.lock().unwrap().made.is_empty());
+    let events = fakes.recognizers.lock().unwrap().made[0].1.clone();
     events.send(SpeechEvent::Partial("hello".to_owned()));
-    level.store(100, Ordering::Relaxed);
+    fakes.level.store(100, Ordering::Relaxed);
     sink.samples(vec![0.0; 12 * FRAME_SAMPLES]);
     eventually(|| {
-        recognizers.lock().unwrap().made[0]
+        fakes.recognizers.lock().unwrap().made[0]
             .0
             .lock()
             .unwrap()
@@ -587,11 +574,11 @@ fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_d
         "hello"
     );
     handle.reply_updated("Good morning, how are you?", true, "m1");
-    eventually(|| !speaker.lock().unwrap().played.is_empty());
+    eventually(|| !fakes.speaker.lock().unwrap().played.is_empty());
     assert!(changes.load(Ordering::Relaxed) > 0);
     // Dropping the loop returns at once, and the loop's thread closes the microphone.
     drop(handle);
-    eventually(|| mic.lock().unwrap().stopped >= 1);
+    eventually(|| fakes.mic.lock().unwrap().stopped >= 1);
 }
 
 #[test]
@@ -732,124 +719,15 @@ fn only_the_microphone_is_dropped_when_the_mailbox_is_full() {
     assert!(matches!(events.try_recv(), Ok(Event::Samples { .. })));
 }
 
-/// The loop, what its fake microphone and recognizers saw, and the way to let it go on.
-type HeldLoop = (
-    VoiceLoop,
-    Arc<Mutex<MicState>>,
-    Arc<Mutex<Recognizers>>,
-    mpsc::Sender<()>,
-);
-
-/// A loop whose thread is held in its first redraw while the microphone fills the mailbox, as a
-/// voice or a device that blocks it would hold it; `release` lets it go on.
-fn loop_held_behind_a_full_mailbox() -> HeldLoop {
-    let (release, held) = mpsc::channel::<()>();
-    let mic: Arc<Mutex<MicState>> = Arc::default();
-    let ported = mic.clone();
-    let recognizers: Arc<Mutex<Recognizers>> = Arc::default();
-    let (ported_recognizers, level) = (recognizers.clone(), Arc::new(AtomicU32::new(900)));
-    let first = AtomicBool::new(true);
-    let handle = VoiceLoop::spawn(
-        move || {
-            Ok(VoicePorts {
-                microphone: Box::new(FakeMic(ported)),
-                speaker: Box::new(FakeSpeaker(Arc::default())),
-                recognizing: Box::new(FakeRecognizing(ported_recognizers)),
-                synthesizer: Arc::new(FakeVoice::default()),
-                activity: Box::new(ScriptedActivity(level)),
-                end_of_turn: Arc::new(SilenceEndOfTurn),
-            })
-        },
-        VoiceLoopOptions::half_duplex(),
-        VoiceHooks {
-            on_turn: Box::new(|_| {}),
-            on_cancel_reply: Box::new(|| {}),
-            on_change: Box::new(move || {
-                if first.swap(false, Ordering::Relaxed) {
-                    held.recv().ok();
-                }
-            }),
-        },
-    )
-    .unwrap();
-    handle.start();
-    eventually(|| mic.lock().unwrap().sink.is_some());
-    let sink = mic.lock().unwrap().sink.clone().unwrap();
-    for _ in 0..MAILBOX_AUDIO_BUFFERS + 500 {
-        sink.samples(vec![0.0; FRAME_SAMPLES]);
-    }
-    (handle, mic, recognizers, release)
-}
-
-#[test]
-fn a_stop_and_a_drop_reach_a_loop_that_is_far_behind_and_the_audio_behind_them_is_not_heard() {
-    // The buffers that wait are loud: heard, they would begin a turn and start a recognizer.
-    let (handle, mic, recognizers, release) = loop_held_behind_a_full_mailbox();
-    handle.stop();
-    release.send(()).unwrap();
-    eventually(|| mic.lock().unwrap().stopped >= 1);
-    assert_eq!(handle.status().phase, VoiceTurnPhase::Off);
-    assert!(recognizers.lock().unwrap().made.is_empty());
-    let (handle, mic, recognizers, release) = loop_held_behind_a_full_mailbox();
-    drop(handle);
-    release.send(()).unwrap();
-    eventually(|| mic.lock().unwrap().stopped >= 1);
-    assert!(recognizers.lock().unwrap().made.is_empty());
-}
-
-#[test]
-fn a_loop_that_is_behind_reads_the_latest_of_each_message_and_a_device_says_it_failed_once() {
-    let rig = Rig::started();
-    // The pane's updates pile up while the loop's thread is elsewhere: one event, the latest of each.
-    for words in ["Good", "Good morning,", "Good morning, how are you?"] {
-        rig.mailbox.reply(words, false, "m1");
-    }
-    rig.mailbox
-        .reply("Another message that is long enough.", true, "m2");
-    rig.mailbox.reply("Good morning, how are you?", true, "m1");
-    assert_eq!(
-        std::iter::from_fn(|| rig.events.try_recv().ok())
-            .filter(|event| matches!(event, Event::Replies))
-            .count(),
-        1
-    );
-    let latest = rig.mailbox.take_replies();
-    assert_eq!(
-        latest
-            .iter()
-            .map(|reply| (reply.id.as_str(), reply.markdown.as_str(), reply.is_final))
-            .collect::<Vec<_>>(),
-        [
-            ("m1", "Good morning, how are you?", true),
-            ("m2", "Another message that is long enough.", true)
-        ]
-    );
-    // A stream that ends calls its error callback again and again.
-    let sink = rig.mic.lock().unwrap().sink.clone().unwrap();
-    for _ in 0..5 {
-        sink.failed(AudioError::Stream);
-    }
-    assert_eq!(
-        std::iter::from_fn(|| rig.events.try_recv().ok())
-            .filter(|event| matches!(event, Event::AudioFailed { .. }))
-            .count(),
-        1
-    );
-}
-
 #[test]
 fn ports_that_cannot_be_built_are_the_failure_and_the_loop_stays_off() {
     let (reasons, told) = mpsc::channel();
     let handle = VoiceLoop::spawn(
         || Err("Install the voice model first.".to_owned()),
         VoiceLoopOptions::half_duplex(),
-        VoiceHooks {
-            on_turn: Box::new(|_| {}),
-            on_cancel_reply: Box::new(|| {}),
-            on_change: Box::new(move || {
-                reasons.send(()).ok();
-            }),
-        },
+        hooks_that_notice(move || {
+            reasons.send(()).ok();
+        }),
     )
     .unwrap();
     told.recv_timeout(Duration::from_secs(10)).unwrap();
