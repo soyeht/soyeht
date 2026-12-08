@@ -399,9 +399,14 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   the person spoke that the engine does not take (it comes back as typed, which is the words alone, without
   the line about what was heard) is told to the conversation (`turn_refused`): the loop's wait ends and the
   reason shows until the next turn begins, whatever the session does meanwhile. A message the person typed is
-  not a spoken turn and is not told. The window has no session until the loop of slice 8a (audio and models) is plugged in
-  there; until then an avatar pane shows its stage, what the avatar does (thinking while a turn runs) and
-  its conversation, and no voice buttons. Nothing in the pane opens a microphone or plays a sound.
+  not a spoken turn and is not told. The window's session is `LoopSession` (`soyeht-voice`), the voice loop of section 7 behind
+  this seam: it is made by the factory of `soyeht-desktop` (`voice_session`), which builds the loop's ports
+  on the loop's own thread (the devices; Silero VAD and Smart Turn, or the floor of each; the recognizer
+  and the voice the avatar's binding names, through the catalogue of the providers) and fails with the
+  reason when they cannot be built (no voice chosen, a model not installed): the avatar then shows the
+  reason and the pane works as it does with no voice. The loop's turns and cancels reach the pane through
+  `poll`, its changes through the `Wake`, and the pane's own refusal of a turn is `reply_ended`. A pane
+  starts nothing until the person turns the voice or the reading aloud on.
 - A pane that begins to be followed is **not current** until its newest page lands
   (`State::follow_agent` returns the one command that reads it, and a draw of a shown pane does not ask for
   it again or forget that it is awaited). The window does what the stage being shown asks (follow the pane)
