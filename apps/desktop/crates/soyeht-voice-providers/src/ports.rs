@@ -147,7 +147,8 @@ impl SpeechRecognizer for Turn {
     /// The loop's own wait, and for each second of the turn `bufferedFinalizeMsPerAudioSecond`: the
     /// model reads the turn at its end, a provider takes its upload (the policy assumes an uplink
     /// of 64 KiB/s). At most the deadline of a request; a turn that outlasts it is lost, and the
-    /// loop says so.
+    /// loop says so. The request that carries a turn already called lost goes on to its own
+    /// deadline: the runner has no way to stop `curl`.
     fn final_wait_ms(&self) -> Option<i64> {
         let seconds = self.heard as f64 / SAMPLE_RATE as f64;
         let wait = VOICE_FINALIZE_TIMEOUT_MS as f64

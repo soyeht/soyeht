@@ -24,8 +24,25 @@ const RETRY_PREFIX: &str = "SOYEHT_RETRY:";
 const WRITE_OUT: &str = "\nSOYEHT_STATUS:%{http_code}\nSOYEHT_RETRY:%header{retry-after}\n";
 const CONNECT_SECONDS: &str = "10";
 /// A request to this computer never goes through a proxy that the environment names (`http_proxy`):
-/// a recording or a key sent to a server on the loopback would otherwise leave the machine.
+/// a recording or a key sent to a server on the loopback would otherwise leave the machine. `curl`
+/// reads `--noproxy` instead of the person's own `NO_PROXY`, so it is given only to a request whose
+/// host is one of these, and every other request keeps the environment's rules.
+const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 const NO_PROXY: &str = "localhost,127.0.0.1,::1,[::1]";
+
+/// The host of an `http` or `https` address, without its user, its port or the brackets of an
+/// address in IPv6.
+fn host_of(url: &str) -> &str {
+    let after = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    match authority.strip_prefix('[') {
+        Some(inside) => inside.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    }
+}
 /// How long past the request's own limit the runner waits before it kills `curl`.
 const KILL_GRACE: Duration = Duration::from_secs(5);
 
@@ -229,8 +246,6 @@ impl Request {
             "-",
             "--silent",
             "--globoff",
-            "--noproxy",
-            NO_PROXY,
             "--connect-timeout",
             CONNECT_SECONDS,
             "--proto",
@@ -242,6 +257,12 @@ impl Request {
         .map(str::to_owned)
         .to_vec();
         arguments.push(self.redirects.to_string());
+        if LOOPBACK_HOSTS
+            .iter()
+            .any(|host| host_of(&self.url).eq_ignore_ascii_case(host))
+        {
+            arguments.extend(["--noproxy".to_owned(), NO_PROXY.to_owned()]);
+        }
         if self.redirects > 0 {
             arguments.push("--location".to_owned());
         }
@@ -322,8 +343,6 @@ mod tests {
         let arguments = request.arguments(Duration::from_secs(30));
         assert_eq!(arguments[0], "--disable");
         assert!(arguments.contains(&"--globoff".to_owned()));
-        let at = arguments.iter().position(|a| a == "--noproxy").unwrap();
-        assert_eq!(arguments[at + 1], NO_PROXY, "loopback is never sent to a proxy");
         assert_eq!(
             arguments.last().map(String::as_str),
             Some("https://example.test/a")
@@ -447,5 +466,35 @@ mod tests {
             parse(b"\nSOYEHT_STATUS:000\n".to_vec()),
             Err(SendError::Malformed)
         ));
+    }
+
+    #[test]
+    fn a_proxy_is_refused_for_the_loopback_alone_and_the_environments_no_proxy_is_kept_for_the_rest()
+     {
+        let noproxy = |url: &str| {
+            let arguments = Request::new(url).unwrap().arguments(Duration::from_secs(5));
+            arguments
+                .iter()
+                .position(|a| a == "--noproxy")
+                .map(|at| arguments[at + 1].clone())
+        };
+        for url in [
+            "http://localhost:8880/v1",
+            "http://LOCALHOST/x",
+            "http://127.0.0.1/x",
+            "http://[::1]:80/x",
+            "https://user@127.0.0.1:1/x",
+        ] {
+            assert_eq!(noproxy(url).as_deref(), Some(NO_PROXY), "{url}");
+        }
+        // `--noproxy` replaces the person's `NO_PROXY`, so no other request gets it.
+        for url in [
+            "https://example.test/a",
+            "http://192.168.1.20:8880/v1",
+            "http://localhost.example.com/x",
+            "https://example.test/localhost",
+        ] {
+            assert_eq!(noproxy(url), None, "{url}");
+        }
     }
 }

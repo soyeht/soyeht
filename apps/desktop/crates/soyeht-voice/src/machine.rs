@@ -137,6 +137,8 @@ pub struct VoiceTurnMachine {
     interrupted: bool,
     needs_quiet: bool,
     probe_start: i64,
+    /// When the probe was told to finish: a recognizer that asked for more time is waited for from here.
+    probe_finish_at: i64,
     probe_finishing: bool,
     /// The words of the last two sentences played: what an echo of the speaker would repeat.
     spoken: Vec<Vec<String>>,
@@ -169,14 +171,16 @@ impl VoiceTurnMachine {
             interrupted: false,
             needs_quiet: false,
             probe_start: 0,
+            probe_finish_at: 0,
             probe_finishing: false,
             spoken: Vec::new(),
         }
     }
 
-    /// The recognizer of this turn needs `ms` to give its final text, which may be more than
-    /// `finalize_timeout_ms`: a recognizer that reads the whole turn at its end takes longer for a
-    /// longer turn. It holds for the turn that is finalizing, and no longer.
+    /// The recognizer of this turn, or of this probe, needs `ms` to give its final text, which may
+    /// be more than `finalize_timeout_ms` (a probe's limit is `probe_timeout_ms`): a recognizer that
+    /// reads the whole turn at its end takes longer for a longer turn. It holds for the turn that is
+    /// finalizing, or the probe that is finishing, and no longer.
     pub fn finalize_wait(&mut self, ms: i64) {
         self.finalize_wait_ms = ms;
     }
@@ -295,13 +299,19 @@ impl VoiceTurnMachine {
                 }
             }
             Phase::Probing | Phase::ProbingWait => {
-                if at - self.probe_start >= self.config.probe_timeout_ms {
+                // A probe that is finishing waits as long as its recognizer asked for, from the moment
+                // it was told to finish, when that is later than the probe's own limit.
+                let waiting =
+                    self.probe_finishing && at - self.probe_finish_at < self.finalize_wait_ms;
+                if at - self.probe_start >= self.config.probe_timeout_ms && !waiting {
                     return self.drop_probe(self.voiced);
                 }
                 if in_speech || silence < self.config.silence_ms || self.probe_finishing {
                     return Vec::new();
                 }
                 self.probe_finishing = true;
+                self.probe_finish_at = at;
+                self.finalize_wait_ms = 0;
                 vec![Action::FinishProbe]
             }
         }

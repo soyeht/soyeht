@@ -95,17 +95,17 @@ pub(crate) fn session_with_threads(
     builder.commit_from_file(model)
 }
 
-/// The threads a speech model of this size uses: the machine's cores but one, at most eight. The
+/// The threads a speech model of this size uses: the machine's cores but one (two at the least on a
+/// machine of two), at most eight. The
 /// end of a turn waits for the words and a sentence is made before it is heard, so the time of the
 /// two models is what the person waits; the core left is for the window, the audio and the loop's
 /// own thread, which a pool of every core would make wait for the model's. The sessions of a model
 /// (Whisper's encoder and decoder) run one after the other, so their pools are not busy together;
 /// a pool spins for a moment after its work, which is the cost of not waking it for every layer.
 pub(crate) fn speech_threads() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, std::num::NonZeroUsize::get)
-        .saturating_sub(1)
-        .clamp(1, 8)
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    // One core is left, but never fewer than two threads on a machine that has two.
+    cores.saturating_sub(1).max(cores.min(2)).clamp(1, 8)
 }
 
 /// The environment of the runtime library at `library`, whose failure is the speech models' own.

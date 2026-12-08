@@ -497,23 +497,17 @@ mod tests {
     }
 
     #[test]
-    fn what_the_speech_models_pin_is_well_formed() {
-        let models = [
-            crate::speech_catalogue::WHISPER_SMALL,
-            crate::speech_catalogue::KOKORO,
-        ];
-        for file in models.iter().flat_map(|model| model.files) {
-            assert!(file.url.starts_with("https://"), "{}", file.name);
-            assert_eq!(file.sha256.len(), 64, "{}", file.name);
-            assert!(file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
-            // The address names a commit, not a branch.
-            assert!(!file.url.contains("/main/") && !file.url.contains("/master/"));
-        }
-        for model in &models {
-            let mut names: Vec<_> = model.files.iter().map(|file| file.name).collect();
-            names.sort_unstable();
-            names.dedup();
-            assert_eq!(names.len(), model.files.len(), "{}", model.id);
-        }
+    fn a_model_and_the_runtime_are_removed_on_their_own_and_what_is_not_there_is_no_error() {
+        let store = VoiceModelStore::new(scratch("remove"));
+        let server = Server::serving(b"abc");
+        store.install_from(&server, &model(), &mut |_| {}).unwrap();
+        let runtime = store.root.join(RUNTIME_DIRECTORY);
+        std::fs::create_dir_all(&runtime).unwrap();
+        store.remove(&model()).unwrap();
+        assert!(!store.is_installed(&model()) && runtime.exists());
+        store.remove_runtime().unwrap();
+        assert!(!runtime.exists());
+        store.remove(&model()).unwrap();
+        store.remove_runtime().unwrap();
     }
 }

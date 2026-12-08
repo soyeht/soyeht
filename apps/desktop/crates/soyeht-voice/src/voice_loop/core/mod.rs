@@ -91,12 +91,12 @@ const REPLY_OVER_IN: [VoiceTurnPhase; 4] = [
     VoiceTurnPhase::ProbingWait,
 ];
 
-/// When the microphone last delivered a buffer, stamped where it arrives (the audio thread): the
-/// loop's own work cannot be what makes it late.
 /// What the person is told when the recognizer did not give its words in the time it had.
 const RECOGNIZER_TOO_SLOW: &str =
     "The recognizer did not answer in time, so what you said was lost.";
 
+/// When the microphone last delivered a buffer, stamped where it arrives (the audio thread): the
+/// loop's own work cannot be what makes it late.
 pub(crate) struct AudioStamp {
     last: AtomicI64,
 }
@@ -532,13 +532,26 @@ impl LoopCore {
     // The person's turn
 
     fn send(&mut self, input: VoiceTurnInput<'_>) {
-        // A turn whose recognizer was asked for its final text and has not given it by the time
-        // the machine gives up on it is lost: the person is told, not left to wonder.
+        // A turn, or a probe, whose recognizer was asked for its final text and has not given it by
+        // the time the machine gives up on it is lost: the person is told, not left to wonder. Not
+        // when the same actions send the words the turn had (a partial text taken as the final one).
         let waiting = self.finishing
-            && self.machine.phase() == VoiceTurnPhase::Finalizing
+            && matches!(
+                self.machine.phase(),
+                VoiceTurnPhase::Finalizing | VoiceTurnPhase::Probing | VoiceTurnPhase::ProbingWait
+            )
             && matches!(input, VoiceTurnInput::Frame { .. });
         let actions = self.machine.handle(input, self.mic_ms);
-        if waiting && actions.contains(&VoiceTurnAction::DiscardTurn) {
+        let dropped = actions.iter().any(|action| {
+            matches!(
+                action,
+                VoiceTurnAction::DiscardTurn | VoiceTurnAction::DropProbe
+            )
+        });
+        let sent = actions
+            .iter()
+            .any(|action| matches!(action, VoiceTurnAction::Submit { .. }));
+        if waiting && dropped && !sent {
             self.publish(|status| status.failure = Some(RECOGNIZER_TOO_SLOW.to_owned()));
         }
         for action in actions {

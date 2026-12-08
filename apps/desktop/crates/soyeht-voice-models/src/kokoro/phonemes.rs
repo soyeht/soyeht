@@ -38,14 +38,24 @@ fn is_word_character(character: char) -> bool {
 
 /// The runs of letters and digits of a text, and its marks; every other character is a break.
 fn tokenize(text: &str) -> Vec<Token> {
-    let characters: Vec<char> = text
-        .chars()
-        .map(|character| match character {
+    let original: Vec<char> = text.chars().collect();
+    let mut characters: Vec<char> = original
+        .iter()
+        .map(|character| match *character {
             '’' | '‘' => '\'',
             '–' => '—',
             other => fold(other),
         })
         .collect();
+    // An en dash between two numbers is the hyphen of a range ("10–20").
+    for at in 1..characters.len().saturating_sub(1) {
+        if original[at] == '–'
+            && characters[at - 1].is_ascii_digit()
+            && characters[at + 1].is_ascii_digit()
+        {
+            characters[at] = '-';
+        }
+    }
     let mut tokens = Vec::new();
     let mut at = 0;
     while at < characters.len() {
@@ -210,6 +220,16 @@ impl Lexicon {
                     quote_open = !quote_open;
                 }
                 Token::Mark(mark) => units.push(Unit::Mark(*mark)),
+                // A capital "A" is the article before a word in lowercase ("A new idea") or when it
+                // starts a sentence ("A Tale"); elsewhere ("Plan A", "(A)", "A:") it is the letter.
+                Token::Word(run) if run == "A" => {
+                    let starts = units.last().is_none_or(|last| {
+                        matches!(last, Unit::Mark('.' | '!' | '?' | '…' | '\u{201c}'))
+                    });
+                    let before_a_word = matches!(tokens.get(at + 1), Some(Token::Word(next))
+                        if next.starts_with(|c: char| c.is_ascii_lowercase()));
+                    self.say_word(if starts || before_a_word { "a" } else { "A" }, &mut units);
+                }
                 Token::Word(run) => self.say_run(run, &mut units),
             }
             at += 1;
@@ -228,6 +248,16 @@ impl Lexicon {
             && is_plain_number(from)
             && is_plain_number(to)
         {
+            // A telephone number ("555-1234": three digits, four digits) is read digit by digit.
+            if from.len() == 3
+                && to.len() == 4
+                && from.bytes().chain(to.bytes()).all(|b| b.is_ascii_digit())
+            {
+                for digit in from.chars().chain(to.chars()) {
+                    self.say_number(&digit.to_string(), units);
+                }
+                return;
+            }
             self.say_number(from, units);
             self.say_word("to", units);
             return self.say_number(to, units);
@@ -299,18 +329,11 @@ impl Lexicon {
         match word.to_lowercase().as_str() {
             "" => {}
             "the" => units.push(Unit::The),
-            "a" => {
-                // "A" that starts a sentence is the article; elsewhere ("Plan A") it is the letter.
-                let starts = units.last().is_none_or(|last| {
-                    matches!(last, Unit::Mark('.' | '!' | '?' | '…' | '\u{201c}'))
-                });
-                let letter = word == "A" && !starts;
-                units.push(Unit::Phonemes(if letter {
-                    spell("a")
-                } else {
-                    "ɐ".to_owned()
-                }));
-            }
+            "a" => units.push(Unit::Phonemes(if word == "A" {
+                spell("a")
+            } else {
+                "ɐ".to_owned()
+            })),
             _ => {
                 let phonemes = self.word(word);
                 if !phonemes.is_empty() {
@@ -322,7 +345,8 @@ impl Lexicon {
 
     /// The phonemes of a word of letters.
     fn word(&self, word: &str) -> String {
-        if let Some(stem) = plural_acronym(word) {
+        // "APIs" is the letters of "API" and a z; "RAMs" and "DOs" are the listed words in the plural.
+        if let Some(stem) = plural_acronym(word).filter(|stem| self.known(stem).is_none()) {
             let spelled = spell(stem);
             return format!("{spelled}{}", plural(&spelled));
         }
@@ -581,6 +605,8 @@ mod tests {
             ("3-4 dog", "3 to 4 dog"),
             ("2x4", "2 x 4"),
             ("-5 cat", "minus 5 cat"),
+            ("10\u{2013}20 cat", "10 to 20 cat"),
+            ("555-1234", "5 5 5 1 2 3 4"),
             ("a -5", "a minus 5"),
         ] {
             assert_eq!(said(written), said(said_as), "{written}");
@@ -599,6 +625,13 @@ mod tests {
         assert_eq!(said("A cat"), "ɐ kˈæt");
         assert_eq!(said("a cat. A cat"), "ɐ kˈæt. ɐ kˈæt");
         assert_eq!(said("Plan A"), format!("{} ˈA", said("Plan")));
+        // Beside a word in lowercase it is the article, after a colon, a comma or a bracket too.
+        for text in ["Plan: A cat", "Plan, A cat", "(A cat)"] {
+            assert!(said(text).contains("ɐ kˈæt"), "{text}");
+        }
+        assert!(said("(A)").contains("ˈA"));
+        // The listed word in the plural is the word, not its letters.
+        assert_eq!(said("CATs"), "kˈæts");
     }
 
     #[test]

@@ -23,7 +23,7 @@ use crate::ports::{
 use crate::vault::ProviderKeyVault;
 use soyeht_platform::log;
 use soyeht_voice::{SpeechRecognizing, SpeechSynthesizing};
-use soyeht_voice_models::catalogue::PinnedModel;
+use soyeht_voice_models::catalogue::{PinnedModel, SILERO_VAD, SMART_TURN};
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
 use soyeht_voice_models::{
     InstallError, Kokoro, SpeechModel, SpeechModelError, VoiceModelStore, Whisper,
@@ -122,6 +122,10 @@ impl VoiceCatalogue {
         // An id already in the list is ignored, so the first one wins and a cloud provider never
         // takes the name of a local one.
         for configuration in cloud {
+            // The id of a local model is the model's, for the recognizer and for the voice alike.
+            if [WHISPER_SMALL.id, KOKORO.id].contains(&configuration.id.as_str()) {
+                continue;
+            }
             if let Some(provider) = RecognizerProvider::cloud(configuration)
                 && recognizers
                     .iter()
@@ -242,11 +246,14 @@ impl VoiceCatalogue {
             }
         }
         self.store.remove(model)?;
-        let others = [&WHISPER_SMALL, &KOKORO]
+        // The runtime is the loop's models' too (Silero and Smart Turn load from it): it goes when
+        // no model of any kind is left. A runtime that cannot be removed (Windows keeps its library
+        // open while the process runs) is not a failure of removing the model, which is done.
+        let needed = [&SILERO_VAD, &SMART_TURN, &WHISPER_SMALL, &KOKORO]
             .into_iter()
             .any(|other| other.id != model.id && self.store.is_installed(other));
-        if !others {
-            self.store.remove_runtime()?;
+        if !needed && let Err(error) = self.store.remove_runtime() {
+            log::failure("voice.runtime_not_removed", &error);
         }
         Ok(())
     }
@@ -417,7 +424,7 @@ mod tests {
         );
         assert_eq!(
             ids(catalogue.recognizers(), |p| &p.info.id),
-            ["whisper-small", "cloud.listen", "kokoro", "cloud.example"]
+            ["whisper-small", "cloud.listen", "cloud.example"]
         );
         assert_eq!(
             ids(catalogue.synthesizers(), |p| &p.info.id),
@@ -568,5 +575,38 @@ mod tests {
         assert!(speech.timings.is_empty());
         let sent = transport.seen.lock().unwrap().remove(0);
         assert!(sent.url.ends_with("/v1/audio/speech"));
+    }
+
+    #[test]
+    fn removing_a_model_keeps_the_runtime_while_any_model_of_the_app_is_left() {
+        let folder = std::env::temp_dir().join(format!("soyeht-remove-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&folder));
+        let store = Arc::new(VoiceModelStore::new(folder.clone()));
+        let catalogue =
+            VoiceCatalogue::new(store.clone(), Arc::new(MemoryKeyVault::default()), &[]);
+        // Two models "installed" (the files have the size that is pinned), and a runtime folder.
+        for model in [&SILERO_VAD, &KOKORO] {
+            for (index, file) in model.files.iter().enumerate() {
+                let path = store.file_path(model, index);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::File::create(&path)
+                    .unwrap()
+                    .set_len(file.size)
+                    .unwrap();
+            }
+        }
+        let runtime = folder.join(soyeht_voice_models::catalogue::RUNTIME_DIRECTORY);
+        std::fs::create_dir_all(&runtime).unwrap();
+        // A model of the speech pair goes: Silero is still there, so the runtime stays.
+        catalogue.remove(&KOKORO).unwrap();
+        assert!(!store.is_installed(&KOKORO) && store.is_installed(&SILERO_VAD));
+        assert!(runtime.exists());
+        // Removing what is not installed is not an error.
+        catalogue.remove(&WHISPER_SMALL).unwrap();
+        assert!(runtime.exists());
+        // The last one goes, and the runtime with it.
+        catalogue.remove(&SILERO_VAD).unwrap();
+        assert!(!runtime.exists());
+        drop(std::fs::remove_dir_all(folder));
     }
 }

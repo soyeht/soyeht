@@ -483,7 +483,9 @@ what the agent does; a reply is never spoken by a voice the person did not choos
 **Install.** Nothing is fetched before the person asks (`VoiceCatalogue::install`). Each file is fetched at a
 pinned address (a commit, never a branch) through the bounded `curl` runner, HTTPS only, and kept only with the
 size and SHA-256 of `soyeht_voice_models::speech_catalogue`; the ONNX Runtime of section 7 is installed with
-the first model. A model that is installed loads from disk with no network. The licenses are rows of
+the first model. A model that is installed loads from disk with no network. Removing a model removes the runtime only
+when no model of the app is left (the loop's two models load from it too), and a runtime that cannot be removed
+(Windows keeps its library open) is logged, not an error of removing the model. The licenses are rows of
 `scripts/third_party/models.json`.
 
 ### The wait for a turn's words
@@ -493,7 +495,9 @@ text, and then takes the last partial text, which for a recognizer that gives no
 dropped. That is too short for a recognizer that reads the whole turn at its end: Whisper takes about a
 second at the least, and a provider takes its upload (the policy assumes an uplink of 64 KiB/s, half a
 second for each second of speech). So a recognizer may say how long it needs (`SpeechRecognizer::final_wait_ms`,
-`VoiceTurnMachine::finalize_wait`): the loop's wait for the turn that is finalizing is the longer of the two.
+`VoiceTurnMachine::finalize_wait`): the loop's wait for the turn that is finalizing is the longer of the two, and a
+probe that is finishing (speech while the agent thinks or speaks) is waited for that long, from the moment it was
+told to finish, past its own `probeTimeoutMs`.
 The providers of this app ask for `finalizeTimeoutMs` plus `bufferedFinalizeMsPerAudioSecond` (500 ms) for each
 second of the turn, at most the 120 s of a cloud request. And a turn whose words do not come in the time it
 had is **lost with a failure shown** (`status.failure`: "The recognizer did not answer in time, so what you
@@ -509,8 +513,8 @@ configuration files) on the ONNX Runtime: the log-mel features of thirty seconds
 normalising), the encoder once, and the decoder greedy, one token at a time, until its end or until the
 text is as long as the audio allows (8 tokens a second and 12). The ids of the special tokens, the
 languages, the tokens never to say and the shape of the cache are read from the pinned files. The
-recognizer answers once, when the turn ends (`finish`): it gives no partial text, which half duplex
-does not need. The loop's wait for it is the next paragraph's.
+recognizer answers once, when the turn ends (`finish`): it gives no partial text, so what is said while the agent thinks (a probe, which half duplex has too) is decided
+by its final text as well. The loop's wait for it is the next paragraph's.
 
 - **Language.** `SpeechSession.language` is a BCP-47 tag; its first part (`pt` for `pt-BR`) is the language
   token when Whisper knows it, else, and with no tag, the decoder chooses by itself (one extra decoder step).
@@ -520,8 +524,10 @@ does not need. The loop's wait for it is the next paragraph's.
   joined. Each cut is at the quietest 20 ms of the last two seconds of its window, where a word is least
   likely to be split. A turn longer than ten minutes is cut (the cloud limit, below).
 - **Silence and circles.** After the start token alone the decoder says how likely it is that the window holds
-  no speech (the `<|nocaptions|>` token): above 0.6 (OpenAI's own limit) the window is empty and is not
-  decoded, so a quiet room does not become "Thank you." A text that runs out of room (8 tokens a second and 12
+  no speech (the `<|nocaptions|>` token): above 0.6 (OpenAI's own limit) and the text the decoder
+  then makes is not a confident one (its average log-probability per token, the end included, at most -1: the
+  rule of OpenAI's own code) the window is empty, so a quiet room does not become "Thank you." A quiet window of
+  which the decoder is sure ("yes", said softly) is kept. The window is decoded either way. A text that runs out of room (8 tokens a second and 12
   at most) and ends in the same run of tokens four times or more is the decoder going round in a circle: one
   round is kept, and `voice.whisper_repeated` is logged.
 - **Why small.** The smallest Whisper that is good enough for English and Portuguese. Word error rate of the
@@ -549,7 +555,8 @@ reading, there is no tagger); the word without its ending (`-s`, `-es`, `-ies`, 
 pairs: "twenty twenty six", a decimal digit by digit), `$`, `%`, `&`, `@`, `+` and `=` are read, identifiers
 are split at `_`, `-`, digits and capitals ("2026-12-07" is three numbers, "2x4" a number, a letter and a
 number, "10-20" a range: "ten to twenty"), "-5" is "minus five", an acronym in the plural ("APIs", "GPU's") is
-the names of its letters and a `z` or an `s`, a capital "A" that starts no sentence ("Plan A") is the letter,
+the names of its letters and a `z` or an `s`, a capital "A" is the article at the start of a sentence or before a word in lowercase and the letter elsewhere
+("Plan A", "(A)"), a telephone number ("555-1234") is read digit by digit, a range with an en dash is a range,
 and what is no word and no mark of Kokoro's is a break. The
 pronunciation of a word the lists do not hold is a guess, and it is a weaker one than the neural model the
 Apple bundle has for those words.
@@ -597,11 +604,13 @@ The person's own base URL, key and models, over the OpenAI-compatible endpoints 
   is followed (a 3xx is `redirected`: a recording, a text or a key is never sent to another address);
   the answer is cut at `cloudMaxResponseBytes` (16 MiB, `responseTooLarge`); and the whole request has a deadline of
   `cloudDeadlineBaseSeconds` (120) plus one second for each `cloudUploadBytesPerSecond` (64 KiB) of the body,
-  at most `cloudDeadlineCeilingSeconds` (an hour): `timedOut`. The recording goes to `curl` as a file in the `uploads` folder of the model store (the
+  at most `cloudDeadlineCeilingSeconds` (an hour): `timedOut`. The recording goes to `curl` as a file, named for the process, in the `uploads` folder of the model store (the
   app's own, made so only the person can read it, not a temporary folder another user could prepare), removed
-  when the request ends, and any left by a crash is removed at the next start. A request to this computer
-  never goes through a proxy the environment names (`--noproxy`). A control character in a text is a blank.
-  A request that has begun cannot be interrupted, and one that has not begun is not sent for a turn that was dropped. The Apple transport also has an idle limit
+  when the request ends, and any left by a crash is removed at the next start. A request to `localhost`, `127.0.0.1` or `::1`
+  never goes through a proxy the environment names (`--noproxy`, given to those hosts alone: it would replace the
+  person's own `NO_PROXY` for every other). A control character in a text is a blank.
+  A request that has begun cannot be interrupted, so the one that carries a turn already called lost goes on to
+  its own deadline, and one that has not begun is not sent for a turn that was dropped. The Apple transport also has an idle limit
   (`cloudIdleSeconds`); `curl` as the runner uses it has only the connection's 10 seconds and the deadline.
 - **A recording** is cut at `cloudMaxRecordingSeconds` (600): the endpoints refuse files over 25 MB.
 - **Errors** are kinds with the Apple clients' words and never the provider's own text, which can echo part of
@@ -613,8 +622,8 @@ The person's own base URL, key and models, over the OpenAI-compatible endpoints 
 
 Real-time factor is the time taken over the length of the audio, release build, the ONNX Runtime 1.32.0. The
 models use the machine's cores but one, at most eight (`speech_threads`): the end of a turn waits for the words,
-and the core left is the window's and the loop's. On the virtual machine below that costs a fifth of the time
-of using all four cores (1.0 s against 1.2 s for Whisper) and keeps the machine usable. **The CPU of a target laptop
+and the core left is the window's and the loop's. On the virtual machine below it takes a fifth longer than
+all four cores do (1.2 s against 1.0 s for Whisper) and keeps the machine usable. **The CPU of a target laptop
 was not measured**: a laptop with fewer or slower cores will take longer, in particular for the encoder of Whisper,
 which always reads thirty seconds of features.
 

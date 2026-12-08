@@ -127,7 +127,13 @@ impl Upload {
     fn write(folder: &Path, bytes: &[u8]) -> Result<Self, CloudSpeechError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         ensure_private_dir(folder).map_err(|_| CloudSpeechError::Unreachable)?;
-        let path = folder.join(format!("{}.wav", NEXT.fetch_add(1, Ordering::Relaxed)));
+        // The folder is shared by the app's processes: a name of this process's own.
+        let name = format!(
+            "{}-{}.wav",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let path = folder.join(name);
         write_atomic(&path, bytes, WriteMode::OwnerOnly)
             .map_err(|_| CloudSpeechError::Unreachable)?;
         Ok(Self(path))
@@ -345,6 +351,18 @@ mod tests {
         CurlTransport::new(folder.clone());
         assert!(!old.exists() && fresh.exists() && other.exists());
         drop(std::fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_a_header_is_refused_before_anything_is_sent() {
+        let post = json(
+            "https://speech.example.com/v1/audio/speech",
+            Some("sk\"quote"),
+        );
+        assert!(matches!(
+            transport().post(&post),
+            Err(CloudSpeechError::InvalidConfiguration(_))
+        ));
     }
 }
 

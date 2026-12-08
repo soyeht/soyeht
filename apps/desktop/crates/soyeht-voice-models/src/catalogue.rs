@@ -217,16 +217,26 @@ mod tests {
     fn every_pin_is_a_sha256_and_a_model_address_names_a_commit_not_a_branch() {
         let is_sha256 =
             |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
-        for model in [SILERO_VAD, SMART_TURN] {
-            let file = &model.files[0];
-            assert!(is_sha256(file.sha256), "{}", model.id);
-            assert!(file.url.starts_with("https://"));
-            // A branch moves under the pin; a commit is forty hexadecimal digits in the address.
-            let at_a_commit = file
-                .url
-                .split('/')
-                .any(|part| part.len() == 40 && part.bytes().all(|byte| byte.is_ascii_hexdigit()));
-            assert!(at_a_commit, "{}", model.id);
+        let models = [
+            SILERO_VAD,
+            SMART_TURN,
+            crate::speech_catalogue::WHISPER_SMALL,
+            crate::speech_catalogue::KOKORO,
+        ];
+        for model in &models {
+            for file in model.files {
+                assert!(is_sha256(file.sha256), "{}", file.name);
+                assert!(file.url.starts_with("https://"), "{}", file.name);
+                // A branch moves under the pin; a commit is forty hexadecimal digits in the address.
+                let at_a_commit = file.url.split('/').any(|part| {
+                    part.len() == 40 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+                });
+                assert!(at_a_commit, "{}", file.name);
+            }
+            let mut names: Vec<_> = model.files.iter().map(|file| file.name).collect();
+            names.sort_unstable();
+            names.dedup();
+            assert_eq!(names.len(), model.files.len(), "{}", model.id);
         }
         if let Some(runtime) = RUNTIME {
             assert!(
