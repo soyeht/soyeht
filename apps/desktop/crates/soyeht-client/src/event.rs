@@ -34,6 +34,9 @@ pub enum Event {
         /// Whether this is the newest page (asked for without a cursor), which holds what was
         /// said last, rather than a page of earlier messages.
         newest: bool,
+        /// The read epoch of the pane when the newest page was asked for (`Command::LoadTranscript`):
+        /// a page asked for before the pane was read again does not cover that read.
+        epoch: u64,
     },
     /// What the engine told about the tasks.
     Task(TaskUpdate),

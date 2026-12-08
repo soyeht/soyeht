@@ -23,8 +23,12 @@ import Testing
   func readEpoch(of paneId: String) -> AvatarReadEpoch { epoch }
   func refresh(_ paneId: String) async -> Bool {
     refreshes += 1
+    if holdRefreshes { await withCheckedContinuation { held.append($0) } }
     return refreshLands
   }
+  /// Reads that wait to be released one by one, to land in the order a test chooses.
+  @ObservationIgnored var holdRefreshes = false
+  @ObservationIgnored var held: [CheckedContinuation<Void, Never>] = []
   func submit(_ text: String, to paneId: String) async throws {
     if let refusal { throw refusal }
     submitted.append(text)
@@ -413,4 +417,46 @@ func aSessionTheEngineLoadsAgainChangesTheEpochOfItsPaneAloneAndAConnectionThatO
   #expect(client.agentReadEpoch(of: "p").connection != loaded.connection)
   #expect(client.agentReadEpoch(of: "p").replays == loaded.replays)
   #expect(client.agentReadEpoch(of: "q").connection != before.1.connection)
+}
+
+/// A reply was said, the pane is read for a connection that began (A) and, before it lands, its
+/// session is loaded again (B). The reads land in the order `order` gives, and the replay is
+/// stored by the time the read B lands.
+@MainActor private func replayBetweenTwoReads(landing order: [Int]) async throws {
+  let bench = try await Bench.reading()
+  bench.say("Said before.", id: "m1")
+  try await bench.eventually { bench.audio.played.count == 1 }
+  bench.audio.finishPlayback()
+  bench.host.holdRefreshes = true
+  let before = bench.host.refreshes
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.held.count == 1 }
+  bench.host.epoch.replays += 1
+  try await bench.eventually { bench.host.held.count == 2 }
+  #expect(bench.host.refreshes == before + 2)
+  let replay = [
+    transcriptMessage("m10", "Said before."), transcriptMessage("m11", "Said before too."),
+  ]
+  for index in order {
+    if index == 1 { bench.host.messages = replay }
+    bench.host.held[index].resume()
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  try await bench.playEverything()
+  #expect(await bench.voice.spoken == ["Said before."])
+  #expect(bench.replies.map(\.markdown) == ["Said before."])
+  bench.say("Now.", id: "m12")
+  try await bench.eventually { bench.audio.played.count == 2 }
+}
+
+@MainActor @Test func aReadAskedBeforeASessionReplayAndLandingAfterItIsNotTheReadOfTheReplay()
+  async throws
+{
+  try await replayBetweenTwoReads(landing: [0, 1])
+}
+
+@MainActor @Test func aReadAskedBeforeASessionReplayAndLandingAfterItsReadChangesNothing()
+  async throws
+{
+  try await replayBetweenTwoReads(landing: [1, 0])
 }

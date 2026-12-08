@@ -353,7 +353,8 @@ impl State {
             // What a followed pane said while the connection was away comes with the read that is
             // queued below: until it lands the view is not current.
             view.expect_read();
-            effects.push(Effect::LoadTranscript(id));
+            let epoch = view.read_epoch();
+            effects.push(Effect::LoadTranscript { pane_id: id, epoch });
         }
         for pane in &self.panes {
             if let Some(view) = self.agents.get_mut(&pane.pane_id) {
@@ -587,7 +588,7 @@ impl State {
             .get_mut(pane_id)
             .is_some_and(AgentView::retry_read)
         {
-            return vec![Effect::LoadTranscript(pane_id.to_owned())];
+            return vec![self.load_transcript(pane_id)];
         }
         Vec::new()
     }
@@ -595,12 +596,20 @@ impl State {
     /// The command that reads the newest page of a pane that is shown again with less than a page
     /// held, once each time it is shown.
     pub fn refill_transcript(&mut self, pane_id: &str) -> Option<Command> {
-        self.agents
-            .get_mut(pane_id)?
-            .take_refill()
-            .then(|| Command::LoadTranscript {
-                pane_id: pane_id.to_owned(),
-            })
+        let view = self.agents.get_mut(pane_id)?;
+        let epoch = view.read_epoch();
+        view.take_refill().then(|| Command::LoadTranscript {
+            pane_id: pane_id.to_owned(),
+            epoch,
+        })
+    }
+
+    /// The request for the newest page of `pane_id`, stamped with the epoch of its read now.
+    pub(crate) fn load_transcript(&self, pane_id: &str) -> Effect {
+        Effect::LoadTranscript {
+            pane_id: pane_id.to_owned(),
+            epoch: self.agents.get(pane_id).map_or(0, AgentView::read_epoch),
+        }
     }
 
     pub(crate) fn reload_transcript(&self, params: &Value) -> Vec<Effect> {
@@ -608,7 +617,7 @@ impl State {
             .get("paneId")
             .and_then(Value::as_str)
             .filter(|id| self.agents.contains_key(*id))
-            .map(|id| vec![Effect::LoadTranscript(id.to_owned())])
+            .map(|id| vec![self.load_transcript(id)])
             .unwrap_or_default()
     }
 

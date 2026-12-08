@@ -191,8 +191,12 @@ fn the_cursor_after_a_page_is_the_older_of_the_one_held_and_the_pages() {
             view.merge(window_message(&json!("m"), newest as usize))
                 .unwrap();
         }
-        view.merge_transcript(Vec::new(), case["page"].as_str().map(str::to_owned), true)
-            .unwrap();
+        view.merge_transcript(
+            Vec::new(),
+            case["page"].as_str().map(str::to_owned),
+            Some(0),
+        )
+        .unwrap();
         assert_eq!(
             view.cards.older.as_deref(),
             case["expect"].as_str(),

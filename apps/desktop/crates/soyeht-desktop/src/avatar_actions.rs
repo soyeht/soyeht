@@ -115,16 +115,8 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Conte
     for step in steps {
         match step {
             Step::Follow(on) => {
-                if let Some(command) = wb.state.follow_agent(pane_id, on)
-                    && !wb.send(command)
-                {
-                    // The read could not even be queued: it failed like one that was refused.
-                    wb.apply(
-                        vec![Event::TranscriptFailed {
-                            pane_id: pane_id.to_owned(),
-                        }],
-                        cx,
-                    );
+                if let Some(command) = wb.state.follow_agent(pane_id, on) {
+                    wb.send_telling(command);
                 }
             }
             Step::Send { text, spoken } => {

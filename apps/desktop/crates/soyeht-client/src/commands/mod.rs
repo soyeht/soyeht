@@ -122,8 +122,11 @@ pub enum Command {
     Cancel {
         pane_id: String,
     },
+    /// The newest page of an agent's transcript; `epoch` is the pane's read epoch when it was
+    /// asked for.
     LoadTranscript {
         pane_id: String,
+        epoch: u64,
     },
     /// The page of an agent's transcript before the one starting at `before`.
     LoadOlder {
@@ -385,7 +388,7 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
-            Self::LoadTranscript { pane_id } => Some(Event::TranscriptFailed {
+            Self::LoadTranscript { pane_id, .. } => Some(Event::TranscriptFailed {
                 pane_id: pane_id.clone(),
             }),
             // The arrangement on screen goes back to the stored one, and the person is told.

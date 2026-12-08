@@ -71,13 +71,21 @@ fn an_avatar_that_changes_or_goes_with_its_workspace_is_followed() {
     );
 }
 
-fn newest_page(pane_id: &str) -> Event {
+/// The newest page of `c1`, asked for at the read epoch `epoch`.
+fn page_at(epoch: u64) -> Event {
     Event::Transcript {
-        pane_id: pane_id.into(),
+        pane_id: "c1".into(),
         items: Vec::new(),
         next_cursor: None,
         newest: true,
+        epoch,
     }
+}
+
+/// The page that answers the read the pane is waiting for now.
+fn land(state: &mut State) {
+    let epoch = state.agent("c1").unwrap().read_epoch();
+    state.apply(page_at(epoch));
 }
 
 #[test]
@@ -89,6 +97,7 @@ fn a_followed_pane_is_read_again_once_and_is_current_when_the_page_lands_whateve
     assert!(state.agent("c1").unwrap().is_shown());
     let ask = Command::LoadTranscript {
         pane_id: "c1".into(),
+        epoch: 1,
     };
     assert_eq!(state.follow_agent("c1", true), Some(ask));
     // A view that has read nothing is not current, and the draw does not ask a second time or
@@ -97,7 +106,7 @@ fn a_followed_pane_is_read_again_once_and_is_current_when_the_page_lands_whateve
     assert!(state.refill_transcript("c1").is_none());
     assert!(!state.agent("c1").unwrap().is_current());
     assert!(state.follow_agent("c1", true).is_none());
-    state.apply(newest_page("c1"));
+    land(&mut state);
     assert!(state.agent("c1").unwrap().is_current());
 }
 
@@ -108,7 +117,7 @@ fn a_pane_followed_from_another_workspace_is_kept_as_shown_until_it_is_let_go() 
     assert!(!state.agent("c1").unwrap().is_shown());
     assert!(state.follow_agent("c1", true).is_some());
     assert!(state.agent("c1").unwrap().is_shown());
-    state.apply(newest_page("c1"));
+    land(&mut state);
     // Selecting other workspaces does not undo it, and letting go does.
     state.select_workspace("w1");
     state.select_workspace("w2");
@@ -126,7 +135,7 @@ fn a_followed_pane_is_not_current_again_after_a_reconnect_until_its_page_lands()
         state.agent("a2").unwrap().is_current(),
         "nothing follows it"
     );
-    state.apply(newest_page("c1"));
+    land(&mut state);
     assert!(state.agent("c1").unwrap().is_current());
 }
 
@@ -142,7 +151,7 @@ fn note(state: &mut State, name: EventName, mut params: serde_json::Value) -> Ve
 fn followed_and_read() -> State {
     let (mut state, _) = with_an_avatar(Vec::new());
     state.follow_agent("c1", true);
-    state.apply(newest_page("c1"));
+    land(&mut state);
     assert!(state.agent("c1").unwrap().is_current());
     state
 }
@@ -158,8 +167,19 @@ fn reconnect(state: &mut State) -> Vec<Effect> {
     }))
 }
 
-fn ask() -> Effect {
-    Effect::LoadTranscript("c1".into())
+/// The request for the newest page of `c1` as the pane asks for it now.
+fn ask(state: &State) -> Effect {
+    Effect::LoadTranscript {
+        pane_id: "c1".into(),
+        epoch: state.agent("c1").unwrap().read_epoch(),
+    }
+}
+
+/// The read failed: whether it is asked for again, and then as the pane asks for it now.
+fn retried(state: &mut State) -> bool {
+    let effects = state.apply(failed());
+    assert!(effects.is_empty() || effects == [ask(state)]);
+    !effects.is_empty()
 }
 
 #[test]
@@ -173,9 +193,9 @@ fn a_session_the_engine_loads_again_is_read_again_before_a_followed_pane_is_curr
         json!({"harness": "claude", "version": "1", "sessionId": "s2", "generation": 2,
             "options": []}),
     );
-    assert!(effects.contains(&ask()));
+    assert!(effects.contains(&ask(&state)));
     assert!(!state.agent("c1").unwrap().is_current());
-    state.apply(newest_page("c1"));
+    land(&mut state);
     assert!(state.agent("c1").unwrap().is_current());
 }
 
@@ -190,13 +210,13 @@ fn a_read_that_failed_is_asked_for_again_a_few_times_and_not_without_end() {
     let (mut state, _) = with_an_avatar(Vec::new());
     // The one command the follow returned failed.
     assert!(state.follow_agent("c1", true).is_some());
-    assert_eq!(state.apply(failed()), [ask()]);
-    assert_eq!(state.apply(failed()), [ask()]);
+    assert!(retried(&mut state));
+    assert!(retried(&mut state));
     // The follow and two more: the number the client policy gives.
-    assert!(state.apply(failed()).is_empty());
+    assert!(!retried(&mut state));
     // A page that lands ends it, and a pane that is current asks for nothing.
-    state.apply(newest_page("c1"));
-    assert!(state.apply(failed()).is_empty());
+    land(&mut state);
+    assert!(!retried(&mut state));
 }
 
 #[test]
@@ -209,9 +229,9 @@ fn the_news_of_a_pane_does_not_spend_the_asks_of_a_read_that_may_still_land() {
             EventName::PaneSessionLost,
             json!({"reason": "gone", "recovery": "resumed"}),
         );
-        assert!(!effects.contains(&ask()));
+        assert!(!effects.contains(&ask(&state)));
     }
-    assert_eq!(state.apply(failed()), [ask()]);
+    assert!(retried(&mut state));
 }
 
 #[test]
@@ -219,13 +239,15 @@ fn a_session_started_is_asked_for_three_times_in_all_and_a_reconnect_again() {
     let mut state = followed_and_read();
     let started = json!({"harness": "claude", "version": "1", "sessionId": "s2", "generation": 2,
         "options": []});
-    assert!(note(&mut state, EventName::PaneSessionStarted, started).contains(&ask()));
-    assert_eq!(state.apply(failed()), [ask()]);
-    assert_eq!(state.apply(failed()), [ask()]);
-    assert!(state.apply(failed()).is_empty());
+    let effects = note(&mut state, EventName::PaneSessionStarted, started);
+    assert!(effects.contains(&ask(&state)));
+    assert!(retried(&mut state));
+    assert!(retried(&mut state));
+    assert!(!retried(&mut state));
     // The connection begins again: the count begins again.
-    assert!(reconnect(&mut state).contains(&ask()));
-    assert_eq!(state.apply(failed()), [ask()]);
+    let effects = reconnect(&mut state);
+    assert!(effects.contains(&ask(&state)));
+    assert!(retried(&mut state));
 }
 
 #[test]
@@ -236,13 +258,13 @@ fn the_read_epoch_changes_when_a_read_begins_and_not_when_one_is_asked_again() {
     state.follow_agent("c1", true);
     let followed = epoch(&state);
     assert_ne!(followed, unfollowed);
-    state.apply(failed());
+    retried(&mut state);
     assert_eq!(epoch(&state), followed);
-    state.apply(newest_page("c1"));
+    land(&mut state);
     reconnect(&mut state);
     let reconnected = epoch(&state);
     assert_ne!(reconnected, followed);
-    state.apply(newest_page("c1"));
+    land(&mut state);
     let started = json!({"harness": "claude", "version": "1", "sessionId": "s2", "generation": 2,
         "options": []});
     note(&mut state, EventName::PaneSessionStarted, started);
@@ -253,6 +275,7 @@ fn the_read_epoch_changes_when_a_read_begins_and_not_when_one_is_asked_again() {
 fn a_read_of_the_newest_page_that_fails_for_any_reason_says_so() {
     let read = Command::LoadTranscript {
         pane_id: "c1".into(),
+        epoch: 1,
     };
     for error in [crate::Error::Busy, crate::Error::Disconnected] {
         assert!(matches!(
@@ -260,4 +283,49 @@ fn a_read_of_the_newest_page_that_fails_for_any_reason_says_so() {
             Some(Event::TranscriptFailed { pane_id }) if pane_id == "c1"
         ));
     }
+}
+
+fn turn_ended(state: &mut State) -> Vec<Effect> {
+    note(
+        state,
+        EventName::PaneTurnEnded,
+        json!({"promptId": "p1", "stopReason": "end_turn"}),
+    )
+}
+
+fn session_started(state: &mut State) -> Vec<Effect> {
+    note(
+        state,
+        EventName::PaneSessionStarted,
+        json!({"harness": "claude", "version": "1", "sessionId": "s2", "generation": 2,
+            "options": []}),
+    )
+}
+
+#[test]
+fn a_read_asked_before_a_session_replay_and_landing_after_it_does_not_cover_the_replay() {
+    let mut state = followed_and_read();
+    // A turn ends: the pane is read (A). The session is loaded again before the page lands: the
+    // replay is read (B).
+    let before = state.agent("c1").unwrap().read_epoch();
+    assert!(turn_ended(&mut state).contains(&ask(&state)));
+    session_started(&mut state);
+    assert!(!state.agent("c1").unwrap().is_current());
+    // A lands with what the pane held before the replay: it is not the page that covers it.
+    state.apply(page_at(before));
+    assert!(!state.agent("c1").unwrap().is_current());
+    land(&mut state);
+    assert!(state.agent("c1").unwrap().is_current());
+}
+
+#[test]
+fn a_read_asked_before_a_session_replay_and_landing_after_its_read_leaves_the_pane_current() {
+    let mut state = followed_and_read();
+    let before = state.agent("c1").unwrap().read_epoch();
+    turn_ended(&mut state);
+    session_started(&mut state);
+    land(&mut state);
+    assert!(state.agent("c1").unwrap().is_current());
+    state.apply(page_at(before));
+    assert!(state.agent("c1").unwrap().is_current());
 }

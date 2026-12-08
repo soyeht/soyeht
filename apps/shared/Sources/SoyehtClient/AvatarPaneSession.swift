@@ -194,8 +194,11 @@ struct AvatarReadEpoch: Equatable {
   /// holds that was not seen is history too, and what the voice was speaking, and a cancellation,
   /// go on. `voiceStarts`: the voice begins now, and what is said now is not for it.
   private func catchUp(voiceStarts: Bool = false) async {
+    let asked = host.readEpoch(of: paneId)
     let landed = await host.refresh(paneId)
-    guard following else { return }
+    // A read asked for before the pane was read again (a session replayed) does not cover that
+    // read: the look that saw the epoch change has begun another.
+    guard following, host.readEpoch(of: paneId) == asked else { return }
     guard landed else {
       readFailed = true
       return

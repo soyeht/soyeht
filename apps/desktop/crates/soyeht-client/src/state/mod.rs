@@ -420,12 +420,13 @@ impl State {
             items,
             next_cursor,
             newest,
+            epoch,
         } = page
         else {
             return Vec::new();
         };
         if let Some(view) = self.agents.get_mut(&pane_id)
-            && let Err(error) = view.merge_transcript(items, next_cursor, newest)
+            && let Err(error) = view.merge_transcript(items, next_cursor, newest.then_some(epoch))
         {
             self.report(problem::kind::TRANSCRIPT_UNREADABLE, error.to_string());
         }
@@ -687,7 +688,10 @@ impl State {
         if pane.mode == PaneMode::Agent && !self.agents.contains_key(&pane.pane_id) {
             self.agents
                 .insert(pane.pane_id.clone(), AgentView::default());
-            effects.push(Effect::LoadTranscript(pane.pane_id.clone()));
+            effects.push(Effect::LoadTranscript {
+                pane_id: pane.pane_id.clone(),
+                epoch: 0,
+            });
             effects.extend(self.slash_sources_for(&pane));
         }
         let new_terminal = is_terminal(&pane) && !self.screens.contains_key(&pane.pane_id);

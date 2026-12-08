@@ -14,13 +14,24 @@ use soyeht_protocol::{
 /// something.
 pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
     Ok(match command {
-        Command::LoadTranscript { pane_id } | Command::LoadOlder { pane_id, .. } => {
+        Command::LoadTranscript { pane_id, epoch } => {
             let page = serde_json::from_value::<PaneTranscriptResult>(result)?;
             Some(Event::Transcript {
                 pane_id: pane_id.clone(),
                 items: page.items,
                 next_cursor: page.next_cursor,
-                newest: matches!(command, Command::LoadTranscript { .. }),
+                newest: true,
+                epoch: *epoch,
+            })
+        }
+        Command::LoadOlder { pane_id, .. } => {
+            let page = serde_json::from_value::<PaneTranscriptResult>(result)?;
+            Some(Event::Transcript {
+                pane_id: pane_id.clone(),
+                items: page.items,
+                next_cursor: page.next_cursor,
+                newest: false,
+                epoch: 0,
             })
         }
         Command::LoadTask { .. } => Some(Event::Task(TaskUpdate::Detail(Box::new(
