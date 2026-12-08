@@ -200,6 +200,7 @@ impl EndOfTurn for ScriptedEndOfTurn {
 pub(super) struct Rig {
     pub(super) core: LoopCore,
     pub(super) events: Receiver<Event>,
+    pub(super) mailbox: Mailbox,
     pub(super) status: Arc<Mutex<LoopStatus>>,
     pub(super) clock: Arc<ManualClock>,
     pub(super) workers: Arc<Workers>,
@@ -279,12 +280,13 @@ impl Rig {
             },
             clock.clone(),
             workers.clone(),
-            mailbox,
+            mailbox.clone(),
             status.clone(),
         );
         Self {
             core,
             events,
+            mailbox,
             status,
             clock,
             workers,

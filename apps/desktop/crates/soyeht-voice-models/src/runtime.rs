@@ -58,9 +58,17 @@ pub fn environment(library: &Path) -> Result<Arc<Environment>, RuntimeError> {
     if let Some((_, environment)) = loaded.as_ref() {
         return Ok(environment.clone());
     }
-    preload(library).map_err(|error| match error {
-        LibraryError::MissingDependency => RuntimeError::MissingDependency,
-        LibraryError::Missing | LibraryError::Load => RuntimeError::Load,
+    // The preload keeps the library open for the rest of the process, also when the environment
+    // below then fails to start: it is the same file, the next attempt finds it already open, and
+    // there is no other copy of it to be loaded.
+    preload(library).map_err(|error| {
+        soyeht_platform::log::failure("voice.runtime_preload", &error);
+        match error {
+            LibraryError::MissingDependency => RuntimeError::MissingDependency,
+            LibraryError::Relative | LibraryError::Missing | LibraryError::Load => {
+                RuntimeError::Load
+            }
+        }
     })?;
     let builder = ort::init_from(library).map_err(|_| RuntimeError::Load)?;
     let environment = Arc::new(builder.build().map_err(|_| RuntimeError::Start)?);

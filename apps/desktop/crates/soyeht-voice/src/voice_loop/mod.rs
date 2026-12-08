@@ -31,8 +31,8 @@ use crate::front_end::{EndOfTurn, VoiceActivity};
 use crate::machine::{VoiceTurnPhase, VoiceTurnState};
 use soyeht_protocol::client_policy::{VOICE_FIRST_BUFFER_MS, VOICE_WATCHDOG_MS};
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -167,27 +167,33 @@ impl VoiceLoopOptions {
     }
 }
 
-/// How many events may wait for the loop's thread: about half a minute of microphone buffers. A loop
-/// that is further behind than that drops what comes, rather than holding more and more audio.
-const MAILBOX_EVENTS: usize = 1_024;
+/// How many buffers of the microphone may wait for the loop's thread: about ten seconds of 10 ms
+/// callbacks. A loop that is further behind than that (a voice or a device that blocks it) drops the
+/// audio that comes, rather than holding more and more of it. Nothing else is ever dropped: a stop,
+/// the end of a sentence, a recognizer's final text and the rest of what the loop is told are few and
+/// small, and a loop that missed one would be deaf or stuck for good.
+const MAILBOX_AUDIO_BUFFERS: usize = 1_024;
 
 /// Where events for the loop's thread go, from any thread. A post never waits, so it is safe on the
 /// audio threads.
 #[derive(Clone)]
 pub(crate) struct Mailbox {
-    events: SyncSender<Event>,
+    events: Sender<Event>,
+    /// The buffers of the microphone that are in the mailbox now.
+    audio_waiting: Arc<AtomicUsize>,
     /// How many times the loop was stopped from outside, counted when it is asked, not when the loop's
     /// thread gets to it.
     stops: Arc<AtomicU64>,
-    /// The loop was dropped; its thread ends at its next wake even if the mailbox was full.
+    /// The loop was dropped; its thread ends at its next wake however full the mailbox is.
     shutdown: Arc<AtomicBool>,
 }
 
 impl Mailbox {
     pub(crate) fn new() -> (Self, Receiver<Event>) {
-        let (events, receiver) = mpsc::sync_channel(MAILBOX_EVENTS);
+        let (events, receiver) = mpsc::channel();
         let mailbox = Self {
             events,
+            audio_waiting: Arc::default(),
             stops: Arc::default(),
             shutdown: Arc::default(),
         };
@@ -195,8 +201,36 @@ impl Mailbox {
     }
 
     pub(crate) fn post(&self, event: Event) {
-        // A full mailbox or a loop that has ended takes no more events: what comes is dropped.
-        drop(self.events.try_send(event));
+        if matches!(event, Event::Samples { .. })
+            && self.audio_waiting.fetch_add(1, Ordering::Relaxed) >= MAILBOX_AUDIO_BUFFERS
+        {
+            self.audio_taken();
+            return;
+        }
+        // A loop that has ended takes no more events: what comes late is dropped.
+        drop(self.events.send(event));
+    }
+
+    /// The loop took a buffer of the microphone out of the mailbox.
+    pub(crate) fn audio_taken(&self) {
+        // A count that is already zero (a test that handles an event it never posted) stays there.
+        let mut count = self.audio_waiting.load(Ordering::Relaxed);
+        while count > 0 {
+            match self.audio_waiting.compare_exchange_weak(
+                count,
+                count - 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(now) => count = now,
+            }
+        }
+    }
+
+    /// The loop is being stopped from outside.
+    pub(crate) fn note_stop(&self) {
+        self.stops.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn stops(&self) -> u64 {
@@ -290,7 +324,7 @@ impl VoiceLoop {
     /// Stops listening and speaking. The agent's work goes on: its messages are spoken if the loop
     /// is started again.
     pub fn stop(&self) {
-        self.mailbox.stops.fetch_add(1, Ordering::Relaxed);
+        self.mailbox.note_stop();
         self.mailbox.post(Event::Stop);
     }
 
@@ -331,7 +365,7 @@ impl Drop for VoiceLoop {
     /// Does not wait: the loop's thread stops the microphone and the loudspeaker and ends by itself,
     /// so dropping the loop on the window's thread never waits for a device or a permission.
     fn drop(&mut self) {
-        self.mailbox.stops.fetch_add(1, Ordering::Relaxed);
+        self.mailbox.note_stop();
         self.mailbox.shutdown.store(true, Ordering::Relaxed);
         self.mailbox.post(Event::Shutdown);
     }

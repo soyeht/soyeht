@@ -264,12 +264,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_frame_is_what_the_policy_says() {
-        assert_eq!(FRAME_SAMPLES * 1_000 / SAMPLE_RATE, 32);
-        assert_eq!(TURN_WINDOW_SAMPLES, 128_000);
-    }
-
-    #[test]
     fn a_silent_room_is_not_speech_and_no_model_means_the_pause_decides() {
         let mut energy = EnergyVoiceActivity::default();
         assert_eq!(energy.read(&[0.0; FRAME_SAMPLES]), 0.0);

@@ -46,6 +46,13 @@ impl Speaker for CpalSpeaker {
         let mut samples = resampler.process(&speech.samples);
         samples.extend(resampler.finish());
         self.player.load(samples, done);
+        // The stream may have ended between the check above and the load, with its error already
+        // handled: the sentence would be in a stream that is gone and never said. It is failed, as if
+        // the error had come after it, and the next sentence opens a new stream.
+        if self.player.take_failed() {
+            self.close();
+            self.player.fail(AudioError::Stream);
+        }
         Ok(())
     }
 

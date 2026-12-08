@@ -52,9 +52,11 @@ or runs the app, and a person who never turns the voice on would carry them anyw
   silent) is a state of one thread and is tested without a clock or a device. The recognizer and the voice are
   traits (`SpeechRecognizing`, `SpeechSynthesizing`): slice 8b implements them. The loop's thread builds the
   ports itself (`VoiceLoop::spawn` takes a function that makes them), because opening the runtime and two ONNX
-  sessions takes as long as it takes and the window that asks for the loop must not wait for it. The mailbox is
-  bounded and never waits (a post is safe on an audio thread), a stop is counted when it is asked and so also
-  cancels a start that was waiting for a permission, and the pane is told only when what the stage reads has
+  sessions takes as long as it takes and the window that asks for the loop must not wait for it. A post never
+  waits (it is safe on an audio thread) and only the microphone's buffers are ever dropped, past a bound of
+  about ten seconds of them, so a stop, the end of a sentence or a recognizer's text is never lost to a loop
+  that is behind. A stop is counted when it is asked and so also cancels a start that was waiting for a
+  permission, and the pane is told only when what the stage reads has
   changed, not for each frame of silence. A loudspeaker whose stream ended (the default device changed or went
   away) is closed, and the next sentence opens a new one.
 - **Dependencies.** `cpal` (Apache-2.0), `ort` (MIT OR Apache-2.0, pinned at its release candidate, whose API

@@ -369,19 +369,32 @@ fn a_microphone_that_delivers_nothing_ends_the_loop_after_the_watchdog() {
     );
 }
 
+/// A wake that is two beats late or more is the process that did not run, not the microphone's
+/// silence: the limit counts from the wake, in full.
 #[test]
-fn a_wake_that_is_later_than_the_limit_starts_the_count_again() {
-    let mut rig = Rig::started();
-    deliver(&mut rig);
-    // The process did not run for an hour: that is not the microphone's silence.
-    rig.clock.0.store(3_600_000, Ordering::Relaxed);
-    rig.core.tick();
-    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
-    // Nothing comes after the wake: the limit counts from the wake, in full.
-    advance(&mut rig, 3_603_000);
-    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
-    advance(&mut rig, 3_604_000);
-    assert_eq!(rig.phase(), VoiceTurnPhase::Off);
+fn a_late_wake_starts_the_count_again_whether_or_not_a_buffer_ever_came() {
+    // A pause just over the limit, and an hour; a buffer that came before, and none at all.
+    for (wake, delivered) in [(4_600, true), (3_600_000, true), (3_600_000, false)] {
+        let mut rig = Rig::build(
+            VoiceTurnConfig::default(),
+            Arc::new(SilenceEndOfTurn),
+            10_000,
+        );
+        rig.start().unwrap();
+        if delivered {
+            rig.clock.0.store(1_000, Ordering::Relaxed);
+            deliver(&mut rig);
+        }
+        rig.clock.0.store(wake, Ordering::Relaxed);
+        rig.core.tick();
+        assert_eq!(rig.phase(), VoiceTurnPhase::Waiting, "{wake} {delivered}");
+        // The microphone has its whole limit from the wake: 3 s after a buffer, 10 s for a first.
+        let limit = if delivered { 3_000 } else { 10_000 };
+        advance(&mut rig, wake + limit);
+        assert_eq!(rig.phase(), VoiceTurnPhase::Waiting, "{wake} {delivered}");
+        advance(&mut rig, wake + limit + 1_000);
+        assert_eq!(rig.phase(), VoiceTurnPhase::Off, "{wake} {delivered}");
+    }
 }
 
 #[test]
@@ -574,10 +587,120 @@ fn a_speaker_that_fails_is_closed_and_the_next_sentence_plays() {
 #[test]
 fn a_stop_that_came_while_the_permission_was_asked_keeps_the_microphone_closed() {
     let mut rig = Rig::new();
-    // The start was asked for when the loop had been stopped no time; the loop has been stopped
-    // since, which `stops` counts.
-    assert!(rig.core.begin(true, u64::MAX).is_ok());
+    // The start was asked for, then the loop was stopped from outside while the permission waited.
+    let asked_at = rig.mailbox.stops();
+    rig.mailbox.note_stop();
+    assert!(rig.core.begin(true, asked_at).is_ok());
     rig.pump();
     assert_eq!(rig.mic.lock().unwrap().started, 0);
     assert_eq!(rig.phase(), VoiceTurnPhase::Off);
+}
+
+#[test]
+fn what_a_microphone_that_was_stopped_says_late_is_not_heard() {
+    let mut rig = Rig::started();
+    let old = rig.mic.lock().unwrap().sink.clone().unwrap();
+    rig.core.handle(Event::Stop);
+    rig.start().unwrap();
+    // The first microphone's thread delivers loud audio, and then says it failed.
+    rig.level.store(900, Ordering::Relaxed);
+    old.samples(vec![0.0; 4 * FRAME_SAMPLES]);
+    old.failed(AudioError::Stream);
+    rig.pump();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    assert!(rig.failure().is_none());
+    // It did not feed the watch either: the new microphone's silence is judged on its own.
+    advance(&mut rig, 3_000);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+}
+
+#[test]
+fn the_stage_sees_a_level_only_when_it_moves_by_a_step() {
+    let shown = LoopStatus::default();
+    let mut status = shown.clone();
+    status.input_level = LEVEL_STEP / 2.0;
+    status.output_level = LEVEL_STEP / 2.0;
+    assert!(!status.differs_on_stage(&shown));
+    status.input_level = LEVEL_STEP * 2.0;
+    assert!(status.differs_on_stage(&shown));
+}
+
+#[test]
+fn only_the_microphone_is_dropped_when_the_mailbox_is_full() {
+    let (mailbox, events) = Mailbox::new();
+    let buffer = || Event::Samples {
+        generation: 1,
+        samples: vec![0.0; 4],
+    };
+    for _ in 0..MAILBOX_AUDIO_BUFFERS + 100 {
+        mailbox.post(buffer());
+    }
+    mailbox.post(Event::Stop);
+    mailbox.post(Event::ReplyEnded);
+    let mut audio = 0;
+    let mut control = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        match event {
+            Event::Samples { .. } => audio += 1,
+            Event::Stop => control.push("stop"),
+            Event::ReplyEnded => control.push("reply ended"),
+            _ => {}
+        }
+    }
+    assert_eq!(audio, MAILBOX_AUDIO_BUFFERS);
+    assert_eq!(control, ["stop", "reply ended"]);
+    // Buffers that the loop took leave room for the next.
+    mailbox.audio_taken();
+    mailbox.post(buffer());
+    assert!(matches!(events.try_recv(), Ok(Event::Samples { .. })));
+}
+
+/// A loop whose thread is held in its first redraw while the microphone fills the mailbox, as a
+/// voice or a device that blocks it would hold it; `release` lets it go on.
+fn loop_held_behind_a_full_mailbox() -> (VoiceLoop, Arc<Mutex<MicState>>, mpsc::Sender<()>) {
+    let (release, held) = mpsc::channel::<()>();
+    let mic: Arc<Mutex<MicState>> = Arc::default();
+    let ported = mic.clone();
+    let first = AtomicBool::new(true);
+    let handle = VoiceLoop::spawn(
+        move || VoicePorts {
+            microphone: Box::new(FakeMic(ported)),
+            speaker: Box::new(FakeSpeaker(Arc::default())),
+            recognizing: Box::new(FakeRecognizing(Arc::default())),
+            synthesizer: Arc::new(FakeVoice::default()),
+            activity: Box::new(ScriptedActivity(Arc::default())),
+            end_of_turn: Arc::new(SilenceEndOfTurn),
+        },
+        VoiceLoopOptions::half_duplex(),
+        VoiceHooks {
+            on_turn: Box::new(|_| {}),
+            on_cancel_reply: Box::new(|| {}),
+            on_change: Box::new(move || {
+                if first.swap(false, Ordering::Relaxed) {
+                    held.recv().ok();
+                }
+            }),
+        },
+    )
+    .unwrap();
+    handle.start();
+    eventually(|| mic.lock().unwrap().sink.is_some());
+    let sink = mic.lock().unwrap().sink.clone().unwrap();
+    for _ in 0..MAILBOX_AUDIO_BUFFERS + 500 {
+        sink.samples(vec![0.0; FRAME_SAMPLES]);
+    }
+    (handle, mic, release)
+}
+
+#[test]
+fn a_stop_and_a_drop_reach_a_loop_that_is_far_behind() {
+    let (handle, mic, release) = loop_held_behind_a_full_mailbox();
+    handle.stop();
+    release.send(()).unwrap();
+    eventually(|| mic.lock().unwrap().stopped >= 1);
+    assert_eq!(handle.status().phase, VoiceTurnPhase::Off);
+    let (handle, mic, release) = loop_held_behind_a_full_mailbox();
+    drop(handle);
+    release.send(()).unwrap();
+    eventually(|| mic.lock().unwrap().stopped >= 1);
 }
