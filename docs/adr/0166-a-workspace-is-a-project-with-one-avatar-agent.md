@@ -617,8 +617,12 @@ the package hash, the progress event, the ranged read of a ready package) is par
 
 - Landmarks come from two ONNX networks of the MediaPipe Face Landmarker through `ort`, which
   loads the ONNX Runtime at run time from the file the person installs (pinned and checked, never
-  linked, so `soyeht` links nothing new); the models are installed on request, pinned by commit and SHA-256. The runtime and the
-  detector, the region of interest and the projection are our own code (about 250 lines).
+  linked); the models are installed on request, pinned by commit and SHA-256. The detector, the
+  region of interest and the projection are our own code (about 250 lines). The program that loads
+  the runtime is `soyeht-avatar-build`, a second program of `soyeht-cli` beside `soyeht`, which
+  runs it as a sibling (as does the engine): on a Mac the hardened runtime refuses a library
+  another team signed unless the loading program has `disable-library-validation`, and that
+  exception (ADR 0120) is on this one program only.
 - The lab's hand-set constants became shares of the lips' width, the eye-to-mouth distance and the
   height of the oval, and the avatar A comes back from its landmarks to within a few pixels
   (`tests/lab_avatar.rs`). The mouth model has the lab's topology (221 vertices, 160, 120 and 60

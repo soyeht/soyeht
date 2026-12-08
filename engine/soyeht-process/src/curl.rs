@@ -25,6 +25,9 @@ const WRITE_OUT: &str = "\nSOYEHT_STATUS:%{http_code}\nSOYEHT_RETRY:%header{retr
 const CONNECT_SECONDS: &str = "10";
 /// How long past the request's own limit the runner waits before it kills `curl`.
 const KILL_GRACE: Duration = Duration::from_secs(5);
+/// What `curl` prints after the body (the status line and the `Retry-After` value): room the
+/// output limit gives it, so the limit a caller names is the limit of the body.
+const TRAILER_BYTES: usize = 1024;
 
 /// The `curl` the system ships, never one found on a search path a program of the person's could
 /// have changed: on Unix the first of the system's own locations that exists (the last is a NixOS
@@ -260,12 +263,21 @@ impl Request {
     ) -> Result<Response, SendError> {
         let mut command = std::process::Command::new(program);
         command.args(self.arguments(timeout));
-        let limits = Limits::new(timeout + KILL_GRACE, max_bytes);
+        let limits = Limits::new(
+            timeout + KILL_GRACE,
+            max_bytes.saturating_add(TRAILER_BYTES),
+        );
         let output = run_with_input(command, self.config, limits).map_err(SendError::Run)?;
         if output.status.code() != Some(0) {
             return Err(SendError::Exit(output.status.code()));
         }
-        parse(output.stdout)
+        let response = parse(output.stdout)?;
+        if response.body.len() > max_bytes {
+            return Err(SendError::Run(crate::Error::OutputTooLarge {
+                program: program.display().to_string(),
+            }));
+        }
+        Ok(response)
     }
 }
 
@@ -440,5 +452,27 @@ mod tests {
             parse(b"\nSOYEHT_STATUS:000\n".to_vec()),
             Err(SendError::Malformed)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_limit_a_caller_names_is_the_limit_of_the_body_not_of_the_body_and_the_status_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("soyeht-curl-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("fake-curl");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\nprintf 'twelve bytes'\nprintf '\\nSOYEHT_STATUS:200\\nSOYEHT_RETRY:\\n'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let send = |limit| request().send(&program, Duration::from_secs(5), limit);
+        assert_eq!(send(12).map(|r| r.body.len()).ok(), Some(12));
+        assert!(matches!(
+            send(11),
+            Err(SendError::Run(crate::Error::OutputTooLarge { .. }))
+        ));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

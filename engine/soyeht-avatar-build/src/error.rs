@@ -36,8 +36,10 @@ pub enum Error {
     ModelChecksum(&'static str),
     /// The model host could not be reached, or sent something else than the file.
     ModelDownload(&'static str),
-    /// The model runtime refused a model or an input: a fixed phrase.
+    /// The model runtime refused a model or an input, or would not load: a fixed phrase.
     Runtime(&'static str),
+    /// No model runtime is pinned for this system: the build cannot run here.
+    Unsupported(&'static str),
     /// The package the build made does not pass the load rules of the format.
     Package(soyeht_avatar::PackageError),
 }
@@ -61,6 +63,7 @@ impl Error {
             Self::ModelChecksum(_) => "model_checksum",
             Self::ModelDownload(_) => "model_download",
             Self::Runtime(_) => "runtime",
+            Self::Unsupported(_) => "unsupported",
             Self::Package(_) => "package",
         }
     }
@@ -102,6 +105,7 @@ impl fmt::Display for Error {
             Self::ModelChecksum(id) => write!(f, "The face model {id} is not the file that was pinned"),
             Self::ModelDownload(reason) => write!(f, "The face models could not be downloaded: {reason}"),
             Self::Runtime(reason) => write!(f, "The model runtime failed: {reason}"),
+            Self::Unsupported(reason) => write!(f, "This system cannot build an avatar: {reason}"),
             Self::Package(error) => write!(
                 f,
                 "The package the build made fails the load rules ({} at {})",

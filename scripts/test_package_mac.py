@@ -324,7 +324,7 @@ class SigningCallTests(unittest.TestCase):
             self.assertNotIn("default.metallib", names)
             self.assertLess(names.index("Inner"), names.index("Inner.framework"))
             self.assertEqual(
-                set(names), {"Inner", "Inner.framework", "soyeht", "soyeht-engine", "soyeht-mcp", "soyeht-ptyd"}
+                set(names), {"Inner", "Inner.framework", "soyeht", "soyeht-avatar-build", "soyeht-engine", "soyeht-mcp", "soyeht-ptyd"}
             )
 
     def test_a_universal_library_is_thinned_to_arm64_and_one_without_it_stops_the_run(self):
@@ -385,7 +385,15 @@ class SigningCallTests(unittest.TestCase):
         self.assertEqual(identifier["soyeht-mcp"], "com.soyeht.next.mcp")
         self.assertNotIn("--deep", [part for command in calls for part in command])
         entitled = [Path(c[-1]).name for c in calls if "--entitlements" in c]
-        self.assertEqual(entitled, ["Soyeht Next.app"], "no program carries an entitlement")
+        self.assertEqual(
+            entitled, ["soyeht-avatar-build", "Soyeht Next.app"],
+            "the program that loads the ONNX Runtime and the app carry entitlements, no other",
+        )
+        library_program = next(c for c in calls if Path(c[-1]).name == "soyeht-avatar-build")
+        self.assertEqual(
+            Path(library_program[library_program.index("--entitlements") + 1]), package_mac.LIBRARY_PROGRAM_ENTITLEMENTS_FILE
+        )
+        self.assertEqual(identifier["soyeht-avatar-build"], "com.soyeht.next.avatar-build")
 
     def test_the_license_documents_are_in_the_resources(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -508,6 +516,37 @@ class EntitlementTests(unittest.TestCase):
         adr = (ROOT / "docs/adr/0120-mac-release-packaging-and-the-bundled-services.md").read_text()
         for name in entitlements:
             self.assertIn(name, adr)
+
+    def test_the_program_that_loads_the_onnx_runtime_has_the_one_entitlement_the_adr_justifies(self):
+        entitlements = plistlib.loads(package_mac.LIBRARY_PROGRAM_ENTITLEMENTS_FILE.read_bytes())
+        self.assertEqual(set(entitlements), package_mac.EXPECTED_LIBRARY_PROGRAM_ENTITLEMENTS)
+        self.assertTrue(all(value is True for value in entitlements.values()))
+        adr = (ROOT / "docs/adr/0120-mac-release-packaging-and-the-bundled-services.md").read_text()
+        for name in entitlements:
+            self.assertIn(name, adr)
+
+    def test_a_bundle_is_checked_for_exactly_that_entitlement_on_exactly_that_program(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = fake_app(Path(temporary))
+            signing = package_mac.Signing()
+            wanted = package_mac.EXPECTED_LIBRARY_PROGRAM_ENTITLEMENTS
+
+            def found(path):
+                return wanted if Path(path).name == "soyeht-avatar-build" else set()
+
+            def problems(entitled):
+                with patch.object(package_mac, "run"), patch.object(package_mac, "entitlements_of", side_effect=entitled), \
+                        patch.object(package_mac, "signature_details", return_value=""), patch.object(package_mac, "check_signature", return_value=[]), \
+                        patch.object(package_mac, "check_info", return_value=[]), patch.object(package_mac, "check_architecture", return_value=[]):
+                    return [p for p in package_mac.verify_bundle(app, signing, None) if "entitlements" in p and "app entitlements" not in p]
+
+            def app_or_found(path):
+                return package_mac.EXPECTED_APP_ENTITLEMENTS if Path(path) == app else found(path)
+
+            self.assertEqual(problems(app_or_found), [])
+            # The program lacks it, or another program has it.
+            self.assertTrue(problems(lambda p: package_mac.EXPECTED_APP_ENTITLEMENTS if Path(p) == app else set()))
+            self.assertTrue(problems(lambda p: app_or_found(p) | ({"x"} if Path(p).name == "soyeht" else set())))
 
     def test_the_dev_and_the_production_app_share_one_entitlements_file(self):
         project = (ROOT / "apps/mac/SoyehtMac.xcodeproj/project.pbxproj").read_text()

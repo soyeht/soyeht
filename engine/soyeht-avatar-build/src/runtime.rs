@@ -26,8 +26,6 @@ use std::{
 /// What `models status` calls it.
 pub const ID: &str = "onnxruntime";
 const PINS: &str = include_str!("../../../scripts/third_party/onnxruntime.json");
-/// What a download may hold beyond its pinned size.
-const SLACK: usize = 1024;
 
 #[derive(Deserialize)]
 struct Pins {
@@ -69,10 +67,9 @@ fn pins() -> Result<&'static Pins> {
 
 fn platform() -> Result<&'static Platform> {
     let key = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-    pins()?
-        .platforms
-        .get(&key)
-        .ok_or(Error::Runtime("no runtime is pinned for this system"))
+    pins()?.platforms.get(&key).ok_or(Error::Unsupported(
+        "no ONNX Runtime is pinned for this system",
+    ))
 }
 
 /// The license of the runtime, for `models status`.
@@ -144,7 +141,7 @@ pub(crate) fn install(data: &Path, step: &mut impl FnMut(&str, u64)) -> Result<(
     soyeht_platform::fs::ensure_private_dir(&directory(data)?)
         .map_err(|_| Error::Io(std::io::ErrorKind::PermissionDenied))?;
     step(ID, platform.wheel.size);
-    let wheel = download(&platform.wheel.url, platform.wheel.size as usize + SLACK)?;
+    let wheel = download(&platform.wheel.url, platform.wheel.size as usize + 1)?;
     if wheel.len() as u64 != platform.wheel.size || hex_digest(&wheel) != platform.wheel.sha256 {
         return Err(Error::ModelChecksum(ID));
     }
@@ -190,14 +187,54 @@ pub(crate) fn load(data: &Path) -> Result<Arc<Environment>> {
         })
     })?;
     let builder = ort::init_from(&path)
-        .map_err(|_| Error::Runtime("the runtime library is not one ort can use"))?;
+        // The cause is in the error's debug form (the system's own words), not in its display; it is
+        // read here and never kept, since it names the path.
+        .map_err(|error| Error::Runtime(why_not_opened(&format!("{error:?}"))))?;
     let environment = Arc::new(
         builder
             .build()
-            .map_err(|_| Error::Runtime("the runtime did not start"))?,
+            .map_err(|_| Error::Runtime("the runtime opened but did not start"))?,
     );
     *loaded = Some(Arc::clone(&environment));
     Ok(environment)
+}
+
+/// What a system said when it would not open the runtime's library, as a fixed sentence (the text
+/// itself can name a path, so it is never kept): the cause a person can act on.
+fn why_not_opened(said: &str) -> &'static str {
+    let said = said.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    if has(&[
+        "code signature",
+        "library load disallowed",
+        "not valid for use in process",
+        "different team",
+    ]) {
+        "the system refused the runtime library because of this program's code signature (library validation): only soyeht-avatar-build, signed with the disable-library-validation entitlement, may load it"
+    } else if has(&[
+        "no such file",
+        "cannot open shared object",
+        "not found",
+        "cannot find the file",
+    ]) && !has(&["symbol", "version `"])
+    {
+        "the runtime library, or a library it needs, is not there"
+    } else if has(&["glibc", "undefined symbol", "symbol not found", "version `"]) {
+        "the runtime library needs a newer system library than this system has"
+    } else if has(&[
+        "mach-o",
+        "wrong architecture",
+        "elf class",
+        "not a valid win32",
+        "bad image",
+        "invalid elf",
+    ]) {
+        "the runtime library is not built for this computer"
+    } else if has(&["symbol", "entry point", "api"]) {
+        "the runtime library is not the version this program uses"
+    } else {
+        "the runtime library could not be opened"
+    }
 }
 
 #[cfg(test)]
@@ -231,6 +268,34 @@ mod tests {
             // The files are named for what is kept, never a path.
             assert!(!platform.library.name.contains('/'), "{system}");
         }
+    }
+
+    #[test]
+    fn what_a_system_says_about_a_library_it_will_not_open_becomes_a_cause() {
+        let library_validation = "dlopen(/x/libonnxruntime.dylib, 0x0005): code signature in <ABC> 'libonnxruntime.dylib' not valid for use in process: library load disallowed by system policy";
+        assert!(why_not_opened(library_validation).contains("library validation"));
+        assert!(
+            why_not_opened(
+                "/x/libonnxruntime.so: cannot open shared object file: No such file or directory"
+            )
+            .contains("not there")
+        );
+        assert!(
+            why_not_opened(
+                "/lib/libstdc++.so.6: version `GLIBCXX_3.4.32' not found (required by /x)"
+            )
+            .contains("newer system library")
+        );
+        assert!(
+            why_not_opened(
+                "mach-o file, but is an incompatible architecture (have 'x86_64', need 'arm64')"
+            )
+            .contains("not built for this computer")
+        );
+        assert_eq!(
+            why_not_opened("something else"),
+            "the runtime library could not be opened"
+        );
     }
 
     #[test]

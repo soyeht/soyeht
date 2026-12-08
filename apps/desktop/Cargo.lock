@@ -5241,7 +5241,6 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac",
  "libc",
- "png 0.18.1",
  "sha2",
  "windows-sys 0.61.2",
 ]

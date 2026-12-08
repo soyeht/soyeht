@@ -71,15 +71,17 @@ Each layer depends only on the layers listed above it.
      them, the frames composited over the source, the mouth mesh and the package writer, which
      loads what it wrote with the loader of `soyeht-avatar`. It depends on the foundation and on
      `soyeht-avatar` (the one block that depends on another, since it writes that crate's format);
-     only `soyeht-cli` (`soyeht avatar build`, `models` and `check`) uses it, so the engine
-     links no ONNX runtime.
+     only `soyeht-cli`'s second program, `soyeht-avatar-build`, uses it: it is the one program that
+     loads the ONNX Runtime (a library the person installs) and, on a Mac, the one that carries the
+     `disable-library-validation` entitlement (ADR 0120); `soyeht` runs it as a sibling, as does the
+     engine, so neither links or loads the runtime.
    - `soyeht-service`: the service seam (ADR 0114), which renders and registers the launchd
      agent, systemd user unit or Task Scheduler task that starts the engine and the supervisor
      at login. Only the command line uses it; the engine does not register itself, and the Mac app
      registers the services by running the `soyeht` command line it carries in its bundle (ADR 0120).
 4. `engine/soyeht-engine`: assembles the crates above behind one local socket
-   and WebSocket API. The `soyeht-cli` binary uses protocol, platform, service, image and
-   avatar-build (its tests also use ptyd, store and avatar); the `soyeht-mcp` binary uses protocol, platform
+   and WebSocket API. The `soyeht-cli` crate has two programs: `soyeht` uses protocol, platform, process, service and
+   image, and `soyeht-avatar-build` uses avatar-build (its tests also use ptyd, store and avatar); the `soyeht-mcp` binary uses protocol, platform
    and skills. Neither depends on the engine crate.
 5. `apps/shared` (`SoyehtClient`): the shared Swift client. It holds the engine
    client, replicas, presentation policies, layout math and the theme. Put logic

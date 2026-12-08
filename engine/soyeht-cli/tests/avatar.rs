@@ -424,11 +424,44 @@ fn the_face_models_are_listed_and_neither_a_build_nor_a_check_of_a_face_runs_wit
         "",
     );
     assert!(ok, "{stderr}");
-    assert_eq!(
-        report["face"],
-        serde_json::json!({"checked": false, "reason": "model_missing"})
+    assert_eq!(report["face"]["checked"], false);
+    assert_eq!(report["face"]["reason"], "model_missing");
+    assert!(
+        report["face"]["detail"]
+            .as_str()
+            .is_some_and(|text| text.contains("models install"))
     );
     let (ok, _, stderr) = avatar(&data.0, &["models", "uninstall"], "");
     assert!(!ok);
     assert!(stderr.contains("avatar models status"), "{stderr}");
+}
+
+/// `soyeht` runs the program that finds faces from beside itself: with no such program next to it,
+/// a build says so with the kind the engine reads, and `check` still answers.
+#[test]
+fn soyeht_without_its_sibling_program_says_so_with_a_kind() {
+    let data = Scratch::new("avatar-build-cli");
+    let bin = data.0.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let alone = bin.join(Path::new(env!("CARGO_BIN_EXE_soyeht")).file_name().unwrap());
+    fs::copy(env!("CARGO_BIN_EXE_soyeht"), &alone).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(&alone)
+            .arg("--data-dir")
+            .arg(&data.0)
+            .arg("avatar")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let built = run(&["models", "status"]);
+    assert!(!built.status.success());
+    let said: Value = serde_json::from_slice(built.stderr.trim_ascii_end()).unwrap();
+    assert_eq!(said["kind"], "build_program_missing");
+    assert!(
+        said["error"]
+            .as_str()
+            .unwrap()
+            .contains("soyeht-avatar-build")
+    );
 }

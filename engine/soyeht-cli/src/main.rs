@@ -1,8 +1,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod args;
-mod avatar_build_commands;
 mod avatar_commands;
+mod avatar_program;
 mod commands;
 mod crash_commands;
 mod diagnostics_commands;
@@ -123,12 +123,7 @@ fn main() {
     match printed {
         Ok(output) => println!("{output}"),
         Err(error) => {
-            // A build that stopped says why with a stable kind, which the engine that started it reads.
-            let reported = match error.avatar_build_kind() {
-                Some(kind) => json!({"error":error.to_string(),"kind":kind}),
-                None => json!({"error":error.to_string()}),
-            };
-            eprintln!("{reported}");
+            eprintln!("{}", error.report());
             std::process::exit(1);
         }
     }

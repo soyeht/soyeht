@@ -1,5 +1,5 @@
 //! Reading a PNG into 8-bit RGBA: the one decoder the programs that look at a person's pictures
-//! share (the frame check of `soyeht-image` and the avatar build). The caller gives the longest
+//! share (the frame check and the avatar build). The caller gives the longest
 //! side it takes, so each keeps its own limit and none has a decoder of its own.
 
 use png::{ColorType, Decoder, Limits, Transformations};

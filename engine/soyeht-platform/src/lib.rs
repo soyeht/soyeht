@@ -46,7 +46,6 @@ pub mod library;
 pub mod local;
 pub mod log;
 pub mod net;
-pub mod png_decode;
 pub mod process;
 pub mod program;
 pub mod secret;

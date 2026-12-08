@@ -129,7 +129,8 @@ pub fn install(data: &Path, mut step: impl FnMut(&str, u64)) -> Result<()> {
         }
         step(model.id, model.bytes);
         let url = format!("{HOST}/{}", model.file);
-        let body = download(&url, (model.bytes as usize) + 1024)?;
+        // One byte more than pinned: a longer body fails the size check and is not kept.
+        let body = download(&url, (model.bytes as usize) + 1)?;
         if body.len() as u64 != model.bytes || hex_digest(&body) != model.sha256 {
             return Err(Error::ModelChecksum(model.id));
         }

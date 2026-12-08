@@ -15,7 +15,7 @@
 //! `avatar-builder` skill's, not this program's.
 
 use crate::args::{Flags, invalid};
-use crate::avatar_build_commands::{build_command, face_of, models_command};
+use crate::avatar_program::{face, run};
 use serde_json::{Value, json};
 use soyeht_cli::Result;
 use soyeht_image::{Edit, Picture, Rect, Vault};
@@ -48,8 +48,8 @@ pub fn execute(directory: PathBuf, args: &[String]) -> Result<Value> {
         ["frames"] => frames(),
         ["frame", rest @ ..] => frame(&directory, rest),
         ["check", rest @ ..] => check(&directory, rest),
-        ["build", rest @ ..] => build_command(&directory, rest),
-        ["models", rest @ ..] => models_command(&directory, rest),
+        ["build", rest @ ..] => run(&directory, "build", rest, Duration::from_secs(600)),
+        ["models", rest @ ..] => run(&directory, "models", rest, Duration::from_secs(1800)),
         ["key", "set", provider, rest @ ..] => set_key(&directory, provider, rest),
         ["key", "clear", provider, rest @ ..] => clear_key(&directory, provider, rest),
         _ => Err(invalid(USAGE)),
@@ -164,7 +164,7 @@ fn check(directory: &Path, rest: &[&str]) -> Result<Value> {
     let report = soyeht_image::check(&spec, frame, &source, &image, region)?;
     let mut checked = serde_json::to_value(report)?;
     // Whether a face is found in the frame: the build cannot use one where there is none.
-    checked["face"] = face_of(directory, Path::new(flags.required("--image")?));
+    checked["face"] = face(directory, Path::new(flags.required("--image")?));
     Ok(checked)
 }
 

@@ -56,9 +56,10 @@ LAYERS: dict[str, set[str]] = {
     **{block: set(FOUNDATION) for block in BLOCKS},
     "soyeht-vcs": {"soyeht-platform", "soyeht-process"},
     # The avatar build (ADR 0166, slice 9b): it writes the package that `soyeht-avatar` loads and
-    # checks it with that loader, so it depends on it; its program (`soyeht avatar build`) is the
-    # only user, and the engine starts that program rather than linking the ONNX runtime.
-    "soyeht-avatar-build": FOUNDATION | {"soyeht-avatar"},
+    # checks it with that loader, so it depends on it; it reads a picture with `soyeht-image`'s
+    # decoder, the one the frame check uses. Its program (`soyeht-avatar-build`) is the only user,
+    # and `soyeht` and the engine start that program rather than linking the ONNX runtime.
+    "soyeht-avatar-build": FOUNDATION | {"soyeht-avatar", "soyeht-image"},
     # The service seam (ADR 0114): registers the engine and the supervisor with the system's
     # service manager. Only the command line uses it; the engine does not register itself.
     "soyeht-service": set(FOUNDATION),
@@ -70,6 +71,9 @@ LAYERS: dict[str, set[str]] = {
         "soyeht-ptyd",
         "soyeht-service",
         "soyeht-store",
+        # `soyeht avatar build`, `models` and the face of `check` run `soyeht-avatar-build`, a
+        # second program of this crate, through the bounded runner (ADR 0166, 0120).
+        "soyeht-process",
         # `soyeht avatar build` loads, validates and writes packages with the same crate the
         # desktop draws from (ADR 0166).
         "soyeht-avatar",
