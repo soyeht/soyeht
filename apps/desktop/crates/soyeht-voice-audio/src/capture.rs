@@ -1,0 +1,81 @@
+//! What the microphone's callback does with a buffer: mix the channels down to one and bring the
+//! rate to the models' 16 kHz.
+
+use crate::resample::Resampler;
+use cpal::{FromSample, Sample};
+use soyeht_voice::SAMPLE_RATE;
+
+/// The microphone's buffers, as mono samples at 16 kHz.
+pub(crate) struct Capture {
+    channels: usize,
+    /// None when the device already runs at 16 kHz.
+    resampler: Option<Resampler>,
+    mono: Vec<f32>,
+}
+
+impl Capture {
+    pub(crate) fn new(channels: u16, rate: u32) -> Self {
+        let target = SAMPLE_RATE as u32;
+        Self {
+            channels: usize::from(channels.max(1)),
+            resampler: (rate != target).then(|| Resampler::new(rate, target)),
+            mono: Vec::new(),
+        }
+    }
+
+    /// The 16 kHz samples that one buffer of interleaved frames completes.
+    pub(crate) fn push<T>(&mut self, interleaved: &[T]) -> Vec<f32>
+    where
+        T: Sample + Copy,
+        f32: FromSample<T>,
+    {
+        self.mono.clear();
+        for frame in interleaved.chunks_exact(self.channels) {
+            let sum: f32 = frame.iter().map(|sample| sample.to_sample::<f32>()).sum();
+            self.mono.push(sum / self.channels as f32);
+        }
+        match self.resampler.as_mut() {
+            Some(resampler) => resampler.process(&self.mono),
+            None => self.mono.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_channels_are_their_mean_and_a_16_khz_device_is_not_resampled() {
+        let mut capture = Capture::new(2, 16_000);
+        assert_eq!(
+            capture.push(&[0.5_f32, 0.1, -0.5, -0.1, 0.2, 0.2]),
+            [0.3, -0.3, 0.2]
+        );
+    }
+
+    #[test]
+    fn integer_samples_are_scaled_to_the_range_of_the_models() {
+        let mut capture = Capture::new(1, 16_000);
+        let out = capture.push(&[i16::MAX, i16::MIN, 0]);
+        assert!((out[0] - 1.0).abs() < 1e-3 && (out[1] + 1.0).abs() < 1e-3 && out[2] == 0.0);
+        let unsigned = capture.push(&[u16::MAX / 2 + 1, 0_u16]);
+        assert!(unsigned[0].abs() < 1e-3 && (unsigned[1] + 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_buffer_that_ends_in_half_a_frame_drops_the_half() {
+        let mut capture = Capture::new(2, 16_000);
+        assert_eq!(capture.push(&[0.2_f32, 0.4, 0.9]), [0.3]);
+    }
+
+    #[test]
+    fn a_48_khz_microphone_comes_out_at_a_third_of_the_samples() {
+        let mut capture = Capture::new(1, 48_000);
+        let mut count = 0;
+        for _ in 0..100 {
+            count += capture.push(&[0.1_f32; 480]).len();
+        }
+        assert!((count as i64 - 16_000).abs() < 60, "{count}");
+    }
+}

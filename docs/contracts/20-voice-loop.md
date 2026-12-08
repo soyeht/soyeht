@@ -1,18 +1,22 @@
 # Contract 20 · The voice loop
 
-Status: v1, slice 7 of ADR 0166 (the Apple clients; section 6 is slice 11, the pane that uses the loop; the Windows and Linux app implements the same rules in
-slice 8a). The slice lands in three changes: this one holds the specification (sections 1 to 3: the policy, the
-vectors and the pure rules, `VoiceTurnMachine`, `SpeechText`, `SentenceChunker`, `ReplyFeed` and `HeardSpeech` in
-`apps/shared`); the second adds the two optional models (`VoiceModelCatalogue` in `apps/dictation`); the third
-adds the audio session and `VoiceLoopController`. Section 4 says what those two must do, and lands as code with
-them. Vectors: `contracts/vectors/voice-turns.json` and `contracts/vectors/speech-text.json`, written by
-`contracts/voice_vectors.py`. Numbers: the `voice` group of `x-clientPolicy` in `contracts/protocol.json`
-(`ClientPolicy.voice...` in Swift, `client_policy::VOICE_...` in Rust).
+Status: v1, slice 7 of ADR 0166 (the Apple clients) and slice 8a (the Windows and Linux app). The Apple
+slice landed in three changes: the specification (sections 1 to 3: the policy, the vectors and the pure rules,
+`VoiceTurnMachine`, `SpeechText`, `SentenceChunker`, `ReplyFeed` and `HeardSpeech` in `apps/shared`); the two
+optional models (`VoiceModelCatalogue` in `apps/dictation`); and the audio session and `VoiceLoopController`.
+Section 4 says what the models and the audio must do on the Apple clients, section 5 what the front end of the
+models shares with every client, section 6 the avatar pane on the Apple clients (slice 11), section 7 what the
+Windows and Linux app does, section 8 privacy. Vectors:
+`contracts/vectors/voice-turns.json`, `contracts/vectors/speech-text.json` and
+`contracts/vectors/voice-front-end.json`, written by `contracts/voice_vectors.py`. Numbers: the `voice` group of
+`x-clientPolicy` in `contracts/protocol.json` (`ClientPolicy.voice...` in Swift, `client_policy::VOICE_...` in
+Rust).
 
-The Rust implementation of sections 1 to 3 is the `soyeht-voice` crate of the desktop workspace
-(`apps/desktop/crates/soyeht-voice`, slice 8a of ADR 0166): it passes both vector files, and it sits on the
-client's Markdown parser because the speech text is read from it. The audio, the models and the controller
-of the Windows and Linux app are not in it.
+The Rust implementation of sections 1 to 3 and 5 is the `soyeht-voice` crate of the desktop workspace
+(`apps/desktop/crates/soyeht-voice`, slice 8a of ADR 0166): it passes the three vector files, and it sits on the
+client's Markdown parser because the speech text is read from it. The same crate holds the loop that drives the
+rules (section 7); the audio and the models are two crates of their own, `soyeht-voice-audio` and
+`soyeht-voice-models`.
 
 The loop runs in the client that has the microphone and speaker. Speech is recognised and spoken on that
 device; only text crosses the wire, as the person's next prompt and the agent's reply. This contract adds
@@ -238,11 +242,11 @@ holds objects of `text` and `start` in seconds, the words of the sentence playin
 The feed of a case is made new for it, and so is each chunker. A no-break space in a case is written as its
 escape.
 
-## 4. The client (lands with the second and third changes)
+## 4. The Apple clients
 
-This section says what the models and the audio of the Apple clients must do; the code arrives with those
-changes (the catalogue of the models, `VoiceAudio` and `VoiceLoopController`), and so does the list of privacy
-strings in `docs/app-store.md` that section 5 names.
+This section says what the models and the audio of the Apple clients do: the catalogue of the models
+(`VoiceModelCatalogue`), `VoiceAudio` and `VoiceLoopController`, and the list of privacy strings in
+`docs/app-store.md` that section 8 names.
 
 `VoiceActivityDetecting` (the speech probability of a 512-sample frame at 16 kHz) and `EndOfTurnDetecting`
 (whether the last 8 seconds of the turn are a finished turn) are the two model seams, listed in the
@@ -291,13 +295,42 @@ heard, with the voice's own word or phoneme timings when it has them). The pane 
 avatar with its identity (`replyUpdated`), and says when a turn's reply ended with nothing to say
 (`replyEnded`); it is told when the person's turn goes out and when a reply is no longer wanted.
 
-## 5. Privacy
+## 5. The front end of the models (`voice-front-end.json`)
 
-The strings and the privacy answers of the apps must change **before the avatar pane ships**; nothing is wired
-to the interface in this slice, so they are not changed here. The microphone is open from the start of a
-conversation to its end, not while a button is held, and where on-device recognition is not supported a probe
-sends audio to the system's recognition service. `docs/app-store.md` ("The voice loop: strings and answers to
-change before the avatar pane ships", added with the third change) lists what to change.
+Between the microphone and the two models every client does the same few things, and they are a vector file
+that each passes. Time is the audio's: nothing here reads a clock.
+
+- **Frames.** The microphone's samples are mono floats at 16 kHz (`sampleRate`), cut into frames of `frameMs`
+  (512 samples), however the buffers that bring them are cut: a frame is complete only with all its samples, and
+  the samples left over wait for the next buffer. A frame is stamped with the time its audio ended, in whole
+  milliseconds from the start of the stream (`samples counted * 1000 / sampleRate`, rounded down), and carries its
+  loudness, the root of the mean of the squares of its samples.
+- **The last eight seconds.** The front end keeps the last `turnWindowSeconds` of the samples of whole frames,
+  oldest first (a stream shorter than that gives what it has). The end-of-turn model reads them, and a
+  recognizer that starts late is given the audio from before it started.
+- **What the end-of-turn model reads.** Eight seconds exactly: the last eight seconds of the turn, the newest
+  audio last, with zeros in front when the turn is shorter.
+- **The loudness detector** is the floor of the voice-activity catalogue: it needs no model. For each frame, the
+  level is `20 log10(max(rms, 1e-6))` decibels. The estimate of the room is the lower of that level and the
+  estimate before it plus `energyRiseDb`, and it starts at the first level; a level at or below
+  `energySilenceDb` is not speech, whatever the room; otherwise the probability is
+  `(level - room - energyMarginDb) / energySpanDb`, from 0 to 1. It forgets the room when a stream starts.
+- **A model that cannot answer is not a silence.** A voice-activity model that answers with an error (a frame
+  of another size, a failure, a number that is not a probability: a NaN, or one below 0 or above 1) is
+  reported once for the stream, and the loudness detector, starting at the frame the model failed on, reads
+  that frame and the rest of the stream; the next stream starts with the model again. An end-of-turn model
+  that fails ends the turn at the pause, and says so.
+- **The envelope of what plays** is the loudness of the `levelWindowMs` of the sentence's samples that start at the
+  playback position, 0 outside the audio, for a position that is not a number or is negative, and for a sample
+  rate of 0.
+
+The file holds `tolerance` (the difference between two floats that is no difference) and seven groups, each a
+list of cases whose keys are all read: `frames` (a case names `segments`, `chunks` that cut them into buffers
+in turn, and the `expect`ed `at` and `level` of each frame), `energy` (the probability of each frame),
+`window`, `paddedTurn`, `fallback` (a script of `model` answers, a number or `"fail"`, and `streams`, each with
+the frame the failure was reported on), `probabilities` and `envelope`. Samples are not written out: a segment
+is a `constant`, an `alternating` sign, a `sine` (amplitude and step) or a `ramp` (start and step) of `count`
+samples, which every client expands the same way.
 
 ## 6. The avatar pane on the Apple clients (slice 11)
 
@@ -381,3 +414,78 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
 - Not in this version: the turn a person spoke that the engine does not take (the problem line shows it, as
   for any request; telling the loop that its wait is over is the loop's own business); the mouth follows the loudness of the
   sentence, as on the Apple clients.
+
+## 7. The Windows and Linux app
+
+The loop is `VoiceLoop` of `soyeht-voice`; it runs on a thread of its own, and a person's pane drives it as
+`VoiceLoopController` is driven on Apple: `start` and `start_speaking` (which listens to nobody: no permission, no
+microphone and no recognizer, so the avatar only speaks what the agent says, and a key stops it), `reply_updated`
+with the message's identity, `reply_ended`, `turn_refused` (the agent did not take the person's turn: the wait ends
+and the reason is the status's `failure`), `interrupt` and `stop`. None of them waits: `start` returns at once, the
+recognizer's permission and the microphone's opening are waited for on the loop's thread, and a refusal leaves the
+loop off with its reason in `LoopStatus::failure`; dropping the loop does not wait either (its thread closes the
+devices and ends). The person's turn and the cancelled reply come back through hooks that run on the loop's
+thread, as does `on_change`, which asks the pane for a redraw (at most once for each event the loop handles) when
+what the stage reads (`LoopStatus`: state, phase, levels, the sentence playing and its position, the failure)
+changed. Its brain is an event-driven core that holds the turn machine, the front end, the recognizer, the reply
+feed and the queue of sentences, and calls out through four traits, so a test (or slice 8b of ADR 0166, the
+providers) replaces any of them: `Microphone` and `Speaker` (`soyeht-voice-audio` implements them), a
+`SpeechRecognizing` that starts one `SpeechRecognizer` for each turn or probe, and a `SpeechSynthesizing` that
+makes the audio of a sentence. The rules of section 2 and 3 are the same; what differs is below.
+
+- **Half duplex.** The Windows and Linux app starts the machine with `halfDuplex` (`VoiceLoopOptions::half_duplex`):
+  nothing there cancels the echo of the loudspeaker, so the microphone is not heard while the avatar speaks,
+  headphones are recommended, and a key or a click (`interrupt`) is what stops the avatar. Full-duplex barge-in
+  is Apple's.
+- **One owner of the audio.** The loop owns the microphone, and feeds the recognizer: when the machine asks for a
+  recognizer, the loop starts it and gives it the samples from `fromMs` (the pre-roll) up to the frame it is on,
+  then every frame, until the turn ends (`finish`) or is dropped (`cancel`). There is no dictation on the
+  microphone, so the Apple rules for a foreign capture have no counterpart here.
+- **The same waits.** A voice that finishes after the person began to talk is held with its audio and is not made
+  again; the voice works on the sentence after the one playing; a sentence that cannot be made is reported and the
+  next one is spoken; a thread that cannot start ends the sentence with a failure and does not hang the loop;
+  `stop` does not cancel the agent's work; a microphone that delivers nothing for `watchdogMs` (or nothing at all
+  for `firstBufferMs` of the start) ends the loop with the reason, and a wake of the loop that is later than the
+  limit starts the count again (the machine's own sleep is not the microphone's silence).
+- **The models.** Silero VAD 6.2.1 (MIT) and Smart Turn 3.2 (BSD-2-Clause) are the **ONNX files** of the same
+  versions the Apple clients run as CoreML models, which are not the same files, run by the ONNX Runtime 1.32.0
+  (MIT) through `ort`:
+
+  | Model | Reads | Answers |
+  | --- | --- | --- |
+  | Silero VAD, `silero_vad.onnx` | the 64 samples of the frame before and the 512 of this one, and its state of 2 x 128 | the probability, and the next state |
+  | Smart Turn, `smart-turn-v3.2-cpu.onnx` (int8) | the 80 x 800 log-mel features of the eight seconds (Whisper's feature extractor, in Rust) | the probability that the turn is finished; above `endOfTurnThreshold` it is |
+
+  Each file is fetched at a pinned address (the commit of the project's repository, the commit of the model
+  repository) and kept only if it has the size and the SHA-256 of `soyeht_voice_models::catalogue`; the runtime
+  is the project's own wheel for the system (Windows and Linux, x86-64 and Arm64) on the Python Package Index,
+  checked as a whole, of which only the library, its license and its notices are kept. All of it is opt-in
+  (`VoiceModelStore::install`: nothing is fetched before the person asks), is kept in a folder the caller names,
+  and loads from disk with no network. The runtime is loaded at run time from its full path (`ort`'s
+  `load-dynamic`), so a build of the app needs none and a runtime that the system ships is never taken for it. A
+  runtime that is not installed or will not load, or a model that is not installed, leaves the floor in its
+  place (the loudness detector; the pause alone) with a sentence for the person
+  (`load_installed_models`), as on Apple. The log-mel features are checked against the models' own Python code
+  (`tests/data/onnx_reference.json`, written by `tests/data/reference.py`), and an ignored test runs both real
+  models against it.
+- **The audio** is `soyeht-voice-audio`, through cpal (WASAPI on Windows, ALSA on Linux, where PipeWire and
+  PulseAudio answer through their ALSA plug-in): the default input and output devices, each stream on a thread of
+  its own, the microphone mixed down to mono and brought to 16 kHz, a voice brought to the loudspeaker's rate by
+  a windowed-sinc resampler, a loudspeaker that opens at the first sentence and stays open until `stop`. The
+  system's refusal of the microphone, a missing device and a stream that stops are `AudioError`s with fixed
+  texts. No echo cancellation is attempted in this slice.
+
+## 8. Privacy
+
+The strings and the privacy answers of the apps must change **before the avatar pane ships**; nothing is wired
+to the interface in this slice, so they are not changed here. The microphone is open from the start of a
+conversation to its end, not while a button is held, and where on-device recognition is not supported a probe
+sends audio to the system's recognition service. `docs/app-store.md` ("The voice loop: strings and answers to
+change before the avatar pane ships", added with the third change) lists what to change.
+
+On the Windows and Linux app the microphone is open in the same way, while the loop runs, and nothing leaves
+the machine in this slice: the two models run on the device, and the only requests are the downloads of their
+files, which the person asks for (the addresses of `soyeht_voice_models::catalogue`, and nothing about the
+person in them). A recognizer or a voice that sends audio or text to a provider (slice 8b) says so where the
+person chooses it. Windows asks the person in its microphone privacy setting, and a Linux account needs access to
+its sound devices: the app reports a refusal as `AudioError::Denied` and does not work around it.

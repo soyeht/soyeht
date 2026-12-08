@@ -30,6 +30,26 @@ pub enum VoiceTurnPhase {
     Probing,
 }
 
+/// The four states the phases fall into, for the stage and the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceTurnState {
+    Idle,
+    Listening,
+    Thinking,
+    Speaking,
+}
+
+impl VoiceTurnPhase {
+    pub fn state(self) -> VoiceTurnState {
+        match self {
+            Self::Off => VoiceTurnState::Idle,
+            Self::Waiting | Self::Hearing | Self::Deciding => VoiceTurnState::Listening,
+            Self::Finalizing | Self::WaitingReply | Self::ProbingWait => VoiceTurnState::Thinking,
+            Self::Playing | Self::Probing => VoiceTurnState::Speaking,
+        }
+    }
+}
+
 /// What reaches the machine. Time is not an input of its own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VoiceTurnInput<'a> {

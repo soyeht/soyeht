@@ -1,0 +1,22 @@
+//! The microphone and the loudspeaker of the voice loop on the Windows and Linux app (ADR 0166,
+//! slice 8a), through cpal: WASAPI on Windows, ALSA on Linux. The loop (`soyeht-voice`) names what it
+//! needs as `Microphone` and `Speaker`; this crate is the one place that talks to the system's
+//! audio, behind the same two types on every system. A system that has no audio the app can use
+//! answers `AudioError::Unsupported`.
+//!
+//! Half duplex: nothing here cancels the echo of the loudspeaker, so the loop does not listen while
+//! the avatar speaks (`VoiceLoopOptions::half_duplex`), and headphones are recommended.
+//!
+//! What cpal asks to stay on one thread (a stream) stays on a thread of this crate's own, so the
+//! two types are `Send` and the loop may own them.
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+mod capture;
+mod device;
+mod microphone;
+mod playback;
+mod resample;
+mod speaker;
+
+pub use microphone::CpalMicrophone;
+pub use speaker::CpalSpeaker;
