@@ -179,16 +179,21 @@ fn a_recognizer_that_fails_in_a_pause_still_gives_the_turn_its_words() {
 }
 
 #[test]
-fn a_model_that_fails_to_answer_ends_the_turn_at_the_pause_and_says_so() {
-    let model = Arc::new(ScriptedEndOfTurn {
-        complete: AtomicBool::new(false),
-        fails: AtomicBool::new(true),
-        panics: AtomicBool::new(false),
-    });
-    let mut rig = Rig::started_with(VoiceTurnConfig::default(), model);
-    rig.talk_then_pause("hello");
-    assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
-    assert!(rig.failure().unwrap().contains("voice model failed"));
+fn a_model_that_fails_or_panics_ends_the_turn_at_the_pause_and_says_so() {
+    for (fails, panics, said) in [
+        (true, false, "voice model failed"),
+        (false, true, "stopped unexpectedly"),
+    ] {
+        let model = Arc::new(ScriptedEndOfTurn {
+            complete: AtomicBool::new(false),
+            fails: AtomicBool::new(fails),
+            panics: AtomicBool::new(panics),
+        });
+        let mut rig = Rig::started_with(VoiceTurnConfig::default(), model);
+        rig.talk_then_pause("hello");
+        assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
+        assert!(rig.failure().unwrap().contains(said), "{said}");
+    }
 }
 
 #[test]
@@ -273,16 +278,24 @@ fn a_reply_that_comes_while_the_person_talks_is_held_made_once_and_spoken_when_t
 
 #[test]
 fn a_sentence_that_cannot_be_made_is_reported_and_the_next_one_is_spoken() {
-    let mut rig = Rig::new();
-    *rig.voice.fail_on.lock().unwrap() = Some("First sentence is fine, it is long.".to_owned());
-    rig.start().unwrap();
-    rig.replied(
-        "First sentence is fine, it is long. Second sentence follows right after that.",
-        true,
-        "m",
-    );
-    assert_eq!(rig.played(), 1);
-    assert_eq!(rig.failure().as_deref(), Some("scripted"));
+    // A voice that fails, and one that panics on its worker thread: the loop is answered either way.
+    for (panics, said) in [
+        (false, "scripted"),
+        (true, "The voice stopped unexpectedly."),
+    ] {
+        let mut rig = Rig::new();
+        let sentence = Some("First sentence is fine, it is long.".to_owned());
+        *rig.voice.fail_on.lock().unwrap() = sentence.clone().filter(|_| !panics);
+        *rig.voice.panic_on.lock().unwrap() = sentence.filter(|_| panics);
+        rig.start().unwrap();
+        rig.replied(
+            "First sentence is fine, it is long. Second sentence follows right after that.",
+            true,
+            "m",
+        );
+        assert_eq!(rig.played(), 1);
+        assert_eq!(rig.failure().as_deref(), Some(said));
+    }
 }
 
 #[test]
