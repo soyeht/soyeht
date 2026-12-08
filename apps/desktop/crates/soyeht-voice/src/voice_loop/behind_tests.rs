@@ -1,8 +1,8 @@
 //! A loop whose thread is busy elsewhere, or gone, while the pane and the devices go on talking to it: what waits
 //! in its mailbox is the latest of each message, the microphone's buffers are the only thing dropped, a stop is
-//! never lost, and a loop that cannot be built or dies, says so.
+//! never lost, and a loop that cannot be built or dies says so.
 
-use super::core::Event;
+use super::core::{Event, VOICE_PANICKED};
 use super::fakes::*;
 use super::tests::eventually;
 use super::*;
@@ -176,10 +176,7 @@ fn ports_that_cannot_be_built_are_the_failure_and_the_loop_stays_off() {
 fn a_loop_whose_thread_panics_is_off_with_a_failure_and_the_pane_is_told() {
     let status = status_of_a_loop_that_ended(|| panic!("a model panicked"));
     assert_eq!(status.phase, VoiceTurnPhase::Off);
-    assert_eq!(
-        status.failure.as_deref(),
-        Some("The voice stopped unexpectedly.")
-    );
+    assert_eq!(status.failure.as_deref(), Some(LOOP_DIED));
 }
 
 #[test]
@@ -192,6 +189,40 @@ fn a_hook_that_panics_on_a_thread_that_is_dying_does_not_abort_the_process() {
         hooks_that_notice(|| panic!("the pane's hook failed")),
     )
     .unwrap();
-    eventually(|| handle.status().failure.as_deref() == Some("The voice stopped unexpectedly."));
+    eventually(|| handle.status().failure.as_deref() == Some(LOOP_DIED));
     assert_eq!(handle.status().phase, VoiceTurnPhase::Off);
+}
+
+#[test]
+fn a_voice_that_panics_on_the_real_worker_thread_is_logged_reported_and_the_next_sentence_is_spoken()
+ {
+    // The loop as the app runs it: its own thread, and the worker threads that `Threads` starts. The
+    // log of this process goes to a file, for the line to be read.
+    let folder = std::env::temp_dir().join(format!("soyeht-voice-panic-{}", std::process::id()));
+    let log = folder.join("voice.log");
+    soyeht_platform::log::to_file(&log).unwrap();
+    let fakes = Fakes::new();
+    *fakes.voice.panic_on.lock().unwrap() = Some("First sentence is fine, it is long.".to_owned());
+    let ports = fakes.ports();
+    let handle = VoiceLoop::spawn(
+        move || Ok(ports),
+        VoiceLoopOptions::half_duplex(),
+        hooks_that_notice(|| {}),
+    )
+    .unwrap();
+    handle.start_speaking();
+    eventually(|| handle.status().phase == VoiceTurnPhase::Waiting);
+    handle.reply_updated(
+        "First sentence is fine, it is long. Second sentence follows right after that.",
+        true,
+        "m",
+    );
+    // The sentence that died answered the loop, which went on to the next and spoke it.
+    eventually(|| fakes.speaker.lock().unwrap().played.len() == 1);
+    let status = handle.status();
+    assert_eq!(status.failure.as_deref(), Some(VOICE_PANICKED));
+    assert_ne!(status.phase, VoiceTurnPhase::Off);
+    eventually(|| {
+        std::fs::read_to_string(&log).is_ok_and(|lines| lines.contains("voice.work_panicked"))
+    });
 }

@@ -81,12 +81,12 @@ impl LoopCore {
         let failed = mailbox.clone();
         let started = self.spawner.spawn(Box::new(move || {
             let result = guarded("synthesis", || voice.synthesize(&sentence, &cancel))
-                .unwrap_or_else(|| Err(SpeechError("The voice stopped unexpectedly.".to_owned())))
+                .unwrap_or_else(|| Err(SpeechError(VOICE_PANICKED.to_owned())))
                 .map(Arc::new);
             mailbox.post(Event::Synthesized { job, result });
         }));
         if !started {
-            let reason = SpeechError("The voice could not start.".to_owned());
+            let reason = SpeechError(VOICE_THREAD_FAILED.to_owned());
             failed.post(Event::Synthesized {
                 job,
                 result: Err(reason),

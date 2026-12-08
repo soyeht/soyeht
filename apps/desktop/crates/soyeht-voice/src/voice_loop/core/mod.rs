@@ -15,11 +15,19 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// What the person is told when a worker fails, one text for each way it can: the voice that panics on a
+/// sentence, the voice's thread that cannot start, the end-of-turn model that panics and its thread
+/// that cannot start. (The loop's own thread dying is `LOOP_DIED`.)
+pub(super) const VOICE_PANICKED: &str = "The voice stopped while making a sentence.";
+pub(super) const VOICE_THREAD_FAILED: &str = "The voice could not start.";
+pub(super) const END_OF_TURN_PANICKED: &str = "The end-of-turn check stopped unexpectedly.";
+pub(super) const END_OF_TURN_THREAD_FAILED: &str = "The end-of-turn check could not start.";
+
 /// Runs work of a worker thread (a voice, the end-of-turn model). A panic is caught, logged by its kind
 /// (never its message, which can carry a path or a sentence) and given back as `None`, so the loop is
 /// always answered: a worker that died without a word would leave the loop waiting for ever.
 pub(super) fn guarded<T>(what: &str, work: impl FnOnce() -> T) -> Option<T> {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+    match soyeht_platform::crash::caught(work) {
         Ok(answer) => Some(answer),
         Err(panic) => {
             drop(panic);
@@ -689,15 +697,12 @@ impl LoopCore {
         let (model, mailbox) = (self.end_of_turn.clone(), self.mailbox.clone());
         let failed = mailbox.clone();
         let started = self.spawner.spawn(Box::new(move || {
-            let result =
-                guarded("end_of_turn", || model.is_complete(&window)).unwrap_or_else(|| {
-                    let reason = "The end-of-turn check stopped unexpectedly.".to_owned();
-                    Err(ModelError::Prediction(reason))
-                });
+            let result = guarded("end_of_turn", || model.is_complete(&window))
+                .unwrap_or_else(|| Err(ModelError::Prediction(END_OF_TURN_PANICKED.to_owned())));
             mailbox.post(Event::EndOfTurn { epoch, id, result });
         }));
         if !started {
-            let reason = "The end-of-turn check could not start.".to_owned();
+            let reason = END_OF_TURN_THREAD_FAILED.to_owned();
             failed.post(Event::EndOfTurn {
                 epoch,
                 id,

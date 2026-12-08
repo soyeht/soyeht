@@ -423,6 +423,7 @@ impl Rig {
 
 /// The fake devices of a loop that runs on its own thread, and the handles a test reads them through.
 pub(super) struct Fakes {
+    pub(super) voice: Arc<FakeVoice>,
     pub(super) mic: Arc<Mutex<MicState>>,
     pub(super) speaker: Arc<Mutex<SpeakerState>>,
     pub(super) recognizers: Arc<Mutex<Recognizers>>,
@@ -432,6 +433,7 @@ pub(super) struct Fakes {
 impl Fakes {
     pub(super) fn new() -> Self {
         Self {
+            voice: Arc::default(),
             mic: Arc::default(),
             speaker: Arc::default(),
             recognizers: Arc::default(),
@@ -445,7 +447,7 @@ impl Fakes {
             microphone: Box::new(FakeMic(self.mic.clone())),
             speaker: Box::new(FakeSpeaker(self.speaker.clone())),
             recognizing: Box::new(FakeRecognizing(self.recognizers.clone())),
-            synthesizer: Arc::new(FakeVoice::default()),
+            synthesizer: self.voice.clone(),
             activity: Box::new(ScriptedActivity(self.level.clone())),
             end_of_turn: Arc::new(SilenceEndOfTurn),
         }

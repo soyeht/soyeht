@@ -1,7 +1,7 @@
 //! The loop on fake ports (`fakes`): each wait of the Swift controller it mirrors, without a clock or a
 //! device.
 
-use super::core::Event;
+use super::core::{Event, VOICE_PANICKED};
 use super::fakes::*;
 use super::*;
 use crate::front_end::{FRAME_SAMPLES, SilenceEndOfTurn};
@@ -279,10 +279,7 @@ fn a_reply_that_comes_while_the_person_talks_is_held_made_once_and_spoken_when_t
 #[test]
 fn a_sentence_that_cannot_be_made_is_reported_and_the_next_one_is_spoken() {
     // A voice that fails, and one that panics on its worker thread: the loop is answered either way.
-    for (panics, said) in [
-        (false, "scripted"),
-        (true, "The voice stopped unexpectedly."),
-    ] {
+    for (panics, said) in [(false, "scripted"), (true, VOICE_PANICKED)] {
         let mut rig = Rig::new();
         let sentence = Some("First sentence is fine, it is long.".to_owned());
         *rig.voice.fail_on.lock().unwrap() = sentence.clone().filter(|_| !panics);
