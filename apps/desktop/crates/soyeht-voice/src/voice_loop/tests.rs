@@ -656,14 +656,17 @@ fn only_the_microphone_is_dropped_when_the_mailbox_is_full() {
     assert!(matches!(events.try_recv(), Ok(Event::Samples { .. })));
 }
 
-/// A loop whose thread is held in its first redraw while the microphone fills the mailbox, as a
-/// voice or a device that blocks it would hold it; `release` lets it go on.
-fn loop_held_behind_a_full_mailbox() -> (
+/// The loop, what its fake microphone and recognizers saw, and the way to let it go on.
+type HeldLoop = (
     VoiceLoop,
     Arc<Mutex<MicState>>,
     Arc<Mutex<Recognizers>>,
     mpsc::Sender<()>,
-) {
+);
+
+/// A loop whose thread is held in its first redraw while the microphone fills the mailbox, as a
+/// voice or a device that blocks it would hold it; `release` lets it go on.
+fn loop_held_behind_a_full_mailbox() -> HeldLoop {
     let (release, held) = mpsc::channel::<()>();
     let mic: Arc<Mutex<MicState>> = Arc::default();
     let ported = mic.clone();
