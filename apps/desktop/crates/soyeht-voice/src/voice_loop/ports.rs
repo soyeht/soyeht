@@ -211,6 +211,13 @@ pub trait SpeechRecognizer: Send {
     fn finish(&mut self);
     /// Drop what was heard; say nothing more.
     fn cancel(&mut self);
+    /// How long, in milliseconds, this recognizer needs after `finish` to say its final text, when
+    /// that is more than the loop's `finalize_timeout_ms`: one that reads the whole turn at its end
+    /// takes longer for a longer turn. The loop waits that long, and shows a failure when the
+    /// text does not come.
+    fn final_wait_ms(&self) -> Option<i64> {
+        None
+    }
 }
 
 /// Told to a voice that its sentence is no longer wanted.

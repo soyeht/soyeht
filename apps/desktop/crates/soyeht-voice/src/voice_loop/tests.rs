@@ -80,18 +80,89 @@ fn the_recognizer_is_given_the_audio_from_before_the_voice_and_then_every_frame(
     assert_eq!(recognizer.lock().unwrap().fed.len(), fed);
 }
 
-#[test]
-fn the_last_partial_text_is_used_when_the_recognizer_never_finishes() {
+/// A loop that gives a recognizer 300 ms after the end of a turn for its final text.
+fn rig_with_a_short_finalize_wait() -> Rig {
     let turn = VoiceTurnConfig {
         finalize_timeout_ms: 300,
         ..VoiceTurnConfig::default()
     };
-    let mut rig = Rig::started_with(turn, Arc::new(SilenceEndOfTurn));
+    Rig::started_with(turn, Arc::new(SilenceEndOfTurn))
+}
+
+#[test]
+fn the_last_partial_text_is_used_when_the_recognizer_never_finishes() {
+    let mut rig = rig_with_a_short_finalize_wait();
     rig.talk_then_pause("open the file");
     assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
     rig.hear(12, 0.1);
     assert_eq!(rig.turns()[0].text, "open the file");
     assert!(rig.recognizer().lock().unwrap().cancelled);
+    // The words were not lost, so the person is not told they were.
+    assert_eq!(rig.failure(), None);
+}
+
+#[test]
+fn a_turn_whose_recognizer_gives_nothing_in_time_is_lost_with_a_failure_shown() {
+    let mut rig = rig_with_a_short_finalize_wait();
+    rig.hear(3, 0.9);
+    rig.hear(11, 0.1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
+    rig.hear(12, 0.1);
+    assert!(rig.turns().is_empty());
+    assert_eq!(
+        rig.failure().as_deref(),
+        Some("The recognizer did not answer in time, so what you said was lost.")
+    );
+}
+
+/// Speech while the agent thinks: a recognizer listens (a probe), the person pauses, and it is told to finish.
+fn a_probe_that_is_finishing(final_wait: Option<i64>) -> Rig {
+    let mut rig = Rig::started();
+    rig.say("run the tests");
+    rig.hear(11, 0.9);
+    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
+    rig.recognizer().lock().unwrap().final_wait = final_wait;
+    // What it has heard so far is a listener's noise, which does not take the turn.
+    rig.recognized(SpeechEvent::Partial("mhm".to_owned()));
+    rig.hear(11, 0.1);
+    assert!(rig.recognizer().lock().unwrap().finished, "told to finish");
+    rig
+}
+
+#[test]
+fn a_probe_waits_for_a_recognizer_that_asked_for_more_time_and_is_dropped_with_a_failure_when_it_did_not()
+ {
+    // Past the probe's own limit (1.5 s), 60 frames of 32 ms later, the words still come.
+    let mut rig = a_probe_that_is_finishing(Some(5_000));
+    rig.hear(60, 0.1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
+    rig.recognized(SpeechEvent::Final("stop that".to_owned()));
+    // The late words took the turn, as the words of a probe that is not late do.
+    assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
+    assert_eq!(rig.failure(), None);
+    // One that asked for nothing is dropped at the limit, and the person is told.
+    let mut rig = a_probe_that_is_finishing(None);
+    rig.hear(60, 0.1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
+    assert_eq!(rig.turns().len(), 1);
+    assert!(
+        rig.failure()
+            .is_some_and(|failure| failure.contains("did not answer in time"))
+    );
+}
+
+#[test]
+fn a_recognizer_that_asks_for_more_time_gets_it_and_one_that_does_not_say_still_times_out() {
+    let mut rig = rig_with_a_short_finalize_wait();
+    rig.hear(3, 0.9);
+    rig.recognizer().lock().unwrap().final_wait = Some(2_000);
+    rig.hear(11, 0.1);
+    // 12 frames of 32 ms are past the 300 ms of the loop and well inside the 2 s the recognizer asked.
+    rig.hear(12, 0.1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Finalizing);
+    rig.recognized(SpeechEvent::Final("a long turn".to_owned()));
+    assert_eq!(rig.turns()[0].text, "a long turn");
+    assert_eq!(rig.failure(), None);
 }
 
 #[test]

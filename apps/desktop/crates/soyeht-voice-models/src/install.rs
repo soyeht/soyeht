@@ -13,9 +13,11 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// How long a download may take, and how many redirects it may follow (the model host sends the file
-/// from another address).
-const DOWNLOAD_SECONDS: u64 = 900;
+/// How long a download may take: two minutes and, for each 256 KiB of the file, a second (a
+/// connection of two megabits at the least), as in the cloud requests' deadline; and how many
+/// redirects it may follow (the model host sends the file from another address).
+const DOWNLOAD_BASE_SECONDS: u64 = 120;
+const DOWNLOAD_BYTES_PER_SECOND: u64 = 256 << 10;
 const REDIRECTS: u32 = 5;
 /// What a download may hold beyond the size it is pinned to, so a file that is too long is refused
 /// and not kept in memory.
@@ -68,6 +70,12 @@ impl std::fmt::Display for InstallError {
 
 impl std::error::Error for InstallError {}
 
+impl soyeht_platform::log::Failure for InstallError {
+    fn failure_kind(&self) -> String {
+        self.kind().to_owned()
+    }
+}
+
 /// Where the files come from.
 pub(crate) trait Fetch {
     /// The bytes at `url`, at most `limit` of them.
@@ -85,7 +93,7 @@ impl Fetch for Curl {
             .follow_redirects(REDIRECTS)
             .send(
                 &curl::system_program(),
-                Duration::from_secs(DOWNLOAD_SECONDS),
+                Duration::from_secs(download_seconds(limit)),
                 limit,
             )
             .map_err(|_| InstallError::Fetch)?;
@@ -95,6 +103,12 @@ impl Fetch for Curl {
             Err(InstallError::Status(response.status))
         }
     }
+}
+
+/// The time a download of at most `limit` bytes may take.
+fn download_seconds(limit: usize) -> u64 {
+    DOWNLOAD_BASE_SECONDS
+        .saturating_add(u64::try_from(limit).unwrap_or(u64::MAX) / DOWNLOAD_BYTES_PER_SECOND)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -130,14 +144,35 @@ impl VoiceModelStore {
         Self { root }
     }
 
-    pub fn model_path(&self, model: &PinnedModel) -> PathBuf {
-        self.root.join(model.directory).join(model.file.name)
+    /// The folder for what the providers send out and must not leave behind: the recordings. It is
+    /// the app's own, beside the models, and not a temporary folder another user could prepare.
+    pub fn upload_folder(&self) -> PathBuf {
+        self.root.join("uploads")
     }
 
-    /// The model is on disk with the size that is pinned (its checksum was checked when it was
-    /// fetched).
+    /// The file the runtime loads: the first of the model's files.
+    pub fn model_path(&self, model: &PinnedModel) -> PathBuf {
+        self.file_path(model, 0)
+    }
+
+    /// Where the install keeps the `index`th file of the model: its pinned name in the model's
+    /// folder. An index past the files is the folder itself.
+    pub fn file_path(&self, model: &PinnedModel, index: usize) -> PathBuf {
+        let folder = self.root.join(model.directory);
+        model
+            .files
+            .get(index)
+            .map_or(folder.clone(), |file| folder.join(file.name))
+    }
+
+    /// Every file of the model is on disk with the size that is pinned (each one's checksum was
+    /// checked when it was fetched).
     pub fn is_installed(&self, model: &PinnedModel) -> bool {
-        has_size(&self.model_path(model), model.file.size)
+        model
+            .files
+            .iter()
+            .enumerate()
+            .all(|(index, file)| has_size(&self.file_path(model, index), file.size))
     }
 
     /// The runtime's library, which the loader opens, when it is installed.
@@ -154,8 +189,8 @@ impl VoiceModelStore {
         self.root.join(RUNTIME_DIRECTORY).join(entry.name)
     }
 
-    /// Fetches the model and keeps it only if it is the pinned file. `report` gets the share of the
-    /// bytes done, before and after.
+    /// Fetches the model's files and keeps each only if it is the pinned one. `report` gets the share
+    /// of the bytes done, before the first file and after each.
     pub fn install(
         &self,
         model: &PinnedModel,
@@ -171,11 +206,16 @@ impl VoiceModelStore {
         report: &mut dyn FnMut(f64),
     ) -> Result<(), InstallError> {
         report(0.0);
-        if !self.is_installed(model) {
-            let bytes = download(fetch, &model.file)?;
-            write(&self.model_path(model), &bytes)?;
+        let total: u64 = model.files.iter().map(|file| file.size).sum();
+        let mut done = 0;
+        for (index, file) in model.files.iter().enumerate() {
+            let path = self.file_path(model, index);
+            if !has_size(&path, file.size) {
+                write(&path, &download(fetch, file)?)?;
+            }
+            done += file.size;
+            report(done as f64 / total.max(1) as f64);
         }
-        report(1.0);
         Ok(())
     }
 
@@ -221,6 +261,11 @@ impl VoiceModelStore {
     /// Takes the model off the disk.
     pub fn remove(&self, model: &PinnedModel) -> std::io::Result<()> {
         remove_folder(&self.root.join(model.directory))
+    }
+
+    /// Takes the runtime off the disk, when no model needs it.
+    pub fn remove_runtime(&self) -> std::io::Result<()> {
+        remove_folder(&self.root.join(RUNTIME_DIRECTORY))
     }
 }
 
@@ -269,12 +314,12 @@ mod tests {
             license_url: "https://example.test/license",
             commercial_use: true,
             size_description: "tiny",
-            file: PinnedFile {
+            files: &[PinnedFile {
                 name: "m.onnx",
                 url: "https://example.test/m.onnx",
                 size: 3,
                 sha256: ABC,
-            },
+            }],
         }
     }
 
@@ -442,5 +487,27 @@ mod tests {
         runtime.notices[1].sha256 = "0".repeat(64).leak();
         assert_eq!(attempt(&bytes, &runtime), Err(InstallError::Mismatch));
         assert!(!store.root.join(RUNTIME_DIRECTORY).exists());
+    }
+
+    #[test]
+    fn a_download_has_the_time_its_size_needs() {
+        assert_eq!(download_seconds(0), 120);
+        // A decoder of 157 MB gets about ten minutes more than a file of a few kilobytes.
+        assert!((700..800).contains(&download_seconds(157_000_000 + SLACK)));
+    }
+
+    #[test]
+    fn a_model_and_the_runtime_are_removed_on_their_own_and_what_is_not_there_is_no_error() {
+        let store = VoiceModelStore::new(scratch("remove"));
+        let server = Server::serving(b"abc");
+        store.install_from(&server, &model(), &mut |_| {}).unwrap();
+        let runtime = store.root.join(RUNTIME_DIRECTORY);
+        std::fs::create_dir_all(&runtime).unwrap();
+        store.remove(&model()).unwrap();
+        assert!(!store.is_installed(&model()) && runtime.exists());
+        store.remove_runtime().unwrap();
+        assert!(!runtime.exists());
+        store.remove(&model()).unwrap();
+        store.remove_runtime().unwrap();
     }
 }

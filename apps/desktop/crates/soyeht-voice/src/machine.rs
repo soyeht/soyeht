@@ -132,12 +132,14 @@ pub struct VoiceTurnMachine {
     /// audio the first one already heard.
     ended_at: i64,
     finalize_start: i64,
+    /// A longer wait than `finalize_timeout_ms` that the recognizer asked for this turn.
+    finalize_wait_ms: i64,
     interrupted: bool,
     needs_quiet: bool,
     probe_start: i64,
+    /// When the probe was told to finish: a recognizer that asked for more time is waited for from here.
+    probe_finish_at: i64,
     probe_finishing: bool,
-    /// When the probe's recognizer was asked for its words.
-    probe_finish_start: i64,
     /// The probe's recognizer has said something (a listener's noise, an echo, a doubt).
     probe_text: bool,
     /// The words of the last two sentences played: what an echo of the speaker would repeat.
@@ -167,14 +169,23 @@ impl VoiceTurnMachine {
             carried: String::new(),
             ended_at: 0,
             finalize_start: 0,
+            finalize_wait_ms: 0,
             interrupted: false,
             needs_quiet: false,
             probe_start: 0,
+            probe_finish_at: 0,
             probe_finishing: false,
-            probe_finish_start: 0,
             probe_text: false,
             spoken: Vec::new(),
         }
+    }
+
+    /// The recognizer of this turn, or of this probe, needs `ms` to give its final text, which may
+    /// be more than `finalize_timeout_ms` (a probe's limit is `probe_timeout_ms`): a recognizer that
+    /// reads the whole turn at its end takes longer for a longer turn. It holds for the turn that is
+    /// finalizing, or the probe that is finishing, and no longer.
+    pub fn finalize_wait(&mut self, ms: i64) {
+        self.finalize_wait_ms = ms;
     }
 
     pub fn phase(&self) -> VoiceTurnPhase {
@@ -260,7 +271,8 @@ impl VoiceTurnMachine {
                 }
             }
             Phase::Finalizing => {
-                if at - self.finalize_start < self.config.finalize_timeout_ms {
+                let limit = self.config.finalize_timeout_ms.max(self.finalize_wait_ms);
+                if at - self.finalize_start < limit {
                     return Vec::new();
                 }
                 let text = self.partial.clone();
@@ -355,7 +367,8 @@ impl VoiceTurnMachine {
     /// The probe's recognizer is asked for its words.
     fn finish_probe(&mut self, at: i64) -> Vec<Action> {
         self.probe_finishing = true;
-        self.probe_finish_start = at;
+        self.probe_finish_at = at;
+        self.finalize_wait_ms = 0;
         vec![Action::FinishProbe]
     }
 
@@ -367,7 +380,8 @@ impl VoiceTurnMachine {
     /// dropped.
     fn probe_at_limit(&mut self, at: i64) -> Vec<Action> {
         if self.probe_finishing {
-            if at - self.probe_finish_start < self.config.finalize_timeout_ms {
+            let wait = self.config.finalize_timeout_ms.max(self.finalize_wait_ms);
+            if at - self.probe_finish_at < wait {
                 return Vec::new();
             }
         } else if !self.probe_text {
@@ -393,6 +407,7 @@ impl VoiceTurnMachine {
         }
         self.phase = Phase::Finalizing;
         self.finalize_start = at;
+        self.finalize_wait_ms = 0;
         vec![Action::FinalizeTurn]
     }
 
