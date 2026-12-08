@@ -39,13 +39,21 @@ private func waitUntil(_ condition: () -> Bool) async {
   for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
 }
 
+/// An install that has begun to load, and is then cancelled.
+private func cancelled(_ holder: LocalModelHolder<Int>, _ loads: Loads) async -> Task<
+  Void, any Error
+> {
+  let first = Task { try await holder.install { _ in } }
+  await waitUntil { loads.count == 1 }
+  first.cancel()
+  return first
+}
+
 @Test func aNewInstallAfterCancelWaitsForTheCancelledOneAndSucceeds() async throws {
   let loads = Loads()
   let (holder, root) = holder(loads, ignoringCancellation: false)
   defer { try? FileManager.default.removeItem(at: root) }
-  let first = Task { try await holder.install { _ in } }
-  await waitUntil { loads.count == 1 }
-  first.cancel()
+  let first = await cancelled(holder, loads)
 
   try await holder.install { _ in }
 
@@ -57,9 +65,7 @@ private func waitUntil(_ condition: () -> Bool) async {
   let loads = Loads()
   let (holder, root) = holder(loads, ignoringCancellation: true)
   defer { try? FileManager.default.removeItem(at: root) }
-  let first = Task { try await holder.install { _ in } }
-  await waitUntil { loads.count == 1 }
-  first.cancel()
+  let first = await cancelled(holder, loads)
   loads.release()
 
   await #expect(throws: CancellationError.self) { try await first.value }
