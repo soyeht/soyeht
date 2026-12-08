@@ -208,3 +208,39 @@ pub const RUNTIME: Option<PinnedRuntime> = Some(PinnedRuntime {
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 )))]
 pub const RUNTIME: Option<PinnedRuntime> = None;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_pin_is_a_sha256_and_a_model_address_names_a_commit_not_a_branch() {
+        let is_sha256 =
+            |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+        for model in [SILERO_VAD, SMART_TURN] {
+            let file = &model.files[0];
+            assert!(is_sha256(file.sha256), "{}", model.id);
+            assert!(file.url.starts_with("https://"));
+            // A branch moves under the pin; a commit is forty hexadecimal digits in the address.
+            let at_a_commit = file
+                .url
+                .split('/')
+                .any(|part| part.len() == 40 && part.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert!(at_a_commit, "{}", model.id);
+        }
+        if let Some(runtime) = RUNTIME {
+            assert!(
+                runtime
+                    .wheel
+                    .url
+                    .starts_with("https://files.pythonhosted.org/")
+            );
+            for hash in [runtime.wheel.sha256, runtime.library.sha256]
+                .into_iter()
+                .chain(runtime.notices.iter().map(|entry| entry.sha256))
+            {
+                assert!(is_sha256(hash));
+            }
+        }
+    }
+}

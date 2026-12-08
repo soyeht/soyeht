@@ -17,12 +17,25 @@ pub struct CpalSpeaker {
     rate: u32,
 }
 
+impl CpalSpeaker {
+    fn close(&mut self) {
+        if let Some(mut thread) = self.running.take() {
+            thread.stop();
+        }
+    }
+}
+
 impl Speaker for CpalSpeaker {
     fn play(
         &mut self,
         speech: Arc<SynthesizedSpeech>,
         done: PlaybackDone,
     ) -> Result<(), AudioError> {
+        // A stream that ended (the default device changed, the device went away) is closed and a
+        // new one is opened on the device that is the default now.
+        if self.player.take_failed() {
+            self.close();
+        }
         if self.running.is_none() {
             let player = self.player.clone();
             let (thread, rate) = StreamThread::start("soyeht-voice-speaker", move || open(player))?;
@@ -33,14 +46,19 @@ impl Speaker for CpalSpeaker {
         let mut samples = resampler.process(&speech.samples);
         samples.extend(resampler.finish());
         self.player.load(samples, done);
+        // The stream may have ended between the check above and the load, with its error already
+        // handled: the sentence would be in a stream that is gone and never said. It is failed, as if
+        // the error had come after it, and the next sentence opens a new stream.
+        if self.player.take_failed() {
+            self.close();
+            self.player.fail(AudioError::Stream);
+        }
         Ok(())
     }
 
     fn stop(&mut self) {
         self.player.clear();
-        if let Some(mut thread) = self.running.take() {
-            thread.stop();
-        }
+        self.close();
     }
 
     fn position(&self) -> f64 {

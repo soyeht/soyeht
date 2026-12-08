@@ -323,7 +323,7 @@ that each passes. Time is the audio's: nothing here reads a clock.
   reported once for the stream, and the loudness detector, starting at the frame the model failed on, reads
   that frame and the rest of the stream; the next stream starts with the model again. An end-of-turn model
   that fails ends the turn at the pause, and says so.
-- **The envelope of what plays** is the loudness of the 32 ms of the sentence's samples that start at the
+- **The envelope of what plays** is the loudness of the `levelWindowMs` of the sentence's samples that start at the
   playback position, 0 outside the audio, for a position that is not a number or is negative, and for a sample
   rate of 0.
 
@@ -414,7 +414,7 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   | Model | Reads | Answers |
   | --- | --- | --- |
   | Silero VAD, `silero_vad.onnx` | the 64 samples of the frame before and the 512 of this one, and its state of 2 x 128 | the probability, and the next state |
-  | Smart Turn, `smart-turn-v3.2-cpu.onnx` (int8) | the 80 x 800 log-mel features of the eight seconds (Whisper's feature extractor, in Rust) | the probability that the turn is finished; above one half it is |
+  | Smart Turn, `smart-turn-v3.2-cpu.onnx` (int8) | the 80 x 800 log-mel features of the eight seconds (Whisper's feature extractor, in Rust) | the probability that the turn is finished; above `endOfTurnThreshold` it is |
 
   Each file is fetched at a pinned address (the commit of the project's repository, the commit of the model
   repository) and kept only if it has the size and the SHA-256 of `soyeht_voice_models::catalogue`; the runtime

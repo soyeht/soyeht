@@ -12,16 +12,17 @@ use crate::heard::heard_text;
 use crate::machine::{VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase};
 use crate::reply_feed::ReplyFeed;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What reaches the loop's thread.
 pub(crate) enum Event {
-    /// Start listening, or only speaking (no microphone, no recognizer). `reply` is told how it went.
+    /// Start listening, or only speaking (no microphone, no recognizer). `stops` is how many times
+    /// the loop had been stopped when the start was asked for: a stop that came after it, while the
+    /// loop waited for the person's permission, cancels it.
     Start {
         listening: bool,
-        reply: Option<Sender<Result<(), VoiceLoopError>>>,
+        stops: u64,
     },
     Stop,
     Interrupt,
@@ -33,8 +34,16 @@ pub(crate) enum Event {
     ReplyEnded,
     /// The agent did not take the person's turn: there is no reply to wait for.
     TurnRefused(String),
-    Samples(Vec<f32>),
-    AudioFailed(AudioError),
+    /// From the microphone that was started as `generation`: what a microphone that was stopped
+    /// says late is not the one running now.
+    Samples {
+        generation: u64,
+        samples: Vec<f32>,
+    },
+    AudioFailed {
+        generation: u64,
+        error: AudioError,
+    },
     Recognition {
         id: u64,
         event: SpeechEvent,
@@ -140,8 +149,12 @@ pub(crate) struct LoopCore {
     synthesizer: Arc<dyn SpeechSynthesizing>,
     end_of_turn: Arc<dyn EndOfTurn>,
     hooks: VoiceHooks,
-    /// Something the stage reads changed since the pane was last told.
-    changed: AtomicBool,
+    /// What the pane was last told; it is told again only when what the stage reads is not this.
+    shown: LoopStatus,
+    /// Which start of the microphone is the one running; what an earlier one says late is no one's.
+    mic_generation: Arc<AtomicU64>,
+    /// How many of the stops that were asked for from outside the loop has handled.
+    stops_seen: u64,
     /// The microphone is open: a loop that only speaks has none to watch.
     listening: bool,
     session: SpeechSession,
@@ -209,7 +222,9 @@ impl LoopCore {
             synthesizer: ports.synthesizer,
             end_of_turn: ports.end_of_turn,
             hooks,
-            changed: AtomicBool::new(false),
+            shown: LoopStatus::default(),
+            mic_generation: Arc::default(),
+            stops_seen: 0,
             listening: false,
             session: options.session,
             watchdog_ms: options.watchdog_ms,
@@ -246,17 +261,26 @@ impl LoopCore {
         }
     }
 
+    fn generation(&self) -> u64 {
+        self.mic_generation.load(Ordering::Relaxed)
+    }
+
     fn publish(&self, change: impl FnOnce(&mut LoopStatus)) {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         change(&mut status);
-        self.changed.store(true, Ordering::Relaxed);
     }
 
-    /// Tells the pane, once, that what the stage reads changed while an event was handled.
-    fn notify(&mut self) {
-        if self.changed.swap(false, Ordering::Relaxed) {
-            (self.hooks.on_change)();
+    /// Tells the pane, once, that what the stage reads changed while an event was handled. An event
+    /// that leaves it as it was (a frame of silence, a phase that stays) asks for no redraw.
+    pub(super) fn notify(&mut self) {
+        {
+            let status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+            if !status.differs_on_stage(&self.shown) {
+                return;
+            }
+            self.shown = status.clone();
         }
+        (self.hooks.on_change)();
     }
 
     pub(crate) fn handle(&mut self, event: Event) {
@@ -266,18 +290,13 @@ impl LoopCore {
 
     fn dispatch(&mut self, event: Event) {
         match event {
-            Event::Start { listening, reply } => {
-                let result = self.start(listening);
-                if let Err(error) = &result {
-                    let reason = error.to_string();
-                    self.publish(|status| status.failure = Some(reason));
-                }
-                if let Some(reply) = reply {
-                    // The caller that stopped waiting for the answer has no use for it.
-                    drop(reply.send(result));
-                }
+            // A start that fails is told in `LoopStatus::failure`; there is no one else to tell.
+            Event::Start { listening, stops } => drop(self.begin(listening, stops)),
+            Event::Stop => {
+                self.stops_seen += 1;
+                self.stop();
             }
-            Event::Stop | Event::Shutdown => self.stop(),
+            Event::Shutdown => self.stop(),
             Event::Interrupt => self.send(VoiceTurnInput::Interrupt),
             Event::ReplyUpdated {
                 markdown,
@@ -293,8 +312,21 @@ impl LoopCore {
                 self.awaiting_reply = false;
                 self.pump();
             }
-            Event::Samples(samples) => self.feed(&samples),
-            Event::AudioFailed(error) => self.audio_failed(&error.to_string()),
+            Event::Samples {
+                generation,
+                samples,
+            } => {
+                self.mailbox.audio_taken();
+                // Audio that waited behind a stop that is already asked for is not heard.
+                if generation == self.generation() && self.stops_seen >= self.mailbox.stops() {
+                    self.feed(&samples);
+                }
+            }
+            Event::AudioFailed { generation, error } => {
+                if generation == self.generation() {
+                    self.audio_failed(&error.to_string());
+                }
+            }
             Event::Recognition { id, event } => self.recognized(id, event),
             Event::EndOfTurn { epoch, id, result } => self.end_of_turn_answer(epoch, id, result),
             Event::Synthesized { job, result } => self.synthesized(job, result),
@@ -305,9 +337,19 @@ impl LoopCore {
 
     // Lifecycle
 
+    /// Starts, and says why it could not in `LoopStatus::failure`.
+    pub(super) fn begin(&mut self, listening: bool, stops: u64) -> Result<(), VoiceLoopError> {
+        let result = self.start(listening, stops);
+        if let Err(error) = &result {
+            let reason = error.to_string();
+            self.publish(|status| status.failure = Some(reason));
+        }
+        result
+    }
+
     /// Asks for the recognizer's permission, then listens; or, with no `listening`, only speaks what
     /// the agent says: no permission, no microphone, no recognizer.
-    fn start(&mut self, listening: bool) -> Result<(), VoiceLoopError> {
+    fn start(&mut self, listening: bool, stops: u64) -> Result<(), VoiceLoopError> {
         if self.machine.phase() != VoiceTurnPhase::Off {
             return Ok(());
         }
@@ -324,16 +366,30 @@ impl LoopCore {
                 return Err(VoiceLoopError::NotAuthorized(reason));
             }
         }
+        // The permission may have taken as long as the person's answer: a stop that came meanwhile
+        // is not undone by opening the microphone.
+        if self.mailbox.stops() != stops {
+            return Ok(());
+        }
         self.front_end.reset();
         self.stamp.reset();
+        let generation = self.mic_generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let current = self.mic_generation.clone();
         let (samples, failed) = (self.mailbox.clone(), self.mailbox.clone());
         let (clock, stamp) = (self.clock.clone(), self.stamp.clone());
         let sink = MicSink::new(
             move |chunk| {
+                // A microphone that was stopped does not keep the watch from noticing the new one.
+                if current.load(Ordering::Relaxed) != generation {
+                    return;
+                }
                 stamp.mark(clock.now_ms());
-                samples.post(Event::Samples(chunk));
+                samples.post(Event::Samples {
+                    generation,
+                    samples: chunk,
+                });
             },
-            move |error| failed.post(Event::AudioFailed(error)),
+            move |error| failed.post(Event::AudioFailed { generation, error }),
         );
         self.microphone.start(sink).map_err(VoiceLoopError::Audio)?;
         self.listening = true;
@@ -350,6 +406,7 @@ impl LoopCore {
 
     pub(crate) fn stop(&mut self) {
         self.listening = false;
+        self.mic_generation.fetch_add(1, Ordering::Relaxed);
         self.send(VoiceTurnInput::Stop);
         self.end_of_turn_epoch += 1;
         self.cancel_recognition();
@@ -374,7 +431,7 @@ impl LoopCore {
 
     /// The wake-up of the loop's clock: the output level of what plays, and the watch over the
     /// microphone. Time the process did not run (a stop in a debugger, a suspension) is not the
-    /// microphone's silence: a wake that is later than the limit starts the count again.
+    /// microphone's silence: a wake that is two beats late or more starts the count again.
     pub(crate) fn tick(&mut self) {
         self.update_output();
         let now = self.clock.now_ms();
@@ -383,9 +440,20 @@ impl LoopCore {
         if now - self.last_watch_ms < beat {
             return;
         }
-        let late = now - self.last_watch_ms - beat > self.watchdog_ms;
+        // A wake a beat after the last is on time. One that is two beats late or more is the
+        // process that did not run (a debugger, a suspension, a loop that was busy), not the
+        // microphone that was silent.
+        let late = now - self.last_watch_ms > 2 * beat;
         self.last_watch_ms = now;
-        if !late {
+        if late {
+            // The count starts again: a full limit from now, not from the last buffer that came
+            // before the process stopped.
+            if self.stamp.last().is_some() {
+                self.stamp.mark(now);
+            } else {
+                self.started_ms = now;
+            }
+        } else {
             self.check_audio_flows(now);
         }
     }
@@ -411,6 +479,10 @@ impl LoopCore {
             self.tick();
             self.notify();
         }
+    }
+
+    pub(crate) fn shutting_down(&self) -> bool {
+        self.mailbox.shutting_down()
     }
 
     /// How long the loop may sleep before it must wake: the output level is read as often as the

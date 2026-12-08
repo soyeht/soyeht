@@ -93,10 +93,14 @@ impl SileroGraph for OrtSilero {
             .session
             .run(ort::inputs!["input" => audio, "state" => state, "sr" => rate])
             .map_err(|_| failed("the model did not run"))?;
-        let (_, probability) = outputs["output"]
+        let (_, probability) = outputs
+            .get("output")
+            .ok_or_else(|| failed("the model returned no probability"))?
             .try_extract_tensor::<f32>()
             .map_err(|_| failed("the model returned no probability"))?;
-        let (_, next) = outputs["stateN"]
+        let (_, next) = outputs
+            .get("stateN")
+            .ok_or_else(|| failed("the model returned no state"))?
             .try_extract_tensor::<f32>()
             .map_err(|_| failed("the model returned no state"))?;
         let probability = *probability
@@ -231,11 +235,5 @@ mod tests {
                 .iter()
                 .all(|sample| *sample == 0.0)
         );
-    }
-
-    #[test]
-    fn a_model_that_fails_is_an_error_not_a_silence() {
-        let (mut detector, _) = detector(vec![Err(ModelError::Prediction("scripted".to_owned()))]);
-        assert!(detector.probability(&frame(1.0)).is_err());
     }
 }

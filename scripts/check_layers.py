@@ -87,7 +87,7 @@ LAYERS: dict[str, set[str]] = {
     # Silero VAD and Smart Turn on the ONNX Runtime, loaded at run time, and the pinned download of
     # their files: the loop's `VoiceActivity` and `EndOfTurn`. The download goes through the bounded
     # runner, the install into the user's own folder.
-    "soyeht-voice-models": {"soyeht-voice", "soyeht-protocol", "soyeht-platform", "soyeht-process"},
+    "soyeht-voice-models": {"soyeht-voice", "soyeht-platform", "soyeht-process", "soyeht-protocol"},
     # The providers of the voice loop (ADR 0166, slice 8b): Whisper and Kokoro through the models crate,
     # and the cloud adapters (the person's own base URL and key, over the bounded runner's `curl`),
     # behind the loop's `SpeechRecognizing` and `SpeechSynthesizing`, with the catalogue the voice

@@ -50,7 +50,7 @@ final class SmartTurnEndOfTurn: EndOfTurnDetecting, @unchecked Sendable {
   /// The model's window: eight seconds at 16 kHz, with the newest audio last.
   static let window = VoiceFrames.turnWindow
   /// The turn is complete above this probability: the `threshold` of the pinned `config.json`.
-  static let threshold = 0.5
+  static let threshold = VoiceFrames.endOfTurnThreshold
 
   private static let queue = DispatchQueue(label: "com.soyeht.voice.smartturn")
   private let model: MLModel

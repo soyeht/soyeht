@@ -3,7 +3,7 @@
 
 use soyeht_voice::{AudioError, PlaybackDone};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 struct Playing {
     samples: Vec<f32>,
@@ -18,6 +18,8 @@ pub(crate) struct Player {
     /// The device's frames played of the sentence.
     cursor: AtomicUsize,
     rate: AtomicU32,
+    /// The device's stream ended under the player: no sentence is heard from it any more.
+    failed: AtomicBool,
 }
 
 impl Player {
@@ -44,8 +46,15 @@ impl Player {
         self.cursor.store(0, Ordering::Relaxed);
     }
 
+    /// Whether the stream ended since the last call, which a loudspeaker answers by opening a new
+    /// one: a sentence given to a dead stream would never be said.
+    pub(crate) fn take_failed(&self) -> bool {
+        self.failed.swap(false, Ordering::Relaxed)
+    }
+
     /// The device failed under the sentence: it says so, and is played no more.
     pub(crate) fn fail(&self, error: AudioError) {
+        self.failed.store(true, Ordering::Relaxed);
         let done = {
             let mut playing = self.playing.lock().unwrap_or_else(|held| held.into_inner());
             playing.take().and_then(|mut current| current.done.take())
@@ -75,6 +84,11 @@ impl Player {
         let Some(current) = playing.as_mut() else {
             return;
         };
+        // A sentence that has been said stays here until the next one replaces it: it is freed on
+        // the loop's thread, never on the audio thread.
+        if current.done.is_none() {
+            return;
+        }
         let at = self.cursor.load(Ordering::Relaxed);
         let rest = current.samples.get(at..).unwrap_or_default();
         let count = rest.len().min(out.len());
@@ -82,7 +96,6 @@ impl Player {
         self.cursor.store(at + count, Ordering::Relaxed);
         if count < out.len() || at + count >= current.samples.len() {
             let done = current.done.take();
-            *playing = None;
             drop(playing);
             if let Some(done) = done {
                 done.finish(Ok(()));
@@ -152,6 +165,16 @@ mod tests {
         player.fail(AudioError::Stream);
         assert!(said.load(Ordering::Relaxed) && seen.load(Ordering::Relaxed));
         player.fail(AudioError::Stream);
+    }
+
+    #[test]
+    fn a_stream_that_ended_is_reported_once_so_the_speaker_opens_a_new_one() {
+        let player = Player::default();
+        assert!(!player.take_failed());
+        // The device went away while nothing was playing.
+        player.fail(AudioError::Stream);
+        assert!(player.take_failed());
+        assert!(!player.take_failed());
     }
 
     #[test]

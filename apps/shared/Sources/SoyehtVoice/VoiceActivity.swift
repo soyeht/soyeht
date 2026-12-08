@@ -11,6 +11,8 @@ public enum VoiceFrames {
 
   /// The audio the end-of-turn model reads: the last 8 seconds of the turn.
   public static let turnWindow = ClientPolicy.voiceTurnWindowSeconds * sampleRate
+  /// The turn is complete above this probability: the `threshold` of the pinned `config.json`.
+  public static let endOfTurnThreshold = ClientPolicy.voiceEndOfTurnThreshold
 }
 
 /// A voice model that could not answer: not a silence, a failure the loop reports.
@@ -112,7 +114,8 @@ public enum SpeechEnvelope {
   /// The root-mean-square of the `windowSeconds` of `samples` that start `position` seconds in,
   /// 0 to 1 for samples in -1 to 1; 0 outside the audio.
   public static func level(
-    of samples: [Float], sampleRate: Int, at position: Double, windowSeconds: Double = 0.032
+    of samples: [Float], sampleRate: Int, at position: Double,
+    windowSeconds: Double = ClientPolicy.voiceLevelWindowSeconds
   ) -> Float {
     guard sampleRate > 0, position >= 0, position.isFinite else { return 0 }
     let start = Int(position * Double(sampleRate))

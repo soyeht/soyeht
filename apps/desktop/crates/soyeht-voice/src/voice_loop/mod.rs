@@ -31,6 +31,7 @@ use crate::front_end::{EndOfTurn, VoiceActivity};
 use crate::machine::{VoiceTurnPhase, VoiceTurnState};
 use soyeht_protocol::client_policy::{VOICE_FIRST_BUFFER_MS, VOICE_WATCHDOG_MS};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -54,6 +55,30 @@ pub struct LoopStatus {
     /// Why the last thing failed (a recognizer, a voice, a model, the audio), until the next turn
     /// starts. A failure of the audio ends the loop.
     pub failure: Option<String>,
+}
+
+/// A level that moved by less than this is not a change the stage can show.
+const LEVEL_STEP: f32 = 0.01;
+
+impl LoopStatus {
+    /// Whether the stage would draw something else for `shown`: the loudness counts when it moved by
+    /// a step the stage can see, and the sentence that plays by its identity.
+    pub(crate) fn differs_on_stage(&self, shown: &Self) -> bool {
+        let same_speech = match (&self.current_speech, &shown.current_speech) {
+            (Some(now), Some(then)) => Arc::ptr_eq(now, then),
+            (None, None) => true,
+            _ => false,
+        };
+        self.state != shown.state
+            || self.phase != shown.phase
+            || self.partial_transcript != shown.partial_transcript
+            || self.current_sentence != shown.current_sentence
+            || !same_speech
+            || self.playback_position != shown.playback_position
+            || self.failure != shown.failure
+            || (self.input_level - shown.input_level).abs() >= LEVEL_STEP
+            || (self.output_level - shown.output_level).abs() >= LEVEL_STEP
+    }
 }
 
 impl Default for LoopStatus {
@@ -142,14 +167,78 @@ impl VoiceLoopOptions {
     }
 }
 
-/// Where events for the loop's thread go, from any thread.
+/// How many buffers of the microphone may wait for the loop's thread: about ten seconds of 10 ms
+/// callbacks. A loop that is further behind than that (a voice or a device that blocks it) drops the
+/// audio that comes, rather than holding more and more of it. Nothing else is ever dropped: a stop,
+/// the end of a sentence, a recognizer's final text and the rest of what the loop is told are few and
+/// small, and a loop that missed one would be deaf or stuck for good.
+const MAILBOX_AUDIO_BUFFERS: usize = 1_024;
+
+/// Where events for the loop's thread go, from any thread. A post never waits, so it is safe on the
+/// audio threads.
 #[derive(Clone)]
-pub(crate) struct Mailbox(Sender<Event>);
+pub(crate) struct Mailbox {
+    events: Sender<Event>,
+    /// The buffers of the microphone that are in the mailbox now.
+    audio_waiting: Arc<AtomicUsize>,
+    /// How many times the loop was stopped from outside, counted when it is asked, not when the loop's
+    /// thread gets to it.
+    stops: Arc<AtomicU64>,
+    /// The loop was dropped; its thread ends at its next wake however full the mailbox is.
+    shutdown: Arc<AtomicBool>,
+}
 
 impl Mailbox {
+    pub(crate) fn new() -> (Self, Receiver<Event>) {
+        let (events, receiver) = mpsc::channel();
+        let mailbox = Self {
+            events,
+            audio_waiting: Arc::default(),
+            stops: Arc::default(),
+            shutdown: Arc::default(),
+        };
+        (mailbox, receiver)
+    }
+
     pub(crate) fn post(&self, event: Event) {
+        if matches!(event, Event::Samples { .. })
+            && self.audio_waiting.fetch_add(1, Ordering::Relaxed) >= MAILBOX_AUDIO_BUFFERS
+        {
+            self.audio_taken();
+            return;
+        }
         // A loop that has ended takes no more events: what comes late is dropped.
-        drop(self.0.send(event));
+        drop(self.events.send(event));
+    }
+
+    /// The loop took a buffer of the microphone out of the mailbox.
+    pub(crate) fn audio_taken(&self) {
+        // A count that is already zero (a test that handles an event it never posted) stays there.
+        let mut count = self.audio_waiting.load(Ordering::Relaxed);
+        while count > 0 {
+            match self.audio_waiting.compare_exchange_weak(
+                count,
+                count - 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(now) => count = now,
+            }
+        }
+    }
+
+    /// The loop is being stopped from outside.
+    pub(crate) fn note_stop(&self) {
+        self.stops.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn stops(&self) -> u64 {
+        self.stops.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn shutting_down(&self) -> bool {
+        self.shutdown.load(Ordering::Relaxed)
     }
 }
 
@@ -180,30 +269,34 @@ pub struct VoiceLoop {
 }
 
 impl VoiceLoop {
-    /// Starts the loop's thread with the ports it runs on. Nothing listens until `start`.
+    /// Starts the loop's thread, which builds the ports it runs on: opening the speech runtime and its
+    /// models takes as long as it takes, on that thread and not on the caller's. Nothing listens
+    /// until `start`.
     pub fn spawn(
-        ports: VoicePorts,
+        ports: impl FnOnce() -> VoicePorts + Send + 'static,
         options: VoiceLoopOptions,
         hooks: VoiceHooks,
     ) -> std::io::Result<Self> {
-        let (sender, receiver) = mpsc::channel();
-        let mailbox = Mailbox(sender);
+        let (mailbox, receiver) = Mailbox::new();
         let status = Arc::new(Mutex::new(LoopStatus::default()));
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock(Instant::now()));
-        let core = LoopCore::new(
-            ports,
-            options,
-            hooks,
-            clock,
-            Arc::new(Threads),
-            mailbox.clone(),
-            status.clone(),
-        );
-        // The thread ends by itself, on `Shutdown` or when every sender is gone.
+        let (own_mailbox, own_status) = (mailbox.clone(), status.clone());
+        // The thread ends by itself, on `Shutdown` or at the first wake after the loop was dropped.
         drop(
             std::thread::Builder::new()
                 .name("soyeht-voice-loop".to_owned())
-                .spawn(move || run(core, &receiver))?,
+                .spawn(move || {
+                    let clock: Arc<dyn Clock> = Arc::new(SystemClock(Instant::now()));
+                    let core = LoopCore::new(
+                        ports(),
+                        options,
+                        hooks,
+                        clock,
+                        Arc::new(Threads),
+                        own_mailbox,
+                        own_status,
+                    );
+                    run(core, &receiver);
+                })?,
         );
         Ok(Self { mailbox, status })
     }
@@ -215,7 +308,7 @@ impl VoiceLoop {
     pub fn start(&self) {
         self.mailbox.post(Event::Start {
             listening: true,
-            reply: None,
+            stops: self.mailbox.stops(),
         });
     }
 
@@ -224,13 +317,14 @@ impl VoiceLoop {
     pub fn start_speaking(&self) {
         self.mailbox.post(Event::Start {
             listening: false,
-            reply: None,
+            stops: self.mailbox.stops(),
         });
     }
 
     /// Stops listening and speaking. The agent's work goes on: its messages are spoken if the loop
     /// is started again.
     pub fn stop(&self) {
+        self.mailbox.note_stop();
         self.mailbox.post(Event::Stop);
     }
 
@@ -271,6 +365,8 @@ impl Drop for VoiceLoop {
     /// Does not wait: the loop's thread stops the microphone and the loudspeaker and ends by itself,
     /// so dropping the loop on the window's thread never waits for a device or a permission.
     fn drop(&mut self) {
+        self.mailbox.note_stop();
+        self.mailbox.shutdown.store(true, Ordering::Relaxed);
         self.mailbox.post(Event::Shutdown);
     }
 }
@@ -286,6 +382,10 @@ fn run(mut core: LoopCore, events: &Receiver<Event>) {
             }
             Ok(event) => core.handle(event),
             Err(mpsc::RecvTimeoutError::Timeout) => core.handle(Event::Tick),
+        }
+        if core.shutting_down() {
+            core.stop();
+            return;
         }
         core.tick_if_due();
     }

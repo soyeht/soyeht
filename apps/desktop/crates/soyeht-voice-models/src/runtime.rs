@@ -1,9 +1,13 @@
 //! The ONNX Runtime, loaded at run time from the library the person installed with the models
 //! (`ort`'s `load-dynamic`): no build of the app needs it, and the app starts without it. The
 //! library is loaded by its full path, so a runtime that the system itself ships (Windows keeps one
-//! in its system folder) is never the one picked up by name.
+//! in its system folder) is never the one picked up by name. On Windows the runtime's own
+//! dependencies (the Visual C++ runtime, which the wheel does not carry) are looked for only in the
+//! system folder and in the runtime's own, never in the current folder or on `PATH`
+//! (`soyeht_platform::library::preload`), and a computer without them says so.
 
 use ort::environment::Environment;
+use soyeht_platform::library::{LibraryError, preload};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -12,6 +16,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub enum RuntimeError {
     /// The library is not at the path, or it is not a library this build can use.
     Load,
+    /// The library needs a system library that this computer does not have (on Windows, the
+    /// Visual C++ runtime).
+    MissingDependency,
     /// The library loaded, but it would not start an environment.
     Start,
 }
@@ -20,6 +27,7 @@ impl RuntimeError {
     pub fn kind(self) -> &'static str {
         match self {
             Self::Load => "runtime_load",
+            Self::MissingDependency => "runtime_dependency",
             Self::Start => "runtime_start",
         }
     }
@@ -29,6 +37,10 @@ impl std::fmt::Display for RuntimeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Load => "The ONNX Runtime is not installed, or cannot be loaded.",
+            Self::MissingDependency => {
+                "The ONNX Runtime needs a system library that this computer does not have: on \
+                 Windows, the Microsoft Visual C++ Redistributable."
+            }
             Self::Start => "The ONNX Runtime did not start.",
         })
     }
@@ -46,6 +58,18 @@ pub fn environment(library: &Path) -> Result<Arc<Environment>, RuntimeError> {
     if let Some((_, environment)) = loaded.as_ref() {
         return Ok(environment.clone());
     }
+    // The preload keeps the library open for the rest of the process, also when the environment
+    // below then fails to start: it is the same file, the next attempt finds it already open, and
+    // there is no other copy of it to be loaded.
+    preload(library).map_err(|error| {
+        soyeht_platform::log::failure("voice.runtime_preload", &error);
+        match error {
+            LibraryError::MissingDependency => RuntimeError::MissingDependency,
+            LibraryError::Relative | LibraryError::Missing | LibraryError::Load => {
+                RuntimeError::Load
+            }
+        }
+    })?;
     let builder = ort::init_from(library).map_err(|_| RuntimeError::Load)?;
     let environment = Arc::new(builder.build().map_err(|_| RuntimeError::Start)?);
     *loaded = Some((library.to_path_buf(), environment.clone()));

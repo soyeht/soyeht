@@ -7,12 +7,13 @@ use crate::mel::{FRAMES, LogMel, MELS, TURN};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
+use soyeht_protocol::client_policy::VOICE_END_OF_TURN_THRESHOLD;
 use soyeht_voice::{EndOfTurn, ModelError, checked_probability, pad_turn_window};
 use std::path::Path;
 use std::sync::Mutex;
 
 /// The turn is complete above this probability: the `threshold` of the model's own code.
-const THRESHOLD: f64 = 0.5;
+const THRESHOLD: f64 = VOICE_END_OF_TURN_THRESHOLD;
 
 /// What the model computes for the features of one turn.
 pub(crate) trait TurnGraph: Send {
@@ -69,7 +70,9 @@ impl TurnGraph for OrtTurn {
             .session
             .run(ort::inputs!["input_features" => input])
             .map_err(|_| failed("the model did not run"))?;
-        let (_, logits) = outputs["logits"]
+        let (_, logits) = outputs
+            .get("logits")
+            .ok_or_else(|| failed("the model returned no probability"))?
             .try_extract_tensor::<f32>()
             .map_err(|_| failed("the model returned no probability"))?;
         logits

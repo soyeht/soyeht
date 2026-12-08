@@ -8,8 +8,8 @@ publish.workspace = true
 
 [dependencies]
 soyeht-voice = { path = "../soyeht-voice" }
-soyeht-protocol.workspace = true
 soyeht-platform.workspace = true
+soyeht-protocol.workspace = true
 soyeht-process.workspace = true
 ort.workspace = true
 realfft.workspace = true
