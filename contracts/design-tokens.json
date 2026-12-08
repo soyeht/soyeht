@@ -380,7 +380,8 @@
     "taskEditorHeight": 96,
     "taskFieldHeight": 40,
     "taskToolbarHeight": 34,
-    "avatarStageHeight": 168
+    "avatarStageHeight": 168,
+    "avatarThumbnailSize": 72
   },
   "glyph": {
     "rail": 18,

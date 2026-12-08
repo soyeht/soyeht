@@ -43,14 +43,22 @@ public final class AvatarReplica: ClientReplica {
       avatars.removeAll { $0.avatarId == event.avatarId }
       return
     }
-    if let avatar = event.avatar {
-      if let index = avatars.firstIndex(where: { $0.avatarId == avatar.avatarId }) {
-        avatars[index] = avatar
-      } else {
-        avatars.append(avatar)
-      }
+    if let avatar = event.avatar { record(avatar) }
+    if let binding = event.binding { record(binding) }
+  }
+
+  /// An avatar the engine made or changed: the call's own answer and `avatar.changed` say the
+  /// same thing, and whichever arrives second changes nothing.
+  func record(_ avatar: Avatar) {
+    if let index = avatars.firstIndex(where: { $0.avatarId == avatar.avatarId }) {
+      avatars[index] = avatar
+    } else {
+      avatars.append(avatar)
     }
-    if let binding = event.binding, isNewer(binding, than: bindings[binding.workspaceId]) {
+  }
+
+  func record(_ binding: AvatarBinding) {
+    if isNewer(binding, than: bindings[binding.workspaceId]) {
       bindings[binding.workspaceId] = binding
     }
   }
