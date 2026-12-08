@@ -379,7 +379,11 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   between two looks is read again all the same: the look compares the pane's read counter (Rust
   `AgentView::read_epoch`, `Look.epoch`), not only whether the view was current. A read that fails is asked
   for again, at most `caps.followedReadTries` asks in all, the first included (Rust `Event::TranscriptFailed`);
-  streaming news does not spend the asks of a read that may still land. When the read of a **connection**
+  streaming news does not spend the asks of a read that may still land, and a refused send of the read is
+  told the same way. A page covers a read only if it was asked for at the read epoch the pane has now
+  (`Command::LoadTranscript.epoch`, `Event::Transcript.epoch`; Swift drops a catch-up whose epoch changed
+  while it waited): a read asked for before a session replay that lands after it is not the read of the
+  replay. When the read of a **connection**
   lands, the replies first seen in it are history: they are not spoken (`SpeechGate::skip_unknown`) but the
   relay (`onReply`) still receives them; a reply the voice was already speaking is known, stays out of the
   gate and goes on to its end, and a cancelled turn stays cancelled (`reread` cases of the vector). When
@@ -390,7 +394,8 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   as history: the reply was said while the connection was being made.
 - A turn the person said is known to the conversation until the agent begins a turn (the active prompt
   changes): the one whose message in the pane says what was sent, else the oldest. A turn the person typed
-  that begins first is not one of them.
+  that begins first is not one of them. When the person's message is not in the pane yet at the look that
+  sees the turn begin, the oldest turn the person said is the one taken.
 - `contracts/vectors/avatar-pane.json` also holds `reread` (a pane read again), `mode` (voice, reading aloud and the stage shown against the
   mode of the loop) and `caption` (the line under the stage).
 - The strip is the stage (`layout.avatarStageHeight`) over a line with the avatar's state and, when there is
