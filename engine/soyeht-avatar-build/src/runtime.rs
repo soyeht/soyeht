@@ -27,7 +27,7 @@ use std::{
 pub const ID: &str = "onnxruntime";
 const PINS: &str = include_str!("../../../scripts/third_party/onnxruntime.json");
 /// What a download may hold beyond its pinned size.
-const SLACK: usize = 4096;
+const SLACK: usize = 1024;
 
 #[derive(Deserialize)]
 struct Pins {

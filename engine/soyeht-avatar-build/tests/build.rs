@@ -171,6 +171,8 @@ fn frames_that_moved_and_drifted_are_put_back_on_the_source() {
 fn a_package_is_written_in_one_step_into_an_empty_or_earlier_build_folder_and_never_into_a_persons()
 {
     let (built, _) = made_up();
+    let refused =
+        |built: &Built, folder: &std::path::Path| built.write(folder).err().map(|e| e.kind());
     let parent = soyeht_platform::testing::scratch_dir("avatar-build-write");
     let folder = parent.join("package");
     built.write(&folder).unwrap();
@@ -204,16 +206,10 @@ fn a_package_is_written_in_one_step_into_an_empty_or_earlier_build_folder_and_ne
     let mine = parent.join("mine");
     std::fs::create_dir(&mine).unwrap();
     std::fs::write(mine.join("base.png"), b"my picture").unwrap();
-    assert_eq!(
-        built.write(&mine).err().map(|e| e.kind()),
-        Some("out_not_empty")
-    );
+    assert_eq!(refused(&built, &mine), Some("out_not_empty"));
     assert_eq!(std::fs::read(mine.join("base.png")).unwrap(), b"my picture");
     std::fs::write(mine.join("avatar.json"), br#"{"format":"another"}"#).unwrap();
-    assert_eq!(
-        built.write(&mine).err().map(|e| e.kind()),
-        Some("out_not_empty")
-    );
+    assert_eq!(refused(&built, &mine), Some("out_not_empty"));
     assert_eq!(names(&mine), ["avatar.json", "base.png"]);
     let empty = parent.join("empty");
     std::fs::create_dir(&empty).unwrap();
@@ -222,10 +218,7 @@ fn a_package_is_written_in_one_step_into_an_empty_or_earlier_build_folder_and_ne
     // A file where the folder belongs is not a folder of a build.
     let file = parent.join("file");
     std::fs::write(&file, b"x").unwrap();
-    assert_eq!(
-        built.write(&file).err().map(|e| e.kind()),
-        Some("out_not_empty")
-    );
+    assert_eq!(refused(&built, &file), Some("out_not_empty"));
 }
 
 #[test]
@@ -265,10 +258,7 @@ fn a_frame_whose_lips_reach_past_the_morph_is_refused_naming_the_frame() {
         },
         |_| (),
     );
-    match failed {
-        Err(Error::LipsOutside(id)) => assert_eq!(id, "A"),
-        other => panic!("{:?}", other.err().map(|e| e.kind())),
-    }
+    assert!(matches!(failed, Err(Error::LipsOutside(id)) if id == "A"));
 }
 
 #[test]

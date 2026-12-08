@@ -353,12 +353,12 @@ mod tests {
     #[test]
     fn the_best_detection_gives_a_square_region_one_and_a_half_times_the_longer_side() {
         let anchors = anchors();
-        let at = 512 + 6 * 9; // a cell of the 8 by 8 grid
+        let at = 16 * 16 * 2 + 6 * 9; // a cell of the 8 by 8 grid
         let (regressors, scores) = detection(at, 0.0);
-        let letterbox = Letterbox::of(512, 512);
+        let letterbox = Letterbox::of(640, 640);
         let region = best_region(&anchors, &regressors, &scores, letterbox).unwrap();
-        // 32 input pixels of 128 across a 512 picture: 128 pixels, times 1.5.
-        assert!((region.side - 192.0).abs() < 1e-6, "{}", region.side);
+        // 32 input pixels of 128 across a 640 picture: 160 pixels, times 1.5.
+        assert!((region.side - 240.0).abs() < 1e-6, "{}", region.side);
         let expected = letterbox.unpad(anchors[at][0], anchors[at][1]);
         assert!((region.centre[0] - expected[0]).abs() < 1e-6);
         // Eyes level: no turn.

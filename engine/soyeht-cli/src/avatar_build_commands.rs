@@ -61,8 +61,8 @@ fn status(directory: &Path) -> Value {
         0,
         json!({
             "id": runtime::ID,
-            "bytes": runtime::download_bytes().ok(),
-            "license": runtime::license().ok(),
+            "bytes": runtime::download_bytes().map_or(Value::Null, |bytes| json!(bytes)),
+            "license": runtime::license().map_or(Value::Null, |license| json!(license)),
             "installed": runtime::installed(directory),
         }),
     );

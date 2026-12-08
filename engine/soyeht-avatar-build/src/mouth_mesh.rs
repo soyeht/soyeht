@@ -428,9 +428,7 @@ mod tests {
         assert!(parts(&all, boundary, [10.0, 0.0, 180.0, 100.0]).is_ok());
         // The A drawing (the third) with an outer lip far below the boundary.
         all[2].outer[5][1] = 50.0 + 60.0;
-        match parts(&all, boundary, [10.0, 0.0, 180.0, 100.0]) {
-            Err(Error::LipsOutside(id)) => assert_eq!(id, "A"),
-            other => panic!("{:?}", other.err().map(|e| e.kind())),
-        }
+        let refused = parts(&all, boundary, [10.0, 0.0, 180.0, 100.0]);
+        assert!(matches!(refused, Err(Error::LipsOutside(id)) if id == "A"));
     }
 }
