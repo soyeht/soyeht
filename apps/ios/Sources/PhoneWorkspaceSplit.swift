@@ -157,7 +157,9 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
             .listRowBackground(PhonePalette.face)
           }
         } header: {
-          PhoneWorkspaceHeader(workspace: section.workspace, action: $action)
+          PhoneWorkspaceHeader(
+            workspace: section.workspace, offersAvatar: client.engineOffers(.avatars),
+            action: $action)
         }
       }
     }
