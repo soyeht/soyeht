@@ -7,6 +7,7 @@
 
 #[cfg(feature = "dev-tools")]
 mod demo;
+pub(crate) mod pane;
 mod view;
 
 #[cfg(feature = "dev-tools")]

@@ -67,6 +67,9 @@ pub struct AgentView {
     edits: u64,
     /// Whether the conversation is on screen, which sets how much of it is held.
     shown: bool,
+    /// Something other than a screen follows the conversation (an avatar that reads it aloud, or
+    /// relays it): it is kept as if shown, so its growing replies are not skipped.
+    followed: bool,
     /// The message the person is looking at while they read back; none at the newest.
     viewing: Option<String>,
     /// Whether the newest page was read again since the pane was shown.

@@ -98,9 +98,16 @@ PROGRAMS = (
     ("soyeht-ptyd", "ptyd"),
     ("soyeht", "cli"),
     ("soyeht-mcp", "mcp"),
+    ("soyeht-avatar-build", "avatar-build"),
 )
 # What the app asks of hardened runtime, and why (ADR 0120). Nothing else is allowed.
 EXPECTED_APP_ENTITLEMENTS = {"com.apple.security.device.audio-input"}
+# The one program with an entitlement: the one that loads the ONNX Runtime the person installs,
+# which library validation would refuse (ADR 0120). It has this and nothing else; no other
+# program has any.
+LIBRARY_PROGRAM = "soyeht-avatar-build"
+LIBRARY_PROGRAM_ENTITLEMENTS_FILE = ROOT / "apps/mac/SoyehtAvatarBuild.entitlements"
+EXPECTED_LIBRARY_PROGRAM_ENTITLEMENTS = {"com.apple.security.cs.disable-library-validation"}
 CERTIFICATE_KIND = "Developer ID Application:"
 MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 NOTARY_TIMEOUT = "1h"
@@ -339,7 +346,8 @@ def sign_bundle(app, signing):
         identifier = by_name.get(path.name) if path.parent == app / HELPERS_FOLDER else None
         if identifier:
             require_next("signing identifier", identifier)
-        run(codesign_command(path, signing, identifier=identifier), mask=signing.secrets)
+        entitlements = LIBRARY_PROGRAM_ENTITLEMENTS_FILE if identifier and path.name == LIBRARY_PROGRAM else None
+        run(codesign_command(path, signing, identifier=identifier, entitlements=entitlements), mask=signing.secrets)
     run(codesign_command(app, signing, entitlements=ENTITLEMENTS), mask=signing.secrets)
 
 
@@ -461,7 +469,8 @@ def verify_bundle(app, signing, made):
     """Everything that can be checked on the app without opening it. Returns the problems.
 
     Every program, library and bundle inside the app is checked, not only the ones this script
-    knows by name: each must carry the hardened runtime and the team, and none an entitlement.
+    knows by name: each must carry the hardened runtime and the team, and none an entitlement except the one program
+    that loads the ONNX Runtime, which has exactly one.
     """
     problems = check_info(app, made)
     team = signing.team
@@ -480,8 +489,9 @@ def verify_bundle(app, signing, made):
         problems += [f"{name}: {line}" for line in check_signature(signature_details(path), identifier=own, team=team)]
         if is_macho(path):
             problems += check_architecture(path)
-        if entitled := entitlements_of(path):
-            problems.append(f"{name} has entitlements {sorted(entitled)}")
+        expected = EXPECTED_LIBRARY_PROGRAM_ENTITLEMENTS if own and path.name == LIBRARY_PROGRAM else set()
+        if (entitled := entitlements_of(path)) != expected:
+            problems.append(f"{name} has entitlements {sorted(entitled)}, not {sorted(expected)}")
     if not signing.ad_hoc:
         problems += identity_problems(app, signing, made)
     return problems

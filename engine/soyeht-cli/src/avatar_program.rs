@@ -1,0 +1,107 @@
+//! The program that finds faces, run from `soyeht` (ADR 0166, slice 9b). `soyeht-avatar-build` sits
+//! beside this program; it is the only one that loads the ONNX Runtime, so `soyeht` itself links
+//! nothing of it and needs no exception from the hardened runtime of a Mac (ADR 0120).
+
+use serde_json::{Value, json};
+use soyeht_cli::{Error, Result};
+use soyeht_platform::log;
+use soyeht_process::Limits;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+/// The most the program may print: its answer, and the lines of a build's progress.
+const OUTPUT_BYTES: usize = 1 << 20;
+/// The program's name; Windows adds `.exe`.
+const PROGRAM: &str = "soyeht-avatar-build";
+/// How long the check of one picture may take.
+const FACE_DEADLINE: Duration = Duration::from_secs(120);
+
+fn program() -> PathBuf {
+    std::env::current_exe()
+        .unwrap_or_default()
+        .with_file_name(PROGRAM)
+        .with_extension(std::env::consts::EXE_EXTENSION)
+}
+
+/// Runs `soyeht-avatar-build --data-dir DIRECTORY COMMAND ARGUMENTS` and returns what it printed.
+/// What it wrote on standard error (the steps of a build) is passed on when it ends, and a failure
+/// keeps the stable kind it gave.
+pub fn run(
+    directory: &Path,
+    command: &str,
+    arguments: &[&str],
+    deadline: Duration,
+) -> Result<Value> {
+    let path = program();
+    if !path.is_file() {
+        return Err(Error::AvatarProgram {
+            message: format!("{PROGRAM} is not installed next to soyeht"),
+            kind: Some("build_program_missing".into()),
+        });
+    }
+    let mut process = Command::new(path);
+    process
+        .arg("--data-dir")
+        .arg(directory)
+        .arg(command)
+        .args(arguments);
+    let output =
+        soyeht_process::run(process, Limits::new(deadline, OUTPUT_BYTES)).map_err(|error| {
+            Error::AvatarProgram {
+                kind: error.timed_out().then(|| "timed_out".to_owned()),
+                message: format!("{PROGRAM} did not finish: {error}"),
+            }
+        })?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.success() {
+        // The last line is the failure, which `main` prints; what came before it (the steps of a
+        // build) goes to the person as it was written.
+        let (steps, last) = stderr.trim_end().rsplit_once('\n').unwrap_or(("", &stderr));
+        pass_on(steps);
+        let said: Value = serde_json::from_str(last).unwrap_or(Value::Null);
+        return Err(Error::AvatarProgram {
+            message: said["error"]
+                .as_str()
+                .unwrap_or("the avatar program failed")
+                .to_owned(),
+            kind: said["kind"].as_str().map(str::to_owned),
+        });
+    }
+    pass_on(&stderr);
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+/// The lines the program logged (the steps of a build), logged again here in the same form.
+fn pass_on(lines: &str) {
+    for line in lines.lines() {
+        let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(name) = fields.get("event").and_then(Value::as_str) else {
+            continue;
+        };
+        let rest: Vec<(&str, &str)> = fields
+            .iter()
+            .filter(|(key, _)| key.as_str() != "event")
+            .filter_map(|(key, value)| Some((key.as_str(), value.as_str()?)))
+            .collect();
+        log::event(name, &rest);
+    }
+}
+
+/// Whether a face is found in the picture, for `check`: `checked` is false when the program could
+/// not look, and then `reason` says why.
+pub fn face(directory: &Path, image: &Path) -> Value {
+    let image = image.display().to_string();
+    match run(directory, "face", &["--image", &image], FACE_DEADLINE) {
+        Ok(found) => found,
+        Err(error) => json!({
+            "checked": false,
+            "reason": error.avatar_build_kind().unwrap_or("unavailable"),
+            "detail": error.to_string(),
+        }),
+    }
+}

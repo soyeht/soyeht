@@ -30,6 +30,26 @@ pub enum VoiceTurnPhase {
     Probing,
 }
 
+/// The four states the phases fall into, for the stage and the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceTurnState {
+    Idle,
+    Listening,
+    Thinking,
+    Speaking,
+}
+
+impl VoiceTurnPhase {
+    pub fn state(self) -> VoiceTurnState {
+        match self {
+            Self::Off => VoiceTurnState::Idle,
+            Self::Waiting | Self::Hearing | Self::Deciding => VoiceTurnState::Listening,
+            Self::Finalizing | Self::WaitingReply | Self::ProbingWait => VoiceTurnState::Thinking,
+            Self::Playing | Self::Probing => VoiceTurnState::Speaking,
+        }
+    }
+}
+
 /// What reaches the machine. Time is not an input of its own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VoiceTurnInput<'a> {
@@ -112,9 +132,13 @@ pub struct VoiceTurnMachine {
     /// audio the first one already heard.
     ended_at: i64,
     finalize_start: i64,
+    /// A longer wait than `finalize_timeout_ms` that the recognizer asked for this turn.
+    finalize_wait_ms: i64,
     interrupted: bool,
     needs_quiet: bool,
     probe_start: i64,
+    /// When the probe was told to finish: a recognizer that asked for more time is waited for from here.
+    probe_finish_at: i64,
     probe_finishing: bool,
     /// The words of the last two sentences played: what an echo of the speaker would repeat.
     spoken: Vec<Vec<String>>,
@@ -143,12 +167,22 @@ impl VoiceTurnMachine {
             carried: String::new(),
             ended_at: 0,
             finalize_start: 0,
+            finalize_wait_ms: 0,
             interrupted: false,
             needs_quiet: false,
             probe_start: 0,
+            probe_finish_at: 0,
             probe_finishing: false,
             spoken: Vec::new(),
         }
+    }
+
+    /// The recognizer of this turn, or of this probe, needs `ms` to give its final text, which may
+    /// be more than `finalize_timeout_ms` (a probe's limit is `probe_timeout_ms`): a recognizer that
+    /// reads the whole turn at its end takes longer for a longer turn. It holds for the turn that is
+    /// finalizing, or the probe that is finishing, and no longer.
+    pub fn finalize_wait(&mut self, ms: i64) {
+        self.finalize_wait_ms = ms;
     }
 
     pub fn phase(&self) -> VoiceTurnPhase {
@@ -234,7 +268,8 @@ impl VoiceTurnMachine {
                 }
             }
             Phase::Finalizing => {
-                if at - self.finalize_start < self.config.finalize_timeout_ms {
+                let limit = self.config.finalize_timeout_ms.max(self.finalize_wait_ms);
+                if at - self.finalize_start < limit {
                     return Vec::new();
                 }
                 let text = self.partial.clone();
@@ -264,13 +299,19 @@ impl VoiceTurnMachine {
                 }
             }
             Phase::Probing | Phase::ProbingWait => {
-                if at - self.probe_start >= self.config.probe_timeout_ms {
+                // A probe that is finishing waits as long as its recognizer asked for, from the moment
+                // it was told to finish, when that is later than the probe's own limit.
+                let waiting =
+                    self.probe_finishing && at - self.probe_finish_at < self.finalize_wait_ms;
+                if at - self.probe_start >= self.config.probe_timeout_ms && !waiting {
                     return self.drop_probe(self.voiced);
                 }
                 if in_speech || silence < self.config.silence_ms || self.probe_finishing {
                     return Vec::new();
                 }
                 self.probe_finishing = true;
+                self.probe_finish_at = at;
+                self.finalize_wait_ms = 0;
                 vec![Action::FinishProbe]
             }
         }
@@ -343,6 +384,7 @@ impl VoiceTurnMachine {
         }
         self.phase = Phase::Finalizing;
         self.finalize_start = at;
+        self.finalize_wait_ms = 0;
         vec![Action::FinalizeTurn]
     }
 

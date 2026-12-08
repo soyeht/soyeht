@@ -26,6 +26,8 @@
 //! - [`tailscale`]: a request to the local Tailscale daemon, which says who a peer address is.
 //! - [`program`]: a program that ends itself when its own file is gone.
 //! - [`fs`]: owner-only files and directories and opens that never follow a link.
+//! - [`library`]: opening a library the app installed itself by its full path, on Windows looking
+//!   for what it needs only in the system folder and in its own.
 //! - [`worktrunk`]: the name of the worktree program, which Windows spells `git-wt`.
 //! - [`git`]: whether `git` can run, decided without starting it (the macOS launcher opens
 //!   the system installer when the Command Line Tools are missing).
@@ -46,7 +48,6 @@ pub mod library;
 pub mod local;
 pub mod log;
 pub mod net;
-pub mod png_decode;
 pub mod process;
 pub mod program;
 pub mod secret;

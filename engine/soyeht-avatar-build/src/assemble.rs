@@ -11,10 +11,10 @@ use crate::mouth_mesh::{Lips, parts};
 use crate::picture::Picture;
 use serde::Serialize;
 use soyeht_avatar::{
-    ActingTune, AssetInfo, Atlas, EYE_IDS, FORMAT, FileDecl, MouthModel, Package, Patch, Size,
-    VERSION, png_size,
+    ActingTune, AssetInfo, Atlas, EYE_IDS, FORMAT, FileDecl, MAX_DOCUMENT_BYTES, MouthModel,
+    Package, Patch, Size, VERSION, png_size,
 };
-use soyeht_platform::fs::{WriteMode, write_atomic};
+use soyeht_platform::fs::{WriteMode, read_regular_under, write_atomic};
 use std::{fs, path::Path};
 
 /// The atlas has the nine drawings in a grid this many columns wide.
@@ -100,9 +100,7 @@ impl Built {
     /// (a document of this format and only the files such a build writes): a person's own folder
     /// is never written into, and never emptied.
     pub fn write(&self, folder: &Path) -> Result<()> {
-        if folder.exists() && !is_empty_or_an_earlier_build(folder)? {
-            return Err(Error::OutNotEmpty);
-        }
+        check_out(folder)?;
         let name = folder
             .file_name()
             .map_or_else(|| "package".into(), |n| n.to_string_lossy().into_owned());
@@ -111,17 +109,16 @@ impl Built {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let temporary = beside.join(format!(".{name}.building-{}", std::process::id()));
-        if temporary.exists() {
-            fs::remove_dir_all(&temporary)?;
+        let aside = beside.join(format!(".{name}.building-{}-old", std::process::id()));
+        for leftover in [&temporary, &aside] {
+            if leftover.exists() {
+                fs::remove_dir_all(leftover)?;
+            }
         }
         fs::create_dir_all(&temporary)?;
-        let written = self.write_files(&temporary).and_then(|()| {
-            if folder.exists() {
-                fs::remove_dir_all(folder)?;
-            }
-            fs::rename(&temporary, folder)?;
-            Ok(())
-        });
+        let written = self
+            .write_files(&temporary)
+            .and_then(|()| swap(&temporary, folder, &aside));
         if written.is_err() && temporary.exists() {
             fs::remove_dir_all(&temporary)?;
         }
@@ -316,6 +313,36 @@ pub(crate) fn assemble(parts_in: &Parts<'_>) -> Result<Built> {
     Ok(built)
 }
 
+/// Refuses a folder a build must not write into: one that is not empty and is not what an earlier
+/// build made. A caller that builds for a long time asks first, so a wrong folder costs nothing.
+pub fn check_out(folder: &Path) -> Result<()> {
+    if folder.exists() && !is_empty_or_an_earlier_build(folder)? {
+        return Err(Error::OutNotEmpty);
+    }
+    Ok(())
+}
+
+/// Puts the finished folder where `folder` is. What was there goes aside first and is removed only
+/// once the new one is in place, so a rename that fails leaves the old package as it was.
+fn swap(finished: &Path, folder: &Path, aside: &Path) -> Result<()> {
+    if !folder.exists() {
+        return Ok(fs::rename(finished, folder)?);
+    }
+    fs::rename(folder, aside)?;
+    if let Err(error) = fs::rename(finished, folder) {
+        // Put the old one back; if even that fails, the old package is in `aside` and the person
+        // is told by the failure the rename gave.
+        if let Err(restore) = fs::rename(aside, folder) {
+            soyeht_platform::log::failure("avatar.build_restore_failed", &restore);
+        }
+        return Err(error.into());
+    }
+    if let Err(error) = fs::remove_dir_all(aside) {
+        soyeht_platform::log::failure("avatar.build_cleanup_failed", &error);
+    }
+    Ok(())
+}
+
 /// Whether `folder` is empty or holds only what an earlier build wrote: `avatar.json` of this format,
 /// `base.png`, `mouth_atlas.png` and PNGs in `eyes`.
 fn is_empty_or_an_earlier_build(folder: &Path) -> Result<bool> {
@@ -338,7 +365,10 @@ fn is_empty_or_an_earlier_build(folder: &Path) -> Result<bool> {
     {
         return Ok(false);
     }
-    let Ok(document) = fs::read(folder.join(DOCUMENT)) else {
+    // A stranger's `avatar.json` is read bounded: what is not a regular file of a document's size is
+    // not an earlier build's.
+    let Ok(document) = read_regular_under(folder, Path::new(DOCUMENT), MAX_DOCUMENT_BYTES as u64)
+    else {
         return Ok(false);
     };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&document) else {
@@ -358,4 +388,39 @@ fn is_empty_or_an_earlier_build(folder: &Path) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_swap_that_fails_leaves_the_package_that_was_there_and_one_that_works_replaces_it() {
+        let parent = soyeht_platform::testing::scratch_dir("avatar-build-swap");
+        let (folder, aside) = (parent.join("package"), parent.join(".package.old"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("avatar.json"), b"old").unwrap();
+        // The new folder is not there, so the rename that would put it in place fails.
+        assert!(swap(&parent.join("missing"), &folder, &aside).is_err());
+        assert_eq!(fs::read(folder.join("avatar.json")).unwrap(), b"old");
+        assert!(!aside.exists());
+        let finished = parent.join("finished");
+        fs::create_dir(&finished).unwrap();
+        fs::write(finished.join("avatar.json"), b"new").unwrap();
+        swap(&finished, &folder, &aside).unwrap();
+        assert_eq!(fs::read(folder.join("avatar.json")).unwrap(), b"new");
+        assert!(!aside.exists() && !finished.exists());
+    }
+
+    #[test]
+    fn a_folder_of_a_stranger_with_a_document_too_large_to_be_one_is_not_an_earlier_build() {
+        let folder = soyeht_platform::testing::scratch_dir("avatar-build-stranger");
+        fs::write(
+            folder.join("avatar.json"),
+            vec![b' '; MAX_DOCUMENT_BYTES + 1],
+        )
+        .unwrap();
+        assert!(!is_empty_or_an_earlier_build(&folder).unwrap());
+        assert!(matches!(check_out(&folder), Err(Error::OutNotEmpty)));
+    }
 }

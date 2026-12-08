@@ -265,6 +265,7 @@ public final class EngineClient {
     _ = try await request(.eventsSubscribe, .object(["since": .string(String(cursor))]))
     try await loadUsage()
     try await avatars.load(from: self)
+    avatarPanes.settle(in: self)
     if !pairedDevice { try await loadLocalServers() }
     try await settleConnection()
     await applier.value
@@ -408,7 +409,9 @@ public final class EngineClient {
       try applyWebEvent(eventName, params)
     case .settingsChanged: try applySettingsChanged(params.decoded(SettingsChangedEvent.self))
     case .engineReachabilityChanged: try applyReachability(params)
-    case .avatarChanged: try avatars.apply(params)
+    case .avatarChanged:
+      try avatars.apply(params)
+      avatarPanes.settle(in: self)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       .avatarBuildProgress:
@@ -459,6 +462,7 @@ public final class EngineClient {
     #endif
     if pane.mode == .agent {
       agentPanes.noteSession(of: pane)
+      avatarPanes.settle(in: self)
     }
     upsertWebPane(pane)
   }

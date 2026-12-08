@@ -10,6 +10,7 @@ mod app;
 mod assets;
 mod attach;
 pub mod avatar;
+mod avatar_actions;
 mod build_info;
 mod composer_field;
 mod destination;

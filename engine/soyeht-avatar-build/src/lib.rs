@@ -23,7 +23,7 @@ mod mouth_mesh;
 mod picture;
 pub mod runtime;
 
-pub use assemble::{Built, DOCUMENT, FrameReport};
+pub use assemble::{Built, DOCUMENT, FrameReport, check_out};
 pub use build::{CANVAS_SIDE, Inputs, Landmarker, ModelLandmarker, Progress, build, face_found};
 pub use detect::FaceModel;
 pub use error::{Error, KINDS, Result};

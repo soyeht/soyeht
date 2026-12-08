@@ -63,6 +63,8 @@ pub(crate) struct PaneUi {
     pub closing: Option<Closing>,
     /// What a web pane keeps: the page on screen and the address line.
     pub web: WebUi,
+    /// The conversation and the face of the pane when it is its workspace's avatar.
+    pub avatar: Option<crate::avatar::pane::AvatarUi>,
 }
 
 /// What the window keeps of a web pane besides the page itself.
@@ -122,6 +124,20 @@ impl PaneUis {
     /// The pane's state, made when first needed.
     pub fn of(&mut self, pane_id: &str) -> &mut PaneUi {
         self.0.entry(pane_id.to_owned()).or_default()
+    }
+
+    /// Drops the avatar of every pane that is not one of `keep`, and says which it dropped: a pane
+    /// that stopped being its workspace's avatar pane takes its voice with it, and the agent it
+    /// followed is let go.
+    pub fn forget_avatars_except(&mut self, keep: &std::collections::HashSet<&str>) -> Vec<String> {
+        let mut dropped = Vec::new();
+        for (pane_id, ui) in &mut self.0 {
+            if ui.avatar.is_some() && !keep.contains(pane_id.as_str()) {
+                ui.avatar = None;
+                dropped.push(pane_id.clone());
+            }
+        }
+        dropped
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&String, &PaneUi)> {
@@ -316,7 +332,31 @@ mod tests {
             writing: WritingUi::default(),
             closing: Some(Closing::Immediately),
             web: WebUi::default(),
+            avatar: Some(crate::avatar::pane::AvatarUi::new(
+                "avatar",
+                soyeht_voice::Conversation::new(None, std::sync::Arc::new(|| {}), false),
+            )),
         }
+    }
+
+    #[test]
+    fn a_pane_that_stops_being_an_avatar_pane_drops_its_avatar_and_is_named_for_the_unfollow() {
+        let avatar = |id: &str| {
+            crate::avatar::pane::AvatarUi::new(
+                id,
+                soyeht_voice::Conversation::new(None, std::sync::Arc::new(|| {}), false),
+            )
+        };
+        let mut uis = PaneUis::default();
+        uis.of("kept").avatar = Some(avatar("a1"));
+        uis.of("dropped").avatar = Some(avatar("a1"));
+        uis.of("never-an-avatar");
+        let keep = std::collections::HashSet::from(["kept"]);
+        assert_eq!(uis.forget_avatars_except(&keep), ["dropped"]);
+        assert!(uis.get("kept").unwrap().avatar.is_some());
+        assert!(uis.get("dropped").unwrap().avatar.is_none());
+        // Nothing is named twice.
+        assert!(uis.forget_avatars_except(&keep).is_empty());
     }
 
     #[test]

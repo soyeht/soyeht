@@ -65,21 +65,33 @@ Each layer depends only on the layers listed above it.
      (kept in an owner-only file per provider and address, never on a command line), the frame spec and the
      deterministic check of an edited frame. It depends on `soyeht-platform` and
      `soyeht-process`; `soyeht-cli` (`soyeht avatar frame` and `check`) uses it.
+   - `soyeht-onnx-runtime`: the ONNX Runtime as the person's own file, in one place (ADR 0166,
+     section 8): the pins of each system (`scripts/third_party/onnxruntime.json`: Microsoft's wheel on
+     the Python Package Index, and the library, license and notices taken out of it, each with its
+     size and SHA-256), the opt-in install, and the load (the library is checked against its pin
+     immediately before, opened by its full path through `soyeht_platform::library::preload`, and
+     handed to `ort` with `load-dynamic`; a refusal says its cause). It depends on the foundation
+     only; `soyeht-avatar-build` and the desktop's `soyeht-voice-models` use it, so the runtime sits
+     in one folder (`<models>/onnxruntime-<version>`) that both read, and no other crate pins,
+     downloads or loads it.
    - `soyeht-avatar-build`: the avatar build (ADR 0166, slice 9b, `docs/avatar-build.md`): the
-     face landmarks through the ONNX runtime (`ort` with `load-dynamic`: the runtime is a pinned file the person installs, never linked; the two models are
+     face landmarks through the ONNX runtime (`soyeht-onnx-runtime`; the two models are
      installed on request, pinned by commit and SHA-256), the places of this face derived from
      them, the frames composited over the source, the mouth mesh and the package writer, which
-     loads what it wrote with the loader of `soyeht-avatar`. It depends on the foundation and on
-     `soyeht-avatar` (the one block that depends on another, since it writes that crate's format);
-     only `soyeht-cli` (`soyeht avatar build`, `models` and `check`) uses it, so the engine
-     links no ONNX runtime.
+     loads what it wrote with the loader of `soyeht-avatar`. It depends on the foundation, on
+     `soyeht-avatar` (the one block that depends on another, since it writes that crate's format),
+     on `soyeht-image` (its PNG decoder) and on `soyeht-onnx-runtime`;
+     only `soyeht-cli`'s second program, `soyeht-avatar-build`, uses it: it is the one program that
+     loads the ONNX Runtime (a library the person installs) and, on a Mac, the one that carries the
+     `disable-library-validation` entitlement (ADR 0120); `soyeht` runs it as a sibling, as does the
+     engine, so neither links or loads the runtime.
    - `soyeht-service`: the service seam (ADR 0114), which renders and registers the launchd
      agent, systemd user unit or Task Scheduler task that starts the engine and the supervisor
      at login. Only the command line uses it; the engine does not register itself, and the Mac app
      registers the services by running the `soyeht` command line it carries in its bundle (ADR 0120).
 4. `engine/soyeht-engine`: assembles the crates above behind one local socket
-   and WebSocket API. The `soyeht-cli` binary uses protocol, platform, service, image and
-   avatar-build (its tests also use ptyd, store and avatar); the `soyeht-mcp` binary uses protocol, platform
+   and WebSocket API. The `soyeht-cli` crate has two programs: `soyeht` uses protocol, platform, process, service and
+   image, and `soyeht-avatar-build` uses avatar-build (its tests also use ptyd, store and avatar); the `soyeht-mcp` binary uses protocol, platform
    and skills. Neither depends on the engine crate.
 5. `apps/shared` (`SoyehtClient`): the shared Swift client. It holds the engine
    client, replicas, presentation policies, layout math and the theme. Put logic
@@ -113,10 +125,22 @@ Each layer depends only on the layers listed above it.
    Android core uses; and the web host the engine's agents
    read a web pane through), `soyeht-webview` the system web view (WebKitGTK on Linux, loaded at
    run time, ADR 0110; WebView2 on Windows, ADR 0124; no Soyeht dependency), `soyeht-voice` the
-   pure rules of the voice loop (ADR 0166, contract 20: the turn machine, the speech text, the
-   sentence chunker, the reply feed and the heard part, no audio, no clock and no model; the
-   speech text reads the shared Markdown parser, which is `soyeht-client`'s, so the crate sits
-   on it), `soyeht-desktop` the views, and its `theme` module holds the palettes and tokens generated from
+   voice loop (ADR 0166, contract 20): the pure rules (the turn machine, the speech text, the
+   sentence chunker, the reply feed, the heard part, the avatar pane's rules and its `Conversation` over
+   the `VoiceSession` seam: the face, the mode, the replies of a transcript, which are spoken; and the
+   front end that frames the microphone for the models; the speech text reads the shared Markdown parser,
+   which is `soyeht-client`'s, so the crate sits on it, and `soyeht-desktop` depends on it for the avatar
+   pane) and the loop that drives them, which reaches the microphone, the
+   speaker, the recognizer and the voice only through its own traits, with no audio, no model
+   and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
+   cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
+   voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
+   `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
+   folder is the one the avatar build reads), and the pinned, checked, opt-in download of those
+   files (through `soyeht-process`'s `curl` and into the folder the caller names);
+   `soyeht-voice-providers` is the catalogue of what listens and what speaks (those two models and the
+   cloud adapters over the OpenAI-compatible audio endpoints, with the person's own key kept in an
+   owner-only file) behind the loop's recognizer and voice traits. `soyeht-desktop` the views, and its `theme` module holds the palettes and tokens generated from
    `contracts/design-tokens.json`, the same source the Swift side is generated from. Two small
    crates of ours stand in for dependencies of GPUI whose licenses a product may not ship
    (ADR 0149): `crates/ztracing` for Zed's GPL-3.0 crate of that name, and

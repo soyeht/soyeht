@@ -10,10 +10,15 @@ publish.workspace = true
 name = "soyeht"
 path = "src/main.rs"
 
+[[bin]]
+name = "soyeht-avatar-build"
+path = "src/avatar_build/main.rs"
+
 [dependencies]
 soyeht-avatar-build = { path = "../soyeht-avatar-build" }
 soyeht-image = { path = "../soyeht-image" }
 soyeht-platform = { path = "../soyeht-platform" }
+soyeht-process = { path = "../soyeht-process" }
 soyeht-protocol = { path = "../soyeht-protocol" }
 soyeht-service = { path = "../soyeht-service" }
 serde.workspace = true

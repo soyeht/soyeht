@@ -56,7 +56,7 @@ const FAILED: &str = "failed";
 
 /// The kinds a failure may have, which the contract lists. The program reports the first fifteen
 /// (`soyeht_avatar_build::Error::KINDS`); the engine itself finds the rest.
-pub(crate) const FAILURE_KINDS: [&str; 19] = [
+pub(crate) const FAILURE_KINDS: [&str; 20] = [
     "missing_frame",
     "frame_size",
     "no_face",
@@ -71,6 +71,7 @@ pub(crate) const FAILURE_KINDS: [&str; 19] = [
     "package",
     "picture",
     "runtime",
+    "unsupported",
     "io",
     "build_program_missing",
     "build_failed",

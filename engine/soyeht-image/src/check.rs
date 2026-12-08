@@ -7,16 +7,16 @@
 //! not a change. What the check cannot see (identity, framing, whether the mouth looks right)
 //! the agent judges by looking at the picture; face landmarks arrive with the build (slice 9b).
 
+use crate::decode::{DecodeError, decode_png};
 use crate::{
     error::{Error, Result},
     frames::{Frame, Spec},
 };
 use serde::Serialize;
-use soyeht_platform::png_decode::{DecodeError, decode_png};
 use std::{fs::File, io::BufReader, path::Path};
 
 /// The longest side of a picture that is read; an avatar's picture is about a thousand pixels.
-const MAX_SIDE: u32 = 2048;
+pub const MAX_SIDE: u32 = 2048;
 
 /// A picture as 8-bit RGBA.
 pub struct Picture {

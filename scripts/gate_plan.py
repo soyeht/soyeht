@@ -100,9 +100,13 @@ CROSS_READS = (
     ("apps/mac/SoyehtMac.xcodeproj/", ("swift", "engine"), ("soyeht-engine",)),
     ("apps/mac/Resources/Fonts/", ("swift", "desktop"), ()),
     ("apps/shared/Sources/SoyehtClient/Resources/", ("swift", "desktop"), ()),
-    # The pinned ONNX Runtime of every system, which the avatar build installs (and the voice
-    # models of the desktop may read): `include_str!` in `soyeht-avatar-build`.
-    ("scripts/third_party/onnxruntime.json", ("engine",), ("soyeht-avatar-build",)),
+    # The pinned ONNX Runtime of every system, which the avatar build and the voice models of the
+    # desktop install and load through `soyeht-onnx-runtime`: `include_str!` in that crate.
+    (
+        "scripts/third_party/onnxruntime.json",
+        ("engine", "desktop"),
+        ("soyeht-onnx-runtime", "soyeht-avatar-build"),
+    ),
 )
 
 ENGINE_CORE = ("core", "dispatch", "server", "agents")

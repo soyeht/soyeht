@@ -1,4 +1,5 @@
-//! The program that builds: the `soyeht` command line the engine ships next to itself.
+//! The program that builds: `soyeht-avatar-build`, which the engine ships next to itself. It is a
+//! program of its own because it loads the ONNX Runtime, which neither the engine nor `soyeht` does.
 
 use super::kind_named;
 use crate::agents::mcp::sibling_executable;
@@ -23,7 +24,7 @@ const POLL: Duration = Duration::from_millis(100);
 /// What the program may print on standard output: its report.
 const REPORT_BYTES: usize = 256 * 1024;
 
-/// Builds with `soyeht`; `program` is where it is when it is not next to the engine (a test), and
+/// Builds with `soyeht-avatar-build`; `program` is where it is when it is not next to the engine (a test), and
 /// `deadline` is how long it may run.
 pub(crate) struct CliBuilder {
     program: Option<PathBuf>,
@@ -39,9 +40,9 @@ impl Default for CliBuilder {
     }
 }
 
-/// The program's file: `soyeht` in the folder of the engine's own executable.
+/// The program's file: `soyeht-avatar-build` in the folder of the engine's own executable.
 fn program() -> Option<PathBuf> {
-    match sibling_executable("soyeht") {
+    match sibling_executable("soyeht-avatar-build") {
         Ok(path) if path.is_file() => Some(path),
         Ok(_) => None,
         Err(error) => {
@@ -138,7 +139,7 @@ impl AvatarBuilder for CliBuilder {
         command
             .arg("--data-dir")
             .arg(&job.data)
-            .args(["avatar", "build", "--source"])
+            .args(["build", "--source"])
             .arg(&job.source)
             .arg("--frames")
             .arg(&job.frames)
@@ -181,8 +182,8 @@ mod tests {
     use crate::immutable_file::hex_digest;
     use std::{os::unix::fs::PermissionsExt, sync::Mutex};
 
-    /// A program that plays `soyeht avatar build`: the arguments are the engine's, so the output
-    /// folder is `${10}` and the progress file `${12}`.
+    /// A program that plays `soyeht-avatar-build build`: the arguments are the engine's, so the
+    /// output folder is `${9}` and the progress file `${11}`.
     fn program(folder: &Path, body: &str) -> CliBuilder {
         let path = folder.join("soyeht-stand-in");
         std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
@@ -221,12 +222,12 @@ mod tests {
         let folder = scratch();
         // The program writes a step and waits for a file the test makes when it has seen it, so
         // no step can be missed or doubled however slow the host is.
-        let waiting = "P=\"${12}\"\nD=$(dirname \"$P\")\n\
+        let waiting = "P=\"${11}\"\nD=$(dirname \"$P\")\n\
             wait_for() { n=0; while [ ! -f \"$1\" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done; }\n\
             printf '{\"stage\":\"frame\",\"done\":1,\"total\":3}' > \"$P\"\nwait_for \"$D/go1\"\n\
             printf '{\"stage\":\"mesh\",\"done\":2,\"total\":3}' > \"$P\"\nwait_for \"$D/go2\"\n";
         let report = format!(
-            "mkdir -p \"${{10}}\"\nprintf '{{}}' > \"${{10}}/avatar.json\"\n\
+            "mkdir -p \"${{9}}\"\nprintf '{{}}' > \"${{9}}/avatar.json\"\n\
              echo '{{\"hash\":\"{h}\",\"files\":[{{\"path\":\"avatar.json\",\"bytes\":2,\"sha256\":\"{s}\"}}]}}'\n",
             h = "a".repeat(64),
             s = hex_digest(b"{}"),
@@ -286,7 +287,7 @@ mod tests {
     #[test]
     fn a_program_that_is_not_there_is_named_and_one_that_cannot_start_is_a_failed_build() {
         let folder = scratch();
-        // The test program has no `soyeht` next to it, as an engine installed wrongly has none.
+        // The test program has no `soyeht-avatar-build` next to it, as an engine installed wrongly has none.
         let none = CliBuilder::default();
         assert_eq!(failed_with(&none, &folder), Some("build_program_missing"));
         let broken = CliBuilder {
