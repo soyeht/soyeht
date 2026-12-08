@@ -20,15 +20,17 @@ pub enum Section {
     Harnesses,
     Usage,
     Skills,
+    Voice,
 }
 
 impl Section {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Setup,
         Self::Appearance,
         Self::Harnesses,
         Self::Usage,
         Self::Skills,
+        Self::Voice,
     ];
 
     pub fn title(self) -> &'static str {
@@ -38,6 +40,7 @@ impl Section {
             Self::Harnesses => "Harnesses",
             Self::Usage => "Usage",
             Self::Skills => "Skills",
+            Self::Voice => "Voice",
         }
     }
 }
@@ -133,6 +136,7 @@ impl Workbench {
         self.send(Command::LoadUsage);
         self.send(Command::LoadSkills { workspace_id: None });
         self.send(Command::LoadReadiness);
+        self.look_at_voice_models();
         cx.notify();
     }
 
@@ -141,6 +145,9 @@ impl Workbench {
         self.prefs.status_open = None;
         self.prefs.mode_menu = None;
         self.prefs.skill_to_delete = None;
+        if section == Section::Voice {
+            self.look_at_voice_models();
+        }
         cx.notify();
     }
 

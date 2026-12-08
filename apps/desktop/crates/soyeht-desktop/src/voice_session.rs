@@ -4,51 +4,24 @@
 //! that takes time (the speech runtime, the models, the devices) happens on the loop's own thread,
 //! behind the session, so the window's drawing never waits for it.
 
+use crate::voice_models::VoiceModels;
 use soyeht_voice::{
     Authorization, LoopSession, RecognitionSink, RefusedSession, SessionConfig, SessionFactory,
     SpeechError, SpeechRecognizer, SpeechRecognizing, SpeechSession, VoiceLoopOptions, VoicePorts,
     VoiceSession, Wake,
 };
 use soyeht_voice_audio::{CpalMicrophone, CpalSpeaker};
-use soyeht_voice_models::{VoiceModelStore, load_installed_models};
-use soyeht_voice_providers::{FileKeyVault, VoiceCatalogue};
-use std::path::{Path, PathBuf};
+use soyeht_voice_models::load_installed_models;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// The pace of a voice that the person has not changed.
 const NORMAL_PACE: f64 = 1.0;
 
-/// What every session of the window shares: where the models and the keys are, and the catalogue over
-/// them, which keeps the models it has loaded. The catalogue is made by the first loop thread that
-/// asks, not by the window's thread: it looks at the disk.
-struct Shared {
-    folder: PathBuf,
-    store: Arc<VoiceModelStore>,
-    catalogue: OnceLock<Arc<VoiceCatalogue>>,
-}
-
-impl Shared {
-    fn over(folder: &Path) -> Arc<Self> {
-        Arc::new(Self {
-            folder: folder.to_path_buf(),
-            store: Arc::new(VoiceModelStore::new(folder.join("models"))),
-            catalogue: OnceLock::new(),
-        })
-    }
-
-    fn catalogue(&self) -> &Arc<VoiceCatalogue> {
-        self.catalogue.get_or_init(|| {
-            let vault = Arc::new(FileKeyVault::new(self.folder.join("keys")));
-            Arc::new(VoiceCatalogue::new(Arc::clone(&self.store), vault, &[]))
-        })
-    }
-}
-
-/// The factory of the window's voice sessions. The models, the keys and the catalogue live under
-/// `folder`, which the person's own account owns.
-pub(crate) fn session_factory(folder: &Path) -> SessionFactory {
-    let shared = Shared::over(folder);
+/// The factory of the window's voice sessions, over the models of this device (which the Voice panel of
+/// Preferences installs and removes, and which keep the catalogue of what they have loaded).
+pub(crate) fn session_factory(models: Arc<VoiceModels>) -> SessionFactory {
+    let shared = models;
     Rc::new(
         move |config: &SessionConfig, wake: Wake| -> Box<dyn VoiceSession> {
             let (shared, config) = (Arc::clone(&shared), config.clone());
@@ -72,7 +45,7 @@ pub(crate) fn session_factory(folder: &Path) -> SessionFactory {
 /// What the loop runs on, built on the loop's thread: the devices, the two models of the loop (or the
 /// floor of each, with the count logged), the voice the avatar chose, and its recognizer, which is
 /// only made when the person first talks.
-fn ports_of(shared: &Arc<Shared>, config: &SessionConfig) -> Result<VoicePorts, String> {
+fn ports_of(shared: &Arc<VoiceModels>, config: &SessionConfig) -> Result<VoicePorts, String> {
     // The voice is needed to start at all: the loop reads the agent's replies aloud whether or not
     // the person talks.
     let voice_provider = config
@@ -114,13 +87,13 @@ fn ports_of(shared: &Arc<Shared>, config: &SessionConfig) -> Result<VoicePorts, 
 /// recognizer's model. One that cannot be made is a refusal with its reason, tried again at the next
 /// `authorize`: the person may have installed the model since.
 struct Hearing {
-    shared: Arc<Shared>,
+    shared: Arc<VoiceModels>,
     provider: Option<String>,
     made: Option<Box<dyn SpeechRecognizing>>,
 }
 
 impl Hearing {
-    fn new(shared: Arc<Shared>, provider: Option<String>) -> Self {
+    fn new(shared: Arc<VoiceModels>, provider: Option<String>) -> Self {
         Self {
             shared,
             provider,
@@ -175,7 +148,7 @@ mod tests {
     fn made(config: SessionConfig, folder: &str) -> Box<dyn VoiceSession> {
         let folder = std::env::temp_dir().join(format!("soyeht-voice-session-{folder}"));
         let wake: Wake = Arc::new(|| {});
-        session_factory(&folder)(&config, wake)
+        session_factory(VoiceModels::over(&folder, Arc::clone(&wake)))(&config, wake)
     }
 
     fn failure_of(session: &dyn VoiceSession) -> Option<String> {
@@ -219,10 +192,10 @@ mod tests {
     #[test]
     fn the_recognizer_is_not_made_until_it_is_asked_for_and_says_why_when_it_cannot_be() {
         let folder = std::env::temp_dir().join("soyeht-voice-session-hearing");
-        let shared = Shared::over(&folder);
+        let shared = VoiceModels::over(&folder, Arc::new(|| {}));
         let mut hearing = Hearing::new(Arc::clone(&shared), Some("whisper-small".to_owned()));
         // Nothing was built by making the port: neither the recognizer nor the catalogue.
-        assert!(hearing.made.is_none() && shared.catalogue.get().is_none());
+        assert!(hearing.made.is_none() && !shared.catalogue_made());
         assert_eq!(
             hearing.authorize(),
             Authorization::Unavailable("Install the model first.".to_owned())
