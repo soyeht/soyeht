@@ -16,6 +16,7 @@ mod core;
 #[cfg(test)]
 mod fakes;
 mod ports;
+mod session;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +26,7 @@ pub use self::ports::{
     Speaker, SpeechError, SpeechEvent, SpeechRecognizer, SpeechRecognizing, SpeechSession,
     SpeechSynthesizing, SynthesizedSpeech, VoiceTurn,
 };
+pub use self::session::{LoopSession, RefusedSession};
 use crate::chunker::SentenceChunker;
 use crate::config::VoiceTurnConfig;
 use crate::front_end::{EndOfTurn, VoiceActivity};
@@ -319,12 +321,13 @@ pub struct VoiceLoop {
 
 impl VoiceLoop {
     /// Starts the loop's thread, which builds the ports it runs on: opening the speech runtime and its
-    /// models takes as long as it takes, on that thread and not on the caller's. Nothing listens
-    /// until `start`.
+    /// models takes as long as it takes, on that thread and not on the caller's. Ports that cannot be
+    /// built (a recognizer that is not installed) are the reason in `LoopStatus::failure`, with the
+    /// phase left `Off`, and the loop's thread ends. Nothing listens until `start`.
     pub fn spawn(
-        ports: impl FnOnce() -> VoicePorts + Send + 'static,
+        ports: impl FnOnce() -> Result<VoicePorts, String> + Send + 'static,
         options: VoiceLoopOptions,
-        hooks: VoiceHooks,
+        mut hooks: VoiceHooks,
     ) -> std::io::Result<Self> {
         let (mailbox, receiver) = Mailbox::new();
         let status = Arc::new(Mutex::new(LoopStatus::default()));
@@ -334,9 +337,20 @@ impl VoiceLoop {
             std::thread::Builder::new()
                 .name("soyeht-voice-loop".to_owned())
                 .spawn(move || {
+                    let ports = match ports() {
+                        Ok(ports) => ports,
+                        Err(reason) => {
+                            own_status
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .failure = Some(reason);
+                            (hooks.on_change)();
+                            return;
+                        }
+                    };
                     let clock: Arc<dyn Clock> = Arc::new(SystemClock(Instant::now()));
                     let core = LoopCore::new(
-                        ports(),
+                        ports,
                         options,
                         hooks,
                         clock,

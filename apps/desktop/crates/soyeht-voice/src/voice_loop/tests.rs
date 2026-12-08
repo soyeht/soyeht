@@ -469,13 +469,15 @@ fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_d
     let (ported_mic, ported_speaker) = (mic.clone(), speaker.clone());
     let (ported_recognizers, ported_level) = (recognizers.clone(), level.clone());
     let handle = VoiceLoop::spawn(
-        move || VoicePorts {
-            microphone: Box::new(FakeMic(ported_mic)),
-            speaker: Box::new(FakeSpeaker(ported_speaker)),
-            recognizing: Box::new(FakeRecognizing(ported_recognizers)),
-            synthesizer: Arc::new(FakeVoice::default()),
-            activity: Box::new(ScriptedActivity(ported_level)),
-            end_of_turn: Arc::new(SilenceEndOfTurn),
+        move || {
+            Ok(VoicePorts {
+                microphone: Box::new(FakeMic(ported_mic)),
+                speaker: Box::new(FakeSpeaker(ported_speaker)),
+                recognizing: Box::new(FakeRecognizing(ported_recognizers)),
+                synthesizer: Arc::new(FakeVoice::default()),
+                activity: Box::new(ScriptedActivity(ported_level)),
+                end_of_turn: Arc::new(SilenceEndOfTurn),
+            })
         },
         VoiceLoopOptions::half_duplex(),
         VoiceHooks {
@@ -674,13 +676,15 @@ fn loop_held_behind_a_full_mailbox() -> HeldLoop {
     let (ported_recognizers, level) = (recognizers.clone(), Arc::new(AtomicU32::new(900)));
     let first = AtomicBool::new(true);
     let handle = VoiceLoop::spawn(
-        move || VoicePorts {
-            microphone: Box::new(FakeMic(ported)),
-            speaker: Box::new(FakeSpeaker(Arc::default())),
-            recognizing: Box::new(FakeRecognizing(ported_recognizers)),
-            synthesizer: Arc::new(FakeVoice::default()),
-            activity: Box::new(ScriptedActivity(level)),
-            end_of_turn: Arc::new(SilenceEndOfTurn),
+        move || {
+            Ok(VoicePorts {
+                microphone: Box::new(FakeMic(ported)),
+                speaker: Box::new(FakeSpeaker(Arc::default())),
+                recognizing: Box::new(FakeRecognizing(ported_recognizers)),
+                synthesizer: Arc::new(FakeVoice::default()),
+                activity: Box::new(ScriptedActivity(level)),
+                end_of_turn: Arc::new(SilenceEndOfTurn),
+            })
         },
         VoiceLoopOptions::half_duplex(),
         VoiceHooks {
@@ -757,4 +761,32 @@ fn a_loop_that_is_behind_reads_the_latest_of_each_message_and_a_device_says_it_f
             .count(),
         1
     );
+}
+
+#[test]
+fn ports_that_cannot_be_built_are_the_failure_and_the_loop_stays_off() {
+    let (reasons, told) = mpsc::channel();
+    let handle = VoiceLoop::spawn(
+        || Err("Install the voice model first.".to_owned()),
+        VoiceLoopOptions::half_duplex(),
+        VoiceHooks {
+            on_turn: Box::new(|_| {}),
+            on_cancel_reply: Box::new(|| {}),
+            on_change: Box::new(move || {
+                reasons.send(()).ok();
+            }),
+        },
+    )
+    .unwrap();
+    told.recv_timeout(Duration::from_secs(10)).unwrap();
+    let status = handle.status();
+    assert_eq!(status.phase, VoiceTurnPhase::Off);
+    assert_eq!(
+        status.failure.as_deref(),
+        Some("Install the voice model first.")
+    );
+    // What the pane says to a loop that has ended is dropped, not waited for.
+    handle.start();
+    handle.reply_updated("Good morning, how are you?", true, "m1");
+    handle.stop();
 }
