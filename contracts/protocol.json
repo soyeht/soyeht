@@ -15844,6 +15844,7 @@
     "avatarSettingChars": "The longest model or effort name (in characters) of a binding.",
     "avatarCatalogueIdChars": "The longest image provider or image model catalogue id (in characters) of an avatar.",
     "avatarKindChars": "The longest `Avatar.kind` (in characters).",
+    "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.",
     "projectNameChars": "The longest project name (in characters) of `project.folder.create`.",
     "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it."
   },
@@ -15977,6 +15978,7 @@
     "avatarSettingChars": 128,
     "avatarCatalogueIdChars": 128,
     "avatarKindChars": 32,
+    "avatarBuildStageChars": 32,
     "projectNameChars": 128,
     "projectFolderNameChars": 48
   },

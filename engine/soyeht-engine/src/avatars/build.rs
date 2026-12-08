@@ -289,15 +289,23 @@ fn run(
     Ok(report)
 }
 
-/// Removes every folder a build made in the avatar's folder (`package.building-<id>`): at the start
-/// of a build and when the engine starts, since a program that outlives the engine may be writing
-/// in one until it ends.
+/// Removes every folder a build made in the avatar's folder: `package.building-<id>`, and the
+/// `.package.building-<id>.building-<pid>` the program writes beside the one it was given before it
+/// renames it. At the start of a build and when the engine starts, since a program that outlives
+/// the engine may be writing in one until it ends.
 fn sweep(directory: &Path) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                soyeht_platform::log::failure("engine.avatar_build_sweep_failed", &error);
+            }
+            return;
+        }
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with(BUILDING) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.trim_start_matches('.').starts_with(BUILDING) {
             remove(&entry.path());
         }
     }
@@ -316,25 +324,10 @@ fn remove(path: &Path) {
     }
 }
 
-/// The hash of a package: the SHA-256 of the lines `path`, then the SHA-256 of the file, of every
-/// file in the order of their paths (contract 19 section 7).
-pub(crate) fn package_hash(files: &[AvatarPackageFile]) -> String {
-    let mut lines: Vec<(&str, &str)> = files
-        .iter()
-        .map(|file| (file.path.as_str(), file.sha256.as_str()))
-        .collect();
-    lines.sort_unstable();
-    let listing: String = lines
-        .iter()
-        .map(|(path, sha256)| format!("{path}\n{sha256}\n"))
-        .collect();
-    hex_digest(listing.as_bytes())
-}
-
 /// Reads every file the program listed back and checks its size and its SHA-256, and that the hash
 /// it reported is the hash of that listing: the engine does not publish a package it has not seen
 /// whole. The reason it is refused is a fixed word, for the log.
-fn verify(out: &Path, report: &BuildReport) -> std::result::Result<(), &'static str> {
+pub(crate) fn verify(out: &Path, report: &BuildReport) -> std::result::Result<(), &'static str> {
     let plain = |path: &str| {
         !path.is_empty()
             && Path::new(path)
@@ -367,7 +360,11 @@ fn verify(out: &Path, report: &BuildReport) -> std::result::Result<(), &'static 
             return Err("sha256");
         }
     }
-    if package_hash(&report.files) != report.hash {
+    let listing = report
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.sha256.as_str()));
+    if soyeht_avatar::package_hash(listing) != report.hash {
         return Err("hash");
     }
     Ok(())

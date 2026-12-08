@@ -6,7 +6,7 @@ use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step};
 use serde_json::Value;
 use soyeht_platform::log;
 use soyeht_process::Limits;
-use soyeht_protocol::AvatarPackageFile;
+use soyeht_protocol::{AvatarPackageFile, limits};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -22,8 +22,6 @@ const DEADLINE: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_millis(100);
 /// What the program may print on standard output: its report.
 const REPORT_BYTES: usize = 256 * 1024;
-/// The longest stage name taken from the program.
-const STAGE_CHARS: usize = 32;
 
 /// Builds with `soyeht`; `program` is where it is when it is not next to the engine (a test), and
 /// `deadline` is how long it may run.
@@ -63,11 +61,12 @@ fn step_of(file: &Path) -> Option<Step> {
     };
     let stage = value["stage"].as_str()?;
     let (done, total) = (value["done"].as_u64()?, value["total"].as_u64()?);
-    (stage.chars().count() <= STAGE_CHARS && total >= 1).then(|| Step {
-        stage: stage.to_owned(),
-        done: u32::try_from(done).unwrap_or(u32::MAX),
-        total: u32::try_from(total).unwrap_or(u32::MAX),
-    })
+    (!stage.is_empty() && stage.chars().count() <= limits::AVATAR_BUILD_STAGE_CHARS && total >= 1)
+        .then(|| Step {
+            stage: stage.to_owned(),
+            done: u32::try_from(done).unwrap_or(u32::MAX),
+            total: u32::try_from(total).unwrap_or(u32::MAX),
+        })
 }
 
 /// The kind in the last line of standard error that says one (`{"error": ..., "kind": ...}`).
@@ -99,6 +98,15 @@ fn report_of(stdout: &[u8]) -> Option<BuildReport> {
         hash: value["hash"].as_str()?.to_owned(),
         files,
     })
+}
+
+/// Raises the flag when it goes out of scope, a panic included.
+struct RaiseOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for RaiseOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 /// Calls `step` for each new step the progress file shows, until `stop` is raised and once more.
@@ -143,6 +151,8 @@ impl AvatarBuilder for CliBuilder {
         let stop = AtomicBool::new(false);
         let ran = thread::scope(|scope| {
             let watcher = scope.spawn(|| watch(&job.progress_file, &stop, step));
+            // Raised when the run ends or unwinds, so the watcher never outlives it.
+            let _raise = RaiseOnDrop(&stop);
             let ran = soyeht_process::run(command, Limits::new(self.deadline, REPORT_BYTES));
             stop.store(true, Ordering::Release);
             if watcher.join().is_err() {

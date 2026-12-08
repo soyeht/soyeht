@@ -86,12 +86,12 @@ impl Built {
     /// The hash of the package: the SHA-256 of the lines `path`, then the SHA-256 of the file, of
     /// every file of the listing. It changes when any byte of any file does.
     pub fn hash(&self) -> Result<String> {
-        let listing: String = self
-            .listing()?
-            .iter()
-            .map(|(path, _, sha256)| format!("{path}\n{sha256}\n"))
-            .collect();
-        Ok(hex_digest(listing.as_bytes()))
+        let listing = self.listing()?;
+        Ok(soyeht_avatar::package_hash(
+            listing
+                .iter()
+                .map(|(path, _, sha256)| (path.as_str(), sha256.as_str())),
+        ))
     }
 
     /// Writes the package into `folder`, which becomes the package in one step: the files are

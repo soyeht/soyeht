@@ -102,7 +102,9 @@ impl AvatarBuilder for StandIn {
         }
         let hash = match self.defect {
             Some(Defect::WrongHash) => "0".repeat(64),
-            _ => crate::avatars::build::package_hash(&files),
+            _ => soyeht_avatar::package_hash(
+                files.iter().map(|f| (f.path.as_str(), f.sha256.as_str())),
+            ),
         };
         Ok(BuildReport { hash, files })
     }
@@ -197,7 +199,10 @@ fn a_build_makes_a_package_that_is_read_back_in_ranges_under_its_hash() {
     assert_eq!(build["state"], "ready");
     let hash = build["packageHash"].as_str().unwrap().to_owned();
     let files: Vec<AvatarPackageFile> = serde_json::from_value(build["files"].clone()).unwrap();
-    assert_eq!(hash, crate::avatars::build::package_hash(&files));
+    assert_eq!(
+        hash,
+        soyeht_avatar::package_hash(files.iter().map(|f| (f.path.as_str(), f.sha256.as_str())))
+    );
     assert_eq!(build["files"].as_array().unwrap().len(), 2);
     assert!(build.get("failure").is_none());
     // The building state and then the ready one were both published.
@@ -263,8 +268,12 @@ fn a_build_makes_a_package_that_is_read_back_in_ranges_under_its_hash() {
     // The package is on disk where the avatar's folder keeps it, and nothing of the build is left.
     let folder = rig.directory.join("avatars").join(&avatar);
     assert!(folder.join("package/avatar.json").is_file());
-    assert!(!folder.join("package.building").exists());
-    assert!(!folder.join("build-progress.json").exists());
+    let mut left: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["package", "source.png"]);
 }
 
 #[test]
@@ -379,7 +388,11 @@ fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_s
     let mut rig = Rig::new();
     let avatar = rig.avatar("Sabio").avatar_id;
     let folder = rig.directory.join("avatars").join(&avatar);
-    for name in ["package.building-one", "package.building-two", "package"] {
+    for name in [
+        "package.building-one",
+        ".package.building-one.building-4242",
+        "package",
+    ] {
         std::fs::create_dir_all(folder.join(name)).unwrap();
     }
     std::fs::write(folder.join("build-progress.json"), b"{}").unwrap();
@@ -480,6 +493,16 @@ async fn a_build_runs_on_its_own_thread_and_its_steps_arrive_before_its_end() {
         }
     }
     assert_eq!(rig.build_of(&avatar)["state"], "building");
+    // The first step was published while the program is still held: steps are not kept until the
+    // program returns.
+    assert!(first.iter().any(|(method, params)| {
+        method == "avatar.build.progress" && params["done"] == 1 && params["avatarId"] == avatar
+    }));
+    assert!(
+        rig.core
+            .background
+            .is_active(&format!("avatar-build:{avatar}"))
+    );
     release.send(()).unwrap();
     let mut rest = Vec::new();
     for _ in 0..500 {
@@ -534,4 +557,29 @@ async fn a_build_runs_on_its_own_thread_and_its_steps_arrive_before_its_end() {
             .iter()
             .all(|event| event.method != "avatar.build.progress")
     );
+}
+
+/// The path of a listed file is checked before any file is read: a path that leaves the package, an
+/// absolute one, an empty one and one with a dot in it are `path`, though the file is there.
+#[test]
+fn a_listed_path_that_is_not_plain_is_refused_before_anything_is_read() {
+    let out = soyeht_platform::testing::scratch_dir("avatar-build-verify");
+    std::fs::write(out.join("a.png"), b"x").unwrap();
+    std::fs::write(out.join("avatar.json"), b"{}").unwrap();
+    let file = |path: &str| AvatarPackageFile {
+        path: path.into(),
+        bytes: "1".into(),
+        sha256: hex_digest(b"x"),
+    };
+    for path in ["../a.png", "./a.png", "", "x/../a.png"] {
+        let report = BuildReport {
+            hash: String::new(),
+            files: vec![file(path), file("avatar.json")],
+        };
+        assert_eq!(
+            crate::avatars::build::verify(&out, &report),
+            Err("path"),
+            "{path:?}"
+        );
+    }
 }
