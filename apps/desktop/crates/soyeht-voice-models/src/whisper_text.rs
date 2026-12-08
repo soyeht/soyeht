@@ -50,6 +50,22 @@ fn byte_of(character: char) -> Option<u8> {
         .and_then(|(_, byte)| u8::try_from(byte).ok())
 }
 
+/// The log of the share of `token` among all the tokens the decoder weighed (minus infinity for a
+/// token it has no logit for).
+pub(crate) fn log_probability(logits: &[f32], token: i64) -> f64 {
+    let largest = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let total: f64 = logits
+        .iter()
+        .map(|logit| f64::from(logit - largest).exp())
+        .sum();
+    usize::try_from(token)
+        .ok()
+        .and_then(|at| logits.get(at))
+        .map_or(f64::NEG_INFINITY, |logit| {
+            f64::from(logit - largest) - total.ln()
+        })
+}
+
 fn id(value: &Value) -> Result<i64, SpeechModelError> {
     value.as_i64().ok_or(SpeechModelError::Files)
 }
@@ -161,17 +177,8 @@ impl WhisperText {
     /// The chance, from 0 to 1, that the window holds no speech, which the decoder says by its
     /// answer at the start token: the share of the token that stands for it among all the tokens.
     pub(crate) fn no_speech_probability(&self, logits: &[f32]) -> f64 {
-        let Some(token) = self.no_speech.and_then(|token| usize::try_from(token).ok()) else {
-            return 0.0;
-        };
-        let largest = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        let total: f64 = logits
-            .iter()
-            .map(|logit| f64::from(logit - largest).exp())
-            .sum();
-        logits
-            .get(token)
-            .map_or(0.0, |logit| f64::from(logit - largest).exp() / total)
+        self.no_speech
+            .map_or(0.0, |token| log_probability(logits, token).exp())
     }
 
     /// The text of the tokens, without the special ones, in UTF-8 (a character cut in two between

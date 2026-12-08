@@ -19,7 +19,7 @@ use crate::speech_catalogue::{
 };
 use crate::speech_error::SpeechModelError;
 use crate::speech_model::SpeechModel;
-use crate::whisper_text::{Shape, WhisperText};
+use crate::whisper_text::{Shape, WhisperText, log_probability};
 use ort::environment::Environment;
 use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor};
@@ -142,21 +142,6 @@ fn windows(audio: &[f32]) -> Vec<&[f32]> {
     }
     parts.push(rest);
     parts
-}
-
-/// The log of the share of `token` among all the tokens the decoder weighed.
-fn log_probability(logits: &[f32], token: i64) -> f64 {
-    let largest = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let total: f64 = logits
-        .iter()
-        .map(|logit| f64::from(logit - largest).exp())
-        .sum();
-    usize::try_from(token)
-        .ok()
-        .and_then(|at| logits.get(at))
-        .map_or(f64::NEG_INFINITY, |logit| {
-            f64::from(logit - largest) - total.ln()
-        })
 }
 
 fn likeliest(logits: &[f32], allowed: impl Fn(usize) -> bool) -> Option<i64> {
