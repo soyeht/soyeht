@@ -187,7 +187,7 @@ impl Workbench {
             .relative()
             .flex_none()
             .child(
-                round_frame("attach", Icon::Plus, palette)
+                round_frame("attach", Icon::Plus, false, palette)
                     .tooltip(hint("Attach files", palette))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.pick_attachments(&pane_id, cx)
@@ -212,9 +212,11 @@ impl Workbench {
         div()
             .relative()
             .flex_none()
-            .child(round_frame(name, glyph, palette).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| this.toggle_menu(toggled.clone(), cx),
-            )))
+            .child(
+                round_frame(name, glyph, false, palette).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| this.toggle_menu(toggled.clone(), cx),
+                )),
+            )
             .when(open, |slot| {
                 slot.child(menus::popup(
                     palette,
@@ -370,16 +372,29 @@ impl Workbench {
 
 /// The frame of a round 28-point icon button of the control row: a click does what its caller
 /// says.
-fn round_frame(name: &str, glyph: Icon, palette: &Palette) -> gpui::Stateful<Div> {
+/// `lit` fills it with the accent: the control is on.
+pub(super) fn round_frame(
+    name: &str,
+    glyph: Icon,
+    lit: bool,
+    palette: &Palette,
+) -> gpui::Stateful<Div> {
     row()
         .id(id("composer", name))
         .size(px(composer::CONTROL_HEIGHT))
         .justify_center()
         .rounded_full()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(palette.hover)))
+        .when(lit, |frame| frame.bg(rgb(palette.accent)))
+        .when(!lit, |frame| {
+            frame.hover(|style| style.bg(rgb(palette.hover)))
+        })
         .own_press()
-        .child(icon(glyph, desktop::COMPOSER_GLYPH, palette.secondary))
+        .child(icon(
+            glyph,
+            desktop::COMPOSER_GLYPH,
+            if lit { palette.face } else { palette.secondary },
+        ))
 }
 
 /// The flat card of the composer: the message line over the row of controls.

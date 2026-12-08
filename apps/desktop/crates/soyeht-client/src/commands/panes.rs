@@ -2,8 +2,8 @@
 
 use super::{Command, key};
 use soyeht_protocol::{
-    ConfigValue, PaneCancelParams, PaneCloseParams, PaneCommandsListParams, PaneConfigSetParams,
-    PaneCreateParams, PaneFocusParams, PaneHarnessSwitchParams, PaneMode,
+    AvatarListParams, ConfigValue, PaneCancelParams, PaneCloseParams, PaneCommandsListParams,
+    PaneConfigSetParams, PaneCreateParams, PaneFocusParams, PaneHarnessSwitchParams, PaneMode,
     PanePermissionAnswerParams, PanePromptParams, PaneRenameParams, PaneResizeParams,
     PaneStreamSubscribeParams, PaneTranscriptParams, PromptOrigin, ReplayFrom, Request,
     TailSelector, UsageListParams, client_policy,
@@ -72,6 +72,7 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             pane_id: pane_id.clone(),
         }),
         Command::LoadUsage => Request::UsageList(UsageListParams {}),
+        Command::LoadAvatars => Request::AvatarList(AvatarListParams {}),
         Command::SetConfig {
             pane_id,
             config_id,

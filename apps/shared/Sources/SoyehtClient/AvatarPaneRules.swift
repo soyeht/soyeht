@@ -27,6 +27,13 @@ public enum AvatarPaneRule {
     }
   }
 
+  /// Which of the voice loop's modes the pane wants: the microphone open (a conversation by
+  /// voice), the speaker alone (replies read aloud while the person types), or none. Voice
+  /// outranks reading aloud, and a stage that is not shown is muted.
+  public static func mode(voiceOn: Bool, speakReplies: Bool, stageShown: Bool) -> AvatarPaneMode {
+    voiceOn ? .listening : (speakReplies && stageShown ? .speaking : .off)
+  }
+
   /// The words that go to the agent for a turn the person spoke. When the person talked over a
   /// reply, the agent is told how much of it was heard, as the ADR asks: what was said after
   /// that was not.
@@ -38,6 +45,10 @@ public enum AvatarPaneRule {
       : "(I spoke over your last reply. I heard only: \"\(heard)\")"
     return note + "\n" + turn.text
   }
+}
+
+public enum AvatarPaneMode: String, Sendable {
+  case off, speaking, listening
 }
 
 /// One message of the avatar as it grows: the shape a pane gives a voice loop, and a relay that

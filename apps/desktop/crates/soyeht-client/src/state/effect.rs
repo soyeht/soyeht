@@ -14,6 +14,8 @@ pub enum Effect {
     LoadTranscript(String),
     /// Fetch the usage of every provider.
     LoadUsage,
+    /// Fetch the avatar library and each workspace's avatar.
+    LoadAvatars,
     /// Fetch the agent harnesses the engine can start.
     LoadHarnesses,
     /// Fetch the skills again: they changed on the engine, or a pane that lists them arrived.
@@ -61,6 +63,7 @@ impl Effect {
                 },
             ],
             Self::LoadUsage => vec![Command::LoadUsage],
+            Self::LoadAvatars => vec![Command::LoadAvatars],
             Self::LoadHarnesses => vec![Command::LoadHarnesses { rescan: false }],
             Self::LoadSkills(workspace_id) => vec![Command::LoadSkills {
                 workspace_id: workspace_id.clone(),
