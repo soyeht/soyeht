@@ -790,3 +790,22 @@ fn ports_that_cannot_be_built_are_the_failure_and_the_loop_stays_off() {
     handle.reply_updated("Good morning, how are you?", true, "m1");
     handle.stop();
 }
+
+#[test]
+fn a_talk_over_the_wait_that_goes_past_the_limit_is_read_at_the_limit_and_its_words_take_the_turn()
+{
+    // A recognizer that reads the whole talk at its end (Whisper, a cloud provider) says nothing
+    // before: the talk is finished at the limit and not dropped unread.
+    let mut rig = Rig::started();
+    rig.say("run the tests");
+    assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
+    let frames = usize::try_from(2_200 / VOICE_FRAME_MS).unwrap_or(0);
+    rig.hear(frames, 0.9);
+    let probe = rig.recognizer();
+    assert!(probe.lock().unwrap().finished);
+    assert!(!probe.lock().unwrap().cancelled);
+    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
+    rig.recognized(SpeechEvent::Final("stop and do this instead".to_owned()));
+    assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
+    assert_eq!(rig.cancelled.load(Ordering::Relaxed), 1);
+}
