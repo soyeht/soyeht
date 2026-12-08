@@ -11,6 +11,8 @@ public enum VoiceFrames {
 
   /// The audio the end-of-turn model reads: the last 8 seconds of the turn.
   public static let turnWindow = ClientPolicy.voiceTurnWindowSeconds * sampleRate
+  /// The turn is complete above this probability: the `threshold` of the pinned `config.json`.
+  public static let endOfTurnThreshold = ClientPolicy.voiceEndOfTurnThreshold
 }
 
 /// A voice model that could not answer: not a silence, a failure the loop reports.
@@ -33,6 +35,16 @@ public enum VoiceModelError: LocalizedError, Equatable {
       "The voice model reads frames of \(expected) samples and was given \(got)."
     case .prediction(let reason): "The voice model failed: \(reason)"
     }
+  }
+}
+
+extension VoiceFrames {
+  /// What the end-of-turn model reads of a turn: the last eight seconds, the newest audio last, with
+  /// zeros in front when the turn is shorter. The Windows and Linux app pads the same way
+  /// (`voice-front-end.json`, `paddedTurn`).
+  public static func paddedTurn(_ audio: [Float]) -> [Float] {
+    let tail = audio.suffix(turnWindow)
+    return [Float](repeating: 0, count: turnWindow - tail.count) + tail
   }
 }
 
@@ -66,14 +78,14 @@ public struct SilenceEndOfTurn: EndOfTurnDetecting {
 /// the room has been lately. It is the floor of the catalogue: it needs no model, and it takes any
 /// loud noise for speech, which the recognizer then answers with no words.
 public final class EnergyVoiceActivity: VoiceActivityDetecting, @unchecked Sendable {
-  /// How many decibels above the room a frame must be to count at all, and to count fully.
-  static let marginDb = 6.0
-  static let spanDb = 12.0
-  /// The estimate of the room rises this much per frame, so it follows a room that gets louder but
-  /// not a person who keeps talking.
-  static let riseDb = 0.05
-  /// Below this level nothing is speech, whatever the room.
-  static let silenceDb = -60.0
+  /// How many decibels above the room a frame must be to count at all, and to count fully; how much
+  /// the estimate of the room rises per frame, so it follows a room that gets louder but not a
+  /// person who keeps talking; and the level below which nothing is speech, whatever the room.
+  /// They are `x-clientPolicy.voice`: the Windows and Linux app reads the same numbers.
+  static let marginDb = ClientPolicy.voiceEnergyMarginDb
+  static let spanDb = ClientPolicy.voiceEnergySpanDb
+  static let riseDb = ClientPolicy.voiceEnergyRiseDb
+  static let silenceDb = ClientPolicy.voiceEnergySilenceDb
 
   private let lock = NSLock()
   private var floorDb: Double?
@@ -102,7 +114,8 @@ public enum SpeechEnvelope {
   /// The root-mean-square of the `windowSeconds` of `samples` that start `position` seconds in,
   /// 0 to 1 for samples in -1 to 1; 0 outside the audio.
   public static func level(
-    of samples: [Float], sampleRate: Int, at position: Double, windowSeconds: Double = 0.032
+    of samples: [Float], sampleRate: Int, at position: Double,
+    windowSeconds: Double = ClientPolicy.voiceLevelWindowSeconds
   ) -> Float {
     guard sampleRate > 0, position >= 0, position.isFinite else { return 0 }
     let start = Int(position * Double(sampleRate))

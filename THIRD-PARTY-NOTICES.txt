@@ -12,9 +12,9 @@ apps/desktop/ and apps/android/, the Package.resolved files of the Swift package
 apps/android/app/build.gradle.kts and scripts/third_party/. Do not edit it:
     uv run python scripts/third_party_notices.py generate
 
-1. Components (893)
+1. Components (932)
 
-Rust crates (819)
+Rust crates (852)
   accesskit 0.24.1  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/AccessKit/accesskit
@@ -76,6 +76,13 @@ Rust crates (819)
   allocator-api2 0.2.21  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/zakarumych/allocator-api2
+  alsa 0.11.0  (Apache-2.0/MIT)  [apps/desktop]
+      following: MIT
+      https://github.com/diwic/alsa-rs
+      Copyright (c) 2015-2021 David Henningsson, and other contributors.
+  alsa-sys 0.4.0  (MIT)  [apps/desktop]
+      https://github.com/diwic/alsa-sys
+      Copyright (c) 2018 diwic
   android_system_properties 0.1.6  (MIT OR Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/nical/android_system_properties
@@ -375,6 +382,9 @@ Rust crates (819)
   color_quant 1.1.0  (MIT)  [apps/android, apps/desktop]
       https://github.com/image-rs/color_quant.git
       Copyright (c) 2016 PistonDevelopers
+  combine 4.6.9  (MIT)  [apps/desktop]
+      https://github.com/Marwes/combine
+      Copyright (c) 2015 Markus Westerlind
   compression-codecs 0.4.45  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/Nullus157/async-compression
@@ -406,6 +416,9 @@ Rust crates (819)
       following: MIT
       https://github.com/tkaitchuck/constrandom
       Copyright (c) 2016 Amanieu d'Antras
+  constant_time_eq 0.6.2  (CC0-1.0 OR MIT-0 OR Apache-2.0)  [apps/desktop]
+      following: CC0-1.0
+      https://codeberg.org/cesarb/constant_time_eq
   convert_case 0.10.0  (MIT)  [apps/desktop]
       https://github.com/rutrum/convert-case
       Copyright (c) 2025 rutrum
@@ -460,10 +473,16 @@ Rust crates (819)
   core_maths 0.1.1  (MIT)  [apps/desktop]
       https://github.com/robertbastian/core_maths
       Copyright (c) 2024 Robert Bastian
+  coreaudio-rs 0.14.2  (MIT/Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/RustAudio/coreaudio-rs.git
+      Copyright (c) 2015
   cosmic-text 0.19.0  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/pop-os/cosmic-text
       Copyright (c) 2022 System76
+  cpal 0.18.2  (Apache-2.0)  [apps/desktop]
+      https://github.com/RustAudio/cpal
   cpufeatures 0.2.17  (MIT OR Apache-2.0)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/RustCrypto/utils
@@ -525,6 +544,10 @@ Rust crates (819)
   curve25519-dalek-derive 0.1.1  (MIT/Apache-2.0)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/dalek-cryptography/curve25519-dalek
+  dasp_sample 0.11.0  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/rustaudio/sample.git
+      Copyright (c) mitchmindtree (named by the package metadata)
   data-encoding 2.11.1  (MIT)  [apps/android, apps/desktop, engine]
       https://github.com/ia0/data-encoding
       Copyright (c) 2015-2020 Julien Cretin
@@ -1041,6 +1064,14 @@ Rust crates (819)
   itoa 1.0.18  (MIT OR Apache-2.0)  [apps/android, apps/desktop, engine]
       following: MIT
       https://github.com/dtolnay/itoa
+  jni 0.22.4  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/jni-rs/jni-rs
+      Copyright (c) jni team (named by the package metadata)
+  jni-macros 0.22.4  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/jni-rs/jni-rs
+      Copyright (c) the jni-macros developers (https://github.com/jni-rs/jni-rs) (named by the package metadata)
   jni-sys 0.3.1  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/jni-rs/jni-sys
@@ -1111,6 +1142,9 @@ Rust crates (819)
       https://github.com/rust-fuzz/libfuzzer
       Copyright (c) 2010 The Rust Project Developers
   libloading 0.8.9  (ISC)  [apps/desktop]
+      https://github.com/nagisa/rust_libloading/
+      Copyright © 2015, Simonas Kazlauskas
+  libloading 0.9.1  (ISC)  [apps/desktop]
       https://github.com/nagisa/rust_libloading/
       Copyright © 2015, Simonas Kazlauskas
   libm 0.2.16  (MIT)  [apps/desktop]
@@ -1187,9 +1221,16 @@ Rust crates (819)
       following: MIT
       https://github.com/JohnTitor/mach2
       Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
+  mach2 0.6.0  (BSD-2-Clause OR MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/JohnTitor/mach2
+      Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
   malloc_buf 0.0.6  (MIT)  [apps/desktop]
       https://github.com/SSheldon/malloc_buf
       Copyright (c) Steven Sheldon (named by the package metadata)
+  matrixmultiply 0.3.11  (MIT/Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/bluss/matrixmultiply/
   maybe-rayon 0.1.1  (MIT)  [apps/desktop]
       https://github.com/shssoichiro/maybe-rayon
       Copyright (c) 2021 Joshua Holmer
@@ -1250,6 +1291,17 @@ Rust crates (819)
       Copyright (c) 2025 The gfx-rs developers
   nanorand 0.7.0  (Zlib)  [apps/desktop]
       https://github.com/Absolucy/nanorand-rs
+  ndarray 0.17.2  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/rust-ndarray/ndarray
+  ndk 0.9.0  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/rust-mobile/ndk
+      Copyright (c) The Rust Mobile contributors (named by the package metadata)
+  ndk-context 0.1.1  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/rust-windowing/android-ndk-rs
+      Copyright (c) The Rust Windowing contributors (named by the package metadata)
   ndk-sys 0.6.0+11769913  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/rust-mobile/ndk
@@ -1257,6 +1309,9 @@ Rust crates (819)
   new_debug_unreachable 1.0.6  (MIT)  [apps/desktop]
       https://github.com/mbrubeck/rust-debug-unreachable
       Copyright (c) 2015 Jonathan Reem
+  nix 0.32.0  (MIT)  [apps/desktop]
+      https://github.com/nix-rust/nix
+      Copyright (c) 2015 Carl Lerche + nix-rust Authors
   no_std_io2 0.9.4  (Apache-2.0 OR MIT)  [apps/desktop]
       following: MIT
       https://github.com/wcampbell0x2a/no-std-io2
@@ -1327,6 +1382,12 @@ Rust crates (819)
       following: MIT
       https://github.com/seanmonstar/num_cpus
       Copyright (c) 2015-2025 Sean McArthur
+  num_enum 0.7.6  (BSD-3-Clause OR MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/illicitonion/num_enum
+  num_enum_derive 0.7.6  (BSD-3-Clause OR MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/illicitonion/num_enum
   objc 0.2.7  (MIT)  [apps/desktop]
       http://github.com/SSheldon/rust-objc
       Copyright (c) Steven Sheldon
@@ -1352,6 +1413,22 @@ Rust crates (819)
       following: MIT
       https://github.com/madsmtm/objc2
       Copyright (c) the objc2-app-kit developers (https://github.com/madsmtm/objc2) (named by the package metadata)
+  objc2-audio-toolbox 0.3.2  (Zlib OR Apache-2.0 OR MIT)  [apps/desktop]
+      following: MIT
+      https://github.com/madsmtm/objc2
+      Copyright (c) the objc2-audio-toolbox developers (https://github.com/madsmtm/objc2) (named by the package metadata)
+  objc2-avf-audio 0.3.2  (Zlib OR Apache-2.0 OR MIT)  [apps/desktop]
+      following: MIT
+      https://github.com/madsmtm/objc2
+      Copyright (c) the objc2-avf-audio developers (https://github.com/madsmtm/objc2) (named by the package metadata)
+  objc2-core-audio 0.3.2  (Zlib OR Apache-2.0 OR MIT)  [apps/desktop]
+      following: MIT
+      https://github.com/madsmtm/objc2
+      Copyright (c) the objc2-core-audio developers (https://github.com/madsmtm/objc2) (named by the package metadata)
+  objc2-core-audio-types 0.3.2  (Zlib OR Apache-2.0 OR MIT)  [apps/desktop]
+      following: MIT
+      https://github.com/madsmtm/objc2
+      Copyright (c) the objc2-core-audio-types developers (https://github.com/madsmtm/objc2) (named by the package metadata)
   objc2-core-data 0.2.2  (MIT)  [apps/desktop]
       https://github.com/madsmtm/objc2
       Copyright (c) the objc2-core-data developers (https://github.com/madsmtm/objc2) (named by the package metadata)
@@ -1424,6 +1501,16 @@ Rust crates (819)
   ordered-stream 0.2.0  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/danieldg/ordered-stream
+  ort 2.0.0-rc.15  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/pykeio/ort
+      Copyright (c) 2023-2026 pyke.io
+      Copyright (c) 2020 Nicolas Bigaouette
+  ort-sys 2.0.0-rc.15  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/pykeio/ort
+      Copyright (c) 2023-2026 pyke.io
+      Copyright (c) 2020 Nicolas Bigaouette
   parking 2.2.1  (Apache-2.0 OR MIT)  [apps/android, apps/desktop]
       following: MIT
       https://github.com/smol-rs/parking
@@ -1540,6 +1627,10 @@ Rust crates (819)
       following: MIT
       https://github.com/EmbarkStudios/presser
       Copyright (c) 2019 Embark Studios
+  primal-check 0.3.4  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/huonw/primal
+      Copyright (c) 2014 Huon Wilson
   proc-macro-crate 3.5.0  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/bkchr/proc-macro-crate
@@ -1676,6 +1767,10 @@ Rust crates (819)
   raw-window-metal 1.1.0  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/rust-windowing/raw-window-metal
+  rawpointer 0.2.1  (MIT/Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/bluss/rawpointer/
+      Copyright (c) 2015
   rayon 1.12.0  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/rayon-rs/rayon
@@ -1692,6 +1787,9 @@ Rust crates (819)
       following: MIT
       https://github.com/googlefonts/fontations
       Copyright (c) 2019 Fontations Developers
+  realfft 3.5.1  (MIT)  [apps/desktop]
+      https://github.com/HEnquist/realfft
+      Copyright (c) 2020 Henrik Enquist and RealFFT contributors
   reborrow 0.5.5  (MIT)  [apps/desktop]
       https://github.com/sarah-ek/reborrow/
       Copyright (c) 2022 sarah
@@ -1758,6 +1856,10 @@ Rust crates (819)
   rustc-hash 2.1.3  (Apache-2.0 OR MIT)  [apps/android, apps/desktop]
       following: MIT
       https://github.com/rust-lang/rustc-hash
+  rustfft 6.4.1  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/ejmahler/RustFFT
+      Copyright (c) 2015 The RustFFT Developers
   rustix 0.38.44  (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)  [apps/desktop]
       following: MIT
       https://github.com/bytecodealliance/rustix
@@ -1897,6 +1999,9 @@ Rust crates (819)
   simd-adler32 0.3.10  (MIT)  [apps/android, apps/desktop, engine]
       https://github.com/mcountryman/simd-adler32
       Copyright (c) [2021] [Marvin Countryman]
+  simd_cesu8 1.2.0  (Apache-2.0 OR MIT)  [apps/desktop]
+      following: MIT
+      https://github.com/seancroach/simd_cesu8
   simd_helpers 0.1.0  (MIT)  [apps/desktop]
       https://github.com/lu-zero/simd_helpers
       Copyright (c) Luca Barbato (named by the package metadata)
@@ -1985,6 +2090,10 @@ Rust crates (819)
       following: MIT
       https://github.com/sfackler/streaming-iterator
       Copyright (c) 2016 Steven Fackler
+  strength_reduce 0.2.4  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      http://github.com/ejmahler/strength_reduce
+      Copyright (c) 2015 The RustFFT Developers
   strict-num 0.1.1  (MIT)  [apps/desktop]
       https://github.com/RazrFalcon/strict-num
       Copyright (c) 2022 Yevhenii Reizner
@@ -2184,6 +2293,10 @@ Rust crates (819)
       https://github.com/tokio-rs/tracing
       Copyright (c) 2019 Tokio Contributors
       Copyright (c) 2014 Mathijs van de Nes
+  transpose 0.2.3  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/ejmahler/transpose
+      Copyright (c) 2022 The transpose Developers
   tree-sitter 0.27.0  (MIT)  [engine]
       https://github.com/tree-sitter/tree-sitter
       Copyright (c) 2018 Max Brunsfeld
@@ -2220,6 +2333,9 @@ Rust crates (819)
       https://github.com/snapview/tungstenite-rs
       Copyright (c) 2017 Alexey Galakhov
       Copyright (c) 2016 Jason Housley
+  typed-path 0.13.0  (MIT OR Apache-2.0)  [apps/desktop]
+      following: MIT
+      https://github.com/chipsenkbeil/typed-path
   typeid 1.0.3  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/dtolnay/typeid
@@ -2878,6 +2994,9 @@ Rust crates (819)
       https://github.com/unicode-org/icu4x
   zerovec-derive 0.11.6  (Unicode-3.0)  [apps/desktop, engine]
       https://github.com/unicode-org/icu4x
+  zip 9.9.0  (MIT)  [apps/desktop]
+      https://github.com/zip-rs/zip2
+      Copyright (c) 2014 Mathijs van de Nes
   zlib-rs 0.6.8  (Zlib)  [apps/android, apps/desktop, engine]
       https://github.com/trifectatechfoundation/zlib-rs
       (C) 2024 Trifecta Tech Foundation
@@ -3066,7 +3185,7 @@ Fonts and icons (7)
   Nunito  (OFL-1.1)
       https://github.com/googlefonts/nunito
 
-Speech models, dictionaries and pronunciation tables (6)
+Speech models, dictionaries and pronunciation tables (12)
   Kokoro English pronunciation dictionaries (us_gold, us_silver)  (Apache-2.0)
       https://huggingface.co/aufklarer/Kokoro-82M-CoreML
       downloaded with the model; the model card states Apache-2.0 for the dictionaries and gives no upstream source for their data
@@ -3075,6 +3194,18 @@ Speech models, dictionaries and pronunciation tables (6)
       https://huggingface.co/aufklarer/Kokoro-82M-CoreML
       the text-to-speech model and its two grapheme-to-phoneme models, downloaded after the person presses Install and never bundled
       license: the model card metadata (license: apache-2.0), read on 2026-11-15; base model hexgrad/Kokoro-82M, also apache-2.0 in its card
+  Kokoro-82M v1.0 ONNX, 8-bit (onnx-community/Kokoro-82M-v1.0-ONNX; weights of hexgrad/Kokoro-82M) 1939ad2a8e416c0acfeecc08a694d14ef25f2231  (Apache-2.0)
+      https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
+      the text-to-speech model of the voice loop on the Windows and Linux app (ADR 0166, slice 8b), run by the ONNX Runtime: the 8-bit model file, its token table and the 28 English voices (the style files), downloaded after the person presses Install and never bundled; fetched at this commit and checked against the size and SHA-256 of each file
+      license: the model card metadata of the export (license: apache-2.0), read on 2026-12-06; base model hexgrad/Kokoro-82M, apache-2.0 in its card
+  misaki pronunciation lists (hexgrad/misaki: us_gold, us_silver, gb_gold, gb_silver) fba1236595f2d2bf21d414ba6e57d25256afada3  (Apache-2.0)
+      https://github.com/hexgrad/misaki
+      the English words and their phonemes that Kokoro was trained on, read by the grapheme-to-phoneme step of the Windows and Linux app's voice (ADR 0166, slice 8b), downloaded with the model and never bundled; fetched at this commit and checked against the size and SHA-256 of each file
+      license: the LICENSE file of the repository at that commit, the Apache License 2.0 (read on 2026-12-06)
+  ONNX Runtime (microsoft/onnxruntime, the onnxruntime wheel of the Python Package Index) 1.32.0  (MIT)
+      https://onnxruntime.ai
+      the runtime that runs the two voice models on the Windows and Linux app, loaded at run time by `ort` from a library the person installs with the models; fetched as the project's own wheel for the system (Windows and Linux, x86-64 and Arm64), checked against its size and SHA-256, and only the library, its LICENSE and its ThirdPartyNotices.txt are taken out of it and kept together
+      license: the LICENSE file of the wheel, the MIT license of Microsoft (read on 2026-12-05); the wheel's ThirdPartyNotices.txt lists the licenses of what the library contains and is kept beside it
   pinyin-to-ipa mapping (stefantaubert/pinyin-to-ipa)  (MIT)
       https://github.com/stefantaubert/pinyin-to-ipa
       adapted in ChinesePhonemizer.swift of the KokoroTTS target of speech-swift, which is linked but offers no language but English
@@ -3087,30 +3218,45 @@ Speech models, dictionaries and pronunciation tables (6)
       https://huggingface.co/aufklarer/Silero-VAD-v6.2.1-CoreML
       the voice-activity model of the voice loop, downloaded after the person presses Install and never bundled; fetched at this commit and checked against the SHA-256 of each file (PinnedModelDownload.swift)
       license: the model card metadata (license: mit), read on 2026-11-16; base model snakers4/silero-vad, whose LICENSE file is the MIT license of the Silero Team (read on 2026-11-16)
+  Silero VAD ONNX (snakers4/silero-vad, silero_vad.onnx) 7e30209a3e901f9842f81b225f3e93d8199902b1  (MIT)
+      https://github.com/snakers4/silero-vad
+      the voice-activity model of the voice loop on the Windows and Linux app (ADR 0166, slice 8a), run by the ONNX Runtime; downloaded after the person presses Install and never bundled; fetched at this commit (the `v6.2.1` tag) and checked against its size and SHA-256 (`apps/desktop/crates/soyeht-voice-models/src/catalogue.rs`)
+      license: the repository's LICENSE file at that commit, the MIT license of the Silero Team (read on 2026-12-05)
   Smart Turn v3.2 CoreML (aufklarer/Smart-Turn-v3.2-CoreML) 75f069717f500947195fa1945c46ddb472559cff  (BSD-2-Clause)
       https://huggingface.co/aufklarer/Smart-Turn-v3.2-CoreML
       the end-of-turn model of the voice loop, downloaded after the person presses Install and never bundled; fetched at this commit and checked against the SHA-256 of each file (PinnedModelDownload.swift)
       license: the model card metadata (license: bsd-2-clause) and the LICENSE file of the repository, a BSD 2-Clause notice of Daily for the upstream pipecat-ai/smart-turn-v3 weights (read on 2026-11-16)
+  Smart Turn v3.2 ONNX (pipecat-ai/smart-turn-v3, smart-turn-v3.2-cpu.onnx) f766f81d3cfdf7737ac64aad813d91bbfd56bf93  (BSD-2-Clause)
+      https://huggingface.co/pipecat-ai/smart-turn-v3
+      the end-of-turn model of the voice loop on the Windows and Linux app (ADR 0166, slice 8a), run by the ONNX Runtime; downloaded after the person presses Install and never bundled; fetched at this commit and checked against its size and SHA-256 (`apps/desktop/crates/soyeht-voice-models/src/catalogue.rs`)
+      license: the model card metadata (license: bsd-2-clause) and the LICENSE file of the upstream pipecat-ai/smart-turn repository, a BSD 2-Clause notice of Daily (read on 2026-12-05)
+  Whisper small ONNX, int8 (onnx-community/whisper-small; weights of openai/whisper-small) 36050c46d777d46dc4b5f43f6d90574fc38f8732  (MIT)
+      https://github.com/openai/whisper
+      the recognizer of the voice loop on the Windows and Linux app (ADR 0166, slice 8b), run by the ONNX Runtime; the encoder, the decoder with its cache, the tokenizer and two small configuration files, downloaded after the person presses Install and never bundled; fetched at this commit of the export repository and checked against the size and SHA-256 of each file (`apps/desktop/crates/soyeht-voice-models/src/speech_catalogue.rs`)
+      license: the README of github.com/openai/whisper, which releases the code and the model weights under the MIT License (read on 2026-12-06); the Hugging Face card of openai/whisper-small says Apache-2.0 and the export repository's card names no license, both permissive and both allowing commercial use
 
 2. License and notice texts
 
 ----------------------------------------------------------------------------------------------------
-Text 1 of 92: Apache-2.0
+Text 1 of 94: Apache-2.0
 Used by: androidx.activity:activity-compose 1.9.3, androidx.camera:camera-camera2 1.4.1,
     androidx.camera:camera-core 1.4.1, androidx.camera:camera-lifecycle 1.4.1,
     androidx.camera:camera-view 1.4.1, androidx.compose.foundation:foundation (Compose BOM),
     androidx.compose.material3:material3 (Compose BOM), androidx.compose.ui:ui (Compose BOM),
     androidx.compose:compose-bom 2024.12.01, androidx.lifecycle:lifecycle-viewmodel-compose 2.8.7,
     androidx.work:work-runtime 2.7.0, async-http-client 1.36.2, codespan-reporting 0.13.1,
-    com.google.zxing:core 3.5.3, compress-nio 1.4.2, gethostname 1.1.0, glutin_wgl_sys 0.6.1,
-    hummingbird 2.16.0, hummingbird-websocket 2.6.0, Kokoro English pronunciation dictionaries
-    (us_gold, us_silver), Kokoro-82M CoreML (aufklarer/Kokoro-82M-CoreML), Kotlin standard library,
-    AndroidX, Room, Firebase components, Datatransport, OkHttp and Okio libraries (transitive),
-    mlx-swift 0.31.6, net.java.dev.jna:jna 5.14.0, ring 0.17.14, ryu 1.0.23, self_cell 1.3.0,
-    similar 3.2.0, spirv 0.4.0+sdk-1.4.341.0, stacksafe 0.1.4, stacksafe-macro 0.1.4,
-    swift-algorithms 1.2.1, swift-argument-parser 1.8.2, swift-asn1 1.7.3, swift-async-algorithms
-    1.1.7, swift-atomics 1.3.1, swift-certificates 1.21.0, swift-collections 1.7.2,
-    swift-configuration 1.2.2, swift-crypto 4.5.2, swift-distributed-tracing 1.5.0,
+    com.google.zxing:core 3.5.3, compress-nio 1.4.2, cpal 0.18.2, gethostname 1.1.0, glutin_wgl_sys
+    0.6.1, hummingbird 2.16.0, hummingbird-websocket 2.6.0, Kokoro English pronunciation
+    dictionaries (us_gold, us_silver), Kokoro-82M CoreML (aufklarer/Kokoro-82M-CoreML), Kokoro-82M
+    v1.0 ONNX, 8-bit (onnx-community/Kokoro-82M-v1.0-ONNX; weights of hexgrad/Kokoro-82M)
+    1939ad2a8e416c0acfeecc08a694d14ef25f2231, Kotlin standard library, AndroidX, Room, Firebase
+    components, Datatransport, OkHttp and Okio libraries (transitive), misaki pronunciation lists
+    (hexgrad/misaki: us_gold, us_silver, gb_gold, gb_silver)
+    fba1236595f2d2bf21d414ba6e57d25256afada3, mlx-swift 0.31.6, net.java.dev.jna:jna 5.14.0, ring
+    0.17.14, ryu 1.0.23, self_cell 1.3.0, similar 3.2.0, spirv 0.4.0+sdk-1.4.341.0, stacksafe 0.1.4,
+    stacksafe-macro 0.1.4, swift-algorithms 1.2.1, swift-argument-parser 1.8.2, swift-asn1 1.7.3,
+    swift-async-algorithms 1.1.7, swift-atomics 1.3.1, swift-certificates 1.21.0, swift-collections
+    1.7.2, swift-configuration 1.2.2, swift-crypto 4.5.2, swift-distributed-tracing 1.5.0,
     swift-http-structured-headers 1.7.0, swift-http-types 1.8.0, swift-huggingface 0.13.0,
     swift-jinja 2.5.1, swift-log 1.16.1, swift-markdown 0.9.0, swift-metrics 2.12.0, swift-nio
     2.104.0, swift-nio-extras 1.35.1, swift-nio-http2 1.46.0, swift-nio-ssl 2.37.5,
@@ -3296,7 +3442,7 @@ Used by: androidx.activity:activity-compose 1.9.3, androidx.camera:camera-camera
    END OF TERMS AND CONDITIONS
 
 ----------------------------------------------------------------------------------------------------
-Text 2 of 92: Apache-2.0
+Text 2 of 94: Apache-2.0
 Used by: speech-swift 2723d1c275
 ----------------------------------------------------------------------------------------------------
                                  Apache License
@@ -3477,7 +3623,7 @@ Used by: speech-swift 2723d1c275
    END OF TERMS AND CONDITIONS
 
 ----------------------------------------------------------------------------------------------------
-Text 3 of 92: Apache-2.0
+Text 3 of 94: Apache-2.0
 Used by: atomic-waker 1.1.2, futures-lite 2.6.1
 ----------------------------------------------------------------------------------------------------
 ===============================================================================
@@ -3527,7 +3673,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 4 of 92: Apache-2.0
+Text 4 of 94: Apache-2.0
 Used by: parking 2.2.1
 ----------------------------------------------------------------------------------------------------
 ===============================================================================
@@ -3541,7 +3687,7 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 
 ----------------------------------------------------------------------------------------------------
-Text 5 of 92: Apache-2.0
+Text 5 of 94: Apache-2.0
 Used by: crossbeam-channel 0.5.17
 ----------------------------------------------------------------------------------------------------
 ===============================================================================
@@ -4114,7 +4260,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ----------------------------------------------------------------------------------------------------
-Text 6 of 92: Apache-2.0
+Text 6 of 94: Apache-2.0
 Used by: siphasher 0.3.11
 ----------------------------------------------------------------------------------------------------
 Copyright 2012-2016 The Rust Project Developers.
@@ -4126,7 +4272,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 
 ----------------------------------------------------------------------------------------------------
-Text 7 of 92: Apache-2.0
+Text 7 of 94: Apache-2.0
 Used by: collections 0.1.0, derive_refineable 0.1.0, gpui 0.2.2, gpui_linux 0.1.0, gpui_macos 0.1.0,
     gpui_macros 0.1.0, gpui_platform 0.1.0, gpui_shared_string 0.1.0, gpui_util 0.1.0, gpui_web
     0.1.0, gpui_wgpu 0.1.0, gpui_windows 0.1.0, http_client 0.1.0, media 0.1.0, perf 0.1.0,
@@ -4356,7 +4502,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 
 ----------------------------------------------------------------------------------------------------
-Text 8 of 92: Apache-2.0
+Text 8 of 94: Apache-2.0
 Used by: chrono 0.4.45
 ----------------------------------------------------------------------------------------------------
 Rust-chrono is dual-licensed under The MIT License [1] and
@@ -4574,7 +4720,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ----------------------------------------------------------------------------------------------------
-Text 9 of 92: Apache-2.0
+Text 9 of 94: Apache-2.0
 Used by: ring 0.17.14
 ----------------------------------------------------------------------------------------------------
 The Apache License, Version 2.0 (Apache-2.0)
@@ -4594,7 +4740,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
-Text 10 of 92: Apache-2.0
+Text 10 of 94: Apache-2.0
 Used by: swift-sdk 0.12.1
 ----------------------------------------------------------------------------------------------------
 The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 ("Apache-2.0"). All new code and specification contributions to the project are licensed under Apache-2.0. Documentation contributions (excluding specifications) are licensed under CC-BY-4.0.
@@ -4783,7 +4929,7 @@ No rights beyond those granted by the applicable original license are conveyed f
    END OF TERMS AND CONDITIONS
 
 ----------------------------------------------------------------------------------------------------
-Text 11 of 92: Apache-2.0 AND ISC
+Text 11 of 94: Apache-2.0 AND ISC
 Used by: ring 0.17.14
 ----------------------------------------------------------------------------------------------------
 *ring* uses an "ISC" license, like BoringSSL used to use, for new code
@@ -4797,7 +4943,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 
 ----------------------------------------------------------------------------------------------------
-Text 12 of 92: Apache-2.0 notice
+Text 12 of 94: Apache-2.0 notice
 Used by: swift-algorithms 1.2.1, swift-argument-parser 1.8.2, swift-async-algorithms 1.1.7,
     swift-atomics 1.3.1, swift-collections 1.7.2, swift-numerics 1.1.1, swift-syntax 603.0.2,
     swift-system 1.8.1
@@ -4811,7 +4957,7 @@ Used by: swift-algorithms 1.2.1, swift-argument-parser 1.8.2, swift-async-algori
     otherwise be required by Sections 4(a), 4(b) and 4(d) of the License.
 
 ----------------------------------------------------------------------------------------------------
-Text 13 of 92: Apache-2.0 notice
+Text 13 of 94: Apache-2.0 notice
 Used by: swift-markdown 0.9.0
 ----------------------------------------------------------------------------------------------------
 ### Runtime Library Exception to the Apache 2.0 License: ###
@@ -4823,7 +4969,7 @@ Used by: swift-markdown 0.9.0
     otherwise be required by Sections 4(a), 4(b) and 4(d) of the License.
 
 ----------------------------------------------------------------------------------------------------
-Text 14 of 92: Apache-2.0 notice
+Text 14 of 94: Apache-2.0 notice
 Used by: swift-sdk 0.12.1
 ----------------------------------------------------------------------------------------------------
 ---
@@ -4859,7 +5005,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 
 ----------------------------------------------------------------------------------------------------
-Text 15 of 92: Apache-2.0 notice
+Text 15 of 94: Apache-2.0 notice
 Used by: speech-swift 2723d1c275
 ----------------------------------------------------------------------------------------------------
 Copyright 2025 Ivan Digital
@@ -4877,7 +5023,7 @@ Copyright 2025 Ivan Digital
    limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
-Text 16 of 92: Apache-2.0 notice
+Text 16 of 94: Apache-2.0 notice
 Used by: ring 0.17.14
 ----------------------------------------------------------------------------------------------------
 Licenses for support code
@@ -4950,15 +5096,16 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 17 of 92: Apache-2.0 notice
+Text 17 of 94: Apache-2.0 notice
 Used by: chrono 0.4.45
 ----------------------------------------------------------------------------------------------------
 ~~~~
 
 ----------------------------------------------------------------------------------------------------
-Text 18 of 92: BSD-2-Clause
+Text 18 of 94: BSD-2-Clause
 Used by: arrayref 0.3.9, Smart Turn v3.2 CoreML (aufklarer/Smart-Turn-v3.2-CoreML)
-    75f069717f500947195fa1945c46ddb472559cff
+    75f069717f500947195fa1945c46ddb472559cff, Smart Turn v3.2 ONNX (pipecat-ai/smart-turn-v3,
+    smart-turn-v3.2-cpu.onnx) f766f81d3cfdf7737ac64aad813d91bbfd56bf93
 ----------------------------------------------------------------------------------------------------
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -4985,7 +5132,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 19 of 92: BSD-2-Clause
+Text 19 of 94: BSD-2-Clause
 Used by: swift-cmark 0.9.0
 ----------------------------------------------------------------------------------------------------
 Redistribution and use in source and binary forms, with or without
@@ -5156,7 +5303,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 20 of 92: BSD-2-Clause
+Text 20 of 94: BSD-2-Clause
 Used by: rav1e 0.8.1
 ----------------------------------------------------------------------------------------------------
 Redistribution and use in source and binary forms, with or without
@@ -5181,7 +5328,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 21 of 92: BSD-2-Clause
+Text 21 of 94: BSD-2-Clause
 Used by: av1-grain 0.2.5, v_frame 0.3.9
 ----------------------------------------------------------------------------------------------------
 Redistribution and use in source and binary forms, with or without
@@ -5206,7 +5353,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 22 of 92: BSD-3-Clause
+Text 22 of 94: BSD-3-Clause
 Used by: exr 1.74.2
 ----------------------------------------------------------------------------------------------------
 # Licenses
@@ -5244,7 +5391,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 23 of 92: BSD-3-Clause
+Text 23 of 94: BSD-3-Clause
 Used by: tree-sitter 0.27.0
 ----------------------------------------------------------------------------------------------------
 COPYRIGHT AND PERMISSION NOTICE (ICU 58 and later)
@@ -5663,7 +5810,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 24 of 92: BSD-3-Clause
+Text 24 of 94: BSD-3-Clause
 Used by: tiny-skia 0.11.4, tiny-skia-path 0.11.4
 ----------------------------------------------------------------------------------------------------
 Redistribution and use in source and binary forms, with or without
@@ -5695,7 +5842,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 25 of 92: BSD-3-Clause
+Text 25 of 94: BSD-3-Clause
 Used by: avif-serialize 0.8.9, ed25519-dalek 2.2.0, encoding_rs 0.8.42, lebe 0.5.3, moxcms 0.8.1,
     pxfm 0.1.30, ravif 0.13.0, subtle 2.6.1
 ----------------------------------------------------------------------------------------------------
@@ -5727,7 +5874,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 26 of 92: BSD-3-Clause
+Text 26 of 94: BSD-3-Clause
 Used by: curve25519-dalek 4.1.3
 ----------------------------------------------------------------------------------------------------
 Redistribution and use in source and binary forms, with or without
@@ -5794,7 +5941,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 27 of 92: BSD-3-Clause
+Text 27 of 94: BSD-3-Clause
 Used by: sha1_smol 1.0.1
 ----------------------------------------------------------------------------------------------------
 Redistribution and use in source and binary forms, with or without
@@ -5854,7 +6001,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 28 of 92: BSD-3-Clause
+Text 28 of 94: BSD-3-Clause
 Used by: libsqlite3-sys 0.38.2
 ----------------------------------------------------------------------------------------------------
 Redistribution and use in source and binary forms, with or without
@@ -5880,7 +6027,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 29 of 92: CC0-1.0
+Text 29 of 94: CC0-1.0
 Used by: notify 8.2.0
 ----------------------------------------------------------------------------------------------------
 Creative Commons CC0 1.0 Universal
@@ -5926,8 +6073,8 @@ For these and/or other purposes and motivations, and without any expectation of 
      d. Affirmer understands and acknowledges that Creative Commons is not a party to this document and has no duty or obligation with respect to this CC0 or use of the Work.
 
 ----------------------------------------------------------------------------------------------------
-Text 30 of 92: CC0-1.0
-Used by: dunce 1.0.5, hexf-parse 0.2.1, imgref 1.12.3, tiny-keccak 2.0.2
+Text 30 of 94: CC0-1.0
+Used by: constant_time_eq 0.6.2, dunce 1.0.5, hexf-parse 0.2.1, imgref 1.12.3, tiny-keccak 2.0.2
 ----------------------------------------------------------------------------------------------------
 Creative Commons Legal Code
 
@@ -6052,7 +6199,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 
 ----------------------------------------------------------------------------------------------------
-Text 31 of 92: CDLA-Permissive-2.0
+Text 31 of 94: CDLA-Permissive-2.0
 Used by: webpki-roots 1.0.9
 ----------------------------------------------------------------------------------------------------
 # Community Data License Agreement - Permissive - Version 2.0
@@ -6118,7 +6265,7 @@ of Data, including for example machine learning models and models'
 insights.
 
 ----------------------------------------------------------------------------------------------------
-Text 32 of 92: CDLA-Permissive-2.0
+Text 32 of 94: CDLA-Permissive-2.0
 Used by: webpki-roots 1.0.9
 ----------------------------------------------------------------------------------------------------
 Community Data License Agreement - Permissive - Version 2.0
@@ -6158,7 +6305,7 @@ NO DATA PROVIDER SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT, INCIDENTAL, 
 5.4. "Results" means any outcome obtained by computational analysis of Data, including for example machine learning models and models' insights.
 
 ----------------------------------------------------------------------------------------------------
-Text 33 of 92: FTL
+Text 33 of 94: FTL
 Used by: freetype-sys 0.20.1
 ----------------------------------------------------------------------------------------------------
                     The FreeType Project LICENSE
@@ -6332,7 +6479,7 @@ Legal Terms
 --- end of FTL.TXT ---
 
 ----------------------------------------------------------------------------------------------------
-Text 34 of 92: FTL
+Text 34 of 94: FTL
 Used by: freetype-sys 0.20.1
 ----------------------------------------------------------------------------------------------------
 FREETYPE LICENSES
@@ -6383,7 +6530,7 @@ builds) is in the public domain.
 --- end of LICENSE.TXT ---
 
 ----------------------------------------------------------------------------------------------------
-Text 35 of 92: ISC
+Text 35 of 94: ISC
 Used by: untrusted 0.9.0
 ----------------------------------------------------------------------------------------------------
 // Copyright 2015-2016 Brian Smith.
@@ -6401,7 +6548,7 @@ Used by: untrusted 0.9.0
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 36 of 92: ISC
+Text 36 of 94: ISC
 Used by: rustls-webpki 0.103.15
 ----------------------------------------------------------------------------------------------------
 Except as otherwise noted, this project is licensed under the following
@@ -6425,7 +6572,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 
 ----------------------------------------------------------------------------------------------------
-Text 37 of 92: ISC
+Text 37 of 94: ISC
 Used by: Lucide icons
 ----------------------------------------------------------------------------------------------------
 Permission to use, copy, modify, and/or distribute this software for any
@@ -6469,8 +6616,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 38 of 92: ISC
-Used by: inotify 0.11.5, inotify-sys 0.1.8, libloading 0.8.9, ring 0.17.14, untrusted 0.9.0
+Text 38 of 94: ISC
+Used by: inotify 0.11.5, inotify-sys 0.1.8, libloading 0.8.9, libloading 0.9.1, ring 0.17.14,
+    untrusted 0.9.0
 ----------------------------------------------------------------------------------------------------
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
@@ -6485,7 +6633,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 39 of 92: LicenseRef-Android-SDK-License
+Text 39 of 94: LicenseRef-Android-SDK-License
 Used by: com.google.android.gms:play-services-base 18.1.0,
     com.google.android.gms:play-services-basement 18.1.0, com.google.android.gms:play-services-tasks
     18.0.2
@@ -6498,7 +6646,7 @@ and redistribution of the Google Play services libraries in an app. They give no
 libraries.
 
 ----------------------------------------------------------------------------------------------------
-Text 40 of 92: LicenseRef-ML-Kit-Terms
+Text 40 of 94: LicenseRef-ML-Kit-Terms
 Used by: com.google.mlkit:common 18.6.0, com.google.mlkit:digital-ink-recognition 18.1.0
 ----------------------------------------------------------------------------------------------------
 The ML Kit Terms of Service
@@ -6508,7 +6656,71 @@ The terms are published at https://developers.google.com/ml-kit/terms and apply 
 the ML Kit libraries in an app. They give no right to the source code of the libraries.
 
 ----------------------------------------------------------------------------------------------------
-Text 41 of 92: MIT
+Text 41 of 94: MIT
+Used by: ndarray 0.17.2
+----------------------------------------------------------------------------------------------------
+Copyright (c) 2015 - 2021 Ulrik Sverdrup "bluss",
+			  Jim Turner,
+			  and ndarray developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+Text 42 of 94: MIT
+Used by: matrixmultiply 0.3.11
+----------------------------------------------------------------------------------------------------
+Copyright (c) 2016 - 2023 Ulrik Sverdrup "bluss"
+Copyirhgt (c) 2018 R. Janis Goldschmidt
+Copyright (c) 2021 DutchGhost [constparse.rs]
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+Text 43 of 94: MIT
 Used by: float_next_after 1.0.0
 ----------------------------------------------------------------------------------------------------
 MIT License
@@ -6536,7 +6748,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 42 of 92: MIT
+Text 44 of 94: MIT
 Used by: fdeflate 0.3.7, half 2.7.1, image 0.25.10, image-webp 0.2.4, linebender_resource_handle
     0.1.1, simdutf8 0.1.5
 ----------------------------------------------------------------------------------------------------
@@ -6567,7 +6779,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 43 of 92: MIT
+Text 45 of 94: MIT
 Used by: ring 0.17.14
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any
@@ -6595,14 +6807,14 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 44 of 92: MIT
+Text 46 of 94: MIT
 Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.36.0,
     accesskit_consumer 0.37.0, accesskit_consumer 0.38.0, accesskit_macos 0.26.3, accesskit_unix
     0.21.1, accesskit_windows 0.33.1, addr2line 0.25.1, adler2 2.0.1, aes 0.8.4, ahash 0.8.12,
-    aho-corasick 1.1.5, aligned 0.4.3, aligned-vec 0.6.4, allocator-api2 0.2.21,
-    android_system_properties 0.1.6, anstyle 1.0.14, anyhow 1.0.104, arbitrary 1.5.0,
-    arg_enum_proc_macro 0.3.4, arrayvec 0.7.8, as-raw-xcb-connection 1.0.1, as-slice 0.2.1, ash
-    0.38.0+1.3.281, ashpd 0.13.13, askama 0.13.1, askama_derive 0.13.1, askama_parser 0.13.0,
+    aho-corasick 1.1.5, aligned 0.4.3, aligned-vec 0.6.4, allocator-api2 0.2.21, alsa 0.11.0,
+    alsa-sys 0.4.0, android_system_properties 0.1.6, anstyle 1.0.14, anyhow 1.0.104, arbitrary
+    1.5.0, arg_enum_proc_macro 0.3.4, arrayvec 0.7.8, as-raw-xcb-connection 1.0.1, as-slice 0.2.1,
+    ash 0.38.0+1.3.281, ashpd 0.13.13, askama 0.13.1, askama_derive 0.13.1, askama_parser 0.13.0,
     async-broadcast 0.7.2, async-channel 2.5.0, async-compression 0.4.50, async-executor 1.14.0,
     async-fs 2.2.0, async-io 2.6.0, async-lock 3.4.2, async-net 2.0.0, async-process 2.5.0,
     async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, async-trait 0.1.92, atomic 0.5.3,
@@ -6615,25 +6827,25 @@ Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.3
     cargo-platform 0.1.9, cargo_metadata 0.19.2, cbc 0.1.2, cfg-if 1.0.4, cfg-if 1.0.5, cgl 0.3.2,
     chacha20 0.10.2, cipher 0.4.4, clap 4.6.7, clap_builder 4.6.7, clap_derive 4.6.7, clap_lex
     1.1.1, cocoa 0.25.0, cocoa 0.26.0, cocoa-foundation 0.1.2, cocoa-foundation 0.2.0, color_quant
-    1.1.0, compression-codecs 0.4.45, compression-core 0.4.33, concurrent-queue 2.5.0,
-    console_error_panic_hook 0.1.7, const-oid 0.10.2, const-oid 0.9.6, const-random 0.1.18,
+    1.1.0, combine 4.6.9, compression-codecs 0.4.45, compression-core 0.4.33, concurrent-queue
+    2.5.0, console_error_panic_hook 0.1.7, const-oid 0.10.2, const-oid 0.9.6, const-random 0.1.18,
     const-random-macro 0.1.16, convert_case 0.10.0, core-foundation 0.10.0, core-foundation 0.9.4,
     core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics 0.24.0, core-graphics-helmer-fork
     0.24.0, core-graphics-types 0.1.3, core-graphics-types 0.2.0, core-graphics2 0.5.2, core-text
-    21.0.0, core-video 0.5.2, core_detect 1.0.0, core_maths 0.1.1, cosmic-text 0.19.0, cpufeatures
-    0.2.17, cpufeatures 0.3.1, crc32fast 1.5.1, crc32fast 1.5.2, crc32fast 1.5.4, crossbeam-channel
-    0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils
-    0.8.23, crunchy 0.2.4, crypto-common 0.1.7, crypto-common 0.2.2, ctor 1.0.13,
-    curve25519-dalek-derive 0.1.1, data-encoding 2.11.1, data-url 0.3.2, der 0.7.10, deranged 0.5.9,
-    derive_more 2.1.1, derive_more-impl 2.1.1, digest 0.10.7, digest 0.11.3, dirs 6.0.0, dirs-sys
-    0.5.0, dispatch 0.2.0, dispatch2 0.3.1, displaydoc 0.2.7, dlib 0.5.3, document-features 0.2.12,
-    downcast-rs 1.2.1, dyn-clone 1.0.20, ed25519 2.2.3, either 1.19.0, encoding_rs 0.8.42, endi
-    1.1.1, enumflags2 0.7.12, enumflags2_derive 0.7.12, equator 0.4.2, equator-macro 0.4.2,
-    equivalent 1.0.2, equivalent 1.0.3, erased-serde 0.4.10, errno 0.3.14, etagere 0.2.15, euclid
-    0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, eventsource 1.5.1,
-    fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, fastrand 2.5.0, fiat-crypto 0.2.9,
-    filedescriptor 0.8.3, fixedbitset 0.5.7, flate2 1.1.10, flate2 1.1.11, float-cmp 0.9.0,
-    float-ord 0.3.2, flume 0.11.1, fnv 1.0.7, font-types 0.11.3, font-types 0.12.6,
+    21.0.0, core-video 0.5.2, core_detect 1.0.0, core_maths 0.1.1, coreaudio-rs 0.14.2, cosmic-text
+    0.19.0, cpufeatures 0.2.17, cpufeatures 0.3.1, crc32fast 1.5.1, crc32fast 1.5.2, crc32fast
+    1.5.4, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue
+    0.3.14, crossbeam-utils 0.8.23, crunchy 0.2.4, crypto-common 0.1.7, crypto-common 0.2.2, ctor
+    1.0.13, curve25519-dalek-derive 0.1.1, dasp_sample 0.11.0, data-encoding 2.11.1, data-url 0.3.2,
+    der 0.7.10, deranged 0.5.9, derive_more 2.1.1, derive_more-impl 2.1.1, digest 0.10.7, digest
+    0.11.3, dirs 6.0.0, dirs-sys 0.5.0, dispatch 0.2.0, dispatch2 0.3.1, displaydoc 0.2.7, dlib
+    0.5.3, document-features 0.2.12, downcast-rs 1.2.1, dyn-clone 1.0.20, ed25519 2.2.3, either
+    1.19.0, encoding_rs 0.8.42, endi 1.1.1, enumflags2 0.7.12, enumflags2_derive 0.7.12, equator
+    0.4.2, equator-macro 0.4.2, equivalent 1.0.2, equivalent 1.0.3, erased-serde 0.4.10, errno
+    0.3.14, etagere 0.2.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4,
+    eventsource 1.5.1, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, fastrand 2.5.0,
+    fiat-crypto 0.2.9, filedescriptor 0.8.3, fixedbitset 0.5.7, flate2 1.1.10, flate2 1.1.11,
+    float-cmp 0.9.0, float-ord 0.3.2, flume 0.11.1, fnv 1.0.7, font-types 0.11.3, font-types 0.12.6,
     fontconfig-parser 0.5.8, fontdb 0.23.0, foreign-types 0.5.0, foreign-types-macros 0.2.4,
     foreign-types-shared 0.3.1, form_urlencoded 1.2.2, freetype-sys 0.20.1, fs-err 2.11.0,
     fsevent-sys 4.1.0, futures 0.3.34, futures-channel 0.3.34, futures-concurrency 7.7.1,
@@ -6647,89 +6859,97 @@ Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.3
     http-body 1.1.0, httparse 1.10.1, hybrid-array 0.4.15, iana-time-zone 0.1.65,
     iana-time-zone-haiku 0.1.2, idna 1.1.0, idna_adapter 1.2.2, ignore 0.4.33, imagesize 0.14.0,
     indexmap 2.14.2, inout 0.1.4, interpolate_name 0.2.4, inventory 0.3.25, io-surface 0.16.1,
-    is-docker 0.2.0, is-wsl 0.4.0, itertools 0.14.0, itoa 1.0.18, jni-sys 0.3.1, jni-sys 0.4.1,
-    jni-sys-macros 0.4.1, js-sys 0.3.105, js-sys 0.3.106, js-sys 0.3.107, khronos-egl 6.0.0, kqueue
-    1.2.1, kqueue-sys 1.1.2, kurbo 0.13.1, lazy_static 1.5.1, leak 0.1.2, leaky-cow 0.1.1, libc
-    0.2.189, libc 0.2.190, libc 0.2.191, libfuzzer-sys 0.4.13, libm 0.2.16, libredox 0.1.25,
-    libsqlite3-sys 0.38.2, link-section 0.19.3, linktime-proc-macro 0.2.3, linux-raw-sys 0.12.1,
-    linux-raw-sys 0.4.15, litrs 1.0.0, Lobe Icons (provider glyphs) 1.95.0, lock_api 0.4.14, log
-    0.4.34, log 0.4.35, lyon 1.0.19, lyon_algorithms 1.0.21, lyon_geom 1.0.19, lyon_path 1.0.19,
-    lyon_tessellation 1.0.22, mac-notification-sys 0.6.15, mach2 0.5.0, malloc_buf 0.0.6,
-    maybe-rayon 0.1.1, md-5 0.10.6, memchr 2.8.3, memmap2 0.9.11, memoffset 0.9.1, metal 0.33.0,
-    minimal-lexical 0.2.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, mio 1.2.3, mlx-swift 0.31.6,
-    mlx-swift-lm 3.31.4, multiversion_no_op 1.0.0, naga 29.0.3, ndk-sys 0.6.0+11769913,
-    new_debug_unreachable 1.0.6, no_std_io2 0.9.4, nom 7.1.3, nom 8.0.0, noop_proc_macro 0.3.0,
-    notify-rust 4.18.2, notify-types 2.1.0, num 0.4.3, num-bigint 0.4.8, num-bigint-dig 0.9.1,
-    num-complex 0.4.6, num-conv 0.2.2, num-derive 0.4.2, num-integer 0.1.47, num-iter 0.1.46,
-    num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, objc 0.2.7, objc-foundation 0.1.1,
-    objc-sys 0.3.5, objc2 0.5.3, objc2 0.6.4, objc2 0.6.5, objc2-app-kit 0.2.2, objc2-app-kit 0.3.2,
-    objc2-core-data 0.2.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-core-image
-    0.2.2, objc2-encode 4.1.0, objc2-foundation 0.2.2, objc2-foundation 0.3.2, objc2-io-surface
-    0.3.2, objc2-metal 0.2.2, objc2-metal 0.3.2, objc2-quartz-core 0.2.2, objc2-quartz-core 0.3.2,
-    objc2-vision 0.3.2, objc_exception 0.1.2, objc_id 0.1.1, object 0.37.3, once_cell 1.21.4, oo7
-    0.6.0, ordered-float 5.5.0, ordered-stream 0.2.0, parking 2.2.1, parking_lot 0.12.5,
-    parking_lot_core 0.9.12, paste 1.0.15, pastey 0.1.1, pathfinder_geometry 0.5.1, pathfinder_simd
-    0.5.6, pbkdf2 0.12.2, percent-encoding 2.3.2, phf 0.13.1, phf_generator 0.13.1, phf_macros
-    0.13.1, phf_shared 0.13.1, pico-args 0.5.0, pin-project 1.1.13, pin-project-internal 1.1.13,
-    pin-project-lite 0.2.17, pinyin-to-ipa mapping (stefantaubert/pinyin-to-ipa), piper 0.2.5, pkcs8
-    0.10.2, plain 0.2.3, png 0.17.16, png 0.18.1, polling 3.11.0, pollster 0.2.5, pollster 0.4.0,
-    polycool 0.4.0, portable-atomic 1.15.0, portable-atomic-util 0.2.8, postage 0.5.0, powerfmt
-    0.2.1, ppv-lite86 0.2.21, presser 0.3.1, proc-macro-crate 3.5.0, proc-macro-error-attr2 2.0.0,
-    proc-macro-error2 2.0.1, proc-macro2 1.0.107, profiling 1.0.18, profiling-procmacros 1.0.18,
-    Pronunciation tables of speech-swift KokoroTTS (French, Portuguese, Hindi), psm 0.1.32,
-    pulldown-cmark 0.13.4, pulldown-cmark 0.13.6, pulp 0.22.3, pulp-wasm-simd-flag 0.1.1, qoi 0.4.1,
-    qrcode 0.14.1, quick-error 2.0.1, quick-xml 0.41.0, quote 1.0.47, r-efi 5.3.0, r-efi 6.0.0, rand
-    0.10.2, rand 0.10.3, rand 0.8.8, rand 0.9.5, rand_chacha 0.3.1, rand_chacha 0.9.0, rand_core
-    0.10.1, rand_core 0.6.4, rand_core 0.9.5, range-alloc 0.1.5, rangemap 1.8.0, raw-cpuid 11.6.0,
-    raw-window-handle 0.6.2, raw-window-metal 1.1.0, rayon 1.12.0, rayon-core 1.13.0, read-fonts
-    0.37.0, read-fonts 0.41.0, reborrow 0.5.5, redox_syscall 0.5.18, redox_users 0.5.3, ref-cast
-    1.0.27, ref-cast-impl 1.0.27, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11,
-    renderdoc-sys 1.1.0, resvg 0.46.0, rgb 0.8.53, roxmltree 0.20.0, roxmltree 0.21.1, rsqlite-vfs
-    0.1.1, rusqlite 0.40.2, rustc-demangle 0.1.28, rustc-hash 1.1.0, rustc-hash 2.1.3, rustix
-    0.38.44, rustix 1.1.5, rustix 1.1.6, rustls 0.23.45, rustls-pki-types 1.15.1, rustversion
-    1.0.23, rustybuzz 0.20.1, same-file 1.0.6, schemars 1.2.2, schemars_derive 1.2.2, scoped-tls
-    1.0.1, scopeguard 1.2.0, screencapturekit 0.2.8, screencapturekit-sys 0.2.8, scroll 0.12.0,
-    scroll_derive 0.12.1, seahash 4.1.0, security-framework 2.11.1, security-framework-sys 2.17.0,
-    semver 1.0.28, serde 1.0.229, serde_bytes 0.11.19, serde_core 1.0.229, serde_derive 1.0.229,
-    serde_derive_internals 0.30.0, serde_fmt 1.1.0, serde_json 1.0.151, serde_json 1.0.154,
-    serde_repr 0.1.21, serde_urlencoded 0.7.1, sha1 0.11.0, sha2 0.10.9, signal-hook-registry 1.4.8,
-    signature 2.2.0, Silero VAD CoreML (aufklarer/Silero-VAD-v6.2.1-CoreML)
-    523876545a57961474fee9df913e833e130560b8, simd-adler32 0.3.10, simd_helpers 0.1.0, simplecss
-    0.2.2, siphasher 1.0.4, skrifa 0.40.0, skrifa 0.44.0, slab 0.4.12, smallvec 1.16.0, smallvec
-    1.16.2, smawk 0.3.3, smol 2.0.2, smol_str 0.3.6, socket2 0.6.5, spin 0.10.1, spin 0.9.9, spki
-    0.7.3, sqlite-wasm-rs 0.5.5, stable_deref_trait 1.2.1, stacker 0.1.25, static_assertions 1.1.0,
-    streaming-iterator 0.1.9, strict-num 0.1.1, strsim 0.11.1, strum 0.27.2, strum_macros 0.27.2,
-    sval 2.22.0, sval_buffer 2.22.0, sval_dynamic 2.22.0, sval_fmt 2.22.0, sval_json 2.22.0,
-    sval_nested 2.22.0, sval_ref 2.22.0, sval_serde 2.22.0, svg_fmt 0.4.5, svgtypes 0.16.1, swash
-    0.2.10, swiftterm 1.20.0-soyeht.2, syn 2.0.119, syn 3.0.5, syn 3.0.6, syn 3.0.9, synstructure
-    0.13.2, synstructure 0.14.0, sys-locale 0.3.2, sysinfo 0.31.4, taffy 0.10.1, tao-core-video-sys
-    0.2.0, tauri-winrt-notification 0.8.1, tempfile 3.27.0, termcolor 1.4.1, textwrap 0.16.4,
-    thiserror 1.0.69, thiserror 2.0.20, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl
-    2.0.20, thiserror-impl 2.0.21, tiff 0.11.3, time 0.3.55, time-core 0.1.9, tinyvec 1.13.3, tokio
-    1.53.1, tokio 1.53.2, tokio-macros 2.7.2, tokio-rustls 0.26.6, tokio-tungstenite 0.30.0,
-    tokio-util 0.7.19, toml 0.5.11, toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.25.16+spec-1.1.0,
-    toml_parser 1.1.4+spec-1.1.0, tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36,
-    tree-sitter 0.27.0, tree-sitter-bash 0.25.1, tree-sitter-json 0.24.8, tree-sitter-language
-    0.1.8, tree-sitter-md 0.5.3, tree-sitter-python 0.25.0, tree-sitter-rust 0.24.2,
-    tree-sitter-swift 0.7.3, tree-sitter-typescript 0.23.2, ttf-parser 0.25.1, tungstenite 0.30.0,
-    typeid 1.0.3, typenum 1.20.1, unicase 2.10.0, unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0,
-    unicode-ccc 0.4.0, unicode-ident 1.0.24, unicode-ident 1.0.26, unicode-ident 1.0.27,
-    unicode-properties 0.1.4, unicode-script 0.5.8, unicode-segmentation 1.13.3, unicode-vo 0.1.0,
-    unicode-width 0.2.2, unicode-width 0.2.3, unicode-xid 0.2.6, url 2.5.8, usvg 0.46.0, utf8_iter
-    1.0.4, uuid 1.26.1, uuid 1.27.0, uuid 1.29.0, value-bag 1.14.1, value-bag-serde1 1.14.1,
-    value-bag-sval2 1.14.1, vt100 0.16.2, vte 0.15.0, waker-fn 1.2.0, walkdir 2.5.0, wasi
-    0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.128, wasm-bindgen
-    0.2.129, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.79, wasm-bindgen-macro 0.2.128,
-    wasm-bindgen-macro 0.2.129, wasm-bindgen-macro 0.2.130, wasm-bindgen-macro-support 0.2.128,
-    wasm-bindgen-macro-support 0.2.129, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared
-    0.2.128, wasm-bindgen-shared 0.2.129, wasm-bindgen-shared 0.2.130, wasm_thread 0.3.3,
-    wayland-backend 0.3.17, wayland-client 0.31.15, wayland-cursor 0.31.14, wayland-protocols
-    0.32.13, wayland-protocols-wlr 0.3.12, wayland-scanner 0.31.11, wayland-sys 0.31.11, web-sys
-    0.3.106, web-time 1.1.0, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys
-    0.39.1, weedle2 5.0.0, weezl 0.1.12, wgpu 29.0.3, wgpu-core 29.0.3, wgpu-core-deps-apple 29.0.3,
-    wgpu-core-deps-emscripten 29.0.3, wgpu-core-deps-windows-linux-android 29.0.3, wgpu-hal 29.0.3,
-    wgpu-naga-bridge 29.0.3, wgpu-types 29.0.3, which 6.0.3, whisperkit 1.1.0, winapi 0.3.9,
-    winapi-i686-pc-windows-gnu 0.4.0, winapi-util 0.1.11, winapi-x86_64-pc-windows-gnu 0.4.0,
+    is-docker 0.2.0, is-wsl 0.4.0, itertools 0.14.0, itoa 1.0.18, jni 0.22.4, jni-macros 0.22.4,
+    jni-sys 0.3.1, jni-sys 0.4.1, jni-sys-macros 0.4.1, js-sys 0.3.105, js-sys 0.3.106, js-sys
+    0.3.107, khronos-egl 6.0.0, kqueue 1.2.1, kqueue-sys 1.1.2, kurbo 0.13.1, lazy_static 1.5.1,
+    leak 0.1.2, leaky-cow 0.1.1, libc 0.2.189, libc 0.2.190, libc 0.2.191, libfuzzer-sys 0.4.13,
+    libm 0.2.16, libredox 0.1.25, libsqlite3-sys 0.38.2, link-section 0.19.3, linktime-proc-macro
+    0.2.3, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, litrs 1.0.0, Lobe Icons (provider glyphs)
+    1.95.0, lock_api 0.4.14, log 0.4.34, log 0.4.35, lyon 1.0.19, lyon_algorithms 1.0.21, lyon_geom
+    1.0.19, lyon_path 1.0.19, lyon_tessellation 1.0.22, mac-notification-sys 0.6.15, mach2 0.5.0,
+    mach2 0.6.0, malloc_buf 0.0.6, maybe-rayon 0.1.1, md-5 0.10.6, memchr 2.8.3, memmap2 0.9.11,
+    memoffset 0.9.1, metal 0.33.0, minimal-lexical 0.2.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, mio
+    1.2.3, mlx-swift 0.31.6, mlx-swift-lm 3.31.4, multiversion_no_op 1.0.0, naga 29.0.3, ndk 0.9.0,
+    ndk-context 0.1.1, ndk-sys 0.6.0+11769913, new_debug_unreachable 1.0.6, nix 0.32.0, no_std_io2
+    0.9.4, nom 7.1.3, nom 8.0.0, noop_proc_macro 0.3.0, notify-rust 4.18.2, notify-types 2.1.0, num
+    0.4.3, num-bigint 0.4.8, num-bigint-dig 0.9.1, num-complex 0.4.6, num-conv 0.2.2, num-derive
+    0.4.2, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus
+    1.17.0, num_enum 0.7.6, num_enum_derive 0.7.6, objc 0.2.7, objc-foundation 0.1.1, objc-sys
+    0.3.5, objc2 0.5.3, objc2 0.6.4, objc2 0.6.5, objc2-app-kit 0.2.2, objc2-app-kit 0.3.2,
+    objc2-audio-toolbox 0.3.2, objc2-avf-audio 0.3.2, objc2-core-audio 0.3.2, objc2-core-audio-types
+    0.3.2, objc2-core-data 0.2.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2,
+    objc2-core-image 0.2.2, objc2-encode 4.1.0, objc2-foundation 0.2.2, objc2-foundation 0.3.2,
+    objc2-io-surface 0.3.2, objc2-metal 0.2.2, objc2-metal 0.3.2, objc2-quartz-core 0.2.2,
+    objc2-quartz-core 0.3.2, objc2-vision 0.3.2, objc_exception 0.1.2, objc_id 0.1.1, object 0.37.3,
+    once_cell 1.21.4, ONNX Runtime (microsoft/onnxruntime, the onnxruntime wheel of the Python
+    Package Index) 1.32.0, oo7 0.6.0, ordered-float 5.5.0, ordered-stream 0.2.0, ort 2.0.0-rc.15,
+    ort-sys 2.0.0-rc.15, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, paste 1.0.15,
+    pastey 0.1.1, pathfinder_geometry 0.5.1, pathfinder_simd 0.5.6, pbkdf2 0.12.2, percent-encoding
+    2.3.2, phf 0.13.1, phf_generator 0.13.1, phf_macros 0.13.1, phf_shared 0.13.1, pico-args 0.5.0,
+    pin-project 1.1.13, pin-project-internal 1.1.13, pin-project-lite 0.2.17, pinyin-to-ipa mapping
+    (stefantaubert/pinyin-to-ipa), piper 0.2.5, pkcs8 0.10.2, plain 0.2.3, png 0.17.16, png 0.18.1,
+    polling 3.11.0, pollster 0.2.5, pollster 0.4.0, polycool 0.4.0, portable-atomic 1.15.0,
+    portable-atomic-util 0.2.8, postage 0.5.0, powerfmt 0.2.1, ppv-lite86 0.2.21, presser 0.3.1,
+    primal-check 0.3.4, proc-macro-crate 3.5.0, proc-macro-error-attr2 2.0.0, proc-macro-error2
+    2.0.1, proc-macro2 1.0.107, profiling 1.0.18, profiling-procmacros 1.0.18, Pronunciation tables
+    of speech-swift KokoroTTS (French, Portuguese, Hindi), psm 0.1.32, pulldown-cmark 0.13.4,
+    pulldown-cmark 0.13.6, pulp 0.22.3, pulp-wasm-simd-flag 0.1.1, qoi 0.4.1, qrcode 0.14.1,
+    quick-error 2.0.1, quick-xml 0.41.0, quote 1.0.47, r-efi 5.3.0, r-efi 6.0.0, rand 0.10.2, rand
+    0.10.3, rand 0.8.8, rand 0.9.5, rand_chacha 0.3.1, rand_chacha 0.9.0, rand_core 0.10.1,
+    rand_core 0.6.4, rand_core 0.9.5, range-alloc 0.1.5, rangemap 1.8.0, raw-cpuid 11.6.0,
+    raw-window-handle 0.6.2, raw-window-metal 1.1.0, rawpointer 0.2.1, rayon 1.12.0, rayon-core
+    1.13.0, read-fonts 0.37.0, read-fonts 0.41.0, realfft 3.5.1, reborrow 0.5.5, redox_syscall
+    0.5.18, redox_users 0.5.3, ref-cast 1.0.27, ref-cast-impl 1.0.27, regex 1.13.1, regex-automata
+    0.4.18, regex-syntax 0.8.11, renderdoc-sys 1.1.0, resvg 0.46.0, rgb 0.8.53, roxmltree 0.20.0,
+    roxmltree 0.21.1, rsqlite-vfs 0.1.1, rusqlite 0.40.2, rustc-demangle 0.1.28, rustc-hash 1.1.0,
+    rustc-hash 2.1.3, rustfft 6.4.1, rustix 0.38.44, rustix 1.1.5, rustix 1.1.6, rustls 0.23.45,
+    rustls-pki-types 1.15.1, rustversion 1.0.23, rustybuzz 0.20.1, same-file 1.0.6, schemars 1.2.2,
+    schemars_derive 1.2.2, scoped-tls 1.0.1, scopeguard 1.2.0, screencapturekit 0.2.8,
+    screencapturekit-sys 0.2.8, scroll 0.12.0, scroll_derive 0.12.1, seahash 4.1.0,
+    security-framework 2.11.1, security-framework-sys 2.17.0, semver 1.0.28, serde 1.0.229,
+    serde_bytes 0.11.19, serde_core 1.0.229, serde_derive 1.0.229, serde_derive_internals 0.30.0,
+    serde_fmt 1.1.0, serde_json 1.0.151, serde_json 1.0.154, serde_repr 0.1.21, serde_urlencoded
+    0.7.1, sha1 0.11.0, sha2 0.10.9, signal-hook-registry 1.4.8, signature 2.2.0, Silero VAD CoreML
+    (aufklarer/Silero-VAD-v6.2.1-CoreML) 523876545a57961474fee9df913e833e130560b8, Silero VAD ONNX
+    (snakers4/silero-vad, silero_vad.onnx) 7e30209a3e901f9842f81b225f3e93d8199902b1, simd-adler32
+    0.3.10, simd_cesu8 1.2.0, simd_helpers 0.1.0, simplecss 0.2.2, siphasher 1.0.4, skrifa 0.40.0,
+    skrifa 0.44.0, slab 0.4.12, smallvec 1.16.0, smallvec 1.16.2, smawk 0.3.3, smol 2.0.2, smol_str
+    0.3.6, socket2 0.6.5, spin 0.10.1, spin 0.9.9, spki 0.7.3, sqlite-wasm-rs 0.5.5,
+    stable_deref_trait 1.2.1, stacker 0.1.25, static_assertions 1.1.0, streaming-iterator 0.1.9,
+    strength_reduce 0.2.4, strict-num 0.1.1, strsim 0.11.1, strum 0.27.2, strum_macros 0.27.2, sval
+    2.22.0, sval_buffer 2.22.0, sval_dynamic 2.22.0, sval_fmt 2.22.0, sval_json 2.22.0, sval_nested
+    2.22.0, sval_ref 2.22.0, sval_serde 2.22.0, svg_fmt 0.4.5, svgtypes 0.16.1, swash 0.2.10,
+    swiftterm 1.20.0-soyeht.2, syn 2.0.119, syn 3.0.5, syn 3.0.6, syn 3.0.9, synstructure 0.13.2,
+    synstructure 0.14.0, sys-locale 0.3.2, sysinfo 0.31.4, taffy 0.10.1, tao-core-video-sys 0.2.0,
+    tauri-winrt-notification 0.8.1, tempfile 3.27.0, termcolor 1.4.1, textwrap 0.16.4, thiserror
+    1.0.69, thiserror 2.0.20, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.20,
+    thiserror-impl 2.0.21, tiff 0.11.3, time 0.3.55, time-core 0.1.9, tinyvec 1.13.3, tokio 1.53.1,
+    tokio 1.53.2, tokio-macros 2.7.2, tokio-rustls 0.26.6, tokio-tungstenite 0.30.0, tokio-util
+    0.7.19, toml 0.5.11, toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.25.16+spec-1.1.0, toml_parser
+    1.1.4+spec-1.1.0, tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36, transpose
+    0.2.3, tree-sitter 0.27.0, tree-sitter-bash 0.25.1, tree-sitter-json 0.24.8,
+    tree-sitter-language 0.1.8, tree-sitter-md 0.5.3, tree-sitter-python 0.25.0, tree-sitter-rust
+    0.24.2, tree-sitter-swift 0.7.3, tree-sitter-typescript 0.23.2, ttf-parser 0.25.1, tungstenite
+    0.30.0, typed-path 0.13.0, typeid 1.0.3, typenum 1.20.1, unicase 2.10.0, unicode-bidi 0.3.18,
+    unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-ident 1.0.24, unicode-ident 1.0.26,
+    unicode-ident 1.0.27, unicode-properties 0.1.4, unicode-script 0.5.8, unicode-segmentation
+    1.13.3, unicode-vo 0.1.0, unicode-width 0.2.2, unicode-width 0.2.3, unicode-xid 0.2.6, url
+    2.5.8, usvg 0.46.0, utf8_iter 1.0.4, uuid 1.26.1, uuid 1.27.0, uuid 1.29.0, value-bag 1.14.1,
+    value-bag-serde1 1.14.1, value-bag-sval2 1.14.1, vt100 0.16.2, vte 0.15.0, waker-fn 1.2.0,
+    walkdir 2.5.0, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen
+    0.2.128, wasm-bindgen 0.2.129, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.79,
+    wasm-bindgen-macro 0.2.128, wasm-bindgen-macro 0.2.129, wasm-bindgen-macro 0.2.130,
+    wasm-bindgen-macro-support 0.2.128, wasm-bindgen-macro-support 0.2.129,
+    wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.128, wasm-bindgen-shared 0.2.129,
+    wasm-bindgen-shared 0.2.130, wasm_thread 0.3.3, wayland-backend 0.3.17, wayland-client 0.31.15,
+    wayland-cursor 0.31.14, wayland-protocols 0.32.13, wayland-protocols-wlr 0.3.12, wayland-scanner
+    0.31.11, wayland-sys 0.31.11, web-sys 0.3.106, web-time 1.1.0, webview2-com 0.39.1,
+    webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, weedle2 5.0.0, weezl 0.1.12, wgpu 29.0.3,
+    wgpu-core 29.0.3, wgpu-core-deps-apple 29.0.3, wgpu-core-deps-emscripten 29.0.3,
+    wgpu-core-deps-windows-linux-android 29.0.3, wgpu-hal 29.0.3, wgpu-naga-bridge 29.0.3,
+    wgpu-types 29.0.3, which 6.0.3, Whisper small ONNX, int8 (onnx-community/whisper-small; weights
+    of openai/whisper-small) 36050c46d777d46dc4b5f43f6d90574fc38f8732, whisperkit 1.1.0, winapi
+    0.3.9, winapi-i686-pc-windows-gnu 0.4.0, winapi-util 0.1.11, winapi-x86_64-pc-windows-gnu 0.4.0,
     windows-capture 1.5.0, winnow 0.7.15, winnow 1.0.4, winsafe 0.0.19, wio 0.2.2, wit-bindgen
     0.57.1, x11 2.21.0, x11-clipboard 0.9.3, x11rb 0.13.2, x11rb-protocol 0.13.2, xcb 1.7.1, xcursor
     0.3.11, xim-ctext 0.3.0, xim-parser 0.2.1, xkbcommon 0.8.0, xkeysym 0.2.1, xmlwriter 0.1.0, y4m
@@ -6737,8 +6957,8 @@ Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.3
     0.5.2, zbus-lockstep-macros 0.5.2, zbus_macros 5.19.0, zbus_names 4.3.4, zbus_xml 5.2.1,
     zcheapstr 1.1.0, zed-font-kit 0.14.1-zed, zed-xim 0.4.0-zed, zeno 0.3.3, zerocopy 0.8.62,
     zerocopy 0.8.63, zerocopy-derive 0.8.62, zerocopy-derive 0.8.63, zeroize 1.9.0, zeroize 1.9.1,
-    zeroize_derive 1.5.0, zmij 1.0.23, zune-core 0.5.3, zune-inflate 0.2.54, zune-jpeg 0.5.15,
-    zvariant 5.15.0, zvariant_derive 5.15.0, zvariant_utils 4.2.0
+    zeroize_derive 1.5.0, zip 9.9.0, zmij 1.0.23, zune-core 0.5.3, zune-inflate 0.2.54, zune-jpeg
+    0.5.15, zvariant 5.15.0, zvariant_derive 5.15.0, zvariant_utils 4.2.0
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -6765,7 +6985,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 45 of 92: MIT
+Text 47 of 94: MIT
 Used by: mlx-swift 0.31.6
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any person obtaining
@@ -6795,7 +7015,7 @@ source code, you may redistribute such embedded portions in such object form
 without including the above copyright and permission notices.
 
 ----------------------------------------------------------------------------------------------------
-Text 46 of 92: MIT
+Text 48 of 94: MIT
 Used by: wayland-protocols 0.32.13
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any person obtaining a
@@ -6824,7 +7044,7 @@ The above is the version of the MIT "Expat" License used by X.org:
     http://cgit.freedesktop.org/xorg/xserver/tree/COPYING
 
 ----------------------------------------------------------------------------------------------------
-Text 47 of 92: MIT
+Text 49 of 94: MIT
 Used by: rustybuzz 0.20.1, uds_windows 1.2.1, windows 0.57.0, windows 0.61.3, windows 0.62.2,
     windows-collections 0.2.0, windows-collections 0.3.2, windows-core 0.57.0, windows-core 0.61.2,
     windows-core 0.62.2, windows-future 0.2.1, windows-future 0.3.2, windows-implement 0.57.0,
@@ -6859,7 +7079,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy
     SOFTWARE
 
 ----------------------------------------------------------------------------------------------------
-Text 48 of 92: MIT
+Text 50 of 94: MIT
 Used by: ntapi 0.4.3
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -6881,7 +7101,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 49 of 92: MIT
+Text 51 of 94: MIT
 Used by: zed-scap 0.0.8-zed
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -6904,7 +7124,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 50 of 92: MIT
+Text 52 of 94: MIT
 Used by: bytemuck 1.25.2, bytemuck_derive 1.12.1
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -6914,7 +7134,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 51 of 92: MIT
+Text 53 of 94: MIT
 Used by: fax 0.2.7, loop9 0.1.5
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -6924,7 +7144,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 52 of 92: MIT
+Text 54 of 94: MIT
 Used by: open 5.4.4
 ----------------------------------------------------------------------------------------------------
 The MIT License (MIT)
@@ -6954,7 +7174,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 53 of 92: MIT
+Text 55 of 94: MIT
 Used by: swift-nio 2.104.0
 ----------------------------------------------------------------------------------------------------
 This software is licensed under the MIT License.
@@ -6981,7 +7201,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 54 of 92: MIT
+Text 56 of 94: MIT
 Used by: hashlink 0.12.2
 ----------------------------------------------------------------------------------------------------
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
@@ -7012,7 +7232,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 55 of 92: MIT
+Text 57 of 94: MIT
 Used by: regex-syntax 0.8.11
 ----------------------------------------------------------------------------------------------------
 UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE
@@ -7074,7 +7294,7 @@ use or other dealings in these Data Files or Software without prior
 written authorization of the copyright holder.
 
 ----------------------------------------------------------------------------------------------------
-Text 56 of 92: MIT
+Text 58 of 94: MIT
 Used by: tree-sitter 0.27.0
 ----------------------------------------------------------------------------------------------------
 musl as a whole is licensed under the following standard MIT license:
@@ -7272,7 +7492,7 @@ permissive licensing, and of not having licensing issues being an
 obstacle to adoption, that text has been removed.
 
 ----------------------------------------------------------------------------------------------------
-Text 57 of 92: MIT OR Apache-2.0
+Text 59 of 94: MIT OR Apache-2.0
 Used by: tauri-winrt-notification 0.8.1
 ----------------------------------------------------------------------------------------------------
 SPDXVersion: SPDX-2.1
@@ -7296,7 +7516,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/winrt-notification.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ----------------------------------------------------------------------------------------------------
-Text 58 of 92: MIT OR Apache-2.0 OR BSD-1-Clause
+Text 60 of 94: MIT OR Apache-2.0 OR BSD-1-Clause
 Used by: fiat-crypto 0.2.9
 ----------------------------------------------------------------------------------------------------
 The BSD 1-Clause License (BSD-1-Clause)
@@ -7324,7 +7544,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Text 59 of 92: MPL-2.0
+Text 61 of 94: MPL-2.0
 Used by: dwrote 0.11.5, option-ext 0.2.0, uniffi 0.29.5, uniffi_bindgen 0.29.5, uniffi_core 0.29.5,
     uniffi_internal_macros 0.29.5, uniffi_macros 0.29.5, uniffi_meta 0.29.5, uniffi_pipeline 0.29.5,
     uniffi_udl 0.29.5
@@ -7704,7 +7924,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ----------------------------------------------------------------------------------------------------
-Text 60 of 92: NCSA
+Text 62 of 94: NCSA
 Used by: libfuzzer-sys 0.4.13
 ----------------------------------------------------------------------------------------------------
 University of Illinois/NCSA Open Source License
@@ -7724,7 +7944,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE CONTRIBUTORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 61 of 92: NOTICE
+Text 63 of 94: NOTICE
 Used by: async-http-client 1.36.2
 ----------------------------------------------------------------------------------------------------
                             The AsyncHTTPClient Project
@@ -7790,7 +8010,7 @@ This product contains a derivation of Fabian Fett's 'Base64.swift'.
     * https://github.com/fabianfett/swift-base64-kit
 
 ----------------------------------------------------------------------------------------------------
-Text 62 of 92: NOTICE
+Text 64 of 94: NOTICE
 Used by: hummingbird 2.16.0
 ----------------------------------------------------------------------------------------------------
                             The Hummingbird Project
@@ -7824,7 +8044,7 @@ This product contains code from swift-foundation.
     * https://github.com/swiftlang/swift-foundation/
 
 ----------------------------------------------------------------------------------------------------
-Text 63 of 92: NOTICE
+Text 65 of 94: NOTICE
 Used by: swift-websocket 1.5.0
 ----------------------------------------------------------------------------------------------------
                             The Hummingbird Project
@@ -7858,7 +8078,7 @@ This product contains code from swift-nio-extras.
     * https://github.com/apple/swift-nio-extras/
 
 ----------------------------------------------------------------------------------------------------
-Text 64 of 92: NOTICE
+Text 66 of 94: NOTICE
 Used by: swift-http-types 1.8.0
 ----------------------------------------------------------------------------------------------------
                             The Swift HTTP Types Project
@@ -7896,7 +8116,7 @@ This product contains a derivation of various scripts from SwiftNIO.
     * https://github.com/apple/swift-nio
 
 ----------------------------------------------------------------------------------------------------
-Text 65 of 92: NOTICE
+Text 67 of 94: NOTICE
 Used by: swift-markdown 0.9.0
 ----------------------------------------------------------------------------------------------------
                             The Swift Markdown Project
@@ -7940,7 +8160,7 @@ https://github.com/apple/swift-cmark.
     * https://github.com/github/cmark-gfm
 
 ----------------------------------------------------------------------------------------------------
-Text 66 of 92: NOTICE
+Text 68 of 94: NOTICE
 Used by: swift-asn1 1.7.3
 ----------------------------------------------------------------------------------------------------
                             The SwiftASN1 Project
@@ -7987,7 +8207,7 @@ This product contains derivations of various scripts from Swift OpenAPI Generato
     * https://github.com/apple/swift-openapi-generator
 
 ----------------------------------------------------------------------------------------------------
-Text 67 of 92: NOTICE
+Text 69 of 94: NOTICE
 Used by: swift-certificates 1.21.0
 ----------------------------------------------------------------------------------------------------
                             The SwiftCertificates Project
@@ -8079,7 +8299,7 @@ This product contains derivations of various scripts from Swift OpenAPI Generato
     * https://github.com/apple/swift-openapi-generator
 
 ----------------------------------------------------------------------------------------------------
-Text 68 of 92: NOTICE
+Text 70 of 94: NOTICE
 Used by: swift-crypto 4.5.2
 ----------------------------------------------------------------------------------------------------
                             The SwiftCrypto Project
@@ -8126,7 +8346,7 @@ This product contains a derivation of various files from SwiftNIO.
     * https://github.com/apple/swift-nio
 
 ----------------------------------------------------------------------------------------------------
-Text 69 of 92: NOTICE
+Text 71 of 94: NOTICE
 Used by: swift-log 1.16.1
 ----------------------------------------------------------------------------------------------------
                             The SwiftLog Project
@@ -8165,7 +8385,7 @@ scripts from SwiftNIO.
     * https://github.com/apple/swift-nio
 
 ----------------------------------------------------------------------------------------------------
-Text 70 of 92: NOTICE
+Text 72 of 94: NOTICE
 Used by: swift-metrics 2.12.0
 ----------------------------------------------------------------------------------------------------
                             The SwiftMetrics Project
@@ -8203,7 +8423,7 @@ This product contains a derivation of the lock implementation and various script
     * https://github.com/apple/swift-nio
 
 ----------------------------------------------------------------------------------------------------
-Text 71 of 92: NOTICE
+Text 73 of 94: NOTICE
 Used by: swift-nio-extras 1.35.1
 ----------------------------------------------------------------------------------------------------
                             The SwiftNIO Project
@@ -8261,7 +8481,7 @@ This product contains a vendored copy of zlib with symbols prefixed as "cnioextr
 ---
 
 ----------------------------------------------------------------------------------------------------
-Text 72 of 92: NOTICE
+Text 74 of 94: NOTICE
 Used by: swift-nio 2.104.0
 ----------------------------------------------------------------------------------------------------
                             The SwiftNIO Project
@@ -8371,7 +8591,7 @@ This product contains a derivation of "TokenBucket.swift" from Swift Package Man
     * https://github.com/swiftlang/swift-package-manager
 
 ----------------------------------------------------------------------------------------------------
-Text 73 of 92: NOTICE
+Text 75 of 94: NOTICE
 Used by: swift-nio-http2 1.46.0
 ----------------------------------------------------------------------------------------------------
                             The SwiftNIO Project
@@ -8445,7 +8665,7 @@ This product contains a graceful shutdown connection manager derived from gRPC S
     * https://github.com/gRPC/gRPC-swift-nio-transport
 
 ----------------------------------------------------------------------------------------------------
-Text 74 of 92: NOTICE
+Text 76 of 94: NOTICE
 Used by: swift-nio-ssl 2.37.5
 ----------------------------------------------------------------------------------------------------
                             The SwiftNIO Project
@@ -8510,7 +8730,7 @@ This product contains code from boringssl.
     * https://boringssl.googlesource.com/boringssl/
 
 ----------------------------------------------------------------------------------------------------
-Text 75 of 92: NOTICE
+Text 77 of 94: NOTICE
 Used by: swift-configuration 1.2.2
 ----------------------------------------------------------------------------------------------------
                        The SwiftConfiguration Project
@@ -8559,7 +8779,7 @@ This repository contains a modified copy of the test-examples.sh script the appl
 ---
 
 ----------------------------------------------------------------------------------------------------
-Text 76 of 92: NOTICE
+Text 78 of 94: NOTICE
 Used by: swift-service-context 1.3.0
 ----------------------------------------------------------------------------------------------------
                       The Swift Service Context Project
@@ -8597,7 +8817,7 @@ This product contains derivations of benchmarking code from Swift Distributed Tr
     * https://github.com/apple/swift-distributed-tracing
 
 ----------------------------------------------------------------------------------------------------
-Text 77 of 92: NOTICE
+Text 79 of 94: NOTICE
 Used by: mlx-swift-lm 3.31.4
 ----------------------------------------------------------------------------------------------------
 # Individual Contributors
@@ -8620,7 +8840,7 @@ MLX Swift was developed with contributions from the following individuals:
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 78 of 92: NOTICE
+Text 80 of 94: NOTICE
 Used by: mlx-swift 0.31.6
 ----------------------------------------------------------------------------------------------------
 # Individual Contributors
@@ -8922,7 +9142,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 79 of 92: NOTICE
+Text 81 of 94: NOTICE
 Used by: mlx-swift 0.31.6
 ----------------------------------------------------------------------------------------------------
 # Individual Contributors
@@ -9195,7 +9415,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
-Text 80 of 92: NOTICE
+Text 82 of 94: NOTICE
 Used by: mlx-swift 0.31.6
 ----------------------------------------------------------------------------------------------------
 # Individual Contributors
@@ -9208,7 +9428,7 @@ with a short description of your contribution(s) below. For example:
 MLX-C was developed with contributions from the following individuals:
 
 ----------------------------------------------------------------------------------------------------
-Text 81 of 92: NOTICE
+Text 83 of 94: NOTICE
 Used by: swift-service-lifecycle 2.12.1
 ----------------------------------------------------------------------------------------------------
 The ServiceLifecycle Project
@@ -9257,7 +9477,7 @@ This product uses swift-async-algorithms.
 ---
 
 ----------------------------------------------------------------------------------------------------
-Text 82 of 92: NOTICE
+Text 84 of 94: NOTICE
 Used by: whisperkit 1.1.0
 ----------------------------------------------------------------------------------------------------
 This file lists third-party software incorporated into Argmax OSS and the
@@ -9472,7 +9692,7 @@ The full text of the Apache License, Version 2.0 follows.
    END OF TERMS AND CONDITIONS
 
 ----------------------------------------------------------------------------------------------------
-Text 83 of 92: OFL-1.1
+Text 85 of 94: OFL-1.1
 Used by: Nunito
 ----------------------------------------------------------------------------------------------------
 Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
@@ -9570,7 +9790,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 84 of 92: OFL-1.1
+Text 86 of 94: OFL-1.1
 Used by: Courier Prime
 ----------------------------------------------------------------------------------------------------
 Copyright 2015 The Courier Prime Project Authors (https://github.com/quoteunquoteapps/CourierPrime).
@@ -9668,7 +9888,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 85 of 92: OFL-1.1
+Text 87 of 94: OFL-1.1
 Used by: Inter
 ----------------------------------------------------------------------------------------------------
 Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
@@ -9766,7 +9986,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 86 of 92: OFL-1.1
+Text 88 of 94: OFL-1.1
 Used by: JetBrains Mono
 ----------------------------------------------------------------------------------------------------
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
@@ -9864,7 +10084,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 87 of 92: OFL-1.1
+Text 89 of 94: OFL-1.1
 Used by: Newsreader
 ----------------------------------------------------------------------------------------------------
 Copyright 2020 The Newsreader Project Authors (http://github.com/productiontype/Newsreader)
@@ -9962,7 +10182,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Text 88 of 92: Unicode-3.0
+Text 90 of 94: Unicode-3.0
 Used by: unicode-ident 1.0.24, unicode-ident 1.0.26, unicode-ident 1.0.27
 ----------------------------------------------------------------------------------------------------
 UNICODE LICENSE V3
@@ -10006,7 +10226,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ----------------------------------------------------------------------------------------------------
-Text 89 of 92: Unicode-3.0
+Text 91 of 94: Unicode-3.0
 Used by: icu_collections 2.3.0, icu_locale_core 2.3.0, icu_normalizer 2.3.0, icu_normalizer_data
     2.3.0, icu_properties 2.3.0, icu_properties_data 2.3.0, icu_provider 2.3.1, litemap 0.8.3,
     potential_utf 0.1.6, tinystr 0.8.4, writeable 0.6.4, yoke 0.8.3, yoke-derive 0.8.2, yoke-derive
@@ -10061,7 +10281,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
 ----------------------------------------------------------------------------------------------------
-Text 90 of 92: Zlib
+Text 92 of 94: Zlib
 Used by: nanorand 0.7.0
 ----------------------------------------------------------------------------------------------------
 The zlib/libpng License
@@ -10088,7 +10308,7 @@ the following restrictions:
 3.  This notice may not be removed or altered from any source distribution.
 
 ----------------------------------------------------------------------------------------------------
-Text 91 of 92: Zlib
+Text 93 of 94: Zlib
 Used by: foldhash 0.1.5, foldhash 0.2.0, slotmap 1.1.1, zlib-rs 0.6.8
 ----------------------------------------------------------------------------------------------------
 This software is provided 'as-is', without any express or implied warranty. In
@@ -10110,7 +10330,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ----------------------------------------------------------------------------------------------------
-Text 92 of 92: bzip2-1.0.6
+Text 94 of 94: bzip2-1.0.6
 Used by: libbz2-rs-sys 0.2.5
 ----------------------------------------------------------------------------------------------------
 --------------------------------------------------------------------------

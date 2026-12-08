@@ -1,18 +1,25 @@
 # Contract 20 · The voice loop
 
-Status: v1, slice 7 of ADR 0166 (the Apple clients; section 6 is slice 11, the pane that uses the loop; the Windows and Linux app implements the same rules in
-slice 8a). The slice lands in three changes: this one holds the specification (sections 1 to 3: the policy, the
-vectors and the pure rules, `VoiceTurnMachine`, `SpeechText`, `SentenceChunker`, `ReplyFeed` and `HeardSpeech` in
-`apps/shared`); the second adds the two optional models (`VoiceModelCatalogue` in `apps/dictation`); the third
-adds the audio session and `VoiceLoopController`. Section 4 says what those two must do, and lands as code with
-them. Vectors: `contracts/vectors/voice-turns.json` and `contracts/vectors/speech-text.json`, written by
-`contracts/voice_vectors.py`. Numbers: the `voice` group of `x-clientPolicy` in `contracts/protocol.json`
-(`ClientPolicy.voice...` in Swift, `client_policy::VOICE_...` in Rust).
+Status: v1, slice 7 of ADR 0166 (the Apple clients), slice 8a (the Windows and Linux app) and slice 8b (its
+providers). The Apple
+slice landed in three changes: the specification (sections 1 to 3: the policy, the vectors and the pure rules,
+`VoiceTurnMachine`, `SpeechText`, `SentenceChunker`, `ReplyFeed` and `HeardSpeech` in `apps/shared`); the two
+optional models (`VoiceModelCatalogue` in `apps/dictation`); and the audio session and `VoiceLoopController`.
+Section 4 says what the models and the audio must do on the Apple clients, section 5 what the front end of the
+models shares with every client, section 6 the avatar pane on the Apple clients (slice 11), section 7 what the
+Windows and Linux app does, section 8 privacy, section 9 what listens and what speaks on the Windows
+and Linux app (slice 8b). Vectors:
+`contracts/vectors/voice-turns.json`, `contracts/vectors/speech-text.json` and
+`contracts/vectors/voice-front-end.json` and `contracts/vectors/voice-providers.json`, written by
+`contracts/voice_vectors.py`. Numbers: the `voice` group of
+`x-clientPolicy` in `contracts/protocol.json` (`ClientPolicy.voice...` in Swift, `client_policy::VOICE_...` in
+Rust).
 
-The Rust implementation of sections 1 to 3 is the `soyeht-voice` crate of the desktop workspace
-(`apps/desktop/crates/soyeht-voice`, slice 8a of ADR 0166): it passes both vector files, and it sits on the
-client's Markdown parser because the speech text is read from it. The audio, the models and the controller
-of the Windows and Linux app are not in it.
+The Rust implementation of sections 1 to 3 and 5 is the `soyeht-voice` crate of the desktop workspace
+(`apps/desktop/crates/soyeht-voice`, slice 8a of ADR 0166): it passes the first three vector files, and it sits on the
+client's Markdown parser because the speech text is read from it. The same crate holds the loop that drives the
+rules (section 7); the audio, the models and the providers are three crates of their own, `soyeht-voice-audio`,
+`soyeht-voice-models` and `soyeht-voice-providers`.
 
 The loop runs in the client that has the microphone and speaker. Speech is recognised and spoken on that
 device; only text crosses the wire, as the person's next prompt and the agent's reply. This contract adds
@@ -238,11 +245,11 @@ holds objects of `text` and `start` in seconds, the words of the sentence playin
 The feed of a case is made new for it, and so is each chunker. A no-break space in a case is written as its
 escape.
 
-## 4. The client (lands with the second and third changes)
+## 4. The Apple clients
 
-This section says what the models and the audio of the Apple clients must do; the code arrives with those
-changes (the catalogue of the models, `VoiceAudio` and `VoiceLoopController`), and so does the list of privacy
-strings in `docs/app-store.md` that section 5 names.
+This section says what the models and the audio of the Apple clients do: the catalogue of the models
+(`VoiceModelCatalogue`), `VoiceAudio` and `VoiceLoopController`, and the list of privacy strings in
+`docs/app-store.md` that section 8 names.
 
 `VoiceActivityDetecting` (the speech probability of a 512-sample frame at 16 kHz) and `EndOfTurnDetecting`
 (whether the last 8 seconds of the turn are a finished turn) are the two model seams, listed in the
@@ -291,13 +298,42 @@ heard, with the voice's own word or phoneme timings when it has them). The pane 
 avatar with its identity (`replyUpdated`), and says when a turn's reply ended with nothing to say
 (`replyEnded`); it is told when the person's turn goes out and when a reply is no longer wanted.
 
-## 5. Privacy
+## 5. The front end of the models (`voice-front-end.json`)
 
-The strings and the privacy answers of the apps must change **before the avatar pane ships**; nothing is wired
-to the interface in this slice, so they are not changed here. The microphone is open from the start of a
-conversation to its end, not while a button is held, and where on-device recognition is not supported a probe
-sends audio to the system's recognition service. `docs/app-store.md` ("The voice loop: strings and answers to
-change before the avatar pane ships", added with the third change) lists what to change.
+Between the microphone and the two models every client does the same few things, and they are a vector file
+that each passes. Time is the audio's: nothing here reads a clock.
+
+- **Frames.** The microphone's samples are mono floats at 16 kHz (`sampleRate`), cut into frames of `frameMs`
+  (512 samples), however the buffers that bring them are cut: a frame is complete only with all its samples, and
+  the samples left over wait for the next buffer. A frame is stamped with the time its audio ended, in whole
+  milliseconds from the start of the stream (`samples counted * 1000 / sampleRate`, rounded down), and carries its
+  loudness, the root of the mean of the squares of its samples.
+- **The last eight seconds.** The front end keeps the last `turnWindowSeconds` of the samples of whole frames,
+  oldest first (a stream shorter than that gives what it has). The end-of-turn model reads them, and a
+  recognizer that starts late is given the audio from before it started.
+- **What the end-of-turn model reads.** Eight seconds exactly: the last eight seconds of the turn, the newest
+  audio last, with zeros in front when the turn is shorter.
+- **The loudness detector** is the floor of the voice-activity catalogue: it needs no model. For each frame, the
+  level is `20 log10(max(rms, 1e-6))` decibels. The estimate of the room is the lower of that level and the
+  estimate before it plus `energyRiseDb`, and it starts at the first level; a level at or below
+  `energySilenceDb` is not speech, whatever the room; otherwise the probability is
+  `(level - room - energyMarginDb) / energySpanDb`, from 0 to 1. It forgets the room when a stream starts.
+- **A model that cannot answer is not a silence.** A voice-activity model that answers with an error (a frame
+  of another size, a failure, a number that is not a probability: a NaN, or one below 0 or above 1) is
+  reported once for the stream, and the loudness detector, starting at the frame the model failed on, reads
+  that frame and the rest of the stream; the next stream starts with the model again. An end-of-turn model
+  that fails ends the turn at the pause, and says so.
+- **The envelope of what plays** is the loudness of the `levelWindowMs` of the sentence's samples that start at the
+  playback position, 0 outside the audio, for a position that is not a number or is negative, and for a sample
+  rate of 0.
+
+The file holds `tolerance` (the difference between two floats that is no difference) and seven groups, each a
+list of cases whose keys are all read: `frames` (a case names `segments`, `chunks` that cut them into buffers
+in turn, and the `expect`ed `at` and `level` of each frame), `energy` (the probability of each frame),
+`window`, `paddedTurn`, `fallback` (a script of `model` answers, a number or `"fail"`, and `streams`, each with
+the frame the failure was reported on), `probabilities` and `envelope`. Samples are not written out: a segment
+is a `constant`, an `alternating` sign, a `sine` (amplitude and step) or a `ramp` (start and step) of `count`
+samples, which every client expands the same way.
 
 ## 6. The avatar pane on the Apple clients (slice 11)
 
@@ -408,3 +444,270 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
 - Not in this version: the turn a person spoke that the engine does not take (the problem line shows it, as
   for any request; telling the loop that its wait is over is the loop's own business); the mouth follows the loudness of the
   sentence, as on the Apple clients.
+
+## 7. The Windows and Linux app
+
+The loop is `VoiceLoop` of `soyeht-voice`; it runs on a thread of its own, and a person's pane drives it as
+`VoiceLoopController` is driven on Apple: `start` and `start_speaking` (which listens to nobody: no permission, no
+microphone and no recognizer, so the avatar only speaks what the agent says, and a key stops it), `reply_updated`
+with the message's identity, `reply_ended`, `turn_refused` (the agent did not take the person's turn: the wait ends
+and the reason is the status's `failure`), `interrupt` and `stop`. None of them waits: `start` returns at once, the
+recognizer's permission and the microphone's opening are waited for on the loop's thread, and a refusal leaves the
+loop off with its reason in `LoopStatus::failure`; dropping the loop does not wait either (its thread closes the
+devices and ends). The person's turn and the cancelled reply come back through hooks that run on the loop's
+thread, as does `on_change`, which asks the pane for a redraw (at most once for each event the loop handles) when
+what the stage reads (`LoopStatus`: state, phase, levels, the sentence playing and its position, the failure)
+changed. Its brain is an event-driven core that holds the turn machine, the front end, the recognizer, the reply
+feed and the queue of sentences, and calls out through four traits, so a test (or slice 8b of ADR 0166, the
+providers) replaces any of them: `Microphone` and `Speaker` (`soyeht-voice-audio` implements them), a
+`SpeechRecognizing` that starts one `SpeechRecognizer` for each turn or probe, and a `SpeechSynthesizing` that
+makes the audio of a sentence. The rules of section 2 and 3 are the same; what differs is below.
+
+- **Half duplex.** The Windows and Linux app starts the machine with `halfDuplex` (`VoiceLoopOptions::half_duplex`):
+  nothing there cancels the echo of the loudspeaker, so the microphone is not heard while the avatar speaks,
+  headphones are recommended, and a key or a click (`interrupt`) is what stops the avatar. Full-duplex barge-in
+  is Apple's.
+- **One owner of the audio.** The loop owns the microphone, and feeds the recognizer: when the machine asks for a
+  recognizer, the loop starts it and gives it the samples from `fromMs` (the pre-roll) up to the frame it is on,
+  then every frame, until the turn ends (`finish`) or is dropped (`cancel`). There is no dictation on the
+  microphone, so the Apple rules for a foreign capture have no counterpart here.
+- **The same waits.** A voice that finishes after the person began to talk is held with its audio and is not made
+  again; the voice works on the sentence after the one playing; a sentence that cannot be made is reported and the
+  next one is spoken; a thread that cannot start ends the sentence with a failure and does not hang the loop;
+  `stop` does not cancel the agent's work; a microphone that delivers nothing for `watchdogMs` (or nothing at all
+  for `firstBufferMs` of the start) ends the loop with the reason, and a wake of the loop that is later than the
+  limit starts the count again (the machine's own sleep is not the microphone's silence).
+- **The models.** Silero VAD 6.2.1 (MIT) and Smart Turn 3.2 (BSD-2-Clause) are the **ONNX files** of the same
+  versions the Apple clients run as CoreML models, which are not the same files, run by the ONNX Runtime 1.32.0
+  (MIT) through `ort`:
+
+  | Model | Reads | Answers |
+  | --- | --- | --- |
+  | Silero VAD, `silero_vad.onnx` | the 64 samples of the frame before and the 512 of this one, and its state of 2 x 128 | the probability, and the next state |
+  | Smart Turn, `smart-turn-v3.2-cpu.onnx` (int8) | the 80 x 800 log-mel features of the eight seconds (Whisper's feature extractor, in Rust) | the probability that the turn is finished; above `endOfTurnThreshold` it is |
+
+  Each file is fetched at a pinned address (the commit of the project's repository, the commit of the model
+  repository) and kept only if it has the size and the SHA-256 of `soyeht_voice_models::catalogue`; the runtime
+  is the project's own wheel for the system (Windows and Linux, x86-64 and Arm64) on the Python Package Index,
+  checked as a whole, of which only the library, its license and its notices are kept. All of it is opt-in
+  (`VoiceModelStore::install`: nothing is fetched before the person asks), is kept in a folder the caller names,
+  and loads from disk with no network. The runtime is loaded at run time from its full path (`ort`'s
+  `load-dynamic`), so a build of the app needs none and a runtime that the system ships is never taken for it. A
+  runtime that is not installed or will not load, or a model that is not installed, leaves the floor in its
+  place (the loudness detector; the pause alone) with a sentence for the person
+  (`load_installed_models`), as on Apple. The log-mel features are checked against the models' own Python code
+  (`tests/data/onnx_reference.json`, written by `tests/data/reference.py`), and an ignored test runs both real
+  models against it.
+- **The audio** is `soyeht-voice-audio`, through cpal (WASAPI on Windows, ALSA on Linux, where PipeWire and
+  PulseAudio answer through their ALSA plug-in): the default input and output devices, each stream on a thread of
+  its own, the microphone mixed down to mono and brought to 16 kHz, a voice brought to the loudspeaker's rate by
+  a windowed-sinc resampler, a loudspeaker that opens at the first sentence and stays open until `stop`. The
+  system's refusal of the microphone, a missing device and a stream that stops are `AudioError`s with fixed
+  texts. No echo cancellation is attempted in this slice.
+
+## 8. Privacy
+
+The strings and the privacy answers of the apps must change **before the avatar pane ships**; nothing is wired
+to the interface in this slice, so they are not changed here. The microphone is open from the start of a
+conversation to its end, not while a button is held, and where on-device recognition is not supported a probe
+sends audio to the system's recognition service. `docs/app-store.md` ("The voice loop: strings and answers to
+change before the avatar pane ships", added with the third change) lists what to change.
+
+On the Windows and Linux app the microphone is open in the same way, while the loop runs, and nothing leaves
+the machine unless the person chose a cloud provider: the local recognizer and voice run on the device, and
+the only other requests are the downloads of the files of the models, which the person asks for (the
+addresses of `soyeht_voice_models::catalogue` and `speech_catalogue`, and nothing about the person in
+them). A recognizer or a voice that sends audio or text to a provider (section 9) says so where the
+person chooses it. Windows asks the person in its microphone privacy setting, and a Linux account needs access to
+its sound devices: the app reports a refusal as `AudioError::Denied` and does not work around it.
+
+## 9. What listens and what speaks on the Windows and Linux app (slice 8b)
+
+`soyeht-voice-providers` (`apps/desktop/crates/soyeht-voice-providers`) is the catalogue the voice screen is
+made from, and it makes the loop's `SpeechRecognizing` and `SpeechSynthesizing` (section 7) from it. Its
+rules are the Apple clients' (`DictationEngine`, `SpeechSynthesisProvider`, `CloudSpeech...` of
+`apps/shared`), held by the cases of `contracts/vectors/voice-providers.json`, which both pass; the numbers
+are `x-clientPolicy.voice` (`cloud...`, `speechSpeed...`, `kokoroGapSeconds`).
+
+| Provider | Id | Kind | What it needs | License |
+| --- | --- | --- | --- | --- |
+| Whisper (small) | `whisper-small` | listens, on this device | its model (about 250 MB) and the runtime; no key, nothing is sent | MIT |
+| Kokoro (English) | `kokoro` | speaks, on this device | its model, its voices and its word lists (about 120 MB); no key, nothing is sent | Apache-2.0 |
+| a cloud provider | the configuration's `id` (`cloud.<name>`) | listens, speaks, or both | its base URL, its models and, unless it takes none, a key | the provider's own terms |
+
+**The ids and what the person sets are the Apple clients'.** `kokoro` is the same id with the same 28 English
+voices (`af_heart` and the rest, `en-US` and `en-GB`), in the same order, with the same names; a cloud provider
+is a `CloudSpeechConfiguration` that reads and writes as the Apple clients' `Codable` shape does (the `saved`
+cases). The Apple clients' own speech, Nemotron and the system voices are Apple's; Whisper is the recognizer
+this system has. A provider that has no model for what it is asked is not offered for it (a configuration
+with only a transcription model is a recognizer and no voice), and an id already in the list is ignored, so a
+cloud provider never takes the name of a local one.
+
+**No fallback.** The Apple catalogues start with the entry that needs no download, no key and no network, which
+the loop uses until the person installs another. This system has none: the app ships no voice and no
+recognizer, and the platform's own (SAPI, speech dispatcher) are not wired. A recognizer or a voice that is not
+ready is an error with its reason (`ProviderError`: not installed, runtime missing, unavailable with the words
+the person is told, no voice for the language), the loop does not start with it, and the avatar only shows
+what the agent does; a reply is never spoken by a voice the person did not choose.
+
+**Install.** Nothing is fetched before the person asks (`VoiceCatalogue::install`). Each file is fetched at a
+pinned address (a commit, never a branch) through the bounded `curl` runner, HTTPS only, and kept only with the
+size and SHA-256 of `soyeht_voice_models::speech_catalogue`; the ONNX Runtime of section 7 is installed with
+the first model. A model that is installed loads from disk with no network. Removing a model removes the runtime only
+when no model of the app is left (the loop's two models load from it too), and a runtime that cannot be removed
+(Windows keeps its library open) is logged, not an error of removing the model. The licenses are rows of
+`scripts/third_party/models.json`.
+
+### The wait for a turn's words
+
+The turn machine gives a recognizer `finalizeTimeoutMs` (3000 ms) after the end of a turn to give its final
+text, and then takes the last partial text, which for a recognizer that gives none is nothing: the turn is
+dropped. That is too short for a recognizer that reads the whole turn at its end: Whisper takes about a
+second at the least, and a provider takes its upload (the policy assumes an uplink of 64 KiB/s, half a
+second for each second of speech). So a recognizer may say how long it needs (`SpeechRecognizer::final_wait_ms`,
+`VoiceTurnMachine::finalize_wait`): the loop's wait for the turn that is finalizing is the longer of the two, and a
+probe that is finishing (speech while the agent thinks or speaks) is waited for that long, from the moment it was
+told to finish, past its own `probeTimeoutMs`. **Known limit:** no recognizer of this app gives a partial text, and a probe
+decides what the talk is (a listener's noise, an echo, a turn) from the text it has, so a person who talks over
+the avatar, or over the wait for its reply, for longer than `probeTimeoutMs` (1.5 s) is dropped at the limit with
+no partial to take and nothing shown, before the recognizer is asked at the pause. Giving the probe a partial text,
+or a wait that starts with the talk, belongs to the change that wires the loop to the window.
+The providers of this app ask for `finalizeTimeoutMs` plus `bufferedFinalizeMsPerAudioSecond` (500 ms) for each
+second of the turn, at most the 120 s of a cloud request. And a turn whose words do not come in the time it
+had is **lost with a failure shown** (`status.failure`: "The recognizer did not answer in time, so what you
+said was lost."): the person is told, not left to wonder. The vectors of the machine do not change (the wait
+is the recognizer's to ask for, and a case that asks for none is the old rule). The Apple clients' cloud
+recognizer gives its words at the end of the turn in the same way and has the same short wait; moving it to
+this rule is a change to `apps/shared` of its own.
+
+### Whisper small, on the processor
+
+The int8 ONNX export of OpenAI's Whisper small (encoder, decoder with its cache, tokenizer and two small
+configuration files) on the ONNX Runtime: the log-mel features of thirty seconds (the 8a front end, with no
+normalising), the encoder once, and the decoder greedy, one token at a time, until its end or until the
+text is as long as the audio allows (8 tokens a second and 12). The ids of the special tokens, the
+languages, the tokens never to say and the shape of the cache are read from the pinned files. The
+recognizer answers once, when the turn ends (`finish`): it gives no partial text, so what is said while the agent thinks (a probe, which half duplex has too) is decided
+by its final text as well. The loop's wait for it is the next paragraph's.
+
+- **Language.** `SpeechSession.language` is a BCP-47 tag; its first part (`pt` for `pt-BR`) is the language
+  token when Whisper knows it, else, and with no tag, the decoder chooses by itself (one extra decoder step).
+- **The vocabulary** is not given to the model (`usesVocabulary` is false): that needs the tokenizer in the
+  other direction. The Apple recognizers and the cloud ones use it.
+- **A turn longer than thirty seconds** is cut into parts of at most thirty, each read on its own, the texts
+  joined. Each cut is at the quietest 20 ms of the last two seconds of its window, where a word is least
+  likely to be split. A turn longer than ten minutes is cut (the cloud limit, below).
+- **Silence and circles.** After the start token alone the decoder says how likely it is that the window holds
+  no speech (the `<|nocaptions|>` token): above 0.6 (OpenAI's own limit) and the text the decoder
+  then makes is not a confident one (its average log-probability per token, the end included, at most -1: the
+  rule of OpenAI's own code) the window is empty, so a quiet room does not become "Thank you." A quiet window of
+  which the decoder is sure ("yes", said softly) is kept. The window is decoded either way. A text that runs out of room (8 tokens a second and 12
+  at most) and ends in the same run of tokens four times or more is the decoder going round in a circle: one
+  round is kept, and `voice.whisper_repeated` is logged.
+- **Why small.** The smallest Whisper that is good enough for English and Portuguese. Word error rate of the
+  int8 files, with the same decoding, on six English and twelve Portuguese sentences spoken by the voices of
+  macOS (synthetic speech, a weak test; the tiny model was tried on the first eight only):
+
+  | Model | English | Portuguese |
+  | --- | --- | --- |
+  | tiny (about 41 MB) | 6% (3 of 52 words) | 32% (18 of 57) |
+  | base (about 77 MB) | 3% (2 of 76) | 26% (31 of 120) |
+  | small (about 250 MB) | 3% (2 of 76) | 12% (15 of 120) |
+
+  Tiny and base mishear Portuguese too often to listen to a person; small reads it as it reads English. Real
+  speech is harder than the voices of the test, and no real recording was used.
+
+### Kokoro, in English, on the processor
+
+Kokoro 82M v1.0 as the 8-bit ONNX file of the `onnx-community` export, the 28 voices of its repository, and the
+pronunciation lists of misaki (the American and the British, each a gold and a silver list). The text
+becomes phonemes the model reads (`soyeht-voice-models`, `kokoro::phonemes`), in this order for each word: the
+article ("the" before a vowel is not said as before a consonant, "a" is not stressed); the lists (the default
+reading, there is no tagger); the word without its ending (`-s`, `-es`, `-ies`, `'s`, `-ed`, `-ing`, `-ly`,
+`-er`); an acronym, or a word with no vowel, spelled by the names of its letters; two listed words joined
+("lockfile"); and last a guess from the spelling. Numbers are said as words (a cardinal, an ordinal, a year in
+pairs: "twenty twenty six", a decimal digit by digit), `$`, `%`, `&`, `@`, `+` and `=` are read, identifiers
+are split at `_`, `-`, digits and capitals ("2026-12-07" is three numbers, "2x4" a number, a letter and a
+number, "10-20" a range: "ten to twenty"), "-5" is "minus five", an acronym in the plural ("APIs", "GPU's") is
+the names of its letters and a `z` or an `s`, a capital "A" is the article at the start of a sentence or before a word in lowercase and the letter elsewhere
+("Plan A", "(A)"), a telephone number ("555-1234") is read digit by digit, a range with an en dash is a range,
+and what is no word and no mark of Kokoro's is a break. The
+pronunciation of a word the lists do not hold is a guess, and it is a weaker one than the neural model the
+Apple bundle has for those words.
+
+A text is said in passes of at most 220 phonemes, cut at a word, with `kokoroGapSeconds` (0.12) of silence between
+them, as the Apple voice does between its pieces (whose own limit, 60 characters, is the CoreML model's). The
+voice is `af_...`, `am_...` (American lists) or `bf_...`, `bm_...` (British lists). The pace is the model's
+`speed`, kept within `speechSpeedMin` to `speechSpeedMax` (0.25 to 4). The model answers with 24 kHz audio and no
+timings; the mouth follows the loudness of what plays.
+
+**English only, the way the Apple voice says it.** The phonemizer other languages need (espeak-ng) is GPL and
+is not used (ADR 0149), so there is no Portuguese voice on this system. A request for another language (a
+language tag that does not start with `en`) is refused with `ProviderError::NoVoice`, "No voice is available for
+this language.", as `KokoroEngine` refuses it, and so is a voice the model does not have. A person who wants
+Portuguese speech chooses a cloud voice.
+
+A check of the whole path: eight sentences with identifiers, numbers and acronyms were spoken by four voices
+and read back by Whisper small. The word error rate was 3% (4 of 127 words): "lockfile" was heard as "lock
+file", and "3 p.m." as "3p. M.".
+
+### The cloud providers
+
+The person's own base URL, key and models, over the OpenAI-compatible endpoints several providers share:
+
+- `POST <base>/audio/transcriptions`: a multipart form with `model`, `response_format` = `json`, the
+  `language` (the first part of the tag, when there is one), the `prompt` (the vocabulary, the phrases joined
+  by commas, as many as fit in `cloudPromptMaxChars`, 600 characters) and the recording as `audio.wav` (16-bit
+  mono 16 kHz). The answer is `{"text": ...}`, trimmed.
+- `POST <base>/audio/speech`: JSON with `model`, `input` (the sentence, trimmed), `voice` (the provider's first
+  when none is chosen), `response_format` = `wav` and `speed`. The answer is a WAV file (16-bit or float
+  PCM, 8 000 to 192 000 Hz, the first channel); any other is `unsupportedAudio`.
+- **The address.** A key only travels over HTTPS or to this computer (`localhost`, `127.0.0.1`, `::1`). Plain HTTP
+  is for a server that takes no key (the person's own machine or network) and for loopback, and the descriptor
+  says what is sent in clear (`sentUnencrypted`). A provider needs a model for one of the two things and,
+  when it speaks, a voice. An address that holds a user name or a password is refused (it would go on `curl`'s
+  command line). The scheme of an endpoint is written in lowercase, which `curl` reads only. The texts of
+  these problems are the Apple clients'.
+- **The key** is held by a `ProviderKeyVault`: on this system `FileKeyVault`, one file per provider in a folder
+  only the person can read (owner-only; `soyeht_platform::fs`), written whole and replaced in one step. It is
+  never sent to the engine, never a setting, never in an error, and it is a `Secret`, which never prints. A key
+  with a blank, a quote or a non-ASCII character is refused when it is saved. The vault is read once per
+  request, and not at all for a provider that takes no key.
+- **The transport** is `soyeht_process::curl` (the system's `curl` through the bounded runner): the key, the form
+  and the body go in the configuration `curl` reads on standard input, never on the command line; no redirect
+  is followed (a 3xx is `redirected`: a recording, a text or a key is never sent to another address);
+  the answer is cut at `cloudMaxResponseBytes` (16 MiB, `responseTooLarge`); and the whole request has a deadline of
+  `cloudDeadlineBaseSeconds` (120) plus one second for each `cloudUploadBytesPerSecond` (64 KiB) of the body,
+  at most `cloudDeadlineCeilingSeconds` (an hour): `timedOut`. The recording goes to `curl` as a file, named for the process, in the `uploads` folder of the model store (the
+  app's own, made so only the person can read it, not a temporary folder another user could prepare), removed
+  when the request ends, and any left by a crash is removed at the next start. A request to `localhost`, `127.0.0.1` or `::1`
+  never goes through a proxy the environment names (`--noproxy`, given to those hosts alone: it would replace the
+  person's own `NO_PROXY` for every other). A control character in a text is a blank.
+  A request that has begun cannot be interrupted, so the one that carries a turn already called lost goes on to
+  its own deadline, and one that has not begun is not sent for a turn that was dropped. The Apple transport also has an idle limit
+  (`cloudIdleSeconds`); `curl` as the runner uses it has only the connection's 10 seconds and the deadline.
+- **A recording** is cut at `cloudMaxRecordingSeconds` (600): the endpoints refuse files over 25 MB.
+- **Errors** are kinds with the Apple clients' words and never the provider's own text, which can echo part of
+  the key or of the audio: not offered, no key, a refusal (401 and 403: "did not accept the key", 429: "is
+  limiting requests", any other status), redirected, too large, timed out, unreachable, unreadable. A log line
+  carries the kind only.
+
+### What was measured
+
+Real-time factor is the time taken over the length of the audio, release build, the ONNX Runtime 1.32.0. The
+models use the machine's cores but one, at most eight (`speech_threads`): the end of a turn waits for the words,
+and the core left is the window's and the loop's. On the virtual machine below it takes a fifth longer than
+all four cores do (1.2 s against 1.0 s for Whisper) and keeps the machine usable. **The CPU of a target laptop
+was not measured**: a laptop with fewer or slower cores will take longer, in particular for the encoder of Whisper,
+which always reads thirty seconds of features.
+
+| | Apple M1 Ultra, 4 threads (the Mac of this development, other work running, load 9 to 13) | Arm64 Ubuntu 26.04 virtual machine, 4 vCPU, 4 threads, idle |
+| --- | --- | --- |
+| Whisper small, 14 sentences of 3 to 7 s, three times | median 0.89 s each, real-time factor 0.14 to 0.28 (median 0.20) | 4 threads: 0.85 to 1.5 s each (median 1.0 s), factor median 0.22; 3 threads (cores but one): 1.04 to 1.56 s (median 1.19 s), factor median 0.27; 2.0 s the first time, which loads the model |
+| Kokoro, 5 sentences of 1 to 8 s, three times | factor 0.11 to 0.13 (median 0.114) | 4 threads: median 0.116; 3 threads: 0.12 to 0.17 (median 0.139) |
+| both models loaded | 0.9 s | about 0.9 s (the first recognition) |
+
+With two threads the virtual machine took 1.9 s for a sentence. The time of Whisper is nearly the same for any sentence under thirty seconds (the encoder reads the whole window), so the
+turn's end waits for about that long after the person stops. That is under `finalizeTimeoutMs` (3000 ms) on these two
+machines and the loop waits longer for a longer turn (above), and the number to measure on the target before the
+launch.

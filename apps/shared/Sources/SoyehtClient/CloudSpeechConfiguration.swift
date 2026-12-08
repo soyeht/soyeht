@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 
 /// A cloud provider the person added: a base URL, the models it offers and a key, over the audio
 /// endpoints that several providers share (`/audio/transcriptions` and `/audio/speech`). A
@@ -6,9 +7,8 @@ import Foundation
 /// `ProviderKeyVault` under `id`.
 public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendable {
   /// Common languages offered when the person does not choose their own.
-  public static let defaultLanguages = [
-    "en-US", "pt-BR", "es-ES", "fr-FR", "de-DE", "it-IT", "ja-JP", "ko-KR", "zh-CN",
-  ]
+  public static let defaultLanguages = ClientPolicy.voiceCloudDefaultLanguages
+    .split(separator: "|").map(String.init)
 
   /// Names the provider in the catalogue and the vault, for example `cloud.my-provider`.
   public let id: String
@@ -86,7 +86,14 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
 
   var host: String { baseURL.host ?? "" }
 
-  func endpoint(_ name: String) -> URL { baseURL.appendingPathComponent(name) }
+  /// The address of an endpoint. The scheme is written in lowercase, which `curl` (the Windows and
+  /// Linux app's transport) reads only; this client's own reads either.
+  func endpoint(_ name: String) -> URL {
+    var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+    let scheme = components?.scheme?.lowercased()
+    components?.scheme = scheme
+    return (components?.url ?? baseURL).appendingPathComponent(name)
+  }
 
   /// The key to send, or nil when the provider takes none. Throws why the provider cannot be
   /// used now: an address that is wrong, or a key that is not in the vault. This is the one place

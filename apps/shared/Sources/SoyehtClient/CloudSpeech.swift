@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 
 /// What went wrong with a provider, without the provider's own text: an error body can echo part
 /// of the key or the audio that was sent.
@@ -39,7 +40,7 @@ struct CloudSpeechRequests: Sendable {
   let transport: any SpeechHTTPTransport
 
   /// A Whisper-class prompt is a few hundred tokens at most.
-  static let maximumPromptCharacters = 600
+  static let maximumPromptCharacters = ClientPolicy.voiceCloudPromptMaxChars
 
   func transcribe(
     _ samples: [Float], language: String?, vocabulary: [String]
