@@ -29,6 +29,14 @@ struct Shared {
 }
 
 impl Shared {
+    fn over(folder: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            folder: folder.to_path_buf(),
+            store: Arc::new(VoiceModelStore::new(folder.join("models"))),
+            catalogue: OnceLock::new(),
+        })
+    }
+
     fn catalogue(&self) -> &Arc<VoiceCatalogue> {
         self.catalogue.get_or_init(|| {
             let vault = Arc::new(FileKeyVault::new(self.folder.join("keys")));
@@ -40,11 +48,7 @@ impl Shared {
 /// The factory of the window's voice sessions. The models, the keys and the catalogue live under
 /// `folder`, which the person's own account owns.
 pub(crate) fn session_factory(folder: &Path) -> SessionFactory {
-    let shared = Arc::new(Shared {
-        folder: folder.to_path_buf(),
-        store: Arc::new(VoiceModelStore::new(folder.join("models"))),
-        catalogue: OnceLock::new(),
-    });
+    let shared = Shared::over(folder);
     Rc::new(
         move |config: &SessionConfig, wake: Wake| -> Box<dyn VoiceSession> {
             let (shared, config) = (Arc::clone(&shared), config.clone());
@@ -215,11 +219,7 @@ mod tests {
     #[test]
     fn the_recognizer_is_not_made_until_it_is_asked_for_and_says_why_when_it_cannot_be() {
         let folder = std::env::temp_dir().join("soyeht-voice-session-hearing");
-        let shared = Arc::new(Shared {
-            folder: folder.clone(),
-            store: Arc::new(VoiceModelStore::new(folder.join("models"))),
-            catalogue: OnceLock::new(),
-        });
+        let shared = Shared::over(&folder);
         let mut hearing = Hearing::new(Arc::clone(&shared), Some("whisper-small".to_owned()));
         // Nothing was built by making the port: neither the recognizer nor the catalogue.
         assert!(hearing.made.is_none() && shared.catalogue.get().is_none());

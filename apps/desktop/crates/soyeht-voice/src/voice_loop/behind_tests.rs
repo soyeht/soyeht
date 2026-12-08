@@ -150,7 +150,7 @@ fn status_of_a_loop_that_ended(
         ports,
         VoiceLoopOptions::half_duplex(),
         hooks_that_notice(move || {
-            changed.send(()).ok();
+            changed.send(()).unwrap_or_default();
         }),
     )
     .unwrap();
