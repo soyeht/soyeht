@@ -1,6 +1,6 @@
-//! A loop whose thread is busy elsewhere while the pane and the devices go on talking to it: what waits in its
-//! mailbox is the latest of each message, the microphone's buffers are the only thing dropped, and a stop is
-//! never lost.
+//! A loop whose thread is busy elsewhere, or gone, while the pane and the devices go on talking to it: what waits
+//! in its mailbox is the latest of each message, the microphone's buffers are the only thing dropped, a stop is
+//! never lost, and a loop that cannot be built or dies says so.
 
 use super::core::Event;
 use super::fakes::*;
@@ -105,4 +105,79 @@ fn what_the_avatar_said_before_a_stop_is_not_spoken_after_it() {
     rig.mailbox
         .reply("Another message that is long enough.", true, "m2");
     assert_eq!(rig.mailbox.take_replies().len(), 1);
+}
+
+#[test]
+fn the_speech_spoken_while_the_probe_is_read_is_heard_by_the_next_recognizer() {
+    // The probe is finished at the limit and works for a while; the person talks on. The recognizer
+    // that starts for the rest is fed from the moment the first was told to finish, not from the
+    // moment its words came.
+    let mut rig = Rig::started();
+    rig.say("run the tests");
+    rig.hear(70, 0.9);
+    let probe = rig.recognizer();
+    assert!(probe.lock().unwrap().finished);
+    rig.hear(40, 0.9);
+    rig.recognized(SpeechEvent::Final("stop and do this instead".to_owned()));
+    assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), 3);
+    let next = rig.recognizer();
+    // The next frame brings it the audio from before its start, which is kept.
+    rig.hear(1, 0.9);
+    assert!(next.lock().unwrap().fed.len() >= 40 * FRAME_SAMPLES);
+}
+
+#[test]
+fn what_a_stopped_microphone_had_queued_is_not_heard_by_the_next_start() {
+    let mut rig = Rig::started();
+    let old = rig.mic.lock().unwrap().sink.clone().unwrap();
+    // Loud audio of the first microphone waits in the mailbox behind the stop and the new start.
+    rig.level.store(900, Ordering::Relaxed);
+    old.samples(vec![0.0; 4 * FRAME_SAMPLES]);
+    rig.core.handle(Event::Stop);
+    rig.start().unwrap();
+    rig.pump();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    assert!(rig.recognizers.lock().unwrap().made.is_empty());
+}
+
+/// The status of a loop whose thread ended in building its ports, once the pane was told.
+fn status_of_a_loop_that_ended(
+    ports: impl FnOnce() -> Result<VoicePorts, String> + Send + 'static,
+) -> LoopStatus {
+    let (changed, told) = mpsc::channel();
+    let handle = VoiceLoop::spawn(
+        ports,
+        VoiceLoopOptions::half_duplex(),
+        hooks_that_notice(move || {
+            changed.send(()).ok();
+        }),
+    )
+    .unwrap();
+    told.recv_timeout(Duration::from_secs(10)).unwrap();
+    // What the pane says to a loop that has ended is dropped, not waited for.
+    handle.start();
+    handle.reply_updated("Good morning, how are you?", true, "m1");
+    handle.stop();
+    handle.status()
+}
+
+#[test]
+fn ports_that_cannot_be_built_are_the_failure_and_the_loop_stays_off() {
+    let status = status_of_a_loop_that_ended(|| Err("Install the voice model first.".to_owned()));
+    assert_eq!(status.phase, VoiceTurnPhase::Off);
+    assert_eq!(
+        status.failure.as_deref(),
+        Some("Install the voice model first.")
+    );
+}
+
+#[test]
+fn a_loop_whose_thread_panics_is_off_with_a_failure_and_the_pane_is_told() {
+    let status = status_of_a_loop_that_ended(|| panic!("a model panicked"));
+    assert_eq!(status.phase, VoiceTurnPhase::Off);
+    assert_eq!(
+        status.failure.as_deref(),
+        Some("The voice stopped unexpectedly.")
+    );
 }

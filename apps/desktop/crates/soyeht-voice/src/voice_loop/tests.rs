@@ -714,30 +714,6 @@ fn only_the_microphone_is_dropped_when_the_mailbox_is_full() {
 }
 
 #[test]
-fn ports_that_cannot_be_built_are_the_failure_and_the_loop_stays_off() {
-    let (reasons, told) = mpsc::channel();
-    let handle = VoiceLoop::spawn(
-        || Err("Install the voice model first.".to_owned()),
-        VoiceLoopOptions::half_duplex(),
-        hooks_that_notice(move || {
-            reasons.send(()).ok();
-        }),
-    )
-    .unwrap();
-    told.recv_timeout(Duration::from_secs(10)).unwrap();
-    let status = handle.status();
-    assert_eq!(status.phase, VoiceTurnPhase::Off);
-    assert_eq!(
-        status.failure.as_deref(),
-        Some("Install the voice model first.")
-    );
-    // What the pane says to a loop that has ended is dropped, not waited for.
-    handle.start();
-    handle.reply_updated("Good morning, how are you?", true, "m1");
-    handle.stop();
-}
-
-#[test]
 fn a_talk_over_the_wait_that_goes_past_the_limit_is_read_at_the_limit_and_its_words_take_the_turn()
 {
     // A recognizer that reads the whole talk at its end (Whisper, a cloud provider) says nothing
@@ -754,58 +730,4 @@ fn a_talk_over_the_wait_that_goes_past_the_limit_is_read_at_the_limit_and_its_wo
     rig.recognized(SpeechEvent::Final("stop and do this instead".to_owned()));
     assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
     assert_eq!(rig.cancelled.load(Ordering::Relaxed), 1);
-}
-
-#[test]
-fn the_speech_spoken_while_the_probe_is_read_is_heard_by_the_next_recognizer() {
-    // The probe is finished at the limit and works for a while; the person talks on. The recognizer
-    // that starts for the rest is fed from the moment the first was told to finish, not from the
-    // moment its words came.
-    let mut rig = Rig::started();
-    rig.say("run the tests");
-    rig.hear(70, 0.9);
-    let probe = rig.recognizer();
-    assert!(probe.lock().unwrap().finished);
-    rig.hear(40, 0.9);
-    rig.recognized(SpeechEvent::Final("stop and do this instead".to_owned()));
-    assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
-    assert_eq!(rig.recognizers.lock().unwrap().made.len(), 3);
-    let next = rig.recognizer();
-    // The next frame brings it the audio from before its start, which is kept.
-    rig.hear(1, 0.9);
-    assert!(next.lock().unwrap().fed.len() >= 40 * FRAME_SAMPLES);
-}
-
-#[test]
-fn what_a_stopped_microphone_had_queued_is_not_heard_by_the_next_start() {
-    let mut rig = Rig::started();
-    let old = rig.mic.lock().unwrap().sink.clone().unwrap();
-    // Loud audio of the first microphone waits in the mailbox behind the stop and the new start.
-    rig.level.store(900, Ordering::Relaxed);
-    old.samples(vec![0.0; 4 * FRAME_SAMPLES]);
-    rig.core.handle(Event::Stop);
-    rig.start().unwrap();
-    rig.pump();
-    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
-    assert!(rig.recognizers.lock().unwrap().made.is_empty());
-}
-
-#[test]
-fn a_loop_whose_thread_panics_is_off_with_a_failure_and_the_pane_is_told() {
-    let (changed, told) = mpsc::channel();
-    let handle = VoiceLoop::spawn(
-        || panic!("a model panicked"),
-        VoiceLoopOptions::half_duplex(),
-        hooks_that_notice(move || {
-            changed.send(()).ok();
-        }),
-    )
-    .unwrap();
-    told.recv_timeout(Duration::from_secs(10)).unwrap();
-    let status = handle.status();
-    assert_eq!(status.phase, VoiceTurnPhase::Off);
-    assert_eq!(
-        status.failure.as_deref(),
-        Some("The voice stopped unexpectedly.")
-    );
 }
