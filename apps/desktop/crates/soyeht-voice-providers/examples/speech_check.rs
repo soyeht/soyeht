@@ -4,6 +4,11 @@
 //!     cargo run --release -p soyeht-voice-providers --example speech_check -- FOLDER \
 //!         [--install] [--library LIB] [--stt FILE.wav[:LANGUAGE]]... [--tts "TEXT|VOICE|OUT.wav"]...
 //!
+//! `FOLDER` is the folder **above** the store's root: the store is `FOLDER/models` and the keys
+//! `FOLDER/keys`. The app's is `<engine data folder>/voice`, so the models land where the app reads
+//! them (`voice/models`). (The `install_check` example of `soyeht-voice-models` takes the store's root
+//! itself, `<engine data folder>/voice/models`: one folder for both nests the models one level too deep.)
+//!
 //! `--install` downloads about 370 MB (the models and, with no `--library`, the ONNX Runtime of this
 //! system) and keeps only what the catalogue pins. With `--library` the models are loaded directly on
 //! that runtime library (a system the app does not run on, such as the Mac this is developed on);
