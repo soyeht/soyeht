@@ -60,12 +60,20 @@ mod system {
     use super::LibraryError;
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, path::Path, ptr};
     use windows_sys::Win32::Foundation::{ERROR_MOD_NOT_FOUND, ERROR_PROC_NOT_FOUND, GetLastError};
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SetThreadErrorMode,
+    };
     use windows_sys::Win32::System::LibraryLoader::{
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
 
     pub(super) fn preload(path: &Path) -> Result<(), LibraryError> {
         let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+        // A file that is not a library would otherwise raise the system's "Bad Image" box and wait
+        // for a click that nobody sees on the loop's thread: the failure is only returned.
+        let mut previous = 0;
+        // SAFETY: sets the error mode of the calling thread, and `previous` outlives the call.
+        unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut previous) };
         // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call, the file handle
         // must be null, and the flags are two of the documented search flags that go together. The
         // module is never freed: the loader's reference is what keeps it open.
@@ -76,11 +84,14 @@ mod system {
                 LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
             )
         };
+        // SAFETY: reads the calling thread's last error, before anything else can change it.
+        let error = unsafe { GetLastError() };
+        // SAFETY: puts the thread's error mode back; no previous mode is wanted in return.
+        unsafe { SetThreadErrorMode(previous, ptr::null_mut()) };
         if !module.is_null() {
             return Ok(());
         }
-        // SAFETY: reads the calling thread's last error, and nothing else ran since the call.
-        match unsafe { GetLastError() } {
+        match error {
             ERROR_MOD_NOT_FOUND | ERROR_PROC_NOT_FOUND => Err(LibraryError::MissingDependency),
             _ => Err(LibraryError::Load),
         }
