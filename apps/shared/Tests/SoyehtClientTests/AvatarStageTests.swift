@@ -77,6 +77,23 @@ private func error(_ body: () throws -> Any) -> AvatarPackageErrorKind? {
   #expect(a != nil && b != nil && a?.pixels != b?.pixels)
 }
 
+@Test func aVoiceThatPlaysMovesTheMouth() async throws {
+  func frame(_ voice: AvatarStageVoice?) async throws -> [UInt8] {
+    let made = try AvatarFixture.make(canvas: 128)
+    let loaded = AvatarLoadedPackage(package: made.package, images: made.images)
+    let engine = try AvatarStageEngine(loaded: loaded, seed: 9, settings: .small)
+    var picture = await engine.frame(dt: 0, state: .speaking, allowed: 1)
+    for _ in 1...30 {
+      picture = await engine.frame(
+        dt: 1.0 / 60, state: .speaking, audio: voice?.audio, allowed: 1)
+    }
+    return try #require(picture.flatMap { AvatarBitmap(image: $0.image) }).pixels
+  }
+  let loud = AvatarStageVoice(position: 0.5, level: 0.3)
+  #expect(try await frame(loud) != frame(nil))
+  #expect(try await frame(loud) == frame(loud))
+}
+
 @Test func aStillFrameIsTheFaceOfItsStateAndOfNoOther() async throws {
   func still(_ state: AvatarState) async throws -> [UInt8] {
     let made = try AvatarFixture.make(canvas: 128)

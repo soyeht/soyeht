@@ -525,7 +525,7 @@ of each slice is included. A slice names its tests.
 | 9a | The image catalogue (descriptor, registry, local and cloud entries, the person's own key for a cloud one, no model hard-wired), the adapters, frame spec, `soyeht avatar frame` and `check`, the `avatar-builder` skill, preset pack generation with Qwen-Image 2.1 | M | 3 | 0 |
 | 9b | `soyeht avatar build` in Rust, and the engine's side of a build (the call that starts it, the build state and failure kind, the package hash, the progress event, the ranged read of a ready package, each with its owner and its expiry, and their migration): landmarks through `ort`, the per-face regions derived from them (mouth box, ellipses, eye regions, warp regions), mouth mesh, diff rectangles, atlas, package carrying the warp regions; reproduces the lab's avatar A from its frames and builds the spike's three faces | L | 6 | 3, 9a |
 | 10 | Configuration screens: Mac and iOS (SwiftUI), desktop (GPUI); picker, upload, generate (with the image model choice from the catalogue) and progress, harness, STT, TTS, persona, test voice | L | 5 | 1, 4, 5, 6, 9a, 9b (progress) |
-| 11 | The avatar pane: stage plus transcript plus composer on all clients, speak-replies toggle, voice on and off | M | 3 | 4, 5, 7 |
+| 11 | The avatar pane: stage plus transcript plus composer on all clients, speak-replies toggle, voice on and off (the Apple clients built: `docs/contracts/20-voice-loop.md` section 6; the Windows and Linux app is the second change) | M | 3 | 4, 5, 7 |
 | 12 | Library: rename, delete, export and import a package file, reuse across workspaces, phone fetches the package | M | 2 | 1, 4, 9b |
 | 13 | A project file as a web page (section 9) | S | 1 | none |
 | 14 | QA and hardening: voice matrix on real devices and the VMs, App Store strings and privacy answers, license notices, docs, the preset pack's notice | M | 4 | all |
@@ -635,3 +635,22 @@ the package hash, the progress event, the ranged read of a ready package) is par
 
 The converted models are one person's repository on the model host, pinned by commit; a mirror under
 the project's control is a follow-up for the owner (as for the voice models of slice 7).
+
+## Slice 10, part 1: what was built
+
+Built: the avatar screen of a workspace on the Mac (a sheet) and on the phone and the iPad (a sheet), one
+`AvatarSettingsScreen` in `apps/shared` that both draw, over `AvatarSettingsModel`, which holds the rules
+and makes the calls. The person picks an avatar from the library (`avatar.list`, with the faces this
+device keeps), adds a picture to the library with `avatar.create` and the PNG attachment (the picture is
+scaled down to the engine's limits on the device when it exceeds them), names it (`avatar.rename`), chooses the agent, model and effort,
+how it hears (the dictation catalogue) and speaks (the voice catalogue, with a "Test voice" button that
+only plays on the speaker), and writes the persona, which starts from the suggested text of section 1.
+Save renames the avatar when its name changed and gives the workspace everything with `avatar.assign`,
+naming the revision the client holds (`stale_version` shows the engine's settings again). The Mac opens it
+from the View menu ("Avatar of This Workspace…") and from the avatar pane; the phone from the workspace's menu in the sidebar and
+from the avatar pane. Nothing is sent before Save, and the screen is offered only when the engine offers
+`avatars`.
+
+Not built: generating a face from an image model and the progress of a build (slice 9b adds the build call; the picture section is where that step sits), the desktop screen (GPUI), and the export and
+import of the library (slice 12). Not measured: the screen on a real device and with a real second voice
+provider; the iPhone layout is checked on the simulator only.

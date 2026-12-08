@@ -447,6 +447,8 @@ object Layout {
     const val taskEditorHeight: Float = 96.0f
     const val taskFieldHeight: Float = 40.0f
     const val taskToolbarHeight: Float = 34.0f
+    const val avatarStageHeight: Float = 168.0f
+    const val avatarThumbnailSize: Float = 72.0f
 }
 
 object Glyph {

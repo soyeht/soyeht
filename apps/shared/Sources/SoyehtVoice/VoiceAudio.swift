@@ -8,6 +8,9 @@ import Foundation
   var onFailure: (@MainActor (String) -> Void)? { get set }
   /// Starts the microphone. `onSamples` gets mono samples at 16 kHz, in order, from the audio thread.
   func start(onSamples: @escaping @Sendable ([Float]) -> Void) throws
+  /// Starts the speaker alone: no microphone, so nothing is asked of the person and nothing is
+  /// heard. For an avatar that reads its replies aloud while the person types.
+  func startPlayback() throws
   func stop()
   /// Runs `start`, which opens a recognizer's microphone: the recognizer joins the loop's audio,
   /// beginning at `milliseconds` of the microphone's clock so the first word of a turn is not lost
