@@ -8,10 +8,6 @@ import Testing
 /// Every key a case needs is required: a missing or misspelled one fails the test.
 private func vector() throws -> JsonValue { try ContractVector.load("speech-text") }
 
-private func strings(_ value: JsonValue, _ what: String) throws -> [String] {
-  try need(value.array, what).map { try need($0.string, what) }
-}
-
 /// The chunker of a case: the policy's limits, or the ones the case overrides.
 private func chunker(_ item: JsonValue) throws -> SentenceChunker {
   var minimum = ClientPolicy.voiceSentenceMinChars
@@ -54,7 +50,9 @@ private func chunker(_ item: JsonValue) throws -> SentenceChunker {
       let emitted = chunker.update(
         try need(update["spoken"].string, "\(name) spoken"),
         final: try need(update["final"].bool, "\(name) final"))
-      #expect(emitted == (try strings(update["emit"], "\(name) emit")), "\(name) update \(index)")
+      #expect(
+        emitted == (try ContractVector.strings(update["emit"], "\(name) emit")),
+        "\(name) update \(index)")
     }
   }
 }
@@ -68,7 +66,8 @@ private func chunker(_ item: JsonValue) throws -> SentenceChunker {
       let spoken = SpeechText.speakable(
         try need(update["markdown"].string, "\(name) markdown"), streaming: !final)
       #expect(
-        chunker.update(spoken, final: final) == (try strings(update["emit"], "\(name) emit")),
+        chunker.update(spoken, final: final)
+          == (try ContractVector.strings(update["emit"], "\(name) emit")),
         "\(name) update \(index)")
     }
   }
@@ -88,7 +87,9 @@ private func chunker(_ item: JsonValue) throws -> SentenceChunker {
           id: try need(update["id"].string, "\(label) id"),
           markdown: try need(update["markdown"].string, "\(label) markdown"),
           final: try need(update["final"].bool, "\(label) final"))
-        #expect(result.sentences == (try strings(step["emit"], "\(label) emit")), "\(label)")
+        #expect(
+          result.sentences == (try ContractVector.strings(step["emit"], "\(label) emit")),
+          "\(label)")
         #expect(
           result.accepted == (try need(step["accepted"].bool, "\(label) accepted")), "\(label)")
       }
@@ -109,7 +110,8 @@ private func chunker(_ item: JsonValue) throws -> SentenceChunker {
       }
     }
     let heard = HeardSpeech.text(
-      played: try strings(item["played"], "\(name) played"), current: item["current"].string,
+      played: try ContractVector.strings(item["played"], "\(name) played"),
+      current: item["current"].string,
       fraction: try need(item["fraction"].double, "\(name) fraction"), timings: timings,
       position: item["position"].double ?? 0)
     #expect(heard == (try need(item["heard"].string, "\(name) heard")), "\(name)")

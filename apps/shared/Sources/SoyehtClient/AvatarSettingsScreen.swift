@@ -34,6 +34,8 @@ public struct AvatarSettingsScreen: View {
           AvatarAgentSection(model: model, style: style)
           AvatarHearingSection(model: model, style: style)
           AvatarVoiceSection(model: model, style: style)
+          AvatarModelsSection(model: model, style: style)
+          AvatarCloudSection(model: model, style: style)
           AvatarPersonaSection(model: model, style: style)
         }
         .padding(.horizontal, inset)
@@ -109,6 +111,16 @@ struct AvatarMenuRow<Items: View>: View {
     LabeledMenuRow(title: title, value: value, style: style, identifier: identifier) { items }
       .padding(.horizontal, PaneInteriorMetrics.cardPadding)
       .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
+      .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+  }
+}
+
+extension View {
+  /// A card of the settings screens: padded, as wide as its column, on the canvas well. The
+  /// avatar screen's rows and the dictation Preferences' rows are drawn this way.
+  func settingsCard(style: AgentConversationStyle) -> some View {
+    padding(PaneInteriorMetrics.cardPadding)
+      .frame(maxWidth: .infinity, alignment: .leading)
       .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
   }
 }

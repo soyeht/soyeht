@@ -135,6 +135,8 @@ pub enum Command {
         pane_id: String,
     },
     LoadUsage,
+    /// Fetch the avatar library and the avatar each workspace has.
+    LoadAvatars,
     /// Ask the usage readers for a fresh reading, of one provider or of all.
     RefreshUsage {
         provider: Option<UsageProvider>,
@@ -413,6 +415,7 @@ impl Command {
                 | Self::LoadOlder { .. }
                 | Self::LoadQueue { .. }
                 | Self::LoadUsage
+                | Self::LoadAvatars
                 | Self::LoadHarnesses { .. }
                 | Self::LoadCatalogue { .. }
                 | Self::LoadPreferences { .. }

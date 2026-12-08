@@ -6,6 +6,7 @@
 
 mod agent;
 mod attachments;
+mod avatar;
 mod cards;
 mod composer;
 mod copy_button;
@@ -82,6 +83,7 @@ impl Render for Workbench {
         self.window.height = f32::from(window.viewport_size().height);
         self.window.width = f32::from(window.viewport_size().width);
         self.web_shown.clear();
+        crate::avatar_actions::settle_avatars(self, cx);
         menus::window_measured(self.window.height, cx);
         overlay::begin_frame(cx);
         let palette = self.theme.palette();

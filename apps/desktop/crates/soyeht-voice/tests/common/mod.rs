@@ -170,6 +170,11 @@ impl<'a> Groups<'a> {
             .collect()
     }
 
+    /// A number that stands beside the groups.
+    pub fn number(&mut self, key: &'static str) -> f64 {
+        self.root.number(key)
+    }
+
     /// A group that is an object of named lists.
     pub fn object(&mut self, key: &'static str) -> Obj<'a> {
         self.root.object(key)

@@ -520,7 +520,7 @@ of each slice is included. A slice names its tests.
 | 5 | GPUI rasteriser and avatar stage on the desktop, frame budget on Windows | L | 5 | 3 |
 | 6 | Voice provider catalogue (Swift): `SpeechSynthesizing`, Apple TTS, OpenAI-compatible cloud STT and TTS, Kokoro CoreML (English), key vault, install flow in ADR 0083's style | L | 4 | none |
 | 7 | Voice loop (Swift): audio session with echo cancellation, Silero and Smart Turn as CoreML models (no onnxruntime), turn machine, barge-in, sentence chunker, speech text, reply feed, vectors `voice-turns.json` and `speech-text.json`, the timings and limits in `x-clientPolicy.voice`; Mac and iOS (built: `docs/contracts/20-voice-loop.md`) | L | 6 | 6 |
-| 8a | Desktop audio I/O (cpal), Silero and Smart Turn through `ort` (the ONNX files of the same versions, their own pinned commit and checksums), turn machine in Rust that passes the vectors of slice 7 and reads `x-clientPolicy.voice`, half-duplex, AEC attempt (WebRTC audio processing or speexdsp) | L | 5 | 7 vectors |
+| 8a | Desktop audio I/O (cpal), Silero and Smart Turn through `ort` (the ONNX files of the same versions, their own pinned commit and checksums), turn machine in Rust that passes the vectors of slice 7 and reads `x-clientPolicy.voice`, half-duplex, no echo cancellation (ADR 0174: the AEC attempt is not made; headphones recommended) | L | 5 | 7 vectors |
 | 8b | Desktop providers: local Whisper-class STT, Kokoro (English) TTS, cloud adapters, model install and notices | L | 5 | 8a |
 | 9a | The image catalogue (descriptor, registry, local and cloud entries, the person's own key for a cloud one, no model hard-wired), the adapters, frame spec, `soyeht avatar frame` and `check`, the `avatar-builder` skill, preset pack generation with Qwen-Image 2.1 | M | 3 | 0 |
 | 9b | `soyeht avatar build` in Rust, and the engine's side of a build (the call that starts it, the build state and failure kind, the package hash, the progress event, the ranged read of a ready package, each with its owner and its expiry, and their migration): landmarks through `ort`, the per-face regions derived from them (mouth box, ellipses, eye regions, warp regions), mouth mesh, diff rectangles, atlas, package carrying the warp regions; reproduces the lab's avatar A from its frames and builds the spike's three faces | L | 6 | 3, 9a |
@@ -658,3 +658,31 @@ from the avatar pane. Nothing is sent before Save, and the screen is offered onl
 Not built: generating a face from an image model and the progress of a build (slice 9b adds the build call; the picture section is where that step sits), the desktop screen (GPUI), and the export and
 import of the library (slice 12). Not measured: the screen on a real device and with a real second voice
 provider; the iPhone layout is checked on the simulator only.
+
+## Slice 10, part 2: models and cloud providers on the screen
+
+Built, in `apps/shared`, drawn by the same screen on the Mac and the phone:
+
+- **On-device models.** A list generated from the catalogues (the dictation engines, the voices,
+  `VoiceModelCatalogue.activity` and `.endOfTurn`) of every model this device can run: Nemotron, Kokoro,
+  Silero VAD and Smart Turn. It reuses the install step of the dictation Preferences
+  (`DictationModelStatus` over `DictationModelStore`): size and license before anything happens, an
+  Install button that is the only thing that starts a download, progress, Cancel, failure with Retry, and
+  Remove. Cancel keeps the files already fetched, so Install goes on from there. The stores of the three
+  voice catalogues are one `VoiceModelStores` in the kit, and the app loads the installed ones at launch
+  (no network), so a model installed in an earlier session is found by the next avatar loop.
+- **Cloud providers.** A person adds a provider on this device: name, address, the model that hears, the
+  model that speaks, the voices, and a key (`CloudSpeechStore`). The key goes to the keychain
+  (`ProviderKeyVault`) and nowhere else: not to the engine, not to the preferences that keep the rest of the
+  configuration, not to a log. The provider joins the hearing and voice lists of the avatar screen and the
+  loop of an avatar, and not the dictation engines of the composer, so a recording never leaves the device
+  by the mic shortcut. Its test asks the provider for one answer of each thing it offers (a second of
+  silence to transcribe, one word to speak) through the transport that holds the network rules: a key only
+  over HTTPS or to this computer, no redirect followed, no provider text in an error.
+- **The pickers offer what works.** The hearing and voice lists show a provider only when it can be used
+  now: an installed and loaded model, a cloud provider with its key, Apple's speech and voices. The one
+  already chosen stays listed with what it needs, so Save says why it is blocked. A model that is missing
+  or not loaded is installed from the models list; a provider this device cannot run is not offered.
+
+Not built: editing a cloud provider (remove it and add it again), a native adapter for a provider that does
+not follow the common audio endpoints, and the same screens on Windows and Linux.
