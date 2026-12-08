@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 use soyeht_cli::{Error, Result};
+use soyeht_platform::log;
 use soyeht_process::Limits;
 use std::{
     path::{Path, PathBuf},
@@ -59,9 +60,7 @@ pub fn run(
         // The last line is the failure, which `main` prints; what came before it (the steps of a
         // build) goes to the person as it was written.
         let (steps, last) = stderr.trim_end().rsplit_once('\n').unwrap_or(("", &stderr));
-        if !steps.is_empty() {
-            eprintln!("{steps}");
-        }
+        pass_on(steps);
         let said: Value = serde_json::from_str(last).unwrap_or(Value::Null);
         return Err(Error::AvatarProgram {
             message: said["error"]
@@ -71,8 +70,26 @@ pub fn run(
             kind: said["kind"].as_str().map(str::to_owned),
         });
     }
-    eprint!("{stderr}");
+    pass_on(&stderr);
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+/// The lines the program logged (the steps of a build), logged again here in the same form.
+fn pass_on(lines: &str) {
+    for line in lines.lines() {
+        let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(name) = fields.get("event").and_then(Value::as_str) else {
+            continue;
+        };
+        let rest: Vec<(&str, &str)> = fields
+            .iter()
+            .filter(|(key, _)| key.as_str() != "event")
+            .filter_map(|(key, value)| Some((key.as_str(), value.as_str()?)))
+            .collect();
+        log::event(name, &rest);
+    }
 }
 
 /// Whether a face is found in the picture, for `check`: `checked` is false when the program could

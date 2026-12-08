@@ -18,7 +18,6 @@ soyeht-avatar = { path = "../soyeht-avatar" }
 soyeht-image = { path = "../soyeht-image" }
 soyeht-platform = { path = "../soyeht-platform" }
 soyeht-process = { path = "../soyeht-process" }
-soyeht-protocol = { path = "../soyeht-protocol" }
 # Reads the runtime's library out of its wheel.
 zip.workspace = true
 

@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "soyeht-avatar-build"
-path = "src/avatar_build_main.rs"
+path = "src/avatar_build/main.rs"
 
 [dependencies]
 soyeht-avatar-build = { path = "../soyeht-avatar-build" }

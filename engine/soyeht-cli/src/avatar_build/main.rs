@@ -12,7 +12,7 @@
 //! [--progress true] | face --image PNG`; it answers with JSON, or fails with one line of JSON on
 //! standard error that carries the stable `kind` of a failed build.
 
-mod avatar_build_program;
+mod program;
 
 use serde_json::Value;
 use soyeht_cli::{Error, Result, flags::invalid};
@@ -42,9 +42,9 @@ fn run() -> Result<Value> {
     )?;
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["models", rest @ ..] => avatar_build_program::models_command(&directory, rest),
-        ["build", rest @ ..] => avatar_build_program::build_command(&directory, rest),
-        ["face", rest @ ..] => avatar_build_program::face_command(&directory, rest),
+        ["models", rest @ ..] => program::models_command(&directory, rest),
+        ["build", rest @ ..] => program::build_command(&directory, rest),
+        ["face", rest @ ..] => program::face_command(&directory, rest),
         _ => Err(invalid(USAGE)),
     }
 }
