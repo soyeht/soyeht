@@ -98,9 +98,11 @@ struct AvatarTextField: View {
   let label: String
   let style: AgentConversationStyle
   let identifier: String
+  /// What is typed is hidden, and nothing about it is suggested or capitalized: an API key.
+  var secret = false
 
   var body: some View {
-    TextField("", text: $text)
+    field
       .textFieldStyle(.plain)
       .font(style.bodyFont).foregroundStyle(style.ink)
       .padding(.horizontal, PaneInteriorMetrics.cardPadding)
@@ -108,6 +110,10 @@ struct AvatarTextField: View {
       .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.wellRadius))
       .accessibilityLabel(label)
       .accessibilityIdentifier(identifier)
+  }
+
+  @ViewBuilder private var field: some View {
+    if secret { SecureField("", text: $text) } else { TextField("", text: $text) }
   }
 }
 
@@ -168,9 +174,7 @@ struct AvatarUploadForm: View {
       )
       .font(style.captionFont).foregroundStyle(style.muted)
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+    .settingsCard(style: style)
     .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image]) { result in
       if case .success(let url) = result { Task { await intake.choose(contentsOf: url) } }
     }
