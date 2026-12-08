@@ -56,7 +56,7 @@ const NOT_A_URL: &str = "The address must be a full URL such as https://api.exam
 const NOT_HTTPS: &str =
     "The address must use https, unless the server runs on this computer or takes no key.";
 const USERINFO: &str =
-    "The address must not hold a user name or a password: the key is the key field's.";
+    "The address cannot hold a user name or a password. Put the key in the key field.";
 const NO_MODEL: &str = "Name a model the provider uses to transcribe or to speak.";
 const NO_VOICE: &str = "Name at least one voice for speech, or leave the speech model empty.";
 
@@ -141,13 +141,14 @@ impl CloudSpeechConfiguration {
         let Some(address) = parse(&self.base_url) else {
             return Some(NOT_A_URL);
         };
+        // The address is kept in the preferences in clear: a secret in it would be stored there.
+        if address.userinfo {
+            return Some(USERINFO);
+        }
         match address.scheme.as_str() {
             "https" => {}
             "http" if !self.requires_key || is_loopback(address.host) => {}
             _ => return Some(NOT_HTTPS),
-        }
-        if address.userinfo {
-            return Some(USERINFO);
         }
         if !self.transcribes() && !self.speaks() {
             return Some(NO_MODEL);

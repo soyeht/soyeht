@@ -34,7 +34,7 @@ def config(base="https://speech.example.com/v1", requires_key=True, **over):
 
 NOT_A_URL = "The address must be a full URL such as https://api.example.com/v1."
 NOT_HTTPS = "The address must use https, unless the server runs on this computer or takes no key."
-USERINFO = "The address must not hold a user name or a password: the key is the key field's."
+USERINFO = "The address cannot hold a user name or a password. Put the key in the key field."
 NO_MODEL = "Name a model the provider uses to transcribe or to speak."
 NO_VOICE = "Name at least one voice for speech, or leave the speech model empty."
 
@@ -120,6 +120,9 @@ def configurations():
             "https://user:pw@speech.example.com:8443/v1"), USERINFO, host="speech.example.com",
              speech="https://user:pw@speech.example.com:8443/v1/audio/speech",
              transcriptions="https://user:pw@speech.example.com:8443/v1/audio/transcriptions"),
+        case("a user name is refused before the scheme is judged", config("ftp://user@speech.example.com/v1"),
+             USERINFO, host="speech.example.com", speech="ftp://user@speech.example.com/v1/audio/speech",
+             transcriptions="ftp://user@speech.example.com/v1/audio/transcriptions"),
         case("a user name alone is refused too", config("https://user@speech.example.com/v1"), USERINFO,
              host="speech.example.com", speech="https://user@speech.example.com/v1/audio/speech",
              transcriptions="https://user@speech.example.com/v1/audio/transcriptions"),

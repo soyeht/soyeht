@@ -69,9 +69,6 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
     default:
       return "The address must use https, unless the server runs on this computer or takes no key."
     }
-    if baseURL.user != nil || baseURL.password != nil {
-      return "The address must not hold a user name or a password: the key is the key field's."
-    }
     if !transcribes && !speaks {
       return "Name a model the provider uses to transcribe or to speak."
     }
