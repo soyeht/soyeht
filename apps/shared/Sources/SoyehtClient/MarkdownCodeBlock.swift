@@ -27,11 +27,19 @@ struct MarkdownCodeBlockView: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
-      look.drawn(AttributedString(text))
-        .font(style.monoFont).foregroundStyle(look.ink).tint(style.accent)
-        .padding(.vertical, PaneInteriorMetrics.rowSpacing)
-        .padding(.leading, PaneInteriorMetrics.rowSpacing)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      // The code is drawn a group of lines at a time, so a block that is still arriving lays out
+      // its last group again and not all the code it has.
+      let groups = Array(MarkdownReply.lineGroups(ofCode: text).enumerated())
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(groups, id: \.offset) { _, group in
+          MarkdownLineView(runs: [MarkdownRun(group)], bold: false, fills: false, look: look)
+            .equatable()
+        }
+      }
+      .font(style.monoFont)
+      .padding(.vertical, PaneInteriorMetrics.rowSpacing)
+      .padding(.leading, PaneInteriorMetrics.rowSpacing)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
       copyButton
     }
     .frame(minHeight: Self.side)
