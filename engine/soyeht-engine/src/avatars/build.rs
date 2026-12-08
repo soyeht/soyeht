@@ -32,7 +32,7 @@ use serde_json::Value;
 use soyeht_platform::fs::read_regular_under;
 use soyeht_protocol::{
     AttachmentRef, AvatarBuild, AvatarBuildParams, AvatarBuildProgressEvent, AvatarBuildResult,
-    AvatarPackageFile, AvatarPackageReadParams, AvatarPackageReadResult, event, limits, method,
+    AvatarPackageReadParams, AvatarPackageReadResult, event, limits, method,
 };
 use soyeht_store::avatars as library;
 use std::{
