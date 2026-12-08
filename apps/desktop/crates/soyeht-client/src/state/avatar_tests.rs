@@ -1,0 +1,118 @@
+use super::*;
+use crate::commands::Command;
+use crate::testing::{pane, pane_json, workspace};
+use serde_json::json;
+
+/// Two workspaces with an agent each, the first workspace's being its chief, and the engine saying
+/// the first workspace has an avatar.
+fn with_an_avatar(capabilities: Vec<Value>) -> (State, Vec<Effect>) {
+    let mut state = State::default();
+    let effects = state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w1"), workspace("w2")],
+        panes: vec![pane("c1", "w1", "agent"), pane("a2", "w2", "agent")],
+        capabilities,
+        cursor: 1,
+        ..Snapshot::default()
+    }));
+    let mut chief = pane_json("c1", "w1", "agent");
+    chief["agent"] = json!({"harness": "claude", "version": "1", "fingerprint": "f", "options": [],
+        "authMethods": [], "queue": [], "draft": false, "role": "chief"});
+    state.apply(Event::Notification {
+        name: EventName::PaneUpdated,
+        params: json!({"pane": chief, "eventId": "9", "at": "2026-12-05T10:00:00Z"}),
+    });
+    state.apply(Event::Avatars(
+        serde_json::from_value(json!({"avatars": [{"avatarId": "a1", "name": "Ada",
+            "kind": "uploaded", "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z"}],
+            "bindings": [{"workspaceId": "w1", "avatarId": "a1", "harness": "claude",
+            "persona": "", "revision": "1"}]}))
+        .unwrap(),
+    ));
+    (state, effects)
+}
+
+fn avatar_pane(state: &State) -> soyeht_protocol::Pane {
+    state
+        .panes()
+        .iter()
+        .find(|pane| pane.pane_id == "c1")
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn a_connection_asks_for_the_avatars_only_of_an_engine_that_offers_them() {
+    let (_, offered) = with_an_avatar(vec![json!("terminal"), json!("avatars")]);
+    let (_, not_offered) = with_an_avatar(vec![json!("terminal")]);
+    assert!(offered.contains(&Effect::LoadAvatars));
+    assert!(!not_offered.contains(&Effect::LoadAvatars));
+}
+
+#[test]
+fn an_avatar_that_changes_or_goes_with_its_workspace_is_followed() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    let event = json!({"eventId": "2", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+        "avatar": {"avatarId": "a1", "name": "Ada Lovelace", "kind": "uploaded",
+            "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z"}});
+    state.apply(Event::Notification {
+        name: EventName::AvatarChanged,
+        params: event,
+    });
+    assert!(state.avatar_binding_of(&avatar_pane(&state)).is_some());
+    state.apply(Event::Notification {
+        name: EventName::WorkspaceClosed,
+        params: json!({"workspaceId": "w1", "eventId": "3", "at": "2026-12-05T10:00:00Z"}),
+    });
+    assert!(
+        state
+            .panes()
+            .iter()
+            .all(|pane| state.avatar_binding_of(pane).is_none())
+    );
+}
+
+fn newest_page(pane_id: &str) -> Event {
+    Event::Transcript {
+        pane_id: pane_id.into(),
+        items: Vec::new(),
+        next_cursor: None,
+        newest: true,
+    }
+}
+
+#[test]
+fn a_followed_pane_is_read_again_once_and_is_current_when_the_page_lands_whatever_is_drawn() {
+    // The workspace of the avatar is the one on screen: the pane is shown, and every draw of it
+    // asks the refill.
+    let (mut state, _) = with_an_avatar(Vec::new());
+    state.select_workspace("w1");
+    assert!(state.agent("c1").unwrap().is_shown());
+    let ask = Command::LoadTranscript {
+        pane_id: "c1".into(),
+    };
+    assert_eq!(state.follow_agent("c1", true), Some(ask));
+    // A view that has read nothing is not current, and the draw does not ask a second time or
+    // forget that the page is awaited.
+    assert!(!state.agent("c1").unwrap().is_current());
+    assert!(state.refill_transcript("c1").is_none());
+    assert!(!state.agent("c1").unwrap().is_current());
+    assert!(state.follow_agent("c1", true).is_none());
+    state.apply(newest_page("c1"));
+    assert!(state.agent("c1").unwrap().is_current());
+}
+
+#[test]
+fn a_pane_followed_from_another_workspace_is_kept_as_shown_until_it_is_let_go() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    state.select_workspace("w2");
+    assert!(!state.agent("c1").unwrap().is_shown());
+    assert!(state.follow_agent("c1", true).is_some());
+    assert!(state.agent("c1").unwrap().is_shown());
+    state.apply(newest_page("c1"));
+    // Selecting other workspaces does not undo it, and letting go does.
+    state.select_workspace("w1");
+    state.select_workspace("w2");
+    assert!(state.agent("c1").unwrap().is_shown());
+    state.follow_agent("c1", false);
+    assert!(!state.agent("c1").unwrap().is_shown());
+}

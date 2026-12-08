@@ -78,8 +78,10 @@ LAYERS: dict[str, set[str]] = {
     # The system web view of the desktop client (ADR 0110): it knows pages and pixels, and no
     # other crate of Soyeht.
     "soyeht-webview": set(),
-    # The pure rules of the voice loop (ADR 0166, contract 20). The speech text reads the shared
-    # Markdown parser, which is the client's, so the crate cannot sit with the engine's blocks.
+    # The pure rules of the voice loop and of the avatar pane (ADR 0166, contract 20): the turn
+    # machine, the speech text, the pane's face, mode and replies, and the conversation that a
+    # voice session plugs into. The speech text reads the shared Markdown parser, which is the
+    # client's, so the crate cannot sit with the engine's blocks; the desktop's avatar pane uses it.
     "soyeht-voice": {"soyeht-client", "soyeht-protocol"},
     # The microphone and the loudspeaker of the voice loop (ADR 0166, slice 8a), through cpal: the one
     # crate that talks to the system's audio, behind the loop's `Microphone` and `Speaker`.
@@ -104,6 +106,7 @@ LAYERS: dict[str, set[str]] = {
         "soyeht-platform",
         "soyeht-avatar",
         "soyeht-avatar-raster",
+        "soyeht-voice",
     },
     # Layer 8: the Android app's core (ADR 0134), its own workspace. It reuses the desktop client's
     # connection and replica and holds no rule of its own.

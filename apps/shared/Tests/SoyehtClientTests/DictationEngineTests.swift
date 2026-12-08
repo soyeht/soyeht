@@ -38,7 +38,7 @@ import Testing
 @MainActor private func makeStore(
   _ engines: [DictationEngine], platform: DictationPlatform = .mac
 ) -> DictationEngineStore {
-  let defaults = UserDefaults(suiteName: "dictation-tests-\(UUID().uuidString)") ?? .standard
+  let defaults = scratchDefaults("dictation-tests")
   return DictationEngineStore(
     registry: DictationEngineRegistry(fallback: engines[0], others: Array(engines.dropFirst())),
     defaults: defaults, platform: platform)
@@ -90,7 +90,7 @@ import Testing
 }
 
 @MainActor @Test func theChoiceIsRemembered() {
-  let defaults = UserDefaults(suiteName: "dictation-tests-\(UUID().uuidString)") ?? .standard
+  let defaults = scratchDefaults("dictation-tests")
   let registry = DictationEngineRegistry(fallback: fakeEngine("apple"), others: [fakeEngine("b")])
   DictationEngineStore(registry: registry, defaults: defaults, platform: .mac).select("b")
   #expect(
@@ -158,7 +158,7 @@ import Testing
 }
 
 @MainActor @Test func theVocabularyIsKeptBetweenLaunches() {
-  let defaults = UserDefaults(suiteName: "dictation-tests-\(UUID().uuidString)") ?? .standard
+  let defaults = scratchDefaults("dictation-tests")
   DictationVocabularyStore(defaults: defaults).add("Nemotron")
   #expect(DictationVocabularyStore(defaults: defaults).phrases == ["Nemotron"])
 }

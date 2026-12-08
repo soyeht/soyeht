@@ -4,8 +4,8 @@
 use crate::{Error, Result};
 use serde_json::Value;
 use soyeht_protocol::{
-    ClientFocus, Device, FileDocument, Pane, ProjectTrustEntry, SnapshotSection, Workspace,
-    WritingDocument, snapshot,
+    ClientFocus, Device, EngineCapability, FileDocument, Pane, ProjectTrustEntry, SnapshotSection,
+    Workspace, WritingDocument, snapshot,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -33,6 +33,11 @@ pub struct Snapshot {
     pub capabilities: Vec<Value>,
     /// The event cursor to subscribe from.
     pub cursor: u64,
+}
+
+/// Whether the engine's capabilities, as its snapshot lists them, include `capability`.
+pub fn offers(capabilities: &[Value], capability: EngineCapability) -> bool {
+    serde_json::to_value(capability).is_ok_and(|offered| capabilities.contains(&offered))
 }
 
 impl Snapshot {

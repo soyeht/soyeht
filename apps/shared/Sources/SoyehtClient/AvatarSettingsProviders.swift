@@ -7,12 +7,13 @@ struct AvatarHearingSection: View {
 
   var body: some View {
     AvatarSettingsGroup(title: "Hearing", style: style) {
-      ForEach(model.hearingRows) { row in
+      ForEach(model.hearingChoices) { row in
         AvatarProviderRowView(
           row: row, selected: row.id == model.hearingId, style: style,
-          installState: model.hearingModel(row.id), identifier: "avatar-hearing-\(row.id)",
-          choose: { model.chooseHearing(row.id) }, install: { model.installHearing(row.id) })
+          identifier: "avatar-hearing-\(row.id)", choose: { model.chooseHearing(row.id) })
       }
+      Text(AvatarSettingsText.moreChoices)
+        .font(style.captionFont).foregroundStyle(style.muted)
       if !model.hearingLanguages.isEmpty {
         AvatarMenuRow(
           title: "Language", value: model.hearingLanguage.title, style: style,
@@ -34,12 +35,13 @@ struct AvatarVoiceSection: View {
 
   var body: some View {
     AvatarSettingsGroup(title: "Voice", style: style) {
-      ForEach(model.voiceRows) { row in
+      ForEach(model.voiceChoices) { row in
         AvatarProviderRowView(
           row: row, selected: row.id == model.voiceProviderId, style: style,
-          installState: model.voiceModel(row.id), identifier: "avatar-voice-\(row.id)",
-          choose: { model.chooseVoiceProvider(row.id) }, install: { model.installVoice(row.id) })
+          identifier: "avatar-voice-\(row.id)", choose: { model.chooseVoiceProvider(row.id) })
       }
+      Text(AvatarSettingsText.moreChoices)
+        .font(style.captionFont).foregroundStyle(style.muted)
       if !model.voices.isEmpty {
         AvatarMenuRow(
           title: "Voice", value: model.voiceName ?? "Default", style: style,
@@ -62,16 +64,15 @@ struct AvatarVoiceSection: View {
   }
 }
 
-/// One provider: pick it once it is ready, and see what it needs (an install, a key, a newer
-/// device) and what it receives, before the first use.
+/// One provider the person can use: pick it, and see what it receives before the first use. A
+/// provider that stopped working (a model removed, a key gone) stays on the list while it is the
+/// chosen one, with what it needs.
 struct AvatarProviderRowView: View {
   let row: AvatarProviderRow
   let selected: Bool
   let style: AgentConversationStyle
-  let installState: DictationModelStore?
   let identifier: String
   let choose: () -> Void
-  let install: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
@@ -94,9 +95,7 @@ struct AvatarProviderRowView: View {
       .accessibilityIdentifier(identifier)
       notes
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+    .settingsCard(style: style)
   }
 
   @ViewBuilder private var notes: some View {
@@ -109,38 +108,9 @@ struct AvatarProviderRowView: View {
     if let disclosure = row.disclosure {
       Text(disclosure).font(style.captionFont).foregroundStyle(style.muted)
     }
-    if row.unavailableReason == nil, let store = installState { installStatus(store) }
-  }
-
-  /// Nothing downloads before Install is pressed; once it is pressed, how far it got.
-  @ViewBuilder private func installStatus(_ store: DictationModelStore) -> some View {
-    switch store.phase {
-    case .downloading(let fraction):
-      ProgressView(value: fraction).tint(style.accent)
-      note("Downloading \(Int((fraction * 100).rounded()))%")
-    case .preparing:
-      ProgressView().controlSize(.small).tint(style.accent)
-      note("Preparing the model")
-    case .failed(let reason):
-      Text(reason).font(style.captionFont).foregroundStyle(style.danger)
-      offer
-    case .ready:
-      note("Installed. Works offline.")
-    case .notInstalled:
-      if let size = row.installSize {
-        note("Not installed. Download size: \(size).")
-        offer
-      }
+    if row.unavailableReason == nil, row.needsModel {
+      Text(AvatarSettingsText.modelNotReady).font(style.captionFont).foregroundStyle(
+        style.secondary)
     }
-  }
-
-  private var offer: some View {
-    Button("Install", action: install)
-      .buttonStyle(PanePillButtonStyle(.primary, style: style))
-      .accessibilityIdentifier("\(identifier)-install")
-  }
-
-  private func note(_ text: String) -> some View {
-    Text(text).font(style.captionFont).foregroundStyle(style.muted)
   }
 }

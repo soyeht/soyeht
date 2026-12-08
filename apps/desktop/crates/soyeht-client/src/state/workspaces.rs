@@ -150,7 +150,7 @@ impl State {
         let selected = self.selected_workspace.as_deref();
         for pane in &self.panes {
             if let Some(view) = self.agents.get_mut(&pane.pane_id) {
-                view.set_shown(selected == Some(pane.workspace_id.as_str()));
+                view.set_shown(selected == Some(pane.workspace_id.as_str()) || view.is_followed());
             }
         }
     }

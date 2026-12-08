@@ -30,7 +30,7 @@
     let phone = DictationEngine(
       id: "phone", name: "Phone engine", badge: "Phone", summary: "Phones only.",
       platforms: [.iPhone], languages: [.system], make: { SilentRecognizer() })
-    let defaults = UserDefaults(suiteName: "dictation-render-\(UUID().uuidString)") ?? .standard
+    let defaults = scratchDefaults("dictation-render")
     let store = DictationEngineStore(
       registry: DictationEngineRegistry(fallback: .apple, others: [big, phone]),
       defaults: defaults, platform: .mac)

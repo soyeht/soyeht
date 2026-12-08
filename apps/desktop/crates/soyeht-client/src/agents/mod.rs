@@ -343,6 +343,10 @@ impl State {
             Effect::LoadReadiness,
             Effect::LoadSupervisor,
         ];
+        // Only an engine that offers avatars is asked for them; one that does not has none.
+        if self.avatars.offered() {
+            effects.push(Effect::LoadAvatars);
+        }
         for id in ids {
             let view = self.agents.entry(id.clone()).or_default();
             view.permission = None;
