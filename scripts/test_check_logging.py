@@ -54,10 +54,10 @@ class LoggingGateTests(unittest.TestCase):
         self.assertEqual(
             found,
             [
+                ("engine/soyeht-cli/src/second/other.rs", 1),
                 ("engine/soyeht-engine/src/lib.rs", 3),
                 ("engine/soyeht-engine/src/lib.rs", 4),
                 ("engine/soyeht-platform/src/other.rs", 1),
-                ("engine/soyeht-cli/src/second/other.rs", 1),
                 ("apps/desktop/crates/ui/src/app.rs", 1),
             ],
         )
