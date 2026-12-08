@@ -19,7 +19,6 @@
 //!
 //! The speech text reads what the shared Markdown parser of `soyeht-client` (ADR 0087) gives, so
 //! this crate sits with the desktop client and not with the engine's building blocks.
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
