@@ -1,9 +1,11 @@
 //! Systems with no system web view of ours: every call says so.
 
 use crate::{
-    Error, Frame, KeyInput, Modifiers, Navigation, PageLimit, PageState, Placement, Pointer,
-    Result, ScrollInput, ViewOptions, ViewSink,
+    Error, Frame, KeyInput, Modifiers, Navigation, Placement, Pointer, Result, ScrollInput,
+    ViewOptions, ViewSink,
+    shared::{Shared, shared_view_calls},
 };
+use std::sync::Arc;
 
 pub struct Backend;
 
@@ -18,7 +20,9 @@ impl Backend {
 }
 
 /// Never made on this system: `Backend::open` does not make one.
-pub struct WebView;
+pub struct WebView {
+    shared: Arc<Shared>,
+}
 
 impl WebView {
     pub fn navigate(&self, _: Navigation<'_>) -> Result<()> {
@@ -33,16 +37,7 @@ impl WebView {
     pub fn insert_text(&self, _: &str) {}
     pub fn select_all(&self) {}
     pub fn delete_selection(&self) {}
-    pub fn take_frame(&self) -> Option<Frame> {
-        None
-    }
-    pub fn state(&self) -> PageState {
-        PageState::default()
-    }
-    pub fn navigations(&self) -> u64 {
-        0
-    }
-    pub fn limit_to_page(&self, _: Option<PageLimit>) {}
+    shared_view_calls!();
     pub fn capture(&self) -> Result<Frame> {
         Err(Error::Unsupported)
     }

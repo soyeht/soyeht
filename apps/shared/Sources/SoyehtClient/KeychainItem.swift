@@ -15,6 +15,18 @@ enum KeychainItem {
     return data
   }
 
+  /// Whether an item that `query` names exists, asked for its attributes only: the secret is not
+  /// read, so nothing is decrypted and no access prompt can follow.
+  static func exists(_ query: [String: Any], failure: (OSStatus) -> any Error) throws -> Bool {
+    var request = query
+    request[kSecReturnAttributes as String] = true
+    request[kSecMatchLimit as String] = kSecMatchLimitOne
+    let status = SecItemCopyMatching(request as CFDictionary, nil)
+    if status == errSecItemNotFound { return false }
+    guard status == errSecSuccess else { throw failure(status) }
+    return true
+  }
+
   /// Updates the item that `query` names, or adds it when there is none. Returns
   /// `errSecSuccess`, or the status that failed.
   static func upsert(_ query: [String: Any], _ values: [String: Any]) -> OSStatus {
