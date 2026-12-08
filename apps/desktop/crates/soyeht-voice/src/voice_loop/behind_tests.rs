@@ -181,3 +181,17 @@ fn a_loop_whose_thread_panics_is_off_with_a_failure_and_the_pane_is_told() {
         Some("The voice stopped unexpectedly.")
     );
 }
+
+#[test]
+fn a_hook_that_panics_on_a_thread_that_is_dying_does_not_abort_the_process() {
+    // The loop's thread dies in its first call of the pane's hook, which panics again when the guard
+    // calls it: caught, so the process lives and the status says the loop is gone.
+    let handle = VoiceLoop::spawn(
+        || Err("Install the voice model first.".to_owned()),
+        VoiceLoopOptions::half_duplex(),
+        hooks_that_notice(|| panic!("the pane's hook failed")),
+    )
+    .unwrap();
+    eventually(|| handle.status().failure.as_deref() == Some("The voice stopped unexpectedly."));
+    assert_eq!(handle.status().phase, VoiceTurnPhase::Off);
+}

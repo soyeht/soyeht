@@ -83,7 +83,8 @@ and whether the person interrupted a reply), `cancelReply`, `stopPlayback`.
   early) has given its text. If the person is still talking when it ends, a recognizer starts at once for the
   rest; if they talk again after a pause, one starts then; and the words of the recognizers are one turn. A
   recognizer that starts after another ended in the same turn never starts from audio before the point where
-  the first one ended; a recognizer of a new turn, or of a probe, starts from `preRollMs` before the voice,
+  the first one stopped hearing (when it ended by itself, that moment; when it was asked to finish, as a probe
+  is at the pause or at `probeTimeoutMs`, the moment of the request, not the moment its words came); a recognizer of a new turn, or of a probe, starts from `preRollMs` before the voice,
   whatever the turn before did. If the person does not talk again, the turn ends with that text at once, with no wait. A recognizer that
   heard nothing of the new speech leaves the words of the first as they were: they are not said twice.
 - Blank text discards the turn. Otherwise the text goes out with `submit`, and the machine waits for the reply.
@@ -98,8 +99,9 @@ and whether the person interrupted a reply), `cancelReply`, `stopPlayback`.
   a probe that said something and decided nothing is dropped at the limit, and one whose recognizer does not
   answer in time is dropped. The talk **takes the turn** unless the text is nothing, a **listener's
   noise** or an **echo**. Taking the turn cancels the reply, and stops what plays; the words then go out as the
-  next turn (with `interrupted` when a reply was playing). If the person goes on talking after the final text
-  of that recognizer (after a pause), a recognizer starts for the new speech, and the words of both are one turn.
+  next turn (with `interrupted` when a reply was playing). If the person goes on talking while that recognizer
+  works, or after its final text, a recognizer starts for the speech from the moment the first was asked to
+  finish, and the words of both are one turn.
   - A listener's noise is a text made only of entries of `continuers`, or the first whole words of one ("mm"
     waits, being the first word of "mm hmm"; "aha" is not the start of "aham" and takes the turn). They are
     non-lexical noises ("mhm", "uh huh", "hmm", "aham", "uhum") and nothing else: "yes", "sim", "ok" are answers, and an
@@ -401,8 +403,9 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   reason shows until the next turn begins, whatever the session does meanwhile. A message the person typed is
   not a spoken turn and is not told. The window's session is `LoopSession` (`soyeht-voice`), the voice loop of section 7 behind
   this seam: it is made by the factory of `soyeht-desktop` (`voice_session`), which builds the loop's ports
-  on the loop's own thread (the devices; Silero VAD and Smart Turn, or the floor of each; the recognizer
-  and the voice the avatar's binding names, through the catalogue of the providers) and fails with the
+  on the loop's own thread (the devices; Silero VAD and Smart Turn, or the floor of each; the voice the
+  avatar's binding names, through the catalogue of the providers) and makes the binding's recognizer at the first
+  listen, so a session that only reads aloud never loads it and fails with the
   reason when they cannot be built (no voice chosen, a model not installed): the avatar then shows the
   reason and the pane works as it does with no voice. The loop's turns and cancels reach the pane through
   `poll`, its changes through the `Wake`, and the pane's own refusal of a turn is `reply_ended`. A pane
@@ -555,7 +558,8 @@ dropped: no recognizer of this app gives a partial text, so the probe cannot kno
 machine asks the recognizer for its words at the limit (section 2) and takes the turn from what it says. The
 probe is waited for the longer of `finalizeTimeoutMs` and what the recognizer asked for (`final_wait_ms`), from
 the moment it was told to finish; the speech spoken meanwhile belongs to the next recognizer, which starts from
-that moment (`ended_at`), so none of it is lost.
+that moment (`ended_at`). The audio kept for it reaches back `historyMs` (2000 ms) from the moment its words came,
+so a recognizer that takes longer than that to answer still loses the start of what was said meanwhile.
 The providers of this app ask for `finalizeTimeoutMs` plus `bufferedFinalizeMsPerAudioSecond` (500 ms) for each
 second of the turn, at most the 120 s of a cloud request. And a turn whose words do not come in the time it
 had is **lost with a failure shown** (`status.failure`: "The recognizer did not answer in time, so what you

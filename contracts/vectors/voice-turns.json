@@ -429,6 +429,25 @@
       ]
     },
     {
+      "name": "a finished probe that was dropped does not move where a later turn's recognizer resumes",
+      "steps": [
+        {"input": "start", "at": 0, "actions": [], "phase": "waiting"},
+        {"input": "frames", "at": 32, "count": 3, "p": 0.9, "actions": [{"do": "startTurn", "at": 96, "fromMs": 0}], "phase": "hearing"},
+        {"input": "frames", "at": 128, "count": 11, "p": 0.1, "actions": [{"do": "checkEndOfTurn", "at": 448, "id": 1}], "phase": "deciding"},
+        {"input": "endOfTurn", "at": 450, "id": 1, "complete": true, "actions": [{"do": "finalizeTurn", "at": 450}], "phase": "finalizing"},
+        {"input": "transcript", "at": 600, "text": "what time", "final": false, "actions": [], "phase": "finalizing"},
+        {"input": "transcript", "at": 700, "text": "  what time is it  ", "final": true, "actions": [{"do": "submit", "at": 700, "text": "what time is it", "interrupted": false}], "phase": "waitingReply"},
+        {"input": "frames", "at": 800, "count": 11, "p": 0.9, "actions": [{"do": "probeInterruption", "at": 1120, "fromMs": 448}], "phase": "probingWait"},
+        {"input": "transcript", "at": 1130, "text": "mhm", "final": false, "actions": [], "phase": "probingWait"},
+        {"input": "frames", "at": 1152, "count": 11, "p": 0.1, "actions": [{"do": "finishProbe", "at": 1472}], "phase": "probingWait"},
+        {"input": "transcript", "at": 1500, "text": "mhm", "final": true, "actions": [{"do": "dropProbe", "at": 1500}], "phase": "waitingReply"},
+        {"input": "replyFinished", "at": 1520, "actions": [], "phase": "waiting"},
+        {"input": "frames", "at": 1536, "count": 100, "p": 0.1, "actions": [], "phase": "waiting"},
+        {"input": "frames", "at": 4736, "count": 75, "p": 0.9, "actions": [{"do": "startTurn", "at": 4800, "fromMs": 4384}], "phase": "hearing"},
+        {"input": "transcript", "at": 7104, "text": "open the file", "final": true, "actions": [{"do": "startTurn", "at": 7104, "fromMs": 7104}], "phase": "hearing"}
+      ]
+    },
+    {
       "name": "a talk over the wait that went on is not listened to again until a pause",
       "steps": [
         {"input": "start", "at": 0, "actions": [], "phase": "waiting"},

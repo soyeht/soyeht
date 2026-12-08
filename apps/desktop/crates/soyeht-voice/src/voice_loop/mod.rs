@@ -458,6 +458,11 @@ impl Drop for DiedGuard {
             let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
             status.phase = VoiceTurnPhase::Off;
             status.state = VoiceTurnState::Idle;
+            status.current_sentence = None;
+            status.current_speech = None;
+            status.playback_position = 0.0;
+            status.input_level = 0.0;
+            status.output_level = 0.0;
             status.failure = Some("The voice stopped unexpectedly.".to_owned());
         }
         // A hook that panics while this thread already is would abort the process: it is not let, and

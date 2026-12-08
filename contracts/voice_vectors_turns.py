@@ -260,6 +260,15 @@ case("a recognizer that does not answer in time after the limit is dropped", sub
     frames(2656, 93, 0.9, "probingWait"),
     frames(5632, 1, 0.9, "waitingReply", [a("dropProbe", 5632)]),
 ])
+case("a finished probe that was dropped does not move where a later turn's recognizer resumes", probingWait() + [
+    step("transcript", 1130, "probingWait", text="mhm", final=False),
+    frames(1152, 11, 0.1, "probingWait", [a("finishProbe", 1472)]),
+    step("transcript", 1500, "waitingReply", [a("dropProbe", 1500)], text="mhm", final=True),
+    step("replyFinished", 1520, "waiting"),
+    frames(1536, 100, 0.1, "waiting"),
+    frames(4736, 75, 0.9, "hearing", [a("startTurn", 4800, fromMs=4384)]),
+    step("transcript", 7104, "hearing", [a("startTurn", 7104, fromMs=7104)], text="open the file", final=True),
+])
 case("a talk over the wait that went on is not listened to again until a pause", submitted() + [
     frames(800, 58, 0.9, "probingWait",
            [a("probeInterruption", 1120, fromMs=448), a("finishProbe", 2624)]),

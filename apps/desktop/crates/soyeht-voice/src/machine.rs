@@ -334,6 +334,9 @@ impl VoiceTurnMachine {
     }
 
     fn begin_turn(&mut self) {
+        // A probe that was told to finish and was dropped (a listener's noise) says nothing about the
+        // recognizer of the turn that begins now.
+        self.probe_finishing = false;
         self.partial.clear();
         self.final_text = None;
         self.carried.clear();
