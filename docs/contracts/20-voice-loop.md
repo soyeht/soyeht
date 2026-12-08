@@ -497,7 +497,11 @@ second at the least, and a provider takes its upload (the policy assumes an upli
 second for each second of speech). So a recognizer may say how long it needs (`SpeechRecognizer::final_wait_ms`,
 `VoiceTurnMachine::finalize_wait`): the loop's wait for the turn that is finalizing is the longer of the two, and a
 probe that is finishing (speech while the agent thinks or speaks) is waited for that long, from the moment it was
-told to finish, past its own `probeTimeoutMs`.
+told to finish, past its own `probeTimeoutMs`. **Known limit:** no recognizer of this app gives a partial text, and a probe
+decides what the talk is (a listener's noise, an echo, a turn) from the text it has, so a person who talks over
+the avatar, or over the wait for its reply, for longer than `probeTimeoutMs` (1.5 s) is dropped at the limit with
+no partial to take and nothing shown, before the recognizer is asked at the pause. Giving the probe a partial text,
+or a wait that starts with the talk, belongs to the change that wires the loop to the window.
 The providers of this app ask for `finalizeTimeoutMs` plus `bufferedFinalizeMsPerAudioSecond` (500 ms) for each
 second of the turn, at most the 120 s of a cloud request. And a turn whose words do not come in the time it
 had is **lost with a failure shown** (`status.failure`: "The recognizer did not answer in time, so what you

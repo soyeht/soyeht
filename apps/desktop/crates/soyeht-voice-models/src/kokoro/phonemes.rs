@@ -345,10 +345,11 @@ impl Lexicon {
 
     /// The phonemes of a word of letters.
     fn word(&self, word: &str) -> String {
-        // "APIs" is the letters of "API" and a z; "RAMs" and "DOs" are the listed words in the plural.
-        if let Some(stem) = plural_acronym(word).filter(|stem| self.known(stem).is_none()) {
-            let spelled = spell(stem);
-            return format!("{spelled}{}", plural(&spelled));
+        // An acronym in the plural: its listed entry (as written, or in lowercase: "IDs", "AIs",
+        // "RAMs", "DOs") with the plural of it, else its letters ("APIs", "TVs", "USDs").
+        if let Some(stem) = plural_acronym(word) {
+            let said = self.find(stem).map_or_else(|| spell(stem), str::to_owned);
+            return format!("{said}{}", plural(&said));
         }
         if let Some(phonemes) = self.known(word) {
             return phonemes;
@@ -522,6 +523,9 @@ mod tests {
             ("dollars", "dˈɑləɹz"),
             ("apple", "ˈæpᵊl"),
             ("point", "pˈYnt"),
+            // A word listed in capitals only, as misaki lists "ID" and "AI".
+            ("ID", "ˈɪd"),
+            ("AI", "ˈAˌI"),
         ])
     }
 
@@ -618,6 +622,13 @@ mod tests {
     #[test]
     fn an_acronym_in_the_plural_is_its_letters_and_a_z_and_a_capital_a_alone_is_a_letter() {
         assert_eq!(said("APIs"), "ˈA pˈi ˈIz");
+        // Listed in capitals only, the entry takes the plural; unlisted, the letters do, and a
+        // word that only looks like a past ("USD") is not taken for one.
+        assert_eq!(said("IDs"), "ˈɪdz");
+        assert_eq!(said("ID's"), "ˈɪdz");
+        assert_eq!(said("AIs"), "ˈAˌIz");
+        assert_eq!(said("TVs"), "tˈi vˈiz");
+        assert_eq!(said("USDs"), "jˈu ˈɛs dˈiz");
         assert_eq!(
             said("PRs and GPU's"),
             "pˈi ˈɑɹz ænd ʤˈi pˈi jˈuz".replace("ænd", &said("and"))

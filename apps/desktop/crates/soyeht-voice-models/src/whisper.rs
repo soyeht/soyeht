@@ -208,11 +208,23 @@ fn say(
         if cancelled() {
             return Err(SpeechModelError::Cancelled);
         }
-        let token = likeliest(&logits, |token| {
-            i64::try_from(token).is_ok_and(|token| !text.suppressed(token, step == 0))
-        })
-        .ok_or(SpeechModelError::Run)?;
-        log_sum += log_probability(&logits, token);
+        // What the decoder may not say is out before the choice and before the probability of the
+        // choice is taken, as in the reference.
+        let allowed: Vec<f32> = logits
+            .iter()
+            .enumerate()
+            .map(|(token, logit)| {
+                let suppressed =
+                    i64::try_from(token).is_ok_and(|token| text.suppressed(token, step == 0));
+                if suppressed {
+                    f32::NEG_INFINITY
+                } else {
+                    *logit
+                }
+            })
+            .collect();
+        let token = likeliest(&allowed, |_| true).ok_or(SpeechModelError::Run)?;
+        log_sum += log_probability(&allowed, token);
         if token == text.end {
             ended = true;
             break;

@@ -26,9 +26,54 @@ const CONNECT_SECONDS: &str = "10";
 /// A request to this computer never goes through a proxy that the environment names (`http_proxy`):
 /// a recording or a key sent to a server on the loopback would otherwise leave the machine. `curl`
 /// reads `--noproxy` instead of the person's own `NO_PROXY`, so it is given only to a request whose
-/// host is one of these, and every other request keeps the environment's rules.
-const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
-const NO_PROXY: &str = "localhost,127.0.0.1,::1,[::1]";
+/// host is the loopback, and every other request keeps the environment's rules. For that host it is
+/// `*`: any address in 127.0.0.0/8 is the loopback, which a list of names would not say.
+const NO_PROXY_FOR_LOOPBACK: &str = "*";
+
+/// Whether `host` (as `host_of` gives it) is this computer, however it is written: `localhost` and
+/// its subdomains, with or without the dot that ends a name, any address of 127.0.0.0/8 (also
+/// as `curl` reads a short one, `127.1`), `::1` in any spelling, the same behind `::ffff:`, and an
+/// address with a zone.
+fn is_loopback(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let host = host.split('%').next().unwrap_or_default();
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(address)) => address.is_loopback(),
+        Ok(std::net::IpAddr::V6(address)) => {
+            address.is_loopback()
+                || address
+                    .to_ipv4_mapped()
+                    .is_some_and(|mapped| mapped.is_loopback())
+        }
+        Err(_) => short_ipv4(host).is_some_and(|first| first == 127),
+    }
+}
+
+/// The first byte of an address written as `curl` (and `inet_aton`) read it: one to four numbers,
+/// in decimal, octal (`0` first) or hexadecimal (`0x`), the last of which fills the bytes left.
+fn short_ipv4(host: &str) -> Option<u8> {
+    let parts: Vec<u64> = host
+        .split('.')
+        .map(|part| match part.strip_prefix("0x") {
+            Some(hex) => u64::from_str_radix(hex, 16).ok(),
+            None if part.len() > 1 && part.starts_with('0') => u64::from_str_radix(part, 8).ok(),
+            None => part.parse().ok(),
+        })
+        .collect::<Option<_>>()?;
+    let (last, leading) = parts.split_last()?;
+    if parts.len() > 4 || leading.iter().any(|part| *part > 0xff) {
+        return None;
+    }
+    let room = 8 * (5 - parts.len() as u32);
+    if room < 32 && *last >> room != 0 {
+        return None;
+    }
+    let first = leading.first().copied().unwrap_or(*last >> 24);
+    u8::try_from(first).ok()
+}
 
 /// The host of an `http` or `https` address, without its user, its port or the brackets of an
 /// address in IPv6.
@@ -257,11 +302,8 @@ impl Request {
         .map(str::to_owned)
         .to_vec();
         arguments.push(self.redirects.to_string());
-        if LOOPBACK_HOSTS
-            .iter()
-            .any(|host| host_of(&self.url).eq_ignore_ascii_case(host))
-        {
-            arguments.extend(["--noproxy".to_owned(), NO_PROXY.to_owned()]);
+        if is_loopback(host_of(&self.url)) {
+            arguments.extend(["--noproxy".to_owned(), NO_PROXY_FOR_LOOPBACK.to_owned()]);
         }
         if self.redirects > 0 {
             arguments.push("--location".to_owned());
@@ -481,11 +523,20 @@ mod tests {
         for url in [
             "http://localhost:8880/v1",
             "http://LOCALHOST/x",
+            "http://localhost./x",
+            "http://speech.localhost/x",
             "http://127.0.0.1/x",
+            "http://127.1/x",
+            "http://127.255.0.9:1/x",
+            "http://0x7f.0.0.1/x",
+            "http://2130706433/x",
             "http://[::1]:80/x",
+            "http://[0:0:0:0:0:0:0:1]/x",
+            "http://[::ffff:127.0.0.1]/x",
+            "http://[::1%25lo]/x",
             "https://user@127.0.0.1:1/x",
         ] {
-            assert_eq!(noproxy(url).as_deref(), Some(NO_PROXY), "{url}");
+            assert_eq!(noproxy(url).as_deref(), Some("*"), "{url}");
         }
         // `--noproxy` replaces the person's `NO_PROXY`, so no other request gets it.
         for url in [
@@ -493,6 +544,11 @@ mod tests {
             "http://192.168.1.20:8880/v1",
             "http://localhost.example.com/x",
             "https://example.test/localhost",
+            "http://128.0.0.1/x",
+            "http://[::2]/x",
+            "http://[::ffff:10.0.0.1]/x",
+            "http://1.2.3.4.5/x",
+            "http://0.0.0.0/x",
         ] {
             assert_eq!(noproxy(url), None, "{url}");
         }
