@@ -1,6 +1,6 @@
 """Writes, or checks, the vector files of the voice loop (contract 20).
 
-    uv run python contracts/voice_vectors.py          write voice-turns.json, speech-text.json and voice-front-end.json
+    uv run python contracts/voice_vectors.py          write voice-turns.json, speech-text.json, voice-front-end.json and voice-providers.json
     uv run python contracts/voice_vectors.py --check  fail when a file is not what this script writes
 
 The expected values of the cases are written here by hand, from the rules of
@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import voice_vectors_front_end
+import voice_vectors_providers
 import voice_vectors_speech
 import voice_vectors_turns
 
@@ -24,6 +25,7 @@ def outputs():
         "voice-turns.json": voice_vectors_turns.TEXT,
         "speech-text.json": voice_vectors_speech.TEXT,
         "voice-front-end.json": voice_vectors_front_end.TEXT,
+        "voice-providers.json": voice_vectors_providers.TEXT,
     }
 
 

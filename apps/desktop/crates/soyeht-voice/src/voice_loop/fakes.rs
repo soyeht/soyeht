@@ -101,6 +101,8 @@ pub(super) struct RecognizerState {
     pub(super) fed: Vec<f32>,
     pub(super) finished: bool,
     pub(super) cancelled: bool,
+    /// What `final_wait_ms` answers.
+    pub(super) final_wait: Option<i64>,
 }
 
 pub(super) struct FakeRecognizer(pub(super) Arc<Mutex<RecognizerState>>);
@@ -116,6 +118,10 @@ impl SpeechRecognizer for FakeRecognizer {
 
     fn cancel(&mut self) {
         self.0.lock().unwrap().cancelled = true;
+    }
+
+    fn final_wait_ms(&self) -> Option<i64> {
+        self.0.lock().unwrap().final_wait
     }
 }
 

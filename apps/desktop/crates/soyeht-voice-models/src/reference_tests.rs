@@ -12,7 +12,7 @@
 //!     SOYEHT_VOICE_STORE=FOLDER cargo test -p soyeht-voice-models -- --ignored
 
 use crate::catalogue::{SILERO_VAD, SMART_TURN};
-use crate::mel::{FRAMES, LogMel, MELS};
+use crate::mel::{FRAMES, LogMel, MELS, TURN};
 use crate::{SileroVoiceActivity, SmartTurnEndOfTurn, VoiceModelStore, environment};
 use serde_json::Value;
 use soyeht_voice::{EndOfTurn, FRAME_SAMPLES, VoiceActivity, pad_turn_window};
@@ -58,7 +58,7 @@ fn the_log_mel_features_are_those_of_the_reference_implementation() {
         let count = case["samples"].as_u64().unwrap() as usize;
         let seed = u32::try_from(case["seed"].as_u64().unwrap()).unwrap();
         let name = case["name"].as_str().unwrap();
-        let features = mel.features(&pad_turn_window(&waveform(count, seed)));
+        let features = mel.features(&pad_turn_window(&waveform(count, seed)), TURN);
         assert_eq!(features.len(), MELS * FRAMES, "{name}");
         let mean =
             features.iter().map(|value| f64::from(*value)).sum::<f64>() / features.len() as f64;
@@ -92,7 +92,7 @@ fn the_log_mel_features_are_those_of_the_reference_implementation() {
 }
 
 /// The installed store, and the runtime's library: the one the store holds, or the one named.
-fn installed() -> (VoiceModelStore, PathBuf) {
+pub(crate) fn installed() -> (VoiceModelStore, PathBuf) {
     let store = VoiceModelStore::new(PathBuf::from(
         std::env::var_os("SOYEHT_VOICE_STORE").unwrap(),
     ));

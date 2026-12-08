@@ -90,6 +90,17 @@ LAYERS: dict[str, set[str]] = {
     # their files: the loop's `VoiceActivity` and `EndOfTurn`. The download goes through the bounded
     # runner, the install into the user's own folder.
     "soyeht-voice-models": {"soyeht-voice", "soyeht-platform", "soyeht-process", "soyeht-protocol"},
+    # The providers of the voice loop (ADR 0166, slice 8b): Whisper and Kokoro through the models crate,
+    # and the cloud adapters (the person's own base URL and key, over the bounded runner's `curl`),
+    # behind the loop's `SpeechRecognizing` and `SpeechSynthesizing`, with the catalogue the voice
+    # screen is made from.
+    "soyeht-voice-providers": {
+        "soyeht-voice",
+        "soyeht-voice-models",
+        "soyeht-protocol",
+        "soyeht-platform",
+        "soyeht-process",
+    },
     # Soyeht's Apache-2.0 stand-in for Zed's GPL-3.0 `ztracing` (ADR 0149): a proc-macro that does
     # nothing, patched in for the crate that GPUI's `sum_tree` uses. It depends on nothing.
     "ztracing": set(),

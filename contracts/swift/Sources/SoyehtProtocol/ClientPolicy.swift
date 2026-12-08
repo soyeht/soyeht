@@ -174,6 +174,7 @@ public enum ClientPolicy {
     public static let voiceIncompleteSilenceSeconds: Double = 2.0
     public static let voiceFinalizeTimeoutMs = 3000
     public static let voiceFinalizeTimeoutSeconds: Double = 3.0
+    public static let voiceBufferedFinalizeMsPerAudioSecond = 500
     public static let voiceBargeInMs = 350
     public static let voiceBargeInSeconds: Double = 0.35
     public static let voiceProbeTimeoutMs = 1500
@@ -190,6 +191,17 @@ public enum ClientPolicy {
     public static let voiceEnergySpanDb: Double = 12.0
     public static let voiceEnergyRiseDb: Double = 0.05
     public static let voiceEnergySilenceDb: Double = -60.0
+    public static let voiceKokoroGapSeconds: Double = 0.12
+    public static let voiceSpeechSpeedMin: Double = 0.25
+    public static let voiceSpeechSpeedMax: Double = 4.0
+    public static let voiceCloudPromptMaxChars = 600
+    public static let voiceCloudMaxResponseBytes = 16777216
+    public static let voiceCloudDeadlineBaseSeconds = 120
+    public static let voiceCloudUploadBytesPerSecond = 65536
+    public static let voiceCloudDeadlineCeilingSeconds = 3600
+    public static let voiceCloudIdleSeconds = 60
+    public static let voiceCloudMaxRecordingSeconds = 600
+    public static let voiceCloudDefaultLanguages = "en-US|pt-BR|es-ES|fr-FR|de-DE|it-IT|ja-JP|ko-KR|zh-CN"
     public static let voiceContinuers = "mhm|mmm|mm hmm|uh huh|hmm|aham|uhum"
     public static let voiceScriptsWithoutBlanks = "1000-109F|1780-17FF|0E00-0EFF|3040-30FF|3400-4DBF|4E00-9FFF|F900-FAFF|20000-2A6DF"
     public static let voiceSentenceMinChars = 16

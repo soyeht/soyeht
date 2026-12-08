@@ -5637,6 +5637,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "soyeht-voice-providers"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "soyeht-platform",
+ "soyeht-process",
+ "soyeht-protocol",
+ "soyeht-voice",
+ "soyeht-voice-models",
+]
+
+[[package]]
 name = "soyeht-webview"
 version = "0.1.0"
 dependencies = [

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SoyehtProtocol
 
 /// The microphone as the cloud recognizer needs it: buffers to a sink until it stops.
 @MainActor protocol AudioCapturing: AnyObject {
@@ -17,7 +18,7 @@ extension MicrophoneCapture: AudioCapturing {}
 @MainActor final class CloudSpeechRecognizer: SpeechRecognizing {
   /// A recording longer than this is cut: the endpoints refuse files over 25 MB, which is more
   /// than ten minutes of 16 kHz mono audio.
-  static let maximumSeconds = 600
+  static let maximumSeconds = ClientPolicy.voiceCloudMaxRecordingSeconds
 
   private let requests: CloudSpeechRequests
   private let capture: any AudioCapturing

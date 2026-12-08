@@ -91,6 +91,10 @@ const REPLY_OVER_IN: [VoiceTurnPhase; 4] = [
     VoiceTurnPhase::ProbingWait,
 ];
 
+/// What the person is told when the recognizer did not give its words in the time it had.
+const RECOGNIZER_TOO_SLOW: &str =
+    "The recognizer did not answer in time, so what you said was lost.";
+
 /// When the microphone last delivered a buffer, stamped where it arrives (the audio thread): the
 /// loop's own work cannot be what makes it late.
 pub(crate) struct AudioStamp {
@@ -173,6 +177,8 @@ pub(crate) struct LoopCore {
     recognizer: Option<Box<dyn SpeechRecognizer>>,
     /// The recognizer is given the microphone's audio until the turn ends.
     feeding: bool,
+    /// The recognizer was told the turn is over and has not given its final text.
+    finishing: bool,
     /// The microphone's samples that the recognizer has been given.
     fed_until: usize,
     recognition: u64,
@@ -236,6 +242,7 @@ impl LoopCore {
             last_tick_ms: 0,
             recognizer: None,
             feeding: false,
+            finishing: false,
             fed_until: 0,
             recognition: 0,
             last_partial: String::new(),
@@ -525,7 +532,29 @@ impl LoopCore {
     // The person's turn
 
     fn send(&mut self, input: VoiceTurnInput<'_>) {
-        for action in self.machine.handle(input, self.mic_ms) {
+        // A turn, or a probe, whose recognizer was asked for its final text and has not given it by
+        // the time the machine gives up on it is lost: the person is told, not left to wonder. Not
+        // when the same actions send the words the turn had (a partial text taken as the final one).
+        let waiting = self.finishing
+            && matches!(
+                self.machine.phase(),
+                VoiceTurnPhase::Finalizing | VoiceTurnPhase::Probing | VoiceTurnPhase::ProbingWait
+            )
+            && matches!(input, VoiceTurnInput::Frame { .. });
+        let actions = self.machine.handle(input, self.mic_ms);
+        let dropped = actions.iter().any(|action| {
+            matches!(
+                action,
+                VoiceTurnAction::DiscardTurn | VoiceTurnAction::DropProbe
+            )
+        });
+        let sent = actions
+            .iter()
+            .any(|action| matches!(action, VoiceTurnAction::Submit { .. }));
+        if waiting && dropped && !sent {
+            self.publish(|status| status.failure = Some(RECOGNIZER_TOO_SLOW.to_owned()));
+        }
+        for action in actions {
             self.perform(action);
         }
         let phase = self.machine.phase();
@@ -580,6 +609,7 @@ impl LoopCore {
             recognizer.cancel();
         }
         self.feeding = false;
+        self.finishing = false;
         self.recognition += 1;
     }
 
@@ -588,7 +618,13 @@ impl LoopCore {
     fn finish_recognizer(&mut self) {
         self.feeding = false;
         match self.recognizer.as_mut() {
-            Some(recognizer) => recognizer.finish(),
+            Some(recognizer) => {
+                recognizer.finish();
+                self.finishing = true;
+                if let Some(ms) = recognizer.final_wait_ms() {
+                    self.machine.finalize_wait(ms);
+                }
+            }
             None => {
                 let text = self.last_partial.clone();
                 self.send(VoiceTurnInput::Transcript {
@@ -621,6 +657,7 @@ impl LoopCore {
         if is_final {
             self.recognizer = None;
             self.feeding = false;
+            self.finishing = false;
             self.recognition += 1;
         }
         let probing = matches!(
