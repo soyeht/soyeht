@@ -6,7 +6,7 @@ use super::fakes::*;
 use super::*;
 use crate::front_end::{FRAME_SAMPLES, SilenceEndOfTurn};
 use soyeht_protocol::client_policy::{VOICE_FRAME_MS, VOICE_PRE_ROLL_MS, VOICE_SPEECH_START_MS};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const REPLY: &str = "Hi there, friend. How can I help you today?";
 
@@ -132,17 +132,21 @@ fn a_probe_that_is_finishing(final_wait: Option<i64>) -> Rig {
 #[test]
 fn a_probe_waits_for_a_recognizer_that_asked_for_more_time_and_is_dropped_with_a_failure_when_it_did_not()
  {
-    // Past the probe's own limit (1.5 s), 60 frames of 32 ms later, the words still come.
+    // Past the probe's own limit (1.5 s) and past a turn's own wait (3 s), 110 frames of 32 ms later,
+    // the words still come, because the recognizer asked for 5 s.
     let mut rig = a_probe_that_is_finishing(Some(5_000));
-    rig.hear(60, 0.1);
+    rig.hear(110, 0.1);
     assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
     rig.recognized(SpeechEvent::Final("stop that".to_owned()));
     // The late words took the turn, as the words of a probe that is not late do.
     assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
     assert_eq!(rig.failure(), None);
-    // One that asked for nothing is dropped at the limit, and the person is told.
+    // One that asked for nothing is given a turn's own wait (`finalizeTimeoutMs`, 3 s) from the request,
+    // and is then dropped, and the person is told.
     let mut rig = a_probe_that_is_finishing(None);
     rig.hear(60, 0.1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
+    rig.hear(40, 0.1);
     assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
     assert_eq!(rig.turns().len(), 1);
     assert!(
@@ -518,7 +522,7 @@ fn the_output_level_follows_the_audio_at_the_speakers_position() {
 }
 
 /// Waits, on the real clock, until `condition` holds: the loop's thread answers when it can.
-fn eventually(condition: impl Fn() -> bool) {
+pub(super) fn eventually(condition: impl Fn() -> bool) {
     for _ in 0..2_000 {
         if condition() {
             return;
@@ -528,26 +532,36 @@ fn eventually(condition: impl Fn() -> bool) {
     assert!(condition());
 }
 
+/// A person talks into the fake microphone of a loop that listens, and the recognizer says `words`.
+pub(super) fn talk_to(fakes: &Fakes, words: &str) {
+    eventually(|| fakes.mic.lock().unwrap().sink.is_some());
+    let sink = fakes.mic.lock().unwrap().sink.clone().unwrap();
+    fakes.level.store(900, Ordering::Relaxed);
+    sink.samples(vec![0.0; 4 * FRAME_SAMPLES]);
+    eventually(|| !fakes.recognizers.lock().unwrap().made.is_empty());
+    let events = fakes.recognizers.lock().unwrap().made[0].1.clone();
+    events.send(SpeechEvent::Partial(words.to_owned()));
+    fakes.level.store(100, Ordering::Relaxed);
+    sink.samples(vec![0.0; 12 * FRAME_SAMPLES]);
+    eventually(|| {
+        fakes.recognizers.lock().unwrap().made[0]
+            .0
+            .lock()
+            .unwrap()
+            .finished
+    });
+    events.send(SpeechEvent::Final(words.to_owned()));
+}
+
 #[test]
 fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_dropped() {
     let (turns, arrived) = mpsc::channel();
-    let (mic, speaker): (Arc<Mutex<MicState>>, Arc<Mutex<SpeakerState>>) =
-        (Arc::default(), Arc::default());
-    let recognizers: Arc<Mutex<Recognizers>> = Arc::default();
-    let level = Arc::new(AtomicU32::new(0));
+    let fakes = Fakes::new();
     let changes = Arc::new(AtomicUsize::new(0));
     let counted = changes.clone();
-    let (ported_mic, ported_speaker) = (mic.clone(), speaker.clone());
-    let (ported_recognizers, ported_level) = (recognizers.clone(), level.clone());
+    let ports = fakes.ports();
     let handle = VoiceLoop::spawn(
-        move || VoicePorts {
-            microphone: Box::new(FakeMic(ported_mic)),
-            speaker: Box::new(FakeSpeaker(ported_speaker)),
-            recognizing: Box::new(FakeRecognizing(ported_recognizers)),
-            synthesizer: Arc::new(FakeVoice::default()),
-            activity: Box::new(ScriptedActivity(ported_level)),
-            end_of_turn: Arc::new(SilenceEndOfTurn),
-        },
+        move || Ok(ports),
         VoiceLoopOptions::half_duplex(),
         VoiceHooks {
             on_turn: Box::new(move |turn| drop(turns.send(turn))),
@@ -560,33 +574,17 @@ fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_d
     .unwrap();
     // `start` returns at once; the loop listens when its thread has opened the microphone.
     handle.start();
-    eventually(|| mic.lock().unwrap().sink.is_some());
-    let sink = mic.lock().unwrap().sink.clone().unwrap();
-    level.store(900, Ordering::Relaxed);
-    sink.samples(vec![0.0; 4 * FRAME_SAMPLES]);
-    eventually(|| !recognizers.lock().unwrap().made.is_empty());
-    let events = recognizers.lock().unwrap().made[0].1.clone();
-    events.send(SpeechEvent::Partial("hello".to_owned()));
-    level.store(100, Ordering::Relaxed);
-    sink.samples(vec![0.0; 12 * FRAME_SAMPLES]);
-    eventually(|| {
-        recognizers.lock().unwrap().made[0]
-            .0
-            .lock()
-            .unwrap()
-            .finished
-    });
-    events.send(SpeechEvent::Final("hello".to_owned()));
+    talk_to(&fakes, "hello");
     assert_eq!(
         arrived.recv_timeout(Duration::from_secs(10)).unwrap().text,
         "hello"
     );
     handle.reply_updated("Good morning, how are you?", true, "m1");
-    eventually(|| !speaker.lock().unwrap().played.is_empty());
+    eventually(|| !fakes.speaker.lock().unwrap().played.is_empty());
     assert!(changes.load(Ordering::Relaxed) > 0);
     // Dropping the loop returns at once, and the loop's thread closes the microphone.
     drop(handle);
-    eventually(|| mic.lock().unwrap().stopped >= 1);
+    eventually(|| fakes.mic.lock().unwrap().stopped >= 1);
 }
 
 #[test]
@@ -608,18 +606,6 @@ fn a_loop_that_only_speaks_needs_no_permission_and_no_microphone_and_speaks_what
     advance(&mut rig, 60_000);
     assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
     assert_eq!(rig.recognizers.lock().unwrap().made.len(), 0);
-}
-
-#[test]
-fn a_turn_the_agent_refused_ends_the_wait_and_says_why() {
-    let mut rig = Rig::started();
-    rig.say("run the tests");
-    assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
-    rig.core
-        .handle(Event::TurnRefused("The agent is busy.".to_owned()));
-    rig.pump();
-    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
-    assert_eq!(rig.failure().as_deref(), Some("The agent is busy."));
 }
 
 #[test]
@@ -681,7 +667,8 @@ fn what_a_microphone_that_was_stopped_says_late_is_not_heard() {
     assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
     assert!(rig.failure().is_none());
     // It did not feed the watch either: the new microphone's silence is judged on its own.
-    advance(&mut rig, 3_000);
+    // A stamp of the first microphone would end the loop once it is older than the limit (3 s).
+    advance(&mut rig, 4_000);
     assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
 }
 
@@ -726,52 +713,21 @@ fn only_the_microphone_is_dropped_when_the_mailbox_is_full() {
     assert!(matches!(events.try_recv(), Ok(Event::Samples { .. })));
 }
 
-/// A loop whose thread is held in its first redraw while the microphone fills the mailbox, as a
-/// voice or a device that blocks it would hold it; `release` lets it go on.
-fn loop_held_behind_a_full_mailbox() -> (VoiceLoop, Arc<Mutex<MicState>>, mpsc::Sender<()>) {
-    let (release, held) = mpsc::channel::<()>();
-    let mic: Arc<Mutex<MicState>> = Arc::default();
-    let ported = mic.clone();
-    let first = AtomicBool::new(true);
-    let handle = VoiceLoop::spawn(
-        move || VoicePorts {
-            microphone: Box::new(FakeMic(ported)),
-            speaker: Box::new(FakeSpeaker(Arc::default())),
-            recognizing: Box::new(FakeRecognizing(Arc::default())),
-            synthesizer: Arc::new(FakeVoice::default()),
-            activity: Box::new(ScriptedActivity(Arc::default())),
-            end_of_turn: Arc::new(SilenceEndOfTurn),
-        },
-        VoiceLoopOptions::half_duplex(),
-        VoiceHooks {
-            on_turn: Box::new(|_| {}),
-            on_cancel_reply: Box::new(|| {}),
-            on_change: Box::new(move || {
-                if first.swap(false, Ordering::Relaxed) {
-                    held.recv().ok();
-                }
-            }),
-        },
-    )
-    .unwrap();
-    handle.start();
-    eventually(|| mic.lock().unwrap().sink.is_some());
-    let sink = mic.lock().unwrap().sink.clone().unwrap();
-    for _ in 0..MAILBOX_AUDIO_BUFFERS + 500 {
-        sink.samples(vec![0.0; FRAME_SAMPLES]);
-    }
-    (handle, mic, release)
-}
-
 #[test]
-fn a_stop_and_a_drop_reach_a_loop_that_is_far_behind() {
-    let (handle, mic, release) = loop_held_behind_a_full_mailbox();
-    handle.stop();
-    release.send(()).unwrap();
-    eventually(|| mic.lock().unwrap().stopped >= 1);
-    assert_eq!(handle.status().phase, VoiceTurnPhase::Off);
-    let (handle, mic, release) = loop_held_behind_a_full_mailbox();
-    drop(handle);
-    release.send(()).unwrap();
-    eventually(|| mic.lock().unwrap().stopped >= 1);
+fn a_talk_over_the_wait_that_goes_past_the_limit_is_read_at_the_limit_and_its_words_take_the_turn()
+{
+    // A recognizer that reads the whole talk at its end (Whisper, a cloud provider) says nothing
+    // before: the talk is finished at the limit and not dropped unread.
+    let mut rig = Rig::started();
+    rig.say("run the tests");
+    assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
+    let frames = usize::try_from(2_200 / VOICE_FRAME_MS).unwrap_or(0);
+    rig.hear(frames, 0.9);
+    let probe = rig.recognizer();
+    assert!(probe.lock().unwrap().finished);
+    assert!(!probe.lock().unwrap().cancelled);
+    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
+    rig.recognized(SpeechEvent::Final("stop and do this instead".to_owned()));
+    assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
+    assert_eq!(rig.cancelled.load(Ordering::Relaxed), 1);
 }

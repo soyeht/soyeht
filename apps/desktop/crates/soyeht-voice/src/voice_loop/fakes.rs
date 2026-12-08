@@ -369,11 +369,7 @@ impl Rig {
     }
 
     pub(super) fn replied(&mut self, markdown: &str, is_final: bool, id: &str) {
-        self.core.handle(Event::ReplyUpdated {
-            markdown: markdown.to_owned(),
-            is_final,
-            id: id.to_owned(),
-        });
+        self.mailbox.reply(markdown, is_final, id);
         self.pump();
     }
 
@@ -413,5 +409,45 @@ impl Rig {
         self.hear(11, 0.1);
         assert_eq!(self.phase(), VoiceTurnPhase::Finalizing);
         self.recognized(SpeechEvent::Final(words.to_owned()));
+    }
+}
+
+/// The fake devices of a loop that runs on its own thread, and the handles a test reads them through.
+pub(super) struct Fakes {
+    pub(super) mic: Arc<Mutex<MicState>>,
+    pub(super) speaker: Arc<Mutex<SpeakerState>>,
+    pub(super) recognizers: Arc<Mutex<Recognizers>>,
+    pub(super) level: Arc<AtomicU32>,
+}
+
+impl Fakes {
+    pub(super) fn new() -> Self {
+        Self {
+            mic: Arc::default(),
+            speaker: Arc::default(),
+            recognizers: Arc::default(),
+            level: Arc::default(),
+        }
+    }
+
+    /// The ports of the loop, over the fakes.
+    pub(super) fn ports(&self) -> VoicePorts {
+        VoicePorts {
+            microphone: Box::new(FakeMic(self.mic.clone())),
+            speaker: Box::new(FakeSpeaker(self.speaker.clone())),
+            recognizing: Box::new(FakeRecognizing(self.recognizers.clone())),
+            synthesizer: Arc::new(FakeVoice::default()),
+            activity: Box::new(ScriptedActivity(self.level.clone())),
+            end_of_turn: Arc::new(SilenceEndOfTurn),
+        }
+    }
+}
+
+/// Hooks that tell the test only that something changed.
+pub(super) fn hooks_that_notice(on_change: impl FnMut() + Send + 'static) -> VoiceHooks {
+    VoiceHooks {
+        on_turn: Box::new(|_| {}),
+        on_cancel_reply: Box::new(|| {}),
+        on_change: Box::new(on_change),
     }
 }

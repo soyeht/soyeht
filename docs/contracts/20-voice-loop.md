@@ -83,7 +83,8 @@ and whether the person interrupted a reply), `cancelReply`, `stopPlayback`.
   early) has given its text. If the person is still talking when it ends, a recognizer starts at once for the
   rest; if they talk again after a pause, one starts then; and the words of the recognizers are one turn. A
   recognizer that starts after another ended in the same turn never starts from audio before the point where
-  the first one ended; a recognizer of a new turn, or of a probe, starts from `preRollMs` before the voice,
+  the first one stopped hearing (when it ended by itself, that moment; when it was asked to finish, as a probe
+  is at the pause or at `probeTimeoutMs`, the moment of the request, not the moment its words came); a recognizer of a new turn, or of a probe, starts from `preRollMs` before the voice,
   whatever the turn before did. If the person does not talk again, the turn ends with that text at once, with no wait. A recognizer that
   heard nothing of the new speech leaves the words of the first as they were: they are not said twice.
 - Blank text discards the turn. Otherwise the text goes out with `submit`, and the machine waits for the reply.
@@ -91,11 +92,16 @@ and whether the person interrupted a reply), `cancelReply`, `stopPlayback`.
   unbroken voiced frames while the agent thinks (`waitingReply`) or its reply plays (`playing`), a recognizer
   listens (`probingWait`, `probing`). A cough is not worth a probe. At the end of the talk (`silenceMs` of
   silence, and a silence of exactly that long is enough, as it is for a turn) the recognizer is finished, and
-  its final text decides; the probe is dropped at `probeTimeoutMs`
-  from its start whatever happens. The talk **takes the turn** unless the text is nothing, a **listener's
+  its final text decides. At `probeTimeoutMs` from its start a probe that has said nothing at all is
+  finished too, at that moment, if it was not already (a recognizer that reads the whole talk at its end, as
+  the Windows and Linux app's do, gives no partial text, so a talk that goes on past the limit would otherwise
+  be lost unread), and its final text is waited for as long as a turn's (`finalizeTimeoutMs` from the request);
+  a probe that said something and decided nothing is dropped at the limit, and one whose recognizer does not
+  answer in time is dropped. The talk **takes the turn** unless the text is nothing, a **listener's
   noise** or an **echo**. Taking the turn cancels the reply, and stops what plays; the words then go out as the
-  next turn (with `interrupted` when a reply was playing). If the person goes on talking after the final text
-  of that recognizer (after a pause), a recognizer starts for the new speech, and the words of both are one turn.
+  next turn (with `interrupted` when a reply was playing). If the person goes on talking while that recognizer
+  works, or after its final text, a recognizer starts for the speech from the moment the first was asked to
+  finish, and the words of both are one turn.
   - A listener's noise is a text made only of entries of `continuers`, or the first whole words of one ("mm"
     waits, being the first word of "mm hmm"; "aha" is not the start of "aham" and takes the turn). They are
     non-lexical noises ("mhm", "uh huh", "hmm", "aham", "uhum") and nothing else: "yes", "sim", "ok" are answers, and an
@@ -395,9 +401,15 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   the person spoke that the engine does not take (it comes back as typed, which is the words alone, without
   the line about what was heard) is told to the conversation (`turn_refused`): the loop's wait ends and the
   reason shows until the next turn begins, whatever the session does meanwhile. A message the person typed is
-  not a spoken turn and is not told. The window has no session until the loop of slice 8a (audio and models) is plugged in
-  there; until then an avatar pane shows its stage, what the avatar does (thinking while a turn runs) and
-  its conversation, and no voice buttons. Nothing in the pane opens a microphone or plays a sound.
+  not a spoken turn and is not told. The window's session is `LoopSession` (`soyeht-voice`), the voice loop of section 7 behind
+  this seam: it is made by the factory of `soyeht-desktop` (`voice_session`), which builds the loop's ports
+  on the loop's own thread (the devices; Silero VAD and Smart Turn, or the floor of each; the voice the
+  avatar's binding names, through the catalogue of the providers) and makes the binding's recognizer at the first
+  listen, so a session that only reads aloud never loads it and fails with the
+  reason when they cannot be built (no voice chosen, a model not installed): the avatar then shows the
+  reason and the pane works as it does with no voice. The loop's turns and cancels reach the pane through
+  `poll`, its changes through the `Wake`, and the pane's own refusal of a turn is `reply_ended`. A pane
+  starts nothing until the person turns the voice or the reading aloud on.
 - A pane that begins to be followed is **not current** until its newest page lands
   (`State::follow_agent` returns the one command that reads it, and a draw of a shown pane does not ask for
   it again or forget that it is awaited). The window does what the stage being shown asks (follow the pane)
@@ -423,8 +435,8 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
 The loop is `VoiceLoop` of `soyeht-voice`; it runs on a thread of its own, and a person's pane drives it as
 `VoiceLoopController` is driven on Apple: `start` and `start_speaking` (which listens to nobody: no permission, no
 microphone and no recognizer, so the avatar only speaks what the agent says, and a key stops it), `reply_updated`
-with the message's identity, `reply_ended`, `turn_refused` (the agent did not take the person's turn: the wait ends
-and the reason is the status's `failure`), `interrupt` and `stop`. None of them waits: `start` returns at once, the
+with the message's identity, `reply_ended` (the reply ended with nothing to say, or the agent did not take the
+person's turn: the wait ends), `interrupt` and `stop`. None of them waits: `start` returns at once, the
 recognizer's permission and the microphone's opening are waited for on the loop's thread, and a refusal leaves the
 loop off with its reason in `LoopStatus::failure`; dropping the loop does not wait either (its thread closes the
 devices and ends). The person's turn and the cancelled reply come back through hooks that run on the loop's
@@ -448,8 +460,9 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   again; the voice works on the sentence after the one playing; a sentence that cannot be made is reported and the
   next one is spoken; a thread that cannot start ends the sentence with a failure and does not hang the loop;
   `stop` does not cancel the agent's work; a microphone that delivers nothing for `watchdogMs` (or nothing at all
-  for `firstBufferMs` of the start) ends the loop with the reason, and a wake of the loop that is later than the
-  limit starts the count again (the machine's own sleep is not the microphone's silence).
+  for `firstBufferMs` of the start) ends the loop with the reason, and a wake of the loop that is two beats late or
+  more (a beat is a third of `watchdogMs`) starts the count again, in full (the machine's own sleep is not the
+  microphone's silence).
 - **The models.** Silero VAD 6.2.1 (MIT) and Smart Turn 3.2 (BSD-2-Clause) are the **ONNX files** of the same
   versions the Apple clients run as CoreML models, which are not the same files, run by the ONNX Runtime 1.32.0
   (MIT) through `ort`:
@@ -540,11 +553,13 @@ second at the least, and a provider takes its upload (the policy assumes an upli
 second for each second of speech). So a recognizer may say how long it needs (`SpeechRecognizer::final_wait_ms`,
 `VoiceTurnMachine::finalize_wait`): the loop's wait for the turn that is finalizing is the longer of the two, and a
 probe that is finishing (speech while the agent thinks or speaks) is waited for that long, from the moment it was
-told to finish, past its own `probeTimeoutMs`. **Known limit:** no recognizer of this app gives a partial text, and a probe
-decides what the talk is (a listener's noise, an echo, a turn) from the text it has, so a person who talks over
-the avatar, or over the wait for its reply, for longer than `probeTimeoutMs` (1.5 s) is dropped at the limit with
-no partial to take and nothing shown, before the recognizer is asked at the pause. Giving the probe a partial text,
-or a wait that starts with the talk, belongs to the change that wires the loop to the window.
+told to finish, past its own `probeTimeoutMs`. A talk over the avatar, or over the wait for its reply, that lasts past `probeTimeoutMs` (1.5 s) is not
+dropped: no recognizer of this app gives a partial text, so the probe cannot know what the talk is, and the
+machine asks the recognizer for its words at the limit (section 2) and takes the turn from what it says. The
+probe is waited for the longer of `finalizeTimeoutMs` and what the recognizer asked for (`final_wait_ms`), from
+the moment it was told to finish; the speech spoken meanwhile belongs to the next recognizer, which starts from
+that moment (`ended_at`). The audio kept for it reaches back `historyMs` (2000 ms) from the moment its words came,
+so a recognizer that takes longer than that to answer still loses the start of what was said meanwhile.
 The providers of this app ask for `finalizeTimeoutMs` plus `bufferedFinalizeMsPerAudioSecond` (500 ms) for each
 second of the turn, at most the 120 s of a cloud request. And a turn whose words do not come in the time it
 had is **lost with a failure shown** (`status.failure`: "The recognizer did not answer in time, so what you

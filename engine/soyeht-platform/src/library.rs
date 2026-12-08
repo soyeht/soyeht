@@ -80,11 +80,10 @@ mod system {
         // for a click that nobody sees on the loop's thread: the failure is only returned.
         // SAFETY: reads the error mode of the calling thread.
         let before = unsafe { GetThreadErrorMode() };
-        let mut previous = 0;
-        // SAFETY: sets the error mode of the calling thread (what it had, and this), and `previous`
-        // outlives the call.
+        // SAFETY: sets the error mode of the calling thread (what it had, and this); the previous
+        // mode is known from the read above.
         let changed =
-            unsafe { SetThreadErrorMode(before | SEM_FAILCRITICALERRORS, &mut previous) } != 0;
+            unsafe { SetThreadErrorMode(before | SEM_FAILCRITICALERRORS, ptr::null_mut()) } != 0;
         // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call, the file handle
         // must be null, and the flags are two of the documented search flags that go together. The
         // module is never freed: the loader's reference is what keeps it open.

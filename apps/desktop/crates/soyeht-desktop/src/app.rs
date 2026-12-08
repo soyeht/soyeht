@@ -227,6 +227,10 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         let workbench = cx.new(|cx| {
             let mut workbench = Workbench::new(setup.engine, setup.inbox, cx);
             workbench.theme = setup.theme;
+            workbench.voice = setup
+                .preferences
+                .as_deref()
+                .map(|folder| crate::voice_session::session_factory(&folder.join("voice")));
             workbench.preferences = setup.preferences;
             workbench.start_update_checks(cx);
             workbench.check_crash_reports(cx);
