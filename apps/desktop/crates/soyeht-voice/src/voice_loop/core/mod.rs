@@ -12,7 +12,7 @@ use crate::heard::heard_text;
 use crate::machine::{VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase};
 use crate::reply_feed::ReplyFeed;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What reaches the loop's thread.
@@ -26,11 +26,8 @@ pub(crate) enum Event {
     },
     Stop,
     Interrupt,
-    ReplyUpdated {
-        markdown: String,
-        is_final: bool,
-        id: String,
-    },
+    /// The avatar's messages grew: read what the mailbox holds of them.
+    Replies,
     ReplyEnded,
     /// The agent did not take the person's turn: there is no reply to wait for.
     TurnRefused(String),
@@ -291,11 +288,11 @@ impl LoopCore {
             }
             Event::Shutdown => self.stop(),
             Event::Interrupt => self.send(VoiceTurnInput::Interrupt),
-            Event::ReplyUpdated {
-                markdown,
-                is_final,
-                id,
-            } => self.reply_updated(&markdown, is_final, &id),
+            Event::Replies => {
+                for reply in self.mailbox.take_replies() {
+                    self.reply_updated(&reply.markdown, reply.is_final, &reply.id);
+                }
+            }
             Event::ReplyEnded => {
                 self.awaiting_reply = false;
                 self.pump();
@@ -370,6 +367,9 @@ impl LoopCore {
         let current = self.mic_generation.clone();
         let (samples, failed) = (self.mailbox.clone(), self.mailbox.clone());
         let (clock, stamp) = (self.clock.clone(), self.stamp.clone());
+        // A device that fails says it once: a stream that ends can call its error callback again and
+        // again while the loop's thread is not looking.
+        let reported = AtomicBool::new(false);
         let sink = MicSink::new(
             move |chunk| {
                 // A microphone that was stopped does not keep the watch from noticing the new one.
@@ -382,7 +382,11 @@ impl LoopCore {
                     samples: chunk,
                 });
             },
-            move |error| failed.post(Event::AudioFailed { generation, error }),
+            move |error| {
+                if !reported.swap(true, Ordering::Relaxed) {
+                    failed.post(Event::AudioFailed { generation, error });
+                }
+            },
         );
         self.microphone.start(sink).map_err(VoiceLoopError::Audio)?;
         self.listening = true;
@@ -423,8 +427,12 @@ impl LoopCore {
     }
 
     /// The wake-up of the loop's clock: the output level of what plays, and the watch over the
-    /// microphone. Time the process did not run (a stop in a debugger, a suspension) is not the
-    /// microphone's silence: a wake that is two beats late or more starts the count again.
+    /// microphone, checked once a beat (a third of the limit). A wake that comes two beats late or
+    /// more is the process that did not run (a stop in a debugger, a suspension, a loop that was
+    /// busy), not the microphone's silence: it starts the count again, in full. The cost is that a
+    /// loop whose every wake is that late never ends for a dead microphone; its thread is not
+    /// blocked for seconds on end in this design (what takes time runs on threads of its own), and
+    /// a loop that is would show it in the pane before it showed a dead microphone.
     pub(crate) fn tick(&mut self) {
         self.update_output();
         let now = self.clock.now_ms();
@@ -433,9 +441,7 @@ impl LoopCore {
         if now - self.last_watch_ms < beat {
             return;
         }
-        // A wake a beat after the last is on time. One that is two beats late or more is the
-        // process that did not run (a debugger, a suspension, a loop that was busy), not the
-        // microphone that was silent.
+        // On time is a beat after the last wake; more than two beats is late.
         let late = now - self.last_watch_ms > 2 * beat;
         self.last_watch_ms = now;
         if late {
@@ -472,10 +478,6 @@ impl LoopCore {
             self.tick();
             self.notify();
         }
-    }
-
-    pub(crate) fn shutting_down(&self) -> bool {
-        self.mailbox.shutting_down()
     }
 
     /// How long the loop may sleep before it must wake: the output level is read as often as the

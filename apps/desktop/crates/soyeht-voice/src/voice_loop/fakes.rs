@@ -363,11 +363,7 @@ impl Rig {
     }
 
     pub(super) fn replied(&mut self, markdown: &str, is_final: bool, id: &str) {
-        self.core.handle(Event::ReplyUpdated {
-            markdown: markdown.to_owned(),
-            is_final,
-            id: id.to_owned(),
-        });
+        self.mailbox.reply(markdown, is_final, id);
         self.pump();
     }
 
