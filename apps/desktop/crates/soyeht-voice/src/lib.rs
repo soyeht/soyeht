@@ -12,17 +12,25 @@
 //! `voice_loop`, which `soyeht-voice-audio` (cpal), `soyeht-voice-models` (ONNX) and the providers
 //! of slice 8b implement.
 //!
+//! The avatar pane's rules (`pane`: the face, the line to the agent, the replies of a transcript, which
+//! of them are spoken; vectors `contracts/vectors/avatar-pane.json`) and the conversation that wires
+//! them to a voice loop through the `VoiceSession` seam (`conversation`) live here too: a pane works with
+//! no loop, and the loop of the app plugs in without a change to either.
+//!
 //! The speech text reads what the shared Markdown parser of `soyeht-client` (ADR 0087) gives, so
 //! this crate sits with the desktop client and not with the engine's building blocks.
+
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod chunker;
 mod config;
+mod conversation;
 mod front_end;
 mod heard;
 mod held_back;
 mod interruption;
 mod machine;
+mod pane;
 mod reply_feed;
 mod speech_text;
 mod text;
@@ -30,6 +38,10 @@ mod voice_loop;
 
 pub use chunker::SentenceChunker;
 pub use config::VoiceTurnConfig;
+pub use conversation::{
+    Conversation, Look, LoopOutput, SessionConfig, SessionFactory, StageVoice, Step, VoiceSession,
+    Wake,
+};
 pub use front_end::{
     EndOfTurn, EnergyVoiceActivity, FRAME_SAMPLES, Frame, FrontEnd, ModelError, Processed,
     SAMPLE_RATE, SilenceEndOfTurn, TURN_WINDOW_SAMPLES, VoiceActivity, checked_probability,
@@ -39,6 +51,7 @@ pub use heard::{WordTiming, heard_text};
 pub use machine::{
     VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase, VoiceTurnState,
 };
+pub use pane::{Face, Mode, PaneReply, ReplyDiff, SpeechGate, caption, face, mode, prompt_for};
 pub use reply_feed::{ReplyFeed, ReplyUpdate};
 pub use speech_text::speakable;
 pub use voice_loop::{

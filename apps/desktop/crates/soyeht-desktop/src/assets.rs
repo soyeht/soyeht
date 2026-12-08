@@ -50,6 +50,8 @@ icons! {
     Close => "x",
     Plus => "plus",
     Mic => "mic",
+    Volume => "volume-2",
+    VolumeOff => "volume-x",
     ArrowUp => "arrow-up",
     ChevronDown => "chevron-down",
     Shield => "shield",

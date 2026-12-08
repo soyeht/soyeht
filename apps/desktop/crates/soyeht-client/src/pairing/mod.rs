@@ -353,10 +353,7 @@ impl Pairing {
         requests: &[Value],
         connected: bool,
     ) -> Option<Command> {
-        let offered = serde_json::to_value(EngineCapability::PairingCode);
-        self.offers_code = offered
-            .as_ref()
-            .is_ok_and(|offered| capabilities.contains(offered));
+        self.offers_code = crate::snapshot::offers(capabilities, EngineCapability::PairingCode);
         self.devices = devices;
         // A request the engine lists in a form this build does not know is not a pairing to show.
         self.requests.clear();

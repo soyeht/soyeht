@@ -124,6 +124,35 @@ impl AgentView {
         }
     }
 
+    /// Something besides a screen follows the conversation, or stops. It does not change what is
+    /// shown: the workspace being selected does that (`State::settle_agent_windows`).
+    /// True when it began to be followed: what the view holds may miss turns that went by while
+    /// nothing followed it, so it is not current until the newest page lands.
+    pub(crate) fn set_followed(&mut self, followed: bool) -> bool {
+        let began = followed && !self.followed;
+        self.followed = followed;
+        if began {
+            self.stale = true;
+            self.reading = true;
+        }
+        began
+    }
+
+    /// The command that reads the newest page was asked for by something other than the refill of
+    /// a shown pane: the refill does not ask a second time.
+    pub(crate) fn read_asked(&mut self) {
+        self.refilled = true;
+    }
+
+    pub(crate) fn is_followed(&self) -> bool {
+        self.followed
+    }
+
+    /// The newest page was read since the pane was last stale: what the view holds is current.
+    pub fn is_current(&self) -> bool {
+        !self.stale
+    }
+
     pub(crate) fn is_shown(&self) -> bool {
         self.shown
     }
@@ -154,8 +183,9 @@ impl AgentView {
                 page,
             );
         self.refilled |= wanted;
-        // The mark stays until the page arrives, so a reload that fails is made again.
-        self.reading = wanted && self.stale;
+        // The mark stays until the page arrives, so a reload that fails is made again. A read that
+        // something else began (`set_followed`) is not this refill's to clear.
+        self.reading |= wanted && self.stale;
         wanted
     }
 

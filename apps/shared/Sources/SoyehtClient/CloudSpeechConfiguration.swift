@@ -49,13 +49,20 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
   public var transcribes: Bool { !(transcriptionModel ?? "").isEmpty }
   public var speaks: Bool { !(speechModel ?? "").isEmpty }
 
+  static let addressProblem = "The address must be a full URL such as https://api.example.com/v1."
+
+  static let userInfoProblem =
+    "The address cannot hold a user name or a password. Put the key in the key field."
+
   /// Why this configuration cannot be used, or nil. A key only travels over HTTPS or to this
   /// computer. Plain HTTP is for a server that takes no key (the person's own machine, or one on
   /// their own network) and for a loopback address.
   public var problem: String? {
     guard let scheme = baseURL.scheme?.lowercased(), let host = baseURL.host, !host.isEmpty else {
-      return "The address must be a full URL such as https://api.example.com/v1."
+      return Self.addressProblem
     }
+    // The address is kept in the preferences in clear: a secret in it would be stored there.
+    if baseURL.user != nil || baseURL.password != nil { return Self.userInfoProblem }
     switch scheme {
     case "https": break
     case "http" where !requiresKey || Self.isLoopback(host): break
@@ -101,10 +108,13 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
     return key
   }
 
-  /// `credential(in:)` as the availability a descriptor reports.
+  /// The rules of `credential(in:)` as the availability a descriptor reports, asking only whether
+  /// the key exists.
   func availability(_ vault: any ProviderKeyVault) -> DictationAvailability {
     do {
-      _ = try credential(in: vault)
+      if let problem { throw CloudSpeechError.invalidConfiguration(problem) }
+      // Whether a key is there is all a list needs to know: it never reads the key itself.
+      if requiresKey, try !vault.hasKey(for: id) { throw CloudSpeechError.missingKey }
       return .available
     } catch {
       return .unavailable(error.localizedDescription)
