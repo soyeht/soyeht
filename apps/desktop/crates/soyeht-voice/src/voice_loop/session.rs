@@ -149,21 +149,11 @@ impl VoiceSession for RefusedSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::front_end::FRAME_SAMPLES;
+    use crate::voice_loop::Authorization;
     use crate::voice_loop::fakes::Fakes;
-    use crate::voice_loop::{Authorization, SpeechEvent};
+    use crate::voice_loop::tests::{eventually, talk_to};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
-
-    fn eventually(condition: impl Fn() -> bool) {
-        for _ in 0..2_000 {
-            if condition() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(condition());
-    }
 
     fn session() -> (LoopSession, Fakes, Arc<AtomicUsize>) {
         let fakes = Fakes::new();
@@ -182,16 +172,7 @@ mod tests {
     fn a_spoken_turn_comes_out_of_poll_and_the_window_is_woken_for_it() {
         let (mut session, fakes, wakes) = session();
         session.listen().unwrap();
-        eventually(|| fakes.mic.lock().unwrap().sink.is_some());
-        let sink = fakes.mic.lock().unwrap().sink.clone().unwrap();
-        fakes.level.store(900, Ordering::Relaxed);
-        sink.samples(vec![0.0; 4 * FRAME_SAMPLES]);
-        eventually(|| !fakes.recognizers.lock().unwrap().made.is_empty());
-        let events = fakes.recognizers.lock().unwrap().made[0].1.clone();
-        events.send(SpeechEvent::Partial("hello".to_owned()));
-        fakes.level.store(100, Ordering::Relaxed);
-        sink.samples(vec![0.0; 12 * FRAME_SAMPLES]);
-        events.send(SpeechEvent::Final("hello".to_owned()));
+        talk_to(&fakes, "hello");
         let mut out = Vec::new();
         for _ in 0..2_000 {
             out.extend(session.poll());

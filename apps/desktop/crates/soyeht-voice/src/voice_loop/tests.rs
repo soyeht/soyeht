@@ -531,6 +531,27 @@ pub(super) fn eventually(condition: impl Fn() -> bool) {
     assert!(condition());
 }
 
+/// A person talks into the fake microphone of a loop that listens, and the recognizer says `words`.
+pub(super) fn talk_to(fakes: &Fakes, words: &str) {
+    eventually(|| fakes.mic.lock().unwrap().sink.is_some());
+    let sink = fakes.mic.lock().unwrap().sink.clone().unwrap();
+    fakes.level.store(900, Ordering::Relaxed);
+    sink.samples(vec![0.0; 4 * FRAME_SAMPLES]);
+    eventually(|| !fakes.recognizers.lock().unwrap().made.is_empty());
+    let events = fakes.recognizers.lock().unwrap().made[0].1.clone();
+    events.send(SpeechEvent::Partial(words.to_owned()));
+    fakes.level.store(100, Ordering::Relaxed);
+    sink.samples(vec![0.0; 12 * FRAME_SAMPLES]);
+    eventually(|| {
+        fakes.recognizers.lock().unwrap().made[0]
+            .0
+            .lock()
+            .unwrap()
+            .finished
+    });
+    events.send(SpeechEvent::Final(words.to_owned()));
+}
+
 #[test]
 fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_dropped() {
     let (turns, arrived) = mpsc::channel();
@@ -552,23 +573,7 @@ fn the_loop_on_its_own_thread_takes_a_turn_and_speaks_the_reply_and_stops_when_d
     .unwrap();
     // `start` returns at once; the loop listens when its thread has opened the microphone.
     handle.start();
-    eventually(|| fakes.mic.lock().unwrap().sink.is_some());
-    let sink = fakes.mic.lock().unwrap().sink.clone().unwrap();
-    fakes.level.store(900, Ordering::Relaxed);
-    sink.samples(vec![0.0; 4 * FRAME_SAMPLES]);
-    eventually(|| !fakes.recognizers.lock().unwrap().made.is_empty());
-    let events = fakes.recognizers.lock().unwrap().made[0].1.clone();
-    events.send(SpeechEvent::Partial("hello".to_owned()));
-    fakes.level.store(100, Ordering::Relaxed);
-    sink.samples(vec![0.0; 12 * FRAME_SAMPLES]);
-    eventually(|| {
-        fakes.recognizers.lock().unwrap().made[0]
-            .0
-            .lock()
-            .unwrap()
-            .finished
-    });
-    events.send(SpeechEvent::Final("hello".to_owned()));
+    talk_to(&fakes, "hello");
     assert_eq!(
         arrived.recv_timeout(Duration::from_secs(10)).unwrap().text,
         "hello"

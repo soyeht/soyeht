@@ -20,7 +20,7 @@ mod fakes;
 mod ports;
 mod session;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use self::core::{Clock, Event, LoopCore, Spawn};
 pub use self::ports::{
