@@ -4,7 +4,7 @@
 
 use crate::catalogue::{SILERO_VAD, SMART_TURN};
 use crate::install::VoiceModelStore;
-use crate::runtime::environment;
+use crate::runtime::installed_environment;
 use crate::{SileroVoiceActivity, SmartTurnEndOfTurn};
 use soyeht_voice::{EndOfTurn, EnergyVoiceActivity, SilenceEndOfTurn, VoiceActivity};
 use std::sync::Arc;
@@ -21,17 +21,16 @@ pub struct LoadedModels {
 /// runtime that will not load, leaves the floor in its place.
 pub fn load_installed_models(store: &VoiceModelStore) -> LoadedModels {
     let mut notes = Vec::new();
-    let environment = match store.runtime_library() {
-        Some(library) => match environment(&library) {
+    let environment = if store.runtime_library().is_none() {
+        notes.push("The ONNX Runtime is not installed.".to_owned());
+        None
+    } else {
+        match installed_environment(store) {
             Ok(environment) => Some(environment),
             Err(error) => {
                 notes.push(error.to_string());
                 None
             }
-        },
-        None => {
-            notes.push("The ONNX Runtime is not installed.".to_owned());
-            None
         }
     };
     let mut activity: Box<dyn VoiceActivity> = Box::new(EnergyVoiceActivity::default());

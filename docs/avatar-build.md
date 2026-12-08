@@ -47,9 +47,11 @@ the wheel of Microsoft's `onnxruntime` package (1.32.0, MIT) for this system fro
 Index, checks the wheel against its pinned size and SHA-256, takes only the library, `LICENSE` and
 `ThirdPartyNotices.txt` out of it and checks each again; the library is checked once more
 immediately before every load. The pins of the five systems (macOS arm64, Linux x86_64 and aarch64,
-Windows x64 and arm64) are data, `scripts/third_party/onnxruntime.json` (`soyeht-platform`
-`library::preload` opens the DLL on Windows through the system folder and the library's own folder
-only, and a missing Visual C++ runtime has its own message). A system with no pinned runtime says
+Windows x64 and arm64) are data, `scripts/third_party/onnxruntime.json`, read by one crate,
+`soyeht-onnx-runtime`, which pins, installs and loads the runtime for this build and for the voice models of the
+Windows and Linux app alike: one install folder (`<data>/models/onnxruntime-1.32.0`) that both read
+(`soyeht-platform` `library::preload` opens the DLL on Windows through the system folder and the
+library's own folder only, and a missing Visual C++ runtime has its own message). A system with no pinned runtime says
 `unsupported` (in `models status` and when a build is tried).
 
 **A program of its own.** Loading that library is done by `soyeht-avatar-build`, a second program of

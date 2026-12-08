@@ -1543,12 +1543,10 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
- "sha2",
  "soyeht-avatar",
  "soyeht-image",
+ "soyeht-onnx-runtime",
  "soyeht-platform",
- "soyeht-process",
- "zip",
 ]
 
 [[package]]
@@ -1690,6 +1688,20 @@ dependencies = [
  "soyeht-protocol",
  "soyeht-skills",
  "uuid",
+]
+
+[[package]]
+name = "soyeht-onnx-runtime"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ort",
+ "serde",
+ "serde_json",
+ "sha2",
+ "soyeht-platform",
+ "soyeht-process",
+ "zip",
 ]
 
 [[package]]

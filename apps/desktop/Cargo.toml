@@ -20,6 +20,8 @@ soyeht-platform = { path = "../../engine/soyeht-platform" }
 soyeht-avatar = { path = "../../engine/soyeht-avatar" }
 soyeht-avatar-raster = { path = "crates/soyeht-avatar-raster" }
 soyeht-process = { path = "../../engine/soyeht-process" }
+# The ONNX Runtime, pinned, installed and loaded in one place for the avatar build and these models.
+soyeht-onnx-runtime = { path = "../../engine/soyeht-onnx-runtime" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 base64 = "0.22"
@@ -53,8 +55,6 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 # The real FFT of the log-mel features that Smart Turn reads (400 points, which no power-of-two
 # transform gives). MIT.
 realfft = "3.5"
-# Reads one file out of the ONNX Runtime wheel the runtime is installed from (a zip, deflated).
-zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 # Calendar arithmetic for the engine's ISO 8601 timestamps. GPUI already brings it into the lockfile.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # The QR code of a pairing window: the one encoder, with no dependency of its own (default features

@@ -622,7 +622,12 @@ the package hash, the progress event, the ranged read of a ready package) is par
   the runtime is `soyeht-avatar-build`, a second program of `soyeht-cli` beside `soyeht`, which
   runs it as a sibling (as does the engine): on a Mac the hardened runtime refuses a library
   another team signed unless the loading program has `disable-library-validation`, and that
-  exception (ADR 0120) is on this one program only.
+  exception (ADR 0120) is on this one program only. The runtime has one owner: the crate
+  `soyeht-onnx-runtime` holds its pins (`scripts/third_party/onnxruntime.json`), its opt-in install and
+  its verified load, and both this build and the voice models of the Windows and Linux app
+  (`soyeht-voice-models`, slice 8a) use it, so there is one install folder, one licence row in
+  `scripts/third_party/models.json` and one place that checks the library against its pin before it
+  loads.
 - The lab's hand-set constants became shares of the lips' width, the eye-to-mouth distance and the
   height of the oval, and the avatar A comes back from its landmarks to within a few pixels
   (`tests/lab_avatar.rs`). The mouth model has the lab's topology (221 vertices, 160, 120 and 60

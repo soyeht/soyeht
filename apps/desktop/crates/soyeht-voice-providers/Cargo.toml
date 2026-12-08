@@ -12,6 +12,7 @@ soyeht-voice-models = { path = "../soyeht-voice-models" }
 soyeht-protocol.workspace = true
 soyeht-platform.workspace = true
 soyeht-process.workspace = true
+soyeht-onnx-runtime.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

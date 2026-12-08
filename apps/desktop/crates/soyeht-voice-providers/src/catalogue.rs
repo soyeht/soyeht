@@ -180,7 +180,7 @@ impl VoiceCatalogue {
                 Err(error) => Availability::Unavailable(error.to_string()),
             };
         }
-        if model.is_some() && soyeht_voice_models::catalogue::RUNTIME.is_none() {
+        if model.is_some() && soyeht_onnx_runtime::pinned().is_err() {
             return Availability::Unavailable(
                 "Needs Windows or Linux on an x86-64 or Arm64 processor".to_owned(),
             );
@@ -595,7 +595,7 @@ mod tests {
                     .unwrap();
             }
         }
-        let runtime = folder.join(soyeht_voice_models::catalogue::RUNTIME_DIRECTORY);
+        let runtime = soyeht_onnx_runtime::folder(&folder);
         std::fs::create_dir_all(&runtime).unwrap();
         // A model of the speech pair goes: Silero is still there, so the runtime stays.
         catalogue.remove(&KOKORO).unwrap();

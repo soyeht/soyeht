@@ -32,7 +32,7 @@ mod whisper_text;
 pub use install::{InstallError, VoiceModelStore};
 pub use kokoro::{Kokoro, SAMPLE_RATE as KOKORO_SAMPLE_RATE, voice_ids as kokoro_voice_ids};
 pub use loaded::{LoadedModels, load_installed_models};
-pub use runtime::{RuntimeError, environment};
+pub use runtime::{RuntimeError, environment, installed_environment};
 pub use silero::SileroVoiceActivity;
 pub use smart_turn::SmartTurnEndOfTurn;
 pub use speech_error::SpeechModelError;

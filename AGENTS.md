@@ -65,12 +65,22 @@ Each layer depends only on the layers listed above it.
      (kept in an owner-only file per provider and address, never on a command line), the frame spec and the
      deterministic check of an edited frame. It depends on `soyeht-platform` and
      `soyeht-process`; `soyeht-cli` (`soyeht avatar frame` and `check`) uses it.
+   - `soyeht-onnx-runtime`: the ONNX Runtime as the person's own file, in one place (ADR 0166,
+     section 8): the pins of each system (`scripts/third_party/onnxruntime.json`: Microsoft's wheel on
+     the Python Package Index, and the library, license and notices taken out of it, each with its
+     size and SHA-256), the opt-in install, and the load (the library is checked against its pin
+     immediately before, opened by its full path through `soyeht_platform::library::preload`, and
+     handed to `ort` with `load-dynamic`; a refusal says its cause). It depends on the foundation
+     only; `soyeht-avatar-build` and the desktop's `soyeht-voice-models` use it, so the runtime sits
+     in one folder (`<models>/onnxruntime-<version>`) that both read, and no other crate pins,
+     downloads or loads it.
    - `soyeht-avatar-build`: the avatar build (ADR 0166, slice 9b, `docs/avatar-build.md`): the
-     face landmarks through the ONNX runtime (`ort` with `load-dynamic`: the runtime is a pinned file the person installs, never linked; the two models are
+     face landmarks through the ONNX runtime (`soyeht-onnx-runtime`; the two models are
      installed on request, pinned by commit and SHA-256), the places of this face derived from
      them, the frames composited over the source, the mouth mesh and the package writer, which
-     loads what it wrote with the loader of `soyeht-avatar`. It depends on the foundation and on
-     `soyeht-avatar` (the one block that depends on another, since it writes that crate's format);
+     loads what it wrote with the loader of `soyeht-avatar`. It depends on the foundation, on
+     `soyeht-avatar` (the one block that depends on another, since it writes that crate's format),
+     on `soyeht-image` (its PNG decoder) and on `soyeht-onnx-runtime`;
      only `soyeht-cli`'s second program, `soyeht-avatar-build`, uses it: it is the one program that
      loads the ONNX Runtime (a library the person installs) and, on a Mac, the one that carries the
      `disable-library-validation` entitlement (ADR 0120); `soyeht` runs it as a sibling, as does the
@@ -124,8 +134,9 @@ Each layer depends only on the layers listed above it.
    speaker, the recognizer and the voice only through its own traits, with no audio, no model
    and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
    cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
-   voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, loaded at run time
-   from a file the person installs with the models, and the pinned, checked, opt-in download of those
+   voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
+   `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
+   folder is the one the avatar build reads), and the pinned, checked, opt-in download of those
    files (through `soyeht-process`'s `curl` and into the folder the caller names);
    `soyeht-voice-providers` is the catalogue of what listens and what speaks (those two models and the
    cloud adapters over the OpenAI-compatible audio endpoints, with the person's own key kept in an

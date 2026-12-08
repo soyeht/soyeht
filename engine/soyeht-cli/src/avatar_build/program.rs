@@ -60,16 +60,14 @@ fn status(directory: &Path) -> Value {
         .collect();
     // The runtime the models run on: one download of the size of its wheel for this system, or the
     // reason there is none (no runtime is pinned for this system).
-    let runtime = match (runtime::download_bytes(), runtime::license()) {
-        (Ok(bytes), Ok(license)) => json!({
+    let runtime = match runtime::download_bytes() {
+        Ok(bytes) => json!({
             "id": runtime::ID,
             "bytes": bytes,
-            "license": license,
+            "license": runtime::license(),
             "installed": runtime::installed(directory),
         }),
-        (Err(error), _) | (_, Err(error)) => {
-            json!({"id": runtime::ID, "installed": false, "reason": error.kind()})
-        }
+        Err(error) => json!({"id": runtime::ID, "installed": false, "reason": error.kind()}),
     };
     listed.insert(0, runtime);
     json!({"models": listed})
