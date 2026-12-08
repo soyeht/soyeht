@@ -23,7 +23,7 @@ fn loop_held_behind_a_full_mailbox() -> (VoiceLoop, Fakes, mpsc::Sender<()>) {
         VoiceLoopOptions::half_duplex(),
         hooks_that_notice(move || {
             if first.swap(false, Ordering::Relaxed) {
-                held.recv().ok();
+                held.recv().unwrap_or_default();
             }
         }),
     )
@@ -64,7 +64,8 @@ fn a_loop_that_is_behind_reads_the_latest_of_each_message_and_a_device_says_it_f
         .reply("Another message that is long enough.", true, "m2");
     rig.mailbox.reply("Good morning, how are you?", true, "m1");
     assert_eq!(
-        std::iter::from_fn(|| rig.events.try_recv().ok())
+        rig.events
+            .try_iter()
             .filter(|event| matches!(event, Event::Replies))
             .count(),
         1
@@ -86,7 +87,8 @@ fn a_loop_that_is_behind_reads_the_latest_of_each_message_and_a_device_says_it_f
         sink.failed(AudioError::Stream);
     }
     assert_eq!(
-        std::iter::from_fn(|| rig.events.try_recv().ok())
+        rig.events
+            .try_iter()
             .filter(|event| matches!(event, Event::AudioFailed { .. }))
             .count(),
         1
