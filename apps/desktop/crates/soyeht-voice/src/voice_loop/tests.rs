@@ -140,9 +140,12 @@ fn a_probe_waits_for_a_recognizer_that_asked_for_more_time_and_is_dropped_with_a
     // The late words took the turn, as the words of a probe that is not late do.
     assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
     assert_eq!(rig.failure(), None);
-    // One that asked for nothing is dropped at the limit, and the person is told.
+    // One that asked for nothing is given a turn's own wait (`finalizeTimeoutMs`, 3 s) from the request,
+    // and is then dropped, and the person is told.
     let mut rig = a_probe_that_is_finishing(None);
     rig.hear(60, 0.1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
+    rig.hear(40, 0.1);
     assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
     assert_eq!(rig.turns().len(), 1);
     assert!(
