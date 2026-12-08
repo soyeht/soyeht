@@ -509,21 +509,21 @@ class SharedHelperTests(unittest.TestCase):
 
 
 class EntitlementTests(unittest.TestCase):
-    def test_the_app_asks_for_exactly_the_entitlements_the_adr_justifies(self):
-        entitlements = plistlib.loads(package_mac.ENTITLEMENTS.read_bytes())
-        self.assertEqual(set(entitlements), package_mac.EXPECTED_APP_ENTITLEMENTS)
+    def assert_exactly_the_entitlements_the_adr_justifies(self, file, expected):
+        entitlements = plistlib.loads(file.read_bytes())
+        self.assertEqual(set(entitlements), expected)
         self.assertTrue(all(value is True for value in entitlements.values()))
         adr = (ROOT / "docs/adr/0120-mac-release-packaging-and-the-bundled-services.md").read_text()
         for name in entitlements:
             self.assertIn(name, adr)
 
+    def test_the_app_asks_for_exactly_the_entitlements_the_adr_justifies(self):
+        self.assert_exactly_the_entitlements_the_adr_justifies(package_mac.ENTITLEMENTS, package_mac.EXPECTED_APP_ENTITLEMENTS)
+
     def test_the_program_that_loads_the_onnx_runtime_has_the_one_entitlement_the_adr_justifies(self):
-        entitlements = plistlib.loads(package_mac.LIBRARY_PROGRAM_ENTITLEMENTS_FILE.read_bytes())
-        self.assertEqual(set(entitlements), package_mac.EXPECTED_LIBRARY_PROGRAM_ENTITLEMENTS)
-        self.assertTrue(all(value is True for value in entitlements.values()))
-        adr = (ROOT / "docs/adr/0120-mac-release-packaging-and-the-bundled-services.md").read_text()
-        for name in entitlements:
-            self.assertIn(name, adr)
+        self.assert_exactly_the_entitlements_the_adr_justifies(
+            package_mac.LIBRARY_PROGRAM_ENTITLEMENTS_FILE, package_mac.EXPECTED_LIBRARY_PROGRAM_ENTITLEMENTS
+        )
 
     def test_a_bundle_is_checked_for_exactly_that_entitlement_on_exactly_that_program(self):
         with tempfile.TemporaryDirectory() as temporary:

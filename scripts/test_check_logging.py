@@ -41,8 +41,8 @@ class LoggingGateTests(unittest.TestCase):
         (root / "engine/soyeht-platform/src/other.rs").write_text('fn w() { eprintln!("{}", 1); }\n')
         (root / "engine/soyeht-cli/src/main.rs").write_text('fn main() { eprintln!("e"); }\n')
         (root / "engine/soyeht-cli/src/second").mkdir()
-        (root / "engine/soyeht-cli/src/second/main.rs").write_text('fn main() { eprintln!("e"); }\n')
-        (root / "engine/soyeht-cli/src/second/other.rs").write_text('fn f() { eprintln!("e"); }\n')
+        for name in ("main", "other"):
+            (root / f"engine/soyeht-cli/src/second/{name}.rs").write_text(f"fn {name}() {{ eprintln!(\"e\"); }}\n")
         (root / "apps/desktop/crates/ui/src").mkdir(parents=True)
         (root / "apps/desktop/crates/ui/examples").mkdir(parents=True)
         (root / "apps/desktop/crates/ui/src/app.rs").write_text('fn f() { eprintln!("soyeht: x"); }\n')
