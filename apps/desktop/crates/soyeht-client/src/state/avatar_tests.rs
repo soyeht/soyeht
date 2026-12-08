@@ -82,6 +82,12 @@ fn page_at(epoch: u64) -> Event {
     }
 }
 
+/// The page that answers the read the pane is waiting for lands: the pane is current.
+fn land_and_be_current(state: &mut State) {
+    land(state);
+    assert!(state.agent("c1").unwrap().is_current());
+}
+
 /// The page that answers the read the pane is waiting for now.
 fn land(state: &mut State) {
     let epoch = state.agent("c1").unwrap().read_epoch();
@@ -187,16 +193,10 @@ fn a_session_the_engine_loads_again_is_read_again_before_a_followed_pane_is_curr
     let mut state = followed_and_read();
     // The replay replaces the stored transcript with messages of other ids: what the page brings
     // is not news, so the view is not current until it lands.
-    let effects = note(
-        &mut state,
-        EventName::PaneSessionStarted,
-        json!({"harness": "claude", "version": "1", "sessionId": "s2", "generation": 2,
-            "options": []}),
-    );
+    let effects = session_started(&mut state);
     assert!(effects.contains(&ask(&state)));
     assert!(!state.agent("c1").unwrap().is_current());
-    land(&mut state);
-    assert!(state.agent("c1").unwrap().is_current());
+    land_and_be_current(&mut state);
 }
 
 fn failed() -> Event {
@@ -314,8 +314,7 @@ fn a_read_asked_before_a_session_replay_and_landing_after_it_does_not_cover_the_
     // A lands with what the pane held before the replay: it is not the page that covers it.
     state.apply(page_at(before));
     assert!(!state.agent("c1").unwrap().is_current());
-    land(&mut state);
-    assert!(state.agent("c1").unwrap().is_current());
+    land_and_be_current(&mut state);
 }
 
 #[test]

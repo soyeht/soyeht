@@ -14,24 +14,19 @@ use soyeht_protocol::{
 /// something.
 pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
     Ok(match command {
-        Command::LoadTranscript { pane_id, epoch } => {
+        Command::LoadTranscript { pane_id, .. } | Command::LoadOlder { pane_id, .. } => {
             let page = serde_json::from_value::<PaneTranscriptResult>(result)?;
+            // The newest page covers a read, asked for at the epoch the command carries.
+            let (newest, epoch) = match command {
+                Command::LoadTranscript { epoch, .. } => (true, *epoch),
+                _ => (false, 0),
+            };
             Some(Event::Transcript {
                 pane_id: pane_id.clone(),
                 items: page.items,
                 next_cursor: page.next_cursor,
-                newest: true,
-                epoch: *epoch,
-            })
-        }
-        Command::LoadOlder { pane_id, .. } => {
-            let page = serde_json::from_value::<PaneTranscriptResult>(result)?;
-            Some(Event::Transcript {
-                pane_id: pane_id.clone(),
-                items: page.items,
-                next_cursor: page.next_cursor,
-                newest: false,
-                epoch: 0,
+                newest,
+                epoch,
             })
         }
         Command::LoadTask { .. } => Some(Event::Task(TaskUpdate::Detail(Box::new(
