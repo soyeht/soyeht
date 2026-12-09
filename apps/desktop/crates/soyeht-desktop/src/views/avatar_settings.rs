@@ -1,26 +1,27 @@
 //! The avatar screen of a workspace, as the Mac's sheet draws it (ADR 0166 section 3): the title,
 //! the sections in the order of the design (picture, agent, hearing, voice, persona), and the bar
 //! with Cancel and Save. What it says and decides is `soyeht_client::avatar_settings`; the hearing
-//! and the voice are `avatar_voice_sections`.
+//! and the voice are `avatar_voice_sections`; what the window keeps and what a click does is
+//! `avatar_settings_ui`.
 
 use super::{
     avatar_voice_sections as voice,
+    form_fields::{editor, label, single_line},
     harness_menu::{Pick, Picker},
     menus,
+    option_row::{Detail, choice_row, detail_rows},
     prelude::*,
     sheet,
-    ui::{caption, field_well, option_pill},
+    ui::caption,
 };
 use crate::{
-    avatar_settings_ui::{AvatarSheetUi, Choice},
-    composer_field::ComposerField,
+    avatar_settings_ui::{self as ui_state, AvatarSheetUi, Choice},
     theme::{Palette, layout, pane_interior, space, type_scale},
 };
-use gpui::{Entity, ImageFormat, ImageSource, StyledImage, img};
-use soyeht_client::avatar_settings::{Choices, Facts, Sheet};
+use gpui::{ImageFormat, ImageSource, ObjectFit, StyledImage, img};
+use soyeht_client::avatar_settings::{Facts, Sheet};
 use soyeht_protocol::{Avatar, limits};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 const TITLE: &str = "Avatar";
 const SUBTITLE: &str =
@@ -35,225 +36,151 @@ pub(super) struct Drawing<'a> {
     pub ui: &'a AvatarSheetUi,
 }
 
-impl Workbench {
-    /// The sheet while an avatar screen is open, drawn over the whole window.
-    pub(super) fn avatar_settings_sheet(
-        &mut self,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.avatar_settings_shown() {
-            return None;
-        }
-        self.sync_avatar_fields(cx);
-        let choices: Arc<Choices> = self.avatar_choices();
-        let (width, height) =
-            super::trust_prompt::sheet_extent((self.window.width, self.window.height));
-        let drawing = Drawing {
-            palette,
-            sheet: self.state.avatar_settings()?,
-            facts: self.state.avatar_facts(&choices),
-            ui: self.avatar_ui.as_ref()?,
-        };
-        let body = column()
-            .gap(px(space::X14))
-            .child(self.picture_section(&drawing, cx))
-            .child(self.agent_section(&drawing, cx))
-            .child(voice::hearing_section(&drawing, cx))
-            .child(voice::voice_section(&drawing, cx))
-            .child(persona_section(&drawing, cx));
-        // The header and the bar stay; the sections between them scroll.
-        let card = sheet::card(palette, "avatar-settings")
-            .w(px(width))
-            .max_h(px(height))
-            .text_color(rgb(palette.ink))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(sheet::header(
-                palette,
-                TITLE,
-                SUBTITLE,
-                close_button("avatar-settings-close", palette).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.close_avatar_settings(cx);
-                    },
-                )),
-            ))
-            .child(
-                div()
-                    .id("avatar-settings-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
-            .child(bar(&drawing, cx));
-        Some(
-            sheet::centered_layer()
-                .id("avatar-settings-overlay")
-                .occlude()
-                .child(card)
-                .into_any_element(),
+/// The sheet while an avatar screen is open, drawn over the whole window.
+pub(super) fn sheet(
+    wb: &mut Workbench,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Option<AnyElement> {
+    if !ui_state::shown(wb) {
+        return None;
+    }
+    ui_state::sync_fields(wb, cx);
+    let choices = ui_state::choices(wb);
+    let (width, height) = super::trust_prompt::sheet_extent((wb.window.width, wb.window.height));
+    let drawing = Drawing {
+        palette,
+        sheet: wb.state.avatar_settings()?,
+        facts: wb.state.avatar_facts(&choices),
+        ui: wb.avatar_ui.as_ref()?,
+    };
+    let body = column()
+        .gap(px(space::X14))
+        .child(picture_section(&drawing, cx))
+        .child(agent_section(wb, &drawing, cx))
+        .child(voice::hearing_section(&drawing, cx))
+        .child(voice::voice_section(&drawing, cx))
+        .child(persona_section(&drawing, cx));
+    let close = close_button("avatar-settings-close", palette)
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| ui_state::close(this, cx)));
+    // The header and the bar stay; the sections between them scroll.
+    let card = sheet::card(palette, "avatar-settings")
+        .w(px(width))
+        .max_h(px(height))
+        .text_color(rgb(palette.ink))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(sheet::header(palette, TITLE, SUBTITLE, close))
+        .child(
+            div()
+                .id("avatar-settings-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body),
         )
-    }
+        .child(bar(&drawing, cx));
+    Some(
+        sheet::centered_layer()
+            .id("avatar-settings-overlay")
+            .occlude()
+            .child(card)
+            .into_any_element(),
+    )
+}
 
-    /// The avatars of the library with their faces, the way in for a new picture, and the name.
-    fn picture_section(&self, drawing: &Drawing, cx: &mut Context<Self>) -> Div {
-        let Drawing {
-            palette,
-            sheet,
-            facts,
-            ui,
-        } = drawing;
-        let selected = sheet.selected(facts);
-        let mut tiles: Vec<AnyElement> = facts
-            .avatars
-            .iter()
-            .map(|avatar| {
-                let chosen = selected.is_some_and(|known| known.avatar_id == avatar.avatar_id);
-                let key = avatar.avatar_id.clone();
-                let tile = tile(palette, avatar, ui, chosen);
-                menus::on_pick(tile, cx, move |this, cx| {
-                    let choices = this.avatar_choices();
-                    if let Some(chosen) = this
-                        .state
-                        .avatar_facts(&choices)
-                        .avatars
-                        .iter()
-                        .find(|avatar| avatar.avatar_id == key)
-                        .cloned()
-                    {
-                        this.choose_in_avatar_settings(cx, |sheet, choices| {
-                            sheet.select(&chosen, choices);
-                        });
-                    }
-                })
+/// The avatars of the library with their faces, the way in for a new picture, and the name.
+fn picture_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
+    let d = drawing;
+    let (palette, sheet, facts, ui) = (d.palette, d.sheet, &d.facts, d.ui);
+    let selected = sheet.selected(facts);
+    let mut tiles: Vec<AnyElement> = facts
+        .avatars
+        .iter()
+        .map(|avatar| {
+            let chosen = selected.is_some_and(|known| known.avatar_id == avatar.avatar_id);
+            let picked = avatar.clone();
+            let tile = tile(palette, avatar, ui, chosen);
+            menus::on_pick(tile, cx, move |this, cx| {
+                ui_state::choose(this, cx, |sheet, choices| sheet.select(&picked, choices));
             })
-            .collect();
-        tiles.push(upload_tile(palette, ui.uploading, cx));
-        let mut section =
-            group(palette, "Picture").child(row().flex_wrap().gap(px(space::X10)).children(tiles));
-        if ui.uploading || sheet.intake.picture.is_some() {
-            section = section.child(upload_form(drawing, cx));
-        }
-        if selected.is_some() {
-            section = section.child(small(palette, "Name")).child(text_well(
-                palette,
-                &ui.name,
-                layout::TASK_FIELD_HEIGHT,
-            ));
-        }
-        section
+        })
+        .collect();
+    tiles.push(upload_tile(palette, ui.uploading, cx));
+    let mut section =
+        group(palette, "Picture").child(row().flex_wrap().gap(px(space::X10)).children(tiles));
+    if ui.uploading || sheet.intake.picture.is_some() {
+        section = section.child(upload_form(drawing, cx));
     }
+    if selected.is_some() {
+        section = section
+            .child(small(palette, "Name"))
+            .child(single_line(palette, &ui.name));
+    }
+    section
+}
 
-    /// "Thinks with", "Model" and "Effort": the agent the avatar's conversation runs on.
-    fn agent_section(&self, drawing: &Drawing, cx: &mut Context<Self>) -> Div {
-        let Drawing {
-            palette, sheet, ui, ..
-        } = drawing;
-        let harness = &sheet.draft.harness;
-        let catalogue = self.state.catalogue(harness);
-        let agent_name = self
-            .state
-            .harness_name(harness)
-            .unwrap_or("Choose an agent")
-            .to_owned();
-        let mut section = group(palette, "Agent").child(choice_row(
-            palette,
-            "avatar-agent",
-            (Icon::Cpu, "Thinks with"),
-            agent_name,
-            ui.choice == Some(Choice::Agent),
-            Choice::Agent,
-            cx,
-        ));
-        if ui.choice == Some(Choice::Agent) {
-            let pick: Pick = Rc::new(|this, id, cx| this.choose_avatar_agent(id, cx));
-            let picker = Picker {
-                chosen: Some(harness.as_str()),
-                ..Picker::default()
-            };
-            section = section.child(menus::list(self.harness_rows(picker, palette, &pick, cx)));
-        }
-        let Some(catalogue) = catalogue else {
-            return section;
+/// "Thinks with", "Model" and "Effort": the agent the avatar's conversation runs on.
+fn agent_section(wb: &Workbench, drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
+    let (palette, sheet, ui) = (drawing.palette, drawing.sheet, drawing.ui);
+    let harness = sheet.draft.harness.as_str();
+    let agent_name = wb.state.harness_name(harness).unwrap_or("Choose an agent");
+    let mut section = group(palette, "Agent").child(choice_row(
+        palette,
+        "avatar-agent",
+        (Icon::Cpu, "Thinks with"),
+        agent_name.to_owned(),
+        ui.choice == Some(Choice::Agent),
+        Choice::Agent,
+        cx,
+    ));
+    if ui.choice == Some(Choice::Agent) {
+        let pick: Pick = Rc::new(ui_state::choose_agent);
+        let picker = Picker {
+            chosen: Some(harness),
+            ..Picker::default()
         };
-        if !catalogue.models.is_empty() {
-            let name = catalogue
-                .models
-                .iter()
-                .find(|model| model.id == sheet.draft.model)
-                .map_or("Default".to_owned(), |model| model.name.clone());
-            section = section.child(choice_row(
-                palette,
-                "avatar-model",
-                (Icon::Cpu, "Model"),
-                name,
-                ui.choice == Some(Choice::Model),
-                Choice::Model,
-                cx,
-            ));
-            if ui.choice == Some(Choice::Model) {
-                let options = catalogue
-                    .models
-                    .iter()
-                    .map(|model| (model.id.clone(), model.name.clone()));
-                section = section.child(options_list(
-                    palette,
-                    "avatar-model",
-                    &sheet.draft.model,
-                    options,
-                    cx,
-                    |sheet, id| {
-                        id.clone_into(&mut sheet.draft.model);
-                    },
-                ));
-            }
-        }
-        if let Some(effort) = catalogue.effort_option()
-            && !effort.options.is_empty()
-        {
-            let name = effort
-                .options
-                .iter()
-                .find(|choice| choice.value == sheet.draft.effort)
-                .map_or("Default".to_owned(), |choice| choice.name.clone());
-            section = section.child(choice_row(
-                palette,
-                "avatar-effort",
-                (Icon::Cpu, "Effort"),
-                name,
-                ui.choice == Some(Choice::Effort),
-                Choice::Effort,
-                cx,
-            ));
-            if ui.choice == Some(Choice::Effort) {
-                let options = effort
-                    .options
-                    .iter()
-                    .map(|choice| (choice.value.clone(), choice.name.clone()));
-                section = section.child(options_list(
-                    palette,
-                    "avatar-effort",
-                    &sheet.draft.effort,
-                    options,
-                    cx,
-                    |sheet, id| {
-                        id.clone_into(&mut sheet.draft.effort);
-                    },
-                ));
-            }
-        }
-        section
+        section = section.child(menus::list(wb.harness_rows(picker, palette, &pick, cx)));
     }
+    let Some(catalogue) = wb.state.catalogue(harness) else {
+        return section;
+    };
+    let models = Detail {
+        key: "avatar-model",
+        title: (Icon::Cpu, "Model"),
+        choice: Choice::Model,
+        chosen: &sheet.draft.model,
+        first: Some("Default"),
+        entries: catalogue
+            .models
+            .iter()
+            .map(|model| (model.id.clone(), model.name.clone()))
+            .collect(),
+        set: |sheet, id| id.clone_into(&mut sheet.draft.model),
+    };
+    let efforts = catalogue.effort_option().map(|effort| Detail {
+        key: "avatar-effort",
+        title: (Icon::Cpu, "Effort"),
+        choice: Choice::Effort,
+        chosen: &sheet.draft.effort,
+        first: Some("Default"),
+        entries: effort
+            .options
+            .iter()
+            .map(|choice| (choice.value.clone(), choice.name.clone()))
+            .collect(),
+        set: |sheet, id| id.clone_into(&mut sheet.draft.effort),
+    });
+    for detail in [Some(models), efforts].into_iter().flatten() {
+        section = detail_rows(section, drawing, detail, cx);
+    }
+    section
 }
 
 /// A heading and what goes under it, the rhythm of every section of the screen.
 pub(super) fn group(palette: &Palette, title: &str) -> Div {
-    column().gap(px(space::X8)).child(
-        chrome_text(FontWeight::BOLD, type_scale::SMALL)
-            .text_color(rgb(palette.muted))
-            .child(SharedString::from(title.to_uppercase())),
-    )
+    column()
+        .gap(px(space::X8))
+        .child(label(palette, &title.to_uppercase()))
 }
 
 /// A line of small text in the secondary ink.
@@ -261,64 +188,13 @@ pub(super) fn small(palette: &Palette, text: &str) -> Div {
     caption(palette).child(SharedString::from(text.to_owned()))
 }
 
-/// A text field in a well.
-pub(super) fn text_well(palette: &Palette, field: &Entity<ComposerField>, height: f32) -> Div {
-    field_well(palette, field, height)
-        .px(px(space::X14))
-        .flex()
-        .items_center()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(type_scale::LABEL))
-        .child(field.clone())
-}
-
-/// A label on the left and, on the right, what is chosen: the pill opens the choices under it.
-pub(super) fn choice_row(
-    palette: &'static Palette,
-    key: &'static str,
-    (glyph, title): (Icon, &str),
-    value: String,
-    open: bool,
-    choice: Choice,
-    cx: &mut Context<Workbench>,
-) -> Div {
-    row()
-        .gap(px(space::X10))
-        .child(
-            chrome_text(FontWeight::SEMIBOLD, type_scale::CONTROL)
-                .text_color(rgb(palette.secondary))
-                .flex_1()
-                .child(SharedString::from(title.to_owned())),
-        )
-        .child(
-            option_pill(palette, key, glyph, SharedString::from(value), open).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.toggle_avatar_choice(choice, cx);
-                }),
-            ),
-        )
-}
-
-/// The rows of a list of `(id, name)` with the one at `chosen` marked and a "Default" first; a
-/// click chooses with `set`.
-pub(super) fn options_list(
-    palette: &'static Palette,
-    key: &'static str,
-    chosen: &str,
-    options: impl Iterator<Item = (String, String)>,
-    cx: &mut Context<Workbench>,
-    set: fn(&mut Sheet, &str),
-) -> Div {
-    let all = std::iter::once((String::new(), "Default".to_owned())).chain(options);
-    menus::list(
-        all.map(|(id, name)| {
-            let item = menus::item(palette, &format!("{key}-{id}"), name, id == chosen);
-            menus::on_pick(item, cx, move |this, cx| {
-                this.choose_in_avatar_settings(cx, |sheet, _| set(sheet, &id));
-            })
-        })
-        .collect(),
-    )
+/// A line of small text in `color`.
+pub(super) fn caption_in(text: &str, color: u32) -> Div {
+    div()
+        .min_w_0()
+        .text_size(px(type_scale::CAPTION))
+        .text_color(rgb(color))
+        .child(SharedString::from(text.to_owned()))
 }
 
 /// One avatar of the picker: its face, or its initial when this device has none.
@@ -333,13 +209,9 @@ fn tile(
         Some(file) => img(file)
             .size(px(side))
             .rounded(px(pane_interior::CARD_RADIUS))
-            .object_fit(gpui::ObjectFit::Cover)
+            .object_fit(ObjectFit::Cover)
             .into_any_element(),
-        None => div()
-            .size(px(side))
-            .flex()
-            .items_center()
-            .justify_center()
+        None => centered(side)
             .text_size(px(type_scale::SUBHEADING))
             .text_color(rgb(palette.secondary))
             .child(
@@ -360,15 +232,18 @@ fn tile(
     )
 }
 
+/// A square with its content in the middle.
+fn centered(side: f32) -> Div {
+    div().size(px(side)).flex().items_center().justify_center()
+}
+
 /// The "Upload" tile that opens the form for a new picture.
 fn upload_tile(palette: &'static Palette, open: bool, cx: &mut Context<Workbench>) -> AnyElement {
-    let side = layout::AVATAR_THUMBNAIL_SIZE;
-    let plus = div()
-        .size(px(side))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(Icon::Plus, type_scale::SUBHEADING, palette.secondary));
+    let plus = centered(layout::AVATAR_THUMBNAIL_SIZE).child(icon(
+        Icon::Plus,
+        type_scale::SUBHEADING,
+        palette.secondary,
+    ));
     let tile = tile_frame(
         palette,
         "avatar-upload".to_owned(),
@@ -393,6 +268,7 @@ fn tile_frame(
     chosen: bool,
 ) -> gpui::Stateful<Div> {
     let side = layout::AVATAR_THUMBNAIL_SIZE;
+    let edge = if chosen { palette.accent } else { palette.well };
     column()
         .id(SharedString::from(key))
         .gap(px(space::X4))
@@ -405,76 +281,78 @@ fn tile_frame(
                 .overflow_hidden()
                 .bg(rgb(palette.well))
                 .border_2()
-                .border_color(rgb(if chosen { palette.accent } else { palette.well }))
+                .border_color(rgb(edge))
                 .child(face),
         )
-        .child(
-            div()
-                .truncate()
-                .text_size(px(type_scale::CAPTION))
-                .text_color(rgb(palette.ink))
-                .child(SharedString::from(title.to_owned())),
-        )
+        .child(caption_in(title, palette.ink).truncate())
+}
+
+/// A button of the sheet's footers that does nothing, dimmed, while `enabled` is false.
+fn action_button(
+    palette: &'static Palette,
+    key: &'static str,
+    (text, primary, enabled): (&'static str, bool, bool),
+    cx: &mut Context<Workbench>,
+    act: fn(&mut Workbench, &mut Context<Workbench>),
+) -> gpui::Stateful<Div> {
+    sheet::button(palette, key.into(), primary)
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| act(this, cx)))
+        })
+        .when(!enabled, |button| {
+            button.opacity(pane_interior::DISABLED_OPACITY)
+        })
+        .child(text)
 }
 
 /// "Upload a picture": choose a file, name it, add it.
 fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
-    let Drawing {
-        palette,
-        sheet,
-        facts,
-        ui,
-    } = drawing;
+    let d = drawing;
+    let (palette, sheet, facts, ui) = (d.palette, d.sheet, &d.facts, d.ui);
     let intake = &sheet.intake;
     let blocker = sheet.intake_blocker(facts.avatars.len());
-    let choose = sheet::button(
+    let chosen = intake.picture.is_some();
+    let choose = action_button(
         palette,
-        "avatar-upload-choose".into(),
-        intake.picture.is_none(),
-    )
-    .cursor_pointer()
-    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_avatar_picture(cx)))
-    .child(if intake.picture.is_none() {
-        "Choose a picture"
-    } else {
-        "Choose another"
-    });
+        "avatar-upload-choose",
+        (
+            if chosen {
+                "Choose another"
+            } else {
+                "Choose a picture"
+            },
+            !chosen,
+            true,
+        ),
+        cx,
+        ui_state::pick_picture,
+    );
     let face = intake.face.as_ref().map(|bytes| {
-        img(ImageSource::Image(Arc::new(gpui::Image::from_bytes(
-            ImageFormat::Png,
-            bytes.clone(),
-        ))))
-        .size(px(layout::AVATAR_THUMBNAIL_SIZE))
-        .rounded(px(pane_interior::CARD_RADIUS))
-        .object_fit(gpui::ObjectFit::Cover)
+        let png = gpui::Image::from_bytes(ImageFormat::Png, bytes.clone());
+        img(ImageSource::Image(Arc::new(png)))
+            .size(px(layout::AVATAR_THUMBNAIL_SIZE))
+            .rounded(px(pane_interior::CARD_RADIUS))
+            .object_fit(ObjectFit::Cover)
     });
     let can_add = blocker.is_none() && !intake.working;
-    let add = sheet::button(palette, "avatar-upload-add".into(), can_add)
-        .when(can_add, |button| {
-            button
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_avatar_picture(cx)))
-        })
-        .when(!can_add, |button| {
-            button.opacity(pane_interior::DISABLED_OPACITY)
-        })
-        .child("Add to library");
+    let add = action_button(
+        palette,
+        "avatar-upload-add",
+        ("Add to library", can_add, can_add),
+        cx,
+        ui_state::add_picture,
+    );
+    let why = chosen
+        .then(|| blocker.map(|text| small(palette, &text)))
+        .flatten();
     column()
         .gap(px(space::X8))
         .child(row().gap(px(space::X10)).children(face).child(choose))
         .child(small(palette, "Name of the new avatar"))
-        .child(text_well(
-            palette,
-            &ui.upload_name,
-            layout::TASK_FIELD_HEIGHT,
-        ))
-        .child(
-            row().gap(px(space::X10)).child(add).children(
-                (intake.picture.is_some())
-                    .then(|| blocker.map(|text| small(palette, &text)))
-                    .flatten(),
-            ),
-        )
+        .child(single_line(palette, &ui.upload_name))
+        .child(row().gap(px(space::X10)).child(add).children(why))
         .children(
             intake
                 .failure
@@ -484,21 +362,11 @@ fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
         .child(small(palette, PICTURE_KEPT))
 }
 
-/// A line of small text in `color`.
-pub(super) fn caption_in(text: &str, color: u32) -> Div {
-    div()
-        .min_w_0()
-        .text_size(px(type_scale::CAPTION))
-        .text_color(rgb(color))
-        .child(SharedString::from(text.to_owned()))
-}
-
 /// The persona: plain text for how the avatar speaks, with its size and the suggested text.
 fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
-    let Drawing {
-        palette, sheet, ui, ..
-    } = drawing;
+    let (palette, sheet, ui) = (drawing.palette, drawing.sheet, drawing.ui);
     let used = sheet.draft.persona.chars().count();
+    let over = used > limits::AVATAR_PERSONA_CHARS;
     let suggest = (!sheet.persona_is_suggestion()).then(|| {
         row()
             .id("avatar-persona-suggest")
@@ -508,24 +376,24 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
             .child("Use the suggested text")
             .own_press()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.choose_in_avatar_settings(cx, |sheet, _| sheet.use_suggested_persona());
+                ui_state::choose(this, cx, |sheet, _| sheet.use_suggested_persona());
             }))
     });
-    group(palette, "Persona")
-        .child(
-            field_well(palette, &ui.persona, layout::TASK_EDITOR_HEIGHT)
-                .px(px(space::X10))
-                .py(px(space::X8))
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(type_scale::CAPTION))
-                .child(ui.persona.clone()),
-        )
+    let size = format!("{used} of {}", limits::AVATAR_PERSONA_CHARS);
+    column()
+        .gap(px(space::X8))
+        .child(editor(
+            palette,
+            "PERSONA",
+            &ui.persona,
+            layout::TASK_EDITOR_HEIGHT,
+        ))
         .child(
             row()
                 .gap(px(space::X10))
                 .child(caption_in(
-                    &format!("{used} of {}", limits::AVATAR_PERSONA_CHARS),
-                    if used > limits::AVATAR_PERSONA_CHARS {
+                    &size,
+                    if over {
                         palette.danger()
                     } else {
                         palette.muted
@@ -538,41 +406,36 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
 
 /// The line that says what stops Save or what failed, with Cancel and Save.
 fn bar(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
-    let Drawing {
-        palette,
-        sheet,
-        facts,
-        ..
-    } = drawing;
-    let status = sheet.status_text(facts);
+    let (palette, sheet, facts) = (drawing.palette, drawing.sheet, &drawing.facts);
     let failed = sheet.failure.is_some();
+    let status = sheet.status_text(facts);
     let can_save = sheet.can_save(facts);
-    let cancel = sheet::button(palette, "avatar-settings-cancel".into(), false)
-        .cursor_pointer()
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_avatar_settings(cx)))
-        .child("Cancel");
-    let save = sheet::button(palette, "avatar-settings-save".into(), can_save)
-        .when(can_save, |button| {
-            button
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_avatar_settings(cx)))
-        })
-        .when(!can_save, |button| {
-            button.opacity(pane_interior::DISABLED_OPACITY)
-        })
-        .child("Save");
+    let cancel = action_button(
+        palette,
+        "avatar-settings-cancel",
+        ("Cancel", false, true),
+        cx,
+        ui_state::close,
+    );
+    let save = action_button(
+        palette,
+        "avatar-settings-save",
+        ("Save", can_save, can_save),
+        cx,
+        ui_state::save,
+    );
+    let tone = if failed {
+        palette.danger()
+    } else {
+        palette.secondary
+    };
+    let line = div()
+        .flex_1()
+        .min_w_0()
+        .children(status.map(|text| caption_in(&text, tone)));
     row()
         .gap(px(space::X10))
-        .child(div().flex_1().min_w_0().children(status.map(|text| {
-            caption_in(
-                &text,
-                if failed {
-                    palette.danger()
-                } else {
-                    palette.secondary
-                },
-            )
-        })))
+        .child(line)
         .child(cancel)
         .child(save)
 }

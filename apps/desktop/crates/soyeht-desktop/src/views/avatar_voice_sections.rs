@@ -4,15 +4,16 @@
 //! `voice_choices` makes it; this knows no provider by name.
 
 use super::{
-    avatar_settings::{Drawing, caption_in, choice_row, group, small},
+    avatar_settings::{Drawing, caption_in, group, small},
     menus,
+    option_row::{Detail, detail_rows},
     prelude::*,
 };
 use crate::{
-    avatar_settings_ui::Choice,
-    theme::{Palette, pane_interior, space, type_scale},
+    avatar_settings_ui::{self as ui_state, Choice},
+    theme::{Palette, desktop, pane_interior, space, type_scale},
 };
-use soyeht_client::avatar_settings::ProviderRow;
+use soyeht_client::avatar_settings::{Choices, ProviderRow, Sheet};
 
 /// Under each list of choices: the lists show what works now.
 const MORE_CHOICES: &str = "Only what works on this device is listed. Install a model in Preferences, under Voice, for more.";
@@ -24,143 +25,108 @@ const MODEL_NOT_READY: &str =
 /// The language the provider chooses by itself.
 const AUTOMATIC: &str = "Automatic";
 
+/// What the two lists differ in: their title, what a click chooses and the row under them.
+struct Providers<'a> {
+    title: &'static str,
+    kind: &'static str,
+    rows: Vec<ProviderRow>,
+    chosen: &'a str,
+    pick: fn(&mut Sheet, &str, &Choices),
+}
+
 /// How the avatar hears: the recognizers of the catalogue, the language of the chosen one.
 pub(super) fn hearing_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
-    let Drawing {
-        palette,
-        sheet,
-        facts,
-        ui,
-    } = drawing;
+    let (sheet, facts) = (drawing.sheet, &drawing.facts);
     let chosen = sheet.draft.hearing_provider.as_str();
-    let mut section = group(palette, "Hearing");
-    for row in facts.choices.hearing_choices(chosen) {
-        let id = row.id.clone();
-        section = section.child(provider_card(
-            palette,
-            "avatar-hearing",
-            &row,
-            row.id == chosen,
-            cx,
-            move |this, cx| {
-                this.choose_in_avatar_settings(cx, |sheet, choices| {
-                    sheet.choose_hearing(&id, choices)
-                });
-            },
-        ));
-    }
-    section = section.child(small(palette, MORE_CHOICES));
+    let section = providers(
+        drawing,
+        Providers {
+            title: "Hearing",
+            kind: "avatar-hearing",
+            rows: facts.choices.hearing_choices(chosen),
+            chosen,
+            pick: Sheet::choose_hearing,
+        },
+        cx,
+    );
     let languages = facts
         .choices
         .hearing_option(chosen)
         .map(|option| option.languages.clone())
         .unwrap_or_default();
-    if languages.is_empty() {
-        return section;
-    }
-    let value = if sheet.draft.hearing_language.is_empty() {
-        AUTOMATIC.to_owned()
-    } else {
-        sheet.draft.hearing_language.clone()
+    let language = Detail {
+        key: "avatar-hearing-language",
+        title: (Icon::Mic, "Language"),
+        choice: Choice::Language,
+        chosen: &sheet.draft.hearing_language,
+        first: Some(AUTOMATIC),
+        entries: languages
+            .into_iter()
+            .map(|tag| (tag.clone(), tag))
+            .collect(),
+        set: |sheet, tag| tag.clone_into(&mut sheet.draft.hearing_language),
     };
-    section = section.child(choice_row(
-        palette,
-        "avatar-hearing-language",
-        (Icon::Mic, "Language"),
-        value,
-        ui.choice == Some(Choice::Language),
-        Choice::Language,
-        cx,
-    ));
-    if ui.choice == Some(Choice::Language) {
-        let rows = std::iter::once((String::new(), AUTOMATIC.to_owned()))
-            .chain(languages.into_iter().map(|tag| (tag.clone(), tag)))
-            .map(|(tag, name)| {
-                let item = menus::item(
-                    palette,
-                    &format!("avatar-language-{tag}"),
-                    name,
-                    tag == sheet.draft.hearing_language,
-                );
-                menus::on_pick(item, cx, move |this, cx| {
-                    this.choose_in_avatar_settings(cx, |sheet, _| {
-                        tag.clone_into(&mut sheet.draft.hearing_language);
-                    });
-                })
-            })
-            .collect();
-        section = section.child(menus::list(rows));
-    }
-    section
+    detail_rows(section, drawing, language, cx)
 }
 
 /// How the avatar speaks: the synthesizers of the catalogue, and the voice of the chosen one.
 pub(super) fn voice_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
-    let Drawing {
-        palette,
-        sheet,
-        facts,
-        ui,
-    } = drawing;
+    let (sheet, facts) = (drawing.sheet, &drawing.facts);
     let chosen = sheet.draft.voice_provider.as_str();
-    let mut section = group(palette, "Voice");
-    for row in facts.choices.voice_choices(chosen) {
-        let id = row.id.clone();
-        section = section.child(provider_card(
-            palette,
-            "avatar-voice",
-            &row,
-            row.id == chosen,
-            cx,
-            move |this, cx| {
-                this.choose_in_avatar_settings(cx, |sheet, choices| {
-                    sheet.choose_voice_provider(&id, choices);
-                });
-            },
-        ));
-    }
-    section = section.child(small(palette, MORE_CHOICES));
+    let section = providers(
+        drawing,
+        Providers {
+            title: "Voice",
+            kind: "avatar-voice",
+            rows: facts.choices.voice_choices(chosen),
+            chosen,
+            pick: Sheet::choose_voice_provider,
+        },
+        cx,
+    );
     let voices = facts
         .choices
         .voice_option(chosen)
         .map(|option| option.voices.clone())
         .unwrap_or_default();
-    if voices.is_empty() {
-        return section;
-    }
-    let value = voices
-        .iter()
-        .find(|voice| voice.id == sheet.draft.voice_id)
-        .map_or("Default".to_owned(), |voice| voice.name.clone());
-    section = section.child(choice_row(
-        palette,
-        "avatar-voice-choice",
-        (Icon::Volume, "Voice"),
-        value,
-        ui.choice == Some(Choice::Voice),
-        Choice::Voice,
-        cx,
-    ));
-    if ui.choice == Some(Choice::Voice) {
-        let rows = voices
+    let voice = Detail {
+        key: "avatar-voice-choice",
+        title: (Icon::Volume, "Voice"),
+        choice: Choice::Voice,
+        chosen: &sheet.draft.voice_id,
+        first: None,
+        entries: voices
             .into_iter()
             .map(|voice| {
-                let item = menus::item(
-                    palette,
-                    &format!("avatar-voice-{}", voice.id),
+                (
+                    voice.id,
                     format!("{} \u{b7} {}", voice.name, voice.language),
-                    voice.id == sheet.draft.voice_id,
-                );
-                menus::on_pick(item, cx, move |this, cx| {
-                    this.choose_in_avatar_settings(cx, |sheet, _| {
-                        voice.id.clone_into(&mut sheet.draft.voice_id);
-                    });
-                })
+                )
             })
-            .collect();
-        section = section.child(menus::list(rows));
+            .collect(),
+        set: |sheet, id| id.clone_into(&mut sheet.draft.voice_id),
+    };
+    detail_rows(section, drawing, voice, cx)
+}
+
+/// A titled list of providers, with the sentence that says what it lists.
+fn providers(drawing: &Drawing, list: Providers, cx: &mut Context<Workbench>) -> Div {
+    let palette = drawing.palette;
+    let mut section = group(palette, list.title);
+    for row in &list.rows {
+        let (id, pick) = (row.id.clone(), list.pick);
+        section = section.child(provider_card(
+            palette,
+            list.kind,
+            row,
+            row.id == list.chosen,
+            cx,
+            move |this, cx| {
+                ui_state::choose(this, cx, |sheet, choices| pick(sheet, &id, choices));
+            },
+        ));
     }
-    section
+    section.child(small(palette, MORE_CHOICES))
 }
 
 /// One provider: a mark of whether it is the chosen one, its name and what it is, then what the
@@ -173,18 +139,14 @@ fn provider_card(
     cx: &mut Context<Workbench>,
     pick: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
-    let mark = icon(
-        if chosen { Icon::Check } else { Icon::Circle },
-        crate::theme::desktop::INLINE_GLYPH,
-        if chosen {
-            palette.accent
-        } else {
-            palette.secondary
-        },
-    );
+    let mark = if chosen {
+        (Icon::Check, palette.accent)
+    } else {
+        (Icon::Circle, palette.secondary)
+    };
     let usable = row.is_usable();
     let heading = row_frame(palette, format!("{kind}-{}", row.id), usable, chosen)
-        .child(mark)
+        .child(icon(mark.0, desktop::INLINE_GLYPH, mark.1))
         .child(
             column()
                 .flex_1()
@@ -231,10 +193,10 @@ fn row_frame(palette: &Palette, key: String, usable: bool, chosen: bool) -> gpui
         .id(SharedString::from(key))
         .gap(px(space::X10))
         .items_start()
-        .px(px(space::X10))
-        .py(px(space::X6))
         .rounded(px(pane_interior::CARD_RADIUS))
         .text_size(px(type_scale::CONTROL))
+        .px(px(space::X10))
+        .py(px(space::X6))
         .bg(rgb(if chosen { palette.well } else { palette.face }));
     if usable {
         frame.cursor_pointer()

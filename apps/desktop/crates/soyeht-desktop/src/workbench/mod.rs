@@ -268,7 +268,7 @@ impl Workbench {
         self.restore_failed_start(cx);
         self.restore_returned_prompts(cx);
         if library_grew {
-            self.avatar_library_changed(cx);
+            crate::avatar_settings_ui::library_changed(self, cx);
         }
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {

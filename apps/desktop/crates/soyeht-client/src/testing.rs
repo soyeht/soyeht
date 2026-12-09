@@ -128,3 +128,21 @@ pub fn agent_pane(id: &str, workspace: &str, fields: Value) -> Pane {
     value["agent"] = serde_json::to_value(agent_session(fields)).unwrap();
     serde_json::from_value(value).unwrap()
 }
+
+/// An avatar of the library.
+pub fn avatar(id: &str, name: &str) -> soyeht_protocol::Avatar {
+    serde_json::from_value(json!({"avatarId": id, "name": name, "kind": "uploaded",
+        "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z"}))
+    .unwrap()
+}
+
+/// The binding of workspace `w` to the avatar `a1`, at `revision`.
+pub fn binding(revision: &str, persona: &str) -> soyeht_protocol::AvatarBinding {
+    serde_json::from_value(
+        json!({"workspaceId": "w", "avatarId": "a1", "harness": "claude",
+        "persona": persona, "revision": revision,
+        "hearing": {"providerId": "whisper", "language": "pt-BR"},
+        "voice": {"providerId": "kokoro", "voiceId": "af_heart"}}),
+    )
+    .unwrap()
+}

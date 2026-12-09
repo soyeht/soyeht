@@ -161,19 +161,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn avatar(id: &str, name: &str) -> Avatar {
-        serde_json::from_value(json!({"avatarId": id, "name": name, "kind": "uploaded",
-            "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z"}))
-        .unwrap()
-    }
-
-    fn binding(revision: &str, persona: &str) -> AvatarBinding {
-        serde_json::from_value(
-            json!({"workspaceId": "w", "avatarId": "a1", "harness": "claude",
-            "persona": persona, "revision": revision}),
-        )
-        .unwrap()
-    }
+    use crate::testing::{avatar, binding};
 
     fn event(
         id: &str,

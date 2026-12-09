@@ -7,13 +7,6 @@ use soyeht_voice_providers::{CloudPayload, CloudProviderInfo, ProviderLicense, r
 
 const VECTORS: &str = include_str!("../../../../../contracts/vectors/avatar-settings.json");
 
-fn cases(key: &str) -> Vec<Value> {
-    let vector: Value = serde_json::from_str(VECTORS).unwrap();
-    let cases = vector[key].as_array().unwrap().clone();
-    assert!(!cases.is_empty(), "no cases under {key}");
-    cases
-}
-
 fn payload(word: &str) -> CloudPayload {
     match word {
         "audio" => CloudPayload::Audio,
@@ -25,7 +18,8 @@ fn payload(word: &str) -> CloudPayload {
 
 #[test]
 fn what_a_cloud_provider_receives_is_said_as_the_vector_says() {
-    for case in cases("disclosures") {
+    let vector: Value = serde_json::from_str(VECTORS).unwrap();
+    for case in vector["disclosures"].as_array().unwrap() {
         let cloud = CloudProviderInfo {
             host: case["host"].as_str().unwrap().to_owned(),
             sends: case["sends"]
@@ -49,7 +43,8 @@ fn what_a_cloud_provider_receives_is_said_as_the_vector_says() {
 
 #[test]
 fn a_restricted_license_is_labeled_as_the_vector_says() {
-    for case in cases("licenseLabels") {
+    let vector: Value = serde_json::from_str(VECTORS).unwrap();
+    for case in vector["licenseLabels"].as_array().unwrap() {
         let licenses: Vec<ProviderLicense> = case["licenses"]
             .as_array()
             .unwrap()

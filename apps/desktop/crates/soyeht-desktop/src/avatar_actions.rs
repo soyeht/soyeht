@@ -190,7 +190,7 @@ pub(crate) fn open_avatar_settings_of(
         .find(|pane| pane.pane_id == pane_id)
         .map(|pane| pane.workspace_id.clone());
     if let Some(workspace_id) = workspace {
-        wb.open_avatar_settings(&workspace_id, cx);
+        crate::avatar_settings_ui::open(wb, &workspace_id, cx);
     }
 }
 

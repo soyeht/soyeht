@@ -2,29 +2,18 @@
 //! (`contracts/vectors/avatar-settings.json`), and the flow of a save through the replica.
 
 use super::*;
-use crate::{Effect, State, commands::Command as Request, testing, testing::vector};
+use crate::{
+    Effect, State,
+    commands::Command as Request,
+    testing,
+    testing::{avatar, binding, vector},
+};
 use serde_json::json;
-use soyeht_protocol::{Avatar, AvatarBinding, ErrorKind, HarnessInfo};
-
-fn avatar(id: &str, name: &str) -> Avatar {
-    serde_json::from_value(json!({"avatarId": id, "name": name, "kind": "uploaded",
-        "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z"}))
-    .unwrap()
-}
+use soyeht_protocol::{ErrorKind, HarnessInfo};
 
 fn harness(id: &str, available: bool) -> HarnessInfo {
     serde_json::from_value(json!({"id": id, "name": id, "available": available,
         "capabilities": [], "options": [], "authMethods": []}))
-    .unwrap()
-}
-
-fn binding(revision: &str, persona: &str) -> AvatarBinding {
-    serde_json::from_value(
-        json!({"workspaceId": "w", "avatarId": "a1", "harness": "claude",
-        "persona": persona, "revision": revision,
-        "hearing": {"providerId": "whisper", "language": "pt-BR"},
-        "voice": {"providerId": "kokoro", "voiceId": "af_heart"}}),
-    )
     .unwrap()
 }
 
@@ -343,14 +332,20 @@ fn a_save_that_changes_no_name_gives_the_avatar_at_once() {
     assert!(matches!(sent(&effects).as_slice(), [Command::Assign(_)]));
 }
 
-#[test]
-fn a_binding_changed_elsewhere_is_taken_and_the_person_makes_the_change_again() {
+/// A workspace with an avatar whose person changed its persona and chose Save.
+fn saved_with_persona(persona: &str) -> State {
     let mut state = replica(true);
     state.open_avatar_settings("w", &choices());
     edit(&mut state, |sheet, _| {
-        sheet.draft.persona = "Mine.".to_owned()
+        persona.clone_into(&mut sheet.draft.persona)
     });
     state.save_avatar_settings(&choices());
+    state
+}
+
+#[test]
+fn a_binding_changed_elsewhere_is_taken_and_the_person_makes_the_change_again() {
+    let mut state = saved_with_persona("Mine.");
     // Another device bound the workspace meanwhile.
     state.avatars.record_binding(binding("4", "Theirs."));
     let stale = Command::Assign(Box::new(sheet(&state).assignment("3"))).failure(
@@ -378,12 +373,7 @@ fn a_binding_changed_elsewhere_is_taken_and_the_person_makes_the_change_again() 
 
 #[test]
 fn another_refusal_keeps_the_draft_and_says_why() {
-    let mut state = replica(true);
-    state.open_avatar_settings("w", &choices());
-    edit(&mut state, |sheet, _| {
-        sheet.draft.persona = "Mine.".to_owned()
-    });
-    state.save_avatar_settings(&choices());
+    let mut state = saved_with_persona("Mine.");
     let refused = Command::Assign(Box::new(sheet(&state).assignment("3")))
         .failure(&crate::Error::Disconnected);
     state.apply(crate::Event::Avatar(refused));
@@ -391,28 +381,17 @@ fn another_refusal_keeps_the_draft_and_says_why() {
     assert!(sheet(&state).failure.is_some() && can_save(&state));
 }
 
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let image = image::DynamicImage::new_rgb8(width, height);
+/// A plain picture of `width` by `height`, encoded as `format`.
+fn picture(format: image::ImageFormat, width: u32, height: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    image
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
+    image::DynamicImage::new_rgb8(width, height)
+        .write_to(&mut std::io::Cursor::new(&mut bytes), format)
         .unwrap();
     bytes
 }
 
-fn jpeg(width: u32, height: u32) -> Vec<u8> {
-    let image = image::DynamicImage::new_rgb8(width, height);
-    let mut bytes = Vec::new();
-    image
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Jpeg,
-        )
-        .unwrap();
-    bytes
+fn png(width: u32, height: u32) -> Vec<u8> {
+    picture(image::ImageFormat::Png, width, height)
 }
 
 #[test]
@@ -423,7 +402,7 @@ fn a_png_the_engine_takes_is_kept_as_it_is_and_another_picture_becomes_one() {
         (kept.png.as_slice(), kept.width, kept.height),
         (small.as_slice(), 64, 48)
     );
-    let converted = AvatarPicture::prepare(&jpeg(40, 40)).unwrap();
+    let converted = AvatarPicture::prepare(&picture(image::ImageFormat::Jpeg, 40, 40)).unwrap();
     assert_eq!(&converted.png[..8], b"\x89PNG\r\n\x1a\n");
     assert!(kept.face().is_some());
     assert_eq!(

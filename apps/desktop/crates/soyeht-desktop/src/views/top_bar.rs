@@ -518,7 +518,7 @@ impl Workbench {
                 cx,
                 |this, cx| {
                     if let Some(workspace_id) = this.state.selected_workspace_id() {
-                        this.open_avatar_settings(&workspace_id, cx);
+                        crate::avatar_settings_ui::open(this, &workspace_id, cx);
                     }
                 },
             ));
