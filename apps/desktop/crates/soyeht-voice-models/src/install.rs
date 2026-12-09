@@ -101,7 +101,6 @@ impl VoiceModelStore {
     pub fn remove(&self, model: &PinnedModel) -> std::io::Result<()> {
         remove_folder(&self.root.join(model.directory))
     }
-
 }
 
 fn has_size(path: &std::path::Path, size: u64) -> bool {
