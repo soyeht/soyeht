@@ -4,6 +4,11 @@
 //!     cargo run --release -p soyeht-voice-providers --example speech_check -- FOLDER \
 //!         [--install] [--direct] [--stt FILE.wav[:LANGUAGE]]... [--tts "TEXT|VOICE|OUT.wav"]...
 //!
+//! `FOLDER` is the data folder: the store is `FOLDER/models` (which also holds the ONNX Runtime the
+//! avatar build reads) and the keys `FOLDER/keys`. The app's is its engine data folder, so the models
+//! land where the app reads them. (The `install_check` example of `soyeht-voice-models` takes the
+//! store's root itself, `<engine data folder>/models`.)
+//!
 //! `--install` downloads about 370 MB (the models and the ONNX Runtime of this system) and keeps only
 //! what the catalogue pins. With `--direct` the models are loaded straight from the folder, on the
 //! runtime installed there (the same one the avatar build uses); without it they go through the
@@ -23,7 +28,7 @@ use std::time::Instant;
 
 fn usage() -> ExitCode {
     println!(
-        "usage: speech_check FOLDER [--install] [--library LIB] [--stt FILE.wav[:LANGUAGE]]... [--tts \"TEXT|VOICE|OUT.wav\"]..."
+        "usage: speech_check FOLDER [--install] [--direct] [--stt FILE.wav[:LANGUAGE]]... [--tts \"TEXT|VOICE|OUT.wav\"]..."
     );
     ExitCode::FAILURE
 }

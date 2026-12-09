@@ -1,0 +1,219 @@
+//! The Voice panel of Preferences, as the Mac's "On-device models" of the avatar's settings: the models
+//! the voice loop runs on, each with its size, its license and where it is downloaded from before the
+//! person agrees, and an Install, a Cancel and a Remove. Nothing downloads until Install is pressed.
+//! The panel is a stack of groups (`voice_group`); the cloud providers will be another group beside
+//! the models.
+
+use super::cards::{Role, button};
+use super::preferences::page;
+use super::ui::{OwnPress, Typeface, chrome_text, column, id, row};
+use crate::neo;
+use crate::theme::{Palette, desktop, elevation, radius, space, type_scale};
+use crate::voice_models::{Entry, INTRO, Row, State, VoiceModels, offer_line, progress_line};
+use crate::workbench::Workbench;
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div,
+    prelude::*, px, relative, rgb,
+};
+use std::sync::Arc;
+
+const SUMMARY: &str = "What the avatar uses to hear you and to speak, on this device.";
+const NO_MODELS: &str =
+    "Voice models are not available: this window has no folder of its own to keep them in.";
+const NOT_COMMERCIAL: &str = "Research use only";
+
+/// The Voice page: the groups of voice settings, the models first.
+pub(super) fn voice_page(
+    wb: &mut Workbench,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Div {
+    let group = match wb.voice_models.as_ref().map(|models| models.rows()) {
+        Some(rows) => {
+            let cards = rows
+                .iter()
+                .map(|model| model_card(model, palette, cx))
+                .collect();
+            voice_group(palette, "On-device models", INTRO, cards)
+        }
+        None => voice_group(palette, "On-device models", NO_MODELS, Vec::new()),
+    };
+    page(palette, "Voice", Some(SUMMARY), None, column().child(group))
+}
+
+/// A titled group of the Voice panel: its title, a sentence under it, then its cards. The models are the
+/// first group; the cloud providers will be the next.
+pub(super) fn voice_group(
+    palette: &Palette,
+    title: &str,
+    intro: &str,
+    cards: Vec<AnyElement>,
+) -> Div {
+    column()
+        .gap(px(space::X8))
+        .child(heading(title.to_owned()))
+        .child(caption(intro, palette.muted))
+        .children(cards)
+}
+
+/// One model: what it is, its licence, and what its state offers.
+fn model_card(model: &Row, palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyElement {
+    let entry = model.entry;
+    let key = entry.model.id;
+    let status = match &model.state {
+        State::Installing {
+            fraction,
+            cancelling,
+        } => installing(entry, *fraction, *cancelling, palette, cx),
+        State::Installed => installed(entry, palette, cx),
+        State::Failed(reason) => failed(entry, reason, palette, cx),
+        State::NotInstalled => offer(entry, "Install", Role::Primary, palette, cx),
+    };
+    let removal = model
+        .removal_failure
+        .as_ref()
+        .map(|failure| caption(&format!("Could not remove it: {failure}"), palette.danger()));
+    let commercial = entry.model.commercial_use;
+    let licence = if commercial {
+        format!("Licence: {}", entry.model.license)
+    } else {
+        format!("Licence: {} \u{b7} {NOT_COMMERCIAL}", entry.model.license)
+    };
+    card(palette, id("voice-model", key))
+        .child(
+            column()
+                .gap(px(space::X4))
+                .child(heading(format!(
+                    "{} \u{b7} {}",
+                    entry.role.label(),
+                    entry.model.name
+                )))
+                .child(caption(entry.summary, palette.secondary))
+                .children((!commercial).then(|| caption(NOT_COMMERCIAL, palette.warning()))),
+        )
+        .child(status)
+        .children(removal)
+        .child(caption(&licence, palette.muted))
+        .into_any_element()
+}
+
+/// A press of a button of a model: `action` on the models of the window, for `entry`, then a redraw.
+fn pressed(
+    cx: &mut Context<Workbench>,
+    entry: &'static Entry,
+    action: fn(&Arc<VoiceModels>, &'static Entry),
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, _: &ClickEvent, _, cx| {
+        if let Some(models) = this.voice_models.clone() {
+            action(&models, entry);
+        }
+        cx.notify();
+    })
+}
+
+/// A model whose install runs: the bar, and what it says with a Cancel.
+fn installing(
+    entry: &'static Entry,
+    fraction: f32,
+    cancelling: bool,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Div {
+    let key = entry.model.id;
+    let said = progress_line(fraction, entry.model, cancelling);
+    let cancel = button(id("voice-cancel", key), Role::Secondary, "Cancel", palette)
+        .own_press()
+        .on_click(pressed(cx, entry, |models, entry| models.cancel(entry)));
+    column()
+        .gap(px(space::X6))
+        .child(progress_bar(palette, fraction))
+        .child(
+            row()
+                .gap(px(space::X8))
+                .child(caption(&said, palette.muted).flex_1())
+                .child(cancel),
+        )
+}
+
+/// A model that is installed: what that means, and the button that takes it away.
+fn installed(entry: &'static Entry, palette: &'static Palette, cx: &mut Context<Workbench>) -> Div {
+    let key = id("voice-remove", entry.model.id);
+    let remove = button(key, Role::Destructive, "Remove download", palette)
+        .own_press()
+        .on_click(pressed(cx, entry, VoiceModels::remove));
+    row()
+        .gap(px(space::X8))
+        .child(caption("Installed. Works offline.", palette.muted).flex_1())
+        .child(remove)
+}
+
+/// An install that ended badly: why, and a Retry.
+fn failed(
+    entry: &'static Entry,
+    reason: &str,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Div {
+    column()
+        .gap(px(space::X6))
+        .child(caption(reason, palette.danger()))
+        .child(offer(entry, "Retry", Role::Secondary, palette, cx))
+}
+
+/// What a model that is not installed offers: its size and where it comes from, then the button.
+fn offer(
+    entry: &'static Entry,
+    label: &'static str,
+    role: Role,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Div {
+    let key = id("voice-install", entry.model.id);
+    let install = button(key, role, label, palette)
+        .own_press()
+        .on_click(pressed(cx, entry, VoiceModels::install));
+    column()
+        .gap(px(space::X6))
+        .child(caption(&offer_line(entry.model), palette.muted))
+        .child(row().child(install))
+}
+
+/// The bold line over a group or a card.
+fn heading(text: String) -> Div {
+    chrome_text(FontWeight::BOLD, type_scale::BODY).child(SharedString::from(text))
+}
+
+/// A line of small text in `color`.
+fn caption(text: &str, color: u32) -> Div {
+    div()
+        .min_w_0()
+        .chrome()
+        .text_color(rgb(color))
+        .text_size(px(type_scale::CAPTION))
+        .child(SharedString::from(text.to_owned()))
+}
+
+/// The raised card of a model.
+fn card(palette: &Palette, key: SharedString) -> Stateful<Div> {
+    neo::raised(palette, radius::CONTROL, elevation::TASK_CARD)
+        .id(key)
+        .p(px(space::X12))
+        .flex()
+        .flex_col()
+        .gap(px(space::X8))
+}
+
+/// How far an install is: a track on the page's well, filled in the accent.
+fn progress_bar(palette: &Palette, fraction: f32) -> Div {
+    let fill = div()
+        .h_full()
+        .rounded_full()
+        .bg(rgb(palette.accent))
+        .w(relative(fraction.clamp(0.0, 1.0)));
+    div()
+        .bg(rgb(palette.well))
+        .rounded_full()
+        .h(px(desktop::USAGE_BAR_HEIGHT))
+        .w_full()
+        .child(fill)
+}

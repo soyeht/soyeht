@@ -463,6 +463,21 @@ fn every_kind_a_failed_build_can_have_is_one_the_contract_lists() {
 
 /// `soyeht` runs the program that finds faces from beside itself: with no such program next to it,
 /// a build says so with the kind the engine reads, and `check` still answers.
+/// A usage error of the program that builds reaches the person as it is, with no kind of a failed build
+/// (the engine only reads a kind from a build that stopped).
+#[test]
+fn a_usage_error_of_the_build_program_has_no_kind() {
+    let data = Scratch::new("avatar-build-cli");
+    let (ok, _, stderr) = avatar(&data.0, &["build", "--nonsense", "x"], "");
+    assert!(!ok);
+    let said: Value = serde_json::from_str(stderr.trim_end().lines().last().unwrap()).unwrap();
+    assert!(
+        said["error"].as_str().unwrap().contains("--nonsense"),
+        "{stderr}"
+    );
+    assert!(said.get("kind").is_none(), "{stderr}");
+}
+
 #[test]
 fn soyeht_without_its_sibling_program_says_so_with_a_kind() {
     let data = Scratch::new("avatar-build-cli");

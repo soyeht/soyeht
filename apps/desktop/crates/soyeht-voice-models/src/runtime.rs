@@ -66,6 +66,7 @@ impl From<LoadError> for RuntimeError {
             LoadError::Unsupported
             | LoadError::Missing
             | LoadError::Changed
+            | LoadError::Stray
             | LoadError::Refused(_) => Self::Load,
         }
     }

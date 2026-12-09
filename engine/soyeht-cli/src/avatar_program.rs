@@ -55,14 +55,21 @@ pub fn run(
         // build) goes to the person as it was written.
         let (steps, last) = stderr.trim_end().rsplit_once('\n').unwrap_or(("", &stderr));
         pass_on(steps);
-        let said: Value = serde_json::from_str(last).unwrap_or(Value::Null);
+        // A line that says why is kept as it is, with the kind it gave, if any (a usage error has
+        // none). A program that ended with no line that parses (it was killed, it crashed) is a
+        // failed build.
+        if let Ok(said) = serde_json::from_str::<Value>(last) {
+            return Err(Error::AvatarProgram {
+                message: said["error"]
+                    .as_str()
+                    .unwrap_or("the avatar program failed")
+                    .to_owned(),
+                kind: said["kind"].as_str().map(str::to_owned),
+            });
+        }
         return Err(Error::AvatarProgram {
-            message: said["error"]
-                .as_str()
-                .unwrap_or("the avatar program failed")
-                .to_owned(),
-            // A program that ended with no line that says why (it was killed, it crashed) is a failed build.
-            kind: Some(said["kind"].as_str().unwrap_or("build_failed").to_owned()),
+            message: "the avatar program ended with no word on why".to_owned(),
+            kind: Some("build_failed".to_owned()),
         });
     }
     pass_on(&stderr);

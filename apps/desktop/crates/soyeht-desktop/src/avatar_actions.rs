@@ -104,6 +104,7 @@ fn observe_avatar(
     conversation.borrow_mut().observe(Look {
         messages: view.map_or(&[], |view| view.messages()),
         current: view.is_some_and(soyeht_client::agent::AgentView::is_current),
+        epoch: view.map_or(0, soyeht_client::agent::AgentView::read_epoch),
         active_prompt: active,
         config: &avatar.config,
     })
@@ -115,7 +116,7 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Conte
         match step {
             Step::Follow(on) => {
                 if let Some(command) = wb.state.follow_agent(pane_id, on) {
-                    wb.send(command);
+                    wb.send_telling(command);
                 }
             }
             Step::Send { text, spoken } => {

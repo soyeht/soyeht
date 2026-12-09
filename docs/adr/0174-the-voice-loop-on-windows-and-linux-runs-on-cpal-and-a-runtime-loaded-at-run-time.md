@@ -74,6 +74,10 @@ or runs the app, and a person who never turns the voice on would carry them anyw
 - The Windows build is checked for x86-64 and Arm64 without a Windows machine; the Linux build and a real
   capture, playback, install and inference were run on an Arm64 Linux machine (the report of the change says
   what the virtual machines have).
+- The `install_check` example (soyeht-voice-models) installs, loads and asks the models into a store's root; on
+  Windows it is run under another name (a copy called, say, `models_probe.exe`), because the system's installer
+  detection demands elevation for an executable whose name holds "install" (error 740). The `speech_check`
+  example takes the folder above the store's root instead; each says so in its own comment.
 - Echo cancellation is not attempted: the loop is half duplex (`VoiceLoopOptions::half_duplex`), which is
   the launch mode of ADR 0166. A device chooser and the pane, Preferences and notice views that use the loop
   are the window's, and the providers are slice 8b.

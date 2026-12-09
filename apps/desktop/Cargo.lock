@@ -5569,6 +5569,9 @@ dependencies = [
  "soyeht-platform",
  "soyeht-protocol",
  "soyeht-voice",
+ "soyeht-voice-audio",
+ "soyeht-voice-models",
+ "soyeht-voice-providers",
  "soyeht-webview",
 ]
 
@@ -5625,6 +5628,7 @@ dependencies = [
  "icu_properties",
  "serde_json",
  "soyeht-client",
+ "soyeht-platform",
  "soyeht-protocol",
 ]
 

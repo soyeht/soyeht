@@ -12,8 +12,8 @@
 //!
 //! A library that is checked and then opened must be opened as the file that was checked, and must
 //! find what it needs only where the system keeps it, not beside itself: [`held_path`] names the
-//! open file that was read (on Linux through `/proc/self/fd`, so a name swapped after the check
-//! is not what loads, and `$ORIGIN` is not the folder of the library), [`preload_system`] opens the
+//! open file that was read (on Linux through `/proc/self/fd`, so the inode that was hashed is what loads
+//! and a name swapped after the check is not, though the same person can overwrite the file in place, and `$ORIGIN` is not the folder of the library), [`preload_system`] opens the
 //! system libraries a Linux library names as its needs before it, so its `$ORIGIN` run path is never
 //! searched for them, and on Windows only the system folder is searched for what a library imports.
 
@@ -107,11 +107,10 @@ mod system {
         // for a click that nobody sees on the loop's thread: the failure is only returned.
         // SAFETY: reads the error mode of the calling thread.
         let before = unsafe { GetThreadErrorMode() };
-        let mut previous = 0;
-        // SAFETY: sets the error mode of the calling thread (what it had, and this), and `previous`
-        // outlives the call.
+        // SAFETY: sets the error mode of the calling thread (what it had, and this); the previous
+        // mode is known from the read above.
         let changed =
-            unsafe { SetThreadErrorMode(before | SEM_FAILCRITICALERRORS, &mut previous) } != 0;
+            unsafe { SetThreadErrorMode(before | SEM_FAILCRITICALERRORS, ptr::null_mut()) } != 0;
         // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call, the file handle
         // must be null, and the flag is a documented search flag: what the library imports is
         // looked for in the system folder only, never in the library's own folder (a stranger's

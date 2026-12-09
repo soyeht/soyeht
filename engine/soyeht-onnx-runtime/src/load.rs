@@ -87,6 +87,9 @@ pub enum LoadError {
     Missing,
     /// What is installed is not the pinned file, so it is never given to the loader.
     Changed,
+    /// The runtime's folder holds a file that is not part of the runtime (a stray file, or a planted
+    /// one): the runtime is not loaded until it is removed, which an install does.
+    Stray,
     /// The library needs a system library that this computer does not have (on Windows, the Visual
     /// C++ runtime).
     MissingDependency,
@@ -102,6 +105,7 @@ impl LoadError {
             Self::Unsupported => "unsupported",
             Self::Missing => "missing",
             Self::Changed => "changed",
+            Self::Stray => "stray",
             Self::MissingDependency => "dependency",
             Self::Refused(_) => "refused",
             Self::Start => "start",
@@ -114,6 +118,9 @@ impl LoadError {
             Self::Unsupported => "no ONNX Runtime is pinned for this system",
             Self::Missing => "the ONNX Runtime is not installed",
             Self::Changed => "the installed ONNX Runtime is not the pinned file",
+            Self::Stray => {
+                "the ONNX Runtime's folder holds a file that is not part of it: run `soyeht avatar models install` to remove it"
+            }
             Self::MissingDependency => {
                 "the runtime needs a system library that this computer does not have: on Windows, the Microsoft Visual C++ Redistributable"
             }
@@ -151,8 +158,9 @@ const SYSTEM_LIBRARIES: [&str; 7] = [
 /// The environment of the runtime installed under `models`. The library is checked against its pin
 /// once for the process, when it is first loaded: the folder must hold nothing else, and the file
 /// that was read and hashed is held open until it is loaded (Windows: nobody else can write or
-/// delete it; Linux: it loads through the open file; a Mac has neither, and the folder is the
-/// person's own). A runtime that failed to load is tried again at the next call (the person may
+/// delete it; Linux: it loads through the inode that was hashed, so a swapped name is not
+/// what loads, though the same person can still overwrite the file in place; a Mac has neither, and
+/// the folder is the person's own). A runtime that failed to load is tried again at the next call (the person may
 /// have installed it since); one that loaded stays.
 pub fn environment(models: &Path) -> Result<Arc<Environment>, LoadError> {
     if let Some(loaded) = loaded() {

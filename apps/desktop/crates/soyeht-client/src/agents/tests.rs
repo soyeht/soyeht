@@ -68,7 +68,10 @@ fn the_clock_ticks_only_for_a_turn_in_the_workspace_asked_about() {
 fn a_snapshot_loads_every_agent_transcript_the_usage_and_the_harnesses() {
     let (state, effects) = connected(&[("a", "agent"), ("t", "terminal")]);
     assert!(state.agent("a").is_some() && state.agent("t").is_none());
-    assert!(effects.contains(&Effect::LoadTranscript("a".into())));
+    assert!(effects.contains(&Effect::LoadTranscript {
+        pane_id: "a".into(),
+        epoch: 0
+    }));
     assert!(effects.contains(&Effect::LoadUsage) && effects.contains(&Effect::LoadHarnesses));
 }
 
@@ -82,6 +85,7 @@ fn a_transcript_page_replaces_the_messages_and_updates_extend_them() {
         items: vec![serde_json::from_value(item).unwrap()],
         next_cursor: None,
         newest: true,
+        epoch: 0,
     });
     state.apply(notification(
         EventName::PaneUpdate,
@@ -110,7 +114,10 @@ fn a_finished_turn_reloads_the_transcript_of_that_agent_only() {
     };
     assert_eq!(
         state.apply(ended("a")),
-        [Effect::LoadTranscript("a".into())]
+        [Effect::LoadTranscript {
+            pane_id: "a".into(),
+            epoch: 0
+        }]
     );
     assert!(state.apply(ended("t")).is_empty());
 }
@@ -405,6 +412,7 @@ fn a_transcript_page_for_a_pane_that_is_gone_is_ignored() {
         items: Vec::new(),
         next_cursor: None,
         newest: true,
+        epoch: 0,
     });
     assert!(state.agent("gone").is_none());
 }

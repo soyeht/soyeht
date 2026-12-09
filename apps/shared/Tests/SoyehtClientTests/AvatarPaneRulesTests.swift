@@ -4,12 +4,14 @@ import Testing
 
 @testable import SoyehtClient
 
+/// A message of the transcript. Its place follows its name: `old` first, then `m1`, `m2`.
 func transcriptMessage(
   _ id: String, _ text: String, complete: Bool = true, role: TranscriptRole = .assistant,
   kind: TranscriptKind = .message, subagentId: String? = nil
 ) -> TranscriptMessage {
-  TranscriptMessage(
-    localId: id, generation: 1, seq: "1", role: role, kind: kind, text: text, complete: complete,
+  let seq = String(UInt64(id.drop(while: \.isLetter)).map { $0 + 1 } ?? 1)
+  return TranscriptMessage(
+    localId: id, generation: 1, seq: seq, role: role, kind: kind, text: text, complete: complete,
     subagentId: subagentId)
 }
 

@@ -2,7 +2,10 @@
 //! fetched before the person asks: `install` is the only thing here that fetches, and every file it
 //! keeps has the size and the SHA-256 that the pins give.
 
-use crate::pins::{Entry, Pinned, folder, held_with, is_pinned, pinned};
+use crate::{
+    load::LoadError,
+    pins::{Entry, Pinned, folder, held_with, is_pinned, pinned, remove_strays},
+};
 use soyeht_platform::{
     fs::{WriteMode, ensure_private_dir, write_atomic},
     log::Failure,
@@ -148,8 +151,15 @@ pub fn install_with(
 ) -> Result<(), InstallError> {
     report(0.0);
     // Installed means the pinned bytes in a folder that holds nothing else, which is what a load
-    // needs; anything less installs again from a clean folder.
-    if held_with(models, runtime).is_err() {
+    // needs. A folder with a stray file and the right runtime in it only loses the stray (a
+    // `.DS_Store` must not cost the download of the wheel again); anything else installs again from
+    // a clean folder.
+    let mut installed = held_with(models, runtime);
+    if installed.as_ref().err() == Some(&LoadError::Stray) && remove_strays(models, runtime).is_ok()
+    {
+        installed = held_with(models, runtime);
+    }
+    if installed.is_err() {
         let wheel = download(
             fetch,
             &runtime.wheel.url,
@@ -304,6 +314,14 @@ mod tests {
         // A second install fetches nothing.
         install_with(&models, &server, &runtime, &mut |_| {}).unwrap();
         assert_eq!(server.requests.borrow().len(), 1);
+        // A stray file beside the right runtime costs no download: it is removed.
+        std::fs::write(folder(&models).join(".DS_Store"), b"x").unwrap();
+        install_with(&models, &server, &runtime, &mut |_| {}).unwrap();
+        assert_eq!(server.requests.borrow().len(), 1);
+        assert_eq!(
+            names_in(&models),
+            ["LICENSE", "ThirdPartyNotices.txt", "libonnxruntime.so.1"]
+        );
         // A library of the pinned size with other bytes, and a file planted beside it, are not an
         // installed runtime: the next install fetches again and leaves only the pinned files.
         std::fs::write(folder(&models).join("libonnxruntime.so.1"), b"xyz").unwrap();

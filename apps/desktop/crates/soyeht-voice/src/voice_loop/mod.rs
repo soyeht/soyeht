@@ -12,12 +12,15 @@
 //! reply through [`VoiceHooks`]. The loop runs on a thread of its own; the hooks run on it, and
 //! must not wait for the loop.
 
+#[cfg(test)]
+mod behind_tests;
 mod core;
 #[cfg(test)]
 mod fakes;
 mod ports;
+mod session;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use self::core::{Clock, Event, LoopCore, Spawn};
 pub use self::ports::{
@@ -25,13 +28,14 @@ pub use self::ports::{
     Speaker, SpeechError, SpeechEvent, SpeechRecognizer, SpeechRecognizing, SpeechSession,
     SpeechSynthesizing, SynthesizedSpeech, VoiceTurn,
 };
+pub use self::session::{LoopSession, RefusedSession};
 use crate::chunker::SentenceChunker;
 use crate::config::VoiceTurnConfig;
 use crate::front_end::{EndOfTurn, VoiceActivity};
 use crate::machine::{VoiceTurnPhase, VoiceTurnState};
 use soyeht_protocol::client_policy::{VOICE_FIRST_BUFFER_MS, VOICE_WATCHDOG_MS};
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -184,8 +188,25 @@ pub(crate) struct Mailbox {
     /// How many times the loop was stopped from outside, counted when it is asked, not when the loop's
     /// thread gets to it.
     stops: Arc<AtomicU64>,
-    /// The loop was dropped; its thread ends at its next wake however full the mailbox is.
-    shutdown: Arc<AtomicBool>,
+    /// The growth of the avatar's messages that the loop has not read yet, the latest of each.
+    replies: Arc<Mutex<PendingReplies>>,
+}
+
+/// A message of the avatar as it stands, for the loop to read.
+pub(crate) struct PendingReply {
+    pub(crate) id: String,
+    pub(crate) markdown: String,
+    pub(crate) is_final: bool,
+}
+
+/// Every update of a growing message says the whole message so far, so a loop that is behind needs
+/// only the last: while its thread is blocked (a device that opens, a permission that is asked) the
+/// pane's updates do not pile up one per frame.
+#[derive(Default)]
+pub(crate) struct PendingReplies {
+    items: Vec<PendingReply>,
+    /// An `Event::Replies` is in the mailbox already.
+    announced: bool,
 }
 
 impl Mailbox {
@@ -195,7 +216,7 @@ impl Mailbox {
             events,
             audio_waiting: Arc::default(),
             stops: Arc::default(),
-            shutdown: Arc::default(),
+            replies: Arc::default(),
         };
         (mailbox, receiver)
     }
@@ -231,14 +252,46 @@ impl Mailbox {
     /// The loop is being stopped from outside.
     pub(crate) fn note_stop(&self) {
         self.stops.fetch_add(1, Ordering::Relaxed);
+        // What the avatar said before the stop is not spoken after it.
+        self.replies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .items
+            .clear();
     }
 
     pub(crate) fn stops(&self) -> u64 {
         self.stops.load(Ordering::Relaxed)
     }
 
-    pub(super) fn shutting_down(&self) -> bool {
-        self.shutdown.load(Ordering::Relaxed)
+    /// The message `id` has grown to `markdown`: the loop reads the latest of each message, in the
+    /// order they began.
+    pub(crate) fn reply(&self, markdown: &str, is_final: bool, id: &str) {
+        let announce = {
+            let mut pending = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
+            match pending.items.iter_mut().find(|reply| reply.id == id) {
+                Some(reply) => {
+                    markdown.clone_into(&mut reply.markdown);
+                    reply.is_final = is_final;
+                }
+                None => pending.items.push(PendingReply {
+                    id: id.to_owned(),
+                    markdown: markdown.to_owned(),
+                    is_final,
+                }),
+            }
+            !std::mem::replace(&mut pending.announced, true)
+        };
+        if announce {
+            self.post(Event::Replies);
+        }
+    }
+
+    /// What the messages have grown to since the loop last looked.
+    pub(crate) fn take_replies(&self) -> Vec<PendingReply> {
+        let mut pending = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
+        pending.announced = false;
+        std::mem::take(&mut pending.items)
     }
 }
 
@@ -270,24 +323,49 @@ pub struct VoiceLoop {
 
 impl VoiceLoop {
     /// Starts the loop's thread, which builds the ports it runs on: opening the speech runtime and its
-    /// models takes as long as it takes, on that thread and not on the caller's. Nothing listens
-    /// until `start`.
+    /// models takes as long as it takes, on that thread and not on the caller's. Ports that cannot be
+    /// built (a recognizer that is not installed) are the reason in `LoopStatus::failure`, with the
+    /// phase left `Off`, and the loop's thread ends. Nothing listens until `start`.
     pub fn spawn(
-        ports: impl FnOnce() -> VoicePorts + Send + 'static,
+        ports: impl FnOnce() -> Result<VoicePorts, String> + Send + 'static,
         options: VoiceLoopOptions,
-        hooks: VoiceHooks,
+        mut hooks: VoiceHooks,
     ) -> std::io::Result<Self> {
         let (mailbox, receiver) = Mailbox::new();
         let status = Arc::new(Mutex::new(LoopStatus::default()));
         let (own_mailbox, own_status) = (mailbox.clone(), status.clone());
-        // The thread ends by itself, on `Shutdown` or at the first wake after the loop was dropped.
+        // The loop's thread tells the pane that it died (a panic of a model or a device): its
+        // `on_change` is shared with the guard that does.
+        let on_change = Arc::new(Mutex::new(std::mem::replace(
+            &mut hooks.on_change,
+            Box::new(|| {}),
+        )));
+        let for_core = Arc::clone(&on_change);
+        hooks.on_change = Box::new(move || notify_pane(&for_core));
+        let guard_status = status.clone();
+        // The thread ends by itself, on `Shutdown`.
         drop(
             std::thread::Builder::new()
                 .name("soyeht-voice-loop".to_owned())
                 .spawn(move || {
+                    let _died = DiedGuard {
+                        status: guard_status,
+                        on_change,
+                    };
+                    let ports = match ports() {
+                        Ok(ports) => ports,
+                        Err(reason) => {
+                            own_status
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .failure = Some(reason);
+                            (hooks.on_change)();
+                            return;
+                        }
+                    };
                     let clock: Arc<dyn Clock> = Arc::new(SystemClock(Instant::now()));
                     let core = LoopCore::new(
-                        ports(),
+                        ports,
                         options,
                         hooks,
                         clock,
@@ -335,22 +413,12 @@ impl VoiceLoop {
 
     /// The message `id` of the avatar has grown to `markdown`, whole when `is_final`.
     pub fn reply_updated(&self, markdown: &str, is_final: bool, id: &str) {
-        self.mailbox.post(Event::ReplyUpdated {
-            markdown: markdown.to_owned(),
-            is_final,
-            id: id.to_owned(),
-        });
+        self.mailbox.reply(markdown, is_final, id);
     }
 
     /// The reply to the person's turn ended with nothing to say (it failed, or was only code).
     pub fn reply_ended(&self) {
         self.mailbox.post(Event::ReplyEnded);
-    }
-
-    /// The agent did not take the person's turn (`VoiceHooks::on_turn` sent it and it was refused):
-    /// the loop stops waiting for a reply, and says why in `LoopStatus::failure`.
-    pub fn turn_refused(&self, reason: &str) {
-        self.mailbox.post(Event::TurnRefused(reason.to_owned()));
     }
 
     pub fn status(&self) -> LoopStatus {
@@ -366,8 +434,47 @@ impl Drop for VoiceLoop {
     /// so dropping the loop on the window's thread never waits for a device or a permission.
     fn drop(&mut self) {
         self.mailbox.note_stop();
-        self.mailbox.shutdown.store(true, Ordering::Relaxed);
         self.mailbox.post(Event::Shutdown);
+    }
+}
+
+fn notify_pane(on_change: &Mutex<Box<dyn FnMut() + Send>>) {
+    (on_change.lock().unwrap_or_else(PoisonError::into_inner))();
+}
+
+/// What the pane says when the loop's own thread died (`core` has the texts for a worker that failed).
+pub(crate) const LOOP_DIED: &str = "The voice stopped unexpectedly.";
+
+/// Held by the loop's thread: when it ends by a panic (a model, a device), the pane would wait for
+/// ever for a loop that is gone, so the loop is off, with a failure, and the pane is told.
+struct DiedGuard {
+    status: Arc<Mutex<LoopStatus>>,
+    on_change: Arc<Mutex<Box<dyn FnMut() + Send>>>,
+}
+
+impl Drop for DiedGuard {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        {
+            let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+            status.phase = VoiceTurnPhase::Off;
+            status.state = VoiceTurnState::Idle;
+            status.current_sentence = None;
+            status.current_speech = None;
+            status.playback_position = 0.0;
+            status.input_level = 0.0;
+            status.output_level = 0.0;
+            status.failure = Some(LOOP_DIED.to_owned());
+        }
+        // A hook that panics while this thread already is would abort the process: it is not let, and
+        // there is nothing more to do for a pane whose own hook failed.
+        drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || {
+                notify_pane(&self.on_change);
+            },
+        )));
     }
 }
 
@@ -382,10 +489,6 @@ fn run(mut core: LoopCore, events: &Receiver<Event>) {
             }
             Ok(event) => core.handle(event),
             Err(mpsc::RecvTimeoutError::Timeout) => core.handle(Event::Tick),
-        }
-        if core.shutting_down() {
-            core.stop();
-            return;
         }
         core.tick_if_due();
     }

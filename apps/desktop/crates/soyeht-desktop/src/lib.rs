@@ -53,6 +53,8 @@ mod terminal_view;
 pub mod theme;
 mod update_checks;
 mod views;
+mod voice_models;
+mod voice_session;
 mod web_page;
 mod web_surface;
 mod window_size;

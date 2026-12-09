@@ -4,8 +4,18 @@
 //!
 //!     cargo run --release -p soyeht-voice-models --example install_check -- FOLDER
 //!
+//! `FOLDER` is the store's own root, the folder the app reads: the runtime and the two models go
+//! directly under it (`FOLDER/onnxruntime-...`, `FOLDER/silero-vad-...`). The app's is
+//! `<engine data folder>/voice/models`. (The `speech_check` example of `soyeht-voice-providers` takes
+//! the folder above this one and adds `models` itself: give it `<engine data folder>/voice`.)
+//!
 //! It downloads about 40 MB (the three pinned files and the runtime's wheel), keeps only what the
 //! catalogue pins, and exits 0 when both models loaded and answered.
+//!
+//! **On Windows, run the built program under another name** (copy `install_check.exe` to, say,
+//! `models_probe.exe`): Windows' installer detection treats an executable whose name holds "install"
+//! as one that needs elevation, and refuses to start it from a normal shell (error 740, "The requested
+//! operation requires elevation"). Nothing in the program asks for more than the person's own rights.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use soyeht_voice::FRAME_SAMPLES;
