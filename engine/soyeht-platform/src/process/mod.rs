@@ -17,12 +17,20 @@ mod unix;
 #[cfg(windows)]
 pub mod windows;
 
-use std::io;
+use std::{io, path::PathBuf};
 
 pub use dump::non_dumpable;
 pub use end::end_child;
 #[cfg(unix)]
 pub use unix::{GroupSignal, kill_tree, kill_trees, signal_group};
+
+/// The program called `name` that is built and installed next to this one; Windows adds `.exe`. It
+/// fails when this program's own path is not known, so no caller falls back to a search of `PATH`.
+pub fn sibling_executable(name: &str) -> io::Result<PathBuf> {
+    Ok(std::env::current_exe()?
+        .with_file_name(name)
+        .with_extension(std::env::consts::EXE_EXTENSION))
+}
 
 /// Asks the program that runs as process `pid` to end: on Unix the stop request that closing a
 /// terminal sends (the engine answers it by stopping cleanly; the supervisor has no handler, so

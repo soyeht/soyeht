@@ -6,6 +6,7 @@
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
+use soyeht_onnx_runtime::ort;
 use soyeht_voice::{FRAME_SAMPLES, ModelError, SAMPLE_RATE, VoiceActivity, checked_probability};
 use std::path::Path;
 
