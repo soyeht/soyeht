@@ -342,8 +342,15 @@ fn remove_leftovers(beside: &Path, name: &str, own: &[&Path]) -> Result<()> {
             .metadata()
             .and_then(|metadata| metadata.modified())
             .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > STALE_AFTER));
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // The `-old` of a swap that is under way keeps the old package's time: while the folder that
+        // is being swapped in (its twin) is there, the build is running.
+        let aside_of_a_running_build = name
+            .strip_suffix("-old")
+            .is_some_and(|twin| beside.join(twin).exists());
         if old
-            && entry.file_name().to_string_lossy().starts_with(&prefix)
+            && name.starts_with(&prefix)
+            && !aside_of_a_running_build
             && let Err(error) = fs::remove_dir_all(entry.path())
         {
             soyeht_platform::log::failure("avatar.build_cleanup_failed", &error);

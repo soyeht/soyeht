@@ -140,7 +140,9 @@ pub(crate) fn held_with(models: &Path, runtime: &Pinned) -> Result<Held, LoadErr
 
 /// The runtime's folder holds nothing but the pinned names: a library loads the libraries it needs
 /// from beside itself before looking elsewhere on some systems, so a planted file next to it would
-/// run in the process even when the library itself is the pinned file.
+/// run in the process even when the library itself is the pinned file. A name that is not pinned is
+/// `Stray` (a `.DS_Store` is one: the install removes it and downloads nothing); a pinned name that
+/// is not a regular file is `Changed`.
 fn only_the_pinned_files(folder: &Path, runtime: &Pinned) -> Result<(), LoadError> {
     let pinned: Vec<&str> = std::iter::once(&runtime.library)
         .chain(&runtime.notices)
@@ -150,13 +152,41 @@ fn only_the_pinned_files(folder: &Path, runtime: &Pinned) -> Result<(), LoadErro
         std::io::ErrorKind::NotFound => LoadError::Missing,
         _ => LoadError::Changed,
     })?;
+    let mut stray = false;
     for entry in entries {
         let entry = entry.map_err(|_| LoadError::Changed)?;
         let name = entry.file_name();
+        if !pinned.contains(&name.to_string_lossy().as_ref()) {
+            stray = true;
+            continue;
+        }
         let regular = std::fs::symlink_metadata(entry.path())
             .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink());
-        if !regular || !pinned.contains(&name.to_string_lossy().as_ref()) {
+        if !regular {
             return Err(LoadError::Changed);
+        }
+    }
+    if stray { Err(LoadError::Stray) } else { Ok(()) }
+}
+
+/// Removes what the runtime's folder holds that is not a pinned name (a link is removed, not
+/// followed).
+pub(crate) fn remove_strays(models: &Path, runtime: &Pinned) -> std::io::Result<()> {
+    let folder = folder(models);
+    let pinned: Vec<&str> = std::iter::once(&runtime.library)
+        .chain(&runtime.notices)
+        .map(|entry| entry.name.as_str())
+        .collect();
+    for entry in std::fs::read_dir(&folder)? {
+        let entry = entry?;
+        if pinned.contains(&entry.file_name().to_string_lossy().as_ref()) {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(path)?;
+        } else {
+            std::fs::remove_file(path)?;
         }
     }
     Ok(())
@@ -236,8 +266,9 @@ mod tests {
         assert!(held_with(&models, &runtime).is_ok());
         // A file beside the library, which the library's own loader would take before the system's.
         std::fs::write(folder.join("libstdc++.so.6"), b"planted").unwrap();
-        assert_eq!(held_with(&models, &runtime).err(), Some(LoadError::Changed));
-        std::fs::remove_file(folder.join("libstdc++.so.6")).unwrap();
+        assert_eq!(held_with(&models, &runtime).err(), Some(LoadError::Stray));
+        remove_strays(&models, &runtime).unwrap();
+        assert!(held_with(&models, &runtime).is_ok());
         // A folder where a pinned file belongs, and a link.
         std::fs::remove_file(folder.join("LICENSE")).unwrap();
         std::fs::create_dir(folder.join("LICENSE")).unwrap();

@@ -12,8 +12,8 @@
 //!
 //! A library that is checked and then opened must be opened as the file that was checked, and must
 //! find what it needs only where the system keeps it, not beside itself: [`held_path`] names the
-//! open file that was read (on Linux through `/proc/self/fd`, so a name swapped after the check
-//! is not what loads, and `$ORIGIN` is not the folder of the library), [`preload_system`] opens the
+//! open file that was read (on Linux through `/proc/self/fd`, so the inode that was hashed is what loads
+//! and a name swapped after the check is not, though the same person can overwrite the file in place, and `$ORIGIN` is not the folder of the library), [`preload_system`] opens the
 //! system libraries a Linux library names as its needs before it, so its `$ORIGIN` run path is never
 //! searched for them, and on Windows only the system folder is searched for what a library imports.
 

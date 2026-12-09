@@ -54,6 +54,7 @@ fn load_error(error: LoadError) -> Error {
         LoadError::Unsupported => Error::Unsupported(error.sentence()),
         LoadError::Missing => Error::ModelMissing(ID),
         LoadError::Changed => Error::ModelChecksum(ID),
+        // A stray file is not a wrong runtime: the sentence says what to do.
         _ => Error::Runtime(error.sentence()),
     }
 }
