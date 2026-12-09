@@ -56,6 +56,9 @@ watch (private, 2026-11-17) found:
 - **When the phone is not reachable the watch shows the last face, still, and says so.** Nothing is queued for a watch
   that cannot be reached and nothing is replayed when it returns: the current state and the current reply are enough.
 - **More than one watch is served by session,** with speech to the one that spoke last.
+- **The watch's own lock is the guard.** The watch has no credential and the relay adds no second lock: whoever can
+  use an unlocked, worn watch can type a prompt, stop the agent and answer a question the watch showed in full, as
+  whoever holds an unlocked phone can. The assumption is the watch's passcode and wrist detection.
 
 ## Consequences
 

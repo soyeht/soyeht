@@ -67,7 +67,10 @@ public enum WatchFaceBundle {
     var previous: [UInt8]?
     for _ in 0..<count {
       let path = try reader.take(Int(try reader.u16()))
-      let size = Int(try reader.u32())
+      // A size that does not fit an `Int` (a 32-bit watch) is a size no bundle has.
+      guard let size = Int(exactly: try reader.u32()) else {
+        throw WatchRelayError.malformed("size")
+      }
       let bytes = try reader.take(size)
       guard let name = String(data: path, encoding: .utf8), validPath(name) else {
         throw WatchRelayError.malformed("path")
@@ -98,7 +101,7 @@ public enum WatchFaceBundle {
     var offset: Int
 
     mutating func take(_ count: Int) throws -> Data {
-      guard count >= 0, offset + count <= data.count else {
+      guard count >= 0, count <= data.count - offset else {
         throw WatchRelayError.malformed("truncated")
       }
       defer { offset += count }

@@ -18,14 +18,16 @@ public struct WatchReplyCoalescer: Sendable {
   }
 
   private var sentId: String?
-  private var sentAtMs = 0
+  private var sentAtMs: Int64 = 0
   private var held: Item?
-  private let intervalMs: Int
+  private let intervalMs: Int64
 
-  public init(intervalMs: Int = ClientPolicy.watchReplyIntervalMs) { self.intervalMs = intervalMs }
+  public init(intervalMs: Int = ClientPolicy.watchReplyIntervalMs) {
+    self.intervalMs = Int64(intervalMs)
+  }
 
   /// The item to send now, or nil when it waits for its time.
-  public mutating func offer(_ item: Item, atMs: Int) -> Item? {
+  public mutating func offer(_ item: Item, atMs: Int64) -> Item? {
     if item.final || item.id != sentId || atMs - sentAtMs >= intervalMs {
       held = nil
       sentId = item.id
@@ -37,10 +39,10 @@ public struct WatchReplyCoalescer: Sendable {
   }
 
   /// When the held item is due, or nil when none is held.
-  public var dueAtMs: Int? { held == nil ? nil : sentAtMs + intervalMs }
+  public var dueAtMs: Int64? { held == nil ? nil : sentAtMs + intervalMs }
 
   /// The held item, when its time has come.
-  public mutating func due(atMs: Int) -> Item? {
+  public mutating func due(atMs: Int64) -> Item? {
     guard let item = held, atMs - sentAtMs >= intervalMs else { return nil }
     held = nil
     sentAtMs = atMs

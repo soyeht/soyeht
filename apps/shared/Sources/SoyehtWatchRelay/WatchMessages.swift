@@ -3,8 +3,30 @@ import SoyehtProtocol
 
 /// What the avatar of a workspace is doing, for the face on the wrist: the phone says whether the
 /// agent works; the watch itself knows when it listens (its input is open) and when it speaks.
-public enum WatchEngineStatus: String, Codable, Sendable {
+public enum WatchEngineStatus: Codable, Equatable, Sendable {
   case online, offline, unpaired
+  /// A status a later phone sends: the watch shows it as the computer not being reachable, and a
+  /// message that carries it is not refused (an addition needs no version).
+  case other(String)
+
+  public init(from decoder: any Decoder) throws {
+    switch try decoder.singleValueContainer().decode(String.self) {
+    case "online": self = .online
+    case "offline": self = .offline
+    case "unpaired": self = .unpaired
+    case let value: self = .other(value)
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    switch self {
+    case .online: try container.encode("online")
+    case .offline: try container.encode("offline")
+    case .unpaired: try container.encode("unpaired")
+    case .other(let value): try container.encode(value)
+    }
+  }
 }
 
 public struct WatchWorkspace: Codable, Equatable, Sendable {
@@ -82,11 +104,14 @@ public struct WatchWelcome: Codable, Equatable, Sendable {
   public var workspaces: [WatchWorkspace]
   public var selected: String?
   public var state: WatchState?
+  /// The phone has more workspaces with an avatar than `watchWorkspacesMax`.
+  public var more: Bool?
 
   public init(
     version: Int, codec: String, engine: WatchEngineStatus, workspaces: [WatchWorkspace],
-    selected: String?, state: WatchState?
+    selected: String?, state: WatchState?, more: Bool? = nil
   ) {
+    self.more = more
     self.version = version
     self.codec = codec
     self.engine = engine
@@ -101,8 +126,11 @@ public struct WatchWelcome: Codable, Equatable, Sendable {
 public struct WatchWorkspaceList: Codable, Equatable, Sendable {
   public var engine: WatchEngineStatus
   public var workspaces: [WatchWorkspace]
+  /// The phone has more workspaces with an avatar than `watchWorkspacesMax`.
+  public var more: Bool?
 
-  public init(engine: WatchEngineStatus, workspaces: [WatchWorkspace]) {
+  public init(engine: WatchEngineStatus, workspaces: [WatchWorkspace], more: Bool? = nil) {
+    self.more = more
     self.engine = engine
     self.workspaces = workspaces
   }
@@ -147,7 +175,10 @@ public struct WatchReply: Codable, Equatable, Sendable {
 }
 
 public struct WatchTiming: Codable, Equatable, Sendable {
-  /// `word` or `phoneme`.
+  public static let word = "word"
+  public static let phoneme = "phoneme"
+
+  /// `word` or `phoneme`; a timing of another kind (a later version's) is ignored.
   public var kind: String
   public var text: String
   public var ms: Int

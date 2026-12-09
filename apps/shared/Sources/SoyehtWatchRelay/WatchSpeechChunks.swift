@@ -38,7 +38,7 @@ public struct WatchSpeechAssembler: Sendable {
   private struct Open {
     var speech: WatchSpeech
     var parts: [Int: Data] = [:]
-    var lastAtMs: Int
+    var lastAtMs: Int64
   }
 
   private var open: [Int: Open] = [:]
@@ -49,7 +49,7 @@ public struct WatchSpeechAssembler: Sendable {
 
   /// A sentence is announced, with the audio it will have. A sentence with no audio, one already
   /// closed, and one announced twice are not opened.
-  public mutating func announce(n: Int, speech: WatchSpeech?, atMs: Int) -> [Event] {
+  public mutating func announce(n: Int, speech: WatchSpeech?, atMs: Int64) -> [Event] {
     guard let speech, n > closedUpTo, open[n] == nil else { return [] }
     open[n] = Open(speech: speech, lastAtMs: atMs)
     guard open.count > ClientPolicy.watchSentencesAhead + 1, let oldest = open.keys.min() else {
@@ -62,7 +62,7 @@ public struct WatchSpeechAssembler: Sendable {
 
   /// A chunk arrives. A repeated one changes nothing; one for a sentence that is not open is
   /// ignored; one that does not fit its place drops the sentence.
-  public mutating func add(_ chunk: WatchSpeechChunk, atMs: Int) -> [Event] {
+  public mutating func add(_ chunk: WatchSpeechChunk, atMs: Int64) -> [Event] {
     guard var held = open[chunk.n] else { return [] }
     let speech = held.speech
     let last = chunk.index == speech.chunks - 1
@@ -84,8 +84,10 @@ public struct WatchSpeechAssembler: Sendable {
   }
 
   /// The sentences whose chunks have not come for `watchSpeechChunkWaitMs` are dropped.
-  public mutating func expire(atMs: Int) -> [Event] {
-    let late = open.filter { atMs - $0.value.lastAtMs >= ClientPolicy.watchSpeechChunkWaitMs }.keys
+  public mutating func expire(atMs: Int64) -> [Event] {
+    let late = open.filter {
+      atMs - $0.value.lastAtMs >= Int64(ClientPolicy.watchSpeechChunkWaitMs)
+    }.keys
     for n in late { open[n] = nil }
     return late.sorted().map { .dropped(n: $0) }
   }
@@ -135,7 +137,7 @@ public enum WatchSpeechAudio {
     guard let timings = speech.timings, !timings.isEmpty else { return nil }
     return timings.prefix(ClientPolicy.watchTimingsMax).map {
       WatchTiming(
-        kind: $0.kind == .word ? "word" : "phoneme", text: $0.text,
+        kind: $0.kind == .word ? WatchTiming.word : WatchTiming.phoneme, text: $0.text,
         ms: max(0, Int(($0.start * 1000).rounded())))
     }
   }
