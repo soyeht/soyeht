@@ -168,7 +168,9 @@ fn say(
                 Ok(result) => break result.map_err(|error| error.to_string()),
                 Err(mpsc::RecvTimeoutError::Timeout) if !stop.load(Ordering::Relaxed) => {}
                 // Stopped, or the speaker dropped the sentence: it was cut short.
-                Err(_) => break Ok(()),
+                Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {
+                    break Ok(());
+                }
             }
         },
     };
