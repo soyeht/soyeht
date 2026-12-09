@@ -90,7 +90,7 @@ struct AvatarReadEpoch: Equatable {
   @ObservationIgnored private var readFailed = false
   /// The voice began, and the read that makes what the pane holds history for it has not landed:
   /// the next read that lands does it.
-  @ObservationIgnored private var voiceStartPending = false
+  @ObservationIgnored private(set) var voiceStartPending = false
   @ObservationIgnored private var readTries = 0
   /// The loop has run since the mode began, so a loop that is off again has ended by itself.
   @ObservationIgnored private var ranOnce = false
@@ -150,6 +150,7 @@ struct AvatarReadEpoch: Equatable {
     loop?.stop()
     loop = nil
     mode = .off
+    voiceStartPending = false
     host.follow(paneId, viewer: viewer, false)
   }
 
@@ -177,6 +178,8 @@ struct AvatarReadEpoch: Equatable {
     self.loop = loop
     watch()
     Task {
+      // The voice may have ended before this ran (on, then off): it asks nothing then.
+      guard mode == wanted else { return }
       // The loop starts after what the pane said before now is read as history.
       await catchUp(voiceStarts: true)
       guard mode == wanted else { return }
@@ -187,6 +190,7 @@ struct AvatarReadEpoch: Equatable {
         notice = error.localizedDescription
         if wanted == .listening { voiceOn = false }
         mode = .off
+        voiceStartPending = false
         self.loop = nil
         watchReplies()
       }
@@ -198,7 +202,16 @@ struct AvatarReadEpoch: Equatable {
   /// holds that was not seen is history too, and what the voice was speaking, and a cancellation,
   /// go on. `voiceStarts`: the voice begins now, and what is said now is not for it.
   private func catchUp(voiceStarts: Bool = false) async {
-    if voiceStarts { voiceStartPending = true }
+    if voiceStarts {
+      // What the pane holds when the voice begins is history for it, a reply that still grows
+      // included. A pane that is current says it now; one that is not says it when its read lands
+      // (so a pending start implies a pane that is not current).
+      if caughtUp {
+        gate.begin(over: host.transcript(of: paneId))
+      } else {
+        voiceStartPending = true
+      }
+    }
     let asked = host.readEpoch(of: paneId)
     let landed = await host.refresh(paneId)
     // A read asked for before the pane was read again (a session replayed) does not cover that
@@ -220,14 +233,16 @@ struct AvatarReadEpoch: Equatable {
         baselined = true
         replayed = false
       }
+      if voiceStartPending {
+        gate.begin(over: messages)
+        voiceStartPending = false
+      }
       caughtUp = true
       // What the page holds past the baseline (a reply that goes on) is reported by a look now:
       // nothing may change after it to bring one.
       watch()
-    }
-    if voiceStartPending {
+    } else if voiceStarts {
       gate.begin(over: messages)
-      voiceStartPending = false
     }
   }
 
@@ -336,6 +351,7 @@ struct AvatarReadEpoch: Equatable {
         // The audio stopped under the loop (a device removed): the conversation is over.
         if mode == .listening { voiceOn = false }
         mode = .off
+        voiceStartPending = false
         watchReplies()
       }
     }

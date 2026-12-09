@@ -190,6 +190,7 @@ fn a_pane_read_again_keeps_the_reply_that_was_spoken_and_the_cancellation() {
                     expect_updates(&got, step, &case, index);
                 }
                 "reread" => gate.skip_unknown(&messages(&step["messages"]), &diff),
+                "begin" => gate.begin(&messages(&step["messages"])),
                 "cancel" => gate.cancel(&held(&step["ids"]), active),
                 other => panic!("an operation the vector does not have: {other}"),
             }

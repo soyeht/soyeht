@@ -428,6 +428,12 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   split). A reply first seen through a live `pane.update` before the connection's counter changes may be
   spoken on the Apple clients, where the Windows and Linux app, which compares the read counter, takes it
   as history: the reply was said while the connection was being made.
+- **A voice that begins takes what the pane holds as history**, a known reply that still grows included: the
+  reply is neither spoken from its start nor from where it is, and what comes after it (a new reply) is said
+  (`begin` op of the `reread` vector). A pane that is current says so when the voice begins; one that is not
+  says so when the read that makes it current lands, before the replies it holds are looked at again, and the
+  start is dropped when the voice ends first. A cancelled turn is not kept across a new voice: it is a new
+  conversation.
 - A turn the person said is known to the conversation until the agent begins a turn (the active prompt
   changes): the one whose message in the pane says what was sent, else the oldest. A turn the person typed
   that begins first is not one of them. When the person's message is not in the pane yet at the look that

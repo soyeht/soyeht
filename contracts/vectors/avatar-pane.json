@@ -951,6 +951,142 @@
           ]
         }
       ]
+    },
+    {
+      "name": "a voice that begins takes what the pane holds as history, a reply that still grows included, and says what comes after",
+      "history": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "kind": "message",
+          "text": "Before.",
+          "complete": true,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First part.",
+              "complete": false,
+              "seq": "2"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": true
+            }
+          ]
+        },
+        {
+          "op": "begin",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First part.",
+              "complete": false,
+              "seq": "2"
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First part. Second part.",
+              "complete": false,
+              "seq": "2"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": false
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First part. Second part. Done.",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "A new reply.",
+              "complete": true,
+              "seq": "3"
+            }
+          ],
+          "activePrompt": "p2",
+          "updates": [
+            {
+              "id": "m2",
+              "final": true,
+              "spoken": false
+            },
+            {
+              "id": "m3",
+              "final": true,
+              "spoken": true
+            }
+          ]
+        }
+      ]
     }
   ],
   "mode": [

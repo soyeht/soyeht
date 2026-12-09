@@ -106,6 +106,8 @@ private func held(_ ids: JsonValue) -> [TranscriptMessage] {
         #expect(got == expected, "\(entry["name"].string ?? "")")
       case "reread":
         gate.skipUnknown(in: try messages(step["messages"]), to: diff)
+      case "begin":
+        gate.begin(over: try messages(step["messages"]))
       case "cancel":
         gate.cancel(over: held(step["ids"]), activePrompt: active)
       default: Issue.record("an operation the vector does not have")

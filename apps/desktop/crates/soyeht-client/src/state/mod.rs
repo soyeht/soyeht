@@ -688,10 +688,7 @@ impl State {
         if pane.mode == PaneMode::Agent && !self.agents.contains_key(&pane.pane_id) {
             self.agents
                 .insert(pane.pane_id.clone(), AgentView::default());
-            effects.push(Effect::LoadTranscript {
-                pane_id: pane.pane_id.clone(),
-                epoch: 0,
-            });
+            effects.push(self.load_transcript(&pane.pane_id));
             effects.extend(self.slash_sources_for(&pane));
         }
         let new_terminal = is_terminal(&pane) && !self.screens.contains_key(&pane.pane_id);

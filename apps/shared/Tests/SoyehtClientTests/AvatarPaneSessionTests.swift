@@ -455,9 +455,76 @@ func aSessionTheEngineLoadsAgainChangesTheEpochOfItsPaneAloneAndAConnectionThatO
   try await bench.eventually { bench.host.held.count == 2 }
   bench.host.held[0].resume()
   try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
-  bench.host.held[1].resume()
-  try await Task.sleep(for: .milliseconds(50))
+  // The reply goes on while the read that lands is on its way: it is still history for the voice.
   bench.say("First part. Second part.", complete: true)
+  bench.host.held[1].resume()
   try await bench.playEverything()
   #expect(await bench.voice.spoken.isEmpty, "what the pane held when the voice began is not for it")
+}
+
+@MainActor @Test func aVoiceThatBeganOnACurrentPaneWhoseReadFailedTakesWhatItHeldAsHistory()
+  async throws
+{
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  bench.say("First part.", complete: false)
+  bench.host.refreshLands = false
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  bench.say("First part. Second part.", complete: true)
+  try await bench.playEverything()
+  #expect(await bench.voice.spoken.isEmpty, "a reply under way when the voice began is not for it")
+}
+
+@MainActor @Test func aRetryOfTheReadOfAVoiceThatBeganDoesNotCutAReplyThatIsForIt() async throws {
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  bench.host.holdRefreshes = true
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.host.held.count == 1 }
+  // The read of the voice that began fails, and the retry waits to land.
+  bench.host.refreshLands = false
+  bench.host.held[0].resume()
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  bench.host.active = "p1"
+  try await bench.eventually { bench.host.held.count == 2 }
+  // A reply begins after the voice did, and the retry lands in the middle of it.
+  bench.say("The first sentence here. And", complete: false)
+  try await bench.eventually { bench.audio.played.count == 1 }
+  bench.host.refreshLands = true
+  bench.host.held[1].resume()
+  try await Task.sleep(for: .milliseconds(50))
+  bench.say("The first sentence here. And the end.", complete: true)
+  try await bench.playEverything()
+  let spoken = await bench.voice.spoken
+  #expect(
+    spoken.contains { $0.contains("the end") }, "the voice goes on with a reply that is for it")
+}
+
+@MainActor @Test func aVoiceThatEndsBeforeItsReadIsAskedForAsksNothingAndLeavesNothingPending()
+  async throws
+{
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  let reads = bench.host.refreshes
+  // On, then off, before the work that begins the voice runs.
+  bench.session.setStageShown(true)
+  bench.session.setStageShown(false)
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(bench.host.refreshes == reads && !bench.session.voiceStartPending)
+  #expect(bench.audio.playbackOnlyCount == 0)
+}
+
+@MainActor @Test func aSessionClosedWhileItsVoiceWaitsForItsReadLeavesNothingPending() async throws
+{
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  bench.host.holdRefreshes = true
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.held.count == 1 }
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.host.held.count == 2 }
+  #expect(bench.session.voiceStartPending)
+  bench.session.close()
+  #expect(!bench.session.voiceStartPending)
 }

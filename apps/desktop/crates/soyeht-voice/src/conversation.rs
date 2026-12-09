@@ -326,7 +326,9 @@ impl Conversation {
         {
             self.turn_began(began, look.messages);
         }
-        self.prompt = look.active_prompt.map(str::to_owned);
+        if self.prompt.as_deref() != look.active_prompt {
+            self.prompt = look.active_prompt.map(str::to_owned);
+        }
         if self.working
             && !busy
             && let Some(voice) = &mut self.voice

@@ -263,6 +263,7 @@ extension EngineClient {
     let paneIds = Set(panes.filter { $0.mode == .agent }.map(\.paneId))
     agentPanes.retainOnly(paneIds)
     agentTranscriptRevisions = agentTranscriptRevisions.filter { paneIds.contains($0.key) }
+    agentSessionStarts = agentSessionStarts.filter { paneIds.contains($0.key) }
     agentTranscriptLoadsInFlight = agentTranscriptLoadsInFlight.filter { paneIds.contains($0.key) }
     for pane in panes where pane.mode == .agent {
       agentPanes.noteTurn(of: pane)
