@@ -116,6 +116,9 @@ pub struct Workbench {
     /// loop of the app (audio and models, slice 8a) is plugged in here; an avatar pane then shows
     /// its stage and what the avatar does, and no voice buttons.
     pub(crate) voice: Option<soyeht_voice::SessionFactory>,
+    /// The voice models of this device, which the Voice panel of Preferences installs and removes and
+    /// the voice sessions use; none when the window has no folder of its own.
+    pub(crate) voice_models: Option<std::sync::Arc<crate::voice_models::VoiceModels>>,
     /// How a voice session asks the window to look at its avatar pane again (`avatar_wake`).
     avatar_looks: async_channel::Sender<()>,
     _avatar_looks_task: Task<()>,
@@ -210,6 +213,7 @@ impl Workbench {
             web: None,
             web_shown: std::collections::HashSet::new(),
             voice: None,
+            voice_models: None,
             avatar_looks,
             _avatar_looks_task: looks_task,
             updates: Updates::new(true, 0),

@@ -38,7 +38,9 @@ pub struct VoiceTurnConfig {
     /// How long the person must talk over the avatar, or over the wait for its reply, before it
     /// is worth hearing what they say.
     pub barge_in_ms: i64,
-    /// A listen for an interruption that decided nothing in this time is dropped.
+    /// A listen for an interruption that has said something and decided nothing in this time is dropped;
+    /// one that has said nothing is asked for its words at this time (a recognizer that reads the whole
+    /// talk at its end says nothing before).
     pub probe_timeout_ms: i64,
     /// The microphone is not heard while the avatar speaks; only an explicit interrupt stops it.
     pub half_duplex: bool,

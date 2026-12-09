@@ -158,6 +158,8 @@ impl SpeechRecognizing for FakeRecognizing {
 pub(super) struct FakeVoice {
     pub(super) spoken: Mutex<Vec<String>>,
     pub(super) fail_on: Mutex<Option<String>>,
+    /// The sentence this voice panics on.
+    pub(super) panic_on: Mutex<Option<String>>,
 }
 
 impl SpeechSynthesizing for FakeVoice {
@@ -167,6 +169,9 @@ impl SpeechSynthesizing for FakeVoice {
         _cancel: &CancelToken,
     ) -> Result<SynthesizedSpeech, SpeechError> {
         self.spoken.lock().unwrap().push(sentence.to_owned());
+        if self.panic_on.lock().unwrap().as_deref() == Some(sentence) {
+            panic!("a voice panicked");
+        }
         if self.fail_on.lock().unwrap().as_deref() == Some(sentence) {
             return Err(SpeechError("scripted".to_owned()));
         }
@@ -192,10 +197,14 @@ impl VoiceActivity for ScriptedActivity {
 pub(super) struct ScriptedEndOfTurn {
     pub(super) complete: AtomicBool,
     pub(super) fails: AtomicBool,
+    pub(super) panics: AtomicBool,
 }
 
 impl EndOfTurn for ScriptedEndOfTurn {
     fn is_complete(&self, _audio: &[f32]) -> Result<bool, ModelError> {
+        if self.panics.load(Ordering::Relaxed) {
+            panic!("a model panicked");
+        }
         if self.fails.load(Ordering::Relaxed) {
             return Err(ModelError::Prediction("scripted".to_owned()));
         }
@@ -369,11 +378,7 @@ impl Rig {
     }
 
     pub(super) fn replied(&mut self, markdown: &str, is_final: bool, id: &str) {
-        self.core.handle(Event::ReplyUpdated {
-            markdown: markdown.to_owned(),
-            is_final,
-            id: id.to_owned(),
-        });
+        self.mailbox.reply(markdown, is_final, id);
         self.pump();
     }
 
@@ -413,5 +418,47 @@ impl Rig {
         self.hear(11, 0.1);
         assert_eq!(self.phase(), VoiceTurnPhase::Finalizing);
         self.recognized(SpeechEvent::Final(words.to_owned()));
+    }
+}
+
+/// The fake devices of a loop that runs on its own thread, and the handles a test reads them through.
+pub(super) struct Fakes {
+    pub(super) voice: Arc<FakeVoice>,
+    pub(super) mic: Arc<Mutex<MicState>>,
+    pub(super) speaker: Arc<Mutex<SpeakerState>>,
+    pub(super) recognizers: Arc<Mutex<Recognizers>>,
+    pub(super) level: Arc<AtomicU32>,
+}
+
+impl Fakes {
+    pub(super) fn new() -> Self {
+        Self {
+            voice: Arc::default(),
+            mic: Arc::default(),
+            speaker: Arc::default(),
+            recognizers: Arc::default(),
+            level: Arc::default(),
+        }
+    }
+
+    /// The ports of the loop, over the fakes.
+    pub(super) fn ports(&self) -> VoicePorts {
+        VoicePorts {
+            microphone: Box::new(FakeMic(self.mic.clone())),
+            speaker: Box::new(FakeSpeaker(self.speaker.clone())),
+            recognizing: Box::new(FakeRecognizing(self.recognizers.clone())),
+            synthesizer: self.voice.clone(),
+            activity: Box::new(ScriptedActivity(self.level.clone())),
+            end_of_turn: Arc::new(SilenceEndOfTurn),
+        }
+    }
+}
+
+/// Hooks that tell the test only that something changed.
+pub(super) fn hooks_that_notice(on_change: impl FnMut() + Send + 'static) -> VoiceHooks {
+    VoiceHooks {
+        on_turn: Box::new(|_| {}),
+        on_cancel_reply: Box::new(|| {}),
+        on_change: Box::new(on_change),
     }
 }

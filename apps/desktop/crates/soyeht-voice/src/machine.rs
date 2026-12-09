@@ -140,6 +140,8 @@ pub struct VoiceTurnMachine {
     /// When the probe was told to finish: a recognizer that asked for more time is waited for from here.
     probe_finish_at: i64,
     probe_finishing: bool,
+    /// The probe's recognizer has said something (a listener's noise, an echo, a doubt).
+    probe_text: bool,
     /// The words of the last two sentences played: what an echo of the speaker would repeat.
     spoken: Vec<Vec<String>>,
 }
@@ -173,6 +175,7 @@ impl VoiceTurnMachine {
             probe_start: 0,
             probe_finish_at: 0,
             probe_finishing: false,
+            probe_text: false,
             spoken: Vec::new(),
         }
     }
@@ -299,20 +302,13 @@ impl VoiceTurnMachine {
                 }
             }
             Phase::Probing | Phase::ProbingWait => {
-                // A probe that is finishing waits as long as its recognizer asked for, from the moment
-                // it was told to finish, when that is later than the probe's own limit.
-                let waiting =
-                    self.probe_finishing && at - self.probe_finish_at < self.finalize_wait_ms;
-                if at - self.probe_start >= self.config.probe_timeout_ms && !waiting {
-                    return self.drop_probe(self.voiced);
+                if at - self.probe_start >= self.config.probe_timeout_ms {
+                    return self.probe_at_limit(at);
                 }
                 if in_speech || silence < self.config.silence_ms || self.probe_finishing {
                     return Vec::new();
                 }
-                self.probe_finishing = true;
-                self.probe_finish_at = at;
-                self.finalize_wait_ms = 0;
-                vec![Action::FinishProbe]
+                self.finish_probe(at)
             }
         }
     }
@@ -338,6 +334,9 @@ impl VoiceTurnMachine {
     }
 
     fn begin_turn(&mut self) {
+        // A probe that was told to finish and was dropped (a listener's noise) says nothing about the
+        // recognizer of the turn that begins now.
+        self.probe_finishing = false;
         self.partial.clear();
         self.final_text = None;
         self.carried.clear();
@@ -361,10 +360,37 @@ impl VoiceTurnMachine {
         self.phase = to;
         self.probe_start = at;
         self.probe_finishing = false;
+        self.probe_text = false;
         self.begin_turn();
         vec![Action::ProbeInterruption {
             from_ms: self.restart(at),
         }]
+    }
+
+    /// The probe's recognizer is asked for its words.
+    fn finish_probe(&mut self, at: i64) -> Vec<Action> {
+        self.probe_finishing = true;
+        self.probe_finish_at = at;
+        self.finalize_wait_ms = 0;
+        vec![Action::FinishProbe]
+    }
+
+    /// The probe has lasted as long as it may. A recognizer that has said nothing is asked for its
+    /// words now, not given up on: one that reads the whole turn at its end (the local Whisper, the
+    /// cloud providers) gives no text before then, so a talk-over longer than the limit would be lost
+    /// with the words unread. The answer is waited for as long as a turn's final text is; a probe
+    /// that has been heard to say something (an echo, a listener's noise) or does not answer is
+    /// dropped.
+    fn probe_at_limit(&mut self, at: i64) -> Vec<Action> {
+        if self.probe_finishing {
+            let wait = self.config.finalize_timeout_ms.max(self.finalize_wait_ms);
+            if at - self.probe_finish_at < wait {
+                return Vec::new();
+            }
+        } else if !self.probe_text {
+            return self.finish_probe(at);
+        }
+        self.drop_probe(self.voiced)
     }
 
     fn drop_probe(&mut self, still_voiced: bool) -> Vec<Action> {
@@ -440,6 +466,7 @@ impl VoiceTurnMachine {
     /// text is final; anything else takes the turn.
     fn probe_transcript(&mut self, text: &str, is_final: bool, at: i64) -> Vec<Action> {
         let words = tokens(text);
+        self.probe_text |= !words.is_empty();
         let heard = if words.is_empty() || self.continuers.contains_only(&words) {
             Echo::Yes
         } else {
@@ -474,9 +501,17 @@ impl VoiceTurnMachine {
     /// The recognizer of the turn ended with `text`. When the person is still talking, a
     /// recognizer starts at once for the rest; otherwise one starts if they speak again before the
     /// turn ends.
+    ///
+    /// The recognizer heard the audio only until it was asked to finish (a probe that was told to
+    /// finish at the pause or at the limit), and the audio spoken while it worked is for the next
+    /// one: `ended_at` is that moment, not the time the final text came.
     fn ended(&mut self, text: &str, at: i64) -> Vec<Action> {
         self.final_text = Some(text.to_owned());
-        self.ended_at = at;
+        self.ended_at = if std::mem::take(&mut self.probe_finishing) {
+            self.probe_finish_at
+        } else {
+            at
+        };
         if self.phase == Phase::Hearing && self.was_in_speech {
             self.resume(at)
         } else {

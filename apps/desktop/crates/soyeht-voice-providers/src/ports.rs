@@ -17,6 +17,9 @@ use soyeht_voice_models::{KOKORO_SAMPLE_RATE, Kokoro, SpeechModelError, Whisper}
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// What the person is told when the recognizer's thread panics.
+const RECOGNIZER_PANICKED: &str = "The recognizer stopped unexpectedly.";
+
 /// What turns the audio of one turn into words: a model on this device, or a provider.
 pub(crate) trait Transcriber: Send + Sync {
     /// Whether this recognizer can be used now, with the reason when it cannot.
@@ -174,7 +177,16 @@ impl SpeechRecognizer for Turn {
             .name("soyeht-recognizer".to_owned())
             .spawn(move || {
                 let wanted = || !cancelled.load(Ordering::Relaxed);
-                let result = engine.transcribe(&samples, &session, &|| !wanted());
+                // A panic in the model is a recognizer that failed, said as one: the turn would
+                // otherwise wait for its words until its deadline, and then say another reason.
+                let result = soyeht_platform::crash::caught(|| {
+                    engine.transcribe(&samples, &session, &|| !wanted())
+                })
+                .unwrap_or_else(|panic| {
+                    drop(panic);
+                    log::event("voice.work_panicked", &[("work", "recognizer")]);
+                    Err(SpeechError(RECOGNIZER_PANICKED.to_owned()))
+                });
                 if wanted() {
                     events.send(match result {
                         Ok(text) => SpeechEvent::Final(text),
@@ -339,6 +351,39 @@ mod tests {
         assert_eq!(
             *engine.heard.lock().unwrap(),
             [(1500, Some("pt-BR".to_owned()))]
+        );
+    }
+
+    /// A recognizer whose model panics.
+    struct Panicking;
+
+    impl Transcriber for Panicking {
+        fn readiness(&self) -> Authorization {
+            Authorization::Authorized
+        }
+
+        fn transcribe(
+            &self,
+            _: &[f32],
+            _: &SpeechSession,
+            _: &dyn Fn() -> bool,
+        ) -> Result<String, SpeechError> {
+            panic!("a model panicked");
+        }
+    }
+
+    #[test]
+    fn a_model_that_panics_is_a_recognizer_that_failed_and_says_so() {
+        let (sender, receiver) = channel();
+        let sink = RecognitionSink::new(move |event| drop(sender.send(event)));
+        let mut recognizer = BufferedRecognizing::new(Arc::new(Panicking))
+            .start(&SpeechSession::default(), sink)
+            .unwrap();
+        recognizer.feed(&[0.1; 100]);
+        recognizer.finish();
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(5)),
+            Ok(SpeechEvent::Failed(RECOGNIZER_PANICKED.to_owned()))
         );
     }
 

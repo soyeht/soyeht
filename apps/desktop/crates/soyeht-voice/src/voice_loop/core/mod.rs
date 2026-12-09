@@ -12,8 +12,30 @@ use crate::heard::heard_text;
 use crate::machine::{VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase};
 use crate::reply_feed::ReplyFeed;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+
+/// What the person is told when a worker fails, one text for each way it can: the voice that panics on a
+/// sentence, the voice's thread that cannot start, the end-of-turn model that panics and its thread
+/// that cannot start. (The loop's own thread dying is `LOOP_DIED`.)
+pub(super) const VOICE_PANICKED: &str = "The voice stopped while making a sentence.";
+pub(super) const VOICE_THREAD_FAILED: &str = "The voice could not start.";
+pub(super) const END_OF_TURN_PANICKED: &str = "The end-of-turn check stopped unexpectedly.";
+pub(super) const END_OF_TURN_THREAD_FAILED: &str = "The end-of-turn check could not start.";
+
+/// Runs work of a worker thread (a voice, the end-of-turn model). A panic is caught, logged by its kind
+/// (never its message, which can carry a path or a sentence) and given back as `None`, so the loop is
+/// always answered: a worker that died without a word would leave the loop waiting for ever.
+pub(super) fn guarded<T>(what: &str, work: impl FnOnce() -> T) -> Option<T> {
+    match soyeht_platform::crash::caught(work) {
+        Ok(answer) => Some(answer),
+        Err(panic) => {
+            drop(panic);
+            soyeht_platform::log::event("voice.work_panicked", &[("work", what)]);
+            None
+        }
+    }
+}
 
 /// What reaches the loop's thread.
 pub(crate) enum Event {
@@ -26,14 +48,9 @@ pub(crate) enum Event {
     },
     Stop,
     Interrupt,
-    ReplyUpdated {
-        markdown: String,
-        is_final: bool,
-        id: String,
-    },
+    /// The avatar's messages grew: read what the mailbox holds of them.
+    Replies,
     ReplyEnded,
-    /// The agent did not take the person's turn: there is no reply to wait for.
-    TurnRefused(String),
     /// From the microphone that was started as `generation`: what a microphone that was stopped
     /// says late is not the one running now.
     Samples {
@@ -298,17 +315,12 @@ impl LoopCore {
             }
             Event::Shutdown => self.stop(),
             Event::Interrupt => self.send(VoiceTurnInput::Interrupt),
-            Event::ReplyUpdated {
-                markdown,
-                is_final,
-                id,
-            } => self.reply_updated(&markdown, is_final, &id),
-            Event::ReplyEnded => {
-                self.awaiting_reply = false;
-                self.pump();
+            Event::Replies => {
+                for reply in self.mailbox.take_replies() {
+                    self.reply_updated(&reply.markdown, reply.is_final, &reply.id);
+                }
             }
-            Event::TurnRefused(reason) => {
-                self.publish(|status| status.failure = Some(reason));
+            Event::ReplyEnded => {
                 self.awaiting_reply = false;
                 self.pump();
             }
@@ -377,6 +389,9 @@ impl LoopCore {
         let current = self.mic_generation.clone();
         let (samples, failed) = (self.mailbox.clone(), self.mailbox.clone());
         let (clock, stamp) = (self.clock.clone(), self.stamp.clone());
+        // A device that fails says it once: a stream that ends can call its error callback again and
+        // again while the loop's thread is not looking.
+        let reported = AtomicBool::new(false);
         let sink = MicSink::new(
             move |chunk| {
                 // A microphone that was stopped does not keep the watch from noticing the new one.
@@ -389,7 +404,11 @@ impl LoopCore {
                     samples: chunk,
                 });
             },
-            move |error| failed.post(Event::AudioFailed { generation, error }),
+            move |error| {
+                if !reported.swap(true, Ordering::Relaxed) {
+                    failed.post(Event::AudioFailed { generation, error });
+                }
+            },
         );
         self.microphone.start(sink).map_err(VoiceLoopError::Audio)?;
         self.listening = true;
@@ -430,8 +449,12 @@ impl LoopCore {
     }
 
     /// The wake-up of the loop's clock: the output level of what plays, and the watch over the
-    /// microphone. Time the process did not run (a stop in a debugger, a suspension) is not the
-    /// microphone's silence: a wake that is two beats late or more starts the count again.
+    /// microphone, checked once a beat (a third of the limit). A wake that comes two beats late or
+    /// more is the process that did not run (a stop in a debugger, a suspension, a loop that was
+    /// busy), not the microphone's silence: it starts the count again, in full. The cost is that a
+    /// loop whose every wake is that late never ends for a dead microphone; its thread is not
+    /// blocked for seconds on end in this design (what takes time runs on threads of its own), and
+    /// a loop that is would show it in the pane before it showed a dead microphone.
     pub(crate) fn tick(&mut self) {
         self.update_output();
         let now = self.clock.now_ms();
@@ -440,9 +463,7 @@ impl LoopCore {
         if now - self.last_watch_ms < beat {
             return;
         }
-        // A wake a beat after the last is on time. One that is two beats late or more is the
-        // process that did not run (a debugger, a suspension, a loop that was busy), not the
-        // microphone that was silent.
+        // On time is a beat after the last wake; more than two beats is late.
         let late = now - self.last_watch_ms > 2 * beat;
         self.last_watch_ms = now;
         if late {
@@ -479,10 +500,6 @@ impl LoopCore {
             self.tick();
             self.notify();
         }
-    }
-
-    pub(crate) fn shutting_down(&self) -> bool {
-        self.mailbox.shutting_down()
     }
 
     /// How long the loop may sleep before it must wake: the output level is read as often as the
@@ -680,11 +697,12 @@ impl LoopCore {
         let (model, mailbox) = (self.end_of_turn.clone(), self.mailbox.clone());
         let failed = mailbox.clone();
         let started = self.spawner.spawn(Box::new(move || {
-            let result = model.is_complete(&window);
+            let result = guarded("end_of_turn", || model.is_complete(&window))
+                .unwrap_or_else(|| Err(ModelError::Prediction(END_OF_TURN_PANICKED.to_owned())));
             mailbox.post(Event::EndOfTurn { epoch, id, result });
         }));
         if !started {
-            let reason = "The end-of-turn check could not start.".to_owned();
+            let reason = END_OF_TURN_THREAD_FAILED.to_owned();
             failed.post(Event::EndOfTurn {
                 epoch,
                 id,

@@ -25,7 +25,7 @@ fn name(case: &Value) -> &str {
 fn message(entry: &Value) -> TranscriptMessage {
     let subagent = entry["subagent"].as_bool().unwrap_or(false);
     serde_json::from_value(json!({
-        "localId": entry["id"], "generation": 1, "seq": "1", "role": entry["role"],
+        "localId": entry["id"], "generation": 1, "seq": entry["seq"], "role": entry["role"],
         "kind": entry["kind"], "text": entry["text"], "complete": entry["complete"],
         "subagentId": subagent.then_some("sub"),
     }))
@@ -34,6 +34,24 @@ fn message(entry: &Value) -> TranscriptMessage {
 
 fn messages(entries: &Value) -> Vec<TranscriptMessage> {
     entries.as_array().unwrap().iter().map(message).collect()
+}
+
+/// The replies the pane holds, named by their ids alone.
+fn held(ids: &Value) -> Vec<TranscriptMessage> {
+    ids.as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            message(&json!({"id": id, "role": "assistant", "kind": "message",
+                "text": "x", "complete": true, "seq": "1"}))
+        })
+        .collect()
+}
+
+/// The updates a step of the vector expects.
+fn expect_updates(got: &[Value], step: &Value, case: &Value, index: usize) {
+    let expected = step["updates"].as_array().unwrap();
+    assert_eq!(got, expected.as_slice(), "{}, step {index}", name(case));
 }
 
 fn phase(word: &str) -> VoiceTurnPhase {
@@ -125,8 +143,7 @@ fn the_replies_of_a_transcript_are_reported_as_they_grow() {
                 .into_iter()
                 .map(|u| json!({"id": u.id, "markdown": u.markdown, "final": u.is_final}))
                 .collect();
-            let expected = step["updates"].as_array().unwrap().clone();
-            assert_eq!(got, expected, "{}, step {index}", name(&case));
+            expect_updates(&got, step, &case, index);
         }
     }
 }
@@ -139,23 +156,42 @@ fn a_cancelled_turn_is_dropped_whole_and_history_is_not_spoken() {
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
             let active = step["activePrompt"].as_str();
             match step["op"].as_str().unwrap() {
-                "cancel" => {
-                    let held: Vec<Value> = step["ids"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|id| {
-                            json!({"id": id, "role": "assistant", "kind": "message",
-                            "text": "x", "complete": true})
-                        })
-                        .collect();
-                    gate.cancel(&messages(&Value::Array(held)), active);
-                }
+                "cancel" => gate.cancel(&held(&step["ids"]), active),
                 "admits" => {
                     let got = gate.admits(step["id"].as_str().unwrap(), active);
                     let expected = step["admitted"].as_bool().unwrap();
                     assert_eq!(got, expected, "{}, step {index}", name(&case));
                 }
+                other => panic!("an operation the vector does not have: {other}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pane_read_again_keeps_the_reply_that_was_spoken_and_the_cancellation() {
+    for case in cases("reread") {
+        let history = messages(&case["history"]);
+        let mut diff = ReplyDiff::with_history(&history);
+        let mut gate = SpeechGate::default();
+        gate.begin(&history);
+        for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+            let active = step["activePrompt"].as_str();
+            match step["op"].as_str().unwrap() {
+                "look" => {
+                    let got: Vec<Value> = diff
+                        .updates(&messages(&step["messages"]))
+                        .into_iter()
+                        .map(|reply| {
+                            let spoken = gate.admits(&reply.id, active);
+                            json!({"id": reply.id, "final": reply.is_final, "spoken": spoken})
+                        })
+                        .collect();
+                    expect_updates(&got, step, &case, index);
+                }
+                "reread" => gate.skip_unknown(&messages(&step["messages"]), &diff),
+                "begin" => gate.begin(&messages(&step["messages"])),
+                "cancel" => gate.cancel(&held(&step["ids"]), active),
                 other => panic!("an operation the vector does not have: {other}"),
             }
         }

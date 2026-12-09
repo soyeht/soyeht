@@ -356,6 +356,7 @@ fn typing_is_sent_while_fetches_still_wait_for_their_answers() {
         engine
             .send(Command::LoadTranscript {
                 pane_id: pane.into(),
+                epoch: 0,
             })
             .unwrap();
     }

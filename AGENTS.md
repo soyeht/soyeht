@@ -141,7 +141,9 @@ Each layer depends only on the layers listed above it.
    files (through `soyeht-process`'s `curl` and into the folder the caller names);
    `soyeht-voice-providers` is the catalogue of what listens and what speaks (those two models and the
    cloud adapters over the OpenAI-compatible audio endpoints, with the person's own key kept in an
-   owner-only file) behind the loop's recognizer and voice traits. `soyeht-desktop` the views, and its `theme` module holds the palettes and tokens generated from
+   owner-only file) behind the loop's recognizer and voice traits. `soyeht-desktop` the views (and, in its
+   `voice_session`, the one place that makes the voice loop's session from those crates: the devices, the models
+   and the providers of an avatar's binding, built on the loop's own thread), and its `theme` module holds the palettes and tokens generated from
    `contracts/design-tokens.json`, the same source the Swift side is generated from. Two small
    crates of ours stand in for dependencies of GPUI whose licenses a product may not ship
    (ADR 0149): `crates/ztracing` for Zed's GPL-3.0 crate of that name, and
