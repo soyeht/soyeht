@@ -43,7 +43,7 @@ private struct PhonePane: View {
           PhoneAgentTicker(client: client, pane: pane)
           PhoneAgentEndedNotice(pane: pane)
           if let session = client.avatarPanes.session(for: pane, in: client) {
-            PhoneAvatarStage(session: session)
+            PhoneAvatarStage(session: session).id(ObjectIdentifier(session))
             AvatarPaneControls(session: session, style: .standard) {
               avatarWorkspaceId = pane.workspaceId
             }

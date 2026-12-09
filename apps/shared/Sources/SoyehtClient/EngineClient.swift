@@ -54,6 +54,14 @@ public final class EngineClient {
   public internal(set) var localServers: [LocalServer] = []
   public internal(set) var connected = false
   public internal(set) var connectionRevision: UInt64 = 0
+  /// Per agent pane, how many times the engine loaded its session again: it replays the stored
+  /// transcript with ids of its own, so what a follower reads then is not news.
+  var agentSessionStarts: [String: UInt64] = [:]
+
+  /// What changes each time an agent pane is read again for a reason of its own.
+  func agentReadEpoch(of paneId: String) -> AvatarReadEpoch {
+    AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
+  }
   public private(set) var credentialRejected = false
   public internal(set) var connectionText = ActiveProfile.values.connectingText
   public var problem: String?
@@ -265,6 +273,7 @@ public final class EngineClient {
     _ = try await request(.eventsSubscribe, .object(["since": .string(String(cursor))]))
     try await loadUsage()
     try await avatars.load(from: self)
+    avatarPanes.settle(in: self)
     if !pairedDevice { try await loadLocalServers() }
     try await settleConnection()
     await applier.value
@@ -408,7 +417,9 @@ public final class EngineClient {
       try applyWebEvent(eventName, params)
     case .settingsChanged: try applySettingsChanged(params.decoded(SettingsChangedEvent.self))
     case .engineReachabilityChanged: try applyReachability(params)
-    case .avatarChanged: try avatars.apply(params)
+    case .avatarChanged:
+      try avatars.apply(params)
+      avatarPanes.settle(in: self)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       .avatarBuildProgress:
@@ -459,6 +470,7 @@ public final class EngineClient {
     #endif
     if pane.mode == .agent {
       agentPanes.noteSession(of: pane)
+      avatarPanes.settle(in: self)
     }
     upsertWebPane(pane)
   }

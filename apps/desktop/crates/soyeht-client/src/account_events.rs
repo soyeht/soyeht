@@ -170,7 +170,13 @@ mod tests {
             "fromHarness": "claude", "toHarness": "codex", "newSessionId": "s", "markerSeq": "4",
         }));
         let effects = notify(&mut state, EventName::PaneHarnessSwitchDone, done);
-        assert_eq!(effects, [Effect::LoadTranscript("a".into())]);
+        assert_eq!(
+            effects,
+            [Effect::LoadTranscript {
+                pane_id: "a".into(),
+                epoch: 0
+            }]
+        );
         assert_eq!(
             state
                 .agent("a")

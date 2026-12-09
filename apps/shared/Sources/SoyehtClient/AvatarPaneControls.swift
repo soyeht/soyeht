@@ -3,13 +3,14 @@ import SwiftUI
 /// What the line under the avatar's stage says: why the voice is not running, or what the avatar
 /// is doing. Nothing while it is idle: the conversation below is the place for words.
 public enum AvatarPaneCaption {
-  public static func text(state: AvatarState, notice: String?) -> String? {
-    if let notice { return notice }
+  /// The line and whether it is a notice (a failure) rather than the avatar's state.
+  public static func line(state: AvatarState, notice: String?) -> (text: String, isNotice: Bool)? {
+    if let notice { return (notice, true) }
     switch state {
     case .idle: return nil
-    case .listening: return "Listening"
-    case .thinking: return "Thinking"
-    case .speaking: return "Speaking"
+    case .listening: return ("Listening", false)
+    case .thinking: return ("Thinking", false)
+    case .speaking: return ("Speaking", false)
     }
   }
 }
@@ -38,10 +39,10 @@ public struct AvatarPaneControls: View {
 
   public var body: some View {
     HStack(spacing: PaneInteriorMetrics.compactSpacing) {
-      if let caption = AvatarPaneCaption.text(state: session.state, notice: session.notice) {
-        Text(caption)
+      if let line = AvatarPaneCaption.line(state: session.state, notice: session.notice) {
+        Text(line.text)
           .font(style.captionFont)
-          .foregroundStyle(session.notice == nil ? style.secondary : style.warning)
+          .foregroundStyle(line.isNotice ? style.warning : style.secondary)
           .lineLimit(2)
           .accessibilityIdentifier("avatar-caption")
       }

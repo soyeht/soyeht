@@ -157,6 +157,9 @@ public enum DictationCycleResult: Equatable, Sendable {
     models[id]?.install { [weak self] in self?.select(id) }
   }
 
+  /// The person stopped the engine's download.
+  public func cancel(engineID id: String) { models[id]?.cancel() }
+
   /// Deletes the engine's downloaded model. If it was the selected engine, Apple's takes over.
   public func remove(engineID id: String) {
     guard let model = models[id] else { return }

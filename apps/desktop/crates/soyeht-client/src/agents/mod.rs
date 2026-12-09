@@ -343,10 +343,18 @@ impl State {
             Effect::LoadReadiness,
             Effect::LoadSupervisor,
         ];
+        // Only an engine that offers avatars is asked for them; one that does not has none.
+        if self.avatars.offered() {
+            effects.push(Effect::LoadAvatars);
+        }
         for id in ids {
             let view = self.agents.entry(id.clone()).or_default();
             view.permission = None;
-            effects.push(Effect::LoadTranscript(id));
+            // What a followed pane said while the connection was away comes with the read that is
+            // queued below: until it lands the view is not current.
+            view.expect_read();
+            let epoch = view.read_epoch();
+            effects.push(Effect::LoadTranscript { pane_id: id, epoch });
         }
         for pane in &self.panes {
             if let Some(view) = self.agents.get_mut(&pane.pane_id) {
@@ -455,6 +463,9 @@ impl State {
                 }
                 if let Some(view) = self.agents.get_mut(&event.pane_id) {
                     view.notice = None;
+                    // The session was loaded again: the transcript the engine keeps is the replay,
+                    // with messages of other ids, so what follows it reads the page as a new one.
+                    view.expect_read();
                 }
                 let mut effects = self.reload_transcript(&params);
                 effects.push(Effect::LoadHarnesses);
@@ -569,15 +580,36 @@ impl State {
             .map(|_| id)
     }
 
+    /// The read of the newest page of `pane_id` failed or was lost (a request refused, no answer, a
+    /// connection that went): when something follows the pane it is asked for again, a few times.
+    pub(crate) fn transcript_failed(&mut self, pane_id: &str) -> Vec<Effect> {
+        if self
+            .agents
+            .get_mut(pane_id)
+            .is_some_and(AgentView::retry_read)
+        {
+            return vec![self.load_transcript(pane_id)];
+        }
+        Vec::new()
+    }
+
     /// The command that reads the newest page of a pane that is shown again with less than a page
     /// held, once each time it is shown.
     pub fn refill_transcript(&mut self, pane_id: &str) -> Option<Command> {
-        self.agents
-            .get_mut(pane_id)?
-            .take_refill()
-            .then(|| Command::LoadTranscript {
-                pane_id: pane_id.to_owned(),
-            })
+        let view = self.agents.get_mut(pane_id)?;
+        let epoch = view.read_epoch();
+        view.take_refill().then(|| Command::LoadTranscript {
+            pane_id: pane_id.to_owned(),
+            epoch,
+        })
+    }
+
+    /// The request for the newest page of `pane_id`, stamped with the epoch of its read now.
+    pub(crate) fn load_transcript(&self, pane_id: &str) -> Effect {
+        Effect::LoadTranscript {
+            pane_id: pane_id.to_owned(),
+            epoch: self.agents.get(pane_id).map_or(0, AgentView::read_epoch),
+        }
     }
 
     pub(crate) fn reload_transcript(&self, params: &Value) -> Vec<Effect> {
@@ -585,7 +617,7 @@ impl State {
             .get("paneId")
             .and_then(Value::as_str)
             .filter(|id| self.agents.contains_key(*id))
-            .map(|id| vec![Effect::LoadTranscript(id.to_owned())])
+            .map(|id| vec![self.load_transcript(id)])
             .unwrap_or_default()
     }
 

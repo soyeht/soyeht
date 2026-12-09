@@ -54,7 +54,7 @@ impl State {
             EventName::PaneQueued => {
                 let event = serde_json::from_value::<PaneQueuedEvent>(params)?;
                 if self.agents.contains_key(&event.pane_id) {
-                    vec![Effect::LoadTranscript(event.pane_id)]
+                    vec![self.load_transcript(&event.pane_id)]
                 } else {
                     Vec::new()
                 }
@@ -232,7 +232,13 @@ mod tests {
             EventName::PaneQueued,
             json!({"paneId": "a", "n": 1, "promptIds": ["q"], "draft": false}),
         ));
-        assert_eq!(effects, [Effect::LoadTranscript("a".into())]);
+        assert_eq!(
+            effects,
+            [Effect::LoadTranscript {
+                pane_id: "a".into(),
+                epoch: 0
+            }]
+        );
         let none = state.apply(event(
             EventName::PaneQueued,
             json!({"paneId": "t", "n": 1, "promptIds": ["q"], "draft": false}),
@@ -274,6 +280,7 @@ mod tests {
             items: Vec::new(),
             next_cursor: cursor.map(str::to_owned),
             newest: true,
+            epoch: 0,
         };
         state.apply(page(Some("40")));
         assert!(state.agent("a").unwrap().cards.has_earlier(0));

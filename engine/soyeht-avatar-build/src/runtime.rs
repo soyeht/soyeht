@@ -14,7 +14,7 @@ use ort::environment::Environment;
 use serde::Deserialize;
 use soyeht_platform::{
     fs::{WriteMode, read_regular_under, write_atomic},
-    library::{self, LoadError},
+    library::{self, LibraryError},
 };
 use std::{
     collections::BTreeMap,
@@ -182,11 +182,11 @@ pub(crate) fn load(data: &Path) -> Result<Arc<Environment>> {
     let path = verified_library(data)?;
     library::preload(&path).map_err(|error| {
         Error::Runtime(match error {
-            LoadError::Missing => "the runtime library is not there",
-            LoadError::Dependency => {
+            LibraryError::Missing | LibraryError::Relative => "the runtime library is not there",
+            LibraryError::MissingDependency => {
                 "the runtime needs the Microsoft Visual C++ runtime, which is not installed: install the Visual C++ Redistributable"
             }
-            LoadError::Refused => "the system would not load the runtime library",
+            LibraryError::Load => "the system would not load the runtime library",
         })
     })?;
     let builder = ort::init_from(&path)

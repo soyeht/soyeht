@@ -76,6 +76,45 @@ public enum MarkdownReply {
     return lines.filter { !$0.isEmpty }
   }
 
+  /// How many lines of a paragraph are drawn as one text. A paragraph that grows a line at a time
+  /// then adds a text to its stack once in this many lines, and only its last group is laid out
+  /// again; the groups before it keep the layout they have.
+  static let linesPerGroup = 12
+
+  /// A paragraph's lines in groups of `linesPerGroup`, each group as runs with a line break between
+  /// its lines. A span that crosses a break keeps its style over the break.
+  public static func lineGroups(of runs: [MarkdownRun]) -> [[MarkdownRun]] {
+    let all = lines(of: runs)
+    return stride(from: 0, to: all.count, by: linesPerGroup).map { start in
+      var group: [MarkdownRun] = []
+      for line in all[start..<min(start + linesPerGroup, all.count)] {
+        if var last = group.last, let first = line.first {
+          last.text = "\n"
+          if !last.sameStyle(as: first) { last = MarkdownRun("\n") }
+          group = merged(group, [last])
+        }
+        group = merged(group, line)
+      }
+      return group
+    }
+  }
+
+  /// A code block's lines in groups of `linesPerGroup`, each group as the text of its lines. A
+  /// group never ends with a blank line, which a text would not draw at its end, so the groups
+  /// one under another draw the code as it is.
+  public static func lineGroups(ofCode code: String) -> [String] {
+    let all = code.split(separator: "\n", omittingEmptySubsequences: false)
+    var groups: [String] = []
+    var start = 0
+    while start < all.count {
+      var end = min(start + linesPerGroup, all.count)
+      while end < all.count, all[end - 1].isEmpty { end += 1 }
+      groups.append(all[start..<end].joined(separator: "\n"))
+      start = end
+    }
+    return groups
+  }
+
   private static func blocks(_ children: some Sequence<Markup>) -> [MarkdownBlock] {
     children.compactMap(block)
   }

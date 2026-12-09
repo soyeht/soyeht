@@ -4,23 +4,29 @@ use super::Command;
 use crate::{Error, Result, event::Event, tasks::TaskUpdate};
 use serde_json::Value;
 use soyeht_protocol::{
-    EngineReadinessResult, EngineStatusResult, HarnessInfo, HarnessListResult, LoopSetResult,
-    PaneCommandsListResult, PaneCreateResult, PaneTranscriptResult, ProjectTrustSetResult,
-    SkillsListResult, TaskCreateResult, TaskDispatchResult, TaskMoveResult, TaskShowResult,
-    UsageListResult, WorkspaceCreateResult,
+    AvatarListResult, EngineReadinessResult, EngineStatusResult, HarnessInfo, HarnessListResult,
+    LoopSetResult, PaneCommandsListResult, PaneCreateResult, PaneTranscriptResult,
+    ProjectTrustSetResult, SkillsListResult, TaskCreateResult, TaskDispatchResult, TaskMoveResult,
+    TaskShowResult, UsageListResult, WorkspaceCreateResult,
 };
 
 /// What the engine's answer to `command` tells the application, for the commands that fetch
 /// something.
 pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
     Ok(match command {
-        Command::LoadTranscript { pane_id } | Command::LoadOlder { pane_id, .. } => {
+        Command::LoadTranscript { pane_id, .. } | Command::LoadOlder { pane_id, .. } => {
             let page = serde_json::from_value::<PaneTranscriptResult>(result)?;
+            // The newest page covers a read, asked for at the epoch the command carries.
+            let (newest, epoch) = match command {
+                Command::LoadTranscript { epoch, .. } => (true, *epoch),
+                _ => (false, 0),
+            };
             Some(Event::Transcript {
                 pane_id: pane_id.clone(),
                 items: page.items,
                 next_cursor: page.next_cursor,
-                newest: matches!(command, Command::LoadTranscript { .. }),
+                newest,
+                epoch,
             })
         }
         Command::LoadTask { .. } => Some(Event::Task(TaskUpdate::Detail(Box::new(
@@ -52,6 +58,9 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
         Command::LoadUsage => Some(Event::Usage(
             serde_json::from_value::<UsageListResult>(result)?.providers,
         )),
+        Command::LoadAvatars => Some(Event::Avatars(serde_json::from_value::<AvatarListResult>(
+            result,
+        )?)),
         Command::LoadHarnesses { .. } => Some(Event::Harnesses(harnesses(result)?)),
         Command::LoadReadiness => Some(Event::Readiness(serde_json::from_value::<
             EngineReadinessResult,

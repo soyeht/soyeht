@@ -346,7 +346,13 @@ fn a_turn_that_ends_while_a_pane_is_not_shown_is_read_when_it_is_shown() {
         None,
         "once each time it is shown"
     );
-    assert_eq!(ended(&mut state), [Effect::LoadTranscript("q".into())]);
+    assert_eq!(
+        ended(&mut state),
+        [Effect::LoadTranscript {
+            pane_id: "q".into(),
+            epoch: 0
+        }]
+    );
 }
 
 #[test]
@@ -367,6 +373,7 @@ fn a_reload_that_fails_is_made_again_the_next_time_the_pane_is_shown() {
         items: Vec::new(),
         next_cursor: None,
         newest,
+        epoch: 0,
     };
     state.apply(page(false));
     state.select_workspace("a");

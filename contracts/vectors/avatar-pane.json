@@ -1,0 +1,1194 @@
+{
+  "_comment": "Cases of contract 20 section 6 that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarPaneVectorTests, soyeht-voice tests/pane_vectors.rs). A message is its id, seq, role, kind, text, complete and whether it is a subagent's.",
+  "face": [
+    {
+      "name": "a reply that plays is spoken, whatever the agent does",
+      "phase": "playing",
+      "hearsPerson": true,
+      "agentWorking": true,
+      "face": "speaking"
+    },
+    {
+      "name": "a probe over the reply is still the reply speaking",
+      "phase": "probing",
+      "hearsPerson": true,
+      "agentWorking": false,
+      "face": "speaking"
+    },
+    {
+      "name": "a reply that is awaited is thought about",
+      "phase": "waitingReply",
+      "hearsPerson": true,
+      "agentWorking": false,
+      "face": "thinking"
+    },
+    {
+      "name": "a turn that is being finalized is thought about",
+      "phase": "finalizing",
+      "hearsPerson": true,
+      "agentWorking": false,
+      "face": "thinking"
+    },
+    {
+      "name": "a talk over the wait is thought about",
+      "phase": "probingWait",
+      "hearsPerson": true,
+      "agentWorking": false,
+      "face": "thinking"
+    },
+    {
+      "name": "a person who talks is listened to even while the agent works",
+      "phase": "hearing",
+      "hearsPerson": true,
+      "agentWorking": true,
+      "face": "listening"
+    },
+    {
+      "name": "a pause that is being judged is listened to",
+      "phase": "deciding",
+      "hearsPerson": true,
+      "agentWorking": false,
+      "face": "listening"
+    },
+    {
+      "name": "a microphone that waits with nothing running listens",
+      "phase": "waiting",
+      "hearsPerson": true,
+      "agentWorking": false,
+      "face": "listening"
+    },
+    {
+      "name": "a typed prompt while the microphone waits is thought about",
+      "phase": "waiting",
+      "hearsPerson": true,
+      "agentWorking": true,
+      "face": "thinking"
+    },
+    {
+      "name": "a loop that only speaks never makes the face listen",
+      "phase": "waiting",
+      "hearsPerson": false,
+      "agentWorking": false,
+      "face": "idle"
+    },
+    {
+      "name": "a loop that only speaks, with a turn running, thinks",
+      "phase": "waiting",
+      "hearsPerson": false,
+      "agentWorking": true,
+      "face": "thinking"
+    },
+    {
+      "name": "no loop and no turn is idle",
+      "phase": "off",
+      "hearsPerson": false,
+      "agentWorking": false,
+      "face": "idle"
+    },
+    {
+      "name": "no loop and a turn running thinks",
+      "phase": "off",
+      "hearsPerson": false,
+      "agentWorking": true,
+      "face": "thinking"
+    }
+  ],
+  "prompt": [
+    {
+      "name": "a turn that interrupted nothing goes as it is",
+      "text": "no, the other one",
+      "heard": null,
+      "prompt": "no, the other one"
+    },
+    {
+      "name": "a turn over a reply tells how much was heard",
+      "text": "no, the other one",
+      "heard": "I would pick",
+      "prompt": "(I spoke over your last reply. I heard only: \"I would pick\")\nno, the other one"
+    },
+    {
+      "name": "a turn over a reply of which nothing was heard says so",
+      "text": "wait",
+      "heard": "",
+      "prompt": "(I spoke over your last reply before hearing any of it.)\nwait"
+    }
+  ],
+  "replies": [
+    {
+      "name": "growth and the end are reported, history and the rest of the transcript are not",
+      "history": [
+        {
+          "id": "old",
+          "role": "assistant",
+          "kind": "message",
+          "text": "An old reply.",
+          "complete": true,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "messages": [
+            {
+              "id": "old",
+              "role": "assistant",
+              "kind": "message",
+              "text": "An old reply.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "t1",
+              "role": "assistant",
+              "kind": "thought",
+              "text": "hmm",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "s1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "helper text",
+              "complete": true,
+              "subagent": true,
+              "seq": "3"
+            },
+            {
+              "id": "u1",
+              "role": "user",
+              "kind": "message",
+              "text": "hello",
+              "complete": true,
+              "seq": "4"
+            }
+          ],
+          "updates": []
+        },
+        {
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "kind": "message",
+              "text": "hello",
+              "complete": true,
+              "seq": "4"
+            },
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Hi",
+              "complete": false,
+              "seq": "5"
+            }
+          ],
+          "updates": [
+            {
+              "id": "m1",
+              "markdown": "Hi",
+              "final": false
+            }
+          ]
+        },
+        {
+          "messages": [
+            {
+              "id": "u1",
+              "role": "user",
+              "kind": "message",
+              "text": "hello",
+              "complete": true,
+              "seq": "4"
+            },
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Hi",
+              "complete": false,
+              "seq": "5"
+            }
+          ],
+          "updates": []
+        },
+        {
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Hi there.",
+              "complete": true,
+              "seq": "5"
+            }
+          ],
+          "updates": [
+            {
+              "id": "m1",
+              "markdown": "Hi there.",
+              "final": true
+            }
+          ]
+        },
+        {
+          "messages": [
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "",
+              "complete": false,
+              "seq": "6"
+            }
+          ],
+          "updates": []
+        }
+      ]
+    },
+    {
+      "name": "a reply that was streaming when the diff began is reported when it grows",
+      "history": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "kind": "message",
+          "text": "Hel",
+          "complete": false,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Hello",
+              "complete": false,
+              "seq": "1"
+            }
+          ],
+          "updates": [
+            {
+              "id": "m1",
+              "markdown": "Hello",
+              "final": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two replies in one look are reported in the order of the transcript",
+      "history": [],
+      "steps": [
+        {
+          "messages": [
+            {
+              "id": "a",
+              "role": "assistant",
+              "kind": "message",
+              "text": "One.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "b",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Two.",
+              "complete": true,
+              "seq": "2"
+            }
+          ],
+          "updates": [
+            {
+              "id": "a",
+              "markdown": "One.",
+              "final": true
+            },
+            {
+              "id": "b",
+              "markdown": "Two.",
+              "final": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an earlier page merged in front of the transcript is history, not a new reply",
+      "history": [
+        {
+          "id": "m5",
+          "role": "assistant",
+          "kind": "message",
+          "text": "The latest reply.",
+          "complete": true,
+          "seq": "5"
+        }
+      ],
+      "steps": [
+        {
+          "messages": [
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "An older reply.",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Another older one.",
+              "complete": true,
+              "seq": "3"
+            },
+            {
+              "id": "m5",
+              "role": "assistant",
+              "kind": "message",
+              "text": "The latest reply.",
+              "complete": true,
+              "seq": "5"
+            }
+          ],
+          "updates": []
+        },
+        {
+          "messages": [
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "An older reply.",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Another older one.",
+              "complete": true,
+              "seq": "3"
+            },
+            {
+              "id": "m5",
+              "role": "assistant",
+              "kind": "message",
+              "text": "The latest reply.",
+              "complete": true,
+              "seq": "5"
+            },
+            {
+              "id": "m6",
+              "role": "assistant",
+              "kind": "message",
+              "text": "A new reply.",
+              "complete": false,
+              "seq": "6"
+            }
+          ],
+          "updates": [
+            {
+              "id": "m6",
+              "markdown": "A new reply.",
+              "final": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a new reply and the older page that arrive in one look are told apart by their order",
+      "history": [
+        {
+          "id": "m5",
+          "role": "assistant",
+          "kind": "message",
+          "text": "The latest reply.",
+          "complete": true,
+          "seq": "5"
+        }
+      ],
+      "steps": [
+        {
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Oldest.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m5",
+              "role": "assistant",
+              "kind": "message",
+              "text": "The latest reply.",
+              "complete": true,
+              "seq": "5"
+            },
+            {
+              "id": "m6",
+              "role": "assistant",
+              "kind": "message",
+              "text": "New.",
+              "complete": true,
+              "seq": "6"
+            }
+          ],
+          "updates": [
+            {
+              "id": "m6",
+              "markdown": "New.",
+              "final": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the first message of an empty pane has seq 0 and is reported",
+      "history": [],
+      "steps": [
+        {
+          "messages": [
+            {
+              "id": "m0",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Hello.",
+              "complete": true,
+              "seq": "0"
+            }
+          ],
+          "updates": [
+            {
+              "id": "m0",
+              "markdown": "Hello.",
+              "final": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "gate": [
+    {
+      "name": "history is not spoken, a cancelled turn is dropped whole, the next turn is spoken",
+      "history": [
+        {
+          "id": "old",
+          "role": "assistant",
+          "kind": "message",
+          "text": "Before.",
+          "complete": true,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "op": "admits",
+          "id": "old",
+          "activePrompt": null,
+          "admitted": false
+        },
+        {
+          "op": "admits",
+          "id": "m1",
+          "activePrompt": "p1",
+          "admitted": true
+        },
+        {
+          "op": "cancel",
+          "ids": [
+            "old",
+            "m1"
+          ],
+          "activePrompt": "p1"
+        },
+        {
+          "op": "admits",
+          "id": "m1",
+          "activePrompt": "p1",
+          "admitted": false
+        },
+        {
+          "op": "admits",
+          "id": "m2",
+          "activePrompt": "p1",
+          "admitted": false
+        },
+        {
+          "op": "admits",
+          "id": "m3",
+          "activePrompt": "p2",
+          "admitted": true
+        },
+        {
+          "op": "admits",
+          "id": "m2",
+          "activePrompt": "p2",
+          "admitted": false
+        },
+        {
+          "op": "cancel",
+          "ids": [
+            "old",
+            "m1",
+            "m2",
+            "m3"
+          ],
+          "activePrompt": null
+        },
+        {
+          "op": "admits",
+          "id": "m3",
+          "activePrompt": null,
+          "admitted": false
+        },
+        {
+          "op": "admits",
+          "id": "m4",
+          "activePrompt": "p3",
+          "admitted": true
+        }
+      ]
+    }
+  ],
+  "reread": [
+    {
+      "name": "a reply being spoken when the connection dropped goes on, one that began while it was away is history that is still reported",
+      "history": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "kind": "message",
+          "text": "Before.",
+          "complete": true,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence.",
+              "complete": false,
+              "seq": "2"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": true
+            }
+          ]
+        },
+        {
+          "op": "reread",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": true
+            },
+            {
+              "id": "m3",
+              "final": true,
+              "spoken": false
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence. Done.",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ],
+          "activePrompt": null,
+          "updates": [
+            {
+              "id": "m2",
+              "final": true,
+              "spoken": true
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence. Done.",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            },
+            {
+              "id": "m4",
+              "role": "assistant",
+              "kind": "message",
+              "text": "A new one.",
+              "complete": true,
+              "seq": "4"
+            }
+          ],
+          "activePrompt": "p2",
+          "updates": [
+            {
+              "id": "m4",
+              "final": true,
+              "spoken": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a cancelled turn stays cancelled across a read of the pane",
+      "history": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "kind": "message",
+          "text": "Before.",
+          "complete": true,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence.",
+              "complete": false,
+              "seq": "2"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": true
+            }
+          ]
+        },
+        {
+          "op": "cancel",
+          "ids": [
+            "m1",
+            "m2"
+          ],
+          "activePrompt": "p1"
+        },
+        {
+          "op": "reread",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            },
+            {
+              "id": "m4",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Later in the cancelled turn.",
+              "complete": true,
+              "seq": "4"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": false
+            },
+            {
+              "id": "m3",
+              "final": true,
+              "spoken": false
+            },
+            {
+              "id": "m4",
+              "final": true,
+              "spoken": false
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence. Second sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            },
+            {
+              "id": "m4",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Later in the cancelled turn.",
+              "complete": true,
+              "seq": "4"
+            },
+            {
+              "id": "m5",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Next turn.",
+              "complete": true,
+              "seq": "5"
+            }
+          ],
+          "activePrompt": "p2",
+          "updates": [
+            {
+              "id": "m5",
+              "final": true,
+              "spoken": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a voice that begins takes what the pane holds as history, a reply that still grows included, and says what comes after",
+      "history": [
+        {
+          "id": "m1",
+          "role": "assistant",
+          "kind": "message",
+          "text": "Before.",
+          "complete": true,
+          "seq": "1"
+        }
+      ],
+      "steps": [
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First part.",
+              "complete": false,
+              "seq": "2"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": true
+            }
+          ]
+        },
+        {
+          "op": "begin",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First part.",
+              "complete": false,
+              "seq": "2"
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First part. Second part.",
+              "complete": false,
+              "seq": "2"
+            }
+          ],
+          "activePrompt": "p1",
+          "updates": [
+            {
+              "id": "m2",
+              "final": false,
+              "spoken": false
+            }
+          ]
+        },
+        {
+          "op": "look",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First part. Second part. Done.",
+              "complete": true,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "A new reply.",
+              "complete": true,
+              "seq": "3"
+            }
+          ],
+          "activePrompt": "p2",
+          "updates": [
+            {
+              "id": "m2",
+              "final": true,
+              "spoken": false
+            },
+            {
+              "id": "m3",
+              "final": true,
+              "spoken": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "mode": [
+    {
+      "name": "voice off, read aloud off, stage hidden",
+      "voiceOn": false,
+      "speakReplies": false,
+      "stageShown": false,
+      "mode": "off"
+    },
+    {
+      "name": "voice off, read aloud off, stage shown",
+      "voiceOn": false,
+      "speakReplies": false,
+      "stageShown": true,
+      "mode": "off"
+    },
+    {
+      "name": "voice off, read aloud on, stage hidden",
+      "voiceOn": false,
+      "speakReplies": true,
+      "stageShown": false,
+      "mode": "off"
+    },
+    {
+      "name": "voice off, read aloud on, stage shown",
+      "voiceOn": false,
+      "speakReplies": true,
+      "stageShown": true,
+      "mode": "speaking"
+    },
+    {
+      "name": "voice on, read aloud off, stage hidden",
+      "voiceOn": true,
+      "speakReplies": false,
+      "stageShown": false,
+      "mode": "listening"
+    },
+    {
+      "name": "voice on, read aloud off, stage shown",
+      "voiceOn": true,
+      "speakReplies": false,
+      "stageShown": true,
+      "mode": "listening"
+    },
+    {
+      "name": "voice on, read aloud on, stage hidden",
+      "voiceOn": true,
+      "speakReplies": true,
+      "stageShown": false,
+      "mode": "listening"
+    },
+    {
+      "name": "voice on, read aloud on, stage shown",
+      "voiceOn": true,
+      "speakReplies": true,
+      "stageShown": true,
+      "mode": "listening"
+    }
+  ],
+  "caption": [
+    {
+      "name": "an idle avatar says nothing",
+      "face": "idle",
+      "notice": null,
+      "text": null,
+      "isNotice": false
+    },
+    {
+      "name": "a listening avatar says so",
+      "face": "listening",
+      "notice": null,
+      "text": "Listening",
+      "isNotice": false
+    },
+    {
+      "name": "a thinking avatar says so",
+      "face": "thinking",
+      "notice": null,
+      "text": "Thinking",
+      "isNotice": false
+    },
+    {
+      "name": "a speaking avatar says so",
+      "face": "speaking",
+      "notice": null,
+      "text": "Speaking",
+      "isNotice": false
+    },
+    {
+      "name": "a notice gives way to nothing and outranks the state",
+      "face": "speaking",
+      "notice": "No microphone",
+      "text": "No microphone",
+      "isNotice": true
+    },
+    {
+      "name": "a notice shows while the avatar is idle",
+      "face": "idle",
+      "notice": "The audio device was removed.",
+      "text": "The audio device was removed.",
+      "isNotice": true
+    }
+  ]
+}

@@ -3,9 +3,9 @@
 //! without a window or a connection.
 
 use crate::{
-    agent::AgentView, catalogue::Catalogue, editor::Editors, event::Event, new_agent::NewAgent,
-    pairing::Pairing, preferences::Preferences, screen::TerminalScreen, snapshot::Snapshot,
-    streams::StreamOutput, trust::Trusts, writing::Writings,
+    agent::AgentView, avatars::Avatars, catalogue::Catalogue, editor::Editors, event::Event,
+    new_agent::NewAgent, pairing::Pairing, preferences::Preferences, screen::TerminalScreen,
+    snapshot::Snapshot, streams::StreamOutput, trust::Trusts, writing::Writings,
 };
 use serde_json::Value;
 use soyeht_protocol::{
@@ -82,6 +82,8 @@ pub struct State {
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
+    /// The avatar library and the avatar each workspace has.
+    pub(crate) avatars: Avatars,
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
@@ -142,6 +144,7 @@ impl Default for State {
             task_details: HashMap::new(),
             attention: HashMap::new(),
             usage: Vec::new(),
+            avatars: Avatars::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
             catalogues: HashMap::new(),
@@ -354,6 +357,7 @@ impl State {
                 self.fail_request(ticket);
                 Vec::new()
             }
+            Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
             Event::LayoutRejected { workspace_id } => {
                 self.restore_confirmed_layout(&workspace_id);
                 Vec::new()
@@ -362,6 +366,7 @@ impl State {
                 self.usage = readings;
                 Vec::new()
             }
+            Event::Avatars(list) => self.adopt_avatar_list(list),
             Event::Harnesses(items) => {
                 self.harnesses = items;
                 self.harnesses_loaded = true;
@@ -415,12 +420,13 @@ impl State {
             items,
             next_cursor,
             newest,
+            epoch,
         } = page
         else {
             return Vec::new();
         };
         if let Some(view) = self.agents.get_mut(&pane_id)
-            && let Err(error) = view.merge_transcript(items, next_cursor, newest)
+            && let Err(error) = view.merge_transcript(items, next_cursor, newest.then_some(epoch))
         {
             self.report(problem::kind::TRANSCRIPT_UNREADABLE, error.to_string());
         }
@@ -449,6 +455,7 @@ impl State {
                 .or_insert_with(|| screen_for(pane));
             effects.push(Effect::SubscribeTerminal(pane.pane_id.clone()));
         }
+        self.avatars.note_capabilities(&snapshot.capabilities);
         effects.extend(self.adopt_agents(&snapshot.requests));
         effects.extend(self.adopt_pairing(
             &snapshot.capabilities,
@@ -561,6 +568,7 @@ impl State {
                 self.pairing.notified(&name, params)?;
                 Vec::new()
             }
+            EventName::AvatarChanged => self.avatar_changed(params)?,
             EventName::ProjectTrustChanged => {
                 let changed = serde_json::from_value::<ProjectTrustChangedEvent>(params)?;
                 self.trust.changed(changed.workspace_ids, changed.trust);
@@ -614,6 +622,7 @@ impl State {
         self.confirmed_layouts.remove(workspace_id);
         self.skills.remove(workspace_id);
         self.trust.forget(workspace_id);
+        self.avatars.forget(workspace_id);
         self.editors.workspace_closed(workspace_id);
         if self.selected_workspace.as_deref() == Some(workspace_id) {
             self.selected_workspace = workspaces::selection_after_closing(&order, workspace_id);
@@ -679,7 +688,7 @@ impl State {
         if pane.mode == PaneMode::Agent && !self.agents.contains_key(&pane.pane_id) {
             self.agents
                 .insert(pane.pane_id.clone(), AgentView::default());
-            effects.push(Effect::LoadTranscript(pane.pane_id.clone()));
+            effects.push(self.load_transcript(&pane.pane_id));
             effects.extend(self.slash_sources_for(&pane));
         }
         let new_terminal = is_terminal(&pane) && !self.screens.contains_key(&pane.pane_id);
@@ -766,6 +775,7 @@ fn screen_for(pane: &Pane) -> TerminalScreen {
     TerminalScreen::new(rows, cols)
 }
 
+mod avatars;
 mod editor;
 mod effect;
 mod pairing;
@@ -780,5 +790,7 @@ mod workspaces;
 pub use workspaces::{
     FolderOpening, FolderPathProblem, RecentFolder, RenameTarget, Started, name_of, submission,
 };
+#[cfg(test)]
+mod avatar_tests;
 #[cfg(test)]
 mod tests;

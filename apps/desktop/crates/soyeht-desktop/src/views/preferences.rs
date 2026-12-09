@@ -34,6 +34,7 @@ impl Workbench {
             Section::Harnesses => self.harnesses_page(palette, cx),
             Section::Usage => self.usage_page(palette, cx),
             Section::Skills => self.skills_page(palette, cx),
+            Section::Voice => super::prefs_voice::voice_page(self, palette, cx),
         };
         let sidebar = self.sidebar(section, palette, cx);
         sheet::centered_layer()
@@ -167,6 +168,7 @@ fn section_icon(section: Section) -> Icon {
         Section::Harnesses => Icon::Cpu,
         Section::Usage => Icon::Gauge,
         Section::Skills => Icon::Skills,
+        Section::Voice => Icon::Mic,
     }
 }
 

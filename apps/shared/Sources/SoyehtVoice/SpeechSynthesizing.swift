@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 
 /// One voice a provider can speak with. `language` is a BCP-47 tag.
 public struct SpeechVoice: Identifiable, Hashable, Sendable {
@@ -26,7 +27,7 @@ public struct SpeechSynthesisOptions: Equatable, Sendable {
   }
 
   /// The pace the providers accept: the shared audio endpoints take 0.25 to 4.
-  public static let speedRange = 0.25...4.0
+  public static let speedRange = ClientPolicy.voiceSpeechSpeedMin...ClientPolicy.voiceSpeechSpeedMax
 
   public init(voice: String? = nil, language: String? = nil, speed: Double = 1) {
     self.voice = voice

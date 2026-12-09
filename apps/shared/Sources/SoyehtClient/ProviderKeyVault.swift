@@ -10,6 +10,13 @@ public protocol ProviderKeyVault: Sendable {
   /// empty or has a space or a line break inside is refused: use `forget` to remove one.
   func save(_ key: String, for provider: String) throws
   func forget(provider: String) throws
+  /// Whether a key is saved for `provider`, without reading it: a screen that only needs to know
+  /// asks this, and the key is read when a request is made.
+  func hasKey(for provider: String) throws -> Bool
+}
+
+extension ProviderKeyVault {
+  public func hasKey(for provider: String) throws -> Bool { try key(for: provider) != nil }
 }
 
 public enum ProviderKeyFailure: Error, LocalizedError, Equatable, Sendable {
@@ -24,8 +31,11 @@ public enum ProviderKeyFailure: Error, LocalizedError, Equatable, Sendable {
   }
 }
 
-/// The system keychain. Items are `WhenUnlockedThisDeviceOnly`: they do not leave the device in
-/// a backup. The service name carries "next" like every identifier of the rewrite.
+/// The system keychain. Items are `WhenUnlockedThisDeviceOnly`. On the iPhone and the iPad that
+/// keeps them out of backups and unreadable while the device is locked. On the Mac the item is in
+/// the login keychain, which ignores that attribute: it is protected by the login password and
+/// can travel with a backup of that keychain. The service name carries "next" like every
+/// identifier of the rewrite.
 public struct KeychainProviderKeyVault: ProviderKeyVault {
   public static let service = "com.soyeht.next.voice-provider-keys"
 
@@ -45,6 +55,11 @@ public struct KeychainProviderKeyVault: ProviderKeyVault {
     return String(data: data, encoding: .utf8)
   }
 
+  public func hasKey(for provider: String) throws -> Bool {
+    try KeychainItem.exists(
+      Self.query(service: service, provider: provider), failure: ProviderKeyFailure.keychain)
+  }
+
   public func save(_ key: String, for provider: String) throws {
     let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
@@ -62,8 +77,9 @@ public struct KeychainProviderKeyVault: ProviderKeyVault {
     }
   }
 
-  /// What is stored with the key. `WhenUnlockedThisDeviceOnly`: the item does not leave the
-  /// device in a backup, and cannot be read while the device is locked.
+  /// What is stored with the key. `WhenUnlockedThisDeviceOnly`: on the iPhone and the iPad the item
+  /// does not leave the device in a backup and cannot be read while it is locked; the Mac's login
+  /// keychain does not honour it.
   static func attributes(of key: String) -> [String: Any] {
     [
       kSecValueData as String: Data(key.utf8),
