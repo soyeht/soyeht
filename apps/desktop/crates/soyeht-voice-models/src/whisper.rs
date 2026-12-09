@@ -23,6 +23,7 @@ use crate::whisper_text::{Shape, WhisperText, log_probability};
 use ort::environment::Environment;
 use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor};
+use soyeht_onnx_runtime::ort;
 use soyeht_voice::SAMPLE_RATE;
 use std::borrow::Cow;
 use std::sync::Mutex;

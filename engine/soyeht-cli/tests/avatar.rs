@@ -374,3 +374,109 @@ fn frame_makes_one_picture_with_the_provider_the_person_chose_and_writes_it() {
         (64.into(), 32.into())
     );
 }
+
+#[test]
+fn the_face_models_are_listed_and_neither_a_build_nor_a_check_of_a_face_runs_without_them() {
+    let data = Scratch::new("avatar-build-cli");
+    let (ok, status, stderr) = avatar(&data.0, &["models", "status"], "");
+    assert!(ok, "{stderr}");
+    let models = status["models"].as_array().unwrap();
+    // The runtime first, then the two face models.
+    assert_eq!(models.len(), 3);
+    assert_eq!(models[0]["id"], "onnxruntime");
+    for model in models {
+        assert_eq!(model["installed"], false);
+        assert!(model["bytes"].as_u64().unwrap() > 0);
+        if model["id"] == "onnxruntime" {
+            assert_eq!(model["license"], "MIT");
+        } else {
+            assert_eq!(model["license"], "Apache-2.0");
+            assert_eq!(model["sha256"].as_str().unwrap().len(), 64);
+        }
+    }
+    let picture = data.0.join("source.png");
+    fs::write(&picture, rgba_png(300, 300, |_, _| [90, 70, 60, 255])).unwrap();
+    let source = picture.to_str().unwrap();
+    let frames = data.0.to_str().unwrap();
+    let out = data.0.join("package");
+    let (ok, _, stderr) = avatar(
+        &data.0,
+        &[
+            "build",
+            "--source",
+            source,
+            "--frames",
+            frames,
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert!(!ok);
+    assert!(stderr.contains("models install"), "{stderr}");
+    assert!(!out.exists());
+    // `check` still answers, and says that it could not look for a face.
+    let (ok, report, stderr) = avatar(
+        &data.0,
+        &[
+            "check", "--frame", "A", "--source", source, "--image", source,
+        ],
+        "",
+    );
+    assert!(ok, "{stderr}");
+    assert_eq!(report["face"]["checked"], false);
+    assert_eq!(report["face"]["reason"], "model_missing");
+    assert!(
+        report["face"]["detail"]
+            .as_str()
+            .is_some_and(|text| text.contains("models install"))
+    );
+    let (ok, _, stderr) = avatar(&data.0, &["models", "uninstall"], "");
+    assert!(!ok);
+    assert!(stderr.contains("avatar models status"), "{stderr}");
+}
+
+/// `soyeht` runs the program that finds faces from beside itself: with no such program next to it,
+/// a build says so with the kind the engine reads, and `check` still answers.
+/// A usage error of the program that builds reaches the person as it is, with no kind of a failed build
+/// (the engine only reads a kind from a build that stopped).
+#[test]
+fn a_usage_error_of_the_build_program_has_no_kind() {
+    let data = Scratch::new("avatar-build-cli");
+    let (ok, _, stderr) = avatar(&data.0, &["build", "--nonsense", "x"], "");
+    assert!(!ok);
+    let said: Value = serde_json::from_str(stderr.trim_end().lines().last().unwrap()).unwrap();
+    assert!(
+        said["error"].as_str().unwrap().contains("--nonsense"),
+        "{stderr}"
+    );
+    assert!(said.get("kind").is_none(), "{stderr}");
+}
+
+#[test]
+fn soyeht_without_its_sibling_program_says_so_with_a_kind() {
+    let data = Scratch::new("avatar-build-cli");
+    let bin = data.0.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let alone = bin.join(Path::new(env!("CARGO_BIN_EXE_soyeht")).file_name().unwrap());
+    fs::copy(env!("CARGO_BIN_EXE_soyeht"), &alone).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(&alone)
+            .arg("--data-dir")
+            .arg(&data.0)
+            .arg("avatar")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let built = run(&["models", "status"]);
+    assert!(!built.status.success());
+    let said: Value = serde_json::from_slice(built.stderr.trim_ascii_end()).unwrap();
+    assert_eq!(said["kind"], "build_program_missing");
+    assert!(
+        said["error"]
+            .as_str()
+            .unwrap()
+            .contains("soyeht-avatar-build")
+    );
+}

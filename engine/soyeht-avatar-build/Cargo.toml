@@ -1,0 +1,22 @@
+[package]
+name = "soyeht-avatar-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+soyeht-avatar = { path = "../soyeht-avatar" }
+soyeht-image = { path = "../soyeht-image" }
+soyeht-onnx-runtime = { path = "../soyeht-onnx-runtime" }
+soyeht-platform = { path = "../soyeht-platform" }
+
+[dev-dependencies]
+soyeht-platform = { path = "../soyeht-platform", features = ["test-support"] }
+
+[lints]
+workspace = true

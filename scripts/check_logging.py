@@ -6,7 +6,8 @@ function owns the JSON shape, the escaping and the rule that a failure logs its 
 never its message text. A hand-written `eprintln!(...)` bypasses all three.
 
 Allowed: `engine/soyeht-platform/src/log.rs`, which writes the line, and the `main.rs`
-of a binary, which prints the error that ends the process. Test code (`tests/` and
+of a binary (`src/main.rs`, or `src/<name>/main.rs` for a crate's second program), which prints
+the error that ends the process. Test code (`tests/` and
 `#[cfg(test)]` items) is not checked. The number of other sites is held at zero.
 """
 
@@ -32,7 +33,8 @@ ALLOWED_PRINTS = 0
 
 
 def is_allowed(relative: str) -> bool:
-    return relative == LOG_MODULE or relative.endswith("/src/main.rs")
+    # A crate with a second program keeps it in `src/<name>/main.rs`.
+    return relative == LOG_MODULE or re.search(r"/src/(?:[a-z_]+/)?main\.rs$", relative) is not None
 
 
 def sites(root: Path) -> list[tuple[str, int]]:

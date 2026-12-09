@@ -1,4 +1,4 @@
-//! The two voice models and the ONNX Runtime they run on, as the files that are downloaded, each at
+//! The voice models, as the files that are downloaded, each at
 //! a pinned address and checked against its size and its SHA-256 (the same discipline as the Apple
 //! clients' `PinnedModelDownload.swift`). A new version of a file is a change to these numbers,
 //! reviewed with its license (`scripts/third_party/models.json`).
@@ -70,144 +70,8 @@ pub const SMART_TURN: PinnedModel = PinnedModel {
     }],
 };
 
-/// One file of a wheel, and what it must be once taken out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WheelEntry {
-    /// Its path inside the wheel.
-    pub path: &'static str,
-    pub name: &'static str,
-    pub size: u64,
-    pub sha256: &'static str,
-}
-
-/// The ONNX Runtime (MIT) of one system: the wheel of the project's own `onnxruntime` package on the
-/// Python Package Index, which holds the runtime's library, its license and its notices. Only those
-/// three files are taken out of it, and each is checked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PinnedRuntime {
-    pub wheel: PinnedFile,
-    /// The library, which `ort` loads, then the license and the third-party notices that go with it.
-    pub library: WheelEntry,
-    pub notices: [WheelEntry; 2],
-}
-
-/// The folder of the runtime under the store's root; it names the version.
-pub const RUNTIME_DIRECTORY: &str = "onnxruntime-1.32.0";
-pub const RUNTIME_NAME: &str = "ONNX Runtime";
-pub const RUNTIME_LICENSE: &str = "MIT";
-pub const RUNTIME_LICENSE_URL: &str = "https://opensource.org/license/mit";
-
-/// The license and the notices of the Linux wheels, which are the same file in both of them.
-#[cfg(target_os = "linux")]
-const LINUX_NOTICES: [WheelEntry; 2] = [
-    WheelEntry {
-        path: "onnxruntime/LICENSE",
-        name: "LICENSE",
-        size: 1_073,
-        sha256: "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
-    },
-    WheelEntry {
-        path: "onnxruntime/ThirdPartyNotices.txt",
-        name: "ThirdPartyNotices.txt",
-        size: 334_795,
-        sha256: "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270",
-    },
-];
-
-/// The same for the Windows wheels.
-#[cfg(windows)]
-const WINDOWS_NOTICES: [WheelEntry; 2] = [
-    WheelEntry {
-        path: "onnxruntime/LICENSE",
-        name: "LICENSE",
-        size: 1_094,
-        sha256: "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
-    },
-    WheelEntry {
-        path: "onnxruntime/ThirdPartyNotices.txt",
-        name: "ThirdPartyNotices.txt",
-        size: 341_120,
-        sha256: "bf8073fd6a112ac2a656bb60799652127e881689e51d37ad20df446cd5188b2d",
-    },
-];
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub const RUNTIME: Option<PinnedRuntime> = Some(PinnedRuntime {
-    wheel: PinnedFile {
-        name: "onnxruntime-1.32.0-linux-x86_64.whl",
-        url: "https://files.pythonhosted.org/packages/92/74/1f7c51522822e93aa91f633ebcd75688e2deebeca5901b2e6da8a8c5ad7c/onnxruntime-1.32.0-cp313-cp313-manylinux_2_28_x86_64.whl",
-        size: 27_780_404,
-        sha256: "02ea12a28c069ea8510093d95a7f6ff8126bfd9fc5c0d3381c03b80fb2b424ba",
-    },
-    library: WheelEntry {
-        path: "onnxruntime/capi/libonnxruntime.so.1.32.0",
-        name: "libonnxruntime.so.1.32.0",
-        size: 34_824_680,
-        sha256: "6c1585d1bbf45b0712ea4a21b705c5fcb4ba04ff2e30f1fbf81a49faf658638f",
-    },
-    notices: LINUX_NOTICES,
-});
-
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-pub const RUNTIME: Option<PinnedRuntime> = Some(PinnedRuntime {
-    wheel: PinnedFile {
-        name: "onnxruntime-1.32.0-linux-aarch64.whl",
-        url: "https://files.pythonhosted.org/packages/96/c7/26be6be3ebe42597a521645a7bb18701ce0716af87af0cd2c9281d2e84a5/onnxruntime-1.32.0-cp313-cp313-manylinux_2_28_aarch64.whl",
-        size: 23_195_811,
-        sha256: "54d02baff2df38777b4c3cc7af326406fe8b8a48f54720f4c446d2d327920a79",
-    },
-    library: WheelEntry {
-        path: "onnxruntime/capi/libonnxruntime.so.1.32.0",
-        name: "libonnxruntime.so.1.32.0",
-        size: 27_165_936,
-        sha256: "49852228a93995158b2a813d4df487d47a1b76b0eaa894507ef49e91b6d7954a",
-    },
-    notices: LINUX_NOTICES,
-});
-
-#[cfg(all(windows, target_arch = "x86_64"))]
-pub const RUNTIME: Option<PinnedRuntime> = Some(PinnedRuntime {
-    wheel: PinnedFile {
-        name: "onnxruntime-1.32.0-win-x86_64.whl",
-        url: "https://files.pythonhosted.org/packages/6f/ee/a776ccc71ba54de3739c20c7c815d9695c55db1d08e2b3c621452676c23f/onnxruntime-1.32.0-cp313-cp313-win_amd64.whl",
-        size: 16_697_937,
-        sha256: "c7f9aa98036ba2a47aa041a4a8c6d0a1f7bfe1bde44c131dcd15ce334f2f148d",
-    },
-    library: WheelEntry {
-        path: "onnxruntime/capi/onnxruntime.dll",
-        name: "onnxruntime.dll",
-        size: 22_668_600,
-        sha256: "bf0927ca8efb68ad67f6cad3851641dc78e21a687a3fd959ae262d3252e9fa0a",
-    },
-    notices: WINDOWS_NOTICES,
-});
-
-#[cfg(all(windows, target_arch = "aarch64"))]
-pub const RUNTIME: Option<PinnedRuntime> = Some(PinnedRuntime {
-    wheel: PinnedFile {
-        name: "onnxruntime-1.32.0-win-arm64.whl",
-        url: "https://files.pythonhosted.org/packages/9b/08/9474c3f1a098da173cfd91047e1c6badaf0cfb4f5bd5598c54581a24c6d2/onnxruntime-1.32.0-cp313-cp313-win_arm64.whl",
-        size: 16_030_922,
-        sha256: "29e4b0fdd3bea834ace358bd8c48641266ec327f730363ab0ab5d0ca574d38fe",
-    },
-    library: WheelEntry {
-        path: "onnxruntime/capi/onnxruntime.dll",
-        name: "onnxruntime.dll",
-        size: 20_798_776,
-        sha256: "c8121a5c99f7b07f3f9b4fd0ce0843d27a3446763644b1e9860b797bb2ded94f",
-    },
-    notices: WINDOWS_NOTICES,
-});
-
-/// A system with no pinned runtime (the Mac this is developed on) cannot install one.
-#[cfg(not(any(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-)))]
-pub const RUNTIME: Option<PinnedRuntime> = None;
+// The ONNX Runtime the models run on is `soyeht-onnx-runtime`'s: its pins are
+// `scripts/third_party/onnxruntime.json`, one source for the avatar build and these models.
 
 #[cfg(test)]
 mod tests {
@@ -237,20 +101,6 @@ mod tests {
             names.sort_unstable();
             names.dedup();
             assert_eq!(names.len(), model.files.len(), "{}", model.id);
-        }
-        if let Some(runtime) = RUNTIME {
-            assert!(
-                runtime
-                    .wheel
-                    .url
-                    .starts_with("https://files.pythonhosted.org/")
-            );
-            for hash in [runtime.wheel.sha256, runtime.library.sha256]
-                .into_iter()
-                .chain(runtime.notices.iter().map(|entry| entry.sha256))
-            {
-                assert!(is_sha256(hash));
-            }
         }
     }
 }

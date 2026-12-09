@@ -119,12 +119,13 @@ pub(crate) struct VoiceModels {
 }
 
 impl VoiceModels {
-    /// The models kept under `folder` (`models`) with the keys beside them (`keys`). `wake` asks the
-    /// window to look again when an install or a removal moves.
-    pub(crate) fn over(folder: &Path, wake: Wake) -> Arc<Self> {
+    /// The models of the data folder `data`: they are kept in its `models` folder, which also holds
+    /// the ONNX Runtime and the avatar build's models (one runtime for both), and the keys in
+    /// `voice/keys`. `wake` asks the window to look again when an install or a removal moves.
+    pub(crate) fn over(data: &Path, wake: Wake) -> Arc<Self> {
         Arc::new(Self {
-            folder: folder.to_path_buf(),
-            store: Arc::new(VoiceModelStore::new(folder.join("models"))),
+            folder: data.join("voice"),
+            store: Arc::new(VoiceModelStore::new(data.join("models"))),
             catalogue: OnceLock::new(),
             wake,
             installed: Mutex::default(),

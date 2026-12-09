@@ -110,7 +110,9 @@ It needs no engine: `providers` lists the image catalogue, `frames` the 18 frame
 one with the provider the person chose, `check` measures an edited frame against its source, and
 `key set PROVIDER [--endpoint URL]` (the key on one line of standard input) and `key clear PROVIDER
 [--endpoint URL]` keep the person's own key for a provider at one address. The key is never printed and
-is never an argument.
+is never an argument. `models status` and `models install` say and fetch the ONNX Runtime and the two face models (about 28 MB,
+only when asked), and `build --source PNG --frames DIR --out DIR [--progress true]` turns the frames into
+the avatar package (`docs/avatar-build.md`); `check` also says whether a face is found in the frame.
 
 ```sh
 soyeht --profile dev avatar providers

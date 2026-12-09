@@ -64,7 +64,7 @@ LIBRARY_FOLDER = "usr/lib/soyeht"
 # The command line and the window are on the path; the engine, the supervisor and the MCP
 # server are not, since only the window and the engine start them.
 ON_PATH = ("soyeht", "soyeht-desktop")
-ENGINE_PROGRAMS = ("soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp")
+ENGINE_PROGRAMS = ("soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp", "soyeht-avatar-build")
 DESKTOP_PROGRAMS = ("soyeht-desktop",)
 
 # architecture -> (Debian name, type 2 runtime sha256). The runtime is the one at
