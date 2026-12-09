@@ -7,6 +7,7 @@ use crate::mel::{FRAMES, LogMel, MELS, TURN};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
+use soyeht_onnx_runtime::ort;
 use soyeht_protocol::client_policy::VOICE_END_OF_TURN_THRESHOLD;
 use soyeht_voice::{EndOfTurn, ModelError, checked_probability, pad_turn_window};
 use std::path::Path;

@@ -32,8 +32,9 @@ or runs the app, and a person who never turns the voice on would carry them anyw
   import the Visual C++ runtime (`MSVCP140`, `VCRUNTIME140` and, on x86-64, `VCRUNTIME140_1`), which the wheel
   does not carry, and the standard search order would look for those in the current folder and in `PATH`, where
   a program of the same person could plant a file. The library is therefore opened first through
-  `soyeht_platform::library::preload` (`LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32 |
-  LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`; a no-op that only checks the file elsewhere) and kept open, so the loader
+  `soyeht_platform::library::preload` (`LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32`
+  alone, so not the library's own folder either, where a planted `dbghelp.dll` would run: a later
+  change, ADR 0166 section 8; a no-op that only checks the file elsewhere) and kept open, so the loader
   crate's own open by the same path finds it loaded. A computer without the Visual C++ runtime gets its own
   sentence (`RuntimeError::MissingDependency`) and the floor. A runtime that is missing or will not load leaves
   the floor in its place (the loudness detector; the pause alone), with a sentence for the person.

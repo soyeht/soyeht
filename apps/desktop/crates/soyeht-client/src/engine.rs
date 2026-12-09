@@ -4,7 +4,7 @@
 use crate::{
     Error, Result,
     autostart::{self, Autostart, Watch},
-    catalogue,
+    avatar_settings, catalogue,
     commands::{self, Command, INPUT_CHUNK_BYTES},
     device::{self, Credential},
     editor,
@@ -485,6 +485,7 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
         Command::Editor(editor) => return editor::commands::run(rpc, editor),
         Command::Writing(writing) => return writing::commands::run(rpc, writing),
         Command::Pairing(command) => return pairing::run(rpc, command),
+        Command::Avatar(command) => return avatar_settings::run(rpc, command),
         Command::LoadQueue { pane_id } => return paging::queue(rpc, pane_id).map(Some),
         Command::LoadTasks { workspace_id } => return paging::tasks(rpc, workspace_id).map(Some),
         // A harness whose models cannot be read is told apart from a failed request: the

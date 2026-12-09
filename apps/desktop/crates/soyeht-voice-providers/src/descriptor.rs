@@ -30,6 +30,32 @@ pub struct CloudProviderInfo {
     pub sent_unencrypted: bool,
 }
 
+impl CloudProviderInfo {
+    /// What a cloud provider receives, in one sentence the screen shows before the first use
+    /// (ADR 0166 section 8): the same words as the Apple clients' `AvatarProviderRow.disclosure`.
+    pub fn disclosure(&self) -> String {
+        let parts: Vec<&str> = [
+            CloudPayload::Audio,
+            CloudPayload::Vocabulary,
+            CloudPayload::Text,
+        ]
+        .into_iter()
+        .filter(|payload| self.sends.contains(payload))
+        .map(|payload| match payload {
+            CloudPayload::Audio => "your voice",
+            CloudPayload::Vocabulary => "your vocabulary",
+            CloudPayload::Text => "the words it speaks or hears",
+        })
+        .collect();
+        let route = if self.sent_unencrypted {
+            " It is sent over plain HTTP: others can read it."
+        } else {
+            ""
+        };
+        format!("Sends {} to {}.{route}", parts.join(", "), self.host)
+    }
+}
+
 /// The license a provider, or the service it reaches, is under. `commercial_use` is false for
 /// research-only terms and none when the terms are not known. It is data: nothing enforces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +63,15 @@ pub struct ProviderLicense {
     pub name: String,
     pub url: Option<String>,
     pub commercial_use: Option<bool>,
+}
+
+/// "Research use only (name)" for the first of `licenses` whose terms do not allow commercial use,
+/// the label ADR 0166 section 8 asks for before the first use. Terms that are not known say nothing.
+pub fn research_label(licenses: &[&ProviderLicense]) -> Option<String> {
+    licenses
+        .iter()
+        .find(|license| license.commercial_use == Some(false))
+        .map(|license| format!("Research use only ({})", license.name))
 }
 
 /// Why a provider cannot be used on this system, or that it can.

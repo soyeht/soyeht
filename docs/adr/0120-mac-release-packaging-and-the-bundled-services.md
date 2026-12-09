@@ -33,13 +33,13 @@ labels `com.soyeht.next.engine` and `.ptyd`, data directory `Soyeht.next`). The 
    make two commands produce one file. The project itself stays Dev, since the engine's tests read
    its identifier; the version is `contracts/release.json` (ADR 0115), and the script stops when
    `release.py check` finds any place that disagrees;
-3. copies the app, puts the four programs in `Contents/MacOS`, and signs every nested program,
+3. copies the app, puts the five programs in `Contents/MacOS`, and signs every nested program,
    then the app (below);
 4. notarizes and staples the app, makes the disk image, signs, notarizes and staples the image;
 5. checks the result without opening it: `codesign --verify --deep --strict`; the team and the
    hardened-runtime flag of **every** program, library and bundle inside the app (found by
    scanning, not by name; a missing signature line fails the check); the identifier of the app and
-   of each of the four programs; the entitlements of the app and of everything inside it,
+   of each of the five programs; the entitlements of the app and of everything inside it,
    `lipo -archs`, the bundle's identifier and versions, a read-only `hdiutil attach -nobrowse` of
    the image with the same checks on the app inside, and `spctl --assess` of both.
 
@@ -136,9 +136,11 @@ signs by guessing and gives every program the app's flags):
   (secure timestamp);
 - the signing identifier of each program is `binary_identifiers(prod)`
   (`scripts/profile_programs.py`, shared with the Dev installer): `com.soyeht.next.engine`,
-  `.ptyd`, `.cli` and `.mcp`. The engine's identifier must be its launchd label, since it checks
+  `.ptyd`, `.cli`, `.mcp` and `.avatar-build`. The engine's identifier must be its launchd label, since it checks
   its own signature against it;
-- the app is signed with `apps/mac/Soyeht.entitlements`, the programs with none.
+- the app is signed with `apps/mac/Soyeht.entitlements`, the programs with none, except
+  `soyeht-avatar-build`, which is signed with `apps/mac/SoyehtAvatarBuild.entitlements` (one
+  entitlement, below).
 
 The Dev app uses the same file (`CODE_SIGN_ENTITLEMENTS` in both configurations of the project),
 so dictation in a development build is not denied under hardened runtime either, and there is one
@@ -160,8 +162,8 @@ not covered.
 ### Entitlements
 
 Hardened runtime closes doors; an entitlement opens one, and a signed app carries what it
-needs and nothing else. The script checks the result: the app has exactly the set below and no
-program has any.
+needs and nothing else. The script checks the result: the app has exactly the set below, and no
+program has any except the one that loads the ONNX Runtime, which has exactly one.
 
 | Entitlement | Asked | Why |
 | --- | --- | --- |
@@ -170,11 +172,12 @@ program has any.
 | `network.client`, `network.server` | no | These are sandbox keys. An unsandboxed process can already connect, and the engine's tailnet listener (port 8290) is the engine's, which is not sandboxed. |
 | `automation.apple-events` | no | No code in `apps/` sends an Apple event (searched for `NSAppleScript` and `AppleEvent`). |
 | `cs.allow-jit`, `cs.allow-unsigned-executable-memory` | no | `WKWebView` runs web content in system processes. MLX builds its kernels in the system's GPU compiler. The Rust programs generate no code. |
-| `cs.disable-library-validation` | no | The app loads no library that is not its own. The Swift packages are linked in; the one library in `Contents/Frameworks` is a Swift back-deployment library (`libswiftCompatibilitySpan.dylib`) that the package script signs again with the app's own identity, so library validation (same team) passes. Adding the key would let any library injected by a local attacker load. |
+| `com.apple.security.cs.disable-library-validation` | `soyeht-avatar-build` only | **The one exception (ADR 0166, slice 9b).** Face detection runs the ONNX Runtime, a library the person installs from the Python Package Index; it is signed by its maker (ad hoc), not by us, and under hardened runtime library validation refuses a library of another team (the load fails; reproduced with `codesign -s - --options runtime` on a copy of `soyeht`). The runtime is a separate program so that this key sits on that one program and nowhere else: `soyeht`, the engine, the supervisor and the app load no library that is not their own, and none has the key. The program loads only the file whose size and SHA-256 are pinned, checked once for the process immediately before it is first loaded, in a folder that holds only the pinned files, by its full path. **Residual risk on a Mac:** unlike Windows (the file that was hashed is held open with no writer allowed) and, in part, Linux (the load goes through the inode that was hashed, so a swapped name is not what loads; the same person can still overwrite that owner-writable file in place, which nothing stops), a Mac has no way to load a library through a held handle, so a program of the same person that can write the folder could swap the file in the instant between the check and the load, and the entitlement would let it run; the folder is the person's own, and a program that can write it already runs as the person. It is recorded here, not closed; it reads a picture and writes files, and holds no key or token. The package script signs it with `apps/mac/SoyehtAvatarBuild.entitlements`, which has this key and nothing else, and fails when any other program has an entitlement or this one has any other. |
+| `cs.disable-library-validation` | the app: no | The app loads no library that is not its own. The Swift packages are linked in; the one library in `Contents/Frameworks` is a Swift back-deployment library (`libswiftCompatibilitySpan.dylib`) that the package script signs again with the app's own identity, so library validation (same team) passes. Adding the key would let any library injected by a local attacker load. |
 | The camera, personal-information and file-access entitlements | no | Nothing uses them, and the file-access keys are sandbox keys. Speech recognition has no entitlement on the Mac, only the usage string. |
 | `get-task-allow` | no | A Release build does not carry it, and it would let any process attach. |
 
-The programs have no entitlements: they do no JIT, load no plug-in, and a launch agent has no
+The other programs have no entitlements: they do no JIT, load no plug-in, and a launch agent has no
 sandbox to open. If a later build adds an engine that needs one (a program that loads a signed
 plug-in, say), it is added to that program's signature alone, with a line in this table.
 

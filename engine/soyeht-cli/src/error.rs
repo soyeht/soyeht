@@ -19,6 +19,12 @@ pub enum Error {
     PaneBindingNotCurrent,
     Service(soyeht_service::Error),
     Image(soyeht_image::Error),
+    AvatarBuild(soyeht_avatar_build::Error),
+    /// The program that finds faces failed or could not run: what it said, and the kind it gave.
+    AvatarProgram {
+        message: String,
+        kind: Option<String>,
+    },
     EngineUnavailable(Box<Error>),
 }
 
@@ -31,6 +37,24 @@ impl Error {
                 Self::PaneBindingNotCurrent
             }
             other => other,
+        }
+    }
+
+    /// The stable kind of a failed avatar build, which an engine that started the build reads.
+    pub fn avatar_build_kind(&self) -> Option<&str> {
+        match self {
+            Self::AvatarBuild(error) => Some(error.kind()),
+            Self::AvatarProgram { kind, .. } => kind.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// What a failed command prints on standard error: its message and, for a build, the stable
+    /// kind the engine that started it reads.
+    pub fn report(&self) -> serde_json::Value {
+        match self.avatar_build_kind() {
+            Some(kind) => serde_json::json!({"error": self.to_string(), "kind": kind}),
+            None => serde_json::json!({"error": self.to_string()}),
         }
     }
 
@@ -72,6 +96,8 @@ start it from a Soyeht terminal pane",
             Self::PaneBindingNotCurrent => formatter.write_str(PANE_BINDING_NOT_CURRENT),
             Self::Service(error) => write!(formatter, "service: {error}"),
             Self::Image(error) => error.fmt(formatter),
+            Self::AvatarBuild(error) => error.fmt(formatter),
+            Self::AvatarProgram { message, .. } => formatter.write_str(message),
             Self::EngineUnavailable(error) => {
                 write!(formatter, "cannot connect to the engine: {error}")
             }
@@ -86,6 +112,7 @@ impl std::error::Error for Error {
             Self::Protocol(error) => Some(error),
             Self::Json(error) => Some(error),
             Self::Image(error) => Some(error),
+            Self::AvatarBuild(error) => Some(error),
             Self::EngineUnavailable(error) => Some(error),
             _ => None,
         }
@@ -113,6 +140,12 @@ impl From<soyeht_service::Error> for Error {
 impl From<soyeht_image::Error> for Error {
     fn from(error: soyeht_image::Error) -> Self {
         Self::Image(error)
+    }
+}
+
+impl From<soyeht_avatar_build::Error> for Error {
+    fn from(error: soyeht_avatar_build::Error) -> Self {
+        Self::AvatarBuild(error)
     }
 }
 

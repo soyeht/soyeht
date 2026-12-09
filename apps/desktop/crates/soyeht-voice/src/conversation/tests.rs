@@ -466,25 +466,75 @@ fn a_reply_being_spoken_when_the_connection_dropped_goes_on_and_one_that_began_a
     );
 }
 
-#[test]
-fn a_turn_cancelled_before_a_read_of_the_pane_stays_cancelled() {
-    let (mut conversation, probe) = talking();
-    started(&mut conversation, &[]);
+/// The agent is in p1, the reply has begun and the person talks over it: the turn is cancelled.
+fn cancelled_turn(
+    conversation: &mut Conversation,
+    probe: &Rc<RefCell<Probe>>,
+) -> [TranscriptMessage; 1] {
     let streaming = [reply("m1", "Going on and on.", false)];
     conversation.observe(look(&streaming, Some("p1")));
     probe.borrow_mut().outputs = vec![LoopOutput::CancelReply];
-    conversation.observe(look(&streaming, Some("p1")));
-    conversation.observe(unread(&streaming, Some("p1")));
-    // The same turn goes on after the read, with another message that is first seen afterwards.
+    assert_eq!(
+        conversation.observe(look(&streaming, Some("p1"))),
+        [Step::Cancel]
+    );
+    streaming
+}
+
+/// The cancelled turn goes on with another message, which is not spoken; the next turn is.
+fn the_cancelled_turn_goes_on_and_the_next_is_spoken(
+    conversation: &mut Conversation,
+    probe: &Rc<RefCell<Probe>>,
+) {
     let more = [
         reply("m1", "Going on and on and on.", false),
         reply("m2", "Another message of the same turn.", true),
     ];
     conversation.observe(look(&more, Some("p1")));
-    assert_eq!(heard_ids(&probe), ["m1"], "nothing of the cancelled turn");
+    assert_eq!(heard_ids(probe), ["m1"], "nothing of the cancelled turn");
     let next = [more[0].clone(), more[1].clone(), reply("m3", "Next.", true)];
     conversation.observe(look(&next, Some("p2")));
-    assert_eq!(heard_ids(&probe), ["m1", "m3"]);
+    assert_eq!(heard_ids(probe), ["m1", "m3"]);
+}
+
+#[test]
+fn a_turn_cancelled_before_a_read_of_the_pane_stays_cancelled() {
+    let (mut conversation, probe) = talking();
+    started(&mut conversation, &[]);
+    let streaming = cancelled_turn(&mut conversation, &probe);
+    conversation.observe(unread(&streaming, Some("p1")));
+    // The same turn goes on after the read, with another message that is first seen afterwards.
+    the_cancelled_turn_goes_on_and_the_next_is_spoken(&mut conversation, &probe);
+}
+
+#[test]
+fn a_turn_cancelled_stays_cancelled_when_the_microphone_goes_off_in_the_same_turn() {
+    let (mut conversation, probe) = talking();
+    conversation.set_speak_replies(true);
+    conversation.set_stage_shown(true);
+    conversation.observe(unread(&[], None));
+    conversation.observe(look(&[], None));
+    conversation.toggle_voice();
+    conversation.observe(look(&[], None));
+    let streaming = cancelled_turn(&mut conversation, &probe);
+    // The microphone goes off while p1 is still active: the voice that only reads begins.
+    conversation.toggle_voice();
+    conversation.observe(look(&streaming, Some("p1")));
+    assert_eq!(probe.borrow().starts, [false, true, false]);
+    the_cancelled_turn_goes_on_and_the_next_is_spoken(&mut conversation, &probe);
+}
+
+#[test]
+fn a_voice_turned_on_off_and_on_before_the_pane_is_read_makes_one_loop() {
+    let (mut conversation, probe) = talking();
+    assert_eq!(conversation.toggle_voice(), [Step::Follow(true)]);
+    assert_eq!(conversation.toggle_voice(), [Step::Follow(false)]);
+    assert_eq!(conversation.toggle_voice(), [Step::Follow(true)]);
+    conversation.observe(unread(&[], None));
+    conversation.observe(look(&[], None));
+    let probe = probe.borrow();
+    assert_eq!((probe.made, probe.stops), (1, 0));
+    assert_eq!(probe.starts, [true]);
 }
 
 #[test]

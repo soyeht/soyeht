@@ -4,6 +4,7 @@
 //! chosen before any pane runs it.
 
 use super::{
+    form_fields::row_label,
     menus,
     preferences::{page, pill_button},
     ui::{ChromeBold, OwnPress, Typeface, chrome_text, column, id, raised_chip, row},
@@ -248,11 +249,7 @@ impl Workbench {
                     .rounded_full()
                     .bg(rgb(color)),
             )
-            .child(
-                chrome_text(FontWeight::SEMIBOLD, type_scale::CONTROL)
-                    .text_color(rgb(palette.secondary))
-                    .child(harness_picker::status_label(harness)),
-            )
+            .child(row_label(palette, harness_picker::status_label(harness)))
             .into_any_element()
     }
 
