@@ -12,6 +12,8 @@ mod attach;
 pub mod avatar;
 mod avatar_actions;
 mod build_info;
+mod cloud_form;
+mod cloud_providers;
 mod composer_field;
 mod destination;
 mod diagnostics_copy;

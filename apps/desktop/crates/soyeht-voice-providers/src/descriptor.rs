@@ -30,6 +30,45 @@ pub struct CloudProviderInfo {
     pub sent_unencrypted: bool,
 }
 
+impl CloudProviderInfo {
+    /// What the provider receives, in one sentence a screen shows before the first use, as the Apple
+    /// clients' screens say it.
+    pub fn disclosure(&self) -> String {
+        let parts: Vec<&str> = [
+            CloudPayload::Audio,
+            CloudPayload::Vocabulary,
+            CloudPayload::Text,
+        ]
+        .into_iter()
+        .filter(|payload| self.sends.contains(payload))
+        .map(|payload| match payload {
+            CloudPayload::Audio => "your voice",
+            CloudPayload::Vocabulary => "your vocabulary",
+            CloudPayload::Text => "the words it speaks or hears",
+        })
+        .collect();
+        let route = if self.sent_unencrypted {
+            " It is sent over plain HTTP: others can read it."
+        } else {
+            ""
+        };
+        format!("Sends {} to {}.{route}", parts.join(", "), self.host)
+    }
+}
+
+/// What a provider of the person's own receives, for everything it offers: the recording and the
+/// vocabulary when it hears, the words when it speaks.
+pub fn cloud_disclosure(configuration: &CloudSpeechConfiguration) -> CloudProviderInfo {
+    let mut sends = Vec::new();
+    if configuration.transcribes() {
+        sends.extend([CloudPayload::Audio, CloudPayload::Vocabulary]);
+    }
+    if configuration.speaks() {
+        sends.push(CloudPayload::Text);
+    }
+    cloud_info(configuration, sends)
+}
+
 /// The license a provider, or the service it reaches, is under. `commercial_use` is false for
 /// research-only terms and none when the terms are not known. It is data: nothing enforces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,5 +293,26 @@ mod tests {
         assert_eq!(display_name("af_heart"), "Heart");
         assert_eq!(display_name("bm_george"), "George");
         assert_eq!(display_name(""), "");
+    }
+
+    #[test]
+    fn a_provider_says_what_it_receives_for_all_it_offers_and_how_it_is_sent() {
+        let mut configuration: CloudSpeechConfiguration = serde_json::from_value(serde_json::json!({
+            "id": "cloud.example", "name": "Example", "baseURL": "https://speech.example.com/v1",
+            "requiresKey": true, "transcriptionModel": "listen-1", "speechModel": "speak-1",
+            "voices": ["river"],
+        }))
+        .unwrap();
+        assert_eq!(
+            cloud_disclosure(&configuration).disclosure(),
+            "Sends your voice, your vocabulary, the words it speaks or hears to speech.example.com."
+        );
+        configuration.transcription_model = None;
+        configuration.base_url = "http://192.168.1.20:8880/v1".to_owned();
+        configuration.requires_key = false;
+        assert_eq!(
+            cloud_disclosure(&configuration).disclosure(),
+            "Sends the words it speaks or hears to 192.168.1.20. It is sent over plain HTTP: others can read it."
+        );
     }
 }

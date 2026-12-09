@@ -160,41 +160,70 @@ impl Workbench {
         ];
         let ready =
             !form.name.read(cx).draft().is_blank() && !form.description.read(cx).draft().is_blank();
-        let wells: Vec<AnyElement> = fields
-            .into_iter()
-            .map(|(field, hint)| well_field(field.clone(), hint, palette, cx))
-            .collect();
+        let wells = wells(fields, palette, cx);
         Some(
-            column().gap(px(space::X8)).children(wells).child(
-                row()
-                    .justify_end()
-                    .gap(px(space::X8))
-                    .child(
-                        button("cancel-skill".into(), Role::Secondary, "Cancel", palette)
-                            .own_press()
-                            .on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_skill(cx)),
-                            ),
-                    )
-                    .child(
-                        button("create-skill".into(), Role::Primary, "Create", palette)
-                            .when(!ready, |button| {
-                                button.opacity(pane_interior::DISABLED_OPACITY)
-                            })
-                            .own_press()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                if ready {
-                                    this.create_skill(cx);
-                                }
-                            })),
-                    ),
-            ),
+            column()
+                .gap(px(space::X8))
+                .children(wells)
+                .child(form_buttons(
+                    palette,
+                    ("cancel-skill", "create-skill", "Create"),
+                    ready,
+                    (Workbench::cancel_skill, Workbench::create_skill),
+                    cx,
+                )),
         )
     }
 }
 
+/// The wells of a form's fields, each with its hint.
+pub(super) fn wells<const N: usize>(
+    fields: [(&Entity<ComposerField>, &str); N],
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Vec<AnyElement> {
+    fields
+        .into_iter()
+        .map(|(field, hint)| well_field(field.clone(), hint, palette, cx))
+        .collect()
+}
+
+/// The Cancel and the primary button that close a form; the primary one does nothing until the form is
+/// `ready`.
+pub(super) fn form_buttons(
+    palette: &'static Palette,
+    (cancel, send, label): (&'static str, &'static str, &'static str),
+    ready: bool,
+    (on_cancel, on_send): (WorkbenchAct, WorkbenchAct),
+    cx: &mut Context<Workbench>,
+) -> Div {
+    row()
+        .justify_end()
+        .gap(px(space::X8))
+        .child(
+            button(cancel.into(), Role::Secondary, "Cancel", palette)
+                .own_press()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| on_cancel(this, cx))),
+        )
+        .child(
+            button(send.into(), Role::Primary, label, palette)
+                .when(!ready, |button| {
+                    button.opacity(pane_interior::DISABLED_OPACITY)
+                })
+                .own_press()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if ready {
+                        on_send(this, cx);
+                    }
+                })),
+        )
+}
+
+/// What a button of a form does to the window.
+pub(super) type WorkbenchAct = fn(&mut Workbench, &mut Context<Workbench>);
+
 /// A well that holds one text field, with `hint` while it is empty.
-fn well_field(
+pub(super) fn well_field(
     field: Entity<ComposerField>,
     hint: &str,
     palette: &'static Palette,

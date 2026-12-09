@@ -45,6 +45,13 @@ ids and cloud rules must reach a person on the other system, and they must not b
   `contracts/vectors/voice-providers.json` holds the cases (what makes a configuration usable and where its
   endpoints are, the key, the requests, the language, the prompt, the deadline, the pace, the WAV files, the
   failure texts, the Kokoro voices); the Rust and the Swift implementations pass it.
+- **The person adds a cloud provider in the Voice panel, with the Apple clients' fields and rules.** The list
+  (name, address, models, voices; never a key) is `cloud-providers.json` beside the models, owner-only, in the
+  Apple clients' `Codable` shape. An entry this version cannot read is kept and written back, and a file that is
+  not a list is never written over. The key is typed into a field that draws stars and never copies out, goes to
+  the key file before the list is written (and is forgotten again when the list cannot be written), and is
+  never shown again: a row says only whether one is saved, and Test says the kind of an error with a fixed
+  sentence, never the provider's words. The catalogue is made again when the list changes.
 - **No fallback voice or recognizer.** The Apple catalogues fall back to an entry that needs nothing installed.
   This system has none, so a provider that is not ready is an error with its reason and the loop does not start
   with it.

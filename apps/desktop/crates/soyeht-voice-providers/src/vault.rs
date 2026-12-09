@@ -47,6 +47,12 @@ pub trait ProviderKeyVault: Send + Sync {
     /// is empty, has a blank inside or is not printable ASCII is refused: `forget` removes one.
     fn save(&self, provider: &str, key: &str) -> Result<(), KeyFailure>;
     fn forget(&self, provider: &str) -> Result<(), KeyFailure>;
+    /// Whether a key is saved for `provider`, which a screen asks without reading the key.
+    fn has_key(&self, provider: &str) -> Result<bool, KeyFailure> {
+        Ok(self
+            .key(provider)?
+            .is_some_and(|key| !key.expose().is_empty()))
+    }
 }
 
 /// The key, trimmed, when it can be saved.
@@ -106,6 +112,14 @@ impl ProviderKeyVault for FileKeyVault {
             KeyFailure::Storage
         })?;
         write_atomic(&path, key.as_bytes(), WriteMode::OwnerOnly).map_err(|error| storage(&error))
+    }
+
+    fn has_key(&self, provider: &str) -> Result<bool, KeyFailure> {
+        match std::fs::metadata(self.path(provider)?) {
+            Ok(metadata) => Ok(metadata.is_file() && metadata.len() > 0),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(storage(&error)),
+        }
     }
 
     fn forget(&self, provider: &str) -> Result<(), KeyFailure> {

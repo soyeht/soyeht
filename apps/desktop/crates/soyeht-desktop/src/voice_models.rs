@@ -8,15 +8,16 @@
 //! progress and of cancelling: the file in flight finishes, and the files already kept are not
 //! fetched again by the next install).
 
+use crate::cloud_providers::CloudProviders;
 use soyeht_voice::Wake;
 use soyeht_voice_models::VoiceModelStore;
 use soyeht_voice_models::catalogue::{PinnedModel, SILERO_VAD, SMART_TURN};
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
-use soyeht_voice_providers::{FileKeyVault, VoiceCatalogue};
+use soyeht_voice_providers::{CloudSpeechConfiguration, FileKeyVault, VoiceCatalogue};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// What a model is for, which the panel says before its name, as the Mac's does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,9 +109,12 @@ struct Job {
 /// The models of this device. One is shared by the Voice panel and by every voice session, so that a
 /// removal lets go of what the sessions have loaded.
 pub(crate) struct VoiceModels {
-    folder: PathBuf,
     pub(crate) store: Arc<VoiceModelStore>,
-    catalogue: OnceLock<Arc<VoiceCatalogue>>,
+    /// The catalogue and the cloud providers it was made from: it is made again when the list changes.
+    catalogue: Mutex<Option<(Vec<CloudSpeechConfiguration>, Arc<VoiceCatalogue>)>>,
+    vault: Arc<FileKeyVault>,
+    /// The cloud providers the person added, and the keys they use.
+    pub(crate) cloud: Arc<CloudProviders>,
     wake: Wake,
     /// The models that were on disk at the last look, by id.
     installed: Mutex<HashSet<&'static str>>,
@@ -122,10 +126,19 @@ impl VoiceModels {
     /// The models kept under `folder` (`models`) with the keys beside them (`keys`). `wake` asks the
     /// window to look again when an install or a removal moves.
     pub(crate) fn over(folder: &Path, wake: Wake) -> Arc<Self> {
+        let store = Arc::new(VoiceModelStore::new(folder.join("models")));
+        let vault = Arc::new(FileKeyVault::new(folder.join("keys")));
+        let cloud = CloudProviders::open(
+            &folder.join("cloud-providers.json"),
+            vault.clone(),
+            store.upload_folder(),
+            wake.clone(),
+        );
         Arc::new(Self {
-            folder: folder.to_path_buf(),
-            store: Arc::new(VoiceModelStore::new(folder.join("models"))),
-            catalogue: OnceLock::new(),
+            store,
+            catalogue: Mutex::new(None),
+            vault,
+            cloud,
             wake,
             installed: Mutex::default(),
             jobs: Mutex::default(),
@@ -133,18 +146,29 @@ impl VoiceModels {
         })
     }
 
-    /// The catalogue over the models, which keeps what it has loaded. It looks at the disk when it is
-    /// made, so it is made by a thread that may wait, never by the window's.
-    pub(crate) fn catalogue(&self) -> &Arc<VoiceCatalogue> {
-        self.catalogue.get_or_init(|| {
-            let vault = Arc::new(FileKeyVault::new(self.folder.join("keys")));
-            Arc::new(VoiceCatalogue::new(Arc::clone(&self.store), vault, &[]))
-        })
+    /// The catalogue over the models and the person's cloud providers, which keeps what it has loaded.
+    /// It looks at the disk when it is made, and is made again when the providers changed, so it is
+    /// asked for by a thread that may wait, never by the window's.
+    pub(crate) fn catalogue(&self) -> Arc<VoiceCatalogue> {
+        let providers = self.cloud.configurations();
+        let mut made = lock(&self.catalogue);
+        match made.as_ref() {
+            Some((from, catalogue)) if *from == providers => Arc::clone(catalogue),
+            _ => {
+                let catalogue = Arc::new(VoiceCatalogue::new(
+                    Arc::clone(&self.store),
+                    self.vault.clone(),
+                    &providers,
+                ));
+                *made = Some((providers, Arc::clone(&catalogue)));
+                catalogue
+            }
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn catalogue_made(&self) -> bool {
-        self.catalogue.get().is_some()
+        lock(&self.catalogue).is_some()
     }
 
     /// The rows as they stand now, from what the last look and the running jobs say; it reads no
@@ -185,6 +209,7 @@ impl VoiceModels {
     }
 
     fn look(&self) {
+        self.cloud.look_at_keys();
         let catalogue = self.catalogue();
         let now: HashSet<&'static str> = ENTRIES
             .iter()
@@ -297,7 +322,7 @@ impl VoiceModels {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -464,5 +489,37 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn the_catalogue_is_made_again_when_a_cloud_provider_is_added_or_removed_and_not_before() {
+        let folder =
+            std::env::temp_dir().join(format!("soyeht-voice-cloud-test-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&folder));
+        let models = VoiceModels::over(&folder, Arc::new(|| {}));
+        let before = models.catalogue();
+        assert!(Arc::ptr_eq(&before, &models.catalogue()), "nothing changed");
+        let form = soyeht_voice_providers::CloudSpeechForm {
+            name: "Stub".to_owned(),
+            address: "https://speech.example.com/v1".to_owned(),
+            hearing_model: "listen-1".to_owned(),
+            requires_key: true,
+            key: "sk-fake-key".to_owned(),
+            ..Default::default()
+        };
+        models.cloud.add(&form).unwrap();
+        let after = models.catalogue();
+        assert!(!Arc::ptr_eq(&before, &after));
+        let cloud_ids = |catalogue: &VoiceCatalogue| {
+            catalogue
+                .recognizers()
+                .iter()
+                .filter(|provider| provider.info.id.starts_with("cloud."))
+                .count()
+        };
+        assert_eq!((cloud_ids(&before), cloud_ids(&after)), (0, 1));
+        let id = models.cloud.rows()[0].id.clone();
+        models.cloud.remove(&id).unwrap();
+        assert_eq!(cloud_ids(&models.catalogue()), 0);
     }
 }

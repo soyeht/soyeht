@@ -68,6 +68,8 @@ pub struct Prefs {
     pub skill_form: Option<SkillForm>,
     /// The skill whose deletion waits for a second press.
     pub skill_to_delete: Option<String>,
+    /// The cloud provider forms of the Voice panel.
+    pub(crate) cloud: crate::cloud_form::CloudUi,
 }
 
 /// How wide the sheet of Preferences is in a window of `window` points: as wide as the Mac's,
