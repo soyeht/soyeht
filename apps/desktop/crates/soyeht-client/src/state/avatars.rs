@@ -37,7 +37,7 @@ impl State {
     }
 
     /// A package was brought, or was not: a failed one is asked for again at the next change.
-    pub(super) fn avatar_package_arrived(&mut self, avatar_id: &str, kept: bool) -> Vec<Effect> {
+    pub(super) fn package_arrived(&mut self, avatar_id: &str, kept: bool) -> Vec<Effect> {
         if !kept {
             self.avatars.package_failed(avatar_id);
         }

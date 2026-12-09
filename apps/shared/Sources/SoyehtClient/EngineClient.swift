@@ -275,7 +275,8 @@ public final class EngineClient {
     _ = try await request(.eventsSubscribe, .object(["since": .string(String(cursor))]))
     try await loadUsage()
     try await avatars.load(from: self)
-    settleAvatars(listed: true)
+    avatarPanes.settle(in: self)
+    avatarPackages.settle(in: self, listed: true)
     if !pairedDevice { try await loadLocalServers() }
     try await settleConnection()
     await applier.value
@@ -423,7 +424,8 @@ public final class EngineClient {
       let event = try params.decoded(AvatarChangedEvent.self)
       avatars.apply(event)
       if event.removed == true { avatarPackages.forget(event.avatarId) }
-      settleAvatars(listed: false)
+      avatarPanes.settle(in: self)
+      avatarPackages.settle(in: self, listed: false)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       .avatarBuildProgress:

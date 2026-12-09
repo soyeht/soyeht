@@ -121,10 +121,16 @@ impl Packages {
 
     /// The hash of the package kept for `avatar_id`, when one is.
     pub fn kept_hash(&self, avatar_id: &str) -> Option<String> {
-        let folder = self.folder(avatar_id).ok()?;
-        let text = fs::read_to_string(folder.join(HASH_FILE)).ok()?;
-        let hash = text.trim();
-        (hash.len() == 64 && folder.join(DOCUMENT).is_file()).then(|| hash.to_owned())
+        let Ok(folder) = self.folder(avatar_id) else {
+            return None;
+        };
+        // No hash file is what a package that was never kept looks like.
+        match fs::read_to_string(folder.join(HASH_FILE)) {
+            Ok(text) if text.trim().len() == 64 && folder.join(DOCUMENT).is_file() => {
+                Some(text.trim().to_owned())
+            }
+            _ => None,
+        }
     }
 
     /// Brings the package `avatar` has ready to this device, unless it is kept already. The hash

@@ -306,7 +306,7 @@ pane that has it draws that one.
 
 **The seam of a relay.** The phone carries the avatar to the watch with the package it holds, never with a
 connection of the watch's own. What the relay moves is the folder the phone's panes read: `<data>/avatar-faces/<avatarId>/`
-is whole, or is not there. `AvatarPackageProviding.currentAvatarPackageFolder(avatarId)` (Swift, `EngineClient` is
+is whole, or is not there. `AvatarPackageProviding.currentAvatarPackageFolder(avatarId)` (Swift; `EngineClient.avatarPackages` is
 the provider) answers with the folder of the package of the avatar as this device holds it after asking the engine
 for a newer one: the one the engine has ready now, or the one it held before when the engine cannot be asked or
 cannot send it (`avatar.json` and the pictures it lists), or nil when there is none anywhere this device can reach. A

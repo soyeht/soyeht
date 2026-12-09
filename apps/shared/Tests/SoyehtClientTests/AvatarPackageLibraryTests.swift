@@ -145,11 +145,12 @@ import Testing
   try await client.avatarPackages.bring(older.avatar, reader: older)
   client.avatars.load(AvatarListResult(avatars: [newer.avatar], bindings: []))
   client.requestStub = { _, _ in throw ClientFailure.disconnected }
+  client.avatarPackages.settle(in: client, listed: false)
 
   // The engine has another package and cannot be asked for it: the folder of the one held is given.
-  let folder = try await client.currentAvatarPackageFolder("a1")
+  let folder = try await client.avatarPackages.currentAvatarPackageFolder("a1")
   #expect(folder == root.appending(path: "a1", directoryHint: .isDirectory))
   #expect(client.avatarPackages.keptHash(for: "a1") == older.avatar.build?.packageHash)
   // An avatar nobody knows has none to give.
-  #expect(try await client.currentAvatarPackageFolder("nobody") == nil)
+  #expect(try await client.avatarPackages.currentAvatarPackageFolder("nobody") == nil)
 }

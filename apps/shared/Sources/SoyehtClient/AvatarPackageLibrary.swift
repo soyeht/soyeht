@@ -9,12 +9,24 @@ struct AvatarPackageChunk: Sendable, Equatable {
   var data: Data
 }
 
-/// How the bytes of a package come from the engine. `EngineClient` is the one that does; a test
-/// passes its own.
+/// How the bytes of a package come from the engine. `EnginePackageReader` is the one that does; a
+/// test passes its own.
 @MainActor protocol AvatarPackageReading: AnyObject {
   func readPackageRange(
     avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
   ) async throws -> AvatarPackageChunk
+}
+
+/// What a relay of the avatar to another device asks of this one: where the package of an avatar is,
+/// brought up to date first. The phone carries the avatar to the watch with the package it holds
+/// (contract 19 section 8). `AvatarPackageLibrary` is the provider; a test of a relay passes its own.
+@MainActor public protocol AvatarPackageProviding: AnyObject {
+  /// The folder of the package of `avatarId` that this device holds after asking the engine for a
+  /// newer one: the one the engine has ready now, or, when the engine cannot be asked or cannot
+  /// send it, the one this device held before. Nil when the avatar has no package anywhere this
+  /// device can reach. The folder is the avatar panes' (`AvatarFaces`), `avatar.json` and the
+  /// pictures it lists, kept whole.
+  func currentAvatarPackageFolder(_ avatarId: String) async throws -> URL?
 }
 
 /// Why a package was not fetched. Each is a kind and never a path or a message.
@@ -32,7 +44,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
 /// again when the engine has a newer one. A package is read in ranges, each file checked against
 /// the listing the engine gave, and the whole against the hash the listing is named by
 /// (`AvatarPackageFetch`); it is kept only when all of it checks out.
-@MainActor public final class AvatarPackageLibrary {
+@MainActor public final class AvatarPackageLibrary: AvatarPackageProviding {
   /// A fetch that is running: one for each avatar, whichever package it is after.
   private struct Running {
     var hash: String
@@ -40,6 +52,8 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   }
 
   private var running: [String: Running] = [:]
+  /// The client whose engine the packages come from, known once it settles its avatars.
+  private weak var client: EngineClient?
   /// Told the avatar whose package was kept, so a pane that draws it draws the new one.
   var onKept: (@MainActor (String) -> Void)?
 
@@ -58,6 +72,31 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// This is where an avatar pane reads the face from.
   public func keptFolder(for avatarId: String) -> URL? {
     store.keptHash(for: avatarId) == nil ? nil : store.folder(for: avatarId)
+  }
+
+  /// Brings what the device keeps up to date after the avatars changed. `listed` says the whole
+  /// library has been read (a connection began), which is when the packages of avatars that are
+  /// gone are forgotten: an event read before the library is not the library.
+  func settle(in client: EngineClient, listed: Bool) {
+    self.client = client
+    onKept = { [weak client] avatarId in client?.avatarPanes.packageKept(for: avatarId) }
+    guard client.engineOffers(.avatars) else { return }
+    if listed { forget(keeping: Set(client.avatars.avatars.map(\.avatarId))) }
+    reconcile(
+      avatars: client.avatars.avatars, bindings: Array(client.avatars.bindings.values),
+      reader: EnginePackageReader(client))
+  }
+
+  public func currentAvatarPackageFolder(_ avatarId: String) async throws -> URL? {
+    if let client, let avatar = client.avatars.avatar(avatarId) {
+      do {
+        try await bring(avatar, reader: EnginePackageReader(client))
+      } catch {
+        // The engine cannot be asked or cannot send it: what the device held still draws the face.
+        if keptFolder(for: avatarId) == nil { throw error }
+      }
+    }
+    return keptFolder(for: avatarId)
   }
 
   /// Brings the packages the device draws up to date: the avatars that open workspaces have, and
@@ -158,5 +197,30 @@ enum AvatarPackageFetchFailure: Error, Equatable {
       files.append(AvatarPackageFileData(path: entry.path, data: data))
     }
     return files
+  }
+}
+
+/// The engine of a client as the source of the bytes of a package.
+@MainActor private final class EnginePackageReader: AvatarPackageReading {
+  private unowned let client: EngineClient
+
+  init(_ client: EngineClient) { self.client = client }
+
+  func readPackageRange(
+    avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
+  ) async throws -> AvatarPackageChunk {
+    let response = try await client.requestResponse(
+      .avatarPackageRead,
+      .encoded(
+        AvatarPackageReadParams(
+          avatarId: avatarId, packageHash: packageHash, path: path, offset: String(offset),
+          length: String(length))))
+    let result = try response.value.decoded(AvatarPackageReadResult.self)
+    guard result.avatarId == avatarId, result.packageHash == packageHash, result.path == path,
+      result.offset == String(offset), let size = UInt64(result.size),
+      let attachment = response.attachment,
+      attachment.reference.attachmentId == result.data.attachmentId
+    else { throw ClientFailure.invalidFrame }
+    return AvatarPackageChunk(size: size, data: attachment.bytes)
   }
 }
