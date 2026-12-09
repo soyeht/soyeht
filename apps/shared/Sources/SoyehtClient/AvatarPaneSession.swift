@@ -187,15 +187,17 @@ struct AvatarReadEpoch: Equatable {
     self.loop = loop
     watch()
     Task {
-      // The voice may have ended before this ran (on, then off): it asks nothing then.
-      guard mode == wanted else { return }
+      // The voice may have ended before this ran, or ended and begun again (on, off, on): the
+      // loop is the one this task made, not just a mode that is wanted again. A loop that was
+      // replaced asks nothing and starts nothing.
+      guard self.loop === loop else { return }
       // The loop starts after what the pane said before now is read as history.
       await catchUp(voiceStarts: true)
-      guard mode == wanted else { return }
+      guard self.loop === loop else { return }
       do {
         if wanted == .speaking { try loop.startSpeaking() } else { try await loop.start() }
       } catch {
-        guard mode == wanted else { return }
+        guard self.loop === loop else { return }
         notice = error.localizedDescription
         if wanted == .listening { voiceOn = false }
         mode = .off
