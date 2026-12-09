@@ -119,6 +119,8 @@ pub struct Workbench {
     /// The voice models of this device, which the Voice panel of Preferences installs and removes and
     /// the voice sessions use; none when the window has no folder of its own.
     pub(crate) voice_models: Option<std::sync::Arc<crate::voice_models::VoiceModels>>,
+    /// What the window keeps of the avatar screen of a workspace while it is open.
+    pub(crate) avatar_ui: Option<crate::avatar_settings_ui::AvatarSheetUi>,
     /// How a voice session asks the window to look at its avatar pane again (`avatar_wake`).
     avatar_looks: async_channel::Sender<()>,
     _avatar_looks_task: Task<()>,
@@ -214,6 +216,7 @@ impl Workbench {
             web_shown: std::collections::HashSet::new(),
             voice: None,
             voice_models: None,
+            avatar_ui: None,
             avatar_looks,
             _avatar_looks_task: looks_task,
             updates: Updates::new(true, 0),
@@ -243,6 +246,12 @@ impl Workbench {
         // is long: output of terminals the window does not show asks for none.
         let mut repaint = false;
         let web_panes_may_change = Self::may_change_web_panes(&events);
+        let library_grew = events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Avatar(soyeht_client::avatar_settings::Event::Created(_))
+            )
+        });
         for event in events {
             if let Event::PromptReturned(returned) = &event {
                 crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
@@ -258,6 +267,9 @@ impl Workbench {
         self.raise_alerts(cx);
         self.restore_failed_start(cx);
         self.restore_returned_prompts(cx);
+        if library_grew {
+            self.avatar_library_changed(cx);
+        }
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {
             self.choose_first_harness(cx);

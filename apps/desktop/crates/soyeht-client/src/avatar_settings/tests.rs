@@ -353,8 +353,8 @@ fn a_binding_changed_elsewhere_is_taken_and_the_person_makes_the_change_again() 
     state.save_avatar_settings(&choices());
     // Another device bound the workspace meanwhile.
     state.avatars.record_binding(binding("4", "Theirs."));
-    let stale = Command::Assign(sheet(&state).assignment("3")).failure(&crate::Error::Remote(
-        soyeht_protocol::RpcError {
+    let stale = Command::Assign(Box::new(sheet(&state).assignment("3"))).failure(
+        &crate::Error::Remote(soyeht_protocol::RpcError {
             code: -32000,
             message: "stale".to_owned(),
             data: soyeht_protocol::ErrorData {
@@ -362,8 +362,8 @@ fn a_binding_changed_elsewhere_is_taken_and_the_person_makes_the_change_again() 
                 detail: None,
                 retry_after_sec: None,
             },
-        },
-    ));
+        }),
+    );
     state.apply(crate::Event::Avatar(stale));
     assert_eq!(sheet(&state).draft.persona, "Theirs.");
     assert!(!sheet(&state).has_changes() && !sheet(&state).is_saving());
@@ -384,8 +384,8 @@ fn another_refusal_keeps_the_draft_and_says_why() {
         sheet.draft.persona = "Mine.".to_owned()
     });
     state.save_avatar_settings(&choices());
-    let refused =
-        Command::Assign(sheet(&state).assignment("3")).failure(&crate::Error::Disconnected);
+    let refused = Command::Assign(Box::new(sheet(&state).assignment("3")))
+        .failure(&crate::Error::Disconnected);
     state.apply(crate::Event::Avatar(refused));
     assert_eq!(sheet(&state).draft.persona, "Mine.");
     assert!(sheet(&state).failure.is_some() && can_save(&state));

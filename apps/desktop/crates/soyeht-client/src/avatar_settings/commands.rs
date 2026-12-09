@@ -46,7 +46,7 @@ pub enum Command {
         avatar_id: String,
         name: String,
     },
-    Assign(Assignment),
+    Assign(Box<Assignment>),
 }
 
 /// Which step of the screen a failure belongs to.

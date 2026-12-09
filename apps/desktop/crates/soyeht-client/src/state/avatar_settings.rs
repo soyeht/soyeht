@@ -132,7 +132,7 @@ impl State {
         let sheet = self.avatar_sheet.as_ref()?;
         let held = self.avatars.binding_for(&sheet.workspace_id);
         let revision = held.map_or("0", |binding| binding.revision.as_str());
-        Some(AvatarCommand::Assign(sheet.assignment(revision)))
+        Some(AvatarCommand::Assign(Box::new(sheet.assignment(revision))))
     }
 
     /// A picture is chosen from a file: it is read off the interface's thread and handed here.
