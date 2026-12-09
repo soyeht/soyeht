@@ -49,7 +49,10 @@ Fields are JSON because a later client of the relay (a Wear OS app) reads them w
 audio travels as raw bytes in `b` because Base64 would cost a third more of a slow link. A receiver ignores a field it
 does not know and treats an optional field that is absent as absent. Text counts in Unicode scalars, as the voice loop's
 does. Every limit of section 5 is checked when a message is sent and when it is read, and a message past one is not
-read.
+read. An addition needs no version, so a receiver tolerates a value it does not know where a value is a name: an
+engine status the phone sends that the watch does not know is shown as the computer not being reachable, and a word
+timing of a kind it does not know is left out. `e` has at most `watchSessionChars` characters, and an integer of the
+envelope is an integer, never a boolean.
 
 ## 3. Versions
 
@@ -64,7 +67,9 @@ the version, and the new client speaks the old one too for as long as `watchMinV
 - When the ranges do not meet, the phone answers `ack` with `ok: false, code: "unsupported_version"` and `versions`
   (the range it speaks); the watch shows that one of the two apps needs an update, naming which when it can tell
   (its own range is above the phone's: the phone's app is old).
-- A message of any other kind whose `v` the receiver does not speak is answered the same way and not read.
+- A message of any other kind whose `v` the receiver does not speak is answered the same way and not read. An `ack`
+  that carries `unsupported_version` is read whatever its `v`, since it is the answer to a message the sender could not
+  read.
 
 ## 4. Sessions, order and repeats
 
@@ -72,11 +77,13 @@ the version, and the new client speaks the old one too for as long as `watchMinV
 carries until the watch sends `bye` or a new `hello`. A receiver drops a message of another `e` (it is late news of a
 session that is over). The one exception is the copy of `workspaces` in the application context (section 1): it carries the
 `e` `context`, has no sequence, and a watch reads it before any session is on, to show the list and the faces it
-holds; once a session is on, only that session's messages apply. The phone answers a message of an `e` it does not know with `hello_needed`.
+holds; once a session is on, only that session's messages apply. A face package (`face`) is taken whatever `e` it
+carries, because it is named by its hash and is the same file in every session. The phone answers a message of an `e` it does not know with `hello_needed`.
 
 **Sequence.** Each side numbers the messages of its session from 1 in `s`. The kinds whose latest word wins
-(`select`, `workspaces`, `state`, `reply`) are applied only when their `s` is higher than the highest applied, so one
-that arrives late, after a newer one, is dropped. Every other kind is applied whatever its `s`: a command is not lost
+(`select`, `workspaces`, `state`, `reply`) are applied only when their `s` is higher than the highest applied of the
+same kind (a `state` and a `reply` of the same kind and workspace: one workspace's reply does not make another's state
+stale), so one that arrives late, after a newer one, is dropped. Every other kind is applied whatever its `s`: a command is not lost
 because a later one overtook it.
 
 **Numbers of their own.** A sentence has `n` (1, 2, ... in the order to play, in the session), and its audio chunks
@@ -84,8 +91,11 @@ name it and their index; the watch plays by `n` and puts chunks by index (sectio
 the system's order of delivery.
 
 **Repeats.** A message that has an answer is sent again by the watch when the answer did not come. `prompt` carries a
-`key`, and the phone takes a key once (it remembers the last `watchPromptsRemembered` of each watch) and answers a
-repeat as it did the first time. `permissionAnswer` is the same by `requestId` (a question is answered once), and
+`key`, and the phone takes a key once (it remembers the last `watchPromptsRemembered` of each watch, not of each
+session, so a repeat after a new `hello` is still known) and answers a repeat as it did the first time, waiting for the
+first one's result when it is still in flight. The keys live in the phone app's memory: after the app is
+terminated and started again a repeat may be sent to the agent a second time, a limit this version accepts.
+`permissionAnswer` is the same by `requestId` (a question is answered once, and a repeat gets the first answer), and
 `select`, `stop`, `faceRequest`, `speechPlayed` and `ping` are safe to repeat.
 
 ## 5. The kinds
@@ -100,7 +110,7 @@ The watch sends these. Each has a reply in the same call: `ack` unless it says o
 | `stop` | `workspaceId` | the person stopped the avatar: the phone cancels the agent's turn and its own speech for the watch, as the phone's own stop does | |
 | `permissionAnswer` | `workspaceId`, `requestId`, `optionId` | the answer to a question of the agent | |
 | `faceRequest` | `faceId` | asks for the face package of a face id of `workspaces` | |
-| `speechPlayed` | `n` | sentence `n` was played to its end or dropped: the phone may send one more | |
+| `speechPlayed` | `n` | sentence `n` was played to its end or dropped, which frees `n` and every sentence below it: the phone may send more | |
 | `ping` | none | the watch is still showing the conversation | |
 | `bye` | none | the watch is done: the phone stops serving it | |
 
@@ -110,7 +120,7 @@ watch answers each with an `ack` the phone does not wait on beyond the call.
 | Kind | Fields | Meaning | Limits |
 | --- | --- | --- | --- |
 | `welcome` | `version`, `codec`, `engine`, `workspaces`, `selected`, `state` | the answer to `hello`: the version and the audio codec agreed (the first of the watch's list that the phone makes), whether the engine is reachable, the workspaces that have an avatar, the one shown and its state | |
-| `workspaces` | `engine`, `workspaces` | the list changed (a workspace opened, closed or got another avatar, the engine was lost or came back). Also the application context | `watchWorkspacesMax` entries; each: `workspaceId`, `name` (`watchNameChars`), `avatarId`, `faceId` and `faceBytes` when the phone holds a package |
+| `workspaces` | `engine`, `workspaces` | the list changed (a workspace opened, closed or got another avatar, the engine was lost or came back). Also the application context | `watchWorkspacesMax` entries, and `more` is true when the phone has others it did not list; each: `workspaceId`, `name` (`watchNameChars`), `avatarId`, `faceId` and `faceBytes` when the phone holds a package |
 | `state` | `workspaceId`, `working`, `notice`, `ask` | what the workspace's agent is doing, a failure in words, and the question it waits on | `watchNoticeChars`; the question: `requestId`, `title` (`watchAskTitleChars`), `detail` (`watchAskDetailChars`), 1 to `watchAskOptionsMax` options, each `optionId`, `kind`, `name` (`watchAskOptionChars`) |
 | `reply` | `workspaceId`, `replyId`, `text`, `clipped`, `final` | the text of the agent's latest reply as it grows: the whole of it so far, as the voice would say it (its speech text), not what is new | the end of the text when it is longer than `watchReplyChars` (the cut starts at a whole word), and `clipped` says so |
 | `sentence` | `workspaceId`, `replyId`, `n`, `text`, `speech` | a sentence to say | the speech text's sentence limit; `speech` is absent when the phone could not render it |
@@ -160,7 +170,8 @@ for a watch that did not send `hello`, and it stops when the session ends (secti
   it is named there.
 - **Flow.** The phone keeps at most `watchSentencesAhead` sentences sent and not yet `speechPlayed`: a long reply
   does not fill the watch. The watch sends `speechPlayed` for a sentence when it ends, when it drops it, and at once for a
-  sentence that came with no audio.
+  sentence that came with no audio. It frees that sentence and every one below it. A sentence the phone could not
+  send is not owed: the phone frees it itself and drops what waits behind it for that watch.
 - **Putting it together.** The watch opens a sentence when it reads `sentence` with a `speech`, and closes it when all
   its chunks have come (`complete`), or when a chunk does not fit its place (`dropped`), or when
   `watchSpeechChunkWaitMs` goes by with no chunk (`dropped`). A chunk that arrives twice changes nothing and one for a
@@ -168,7 +179,7 @@ for a watch that did not send `hello`, and it stops when the session ends (secti
   was dropped is still shown as text. It does not play a sentence whose `n` is at or under a `speechStop`'s.
 - **Stop.** The person taps stop: the watch stops playing and sends `stop`. The phone cancels the agent's turn as its
   own stop does, stops sending, and sends `speechStop` with the last `n` it sent, and the watch drops what it holds up
-  to it. What the agent says after that, from the same turn, is not spoken.
+  to it. What the agent says after that, from the same turn, is not spoken, and its text is still shown.
 - **History.** Nothing that was said before the session began or while the watch was away is replayed. The watch
   shows the state it is told and the text of the reply that is current.
 
@@ -270,6 +281,10 @@ said).
   sentences it says for the watch as for the phone (ADR 0166 section 8); the relay adds no other party.
 - The link between the two apps is the system's, which this document does not describe beyond what the API's
   documentation states; nothing sensitive is placed in the application context but the list of workspaces.
+- **The watch's own lock is the guard.** Whoever can use the watch can type a prompt, stop the agent and answer a
+  question that the watch showed in full, as whoever holds an unlocked phone can. The relay assumes the watch's own
+  passcode and wrist detection, and adds no second lock. A watch that is lost is cut off by the phone's own revocation
+  of the pairing, and a person who does not want a watch to act removes the watch app.
 - There is no microphone in v1: the person's words are the system's text input, which hands the app text.
 
 ## 15. Not in v1

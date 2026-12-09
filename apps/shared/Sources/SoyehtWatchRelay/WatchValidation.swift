@@ -65,8 +65,8 @@ extension WatchMessage {
     try require(
       WatchVersion.range(minimum: hello.minVersion, maximum: hello.version) != nil, "versions")
     try require(
-      (1...8).contains(hello.codecs.count)
-        && hello.codecs.allSatisfy { (1...16).contains($0.utf8.count) },
+      (1...ClientPolicy.watchCodecsMax).contains(hello.codecs.count)
+        && hello.codecs.allSatisfy { (1...ClientPolicy.watchCodecChars).contains($0.utf8.count) },
       "codecs")
   }
 
@@ -113,7 +113,9 @@ extension WatchMessage {
     try require(
       speech.timings.map {
         $0.count <= ClientPolicy.watchTimingsMax
-          && $0.allSatisfy { ($0.kind == "word" || $0.kind == "phoneme") && $0.ms >= 0 }
+          && $0.allSatisfy {
+            (1...ClientPolicy.watchCodecChars).contains($0.kind.utf8.count) && $0.ms >= 0
+          }
       } ?? true, "timings")
   }
 }

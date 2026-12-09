@@ -54,7 +54,9 @@ private func wire(_ entry: JsonValue) throws -> [String: Any] {
       wire[key] = Data("{\"p\":\"\(filler)\"}".utf8)
     case ("b", .string(let hex)): wire[key] = bytes(hex)
     case (_, .integer(let number)): wire[key] = Int(number)
+    case (_, .bool(let flag)): wire[key] = NSNumber(value: flag)
     case (_, .string(let text)): wire[key] = text
+    case (_, .object): wire[key] = expanded(value).string
     default: throw ContractVectorError(description: "wire \(key)")
     }
   }
@@ -88,7 +90,8 @@ private func wire(_ entry: JsonValue) throws -> [String: Any] {
     do {
       let read = try WatchEnvelope(dictionary: try wire(entry["wire"]))
       #expect(entry["error"] == .null, "\(name)")
-      #expect(read.kind == entry["kind"].string && read.session == entry["session"].string)
+      #expect(read.kind == entry["kind"].string)
+      #expect(read.session == expanded(entry["session"]).string)
       #expect(read.sequence == entry["sequence"].int)
     } catch let error as WatchRelayError {
       switch error {
@@ -143,7 +146,7 @@ private func wire(_ entry: JsonValue) throws -> [String: Any] {
     var assembler = WatchSpeechAssembler()
     _ = assembler.announce(n: n, speech: speech, atMs: 0)
     for step in try need(entry["steps"].array, "steps") {
-      let at = try need(step["at"].int, "at")
+      let at = Int64(try need(step["at"].int, "at"))
       let events: [WatchSpeechAssembler.Event]
       if let index = step["chunk"].int {
         let full = ClientPolicy.watchSpeechChunkBytes
@@ -184,11 +187,16 @@ private func wire(_ entry: JsonValue) throws -> [String: Any] {
         continue
       }
       let kind = try need(step["kind"].string, "kind")
+      let workspace = step["workspace"].string ?? "w"
       let message: WatchMessage =
         switch kind {
-        case "state": .state(WatchState(workspaceId: "w", working: false))
+        case "state": .state(WatchState(workspaceId: workspace, working: false))
         case "reply":
-          .reply(WatchReply(workspaceId: "w", replyId: "m", text: "", clipped: false, final: false))
+          .reply(
+            WatchReply(workspaceId: workspace, replyId: "m", text: "", clipped: false, final: false)
+          )
+        case "face":
+          .face(WatchFace(faceId: String(repeating: "a", count: 64), avatarId: "a", bytes: 1))
         case "sentence":
           .sentence(WatchSentence(workspaceId: "w", replyId: "m", n: 1, text: "x", speech: nil))
         default: .speechChunk(WatchSpeechChunk(n: 1, index: 0, bytes: Data([1])))
@@ -204,8 +212,12 @@ private func wire(_ entry: JsonValue) throws -> [String: Any] {
 
 @Test func aKeyIsNewTheFirstTimeAsTheVectorSays() throws {
   let keys = try vector()["keys"]
-  var recent = WatchRecentKeys(capacity: try need(keys["capacity"].int, "capacity"))
-  let fresh = try ContractVector.strings(keys["inserts"], "inserts").map { recent.insert($0) }
+  var recent = WatchRecent<Bool>(capacity: try need(keys["capacity"].int, "capacity"))
+  let fresh = try ContractVector.strings(keys["inserts"], "inserts").map { key in
+    let first = recent.value(for: key) == nil
+    recent.store(true, for: key)
+    return first
+  }
   #expect(fresh == (keys["fresh"].array ?? []).compactMap(\.bool))
 }
 
@@ -227,7 +239,7 @@ private func wire(_ entry: JsonValue) throws -> [String: Any] {
   let all = try vector()["coalesce"]
   var coalescer = WatchReplyCoalescer(intervalMs: try need(all["intervalMs"].int, "interval"))
   for step in try need(all["steps"].array, "steps") {
-    let at = try need(step["at"].int, "at")
+    let at = Int64(try need(step["at"].int, "at"))
     let sent =
       step["due"].bool == true
       ? coalescer.due(atMs: at)
@@ -296,5 +308,12 @@ private func wire(_ entry: JsonValue) throws -> [String: Any] {
   _ = coalescer.offer(WatchReplyCoalescer.Item(id: "m", text: "a", final: false), atMs: 40)
   let held = coalescer.offer(WatchReplyCoalescer.Item(id: "m", text: "ab", final: false), atMs: 50)
   #expect(held == nil)
-  #expect(coalescer.dueAtMs == 290)
+  #expect(coalescer.dueAtMs == Int64(290))
+}
+
+@MainActor @Test func aMessageOfAVersionTheReceiverDoesNotSpeakIsRefused() throws {
+  var hello = WatchEnvelope(version: 9, kind: "state", session: "s")
+  #expect(throws: WatchRelayError.unsupportedVersion) { try WatchMessage(envelope: hello) }
+  hello.kind = "ping"
+  #expect(throws: WatchRelayError.unsupportedVersion) { try WatchMessage(envelope: hello) }
 }

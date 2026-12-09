@@ -10,37 +10,50 @@ public enum WatchCodec {
   public static let supported = [wav]
 }
 
+/// The kinds of message, by the names the envelope carries.
+enum WatchKind: String {
+  case hello, select, prompt, stop, permissionAnswer, faceRequest, speechPlayed, ping, bye
+  case welcome, workspaces, state, reply, sentence, speechChunk, speechStop, face, ack
+}
+
 extension WatchMessage {
-  /// The kind the envelope names.
-  public var kind: String {
+  private var tag: WatchKind {
     switch self {
-    case .hello: "hello"
-    case .select: "select"
-    case .prompt: "prompt"
-    case .stop: "stop"
-    case .permissionAnswer: "permissionAnswer"
-    case .faceRequest: "faceRequest"
-    case .speechPlayed: "speechPlayed"
-    case .ping: "ping"
-    case .bye: "bye"
-    case .welcome: "welcome"
-    case .workspaces: "workspaces"
-    case .state: "state"
-    case .reply: "reply"
-    case .sentence: "sentence"
-    case .speechChunk: "speechChunk"
-    case .speechStop: "speechStop"
-    case .face: "face"
-    case .ack: "ack"
+    case .hello: .hello
+    case .select: .select
+    case .prompt: .prompt
+    case .stop: .stop
+    case .permissionAnswer: .permissionAnswer
+    case .faceRequest: .faceRequest
+    case .speechPlayed: .speechPlayed
+    case .ping: .ping
+    case .bye: .bye
+    case .welcome: .welcome
+    case .workspaces: .workspaces
+    case .state: .state
+    case .reply: .reply
+    case .sentence: .sentence
+    case .speechChunk: .speechChunk
+    case .speechStop: .speechStop
+    case .face: .face
+    case .ack: .ack
     }
   }
 
-  /// The kinds whose latest word wins: a receiver that has applied the one with the sequence `s`
-  /// ignores a later arrival of an earlier one (contract 21 section 4).
-  public var isLatestWins: Bool {
+  /// The kind the envelope names.
+  public var kind: String { tag.rawValue }
+
+  /// What a kind whose latest word wins is ordered by: a receiver that has applied the one with
+  /// the sequence `s` of that key ignores a later arrival of an earlier one (contract 21 section
+  /// 4). A state and a reply are ordered by workspace, so a reply does not make an earlier state
+  /// of the same workspace, or a state of another, stale. Nil: the message is not ordered.
+  public var orderKey: String? {
     switch self {
-    case .select, .workspaces, .state, .reply: true
-    default: false
+    case .select: "select"
+    case .workspaces: "workspaces"
+    case .state(let value): "state:" + value.workspaceId
+    case .reply(let value): "reply:" + value.workspaceId
+    default: nil
     }
   }
 
@@ -80,33 +93,39 @@ extension WatchMessage {
   /// the watch speaks); any other message of a version this side does not speak is
   /// `unsupportedVersion`, and a kind it does not know is `unknownKind`.
   public init(envelope: WatchEnvelope, versions: ClosedRange<Int> = WatchVersion.ours) throws {
-    if envelope.kind != "hello", !versions.contains(envelope.version) {
+    // A hello states the versions the watch speaks, and an answer that says the version is not
+    // spoken must be read whatever version it carries.
+    if envelope.kind != WatchKind.hello.rawValue, envelope.kind != WatchKind.ack.rawValue,
+      !versions.contains(envelope.version)
+    {
       throw WatchRelayError.unsupportedVersion
     }
     let fields = envelope.fields
-    switch envelope.kind {
-    case "hello": self = .hello(try Self.decode(fields))
-    case "select": self = .select(try Self.decode(fields))
-    case "prompt": self = .prompt(try Self.decode(fields))
-    case "stop": self = .stop(try Self.decode(fields))
-    case "permissionAnswer": self = .permissionAnswer(try Self.decode(fields))
-    case "faceRequest": self = .faceRequest(try Self.decode(fields))
-    case "speechPlayed": self = .speechPlayed(try Self.decode(fields))
-    case "ping": self = .ping
-    case "bye": self = .bye
-    case "welcome": self = .welcome(try Self.decode(fields))
-    case "workspaces": self = .workspaces(try Self.decode(fields))
-    case "state": self = .state(try Self.decode(fields))
-    case "reply": self = .reply(try Self.decode(fields))
-    case "sentence": self = .sentence(try Self.decode(fields))
-    case "speechChunk":
+    guard let tag = WatchKind(rawValue: envelope.kind) else {
+      throw WatchRelayError.unknownKind(envelope.kind)
+    }
+    switch tag {
+    case .hello: self = .hello(try Self.decode(fields))
+    case .select: self = .select(try Self.decode(fields))
+    case .prompt: self = .prompt(try Self.decode(fields))
+    case .stop: self = .stop(try Self.decode(fields))
+    case .permissionAnswer: self = .permissionAnswer(try Self.decode(fields))
+    case .faceRequest: self = .faceRequest(try Self.decode(fields))
+    case .speechPlayed: self = .speechPlayed(try Self.decode(fields))
+    case .ping: self = .ping
+    case .bye: self = .bye
+    case .welcome: self = .welcome(try Self.decode(fields))
+    case .workspaces: self = .workspaces(try Self.decode(fields))
+    case .state: self = .state(try Self.decode(fields))
+    case .reply: self = .reply(try Self.decode(fields))
+    case .sentence: self = .sentence(try Self.decode(fields))
+    case .speechChunk:
       let chunk: ChunkFields = try Self.decode(fields)
       guard let bytes = envelope.body else { throw WatchRelayError.malformed("no body") }
       self = .speechChunk(WatchSpeechChunk(n: chunk.n, index: chunk.index, bytes: bytes))
-    case "speechStop": self = .speechStop(try Self.decode(fields))
-    case "face": self = .face(try Self.decode(fields))
-    case "ack": self = .ack(try Self.decode(fields))
-    default: throw WatchRelayError.unknownKind(envelope.kind)
+    case .speechStop: self = .speechStop(try Self.decode(fields))
+    case .face: self = .face(try Self.decode(fields))
+    case .ack: self = .ack(try Self.decode(fields))
     }
     try validate()
   }

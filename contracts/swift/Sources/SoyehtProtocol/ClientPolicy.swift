@@ -218,6 +218,9 @@ public enum ClientPolicy {
     public static let watchVersion = 1
     public static let watchMinVersion = 1
     public static let watchIdChars = 128
+    public static let watchSessionChars = 64
+    public static let watchCodecsMax = 8
+    public static let watchCodecChars = 16
     public static let watchMessageBytes = 49152
     public static let watchSpeechChunkBytes = 32768
     public static let watchSpeechBytes = 786432
@@ -231,7 +234,7 @@ public enum ClientPolicy {
     public static let watchReplyIntervalSeconds: Double = 0.25
     public static let watchPromptChars = 2000
     public static let watchNameChars = 64
-    public static let watchWorkspacesMax = 24
+    public static let watchWorkspacesMax = 64
     public static let watchNoticeChars = 160
     public static let watchAskTitleChars = 120
     public static let watchAskDetailChars = 300

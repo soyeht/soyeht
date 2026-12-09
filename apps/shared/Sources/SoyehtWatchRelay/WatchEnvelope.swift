@@ -59,6 +59,9 @@ public struct WatchEnvelope: Equatable, Sendable {
 
   /// The dictionary a property-list link carries. Throws when it is past the message limit.
   public func dictionary() throws -> [String: Any] {
+    guard session.unicodeScalars.count <= ClientPolicy.watchSessionChars else {
+      throw WatchRelayError.malformed("e too long")
+    }
     guard encodedBytes <= ClientPolicy.watchMessageBytes else {
       throw WatchRelayError.tooLarge(encodedBytes)
     }
@@ -80,15 +83,17 @@ public struct WatchEnvelope: Equatable, Sendable {
       }
       return value
     }
-    let version = try need(Self.keys.version, as: Int.self)
-    let sequence = dictionary[Self.keys.sequence]
-    if sequence != nil, !(sequence is Int) { throw WatchRelayError.malformed("mistyped s") }
+    let version = try Self.integer(dictionary[Self.keys.version], "v")
+    let sequence = try dictionary[Self.keys.sequence].map { try Self.integer($0, "s") }
     let body = dictionary[Self.keys.body]
     if body != nil, !(body is Data) { throw WatchRelayError.malformed("mistyped b") }
     self.init(
       version: version, kind: try need(Self.keys.kind, as: String.self),
-      session: try need(Self.keys.session, as: String.self), sequence: sequence as? Int,
+      session: try need(Self.keys.session, as: String.self), sequence: sequence,
       fields: try need(Self.keys.fields, as: Data.self), body: body as? Data)
+    guard session.unicodeScalars.count <= ClientPolicy.watchSessionChars else {
+      throw WatchRelayError.malformed("e too long")
+    }
     guard encodedBytes <= ClientPolicy.watchMessageBytes else {
       throw WatchRelayError.tooLarge(encodedBytes)
     }
@@ -101,6 +106,17 @@ public struct WatchEnvelope: Equatable, Sendable {
     } catch {
       throw WatchRelayError.malformed("j is not JSON")
     }
+  }
+}
+
+extension WatchEnvelope {
+  /// An integer of a property list: a boolean is a number to the system's bridge and is not one
+  /// here.
+  fileprivate static func integer(_ value: Any?, _ key: String) throws -> Int {
+    guard let raw = value, let number = raw as? NSNumber,
+      CFGetTypeID(number) != CFBooleanGetTypeID(), let integer = raw as? Int
+    else { throw WatchRelayError.malformed("missing or mistyped \(key)") }
+    return integer
   }
 }
 
