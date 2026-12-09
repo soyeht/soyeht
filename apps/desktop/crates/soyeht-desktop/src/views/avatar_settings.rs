@@ -62,7 +62,12 @@ impl Workbench {
             .child(voice::hearing_section(&drawing, cx))
             .child(voice::voice_section(&drawing, cx))
             .child(persona_section(&drawing, cx));
-        let card = sheet::panel(palette, "avatar-settings", (width, height))
+        // The header and the bar stay; the sections between them scroll.
+        let card = sheet::card(palette, "avatar-settings")
+            .w(px(width))
+            .max_h(px(height))
+            .text_color(rgb(palette.ink))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(sheet::header(
                 palette,
                 TITLE,
@@ -73,7 +78,14 @@ impl Workbench {
                     },
                 )),
             ))
-            .child(body)
+            .child(
+                div()
+                    .id("avatar-settings-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
             .child(bar(&drawing, cx));
         Some(
             sheet::centered_layer()
@@ -148,7 +160,7 @@ impl Workbench {
         let mut section = group(palette, "Agent").child(choice_row(
             palette,
             "avatar-agent",
-            "Thinks with",
+            (Icon::Cpu, "Thinks with"),
             agent_name,
             ui.choice == Some(Choice::Agent),
             Choice::Agent,
@@ -174,7 +186,7 @@ impl Workbench {
             section = section.child(choice_row(
                 palette,
                 "avatar-model",
-                "Model",
+                (Icon::Cpu, "Model"),
                 name,
                 ui.choice == Some(Choice::Model),
                 Choice::Model,
@@ -208,7 +220,7 @@ impl Workbench {
             section = section.child(choice_row(
                 palette,
                 "avatar-effort",
-                "Effort",
+                (Icon::Cpu, "Effort"),
                 name,
                 ui.choice == Some(Choice::Effort),
                 Choice::Effort,
@@ -264,7 +276,7 @@ pub(super) fn text_well(palette: &Palette, field: &Entity<ComposerField>, height
 pub(super) fn choice_row(
     palette: &'static Palette,
     key: &'static str,
-    title: &str,
+    (glyph, title): (Icon, &str),
     value: String,
     open: bool,
     choice: Choice,
@@ -279,7 +291,7 @@ pub(super) fn choice_row(
                 .child(SharedString::from(title.to_owned())),
         )
         .child(
-            option_pill(palette, key, Icon::Cpu, SharedString::from(value), open).on_click(
+            option_pill(palette, key, glyph, SharedString::from(value), open).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.toggle_avatar_choice(choice, cx);
                 }),

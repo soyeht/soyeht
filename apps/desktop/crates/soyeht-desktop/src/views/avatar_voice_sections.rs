@@ -66,7 +66,7 @@ pub(super) fn hearing_section(drawing: &Drawing, cx: &mut Context<Workbench>) ->
     section = section.child(choice_row(
         palette,
         "avatar-hearing-language",
-        "Language",
+        (Icon::Mic, "Language"),
         value,
         ui.choice == Some(Choice::Language),
         Choice::Language,
@@ -135,7 +135,7 @@ pub(super) fn voice_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> D
     section = section.child(choice_row(
         palette,
         "avatar-voice-choice",
-        "Voice",
+        (Icon::Volume, "Voice"),
         value,
         ui.choice == Some(Choice::Voice),
         Choice::Voice,
