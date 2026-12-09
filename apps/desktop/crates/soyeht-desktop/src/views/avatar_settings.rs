@@ -284,7 +284,7 @@ fn tile_frame(
                 .border_color(rgb(edge))
                 .child(face),
         )
-        .child(caption_in(title, palette.ink).truncate())
+        .child(caption_in(title, palette.ink).truncate().w(px(side)))
 }
 
 /// A button of the sheet's footers that does nothing, dimmed, while `enabled` is false.
