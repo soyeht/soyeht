@@ -6,7 +6,7 @@
 //! `AgentAttachmentPresentation`, `AgentAttachmentStaging`, `AgentPasteboardContent`); both
 //! clients pass the cases of `contracts/vectors/attachments.json`.
 
-mod image_prep;
+pub(crate) mod image_prep;
 mod kinds;
 mod size;
 mod stage;
