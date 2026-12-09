@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtAvatar
 import SoyehtProtocol
 
 /// What an avatar pane needs to talk: the catalogues of the voice loop and where the faces are.
@@ -98,7 +99,7 @@ public struct AvatarFaces: Sendable {
     [avatarId, Self.fixtureName].lazy
       .map { root.appending(path: $0, directoryHint: .isDirectory) }
       .first {
-        FileManager.default.fileExists(atPath: $0.appending(path: "avatar.json").path)
+        FileManager.default.fileExists(atPath: $0.appending(path: AvatarPackageFetch.document).path)
       }
   }
 }

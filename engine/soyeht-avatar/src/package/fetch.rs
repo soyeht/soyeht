@@ -5,11 +5,10 @@
 //! cases (`contracts/vectors/avatar-package-fetch.json`).
 
 use super::{
-    hash::package_hash,
+    hash::{package_hash, sha256_hex},
     limits::{MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES},
     validate::plain_png_path,
 };
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 /// The path of the document, the one file of a package that is not a picture.
@@ -27,7 +26,7 @@ pub enum FetchError {
     /// The listing has no `avatar.json`.
     NoDocument,
     /// A file larger than the format allows.
-    FileTooLarge,
+    FileOverLimit,
     /// The pictures together are larger than the format allows.
     PackageTooLarge,
     /// The listing is not the package named by `packageHash`.
@@ -43,7 +42,7 @@ impl FetchError {
             Self::TooManyFiles => "too_many_files",
             Self::BadEntry => "bad_entry",
             Self::NoDocument => "no_document",
-            Self::FileTooLarge => "file_over_limit",
+            Self::FileOverLimit => "file_over_limit",
             Self::PackageTooLarge => "package_too_large",
             Self::HashMismatch => "hash_mismatch",
             Self::FileMismatch => "file_mismatch",
@@ -82,14 +81,6 @@ fn is_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The SHA-256 of `bytes` as lowercase hexadecimal.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 /// Whether `files` list the package `package_hash` names, within the format's limits. The checks
 /// run in this order and the first that fails is the answer: the number of files, then each entry
 /// in turn (its hash, its size, its path, a path listed before, its size against the limit of its
@@ -115,11 +106,19 @@ pub fn check_listing(package_hash_wanted: &str, files: &[Entry]) -> Result<(), F
             MAX_FILE_BYTES
         };
         if file.bytes > limit {
-            return Err(FetchError::FileTooLarge);
+            return Err(FetchError::FileOverLimit);
         }
         if !document {
             pictures += file.bytes;
         }
+    }
+    // A name is a file or a folder: `a.png` and `a.png/b.png` cannot both be on a disk.
+    let folder_is_a_file = seen.iter().any(|path| {
+        path.match_indices('/')
+            .any(|(at, _)| seen.contains(&path[..at]))
+    });
+    if folder_is_a_file {
+        return Err(FetchError::BadEntry);
     }
     if !files.iter().any(|file| file.path == DOCUMENT) {
         return Err(FetchError::NoDocument);

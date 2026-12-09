@@ -404,7 +404,7 @@ impl Command {
             }),
             Self::FetchAvatarPackage(avatar) => Some(Event::AvatarPackage {
                 avatar_id: avatar.avatar_id.clone(),
-                kept: false,
+                outcome: crate::event::PackageOutcome::Failed,
             }),
             _ => None,
         }

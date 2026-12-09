@@ -37,8 +37,12 @@ impl State {
     }
 
     /// A package was brought, or was not: a failed one is asked for again at the next change.
-    pub(super) fn package_arrived(&mut self, avatar_id: &str, kept: bool) -> Vec<Effect> {
-        if !kept {
+    pub(super) fn package_arrived(
+        &mut self,
+        avatar_id: &str,
+        outcome: crate::event::PackageOutcome,
+    ) -> Vec<Effect> {
+        if outcome == crate::event::PackageOutcome::Failed {
             self.avatars.package_failed(avatar_id);
         }
         Vec::new()

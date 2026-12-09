@@ -4,12 +4,12 @@
 use crate::{
     Error, Result,
     autostart::{self, Autostart, Watch},
-    avatar_package::Packages,
+    avatar_package::{Kept, Packages},
     catalogue,
     commands::{self, Command, INPUT_CHUNK_BYTES},
     device::{self, Credential},
     editor,
-    event::Event,
+    event::{Event, PackageOutcome},
     paging, pairing, preferences,
     reconnect::Backoff,
     rpc::Rpc,
@@ -21,7 +21,7 @@ use crate::{
 use soyeht_platform::log::Failure;
 use soyeht_protocol::{
     ErrorKind, PaneInputResult,
-    client_policy::{CLIENT_NAME_DESKTOP, CLIENT_NAME_DESKTOP_DEV},
+    client_policy::{self, CLIENT_NAME_DESKTOP, CLIENT_NAME_DESKTOP_DEV},
 };
 use std::{
     fmt::Display,
@@ -486,27 +486,47 @@ fn report<E: Failure + Display>(events: &EventSink, error: &E) -> bool {
         .is_ok()
 }
 
-/// Brings the package of `avatar` here on a thread of its own, and says whether it came.
+/// Brings the package of `avatar` here on a thread of its own and says what became of it. The
+/// threads take turns (`avatar_package`), so one package is read at a time. A failure that may pass
+/// (the disk, a request that timed out) is tried again after a wait that doubles, a few times.
 fn fetch_package(rpc: Option<Arc<Rpc>>, avatar: &soyeht_protocol::Avatar, events: &EventSink) {
     let (avatar, events) = (avatar.clone(), events.clone());
     std::thread::spawn(move || {
-        let kept = rpc
-            .ok_or(Error::Disconnected)
-            .and_then(|rpc| Packages::of_profile()?.fetch(&avatar, &*rpc));
-        if let Err(error) = &kept {
-            soyeht_platform::log::failure("desktop.avatar_package_not_fetched", error);
-        }
+        let outcome = match rpc {
+            Some(rpc) => fetch_with_retries(&rpc, &avatar),
+            None => PackageOutcome::Failed,
+        };
         // The window quit while the package came: nobody is told.
         if events
             .send_blocking(Event::AvatarPackage {
                 avatar_id: avatar.avatar_id,
-                kept: kept.is_ok(),
+                outcome,
             })
             .is_err()
         {
             soyeht_platform::log::event("desktop.avatar_package_unreported", &[]);
         }
     });
+}
+
+fn fetch_with_retries(rpc: &Rpc, avatar: &soyeht_protocol::Avatar) -> PackageOutcome {
+    let mut wait = Duration::from_millis(client_policy::PACKAGE_FETCH_RETRY_BASE_MS);
+    for attempt in 1..=client_policy::PACKAGE_FETCH_ATTEMPTS {
+        let fetched = Packages::of_profile().and_then(|packages| packages.fetch(avatar, rpc));
+        let error = match fetched {
+            Ok(Kept::Newly) => return PackageOutcome::Kept,
+            Ok(Kept::Already) => return PackageOutcome::Unchanged,
+            Err(error) => error,
+        };
+        soyeht_platform::log::failure("desktop.avatar_package_not_fetched", &error);
+        let may_pass = matches!(error, Error::Io(_) | Error::Timeout(_));
+        if !may_pass || attempt == client_policy::PACKAGE_FETCH_ATTEMPTS {
+            break;
+        }
+        std::thread::sleep(wait);
+        wait *= 2;
+    }
+    PackageOutcome::Failed
 }
 
 fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {

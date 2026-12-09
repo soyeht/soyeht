@@ -5,6 +5,7 @@ use crate::{
     Error, Result,
     device::Credential,
     event::Event,
+    response_attachments::ResponseAttachments,
     rpc::{Answer, Kind, Rpc},
     snapshot::Snapshot,
     streams::TerminalStreams,
@@ -15,8 +16,8 @@ use serde_json::Value;
 use soyeht_protocol::{
     AttachmentRef, AuthChallengeEvent, ClientCapability, EventName, EventsSubscribeParams,
     HelloParams, PaneClosedEvent, Request, RpcError, StateSnapshotParams, StateSnapshotResult,
-    StreamInfo, WebCommandParams, Welcome, attachment::AttachmentAssembler, client_policy,
-    frame::Frame, handshake, limits, method, snapshot::SnapshotAssembler,
+    StreamInfo, WebCommandParams, Welcome, attachment::attachment_header, client_policy,
+    frame::Frame, handshake, method, snapshot::SnapshotAssembler,
 };
 use std::{
     io::Read,
@@ -26,7 +27,7 @@ use std::{
         mpsc,
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The engine must greet within the contract's time, as on the Mac client.
@@ -82,7 +83,7 @@ impl Session {
             cursor: Arc::clone(&cursor),
             events,
             streams: TerminalStreams::default(),
-            attachments: AttachmentAssembler::new(limits::ATTACHMENT_PAYLOAD_BYTES)?,
+            attachments: ResponseAttachments::default(),
             host,
         };
         let thread = std::thread::spawn(move || routing.run(reader));
@@ -175,8 +176,8 @@ struct Router {
     cursor: Arc<AtomicU64>,
     events: EventSink,
     streams: TerminalStreams,
-    /// The attachment that comes before the answer that names it (`Kind::Download`).
-    attachments: AttachmentAssembler,
+    /// The attachments that come before the answers that name them (`Kind::Download`).
+    attachments: ResponseAttachments,
     host: Option<Arc<Host>>,
 }
 
@@ -215,7 +216,10 @@ impl Router {
             // The frames of an answer come before it; one from an engine that is not accepted yet
             // is not an answer to anything of ours.
             Frame::Attachment { .. } if !self.accepted.load(Ordering::Acquire) => Ok(()),
-            Frame::Attachment { header, bytes } => Ok(self.attachments.push(header, &bytes)?),
+            Frame::Attachment { header, bytes } => {
+                self.attachments.accept(header, &bytes, Instant::now());
+                Ok(())
+            }
         }
     }
 
@@ -299,7 +303,6 @@ impl Router {
         };
         if let Some(error) = message.get("error") {
             let error = serde_json::from_value::<RpcError>(error.clone())?;
-            self.attachments.discard();
             pending.complete(Err(Error::Remote(error)));
             return Ok(());
         }
@@ -309,8 +312,6 @@ impl Router {
             pending.complete_with(answer);
             return Ok(());
         }
-        // Frames that no answer named are not kept for the next one.
-        self.attachments.discard();
         if pending.kind == Kind::StreamSubscribe {
             // Frames follow the answer immediately, so the stream is tracked before they do.
             let info = serde_json::from_value::<StreamInfo>(result.clone())?;
@@ -321,20 +322,25 @@ impl Router {
     }
 
     /// The answer of a download: its result, and the bytes of the attachment it names in `data`. A
-    /// bad answer fails the call and leaves nothing pending for the next.
+    /// bad answer fails the call, never the connection.
     fn download(&mut self, result: Value) -> Result<Answer> {
         let reference = result
             .get("data")
             .cloned()
             .ok_or(Error::Invalid("the answer names no attachment"))
-            .and_then(|data| Ok(serde_json::from_value::<AttachmentRef>(data)?));
-        let bytes = reference.and_then(|reference| Ok(self.attachments.commit(&reference)?));
-        // `commit` leaves the assembler empty on success and on failure; a reference that could
-        // not be read leaves frames behind that nothing will claim.
-        self.attachments.discard();
+            .and_then(|data| Ok(serde_json::from_value::<AttachmentRef>(data)?))?;
+        let id = attachment_header(&reference.attachment_id)?;
+        let declared = reference
+            .bytes
+            .parse::<usize>()
+            .map_err(|_| Error::Invalid("the attachment's size is not a number"))?;
+        let bytes = self
+            .attachments
+            .take(id, declared, Instant::now())
+            .map_err(|missing| Error::Invalid(missing.kind()))?;
         Ok(Answer {
             result,
-            attachment: Some(bytes?),
+            attachment: Some(bytes),
         })
     }
 

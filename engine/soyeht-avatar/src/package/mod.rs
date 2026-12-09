@@ -14,8 +14,8 @@ mod validate;
 #[cfg(test)]
 pub(crate) use validate::blend_work;
 
-pub use fetch::{DOCUMENT, Entry, FetchError, check_file, check_listing, sha256_hex};
-pub use hash::package_hash;
+pub use fetch::{DOCUMENT, Entry, FetchError, check_file, check_listing};
+pub use hash::{package_hash, sha256_hex};
 pub use limits::{MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_SIDE, MAX_TOTAL_BYTES};
 pub use model::{
     Atlas, Chest, EYE_IDS, FORMAT, FileDecl, MeshPart, MouthModel, Package, PartKind, Patch,

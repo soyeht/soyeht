@@ -22,7 +22,7 @@ use crate::{
 };
 use gpui::{Context, FocusHandle, Task, actions};
 use soyeht_client::{
-    Command, Engine, Event, State, diagnostics, login_start::LoginStart, loops,
+    Command, Engine, Event, PackageOutcome, State, diagnostics, login_start::LoginStart, loops,
     screen::TerminalScreen, state::problem::kind, update::Updates,
 };
 use soyeht_platform::log::Failure;
@@ -249,7 +249,7 @@ impl Workbench {
             }
             if let Event::AvatarPackage {
                 avatar_id,
-                kept: true,
+                outcome: PackageOutcome::Kept,
             } = &event
             {
                 self.panes.face_changed(avatar_id);

@@ -14,6 +14,7 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 /// The folder of the packages of the avatars, in the profile's data directory: one folder for each
@@ -28,6 +29,24 @@ const HASH_FILE: &str = "package.sha256";
 /// The folder an install is written to before it is put in place.
 const INCOMING: &str = ".incoming-";
 const OUTGOING: &str = ".outgoing-";
+
+/// What `Packages::fetch` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// The package is new on this device: the panes that draw the avatar read it again.
+    Newly,
+    /// The device had it already: nothing changed.
+    Already,
+}
+
+/// A fetch, an install, a removal and a prune take turns, whichever avatar they are for: one package
+/// is fetched at a time (the engine's queue holds a few requests' answers, not a flood of them),
+/// and a folder is never removed while it is being written.
+static TURN: Mutex<()> = Mutex::new(());
+
+fn in_turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// One range of a package file, as `avatar.package.read` answers it.
 pub struct Chunk {
@@ -133,9 +152,8 @@ impl Packages {
         }
     }
 
-    /// Brings the package `avatar` has ready to this device, unless it is kept already. The hash
-    /// of what is kept is returned.
-    pub fn fetch(&self, avatar: &Avatar, reader: &dyn PackageReader) -> Result<String> {
+    /// Brings the package `avatar` has ready to this device, unless it is kept already.
+    pub fn fetch(&self, avatar: &Avatar, reader: &dyn PackageReader) -> Result<Kept> {
         let build = avatar
             .build
             .as_ref()
@@ -145,8 +163,9 @@ impl Packages {
         else {
             return Err(Error::Invalid("avatar_has_no_package"));
         };
+        let _turn = in_turn();
         if self.kept_hash(&avatar.avatar_id).as_deref() == Some(hash) {
-            return Ok(hash.to_owned());
+            return Ok(Kept::Already);
         }
         let entries = listed
             .iter()
@@ -161,7 +180,7 @@ impl Packages {
             files.push((entry.path.as_str(), data));
         }
         self.install(&avatar.avatar_id, hash, &files)?;
-        Ok(hash.to_owned())
+        Ok(Kept::Newly)
     }
 
     /// Writes the files to a folder of their own and puts it in place of the package kept, so a
@@ -181,6 +200,7 @@ impl Packages {
 
     /// Removes the package kept for `avatar_id`.
     pub fn forget(&self, avatar_id: &str) {
+        let _turn = in_turn();
         if let Ok(folder) = self.folder(avatar_id) {
             remove_folder(&folder);
         }
@@ -189,9 +209,15 @@ impl Packages {
     /// Removes the packages of the avatars that are not in `library`, and what an install that did
     /// not finish left. The fixture is the person's own and stays.
     pub fn prune(&self, library: &HashSet<String>) {
-        let Ok(names) = fs::read_dir(&self.root) else {
+        let _turn = in_turn();
+        let names = match fs::read_dir(&self.root) {
+            Ok(names) => names,
             // No folder, so nothing is kept.
-            return;
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            Err(error) => {
+                soyeht_platform::log::failure("desktop.avatar_packages_not_listed", &error);
+                return;
+            }
         };
         for entry in names.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -229,19 +255,26 @@ fn read_file(
 fn write_files(folder: &Path, hash: &str, files: &[(&str, Vec<u8>)]) -> io::Result<()> {
     fs::create_dir(folder)?;
     for (path, data) in files {
-        let destination = path
-            .split('/')
-            .fold(folder.to_path_buf(), |at, name| at.join(name));
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
+        let mut at = folder.to_path_buf();
+        let names: Vec<&str> = path.split('/').collect();
+        // One level at a time and never above `folder`: a staging folder that is gone is an error
+        // and is not made again.
+        for name in &names[..names.len() - 1] {
+            at.push(name);
+            match fs::create_dir(&at) {
+                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+                _ => {}
+            }
         }
-        fs::write(destination, data)?;
+        fs::write(at.join(names[names.len() - 1]), data)?;
     }
     fs::write(folder.join(HASH_FILE), hash)
 }
 
 /// Puts `staging` where `target` is: the one that is there goes aside first, since a folder cannot
-/// be renamed over a folder that has files in it.
+/// be renamed over a folder that has files in it. For the time between the two renames there is no
+/// folder, so a pane that loads then finds no face; it reads again when the package is reported
+/// kept, which is after the second rename.
 fn swap(staging: &Path, target: &Path) -> io::Result<()> {
     let aside = target.with_file_name(format!(
         "{OUTGOING}{}",

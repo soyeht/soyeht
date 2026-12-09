@@ -685,6 +685,18 @@ empties the connection's pending attachments. Unreferenced bytes are
 connection-scoped and are discarded when the connection closes. When a response contains an
 attachment, its type 3 chunks precede that JSON response on the wire.
 
+**Attachments of a response.** The chunks of a response's attachment and the response are queued
+together (the terminal queue), while the answers to plain requests go on the control queue, which the
+writer serves first (the output queue above): a plain answer, or an error, can arrive between the chunks and the
+response that names them. So a client holds the chunks of an attachment until the answer that names
+its `AttachmentRef` arrives, and a plain answer or an error drops nothing. A held transfer is dropped
+when its answer takes it (a count that differs from `bytes` fails that answer and drops the
+transfer), when its first chunk is older than `x-clientPolicy.responseAttachments.ageMs`, and,
+together with every other one held, when a chunk would make more than `transfers` transfers or more
+than `bytes` bytes held. An answer whose attachment is not held fails that request, never the connection.
+`contracts/vectors/response-attachments.json` holds the cases, which the Swift clients and the
+Rust client pass.
+
 **Multipart snapshot (without a `slow_consumer` cycle).** `state.snapshot`
 does not return the snapshot in its response. The engine opens ONE read
 transaction, sends the snapshot in `state.snapshot_part {snapshotId, index,

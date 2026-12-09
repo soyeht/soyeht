@@ -31,7 +31,7 @@ public enum AvatarPackageFetchError: String, Error, Sendable, Equatable {
   /// a path already listed (a name that differs only in case is the same file on some systems).
   case badEntry = "bad_entry"
   case noDocument = "no_document"
-  case fileTooLarge = "file_over_limit"
+  case fileOverLimit = "file_over_limit"
   case packageTooLarge = "package_too_large"
   /// The listing is not the package named by `packageHash`.
   case hashMismatch = "hash_mismatch"
@@ -83,18 +83,18 @@ public enum AvatarPackageFetch {
       let isDocument = AvatarPackageValidator.sameBytes(file.path, document)
       guard isSha256(file.sha256), file.bytes > 0,
         isPackagePath(file.path),
-        seen.insert(
-          String(
-            decoding: file.path.utf8.map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 },
-            as: UTF8.self)
-        )
-        .inserted
+        seen.insert(AvatarPackageValidator.asciiLowercased(file.path)).inserted
       else { throw AvatarPackageFetchError.badEntry }
       let limit =
         isDocument ? UInt64(AvatarPackageLimits.documentBytes) : AvatarPackageLimits.fileBytes
-      guard file.bytes <= limit else { throw AvatarPackageFetchError.fileTooLarge }
+      guard file.bytes <= limit else { throw AvatarPackageFetchError.fileOverLimit }
       if !isDocument { pictures += file.bytes }
     }
+    // A name is a file or a folder: `a.png` and `a.png/b.png` cannot both be on a disk.
+    let folderIsAFile = seen.contains { path in
+      path.indices.contains { path[$0] == "/" && seen.contains(String(path[..<$0])) }
+    }
+    guard !folderIsAFile else { throw AvatarPackageFetchError.badEntry }
     guard files.contains(where: { AvatarPackageValidator.sameBytes($0.path, document) }) else {
       throw AvatarPackageFetchError.noDocument
     }

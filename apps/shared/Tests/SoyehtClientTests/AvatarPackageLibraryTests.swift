@@ -12,6 +12,12 @@ import Testing
   /// Changes what a read answers, to play an engine that is wrong or has moved on.
   var tamper: (String, Data) -> Data = { $1 }
   var failure: (any Error)?
+  /// The next reads that fail as a connection that is lost does, and then answer.
+  var lost = 0
+  var id = "a1"
+  /// How many reads are being answered at once, and the most there were.
+  var inFlight = 0
+  var mostInFlight = 0
 
   init(files: [String: Data]) { self.files = files }
 
@@ -35,7 +41,7 @@ import Testing
       AvatarPackageFile(path: $0.path, bytes: String($0.bytes), sha256: $0.sha256)
     }
     return Avatar(
-      avatarId: "a1", name: "Ada", kind: "uploaded", sourceHash: String(repeating: "0", count: 64),
+      avatarId: id, name: "Ada", kind: "uploaded", sourceHash: String(repeating: "0", count: 64),
       createdAt: "2026-12-09T00:00:00Z",
       build: AvatarBuild(
         state: "ready", packageHash: AvatarPackageFetch.packageHash(of: entries), files: listed))
@@ -46,6 +52,14 @@ import Testing
   ) async throws -> AvatarPackageChunk {
     reads += 1
     if let failure { throw failure }
+    if lost > 0 {
+      lost -= 1
+      throw ClientFailure.disconnected
+    }
+    inFlight += 1
+    mostInFlight = max(mostInFlight, inFlight)
+    defer { inFlight -= 1 }
+    try await Task.sleep(for: .milliseconds(2))
     let file = try #require(files[path])
     let end = min(Int(offset) + length, file.count)
     return AvatarPackageChunk(
@@ -69,10 +83,10 @@ import Testing
   #expect(hash == engine.avatar.build?.packageHash)
   #expect(engine.reads == 4)  // the document, the large picture in two ranges, the small one
   #expect(kept == ["a1"])
-  #expect(library.keptHash(for: "a1") == hash)
+  #expect(await library.keptHash(for: "a1") == hash)
   let folder = root.appending(path: "a1", directoryHint: .isDirectory)
   #expect(AvatarFaces(root: root).folder(for: "a1") == folder)
-  #expect(library.keptFolder(for: "a1") == folder)
+  #expect(await library.keptFolder(for: "a1") == folder)
   #expect(
     try Data(contentsOf: folder.appending(path: "eyes/blink.png")) == engine.files["eyes/blink.png"]
   )
@@ -91,7 +105,7 @@ import Testing
   await #expect(throws: AvatarPackageFetchError.fileMismatch) {
     try await library.bring(engine.avatar, reader: engine)
   }
-  #expect(library.keptHash(for: "a1") == nil)
+  #expect(await library.keptHash(for: "a1") == nil)
   #expect((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] == [])
 
   var wrong = engine.avatar
@@ -114,13 +128,13 @@ import Testing
   let second = FakeEngine(files: FakeEngine.sample(2))
   _ = try await library.bring(first.avatar, reader: first)
   _ = try await library.bring(second.avatar, reader: second)
-  #expect(library.keptHash(for: "a1") == second.avatar.build?.packageHash)
-  #expect(library.keptFolder(for: "a1") != nil)
+  #expect(await library.keptHash(for: "a1") == second.avatar.build?.packageHash)
+  #expect(await library.keptFolder(for: "a1") != nil)
   let base = try Data(contentsOf: root.appending(path: "a1/base.png"))
   #expect(base.first == 2)
 
-  library.forget(keeping: ["other"])
-  #expect(library.keptHash(for: "a1") == nil)
+  await library.forget(keeping: ["other"]).value
+  #expect(await library.keptHash(for: "a1") == nil)
 }
 
 @Test func theAnswerOfAPackageReadCarriesItsBytesAsAnAttachment() throws {
@@ -150,7 +164,56 @@ import Testing
   // The engine has another package and cannot be asked for it: the folder of the one held is given.
   let folder = try await client.avatarPackages.currentAvatarPackageFolder("a1")
   #expect(folder == root.appending(path: "a1", directoryHint: .isDirectory))
-  #expect(client.avatarPackages.keptHash(for: "a1") == older.avatar.build?.packageHash)
+  #expect(await client.avatarPackages.keptHash(for: "a1") == older.avatar.build?.packageHash)
   // An avatar nobody knows has none to give.
   #expect(try await client.avatarPackages.currentAvatarPackageFolder("nobody") == nil)
+}
+
+@MainActor private func binding(_ avatarId: String) -> AvatarBinding {
+  AvatarBinding(
+    workspaceId: "w-" + avatarId, avatarId: avatarId, harness: "claude", persona: "", revision: "1")
+}
+
+@MainActor @Test func packagesAreFetchedOneAtATimeAndAFailureThatMayPassIsTriedAgain() async throws
+{
+  let (library, root) = library()
+  defer { try? FileManager.default.removeItem(at: root) }
+  library.retryBase = .milliseconds(1)
+  let first = FakeEngine(files: FakeEngine.sample(1))
+  let second = FakeEngine(files: FakeEngine.sample(2))
+  second.id = "a2"
+  first.lost = 2
+  // One engine answers both, so the most reads at once is counted across the two avatars.
+  let both = BothAvatars(first, second)
+  library.reconcile(
+    avatars: [first.avatar, second.avatar], bindings: [binding("a1"), binding("a2")], reader: both)
+  for _ in 0..<2000 {
+    let kept = [await library.keptHash(for: "a1"), await library.keptHash(for: "a2")]
+    if kept.allSatisfy({ $0 != nil }) { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(await library.keptHash(for: "a1") != nil)
+  #expect(await library.keptHash(for: "a2") != nil)
+  #expect(max(first.mostInFlight, second.mostInFlight, both.mostInFlight) == 1)
+}
+
+/// One engine that serves the packages of two avatars, and counts the reads of both at once.
+@MainActor private final class BothAvatars: AvatarPackageReading {
+  let engines: [String: FakeEngine]
+  var inFlight = 0
+  var mostInFlight = 0
+
+  init(_ first: FakeEngine, _ second: FakeEngine) {
+    engines = [first.id: first, second.id: second]
+  }
+
+  func readPackageRange(
+    avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
+  ) async throws -> AvatarPackageChunk {
+    inFlight += 1
+    mostInFlight = max(mostInFlight, inFlight)
+    defer { inFlight -= 1 }
+    return try await engines[avatarId]!.readPackageRange(
+      avatarId: avatarId, packageHash: packageHash, path: path, offset: offset, length: length)
+  }
 }

@@ -86,7 +86,8 @@ fn a_package_is_read_in_ranges_checked_and_kept_where_the_panes_read_faces() {
     let (root, engine) = (root("kept"), sample(7));
     let packages = Packages::new(root.clone());
     let avatar = avatar(&engine);
-    let hash = packages.fetch(&avatar, &engine).unwrap();
+    assert_eq!(packages.fetch(&avatar, &engine).unwrap(), Kept::Newly);
+    let hash = avatar.build.as_ref().unwrap().package_hash.clone().unwrap();
     assert_eq!(engine.reads.get(), 4, "the large picture takes two ranges");
     assert_eq!(packages.kept_hash("a1"), Some(hash));
     assert!(root.join("a1/avatar.json").is_file());
@@ -95,10 +96,11 @@ fn a_package_is_read_in_ranges_checked_and_kept_where_the_panes_read_faces() {
         vec![8; 30]
     );
     // A package that is kept is not read again, and a new one takes its place.
-    packages.fetch(&avatar, &engine).unwrap();
+    assert_eq!(packages.fetch(&avatar, &engine).unwrap(), Kept::Already);
     assert_eq!(engine.reads.get(), 4);
     let newer = sample(2);
-    let hash = packages.fetch(&self::avatar(&newer), &newer).unwrap();
+    packages.fetch(&self::avatar(&newer), &newer).unwrap();
+    let hash = self::avatar(&newer).build.unwrap().package_hash.unwrap();
     assert_eq!(packages.kept_hash("a1"), Some(hash));
     assert_eq!(fs::read(root.join("a1/base.png")).unwrap()[0], 2);
     assert_eq!(

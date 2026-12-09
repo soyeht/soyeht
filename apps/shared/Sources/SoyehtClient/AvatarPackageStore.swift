@@ -66,8 +66,7 @@ struct AvatarPackageStore: Sendable {
     do {
       for file in files {
         let destination = staging.appending(path: file.path, directoryHint: .notDirectory)
-        try manager.createDirectory(
-          at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Self.makeFolders(of: file.path, under: staging)
         try file.data.write(to: destination)
       }
       try Data(hash.utf8).write(to: staging.appending(path: Self.hashFile))
@@ -82,30 +81,52 @@ struct AvatarPackageStore: Sendable {
     }
   }
 
-  /// Removes the package kept for `avatarId`, and every folder of an install that did not finish.
+  /// Makes the folders a file's path goes through, one level at a time and never above `staging`,
+  /// so a staging folder that is gone is an error and not made again.
+  private static func makeFolders(of path: String, under staging: URL) throws {
+    var folder = staging
+    for name in path.split(separator: "/").dropLast() {
+      folder = folder.appending(path: String(name), directoryHint: .isDirectory)
+      do {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      } catch CocoaError.fileWriteFileExists {
+        // The folder is there from an earlier file of the package.
+      }
+    }
+  }
+
+  /// Removes the package kept for `avatarId`.
   func remove(_ avatarId: String) {
     guard let folder = folder(for: avatarId) else { return }
     removeQuietly(folder)
   }
 
-  /// Removes the packages of the avatars that are not in `kept`, and the leftovers of installs
-  /// that did not finish. The fixture is the device's own and stays.
-  func prune(keeping kept: Set<String>) {
-    guard FileManager.default.fileExists(atPath: faces.root.path) else { return }
-    let names: [String]
-    do {
-      names = try FileManager.default.contentsOfDirectory(atPath: faces.root.path)
-    } catch {
-      ClientDiagnostics.reportOnce("avatar_packages_not_listed", key: "root", error: error)
-      return
-    }
-    for name in names
-    where name.hasPrefix(Self.incoming) || (Self.isFolderName(name) && !kept.contains(name)) {
+  /// Removes the folders of installs that did not finish. Only for a time when none is under way.
+  func removeLeftovers() {
+    for name in listing() where name.hasPrefix(Self.incoming) {
       removeQuietly(faces.root.appending(path: name))
     }
   }
 
-  /// A removal that fails leaves a folder the next prune removes: it is no error of the caller's.
+  /// Removes the packages of the avatars that are not in `kept`. The fixture is the device's own and
+  /// stays.
+  func prune(keeping kept: Set<String>) {
+    for name in listing() where Self.isFolderName(name) && !kept.contains(name) {
+      removeQuietly(faces.root.appending(path: name))
+    }
+  }
+
+  private func listing() -> [String] {
+    guard FileManager.default.fileExists(atPath: faces.root.path) else { return [] }
+    do {
+      return try FileManager.default.contentsOfDirectory(atPath: faces.root.path)
+    } catch {
+      ClientDiagnostics.reportOnce("avatar_packages_not_listed", key: "root", error: error)
+      return []
+    }
+  }
+
+  /// A removal that fails leaves a folder the next prune or start removes: it is no error of the caller's.
   private func removeQuietly(_ url: URL) {
     do {
       try FileManager.default.removeItem(at: url)

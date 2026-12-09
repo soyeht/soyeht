@@ -359,7 +359,7 @@ fn the_package_of_the_avatar_a_workspace_has_is_asked_for_once_for_each_build_an
     assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
     state.apply(Event::AvatarPackage {
         avatar_id: "a1".into(),
-        kept: false,
+        outcome: crate::event::PackageOutcome::Failed,
     });
     assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
     // An avatar that was deleted takes its package away.

@@ -24,7 +24,7 @@ const ATLAS_ROWS: u32 = 3;
 const PATCH_MARGIN: u32 = 2;
 
 /// The file of the document in a package folder.
-pub const DOCUMENT: &str = "avatar.json";
+pub use soyeht_avatar::DOCUMENT;
 
 /// A package ready to be written: the document and the pictures it lists, each as the bytes of
 /// its file, with the path it has inside the folder.

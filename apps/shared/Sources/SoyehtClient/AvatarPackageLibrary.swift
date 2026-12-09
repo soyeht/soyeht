@@ -11,7 +11,7 @@ struct AvatarPackageChunk: Sendable, Equatable {
 
 /// How the bytes of a package come from the engine. `EnginePackageReader` is the one that does; a
 /// test passes its own.
-@MainActor protocol AvatarPackageReading: AnyObject {
+@MainActor protocol AvatarPackageReading: AnyObject, Sendable {
   func readPackageRange(
     avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
   ) async throws -> AvatarPackageChunk
@@ -44,18 +44,29 @@ enum AvatarPackageFetchFailure: Error, Equatable {
 /// again when the engine has a newer one. A package is read in ranges, each file checked against
 /// the listing the engine gave, and the whole against the hash the listing is named by
 /// (`AvatarPackageFetch`); it is kept only when all of it checks out.
+///
+/// One package is fetched at a time, and a fetch, an install, a removal and a prune never run
+/// together: they take turns on one chain, so a request lane that holds two requests is never
+/// flooded and a folder is never removed while it is being written.
 @MainActor public final class AvatarPackageLibrary: AvatarPackageProviding {
   /// A fetch that is running: one for each avatar, whichever package it is after.
   private struct Running {
     var hash: String
-    var task: Task<Void, any Error>
+    var task: Task<Bool, any Error>
   }
 
   private var running: [String: Running] = [:]
+  /// The avatars whose package is being brought, retries included.
+  private var fetching: Set<String> = []
+  /// The end of the chain the fetches and the changes of the folder take turns on.
+  private var tail: Task<Void, Never> = Task {}
+  private var swept = false
   /// The client whose engine the packages come from, known once it settles its avatars.
   private weak var client: EngineClient?
   /// Told the avatar whose package was kept, so a pane that draws it draws the new one.
   var onKept: (@MainActor (String) -> Void)?
+  /// The wait before the first retry of a fetch that failed for a reason that may pass; it doubles.
+  var retryBase = Duration.milliseconds(ClientPolicy.packageFetchRetryBaseMs)
 
   /// Where the device keeps packages, read at each use: the app installs the faces' folder once.
   var faces: @MainActor () -> AvatarFaces
@@ -65,13 +76,45 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     self.faces = faces
   }
 
-  /// The hash of the package kept for `avatarId`, or nil when none is.
-  func keptHash(for avatarId: String) -> String? { store.keptHash(for: avatarId) }
+  /// Runs `work` after everything queued before it, and answers what it answers.
+  private func inTurn<T: Sendable>(_ work: @escaping @MainActor () async throws -> T) async throws
+    -> T
+  {
+    let previous = tail
+    let task = Task { @MainActor in
+      await previous.value
+      return try await work()
+    }
+    tail = Task { _ = await task.result }
+    return try await task.value
+  }
+
+  /// As `inTurn`, for a change that cannot fail.
+  private func inTurn(_ work: @escaping @MainActor () async -> Void) async {
+    let previous = tail
+    let task = Task { @MainActor in
+      await previous.value
+      await work()
+    }
+    tail = task
+    await task.value
+  }
+
+  /// The hash of the package kept for `avatarId`, or nil when none is. Read off the main actor.
+  func keptHash(for avatarId: String) async -> String? {
+    await Self.keptHash(of: avatarId, in: store)
+  }
+
+  @concurrent private static func keptHash(of avatarId: String, in store: AvatarPackageStore) async
+    -> String?
+  {
+    store.keptHash(for: avatarId)
+  }
 
   /// The folder of the package kept for `avatarId`, with no request to the engine; nil when none is.
   /// This is where an avatar pane reads the face from.
-  public func keptFolder(for avatarId: String) -> URL? {
-    store.keptHash(for: avatarId) == nil ? nil : store.folder(for: avatarId)
+  public func keptFolder(for avatarId: String) async -> URL? {
+    await keptHash(for: avatarId) == nil ? nil : store.folder(for: avatarId)
   }
 
   /// Brings what the device keeps up to date after the avatars changed. `listed` says the whole
@@ -81,10 +124,24 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     self.client = client
     onKept = { [weak client] avatarId in client?.avatarPanes.packageKept(for: avatarId) }
     guard client.engineOffers(.avatars) else { return }
+    sweepOnce()
     if listed { forget(keeping: Set(client.avatars.avatars.map(\.avatarId))) }
     reconcile(
       avatars: client.avatars.avatars, bindings: Array(client.avatars.bindings.values),
       reader: EnginePackageReader(client))
+  }
+
+  /// What an install that did not finish left, removed once, before any fetch of this run: it is the
+  /// only time a folder of an install is not one that is being written.
+  private func sweepOnce() {
+    guard !swept else { return }
+    swept = true
+    let store = store
+    Task { await inTurn { await Self.sweep(store) } }
+  }
+
+  @concurrent private static func sweep(_ store: AvatarPackageStore) async {
+    store.removeLeftovers()
   }
 
   public func currentAvatarPackageFolder(_ avatarId: String) async throws -> URL? {
@@ -93,41 +150,82 @@ enum AvatarPackageFetchFailure: Error, Equatable {
         try await bring(avatar, reader: EnginePackageReader(client))
       } catch {
         // The engine cannot be asked or cannot send it: what the device held still draws the face.
-        if keptFolder(for: avatarId) == nil { throw error }
+        if await keptFolder(for: avatarId) == nil { throw error }
       }
     }
-    return keptFolder(for: avatarId)
+    return await keptFolder(for: avatarId)
   }
 
-  /// Brings the packages the device draws up to date: the avatars that open workspaces have, and
-  /// forgets those of avatars the library no longer holds. A fetch that fails is logged once and
-  /// is tried again at the next change of the avatars or the next connection.
+  /// Brings the packages the device draws up to date: the avatars that open workspaces have. A
+  /// fetch that fails for a reason that may pass (the connection, the disk) is tried again after
+  /// a wait that doubles, a few times; any other is logged once and is tried again at the next
+  /// change of the avatars or the next connection.
   func reconcile(
     avatars: [Avatar], bindings: [AvatarBinding], reader: any AvatarPackageReading
   ) {
     let bound = Set(bindings.map(\.avatarId))
     for avatar in avatars where bound.contains(avatar.avatarId) {
       guard let hash = avatar.build?.packageHash, avatar.build?.state == Self.ready,
-        store.keptHash(for: avatar.avatarId) != hash, running[avatar.avatarId]?.hash != hash
+        !fetching.contains(avatar.avatarId)
       else { continue }
-      let id = avatar.avatarId
+      fetching.insert(avatar.avatarId)
       Task {
-        do {
-          _ = try await self.bring(avatar, reader: reader)
-        } catch {
-          ClientDiagnostics.reportOnce("avatar_package_not_fetched", key: id + hash, error: error)
-        }
+        await self.bringWithRetries(avatar, hash: hash, reader: reader)
+        self.fetching.remove(avatar.avatarId)
       }
     }
   }
 
+  private func bringWithRetries(_ avatar: Avatar, hash: String, reader: any AvatarPackageReading)
+    async
+  {
+    var wait = retryBase
+    for attempt in 1...max(1, ClientPolicy.packageFetchAttempts) {
+      do {
+        try await bring(avatar, reader: reader)
+        return
+      } catch {
+        ClientDiagnostics.reportOnce(
+          "avatar_package_not_fetched", key: avatar.avatarId + hash + String(attempt), error: error)
+        guard Self.mayPass(error), attempt < ClientPolicy.packageFetchAttempts else { return }
+        do {
+          try await Task.sleep(for: wait)
+        } catch {
+          return  // the task was cancelled: the app is quitting
+        }
+        wait *= 2
+      }
+    }
+  }
+
+  /// A failure that may pass by itself: the connection, or the disk.
+  private static func mayPass(_ error: any Error) -> Bool {
+    (error as? ClientFailure)?.canRetry == true || error is CocoaError
+  }
+
   /// Forgets the packages of the avatars that are not in `library`.
-  func forget(keeping library: Set<String>) { store.prune(keeping: library) }
+  @discardableResult
+  func forget(keeping library: Set<String>) -> Task<Void, Never> {
+    let store = store
+    return Task { await inTurn { await Self.prune(store, keeping: library) } }
+  }
 
   /// Forgets the package of an avatar the engine deleted.
-  func forget(_ avatarId: String) { store.remove(avatarId) }
+  @discardableResult
+  func forget(_ avatarId: String) -> Task<Void, Never> {
+    let store = store
+    return Task { await inTurn { await Self.remove(avatarId, from: store) } }
+  }
 
-  static let ready = "ready"
+  @concurrent private static func prune(_ store: AvatarPackageStore, keeping: Set<String>) async {
+    store.prune(keeping: keeping)
+  }
+
+  @concurrent private static func remove(_ avatarId: String, from store: AvatarPackageStore) async {
+    store.remove(avatarId)
+  }
+
+  nonisolated static let ready = "ready"
 
   /// Brings the package `avatar` has ready to this device, unless it is kept already, and answers
   /// its hash; nil when the engine has none ready. A fetch already running for the same package is
@@ -138,19 +236,22 @@ enum AvatarPackageFetchFailure: Error, Equatable {
       return nil
     }
     let id = avatar.avatarId
-    if store.keptHash(for: id) == hash { return hash }
     if let current = running[id], current.hash == hash {
-      try await current.task.value
+      _ = try await current.task.value
       return hash
     }
-    let task = Task { [store] in
-      let files = try await Self.fetch(avatar: avatar, reader: reader)
-      try await Self.keep(files, hash: hash, for: id, in: store)
+    let store = store
+    let task = Task { @MainActor in
+      try await self.inTurn {
+        if await Self.keptHash(of: id, in: store) == hash { return false }
+        let files = try await Self.fetch(avatar: avatar, reader: reader)
+        try await Self.keep(files, hash: hash, for: id, in: store)
+        return true
+      }
     }
     running[id] = Running(hash: hash, task: task)
     defer { if running[id]?.hash == hash { running[id] = nil } }
-    try await task.value
-    onKept?(id)
+    if try await task.value { onKept?(id) }
     return hash
   }
 
@@ -163,7 +264,8 @@ enum AvatarPackageFetchFailure: Error, Equatable {
 
   /// Reads every file of the package `avatar` has and checks all of it. The longest range the
   /// engine sends is `attachmentPayloadBytes`.
-  private static func fetch(avatar: Avatar, reader: any AvatarPackageReading) async throws
+  @concurrent private static func fetch(avatar: Avatar, reader: any AvatarPackageReading)
+    async throws
     -> [AvatarPackageFileData]
   {
     guard let build = avatar.build, build.state == ready, let hash = build.packageHash,

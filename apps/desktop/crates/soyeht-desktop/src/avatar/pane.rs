@@ -92,7 +92,7 @@ fn folder_for(root: &std::path::Path, avatar_id: &str) -> Option<PathBuf> {
     [avatar_id, FIXTURE]
         .into_iter()
         .map(|name| root.join(name))
-        .find(|folder| folder.join("avatar.json").is_file())
+        .find(|folder| folder.join(soyeht_avatar::DOCUMENT).is_file())
 }
 
 /// Looks for the face of the avatar pane `pane_id` once, and reads it off the main thread.
