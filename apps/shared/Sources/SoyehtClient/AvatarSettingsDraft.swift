@@ -36,6 +36,9 @@ public enum AvatarSettingsText {
     + "and no lists. When something is easier to see than to hear, open a pane in this project "
     + "to show it."
 
+  /// Said instead of speaking when the voice test has no voice that is ready.
+  public static let voiceTestNotReady = "Choose a voice that is ready first."
+
   /// Under each list of choices: the lists show what works now.
   public static let moreChoices =
     "Only what works on this device is listed. Install a model or add a cloud provider below for more."

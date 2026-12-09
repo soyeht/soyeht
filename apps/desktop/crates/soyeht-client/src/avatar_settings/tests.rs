@@ -531,3 +531,47 @@ fn what_arrives_after_the_screen_opened_fills_in_what_a_workspace_with_no_avatar
     assert_eq!(sheet(&state).draft.hearing_provider, "other");
     assert_eq!(sheet(&state).saved.harness, "claude");
 }
+
+#[test]
+fn the_voice_test_speaks_the_sample_line_with_the_chosen_voice_and_refuses_a_voice_that_is_not_ready() {
+    let mut state = replica(true);
+    let choices = choices();
+    state.open_avatar_settings("w", &choices);
+    let facts = state.avatar_facts(&choices);
+    // The binding hears in Portuguese and speaks with Kokoro's Heart; the avatar is Ada.
+    assert_eq!(
+        sheet(&state).voice_test(&facts),
+        Ok(VoiceTest {
+            provider: "kokoro".to_owned(),
+            voice: Some("af_heart".to_owned()),
+            language: Some("pt-BR".to_owned()),
+            line: sample_line("Ada"),
+        })
+    );
+    edit(&mut state, |sheet, _| {
+        sheet.draft.voice_provider = "cloud.say".to_owned();
+    });
+    let refused = sheet(&state).voice_test(&state.avatar_facts(&choices));
+    let vector = vector("avatar-settings");
+    assert_eq!(refused, Err(vector["voiceTestNotReady"].as_str().unwrap()));
+    // No voice chosen at all is refused the same way.
+    edit(&mut state, |sheet, _| sheet.draft.voice_provider.clear());
+    assert_eq!(
+        sheet(&state).voice_test(&state.avatar_facts(&choices)),
+        Err(VOICE_TEST_NOT_READY)
+    );
+}
+
+#[test]
+fn a_hearing_language_is_named_in_its_own_words_as_the_vector_says() {
+    let vector = vector("avatar-settings");
+    for case in testing::cases("avatar-settings", "languageNames") {
+        let tag = case["tag"].as_str().unwrap();
+        assert_eq!(language_name(tag), case["name"].as_str().unwrap(), "{tag}");
+    }
+    let unknown = &vector["languageNameOfAnUnknownTag"];
+    assert_eq!(
+        language_name(unknown["tag"].as_str().unwrap()),
+        unknown["name"].as_str().unwrap()
+    );
+}
