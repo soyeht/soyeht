@@ -175,6 +175,21 @@ extension WatchRelay {
     }
   }
 
+  /// Runs a command that names a workspace for a watch that is being served, when the phone has
+  /// that workspace's avatar and reaches the engine; else it is refused.
+  private func gated(
+    _ workspaceId: String, _ session: String, _ envelope: WatchEnvelope,
+    _ command: @MainActor (any WatchRelayHost, String, String) async -> WatchEnvelope?
+  ) async -> WatchEnvelope? {
+    guard let (host, pane) = target(of: workspaceId), let watchId = peers[session]?.watchId else {
+      return unknown(envelope)
+    }
+    guard host.engine == .online else {
+      return ack(.refused(WatchAck.Code.engineOffline), to: envelope)
+    }
+    return await command(host, pane, watchId)
+  }
+
   /// Does `work` once for a key of a watch: a repeat of it, while it runs or after it succeeded,
   /// gets the same answer; one that failed is tried again by its repeat.
   private func once(
@@ -197,25 +212,22 @@ extension WatchRelay {
   private func prompt(_ value: WatchPrompt, _ session: String, _ envelope: WatchEnvelope) async
     -> WatchEnvelope?
   {
-    guard let (host, pane) = target(of: value.workspaceId), let watchId = peers[session]?.watchId
-    else { return unknown(envelope) }
-    guard host.engine == .online else {
-      return ack(.refused(WatchAck.Code.engineOffline), to: envelope)
-    }
-    // A prompt the phone has taken is not sent again when the watch repeats it, even in a new
-    // session of the same watch.
-    let result = await once(watchId + "/prompt", value.key) { [self] in
-      do {
-        try await host.submit(value.text, to: pane)
-        notices[value.workspaceId] = nil
-        return .accepted
-      } catch {
-        notices[value.workspaceId] = error.localizedDescription
-        refresh()
-        return .refused(WatchAck.Code.refused)
+    await gated(value.workspaceId, session, envelope) { host, pane, watchId in
+      // A prompt the phone has taken is not sent again when the watch repeats it, even in a new
+      // session of the same watch.
+      let result = await once(watchId + "/prompt", value.key) { [self] in
+        do {
+          try await host.submit(value.text, to: pane)
+          notices[value.workspaceId] = nil
+          return .accepted
+        } catch {
+          notices[value.workspaceId] = error.localizedDescription
+          refresh()
+          return .refused(WatchAck.Code.refused)
+        }
       }
+      return ack(result, to: envelope)
     }
-    return ack(result, to: envelope)
   }
 
   private func stop(_ workspaceId: String, _ envelope: WatchEnvelope) -> WatchEnvelope? {
@@ -232,25 +244,24 @@ extension WatchRelay {
   private func answer(_ value: WatchPermissionAnswer, _ session: String, _ envelope: WatchEnvelope)
     async -> WatchEnvelope?
   {
-    guard let (host, pane) = target(of: value.workspaceId), let watchId = peers[session]?.watchId
-    else { return unknown(envelope) }
-    let result = await once(watchId + "/answer", value.requestId) {
-      guard host.engine == .online else { return .refused(WatchAck.Code.engineOffline) }
-      // Only a question the watch was sent (and could show in full) is answered from it.
-      guard let request = host.permission(of: pane), request.requestId == value.requestId,
-        Self.ask(request) != nil,
-        request.options.contains(where: { $0.optionId == value.optionId })
-      else { return .refused(WatchAck.Code.unknownRequest) }
-      do {
-        try await host.answerPermission(
-          paneId: pane, requestId: value.requestId, optionId: value.optionId)
-        return .accepted
-      } catch {
-        WatchLog.failure("watch_answer_failed", error)
-        return .refused(WatchAck.Code.refused)
+    await gated(value.workspaceId, session, envelope) { host, pane, watchId in
+      let result = await once(watchId + "/answer", value.requestId) {
+        // Only a question the watch was sent (and could show in full) is answered from it.
+        guard let request = host.permission(of: pane), request.requestId == value.requestId,
+          Self.ask(request) != nil,
+          request.options.contains(where: { $0.optionId == value.optionId })
+        else { return .refused(WatchAck.Code.unknownRequest) }
+        do {
+          try await host.answerPermission(
+            paneId: pane, requestId: value.requestId, optionId: value.optionId)
+          return .accepted
+        } catch {
+          WatchLog.failure("watch_answer_failed", error)
+          return .refused(WatchAck.Code.refused)
+        }
       }
+      return ack(result, to: envelope)
     }
-    return ack(result, to: envelope)
   }
 
   private func requestFace(_ faceId: String, _ session: String, _ envelope: WatchEnvelope) async

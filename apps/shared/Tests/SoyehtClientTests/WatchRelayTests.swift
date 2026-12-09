@@ -139,6 +139,19 @@ private struct RelayRefused: LocalizedError {
 
 @MainActor private final class ClockBox { var now: Int64 = 1_000 }
 
+/// A question of the agent with `options` answers named "Yes".
+private func question(options: Int, presentation: PermissionPresentation? = nil)
+  -> PermissionRequest
+{
+  PermissionRequest(
+    requestId: "r1", paneId: "p", generation: 1, promptId: "x", title: "Run it?", detail: "",
+    presentation: presentation,
+    options: (0..<options).map {
+      PermissionOption(optionId: "o\($0)", kind: .allow_once, name: "Yes")
+    },
+    expiresAt: "")
+}
+
 private let twoSentences = "The first sentence is long enough. The second sentence is long too."
 
 @MainActor @Test func aWatchThatSaysHelloIsWelcomedWithTheWorkspacesAndTheLinkIsKeptAwake()
@@ -272,13 +285,7 @@ private let twoSentences = "The first sentence is long enough. The second senten
 
 @MainActor @Test func aQuestionTheWatchCannotShowInFullIsLeftToThePhone() {
   func request(options: Int, preview: Bool = false) -> PermissionRequest {
-    PermissionRequest(
-      requestId: "r", paneId: "p", generation: 1, promptId: "x", title: "Edit files?", detail: "",
-      presentation: PermissionPresentation(fileChanges: [], previewOmitted: preview),
-      options: (0..<options).map {
-        PermissionOption(optionId: "o\($0)", kind: .allow_once, name: "Yes")
-      },
-      expiresAt: "")
+    question(options: options, presentation: .init(fileChanges: [], previewOmitted: preview))
   }
   #expect(WatchRelay.ask(request(options: 2)) != nil)
   #expect(WatchRelay.ask(request(options: 5)) == nil)
@@ -399,14 +406,7 @@ func speechGoesToTheWatchThatSpokeLastAndAnotherSessionOfTheSameWatchReplacesThe
 @MainActor @Test func aQuestionIsAnsweredOnceAndOnlyWhenTheWatchWasSentIt() async throws {
   let bench = Bench()
   _ = try await bench.hello()
-  func request(_ options: Int) -> PermissionRequest {
-    PermissionRequest(
-      requestId: "r1", paneId: "p", generation: 1, promptId: "x", title: "Run it?", detail: "",
-      options: (0..<options).map {
-        PermissionOption(optionId: "o\($0)", kind: .allow_once, name: "Yes")
-      },
-      expiresAt: "")
-  }
+  func request(_ options: Int) -> PermissionRequest { question(options: options) }
   // A question the watch could not be sent in full is not answered from it.
   bench.host.permission = request(5)
   let tooMany = WatchPermissionAnswer(workspaceId: "w", requestId: "r1", optionId: "o0")
