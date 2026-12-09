@@ -1,5 +1,5 @@
 {
-  "_comment": "Cases of contract 19 section 7 (the avatar screen of a workspace) that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarSettingsVectorTests, soyeht-client avatar_settings tests, soyeht-voice-providers descriptor tests): what stops Save, the words the screen says, and what a cloud provider or a restricted licence shows before it is chosen.",
+  "_comment": "Cases of contract 20 section 10 (the avatar screen of a workspace) that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarSettingsVectorTests, soyeht-client avatar_settings tests, soyeht-voice-providers descriptor tests): what stops Save, the words the screen says, and what a cloud provider or a restricted licence shows before it is chosen.",
   "blockers": [
     {
       "blocker": "noAvatar",

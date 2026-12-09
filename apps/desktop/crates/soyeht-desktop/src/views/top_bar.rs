@@ -504,6 +504,25 @@ impl Workbench {
             ));
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));
+        // The avatar of the workspace, from an engine that has avatars: a workspace with none has no
+        // avatar pane to open its screen from.
+        if self.state.avatars_offered() {
+            rows.push(menus::heading(palette, "Avatar").into_any_element());
+            rows.push(menus::on_pick(
+                menus::item(
+                    palette,
+                    "avatar-settings",
+                    "Avatar of This Workspace\u{2026}",
+                    false,
+                ),
+                cx,
+                |this, cx| {
+                    if let Some(workspace_id) = this.state.selected_workspace_id() {
+                        this.open_avatar_settings(&workspace_id, cx);
+                    }
+                },
+            ));
+        }
         // The folders come last: when the window cannot hold the whole list, what is cut is
         // what is opened least, and the agents stay in view.
         rows.extend(recent);

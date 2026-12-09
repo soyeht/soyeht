@@ -37,6 +37,11 @@ impl State {
         effects
     }
 
+    /// The engine of this connection offers avatars: the screen may be opened.
+    pub fn avatars_offered(&self) -> bool {
+        self.avatars.offered()
+    }
+
     pub fn avatar_settings(&self) -> Option<&Sheet> {
         self.avatar_sheet.as_ref()
     }
