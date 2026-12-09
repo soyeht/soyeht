@@ -91,7 +91,7 @@ pub fn build_command(directory: &Path, rest: &[&str]) -> Result<Value> {
     let source = PathBuf::from(flags.required("--source")?);
     let frames = PathBuf::from(flags.required("--frames")?);
     let out = PathBuf::from(flags.required("--out")?);
-    // A folder that cannot be written is known before the minutes a build takes.
+    // A folder that is not empty and is not an earlier build's is known before the minutes a build takes.
     check_out(&out)?;
     let show = flags
         .get("--progress")

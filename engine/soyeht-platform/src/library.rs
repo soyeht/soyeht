@@ -2,12 +2,20 @@
 //!
 //! The ONNX Runtime of the voice loop is such a library. On Windows the loader finds the libraries
 //! that a library needs in the folders of the process (the current folder, `PATH`), which a program
-//! of the same person could plant a file in, unless it is told to look only in the system folder and
-//! in the library's own. [`preload`] opens the library that way and keeps it open, so that the
+//! of the same person could plant a file in, unless it is told to look only in the system folder
+//! (the library's own folder is not searched either: a file planted beside it would run). [`preload`]
+//! opens the library that way and keeps it open, so that the
 //! opening by name that a loader crate does next finds it already there. A library that needs
 //! something this computer does not have is told apart from one that is missing, so the person can
 //! be told what to install. Elsewhere there is nothing to plant, and it only checks that the file is
 //! there: the same public shape on every system.
+//!
+//! A library that is checked and then opened must be opened as the file that was checked, and must
+//! find what it needs only where the system keeps it, not beside itself: [`held_path`] names the
+//! open file that was read (on Linux through `/proc/self/fd`, so a name swapped after the check
+//! is not what loads, and `$ORIGIN` is not the folder of the library), [`preload_system`] opens the
+//! system libraries a Linux library names as its needs before it, so its `$ORIGIN` run path is never
+//! searched for them, and on Windows only the system folder is searched for what a library imports.
 
 use std::path::Path;
 
@@ -62,6 +70,21 @@ pub fn preload(path: &Path) -> Result<(), LibraryError> {
     system::preload(path)
 }
 
+/// The path to open for a library whose bytes were read from `file` (a handle of
+/// `soyeht_platform::fs::read_regular_held_under`): on Linux the open file's own entry, so the file
+/// that is loaded is the one that was read; elsewhere `path`, which the handle protects while it is
+/// held (Windows) or which the caller's folder check covers (macOS).
+pub fn held_path(file: &std::fs::File, path: &Path) -> std::path::PathBuf {
+    system::held_path(file, path)
+}
+
+/// Opens the system libraries named by their sonames (`libstdc++.so.6`) before a library that needs
+/// them, so the loader finds them already open and does not search the library's own folder for
+/// them. A name that will not open is logged and left to the loader. Only Linux has this to do.
+pub fn preload_system(names: &[&str]) {
+    system::preload_system(names);
+}
+
 #[cfg(windows)]
 mod system {
     use super::LibraryError;
@@ -70,9 +93,13 @@ mod system {
     use windows_sys::Win32::System::Diagnostics::Debug::{
         GetThreadErrorMode, SEM_FAILCRITICALERRORS, SetThreadErrorMode,
     };
-    use windows_sys::Win32::System::LibraryLoader::{
-        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
-    };
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+
+    pub(super) fn held_path(_file: &std::fs::File, path: &Path) -> std::path::PathBuf {
+        path.to_path_buf()
+    }
+
+    pub(super) fn preload_system(_names: &[&str]) {}
 
     pub(super) fn preload(path: &Path) -> Result<(), LibraryError> {
         let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
@@ -86,15 +113,12 @@ mod system {
         let changed =
             unsafe { SetThreadErrorMode(before | SEM_FAILCRITICALERRORS, &mut previous) } != 0;
         // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call, the file handle
-        // must be null, and the flags are two of the documented search flags that go together. The
-        // module is never freed: the loader's reference is what keeps it open.
-        let module = unsafe {
-            LoadLibraryExW(
-                wide.as_ptr(),
-                ptr::null_mut(),
-                LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
-            )
-        };
+        // must be null, and the flag is a documented search flag: what the library imports is
+        // looked for in the system folder only, never in the library's own folder (a stranger's
+        // file there would run in this process). The module is never freed: the loader's
+        // reference is what keeps it open.
+        let module =
+            unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
         // SAFETY: reads the calling thread's last error, before anything else can change it.
         let error = unsafe { GetLastError() };
         if changed {
@@ -114,11 +138,42 @@ mod system {
 #[cfg(not(windows))]
 mod system {
     use super::LibraryError;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     pub(super) fn preload(_path: &Path) -> Result<(), LibraryError> {
         Ok(())
     }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn held_path(file: &std::fs::File, _path: &Path) -> PathBuf {
+        use std::os::fd::AsRawFd as _;
+        PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn held_path(_file: &std::fs::File, path: &Path) -> PathBuf {
+        path.to_path_buf()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn preload_system(names: &[&str]) {
+        for name in names {
+            let Ok(c_name) = std::ffi::CString::new(*name) else {
+                continue;
+            };
+            // SAFETY: `c_name` is a NUL-terminated string that outlives the call. The handle is
+            // never closed: a system library stays open for the rest of the process, which is what
+            // makes the loader match it by name later.
+            let handle =
+                unsafe { libc::dlopen(c_name.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
+            if handle.is_null() {
+                crate::log::event("platform.system_library_not_opened", &[("name", name)]);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn preload_system(_names: &[&str]) {}
 }
 
 #[cfg(test)]

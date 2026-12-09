@@ -26,6 +26,7 @@ use lexicon::Lexicon;
 use ort::environment::Environment;
 use ort::value::Tensor;
 use serde_json::Value;
+use soyeht_onnx_runtime::ort;
 use soyeht_protocol::client_policy::VOICE_KOKORO_GAP_SECONDS;
 use std::collections::HashMap;
 use std::path::PathBuf;

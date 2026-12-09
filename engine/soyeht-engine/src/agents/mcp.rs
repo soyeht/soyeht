@@ -26,10 +26,7 @@ pub fn declaration(
 
 /// The program called `name` that is built and installed next to the engine; Windows adds `.exe`.
 pub(crate) fn sibling_executable(name: &str) -> Result<PathBuf> {
-    Ok(std::env::current_exe()
-        .map_err(errors::io)?
-        .with_file_name(name)
-        .with_extension(std::env::consts::EXE_EXTENSION))
+    soyeht_platform::process::sibling_executable(name).map_err(errors::io)
 }
 
 /// `program` when it exists. An agent never starts with tools its harness could not launch: a

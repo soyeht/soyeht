@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::landmarks::{Landmarks, POINTS};
 use crate::models::{self, DETECTOR, LANDMARKER};
 use crate::picture::Picture;
-use ort::{environment::Environment, session::Session, value::Tensor};
+use soyeht_onnx_runtime::ort::{self, environment::Environment, session::Session, value::Tensor};
 use std::path::Path;
 
 /// The side of the detector's input and of the landmark model's.
@@ -290,7 +290,9 @@ impl FaceModel {
         if points.len() != POINTS * 3 || presence.is_empty() {
             return Err(Error::Runtime("the landmark model has another shape"));
         }
-        if sigmoid(presence[0]) < MIN_PRESENCE {
+        // A presence that is not a number is no face: `NaN < MIN_PRESENCE` is false.
+        let presence = sigmoid(presence[0]);
+        if presence.is_nan() || presence < MIN_PRESENCE {
             return Ok(None);
         }
         Ok(Some(Landmarks {

@@ -34,7 +34,9 @@ impl Picture {
         let decoded = decode_png(Cursor::new(bytes), MAX_SIDE).map_err(|error| {
             Error::Picture(match error {
                 DecodeError::Unreadable => "not a PNG that can be read",
-                DecodeError::Size => "empty or larger than 2048 pixels on a side",
+                DecodeError::Size => {
+                    "empty or larger than the frame check takes (soyeht_image::MAX_SIDE)"
+                }
             })
         })?;
         let mut picture = Picture::new(decoded.width, decoded.height);

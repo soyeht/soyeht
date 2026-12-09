@@ -45,13 +45,24 @@ folder (`<data>/models/avatar/`) that is not the pinned one is never given to th
 ours: the `ort` crate loads it at run time (`load-dynamic`) by its full path. `models install` fetches
 the wheel of Microsoft's `onnxruntime` package (1.32.0, MIT) for this system from the Python Package
 Index, checks the wheel against its pinned size and SHA-256, takes only the library, `LICENSE` and
-`ThirdPartyNotices.txt` out of it and checks each again; the library is checked once more
-immediately before every load. The pins of the five systems (macOS arm64, Linux x86_64 and aarch64,
+`ThirdPartyNotices.txt` out of it and checks each again; the library is checked against its pin once
+for the process, immediately before it is first loaded (a runtime that is loaded stays, so later
+calls do not look again). The pins of the five systems (macOS arm64, Linux x86_64 and aarch64,
 Windows x64 and arm64) are data, `scripts/third_party/onnxruntime.json`, read by one crate,
 `soyeht-onnx-runtime`, which pins, installs and loads the runtime for this build and for the voice models of the
 Windows and Linux app alike: one install folder (`<data>/models/onnxruntime-1.32.0`) that both read
-(`soyeht-platform` `library::preload` opens the DLL on Windows through the system folder and the
-library's own folder only, and a missing Visual C++ runtime has its own message). A system with no pinned runtime says
+(a missing Visual C++ runtime has its own message). **What stops a planted file.** The runtime's folder
+must hold only the pinned files, each a regular file and no link, or it is refused. Linux's library
+has `$ORIGIN` as its run path and names `libstdc++.so.6` and three more: the program opens those by
+soname first, so they are found already open and the folder is never searched for them, and the
+library loads through the open file it was hashed from (`/proc/self/fd`), so a name swapped after
+the check is not what loads. On Windows the library imports `MSVCP140.dll`, `dbghelp.dll` and
+others, and only the system folder is searched for them (`LOAD_LIBRARY_SEARCH_SYSTEM32`: not the
+library's own folder, not the current folder, not `PATH`); the file that was hashed is held open with
+a share mode that lets nobody write to it or delete it until it is loaded. On a Mac neither
+is available (the system holds no such handle for a library), the program's own library validation
+is off for this one program (ADR 0120) and the folder is the person's own: a program of the same
+person could swap the file in the instant between the check and the load, which is the residual risk. A system with no pinned runtime says
 `unsupported` (in `models status` and when a build is tried).
 
 **A program of its own.** Loading that library is done by `soyeht-avatar-build`, a second program of

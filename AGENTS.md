@@ -68,9 +68,10 @@ Each layer depends only on the layers listed above it.
    - `soyeht-onnx-runtime`: the ONNX Runtime as the person's own file, in one place (ADR 0166,
      section 8): the pins of each system (`scripts/third_party/onnxruntime.json`: Microsoft's wheel on
      the Python Package Index, and the library, license and notices taken out of it, each with its
-     size and SHA-256), the opt-in install, and the load (the library is checked against its pin
-     immediately before, opened by its full path through `soyeht_platform::library::preload`, and
-     handed to `ort` with `load-dynamic`; a refusal says its cause). It depends on the foundation
+     size and SHA-256), the opt-in install, and the load (the library is checked against its pin once
+     for the process, immediately before it is first loaded, in a folder that holds only the pinned
+     files, loaded through the file that was hashed with its system needs opened first, through
+     `soyeht_platform::library`, and handed to `ort` with `load-dynamic`; a refusal says its cause). It depends on the foundation
      only; `soyeht-avatar-build` and the desktop's `soyeht-voice-models` use it, so the runtime sits
      in one folder (`<models>/onnxruntime-<version>`) that both read, and no other crate pins,
      downloads or loads it.

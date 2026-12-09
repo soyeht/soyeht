@@ -7,9 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The ONNX runtime is loaded from the library the person installs (`soyeht-onnx-runtime`), never
-# linked: no program of ours needs it at build time.
-ort.workspace = true
 png.workspace = true
 serde.workspace = true
 serde_json.workspace = true

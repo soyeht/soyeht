@@ -1,8 +1,8 @@
 //! Loading the runtime: the pinned library, opened by its full path and handed to `ort`.
 
-use crate::pins::verified_library;
+use crate::pins::held;
 use ort::environment::Environment;
-use soyeht_platform::library::{LibraryError, preload};
+use soyeht_platform::library::{LibraryError, held_path, preload, preload_system};
 use std::{
     path::Path,
     sync::{Arc, Mutex, PoisonError},
@@ -134,14 +134,32 @@ impl std::error::Error for LoadError {}
 /// The one runtime of the process: `ort` loads a library once, whatever path is asked for after.
 static LOADED: Mutex<Option<Arc<Environment>>> = Mutex::new(None);
 
-/// The environment of the runtime installed under `models`, after the library was checked against
-/// its pin immediately before the load. A runtime that failed to load is tried again at the next
-/// call (the person may have installed it since); one that loaded stays.
+/// What a library of the runtime's kind needs from the system, by soname: opened first on Linux so
+/// that the loader finds them already open, and not in the library's own folder (`$ORIGIN`). They
+/// are what both pinned Linux libraries name (`readelf -d`); a name that is not on a system is only
+/// logged.
+const SYSTEM_LIBRARIES: [&str; 7] = [
+    "libdl.so.2",
+    "librt.so.1",
+    "libpthread.so.0",
+    "libstdc++.so.6",
+    "libm.so.6",
+    "libgcc_s.so.1",
+    "libc.so.6",
+];
+
+/// The environment of the runtime installed under `models`. The library is checked against its pin
+/// once for the process, when it is first loaded: the folder must hold nothing else, and the file
+/// that was read and hashed is held open until it is loaded (Windows: nobody else can write or
+/// delete it; Linux: it loads through the open file; a Mac has neither, and the folder is the
+/// person's own). A runtime that failed to load is tried again at the next call (the person may
+/// have installed it since); one that loaded stays.
 pub fn environment(models: &Path) -> Result<Arc<Environment>, LoadError> {
     if let Some(loaded) = loaded() {
         return Ok(loaded);
     }
-    environment_at(&verified_library(models)?)
+    let held = held(models)?;
+    environment_at(&held_path(&held.file, &held.path))
 }
 
 fn loaded() -> Option<Arc<Environment>> {
@@ -151,13 +169,13 @@ fn loaded() -> Option<Arc<Environment>> {
         .clone()
 }
 
-/// The environment of the library at `library`, which the caller has checked (a test's own file, or
-/// one `verified_library` named).
-pub fn environment_at(library: &Path) -> Result<Arc<Environment>, LoadError> {
+/// The environment of the library at `library`, which the caller has checked and holds.
+fn environment_at(library: &Path) -> Result<Arc<Environment>, LoadError> {
     let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(environment) = loaded.as_ref() {
         return Ok(Arc::clone(environment));
     }
+    preload_system(&SYSTEM_LIBRARIES);
     // The preload keeps the library open for the rest of the process, also when the environment
     // below then fails to start: it is the same file, the next attempt finds it already open.
     preload(library).map_err(|error| {

@@ -102,10 +102,6 @@ impl VoiceModelStore {
         remove_folder(&self.root.join(model.directory))
     }
 
-    /// Takes the runtime off the disk, when no model needs it.
-    pub fn remove_runtime(&self) -> std::io::Result<()> {
-        soyeht_onnx_runtime::remove(&self.root)
-    }
 }
 
 fn has_size(path: &std::path::Path, size: u64) -> bool {
@@ -220,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn a_model_and_the_runtime_are_removed_on_their_own_and_what_is_not_there_is_no_error() {
+    fn a_model_is_removed_on_its_own_the_runtime_stays_and_what_is_not_there_is_no_error() {
         let store = VoiceModelStore::new(scratch("remove"));
         let server = Server::serving(b"abc");
         store.install_from(&server, &model(), &mut |_| {}).unwrap();
@@ -228,9 +224,6 @@ mod tests {
         std::fs::create_dir_all(&runtime).unwrap();
         store.remove(&model()).unwrap();
         assert!(!store.is_installed(&model()) && runtime.exists());
-        store.remove_runtime().unwrap();
-        assert!(!runtime.exists());
         store.remove(&model()).unwrap();
-        store.remove_runtime().unwrap();
     }
 }

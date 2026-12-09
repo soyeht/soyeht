@@ -2,7 +2,7 @@
 //! fetched before the person asks: `install` is the only thing here that fetches, and every file it
 //! keeps has the size and the SHA-256 that the pins give.
 
-use crate::pins::{Entry, Pinned, folder, is_pinned, pinned};
+use crate::pins::{Entry, Pinned, folder, held_with, is_pinned, pinned};
 use soyeht_platform::{
     fs::{WriteMode, ensure_private_dir, write_atomic},
     log::Failure,
@@ -147,7 +147,9 @@ pub fn install_with(
     report: &mut dyn FnMut(f64),
 ) -> Result<(), InstallError> {
     report(0.0);
-    if !same_pins(models, runtime) {
+    // Installed means the pinned bytes in a folder that holds nothing else, which is what a load
+    // needs; anything less installs again from a clean folder.
+    if held_with(models, runtime).is_err() {
         let wheel = download(
             fetch,
             &runtime.wheel.url,
@@ -170,6 +172,7 @@ pub fn install_with(
             files.push((entry, bytes));
         }
         let folder = folder(models);
+        remove(models).map_err(|_| InstallError::Write)?;
         ensure_private_dir(&folder).map_err(|_| InstallError::Write)?;
         for (entry, bytes) in files {
             write_atomic(
@@ -182,12 +185,6 @@ pub fn install_with(
     }
     report(1.0);
     Ok(())
-}
-
-/// Whether the installed library is the one `runtime` pins (a test's own pin is not this system's).
-fn same_pins(models: &Path, runtime: &Pinned) -> bool {
-    std::fs::metadata(folder(models).join(&runtime.library.name))
-        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == runtime.library.size)
 }
 
 /// Takes the runtime off the disk; what is not there is no error.
@@ -231,6 +228,16 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         soyeht_platform::testing::scratch_dir(&format!("onnx-runtime-{name}"))
+    }
+
+    /// The names in the runtime's folder, in order.
+    fn names_in(models: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(folder(models))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
     }
 
     fn entry(path: &str, name: &str) -> Entry {
@@ -288,13 +295,8 @@ mod tests {
         let mut shares = Vec::new();
         install_with(&models, &server, &runtime, &mut |share| shares.push(share)).unwrap();
         assert_eq!(shares, [0.0, 1.0]);
-        let mut names: Vec<_> = std::fs::read_dir(folder(&models))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
         assert_eq!(
-            names,
+            names_in(&models),
             ["LICENSE", "ThirdPartyNotices.txt", "libonnxruntime.so.1"]
         );
         // The limit is the pinned size and one byte: a file that is too long is not held.
@@ -302,6 +304,16 @@ mod tests {
         // A second install fetches nothing.
         install_with(&models, &server, &runtime, &mut |_| {}).unwrap();
         assert_eq!(server.requests.borrow().len(), 1);
+        // A library of the pinned size with other bytes, and a file planted beside it, are not an
+        // installed runtime: the next install fetches again and leaves only the pinned files.
+        std::fs::write(folder(&models).join("libonnxruntime.so.1"), b"xyz").unwrap();
+        std::fs::write(folder(&models).join("libstdc++.so.6"), b"planted").unwrap();
+        install_with(&models, &server, &runtime, &mut |_| {}).unwrap();
+        assert_eq!(server.requests.borrow().len(), 2);
+        assert_eq!(
+            names_in(&models),
+            ["LICENSE", "ThirdPartyNotices.txt", "libonnxruntime.so.1"]
+        );
         remove(&models).unwrap();
         assert!(!folder(&models).exists());
         remove(&models).unwrap();
