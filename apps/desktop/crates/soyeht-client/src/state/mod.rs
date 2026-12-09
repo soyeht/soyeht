@@ -357,6 +357,7 @@ impl State {
                 self.fail_request(ticket);
                 Vec::new()
             }
+            Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
             Event::LayoutRejected { workspace_id } => {
                 self.restore_confirmed_layout(&workspace_id);
                 Vec::new()
@@ -419,12 +420,13 @@ impl State {
             items,
             next_cursor,
             newest,
+            epoch,
         } = page
         else {
             return Vec::new();
         };
         if let Some(view) = self.agents.get_mut(&pane_id)
-            && let Err(error) = view.merge_transcript(items, next_cursor, newest)
+            && let Err(error) = view.merge_transcript(items, next_cursor, newest.then_some(epoch))
         {
             self.report(problem::kind::TRANSCRIPT_UNREADABLE, error.to_string());
         }
@@ -686,7 +688,7 @@ impl State {
         if pane.mode == PaneMode::Agent && !self.agents.contains_key(&pane.pane_id) {
             self.agents
                 .insert(pane.pane_id.clone(), AgentView::default());
-            effects.push(Effect::LoadTranscript(pane.pane_id.clone()));
+            effects.push(self.load_transcript(&pane.pane_id));
             effects.extend(self.slash_sources_for(&pane));
         }
         let new_terminal = is_terminal(&pane) && !self.screens.contains_key(&pane.pane_id);

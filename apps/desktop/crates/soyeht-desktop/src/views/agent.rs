@@ -56,7 +56,7 @@ impl Workbench {
             .map(|oldest| oldest.local_id.clone());
         self.state.view_agent_from(pane_id, oldest.as_deref());
         if let Some(command) = self.state.refill_transcript(pane_id) {
-            self.send(command);
+            self.send_telling(command);
         }
     }
 

@@ -263,6 +263,7 @@ extension EngineClient {
     let paneIds = Set(panes.filter { $0.mode == .agent }.map(\.paneId))
     agentPanes.retainOnly(paneIds)
     agentTranscriptRevisions = agentTranscriptRevisions.filter { paneIds.contains($0.key) }
+    agentSessionStarts = agentSessionStarts.filter { paneIds.contains($0.key) }
     agentTranscriptLoadsInFlight = agentTranscriptLoadsInFlight.filter { paneIds.contains($0.key) }
     for pane in panes where pane.mode == .agent {
       agentPanes.noteTurn(of: pane)
@@ -343,6 +344,7 @@ extension EngineClient {
     case .paneSessionStarted:
       let event = try params.decoded(PaneSessionStartedEvent.self)
       agentPanes[event.paneId, default: AgentPaneView()].notice = nil
+      agentSessionStarts[event.paneId, default: 0] &+= 1
       refreshAgent(event.paneId, replacing: true)
       refreshHarnesses()
     case .paneTurnEnded:

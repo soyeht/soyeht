@@ -343,7 +343,8 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     assert!(Command::LoadUsage.is_background());
     assert!(
         Command::LoadTranscript {
-            pane_id: "p".into()
+            pane_id: "p".into(),
+            epoch: 0
         }
         .is_background()
     );
