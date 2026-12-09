@@ -417,7 +417,41 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   has read nothing is not one that has read it. The avatar of a pane that is no longer its workspace's chief,
   or that has another avatar, is dropped with its voice (`AvatarUi`, and `AvatarPanes.settle` on the Apple
   clients).
-- `contracts/vectors/avatar-pane.json` also holds `mode` (voice, reading aloud and the stage shown against the
+- **History is also what is older than what the pane has seen.** A reply first seen with a `seq` at or below
+  the newest `seq` the pane had already seen (an earlier page merged in front: "Load earlier") is not news
+  and is not spoken or reported (`ReplyDiff`, `AvatarReplyDiff`, the cases of `replies` that name an earlier
+  page); the engine's first `seq` is 0, so "nothing seen yet" is an absence, not a number.
+- **A pane read again is not read as new.** A connection that begins and a session the engine loads again
+  (its replay has ids of its own) read the pane again, and a followed pane is not current until that read
+  lands (Rust: `AgentView::expect_read`; Swift: the pane's `AvatarReadEpoch`). A read that began and landed
+  between two looks is read again all the same: the look compares the pane's read counter (Rust
+  `AgentView::read_epoch`, `Look.epoch`), not only whether the view was current. A read that fails is asked
+  for again, at most `caps.followedReadTries` asks in all, the first included (Rust `Event::TranscriptFailed`);
+  streaming news does not spend the asks of a read that may still land, and a refused send of the read is
+  told the same way. A page covers a read only if it was asked for at the read epoch the pane has now
+  (`Command::LoadTranscript.epoch`, `Event::Transcript.epoch`; Swift drops a catch-up whose epoch changed
+  while it waited): a read asked for before a session replay that lands after it is not the read of the
+  replay. When the read of a **connection**
+  lands, the replies first seen in it are history: they are not spoken (`SpeechGate::skip_unknown`) but the
+  relay (`onReply`) still receives them; a reply the voice was already speaking is known, stays out of the
+  gate and goes on to its end, and a cancelled turn stays cancelled (`reread` cases of the vector). When
+  the read of a **replayed session** lands, all of it is history, spoken by no one and told to the relay
+  by none (Swift rebuilds the diff; the Windows and Linux app has no relay yet and will take the same
+  split). A reply first seen through a live `pane.update` before the connection's counter changes may be
+  spoken on the Apple clients, where the Windows and Linux app, which compares the read counter, takes it
+  as history: the reply was said while the connection was being made.
+- **A voice that begins takes what the pane holds as history**, a known reply that still grows included: the
+  reply is neither spoken from its start nor from where it is, and what comes after it (a new reply) is said
+  (`begin` op of the `reread` vector). A pane that is current says so when the voice begins; one that is not
+  says so when the read that makes it current lands, before the replies it holds are looked at again, and the
+  start is dropped when the voice ends first, or ends and begins again (on, off, on): only the loop a start was
+  made for starts. A cancelled turn is kept across a new voice: what the agent says of it
+  is dropped until the agent has left it, as in a read of the pane (`reread` vector).
+- A turn the person said is known to the conversation until the agent begins a turn (the active prompt
+  changes): the one whose message in the pane says what was sent, else the oldest. A turn the person typed
+  that begins first is not one of them. When the person's message is not in the pane yet at the look that
+  sees the turn begin, the oldest turn the person said is the one taken.
+- `contracts/vectors/avatar-pane.json` also holds `reread` (a pane read again), `mode` (voice, reading aloud and the stage shown against the
   mode of the loop) and `caption` (the line under the stage).
 - The strip is the stage (`layout.avatarStageHeight`) over a line with the avatar's state and, when there is
   a loop, the two buttons. The conversation is the agent pane's own below it. Whether the avatar reads
