@@ -34,6 +34,7 @@ mod preferences;
 mod prefs_harnesses;
 mod prefs_skills;
 mod prefs_usage;
+mod prefs_voice;
 mod prelude;
 mod presentation;
 mod rail;
