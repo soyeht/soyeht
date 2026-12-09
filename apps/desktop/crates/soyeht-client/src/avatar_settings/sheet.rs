@@ -81,6 +81,37 @@ impl Sheet {
         }
     }
 
+    /// What a workspace with no avatar starts from, for what was not there when the screen opened:
+    /// the agents arrive after the screen, and so do the hearings and voices of this device (the
+    /// voice catalogue is read off the window's thread). Something already chosen is left alone, and
+    /// what is filled in is not a change to save.
+    pub fn settle_defaults(
+        &mut self,
+        harnesses: &[HarnessInfo],
+        preferred: Option<&str>,
+        choices: &Choices,
+    ) {
+        if self.has_binding {
+            return;
+        }
+        let start = starting_draft(harnesses, preferred, choices);
+        let fill = |draft: &mut Draft| {
+            let missing = |chosen: &str, offered: &str| chosen.is_empty() && !offered.is_empty();
+            if missing(&draft.harness, &start.harness) {
+                draft.harness.clone_from(&start.harness);
+            }
+            if missing(&draft.hearing_provider, &start.hearing_provider) {
+                draft.hearing_provider.clone_from(&start.hearing_provider);
+            }
+            if missing(&draft.voice_provider, &start.voice_provider) {
+                draft.voice_provider.clone_from(&start.voice_provider);
+                draft.voice_id.clone_from(&start.voice_id);
+            }
+        };
+        fill(&mut self.draft);
+        fill(&mut self.saved);
+    }
+
     pub fn is_saving(&self) -> bool {
         self.saving != Saving::No
     }

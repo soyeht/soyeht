@@ -511,3 +511,34 @@ fn a_face_is_kept_in_a_file_named_by_a_plain_id_only() {
     );
     assert!(face_file(root, "../x").is_none() && face_file(root, "").is_none());
 }
+
+#[test]
+fn what_arrives_after_the_screen_opened_fills_in_what_a_workspace_with_no_avatar_starts_from() {
+    let mut state = testing::connected(&[]);
+    state.apply(crate::Event::Avatars(
+        serde_json::from_value(json!({"avatars": [avatar("a1", "Ada")], "bindings": []})).unwrap(),
+    ));
+    // The agents and the catalogue of this device are not there yet.
+    let nothing = Choices::default();
+    state.open_avatar_settings("w", &nothing);
+    assert!(state.settle_avatar_settings(&nothing).is_empty());
+    assert!(
+        sheet(&state).draft.harness.is_empty() && sheet(&state).draft.voice_provider.is_empty()
+    );
+    state.apply(crate::Event::Harnesses(vec![harness("claude", true)]));
+    let effects = state.settle_avatar_settings(&choices());
+    assert_eq!(sheet(&state).draft.harness, "claude");
+    assert_eq!(sheet(&state).draft.hearing_provider, "whisper");
+    assert_eq!(sheet(&state).draft.voice_id, "af_heart");
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Send(Request::LoadCatalogue { harness }) if harness == "claude"
+    )));
+    // What the person chose is left alone, and what was filled in is nothing to save.
+    edit(&mut state, |sheet, _| {
+        sheet.draft.hearing_provider = "other".to_owned()
+    });
+    state.settle_avatar_settings(&choices());
+    assert_eq!(sheet(&state).draft.hearing_provider, "other");
+    assert_eq!(sheet(&state).saved.harness, "claude");
+}

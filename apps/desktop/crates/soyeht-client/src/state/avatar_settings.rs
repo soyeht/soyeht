@@ -78,6 +78,26 @@ impl State {
         }
     }
 
+    /// What arrived after the screen opened (the agents, the hearings and voices of this device)
+    /// fills in what a workspace with no avatar starts from; the models of the agent it settles on
+    /// are asked for.
+    pub fn settle_avatar_settings(&mut self, choices: &Choices) -> Vec<Effect> {
+        let Some(sheet) = self.avatar_sheet.as_mut() else {
+            return Vec::new();
+        };
+        let before = sheet.draft.harness.clone();
+        sheet.settle_defaults(
+            &self.harnesses,
+            self.preferences.preferred_harness.as_deref(),
+            choices,
+        );
+        let harness = sheet.draft.harness.clone();
+        if harness == before {
+            return Vec::new();
+        }
+        self.avatar_catalogue_effect(&harness).into_iter().collect()
+    }
+
     /// The person chose another agent: its models are asked for when this window has not read them.
     pub fn choose_avatar_harness(&mut self, id: &str) -> Vec<Effect> {
         if let Some(sheet) = self.avatar_sheet.as_mut() {

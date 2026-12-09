@@ -185,6 +185,8 @@ impl Workbench {
     /// under them. Called as the sheet is drawn.
     pub(crate) fn sync_avatar_fields(&mut self, cx: &mut Context<Self>) {
         let choices = self.avatar_choices();
+        let effects = self.state.settle_avatar_settings(&choices);
+        self.run_effects(effects);
         let Some(ui) = self.avatar_ui.as_mut() else {
             return;
         };
