@@ -215,6 +215,40 @@ public enum ClientPolicy {
     public static let voiceAddressPrefixes = "http://|https://|www."
     public static let voiceAddressOpeners = "([{<\"'"
     public static let voiceRepliesRemembered = 64
+    public static let watchVersion = 1
+    public static let watchMinVersion = 1
+    public static let watchIdChars = 128
+    public static let watchSessionChars = 64
+    public static let watchCodecsMax = 8
+    public static let watchCodecChars = 16
+    public static let watchMessageBytes = 49152
+    public static let watchSpeechChunkBytes = 32768
+    public static let watchSpeechBytes = 786432
+    public static let watchSpeechSampleRate = 16000
+    public static let watchSpeechChunkWaitMs = 5000
+    public static let watchSpeechChunkWaitSeconds: Double = 5.0
+    public static let watchSentencesAhead = 2
+    public static let watchTimingsMax = 64
+    public static let watchReplyChars = 600
+    public static let watchReplyIntervalMs = 250
+    public static let watchReplyIntervalSeconds: Double = 0.25
+    public static let watchPromptChars = 2000
+    public static let watchNameChars = 64
+    public static let watchWorkspacesMax = 64
+    public static let watchNoticeChars = 160
+    public static let watchAskTitleChars = 120
+    public static let watchAskDetailChars = 300
+    public static let watchAskOptionsMax = 4
+    public static let watchAskOptionChars = 40
+    public static let watchKeepAliveMs = 10000
+    public static let watchKeepAliveSeconds: Double = 10.0
+    public static let watchIdleMs = 30000
+    public static let watchIdleSeconds: Double = 30.0
+    public static let watchPeersMax = 4
+    public static let watchPromptsRemembered = 16
+    public static let watchFaceFilesMax = 65
+    public static let watchFaceBytes = 9437184
+    public static let watchFacePathBytes = 96
 
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
