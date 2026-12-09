@@ -5,15 +5,15 @@
 use crate::{
     agent::AgentView, avatars::Avatars, catalogue::Catalogue, editor::Editors, event::Event,
     new_agent::NewAgent, pairing::Pairing, preferences::Preferences, screen::TerminalScreen,
-    snapshot::Snapshot, streams::StreamOutput, trust::Trusts, writing::Writings,
+    snapshot::Snapshot, trust::Trusts, writing::Writings,
 };
 use serde_json::Value;
 use soyeht_protocol::{
     AgentCommand, AttentionItem, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, Pane,
-    PaneClosedEvent, PaneCreatedEvent, PaneMode, PaneStateChangedEvent, PaneUpdatedEvent,
-    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
-    WebNavigatedEvent, Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent,
-    WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
+    PaneClosedEvent, PaneCreatedEvent, PaneUpdatedEvent, ProjectTrustChangedEvent,
+    SkillsListResult, Task, TaskShowResult, UsageReading, WebNavigatedEvent, Workspace,
+    WorkspaceClosedEvent, WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent,
+    WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -615,168 +615,6 @@ impl State {
         }
         Vec::new()
     }
-
-    fn close_workspace(&mut self, workspace_id: &str) {
-        let order: Vec<String> = self
-            .workspaces
-            .iter()
-            .map(|w| w.workspace_id.clone())
-            .collect();
-        self.workspaces.retain(|w| w.workspace_id != workspace_id);
-        self.confirmed_layouts.remove(workspace_id);
-        self.skills.remove(workspace_id);
-        self.trust.forget(workspace_id);
-        self.avatars.forget(workspace_id);
-        self.editors.workspace_closed(workspace_id);
-        if self.selected_workspace.as_deref() == Some(workspace_id) {
-            self.selected_workspace = workspaces::selection_after_closing(&order, workspace_id);
-            self.focused_pane = None;
-            self.repair_selection();
-        }
-    }
-
-    /// A web pane's page is somewhere else: its address and title, and how many navigations it
-    /// has begun, are the pane's own record.
-    fn web_navigated(&mut self, event: WebNavigatedEvent) {
-        if let Some(pane) = self
-            .panes
-            .iter_mut()
-            .find(|pane| pane.pane_id == event.pane_id && pane.mode == PaneMode::Web)
-        {
-            pane.url = Some(event.url);
-            pane.title = Some(event.title);
-            if let Ok(generation) = event.navigation_generation.parse() {
-                pane.generation = generation;
-            }
-        }
-    }
-
-    fn change_pane_state(&mut self, event: PaneStateChangedEvent) {
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.pane_id == event.pane_id) {
-            pane.state = event.state;
-            pane.source = event.source;
-            pane.confidence = event.confidence;
-            pane.phrase = event.phrase;
-        }
-    }
-
-    fn upsert_workspace(&mut self, workspace: Workspace) -> Vec<Effect> {
-        self.check_layout(&workspace);
-        self.confirm_layout(&workspace);
-        match self
-            .workspaces
-            .iter_mut()
-            .find(|known| known.workspace_id == workspace.workspace_id)
-        {
-            Some(known) => *known = workspace,
-            None => self.workspaces.push(workspace),
-        }
-        if self.selected_workspace.is_none() {
-            self.selected_workspace = self.workspaces.first().map(|w| w.workspace_id.clone());
-            self.repair_selection();
-        }
-        Vec::new()
-    }
-
-    fn upsert_pane(&mut self, pane: Pane) -> Vec<Effect> {
-        if self.closed.contains(&pane.pane_id) {
-            return Vec::new();
-        }
-        let mut effects = Vec::new();
-        let pane_id = pane.pane_id.clone();
-        let arrived = !self.panes.iter().any(|known| known.pane_id == pane_id);
-        if arrived {
-            self.wait_for_answer(&pane);
-            effects.extend(self.editors.pane_arrived(&pane));
-        }
-        if pane.mode == PaneMode::Agent && !self.agents.contains_key(&pane.pane_id) {
-            self.agents
-                .insert(pane.pane_id.clone(), AgentView::default());
-            effects.push(self.load_transcript(&pane.pane_id));
-            effects.extend(self.slash_sources_for(&pane));
-        }
-        let new_terminal = is_terminal(&pane) && !self.screens.contains_key(&pane.pane_id);
-        if new_terminal {
-            self.screens.insert(pane.pane_id.clone(), screen_for(&pane));
-            effects.push(Effect::SubscribeTerminal(pane.pane_id.clone()));
-        }
-        if let Some(view) = self.agents.get_mut(&pane.pane_id) {
-            crate::agents::observe_turn(view, &pane);
-        }
-        match self
-            .panes
-            .iter_mut()
-            .find(|known| known.pane_id == pane.pane_id)
-        {
-            Some(known) => *known = pane,
-            None => self.panes.push(pane),
-        }
-        self.repair_selection();
-        if arrived {
-            effects.extend(self.settle(&pane_id));
-        }
-        effects
-    }
-
-    fn remove_pane(&mut self, pane_id: &str) {
-        self.closed.insert(pane_id.to_owned());
-        let closing = self
-            .panes
-            .iter()
-            .find(|pane| pane.pane_id == pane_id)
-            .filter(|pane| pane.mode == PaneMode::Editor)
-            .map(|pane| pane.workspace_id.clone());
-        self.panes.retain(|pane| pane.pane_id != pane_id);
-        self.screens.remove(pane_id);
-        self.agents.remove(pane_id);
-        self.web_permissions.remove(pane_id);
-        self.commands.remove(pane_id);
-        self.editors.pane_closed(pane_id);
-        self.writings.forget_pane(pane_id);
-        // The last tab closing leaves the empty editor place, which has no file to explain.
-        if let Some(workspace_id) = closing.filter(|workspace_id| {
-            !self
-                .panes
-                .iter()
-                .any(|pane| pane.mode == PaneMode::Editor && pane.workspace_id == *workspace_id)
-        }) {
-            self.editors.clear_refusal(&workspace_id);
-        }
-        self.gaps.remove(pane_id);
-        if self.focused_pane.as_deref() == Some(pane_id) {
-            self.focused_pane = None;
-            self.repair_selection();
-        }
-    }
-
-    fn terminal_output(&mut self, output: StreamOutput) {
-        match output {
-            StreamOutput::Reset { pane_id } => {
-                self.gaps.remove(&pane_id);
-                if let Some(screen) = self.screens.get_mut(&pane_id) {
-                    screen.reset();
-                }
-            }
-            StreamOutput::Bytes { pane_id, bytes } => {
-                if let Some(screen) = self.screens.get_mut(&pane_id) {
-                    screen.feed(&bytes);
-                }
-            }
-            StreamOutput::Gap { pane_id } => {
-                self.gaps.insert(pane_id);
-            }
-        }
-    }
-}
-
-fn is_terminal(pane: &Pane) -> bool {
-    pane.mode == PaneMode::Terminal
-}
-
-fn screen_for(pane: &Pane) -> TerminalScreen {
-    let rows = u16::try_from(pane.rows).unwrap_or(24);
-    let cols = u16::try_from(pane.cols).unwrap_or(80);
-    TerminalScreen::new(rows, cols)
 }
 
 mod avatar_settings;
@@ -784,7 +622,9 @@ mod avatars;
 mod editor;
 mod effect;
 mod pairing;
+mod panes;
 pub use effect::Effect;
+use panes::{is_terminal, screen_for};
 mod layout_draft;
 pub mod problem;
 mod trust;
