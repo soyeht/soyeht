@@ -32,13 +32,14 @@ pub(crate) struct KeyForm {
     pub(crate) failure: Option<String>,
 }
 
-/// What of the cloud group is open: the forms, a removal that waits for its second press, and the
+/// What of the cloud group is open: the forms, a button that waits for its second press, and the
 /// last failure of a button that has no form.
 #[derive(Default)]
 pub(crate) struct CloudUi {
     pub(crate) form: Option<CloudForm>,
     pub(crate) key: Option<KeyForm>,
-    pub(crate) to_remove: Option<String>,
+    /// A button that asks for a second press, and the provider it is for: any other press disarms it.
+    pub(crate) armed: Option<(Act, String)>,
     pub(crate) failure: Option<String>,
 }
 
@@ -190,7 +191,7 @@ pub(crate) fn save_key(wb: &mut Workbench, cx: &mut Context<Workbench>) {
 
 /// What a button of a provider that is kept does, apart from the forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Act {
+pub(crate) enum Act {
     Test,
     ClearKey,
     Remove,
@@ -201,7 +202,8 @@ pub(crate) fn test(wb: &mut Workbench, id: &str, cx: &mut Context<Workbench>) {
     act(wb, id, Act::Test, cx);
 }
 
-/// Forgets the key of the provider `id`; the provider stays.
+/// Forgets the key of the provider `id`, on the second press: the provider stays, and is not used until
+/// it has a key again.
 pub(crate) fn clear_key(wb: &mut Workbench, id: &str, cx: &mut Context<Workbench>) {
     act(wb, id, Act::ClearKey, cx);
 }
@@ -216,19 +218,18 @@ fn act(wb: &mut Workbench, id: &str, act: Act, cx: &mut Context<Workbench>) {
         return;
     };
     let cloud = &models.cloud;
+    let confirmed = wb.prefs.cloud.armed == Some((act, id.to_owned()));
     wb.prefs.cloud.failure = None;
+    wb.prefs.cloud.armed = None;
     let done = match act {
         Act::Test => {
             cloud.test(id);
             Ok(())
         }
-        Act::ClearKey => cloud.clear_key(id),
-        Act::Remove if wb.prefs.cloud.to_remove.as_deref() == Some(id) => {
-            wb.prefs.cloud.to_remove = None;
-            cloud.remove(id)
-        }
-        Act::Remove => {
-            wb.prefs.cloud.to_remove = Some(id.to_owned());
+        Act::ClearKey if confirmed => cloud.clear_key(id),
+        Act::Remove if confirmed => cloud.remove(id),
+        Act::ClearKey | Act::Remove => {
+            wb.prefs.cloud.armed = Some((act, id.to_owned()));
             Ok(())
         }
     };

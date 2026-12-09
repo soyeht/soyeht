@@ -228,10 +228,7 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
             let mut workbench = Workbench::new(setup.engine, setup.inbox, cx);
             workbench.theme = setup.theme;
             workbench.voice_models = setup.preferences.as_deref().map(|folder| {
-                crate::voice_models::VoiceModels::over(
-                    &folder.join("voice"),
-                    workbench.avatar_wake(),
-                )
+                crate::voice_models::VoiceModels::over(folder, workbench.avatar_wake())
             });
             workbench.voice = workbench
                 .voice_models

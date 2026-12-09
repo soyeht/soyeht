@@ -4,7 +4,7 @@
 //! (`soyeht_platform::fs`), as the device's other secrets are.
 
 use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
-use soyeht_platform::secret::Secret;
+use soyeht_platform::secret::{MAX_SECRET_BYTES, Secret};
 use std::path::PathBuf;
 
 /// Why a key could not be saved or read.
@@ -47,6 +47,11 @@ pub trait ProviderKeyVault: Send + Sync {
     /// is empty, has a blank inside or is not printable ASCII is refused: `forget` removes one.
     fn save(&self, provider: &str, key: &str) -> Result<(), KeyFailure>;
     fn forget(&self, provider: &str) -> Result<(), KeyFailure>;
+    /// The providers that have a key, for the sweep of keys that no provider owns. A vault that cannot
+    /// list its keys says none.
+    fn providers(&self) -> Result<Vec<String>, KeyFailure> {
+        Ok(Vec::new())
+    }
     /// Whether a key is saved for `provider`, which a screen asks without reading the key.
     fn has_key(&self, provider: &str) -> Result<bool, KeyFailure> {
         Ok(self
@@ -97,11 +102,38 @@ impl FileKeyVault {
 
 impl ProviderKeyVault for FileKeyVault {
     fn key(&self, provider: &str) -> Result<Option<Secret>, KeyFailure> {
-        match std::fs::read_to_string(self.path(provider)?) {
+        let path = self.path(provider)?;
+        // A key is short: a file larger than the bound a secret has is not one, and is not read.
+        match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.len() > MAX_SECRET_BYTES as u64 => {
+                soyeht_platform::log::event("voice.key_store_failed", &[("kind", "too_large")]);
+                return Err(KeyFailure::Storage);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(storage(&error)),
+            Ok(_) => {}
+        }
+        match std::fs::read_to_string(path) {
             Ok(text) => Ok(Some(Secret::new(text.trim()))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(storage(&error)),
         }
+    }
+
+    fn providers(&self) -> Result<Vec<String>, KeyFailure> {
+        let entries = match std::fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(storage(&error)),
+        };
+        // An entry that cannot be read is not listed: the sweep forgets only what it sees.
+        Ok(entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                name.to_str()?.strip_suffix(".key").map(str::to_owned)
+            })
+            .collect())
     }
 
     fn save(&self, provider: &str, key: &str) -> Result<(), KeyFailure> {
@@ -186,16 +218,28 @@ pub(crate) mod memory {
 mod tests {
     use super::*;
 
-    fn folder(name: &str) -> PathBuf {
-        let folder =
-            std::env::temp_dir().join(format!("soyeht-keys-{name}-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&folder));
-        folder
+    /// A folder for one test, removed when the test ends: the tests leave key files in it.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("soyeht-keys-{name}-{}", std::process::id()));
+            drop(std::fs::remove_dir_all(&folder));
+            Self(folder)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
     }
 
     #[test]
     fn a_key_is_kept_trimmed_in_a_file_only_the_owner_reads_and_can_be_forgotten() {
-        let vault = FileKeyVault::new(folder("keep"));
+        let folder = Folder::new("keep");
+        let vault = FileKeyVault::new(folder.0.clone());
         assert!(vault.key("cloud.example").unwrap().is_none());
         vault.save("cloud.example", "  sk-test-1  ").unwrap();
         let key = vault.key("cloud.example").unwrap().unwrap();
@@ -216,7 +260,8 @@ mod tests {
 
     #[test]
     fn a_key_that_cannot_be_sent_or_a_provider_that_cannot_name_a_file_is_refused() {
-        let vault = FileKeyVault::new(folder("refused"));
+        let folder = Folder::new("refused");
+        let vault = FileKeyVault::new(folder.0.clone());
         for key in ["", "   ", "two words", "caf\u{e9}", "a\"b", "a\nb"] {
             assert_eq!(
                 vault.save("cloud.x", key),

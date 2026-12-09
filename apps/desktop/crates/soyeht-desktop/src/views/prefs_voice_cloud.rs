@@ -8,7 +8,7 @@ use super::preferences::pill_button;
 use super::prefs_skills::{WorkbenchAct, form_buttons, well_field, wells};
 use super::prefs_voice::{caption, card, heading, voice_group};
 use super::ui::{OwnPress, acting, chrome_text, column, id, row, switch};
-use crate::cloud_form::{self, CloudForm, KeyForm};
+use crate::cloud_form::{self, Act, CloudForm, KeyForm};
 use crate::cloud_providers::{Provider, Test};
 use crate::theme::{Palette, space, type_scale};
 use crate::voice_models::VoiceModels;
@@ -93,7 +93,7 @@ fn provider_card(
 ) -> AnyElement {
     let cloud = &wb.prefs.cloud;
     let testing = provider.test == Some(Test::Running);
-    let removing = cloud.to_remove.as_deref() == Some(provider.id.as_str());
+    let armed = |act: Act| cloud.armed == Some((act, provider.id.clone()));
     let mut buttons = vec![action(
         cx,
         palette,
@@ -126,7 +126,14 @@ fn provider_card(
             palette,
             "cloud-clear",
             provider,
-            (Role::Destructive, "Clear key"),
+            (
+                Role::Destructive,
+                if armed(Act::ClearKey) {
+                    "Press again to clear"
+                } else {
+                    "Clear key"
+                },
+            ),
             cloud_form::clear_key,
         ));
     }
@@ -137,7 +144,7 @@ fn provider_card(
         provider,
         (
             Role::Destructive,
-            if removing {
+            if armed(Act::Remove) {
                 "Press again to remove"
             } else {
                 "Remove"

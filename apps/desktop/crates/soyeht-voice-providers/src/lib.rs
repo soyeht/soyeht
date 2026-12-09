@@ -22,7 +22,7 @@ pub use catalogue::{ProviderError, VoiceCatalogue};
 pub use cloud::{
     Body, CloudProviderStore, CloudRequests, CloudSpeechConfiguration, CloudSpeechError,
     CloudSpeechForm, CurlTransport, FormFile, MAXIMUM_RECORDING_SECONDS, Post, Reply, Transport,
-    clamp_speed, deadline, default_languages, primary_language, prompt,
+    clamp_speed, deadline, default_languages, primary_language, prompt, slug,
 };
 pub use descriptor::{
     Availability, CloudPayload, CloudProviderInfo, ProviderInfo, ProviderLicense,

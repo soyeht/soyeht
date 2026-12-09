@@ -125,6 +125,7 @@ impl Workbench {
     }
 
     pub(crate) fn begin_prefs(&mut self, cx: &mut Context<Self>) {
+        self.prefs.cloud = crate::cloud_form::CloudUi::default();
         self.send(Command::LoadHarnesses { rescan: false });
         let harnesses: Vec<String> = self
             .state
@@ -155,6 +156,7 @@ impl Workbench {
         self.prefs.status_open = None;
         self.prefs.mode_menu = None;
         self.prefs.skill_to_delete = None;
+        self.prefs.cloud = crate::cloud_form::CloudUi::default();
         if section == Section::Voice {
             self.look_at_voice_models();
         }

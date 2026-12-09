@@ -432,6 +432,19 @@ class ReviewTests(unittest.TestCase):
             "engine/soyeht-engine/src/auth.rs",
             "engine/soyeht-engine/src/push/mod.rs",
             "scripts/check_all.sh",
+            "apps/desktop/crates/soyeht-voice-providers/src/vault.rs",
+            "apps/desktop/crates/soyeht-voice-providers/src/cloud/store.rs",
+            "apps/desktop/crates/soyeht-voice-providers/src/cloud/transport.rs",
+            "apps/desktop/crates/soyeht-desktop/src/cloud_providers.rs",
+            "apps/desktop/crates/soyeht-desktop/src/cloud_form.rs",
+            "apps/desktop/crates/soyeht-desktop/src/composer_field.rs",
+            "engine/soyeht-process/src/curl.rs",
+            "apps/shared/Sources/SoyehtClient/CloudSpeech.swift",
+            "apps/shared/Sources/SoyehtClient/CloudSpeechStore.swift",
+            "apps/shared/Sources/SoyehtClient/CloudSpeechTransport.swift",
+            "apps/shared/Sources/SoyehtClient/CloudSpeechConfiguration.swift",
+            "apps/shared/Sources/SoyehtClient/ProviderKeyVault.swift",
+            "contracts/vectors/voice-providers.json",
         ):
             with self.subTest(path=path):
                 self.assertEqual(plan(path).review, "required")
@@ -440,6 +453,8 @@ class ReviewTests(unittest.TestCase):
         for path in (
             "docs/adr/0001.md",
             "apps/desktop/crates/soyeht-desktop/src/app.rs",
+            "apps/desktop/crates/soyeht-voice-providers/src/descriptor.rs",
+            "apps/shared/Sources/SoyehtClient/CloudSpeechRecognizer.swift",
             "engine/soyeht-engine/src/settings.rs",
             "engine/soyeht-web/src/lib.rs",
             "scripts/quality_baseline.json",

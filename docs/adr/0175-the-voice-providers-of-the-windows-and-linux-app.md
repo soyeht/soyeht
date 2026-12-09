@@ -46,12 +46,18 @@ ids and cloud rules must reach a person on the other system, and they must not b
   endpoints are, the key, the requests, the language, the prompt, the deadline, the pace, the WAV files, the
   failure texts, the Kokoro voices); the Rust and the Swift implementations pass it.
 - **The person adds a cloud provider in the Voice panel, with the Apple clients' fields and rules.** The list
-  (name, address, models, voices; never a key) is `cloud-providers.json` beside the models, owner-only, in the
-  Apple clients' `Codable` shape. An entry this version cannot read is kept and written back, and a file that is
-  not a list is never written over. The key is typed into a field that draws stars and never copies out, goes to
-  the key file before the list is written (and is forgotten again when the list cannot be written), and is
-  never shown again: a row says only whether one is saved, and Test says the kind of an error with a fixed
-  sentence, never the provider's words. The catalogue is made again when the list changes.
+  (name, address, models, voices; never a key) is `voice/cloud-providers.json` of the data folder, beside the
+  keys (`voice/keys`), owner-only, in the Apple clients' `Codable` shape; the models are in the data folder's
+  `models`, and only `voice` is made private. An entry this version cannot read, and the fields of an entry that
+  it does not know, are kept and written back, and a file that is not a list is never written over. The list is
+  read again inside every change, and a key that no entry owns is forgotten when the list is opened. The key is
+  typed into a field that draws stars and never copies out, goes to the key file before the list is written (and
+  is forgotten again when the list cannot be written), and is never shown again: a row says only whether one is
+  saved, and Test says the kind of an error with a fixed sentence, never the provider's words. An id is `cloud.`,
+  a slug of the name in ASCII letters and digits (the key store names a file by it, and the Apple clients use the
+  same rule) and six random hexadecimal digits. The catalogue is made again when the list changes, and keeps the
+  local models it has loaded. The rules, the sentences and the slug are cases of
+  `contracts/vectors/voice-providers.json` that both clients pass.
 - **No fallback voice or recognizer.** The Apple catalogues fall back to an entry that needs nothing installed.
   This system has none, so a provider that is not ready is an error with its reason and the loop does not start
   with it.

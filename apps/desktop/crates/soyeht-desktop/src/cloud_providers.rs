@@ -9,6 +9,7 @@
 //! fixed sentence and the kind of the error, never the provider's own words.
 
 use crate::voice_models::lock;
+use crate::voice_session::NORMAL_PACE;
 use soyeht_voice::Wake;
 use soyeht_voice_providers::{
     CloudProviderStore, CloudRequests, CloudSpeechConfiguration, CloudSpeechError, CloudSpeechForm,
@@ -18,13 +19,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// A second of silence at the rate the models read, which is what a provider that hears is asked to
-/// transcribe.
-const SILENCE_SAMPLES: usize = 16_000;
 /// The words a provider that speaks is asked to say.
 const HELLO: &str = "Hello.";
-/// The pace of a voice that has not been changed.
-const NORMAL_PACE: f64 = 1.0;
 
 /// What a test of one provider found for one thing it offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,23 +100,16 @@ impl CloudProviders {
         let tests = lock(&self.tests);
         self.configurations()
             .into_iter()
-            .map(|configuration| {
-                let offers = match (configuration.transcribes(), configuration.speaks()) {
-                    (true, true) => "Hears and speaks",
-                    (true, false) => "Hears",
-                    _ => "Speaks",
-                };
-                Provider {
-                    has_key: keys.contains(&configuration.id),
-                    test: tests.get(&configuration.id).cloned(),
-                    disclosure: cloud_disclosure(&configuration).disclosure(),
-                    host: configuration.host(),
-                    problem: configuration.problem(),
-                    requires_key: configuration.requires_key,
-                    id: configuration.id,
-                    name: configuration.name,
-                    offers,
-                }
+            .map(|configuration| Provider {
+                has_key: keys.contains(&configuration.id),
+                offers: configuration.offers(),
+                test: tests.get(&configuration.id).cloned(),
+                disclosure: cloud_disclosure(&configuration).disclosure(),
+                host: configuration.host(),
+                problem: configuration.problem(),
+                requires_key: configuration.requires_key,
+                id: configuration.id,
+                name: configuration.name,
             })
             .collect()
     }
@@ -128,16 +117,7 @@ impl CloudProviders {
     /// Looks at the vault for which providers have a key (attributes only, never the key), as a
     /// screen that has just appeared does: a key removed elsewhere is noticed.
     pub(crate) fn look_at_keys(&self) {
-        let present: HashSet<String> = {
-            let store = lock(&self.store);
-            store
-                .configurations()
-                .iter()
-                .filter(|configuration| configuration.requires_key)
-                .filter(|configuration| self.vault.has_key(&configuration.id).unwrap_or(false))
-                .map(|configuration| configuration.id.clone())
-                .collect()
-        };
+        let present = lock(&self.store).keys_present();
         *lock(&self.keys) = present;
     }
 
@@ -216,7 +196,7 @@ impl CloudProviders {
         };
         let mut lines = Vec::new();
         if configuration.transcribes() {
-            let silence = vec![0.0_f32; SILENCE_SAMPLES];
+            let silence = vec![0.0_f32; soyeht_voice::SAMPLE_RATE];
             lines.push(line(
                 "Hearing",
                 requests.transcribe(&silence, None, &[]).map(drop),
@@ -251,15 +231,49 @@ fn line(what: &'static str, result: Result<(), CloudSpeechError>) -> TestLine {
     }
 }
 
+/// A folder for one test, removed when the test ends: the tests of the cloud providers leave fake key
+/// files in it.
+#[cfg(test)]
+pub(crate) struct Scratch(pub(crate) PathBuf);
+
+#[cfg(test)]
+impl Scratch {
+    pub(crate) fn new(name: &str) -> Self {
+        let folder =
+            std::env::temp_dir().join(format!("soyeht-cloud-ui-{name}-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&folder));
+        Self(folder)
+    }
+}
+
+/// The form of a provider that hears, at `address`, with a fake key.
+#[cfg(test)]
+pub(crate) fn stub_form(address: &str) -> CloudSpeechForm {
+    CloudSpeechForm {
+        name: "Stub".to_owned(),
+        address: address.to_owned(),
+        hearing_model: "listen-1".to_owned(),
+        speech_model: String::new(),
+        voices: String::new(),
+        requires_key: true,
+        key: "sk-fake-key".to_owned(),
+    }
+}
+
+#[cfg(test)]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn providers(name: &str) -> Arc<CloudProviders> {
-        let folder =
-            std::env::temp_dir().join(format!("soyeht-cloud-ui-{name}-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&folder));
+    fn providers(scratch: &Scratch) -> Arc<CloudProviders> {
+        let folder = &scratch.0;
         let vault = Arc::new(soyeht_voice_providers::FileKeyVault::new(
             folder.join("keys"),
         ));
@@ -271,24 +285,13 @@ mod tests {
         )
     }
 
-    fn form(address: &str) -> CloudSpeechForm {
-        CloudSpeechForm {
-            name: "Stub".to_owned(),
-            address: address.to_owned(),
-            hearing_model: "listen-1".to_owned(),
-            speech_model: String::new(),
-            voices: String::new(),
-            requires_key: true,
-            key: "sk-fake-key".to_owned(),
-        }
-    }
-
     #[test]
     fn a_provider_is_listed_with_what_it_offers_and_receives_and_whether_it_has_a_key_and_not_the_key()
      {
-        let providers = providers("rows");
+        let scratch = Scratch::new("rows");
+        let providers = providers(&scratch);
         providers
-            .add(&form("https://speech.example.com/v1"))
+            .add(&stub_form("https://speech.example.com/v1"))
             .unwrap();
         let rows = providers.rows();
         assert_eq!(rows.len(), 1);
@@ -314,9 +317,10 @@ mod tests {
 
     #[test]
     fn a_test_that_cannot_reach_the_provider_says_the_kind_and_the_fixed_sentence_only() {
-        let providers = providers("test");
+        let scratch = Scratch::new("test");
+        let providers = providers(&scratch);
         // Nothing listens on this port of this computer, so the request fails to connect.
-        providers.add(&form("http://127.0.0.1:9/v1")).unwrap();
+        providers.add(&stub_form("http://127.0.0.1:9/v1")).unwrap();
         let id = providers.rows()[0].id.clone();
         providers.test(&id);
         let finished = (0..2_000).find_map(|_| {

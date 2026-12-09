@@ -123,13 +123,17 @@ pub(crate) struct VoiceModels {
 }
 
 impl VoiceModels {
-    /// The models kept under `folder` (`models`) with the keys beside them (`keys`). `wake` asks the
-    /// window to look again when an install or a removal moves.
-    pub(crate) fn over(folder: &Path, wake: Wake) -> Arc<Self> {
-        let store = Arc::new(VoiceModelStore::new(folder.join("models")));
-        let vault = Arc::new(FileKeyVault::new(folder.join("keys")));
+    /// The models of the data folder `data`: they are kept in its `models` folder, which also holds the
+    /// ONNX Runtime and the avatar build's models (one runtime for both). What is the person's own is in
+    /// `voice`: the keys in `voice/keys` and the list of cloud providers, which holds no key, in
+    /// `voice/cloud-providers.json`. Only `voice` is made private, never `data`. `wake` asks the window to
+    /// look again when an install or a removal moves.
+    pub(crate) fn over(data: &Path, wake: Wake) -> Arc<Self> {
+        let voice = data.join("voice");
+        let store = Arc::new(VoiceModelStore::new(data.join("models")));
+        let vault = Arc::new(FileKeyVault::new(voice.join("keys")));
         let cloud = CloudProviders::open(
-            &folder.join("cloud-providers.json"),
+            &voice.join("cloud-providers.json"),
             vault.clone(),
             store.upload_folder(),
             wake.clone(),
@@ -154,12 +158,14 @@ impl VoiceModels {
         let mut made = lock(&self.catalogue);
         match made.as_ref() {
             Some((from, catalogue)) if *from == providers => Arc::clone(catalogue),
-            _ => {
-                let catalogue = Arc::new(VoiceCatalogue::new(
-                    Arc::clone(&self.store),
-                    self.vault.clone(),
-                    &providers,
-                ));
+            other => {
+                // Only the cloud list changed: what is loaded stays loaded.
+                let catalogue = Arc::new(match other {
+                    Some((_, before)) => before.with_cloud(&providers),
+                    None => {
+                        VoiceCatalogue::new(Arc::clone(&self.store), self.vault.clone(), &providers)
+                    }
+                });
                 *made = Some((providers, Arc::clone(&catalogue)));
                 catalogue
             }
@@ -492,21 +498,40 @@ mod tests {
     }
 
     #[test]
+    fn the_list_and_the_keys_are_in_the_voice_folder_and_the_models_in_their_own() {
+        let scratch = crate::cloud_providers::Scratch::new("layout");
+        let data = &scratch.0;
+        std::fs::create_dir_all(data).unwrap();
+        let models = VoiceModels::over(data, Arc::new(|| {}));
+        let form = crate::cloud_providers::stub_form("https://speech.example.com/v1");
+        models.cloud.add(&form).unwrap();
+        let id = models.cloud.rows()[0].id.clone();
+        // The list and the key, and nothing else of the person's, are under `voice`.
+        assert!(data.join("voice/cloud-providers.json").is_file());
+        assert!(data.join(format!("voice/keys/{id}.key")).is_file());
+        // The models folder holds neither, and the data folder itself was not made private.
+        assert!(!data.join("models").join("cloud-providers.json").exists());
+        assert_eq!(models.store.upload_folder(), data.join("models/uploads"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o755)).unwrap();
+            models.cloud.set_key(&id, "sk-fake-key-2").unwrap();
+            let mode = std::fs::metadata(data).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o755,
+                "the data folder is not the voice code's to change"
+            );
+        }
+    }
+
+    #[test]
     fn the_catalogue_is_made_again_when_a_cloud_provider_is_added_or_removed_and_not_before() {
-        let folder =
-            std::env::temp_dir().join(format!("soyeht-voice-cloud-test-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&folder));
-        let models = VoiceModels::over(&folder, Arc::new(|| {}));
+        let scratch = crate::cloud_providers::Scratch::new("catalogue");
+        let models = VoiceModels::over(&scratch.0, Arc::new(|| {}));
         let before = models.catalogue();
         assert!(Arc::ptr_eq(&before, &models.catalogue()), "nothing changed");
-        let form = soyeht_voice_providers::CloudSpeechForm {
-            name: "Stub".to_owned(),
-            address: "https://speech.example.com/v1".to_owned(),
-            hearing_model: "listen-1".to_owned(),
-            requires_key: true,
-            key: "sk-fake-key".to_owned(),
-            ..Default::default()
-        };
+        let form = crate::cloud_providers::stub_form("https://speech.example.com/v1");
         models.cloud.add(&form).unwrap();
         let after = models.catalogue();
         assert!(!Arc::ptr_eq(&before, &after));

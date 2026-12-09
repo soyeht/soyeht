@@ -1,0 +1,327 @@
+use super::*;
+use crate::vault::{FileKeyVault, memory::MemoryKeyVault};
+
+/// A folder for one test, removed when the test ends: it holds fake key files.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let folder =
+            std::env::temp_dir().join(format!("soyeht-cloud-store-{name}-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&folder));
+        Self(folder)
+    }
+
+    fn list(&self) -> PathBuf {
+        self.0.join("cloud-providers.json")
+    }
+
+    fn vault(&self) -> Arc<FileKeyVault> {
+        Arc::new(FileKeyVault::new(self.0.join("keys")))
+    }
+
+    /// The vault and the store over it.
+    fn store(&self) -> (Arc<FileKeyVault>, CloudProviderStore) {
+        let vault = self.vault();
+        let store = CloudProviderStore::open(&self.list(), vault.clone());
+        (vault, store)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+fn form() -> CloudSpeechForm {
+    CloudSpeechForm {
+        name: "My Provider!".to_owned(),
+        address: "https://speech.example.com/v1".to_owned(),
+        hearing_model: "listen-1".to_owned(),
+        speech_model: "speak-1".to_owned(),
+        voices: "river, stone\nriver".to_owned(),
+        requires_key: true,
+        key: "  sk-test-1  ".to_owned(),
+    }
+}
+
+fn key_of(vault: &FileKeyVault, id: &str) -> Option<String> {
+    vault
+        .key(id)
+        .unwrap()
+        .map(|secret| secret.expose().to_owned())
+}
+
+#[test]
+fn a_provider_is_kept_with_its_key_in_the_vault_and_never_in_the_file() {
+    let scratch = Scratch::new("add");
+    let (vault, mut store) = scratch.store();
+    let id = store.add(&form()).unwrap();
+    assert!(id.starts_with("cloud.my-provider-") && id.len() == "cloud.my-provider-".len() + 6);
+    assert_eq!(store.configurations()[0].voices, ["river", "stone"]);
+    assert_eq!(key_of(&vault, &id).as_deref(), Some("sk-test-1"));
+    let saved = std::fs::read_to_string(scratch.list()).unwrap();
+    assert!(!saved.contains("sk-test") && saved.contains("speech.example.com"));
+    // It reads back as it was kept.
+    let again = CloudProviderStore::open(&scratch.list(), vault);
+    assert_eq!(again.configurations(), store.configurations());
+    assert!(again.failure().is_none());
+}
+
+#[test]
+fn a_name_in_any_script_makes_an_id_the_key_store_accepts() {
+    let scratch = Scratch::new("scripts");
+    let (vault, mut store) = scratch.store();
+    for (name, readable) in [
+        ("Transcri\u{e7}\u{e3}o", "transcri-o"),
+        ("\u{97f3}\u{58f0}", "provider"),
+        ("\u{c1}udio local", "udio-local"),
+    ] {
+        let keyed = CloudSpeechForm {
+            name: name.to_owned(),
+            ..form()
+        };
+        let keyless = CloudSpeechForm {
+            requires_key: false,
+            key: String::new(),
+            address: "http://localhost:8880/v1".to_owned(),
+            ..keyed.clone()
+        };
+        for form in [keyed, keyless] {
+            let id = store.add(&form).unwrap();
+            assert!(id.starts_with(&format!("cloud.{readable}-")), "{id}");
+            // Every one can be removed again, with its key.
+            store.remove(&id).unwrap();
+            assert!(key_of(&vault, &id).is_none());
+        }
+    }
+    assert!(store.configurations().is_empty());
+}
+
+#[test]
+fn what_the_form_cannot_make_is_refused_with_a_sentence_and_nothing_is_kept() {
+    let scratch = Scratch::new("refuse");
+    let (vault, mut store) = scratch.store();
+    for (change, said) in [
+        (
+            CloudSpeechForm {
+                name: "  ".to_owned(),
+                ..form()
+            },
+            NO_NAME,
+        ),
+        (
+            CloudSpeechForm {
+                key: String::new(),
+                ..form()
+            },
+            NO_KEY,
+        ),
+        (
+            CloudSpeechForm {
+                key: "sk test".to_owned(),
+                ..form()
+            },
+            "The key cannot be empty or contain blanks.",
+        ),
+        (
+            CloudSpeechForm {
+                address: "http://speech.example.com/v1".to_owned(),
+                ..form()
+            },
+            "The address must use https, unless the server runs on this computer or takes no key.",
+        ),
+        (
+            CloudSpeechForm {
+                address: "https://user:pw@speech.example.com/v1".to_owned(),
+                ..form()
+            },
+            "The address cannot hold a user name or a password. Put the key in the key field.",
+        ),
+    ] {
+        assert_eq!(store.add(&change), Err(said.to_owned()), "{said}");
+    }
+    assert!(store.configurations().is_empty() && !scratch.list().exists());
+    assert!(vault.providers().unwrap().is_empty());
+    // A server on this computer takes no key, and is kept without one.
+    let local = CloudSpeechForm {
+        address: "http://localhost:8880/v1".to_owned(),
+        requires_key: false,
+        key: String::new(),
+        ..form()
+    };
+    let id = store.add(&local).unwrap();
+    assert!(!store.keys_present().contains(&id));
+}
+
+#[test]
+fn a_key_is_set_cleared_and_dropped_with_the_provider() {
+    let scratch = Scratch::new("keys");
+    let (vault, mut store) = scratch.store();
+    let id = store.add(&form()).unwrap();
+    assert!(store.keys_present().contains(&id));
+    store.clear_key(&id).unwrap();
+    assert!(!store.keys_present().contains(&id) && key_of(&vault, &id).is_none());
+    assert_eq!(store.set_key(&id, ""), Err(NO_KEY.to_owned()));
+    assert_eq!(
+        store.set_key(&id, "sk test"),
+        Err("The key cannot be empty or contain blanks.".to_owned())
+    );
+    store.set_key(&id, "sk-test-2").unwrap();
+    assert_eq!(key_of(&vault, &id).as_deref(), Some("sk-test-2"));
+    assert!(store.set_key("cloud.nobody", "sk-test-3").is_err());
+    store.remove(&id).unwrap();
+    assert!(store.configurations().is_empty() && key_of(&vault, &id).is_none());
+}
+
+#[test]
+fn an_entry_this_version_cannot_read_and_the_fields_it_does_not_know_are_kept() {
+    let scratch = Scratch::new("unreadable");
+    let (vault, mut store) = scratch.store();
+    let id = store.add(&form()).unwrap();
+    // Another version's entry, and a field of another version on an entry this one reads.
+    let mut list: Vec<Value> =
+        serde_json::from_slice(&std::fs::read(scratch.list()).unwrap()).unwrap();
+    list[0]["futureField"] = serde_json::json!({"keep": true});
+    list.push(serde_json::json!({"id": "cloud.future", "kind": "something else"}));
+    std::fs::write(scratch.list(), serde_json::to_vec(&list).unwrap()).unwrap();
+    let mut reopened = CloudProviderStore::open(&scratch.list(), vault.clone());
+    assert_eq!(reopened.configurations().len(), 1);
+    assert!(
+        reopened
+            .failure()
+            .unwrap()
+            .starts_with("1 saved cloud provider(s)")
+    );
+    reopened
+        .add(&CloudSpeechForm {
+            name: "Second".to_owned(),
+            ..form()
+        })
+        .unwrap();
+    let written: Vec<Value> =
+        serde_json::from_slice(&std::fs::read(scratch.list()).unwrap()).unwrap();
+    assert_eq!(written.len(), 3);
+    assert!(written.iter().any(|entry| entry["id"] == "cloud.future"));
+    assert_eq!(written[0]["futureField"], serde_json::json!({"keep": true}));
+    assert_eq!(written[0]["id"], id.as_str());
+    // Not a list at all: the screen is told, nothing is changed, and no key is written.
+    std::fs::write(scratch.list(), b"{\"not\": \"a list\"}").unwrap();
+    let mut locked = CloudProviderStore::open(&scratch.list(), vault.clone());
+    assert_eq!(locked.failure(), Some(UNREADABLE_FILE));
+    let held = vault.providers().unwrap().len();
+    assert_eq!(locked.add(&form()), Err(LOCKED.to_owned()));
+    assert_eq!(
+        vault.providers().unwrap().len(),
+        held,
+        "the key was not written"
+    );
+    assert_eq!(
+        std::fs::read(scratch.list()).unwrap(),
+        b"{\"not\": \"a list\"}"
+    );
+}
+
+#[test]
+fn a_change_reads_the_list_again_and_a_key_no_entry_owns_is_forgotten_on_open() {
+    let scratch = Scratch::new("shared");
+    let vault = scratch.vault();
+    let mut ours = CloudProviderStore::open(&scratch.list(), vault.clone());
+    let mut theirs = CloudProviderStore::open(&scratch.list(), vault.clone());
+    let first = ours.add(&form()).unwrap();
+    // The other program had read the list before our change: its change keeps ours.
+    let second = theirs
+        .add(&CloudSpeechForm {
+            name: "Second".to_owned(),
+            ..form()
+        })
+        .unwrap();
+    let ids: Vec<String> = ours.configurations().iter().map(|c| c.id.clone()).collect();
+    assert_eq!(
+        ids,
+        std::slice::from_ref(&first),
+        "ours has not looked again yet"
+    );
+    ours.remove(&first).unwrap();
+    let again = CloudProviderStore::open(&scratch.list(), vault.clone());
+    let ids: Vec<String> = again
+        .configurations()
+        .iter()
+        .map(|c| c.id.clone())
+        .collect();
+    assert_eq!(ids, std::slice::from_ref(&second));
+    // A crash between the key and the list leaves a key no entry names, and a key of another kind
+    // that is not ours is left alone.
+    vault.save("cloud.orphan-000001", "sk-orphan").unwrap();
+    vault.save("elsewhere", "sk-other").unwrap();
+    let swept = CloudProviderStore::open(&scratch.list(), vault.clone());
+    let mut held = vault.providers().unwrap();
+    held.sort();
+    assert_eq!(held, [second, "elsewhere".to_owned()]);
+    assert_eq!(swept.configurations().len(), 1);
+}
+
+#[test]
+fn removing_a_provider_whose_list_cannot_be_written_leaves_it_and_its_key_as_they_were() {
+    let scratch = Scratch::new("restore");
+    let (vault, mut store) = scratch.store();
+    let id = store.add(&form()).unwrap();
+    // The list's place is taken by a folder, so it cannot be written (and cannot be read as a list).
+    let saved = std::fs::read(scratch.list()).unwrap();
+    std::fs::remove_file(scratch.list()).unwrap();
+    std::fs::create_dir(scratch.list()).unwrap();
+    assert!(store.remove(&id).is_err());
+    assert!(
+        key_of(&vault, &id).is_some(),
+        "the key stays with its provider"
+    );
+    std::fs::remove_dir(scratch.list()).unwrap();
+    std::fs::write(scratch.list(), saved).unwrap();
+    assert_eq!(
+        CloudProviderStore::open(&scratch.list(), vault)
+            .configurations()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_list_or_a_key_larger_than_it_can_be_is_not_read() {
+    let scratch = Scratch::new("large");
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    std::fs::write(
+        scratch.list(),
+        vec![b' '; (MAXIMUM_LIST_BYTES + 1) as usize],
+    )
+    .unwrap();
+    let store = CloudProviderStore::open(&scratch.list(), Arc::new(MemoryKeyVault::default()));
+    assert_eq!(store.failure(), Some(UNREADABLE_FILE));
+    let vault = scratch.vault();
+    vault.save("cloud.big-000001", "sk-test").unwrap();
+    let path = scratch.0.join("keys").join("cloud.big-000001.key");
+    std::fs::write(
+        &path,
+        vec![b'k'; soyeht_platform::secret::MAX_SECRET_BYTES + 1],
+    )
+    .unwrap();
+    assert_eq!(
+        vault.key("cloud.big-000001").err(),
+        Some(KeyFailure::Storage)
+    );
+}
+
+#[test]
+fn the_file_and_its_folder_are_for_the_owner_alone() {
+    let scratch = Scratch::new("owner");
+    let mut store = CloudProviderStore::open(&scratch.list(), scratch.vault());
+    store.add(&form()).unwrap();
+    let file = std::fs::File::open(scratch.list()).unwrap();
+    assert!(soyeht_platform::fs::file_is_owner_only(&file).unwrap());
+}
+
+#[test]
+fn a_form_never_prints_its_key() {
+    let shown = format!("{:?}", form());
+    assert!(!shown.contains("sk-test") && shown.contains("<redacted>"));
+}
