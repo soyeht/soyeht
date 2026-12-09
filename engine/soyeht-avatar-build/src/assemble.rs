@@ -341,9 +341,7 @@ fn remove_leftovers(beside: &Path, name: &str, own: &[&Path]) -> Result<()> {
         let old = entry
             .metadata()
             .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age > STALE_AFTER);
+            .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > STALE_AFTER));
         if old
             && entry.file_name().to_string_lossy().starts_with(&prefix)
             && let Err(error) = fs::remove_dir_all(entry.path())

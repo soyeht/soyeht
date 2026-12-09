@@ -230,6 +230,16 @@ mod tests {
         soyeht_platform::testing::scratch_dir(&format!("onnx-runtime-{name}"))
     }
 
+    /// The names in the runtime's folder, in order.
+    fn names_in(models: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(folder(models))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
     fn entry(path: &str, name: &str) -> Entry {
         Entry {
             path: path.into(),
@@ -285,13 +295,8 @@ mod tests {
         let mut shares = Vec::new();
         install_with(&models, &server, &runtime, &mut |share| shares.push(share)).unwrap();
         assert_eq!(shares, [0.0, 1.0]);
-        let mut names: Vec<_> = std::fs::read_dir(folder(&models))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
         assert_eq!(
-            names,
+            names_in(&models),
             ["LICENSE", "ThirdPartyNotices.txt", "libonnxruntime.so.1"]
         );
         // The limit is the pinned size and one byte: a file that is too long is not held.
@@ -305,13 +310,8 @@ mod tests {
         std::fs::write(folder(&models).join("libstdc++.so.6"), b"planted").unwrap();
         install_with(&models, &server, &runtime, &mut |_| {}).unwrap();
         assert_eq!(server.requests.borrow().len(), 2);
-        let mut names: Vec<_> = std::fs::read_dir(folder(&models))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
         assert_eq!(
-            names,
+            names_in(&models),
             ["LICENSE", "ThirdPartyNotices.txt", "libonnxruntime.so.1"]
         );
         remove(&models).unwrap();
