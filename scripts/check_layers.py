@@ -55,10 +55,14 @@ LAYERS: dict[str, set[str]] = {
     "soyeht-process": {"soyeht-platform"},
     **{block: set(FOUNDATION) for block in BLOCKS},
     "soyeht-vcs": {"soyeht-platform", "soyeht-process"},
+    # The ONNX Runtime as the person's own file: pinned, installed and loaded in one place, for the
+    # avatar build and the desktop's voice models (ADR 0166, section 8).
+    "soyeht-onnx-runtime": {"soyeht-platform", "soyeht-process"},
     # The avatar build (ADR 0166, slice 9b): it writes the package that `soyeht-avatar` loads and
-    # checks it with that loader, so it depends on it; its program (`soyeht avatar build`) is the
-    # only user, and the engine starts that program rather than linking the ONNX runtime.
-    "soyeht-avatar-build": FOUNDATION | {"soyeht-avatar"},
+    # checks it with that loader, so it depends on it; it reads a picture with `soyeht-image`'s
+    # decoder, the one the frame check uses. Its program (`soyeht-avatar-build`) is the only user,
+    # and `soyeht` and the engine start that program rather than linking the ONNX runtime.
+    "soyeht-avatar-build": FOUNDATION | {"soyeht-avatar", "soyeht-image", "soyeht-onnx-runtime"},
     # The service seam (ADR 0114): registers the engine and the supervisor with the system's
     # service manager. Only the command line uses it; the engine does not register itself.
     "soyeht-service": set(FOUNDATION),
@@ -70,6 +74,9 @@ LAYERS: dict[str, set[str]] = {
         "soyeht-ptyd",
         "soyeht-service",
         "soyeht-store",
+        # `soyeht avatar build`, `models` and the face of `check` run `soyeht-avatar-build`, a
+        # second program of this crate, through the bounded runner (ADR 0166, 0120).
+        "soyeht-process",
         # `soyeht avatar build` loads, validates and writes packages with the same crate the
         # desktop draws from (ADR 0166).
         "soyeht-avatar",
@@ -98,10 +105,15 @@ LAYERS: dict[str, set[str]] = {
     # The microphone and the loudspeaker of the voice loop (ADR 0166, slice 8a), through cpal: the one
     # crate that talks to the system's audio, behind the loop's `Microphone` and `Speaker`.
     "soyeht-voice-audio": {"soyeht-voice"},
-    # Silero VAD and Smart Turn on the ONNX Runtime, loaded at run time, and the pinned download of
-    # their files: the loop's `VoiceActivity` and `EndOfTurn`. The download goes through the bounded
-    # runner, the install into the user's own folder.
-    "soyeht-voice-models": {"soyeht-voice", "soyeht-platform", "soyeht-process", "soyeht-protocol"},
+    # Silero VAD and Smart Turn on the ONNX Runtime (`soyeht-onnx-runtime`'s, loaded at run time), and
+    # the pinned download of their files: the loop's `VoiceActivity` and `EndOfTurn`. The download goes
+    # through the bounded runner (`soyeht-onnx-runtime`'s), the install into the user's own folder.
+    "soyeht-voice-models": {
+        "soyeht-voice",
+        "soyeht-platform",
+        "soyeht-protocol",
+        "soyeht-onnx-runtime",
+    },
     # The providers of the voice loop (ADR 0166, slice 8b): Whisper and Kokoro through the models crate,
     # and the cloud adapters (the person's own base URL and key, over the bounded runner's `curl`),
     # behind the loop's `SpeechRecognizing` and `SpeechSynthesizing`, with the catalogue the voice
@@ -112,6 +124,7 @@ LAYERS: dict[str, set[str]] = {
         "soyeht-protocol",
         "soyeht-platform",
         "soyeht-process",
+        "soyeht-onnx-runtime",
     },
     # Soyeht's Apache-2.0 stand-in for Zed's GPL-3.0 `ztracing` (ADR 0149): a proc-macro that does
     # nothing, patched in for the crate that GPUI's `sum_tree` uses. It depends on nothing.

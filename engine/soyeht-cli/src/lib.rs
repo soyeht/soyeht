@@ -1,6 +1,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod error;
+pub mod flags;
 pub use error::{Error, Result};
 
 use serde::de::DeserializeOwned;

@@ -1,5 +1,6 @@
-//! `soyeht avatar build` and `soyeht avatar models` (ADR 0166, slice 9b): the frames an agent made
-//! become the package the renderers draw. It works with no engine.
+//! The commands of `soyeht-avatar-build` (ADR 0166, slice 9b): the frames an agent made become the
+//! package the renderers draw. They work with no engine. `soyeht avatar build`, `models` and the
+//! face of `check` run this program (it is the one that loads the ONNX Runtime).
 //!
 //! - `models status` says whether the ONNX Runtime and the two face models are installed; `models
 //!   install` downloads the ones that are not (the runtime from the Python Package Index, the
@@ -10,11 +11,12 @@
 //!   derives the places of this face, writes the package into the output folder and prints what it
 //!   wrote. With `--progress true` each step is a JSON line on standard error.
 
-use crate::args::{Flags, boolean, invalid};
 use serde_json::{Value, json};
 use soyeht_avatar_build::{
-    Built, FaceModel, Inputs, ModelLandmarker, Progress, build, face_found, models, runtime,
+    Built, FaceModel, Inputs, ModelLandmarker, Progress, build, check_out, face_found, models,
+    runtime,
 };
+use soyeht_cli::flags::{Flags, boolean, invalid};
 use soyeht_cli::{Error, Result};
 use soyeht_platform::{
     fs::{WriteMode, read_regular_under, write_atomic},
@@ -59,16 +61,18 @@ fn status(directory: &Path) -> Value {
             })
         })
         .collect();
-    // The runtime the models run on: one download of the size of its wheel for this system.
-    listed.insert(
-        0,
-        json!({
+    // The runtime the models run on: one download of the size of its wheel for this system, or the
+    // reason there is none (no runtime is pinned for this system).
+    let runtime = match runtime::download_bytes() {
+        Ok(bytes) => json!({
             "id": runtime::ID,
-            "bytes": runtime::download_bytes().map_or(Value::Null, |bytes| json!(bytes)),
-            "license": runtime::license().map_or(Value::Null, |license| json!(license)),
+            "bytes": bytes,
+            "license": runtime::license(),
             "installed": runtime::installed(directory),
         }),
-    );
+        Err(error) => json!({"id": runtime::ID, "installed": false, "reason": error.kind()}),
+    };
+    listed.insert(0, runtime);
     json!({"models": listed})
 }
 
@@ -87,6 +91,8 @@ pub fn build_command(directory: &Path, rest: &[&str]) -> Result<Value> {
     let source = PathBuf::from(flags.required("--source")?);
     let frames = PathBuf::from(flags.required("--frames")?);
     let out = PathBuf::from(flags.required("--out")?);
+    // A folder that is not empty and is not an earlier build's is known before the minutes a build takes.
+    check_out(&out)?;
     let show = flags
         .get("--progress")
         .map(|value| boolean(value, "--progress"))
@@ -121,13 +127,21 @@ pub fn build_command(directory: &Path, rest: &[&str]) -> Result<Value> {
     summary(&built, &out)
 }
 
+/// `face --image PNG`: whether the models see a face in the picture.
+pub fn face_command(directory: &Path, rest: &[&str]) -> Result<Value> {
+    let flags = Flags::parse(rest, &["--image"])?;
+    Ok(face_of(directory, Path::new(flags.required("--image")?)))
+}
+
 /// Whether the models see a face in the picture, for `check`: `checked` is false when they could
 /// not look (not installed, or a picture they cannot read), and then `reason` says why.
-pub fn face_of(directory: &Path, image: &Path) -> Value {
+fn face_of(directory: &Path, image: &Path) -> Value {
     let looked = read_picture(image).and_then(|bytes| Ok(face_found(directory, &bytes)?));
     match looked {
         Ok(found) => json!({"checked": true, "found": found}),
-        Err(Error::AvatarBuild(error)) => json!({"checked": false, "reason": error.kind()}),
+        Err(Error::AvatarBuild(error)) => {
+            json!({"checked": false, "reason": error.kind(), "detail": error.to_string()})
+        }
         Err(other) => {
             json!({"checked": false, "reason": other.io_kind().map_or("unreadable", |_| "io")})
         }

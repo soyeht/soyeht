@@ -8,7 +8,10 @@ engine and no network once the face models are installed.
 
 ```
 soyeht avatar models status                the ONNX Runtime and the two face models, and whether each is installed
-soyeht avatar models install               download the ones that are not (about 28 MB), each checked by SHA-256
+soyeht avatar models install               download the ones that are not, each checked by SHA-256 (the runtime's
+                                           wheel is 22.5 MB on a Mac, 27.8 MB on Linux x86_64, 23.2 MB on Linux
+                                           arm64, 16.7 MB on Windows x64 and 16.0 MB on Windows arm64; the two
+                                           models add 5.3 MB)
 soyeht avatar build --source PNG --frames DIR --out DIR [--progress true]
 soyeht avatar check ...                    now also says whether a face is found in the frame
 ```
@@ -38,16 +41,40 @@ networks the lab's first avatar was built with. Nothing is bundled and nothing d
 `models install` fetches each file from the model host at a pinned commit and keeps it only if its
 size and SHA-256 are the pinned ones (`soyeht-avatar-build/src/models.rs`); a file in the models
 folder (`<data>/models/avatar/`) that is not the pinned one is never given to the runtime. The
-**ONNX Runtime** they run on is the person's own file too, and is **not linked** into `soyeht`: the
-`ort` crate loads it at run time (`load-dynamic`) by its full path. `models install` fetches the wheel
-of Microsoft's `onnxruntime` package (1.32.0, MIT) for this system from the Python Package Index,
-checks the wheel against its pinned size and SHA-256, takes only the library, `LICENSE` and
-`ThirdPartyNotices.txt` out of it and checks each again; the library is checked once more before every
-load. The pins of the five systems (macOS arm64, Linux x86_64 and aarch64, Windows x64 and arm64) are
-data, `scripts/third_party/onnxruntime.json`, one source for every program that needs the runtime
-(`soyeht-platform` `library::preload` opens the DLL on Windows through the system folder and the
-library's own folder only, and a missing Visual C++ runtime has its own message). So `soyeht` stays
-about the size it was, links nothing new on any system and builds with no network beyond the crates.
+**ONNX Runtime** they run on is the person's own file too, and is **not linked** into any program of
+ours: the `ort` crate loads it at run time (`load-dynamic`) by its full path. `models install` fetches
+the wheel of Microsoft's `onnxruntime` package (1.32.0, MIT) for this system from the Python Package
+Index, checks the wheel against its pinned size and SHA-256, takes only the library, `LICENSE` and
+`ThirdPartyNotices.txt` out of it and checks each again; the library is checked against its pin once
+for the process, immediately before it is first loaded (a runtime that is loaded stays, so later
+calls do not look again). The pins of the five systems (macOS arm64, Linux x86_64 and aarch64,
+Windows x64 and arm64) are data, `scripts/third_party/onnxruntime.json`, read by one crate,
+`soyeht-onnx-runtime`, which pins, installs and loads the runtime for this build and for the voice models of the
+Windows and Linux app alike: one install folder (`<data>/models/onnxruntime-1.32.0`) that both read (the window's voice store is `<data>/models`, beside the avatar build's `avatar` folder)
+(a missing Visual C++ runtime has its own message). **What stops a planted file.** The runtime's folder
+must hold only the pinned files, each a regular file and no link, or it is refused. Linux's library
+has `$ORIGIN` as its run path and names `libstdc++.so.6` and three more: the program opens those by
+soname first, so they are found already open and the folder is never searched for them, and the
+library loads through the inode that was hashed (`/proc/self/fd`), so a name swapped after the check
+is not what loads (the same person can still overwrite that owner-writable file in place, which is
+not stopped). On Windows the library imports `MSVCP140.dll`, `dbghelp.dll` and
+others, and only the system folder is searched for them (`LOAD_LIBRARY_SEARCH_SYSTEM32`: not the
+library's own folder, not the current folder, not `PATH`); the file that was hashed is held open with
+a share mode that lets nobody write to it or delete it until it is loaded. On a Mac neither
+is available (the system holds no such handle for a library), the program's own library validation
+is off for this one program (ADR 0120) and the folder is the person's own: a program of the same
+person could swap the file in the instant between the check and the load, which is the residual risk. A system with no pinned runtime says
+`unsupported` (in `models status` and when a build is tried).
+
+**A program of its own.** Loading that library is done by `soyeht-avatar-build`, a second program of
+the `soyeht-cli` crate that sits beside `soyeht`. `soyeht avatar build`, `models` and the face of
+`check` run it through the bounded runner and pass its answer on, and the engine runs it for a build
+(contract 19 section 7). It is separate because on a Mac the hardened runtime refuses a library that
+another team signed (this one is ad hoc signed by its maker) unless the program that loads it carries
+`com.apple.security.cs.disable-library-validation` (ADR 0120): the exception is on this one program,
+which reads a picture and writes files, and not on `soyeht`, the engine or the app. So `soyeht` stays
+about the size it was (4.66 MB, against 4.65 MB before the build) and links and loads nothing new on
+any system, and no program builds with a network beyond the crates.
 `ort` is MIT or Apache-2.0; the models' and the runtime's license rows are in
 `scripts/third_party/models.json` and ADR 0166.
 

@@ -1540,16 +1540,13 @@ dependencies = [
 name = "soyeht-avatar-build"
 version = "0.1.0"
 dependencies = [
- "ort",
  "png",
  "serde",
  "serde_json",
- "sha2",
  "soyeht-avatar",
+ "soyeht-image",
+ "soyeht-onnx-runtime",
  "soyeht-platform",
- "soyeht-process",
- "soyeht-protocol",
- "zip",
 ]
 
 [[package]]
@@ -1562,6 +1559,7 @@ dependencies = [
  "soyeht-avatar-build",
  "soyeht-image",
  "soyeht-platform",
+ "soyeht-process",
  "soyeht-protocol",
  "soyeht-ptyd",
  "soyeht-service",
@@ -1694,6 +1692,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "soyeht-onnx-runtime"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ort",
+ "serde",
+ "serde_json",
+ "sha2",
+ "soyeht-platform",
+ "soyeht-process",
+ "zip",
+]
+
+[[package]]
 name = "soyeht-pane-state"
 version = "0.1.0"
 dependencies = [
@@ -1711,7 +1723,6 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac",
  "libc",
- "png",
  "serde_json",
  "sha2",
  "soyeht-platform",

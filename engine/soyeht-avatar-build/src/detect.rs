@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::landmarks::{Landmarks, POINTS};
 use crate::models::{self, DETECTOR, LANDMARKER};
 use crate::picture::Picture;
-use ort::{environment::Environment, session::Session, value::Tensor};
+use soyeht_onnx_runtime::ort::{self, environment::Environment, session::Session, value::Tensor};
 use std::path::Path;
 
 /// The side of the detector's input and of the landmark model's.
@@ -139,6 +139,8 @@ fn best_region(
     let (i, logit) = scores
         .iter()
         .enumerate()
+        // A score that is not a number is no detection, and never the best one.
+        .filter(|(_, score)| !score.is_nan())
         .max_by(|a, b| a.1.total_cmp(b.1))
         .map(|(i, v)| (i, *v))?;
     if sigmoid(logit) < MIN_SCORE {
@@ -288,7 +290,9 @@ impl FaceModel {
         if points.len() != POINTS * 3 || presence.is_empty() {
             return Err(Error::Runtime("the landmark model has another shape"));
         }
-        if sigmoid(presence[0]) < MIN_PRESENCE {
+        // A presence that is not a number is no face: `NaN < MIN_PRESENCE` is false.
+        let presence = sigmoid(presence[0]);
+        if presence.is_nan() || presence < MIN_PRESENCE {
             return Ok(None);
         }
         Ok(Some(Landmarks {
@@ -382,6 +386,9 @@ mod tests {
         let (regressors, mut scores) = detection(3, 0.0);
         scores[3] = -1.0;
         assert!(best_region(&anchors, &regressors, &scores, Letterbox::of(256, 256)).is_none());
+        // A score that is not a number is no detection.
+        scores[3] = f32::NAN;
+        assert!(best_region(&anchors, &regressors, &scores, Letterbox::of(256, 256)).is_none());
     }
 
     #[test]
@@ -407,19 +414,5 @@ mod tests {
         };
         let turned = project(&points, quarter_turn);
         assert!((turned[1][0] - 300.0).abs() < 1e-9 && (turned[1][1] - 250.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn the_tensors_are_the_ones_the_pinned_models_name() {
-        // Changing a name here means changing the pinned file: the models of `models.rs` are
-        // the ones these names were read from.
-        assert_eq!(
-            [DETECTOR_INPUT, DETECTOR_BOXES, DETECTOR_SCORES],
-            ["input", "regressors", "classificators"]
-        );
-        assert_eq!(
-            [LANDMARK_INPUT, LANDMARK_POINTS, LANDMARK_PRESENCE],
-            ["input_12", "Identity", "Identity_1"]
-        );
     }
 }

@@ -3,17 +3,16 @@
 //! rebuilds sample for sample.
 //!
 //! The first test needs nothing: it compares the Rust log-mel features with the reference's. The
-//! other two run the real models, which need the ONNX Runtime library and the two model files, so they
-//! are ignored by default. Run them where those are: `SOYEHT_VOICE_STORE` is the folder the models
-//! were installed into (`cargo run -p soyeht-voice-models --example install_check -- FOLDER`), and
-//! `SOYEHT_ONNX_LIBRARY` names the runtime's library when the system pins none (the Mac this is
-//! developed on):
+//! other two run the real models, which need the ONNX Runtime and the two model files, so they are
+//! ignored by default. Run them where those are: `SOYEHT_VOICE_STORE` is the folder the models and
+//! the runtime were installed into (`cargo run -p soyeht-voice-models --example install_check --
+//! FOLDER`):
 //!
 //!     SOYEHT_VOICE_STORE=FOLDER cargo test -p soyeht-voice-models -- --ignored
 
 use crate::catalogue::{SILERO_VAD, SMART_TURN};
 use crate::mel::{FRAMES, LogMel, MELS, TURN};
-use crate::{SileroVoiceActivity, SmartTurnEndOfTurn, VoiceModelStore, environment};
+use crate::{SileroVoiceActivity, SmartTurnEndOfTurn, VoiceModelStore, installed_environment};
 use serde_json::Value;
 use soyeht_voice::{EndOfTurn, FRAME_SAMPLES, VoiceActivity, pad_turn_window};
 use std::f64::consts::PI;
@@ -91,23 +90,18 @@ fn the_log_mel_features_are_those_of_the_reference_implementation() {
     }
 }
 
-/// The installed store, and the runtime's library: the one the store holds, or the one named.
-pub(crate) fn installed() -> (VoiceModelStore, PathBuf) {
-    let store = VoiceModelStore::new(PathBuf::from(
+/// The installed store: its models and the runtime it holds.
+pub(crate) fn installed() -> VoiceModelStore {
+    VoiceModelStore::new(PathBuf::from(
         std::env::var_os("SOYEHT_VOICE_STORE").unwrap(),
-    ));
-    let library = std::env::var_os("SOYEHT_ONNX_LIBRARY")
-        .map(PathBuf::from)
-        .or_else(|| store.runtime_library())
-        .unwrap();
-    (store, library)
+    ))
 }
 
 #[test]
 #[ignore = "needs the models and the ONNX Runtime installed (SOYEHT_VOICE_STORE)"]
 fn silero_gives_the_probabilities_of_its_own_wrapper() {
-    let (store, library) = installed();
-    let environment = environment(&library).unwrap();
+    let store = installed();
+    let environment = installed_environment(&store).unwrap();
     let mut detector =
         SileroVoiceActivity::load(&environment, &store.model_path(&SILERO_VAD)).unwrap();
     let reference = reference();
@@ -127,8 +121,8 @@ fn silero_gives_the_probabilities_of_its_own_wrapper() {
 #[test]
 #[ignore = "needs the models and the ONNX Runtime installed (SOYEHT_VOICE_STORE)"]
 fn smart_turn_gives_the_probabilities_of_its_own_code() {
-    let (store, library) = installed();
-    let environment = environment(&library).unwrap();
+    let store = installed();
+    let environment = installed_environment(&store).unwrap();
     let model = SmartTurnEndOfTurn::load(&environment, &store.model_path(&SMART_TURN)).unwrap();
     for case in reference()["smartTurn"].as_array().unwrap() {
         let count = case["samples"].as_u64().unwrap() as usize;

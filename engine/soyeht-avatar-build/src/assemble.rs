@@ -11,10 +11,10 @@ use crate::mouth_mesh::{Lips, parts};
 use crate::picture::Picture;
 use serde::Serialize;
 use soyeht_avatar::{
-    ActingTune, AssetInfo, Atlas, EYE_IDS, FORMAT, FileDecl, MouthModel, Package, Patch, Size,
-    VERSION, png_size,
+    ActingTune, AssetInfo, Atlas, EYE_IDS, FORMAT, FileDecl, MAX_DOCUMENT_BYTES, MouthModel,
+    Package, Patch, Size, VERSION, png_size,
 };
-use soyeht_platform::fs::{WriteMode, write_atomic};
+use soyeht_platform::fs::{WriteMode, read_regular_under, write_atomic};
 use std::{fs, path::Path};
 
 /// The atlas has the nine drawings in a grid this many columns wide.
@@ -100,9 +100,7 @@ impl Built {
     /// (a document of this format and only the files such a build writes): a person's own folder
     /// is never written into, and never emptied.
     pub fn write(&self, folder: &Path) -> Result<()> {
-        if folder.exists() && !is_empty_or_an_earlier_build(folder)? {
-            return Err(Error::OutNotEmpty);
-        }
+        check_out(folder)?;
         let name = folder
             .file_name()
             .map_or_else(|| "package".into(), |n| n.to_string_lossy().into_owned());
@@ -111,19 +109,20 @@ impl Built {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let temporary = beside.join(format!(".{name}.building-{}", std::process::id()));
-        if temporary.exists() {
-            fs::remove_dir_all(&temporary)?;
-        }
+        let aside = beside.join(format!(".{name}.building-{}-old", std::process::id()));
+        // The folders above the package are made too, as a build into a new place has always done.
+        fs::create_dir_all(beside)?;
+        remove_leftovers(beside, &name, &[&temporary, &aside])?;
         fs::create_dir_all(&temporary)?;
-        let written = self.write_files(&temporary).and_then(|()| {
-            if folder.exists() {
-                fs::remove_dir_all(folder)?;
-            }
-            fs::rename(&temporary, folder)?;
-            Ok(())
-        });
-        if written.is_err() && temporary.exists() {
-            fs::remove_dir_all(&temporary)?;
+        let written = self
+            .write_files(&temporary)
+            .and_then(|()| swap(&temporary, folder, &aside));
+        // A cleanup that fails is logged and never takes the place of the error that is returned.
+        if written.is_err()
+            && temporary.exists()
+            && let Err(error) = fs::remove_dir_all(&temporary)
+        {
+            soyeht_platform::log::failure("avatar.build_cleanup_failed", &error);
         }
         written
     }
@@ -316,6 +315,71 @@ pub(crate) fn assemble(parts_in: &Parts<'_>) -> Result<Built> {
     Ok(built)
 }
 
+/// Refuses a folder a build must not write into: one that is not empty and is not what an earlier
+/// build made. A caller that builds for a long time asks first, so a wrong folder costs nothing.
+pub fn check_out(folder: &Path) -> Result<()> {
+    if folder.exists() && !is_empty_or_an_earlier_build(folder)? {
+        return Err(Error::OutNotEmpty);
+    }
+    Ok(())
+}
+
+/// How old the folder a killed build left must be before the next build removes it: a build that
+/// runs takes seconds to minutes, so an hour is a build that does not run any more.
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Removes this build's own two folders if they are there, and the `.{name}.building-*` folders of
+/// builds that were killed (older than [`STALE_AFTER`]): they would pile up beside the package.
+fn remove_leftovers(beside: &Path, name: &str, own: &[&Path]) -> Result<()> {
+    for leftover in own {
+        if leftover.exists() {
+            fs::remove_dir_all(leftover)?;
+        }
+    }
+    let prefix = format!(".{name}.building-");
+    for entry in fs::read_dir(beside)?.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > STALE_AFTER));
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // The `-old` of a swap that is under way keeps the old package's time: while the folder that
+        // is being swapped in (its twin) is there, the build is running.
+        let aside_of_a_running_build = name
+            .strip_suffix("-old")
+            .is_some_and(|twin| beside.join(twin).exists());
+        if old
+            && name.starts_with(&prefix)
+            && !aside_of_a_running_build
+            && let Err(error) = fs::remove_dir_all(entry.path())
+        {
+            soyeht_platform::log::failure("avatar.build_cleanup_failed", &error);
+        }
+    }
+    Ok(())
+}
+
+/// Puts the finished folder where `folder` is. What was there goes aside first and is removed only
+/// once the new one is in place, so a rename that fails leaves the old package as it was.
+fn swap(finished: &Path, folder: &Path, aside: &Path) -> Result<()> {
+    if !folder.exists() {
+        return Ok(fs::rename(finished, folder)?);
+    }
+    fs::rename(folder, aside)?;
+    if let Err(error) = fs::rename(finished, folder) {
+        // Put the old one back; if even that fails, the old package is in `aside` and the person
+        // is told by the failure the rename gave.
+        if let Err(restore) = fs::rename(aside, folder) {
+            soyeht_platform::log::failure("avatar.build_restore_failed", &restore);
+        }
+        return Err(error.into());
+    }
+    if let Err(error) = fs::remove_dir_all(aside) {
+        soyeht_platform::log::failure("avatar.build_cleanup_failed", &error);
+    }
+    Ok(())
+}
+
 /// Whether `folder` is empty or holds only what an earlier build wrote: `avatar.json` of this format,
 /// `base.png`, `mouth_atlas.png` and PNGs in `eyes`.
 fn is_empty_or_an_earlier_build(folder: &Path) -> Result<bool> {
@@ -326,19 +390,25 @@ fn is_empty_or_an_earlier_build(folder: &Path) -> Result<bool> {
     if entries.is_empty() {
         return Ok(true);
     }
-    let known = |name: &str| {
-        matches!(
-            name,
-            "avatar.json" | "base.png" | "mouth_atlas.png" | "eyes"
-        )
+    // Each name is what a build writes: the pictures and the document are regular files and `eyes` is a
+    // folder, no link, so a folder of the person's own that has one of these names is not removed.
+    let known = |entry: &fs::DirEntry| {
+        let Ok(kind) = entry.file_type() else {
+            return false;
+        };
+        match entry.file_name().to_string_lossy().as_ref() {
+            "avatar.json" | "base.png" | "mouth_atlas.png" => kind.is_file(),
+            "eyes" => kind.is_dir(),
+            _ => false,
+        }
     };
-    if entries
-        .iter()
-        .any(|entry| !known(&entry.file_name().to_string_lossy()))
-    {
+    if !entries.iter().all(known) {
         return Ok(false);
     }
-    let Ok(document) = fs::read(folder.join(DOCUMENT)) else {
+    // A stranger's `avatar.json` is read bounded: what is not a regular file of a document's size is
+    // not an earlier build's.
+    let Ok(document) = read_regular_under(folder, Path::new(DOCUMENT), MAX_DOCUMENT_BYTES as u64)
+    else {
         return Ok(false);
     };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&document) else {
@@ -358,4 +428,76 @@ fn is_empty_or_an_earlier_build(folder: &Path) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_swap_that_fails_leaves_the_package_that_was_there_and_one_that_works_replaces_it() {
+        let parent = soyeht_platform::testing::scratch_dir("avatar-build-swap");
+        let (folder, aside) = (parent.join("package"), parent.join(".package.old"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("avatar.json"), b"old").unwrap();
+        // The new folder is not there, so the rename that would put it in place fails.
+        assert!(swap(&parent.join("missing"), &folder, &aside).is_err());
+        assert_eq!(fs::read(folder.join("avatar.json")).unwrap(), b"old");
+        assert!(!aside.exists());
+        let finished = parent.join("finished");
+        fs::create_dir(&finished).unwrap();
+        fs::write(finished.join("avatar.json"), b"new").unwrap();
+        swap(&finished, &folder, &aside).unwrap();
+        assert_eq!(fs::read(folder.join("avatar.json")).unwrap(), b"new");
+        assert!(!aside.exists() && !finished.exists());
+    }
+
+    #[test]
+    fn a_folder_of_a_stranger_with_a_document_too_large_to_be_one_is_not_an_earlier_build() {
+        let folder = soyeht_platform::testing::scratch_dir("avatar-build-stranger");
+        fs::write(
+            folder.join("avatar.json"),
+            vec![b' '; MAX_DOCUMENT_BYTES + 1],
+        )
+        .unwrap();
+        assert!(!is_empty_or_an_earlier_build(&folder).unwrap());
+        assert!(matches!(check_out(&folder), Err(Error::OutNotEmpty)));
+    }
+
+    #[test]
+    fn a_folder_of_the_person_that_is_named_like_a_picture_of_a_build_is_not_removed() {
+        let folder = soyeht_platform::testing::scratch_dir("avatar-build-named");
+        fs::write(
+            folder.join("avatar.json"),
+            format!("{{\"format\":\"{FORMAT}\"}}"),
+        )
+        .unwrap();
+        assert!(is_empty_or_an_earlier_build(&folder).unwrap());
+        fs::create_dir(folder.join("base.png")).unwrap();
+        assert!(!is_empty_or_an_earlier_build(&folder).unwrap());
+    }
+
+    #[test]
+    fn the_folders_of_killed_builds_are_removed_when_they_are_old_and_the_builds_own_always() {
+        let beside = soyeht_platform::testing::scratch_dir("avatar-build-stale");
+        let (own, old, fresh, other) = (
+            beside.join(".package.building-1"),
+            beside.join(".package.building-2"),
+            beside.join(".package.building-3"),
+            beside.join(".other.building-2"),
+        );
+        for folder in [&own, &old, &fresh, &other] {
+            fs::create_dir(folder).unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - STALE_AFTER * 2;
+        for folder in [&old, &other] {
+            fs::File::open(folder)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        remove_leftovers(&beside, "package", &[&own]).unwrap();
+        assert!(!own.exists() && !old.exists());
+        assert!(fresh.exists() && other.exists());
+    }
 }

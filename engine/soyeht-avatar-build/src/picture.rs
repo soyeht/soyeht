@@ -4,13 +4,9 @@
 
 use crate::error::{Error, Result};
 use png::ColorType;
-use soyeht_platform::png_decode::{DecodeError, decode_png};
-use soyeht_protocol::limits;
+use soyeht_image::{DecodeError, MAX_SIDE, decode_png};
 use std::io::Cursor;
 
-/// The largest side a source picture may have before it is made smaller: the library's own limit
-/// (`avatarPictureDimension`), larger than the package's.
-const MAX_INPUT_SIDE: u32 = limits::AVATAR_PICTURE_DIMENSION as u32;
 /// The least opacity (of 255) a pixel may have: an image model's PNG often carries an alpha channel
 /// of 253 or 254, which is not transparency; a pixel more see-through than this is.
 const LEAST_OPAQUE: u8 = 224;
@@ -35,10 +31,12 @@ impl Picture {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let decoded = decode_png(Cursor::new(bytes), MAX_INPUT_SIDE).map_err(|error| {
+        let decoded = decode_png(Cursor::new(bytes), MAX_SIDE).map_err(|error| {
             Error::Picture(match error {
                 DecodeError::Unreadable => "not a PNG that can be read",
-                DecodeError::Size => "empty or larger than the library takes",
+                DecodeError::Size => {
+                    "empty or larger than the frame check takes (soyeht_image::MAX_SIDE)"
+                }
             })
         })?;
         let mut picture = Picture::new(decoded.width, decoded.height);
@@ -297,8 +295,9 @@ mod tests {
     }
 
     #[test]
-    fn a_side_over_what_the_library_takes_is_refused() {
-        let wide = limits::AVATAR_PICTURE_DIMENSION as u32 + 1;
+    fn a_side_over_what_a_package_takes_is_refused_and_it_is_the_side_the_frame_check_takes() {
+        assert_eq!(soyeht_image::MAX_SIDE, soyeht_avatar::MAX_SIDE);
+        let wide = soyeht_avatar::MAX_SIDE + 1;
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, wide, 1);
         encoder.set_color(ColorType::Grayscale);

@@ -4,12 +4,14 @@
 //! in its system folder) is never the one picked up by name. On Windows the runtime's own
 //! dependencies (the Visual C++ runtime, which the wheel does not carry) are looked for only in the
 //! system folder and in the runtime's own, never in the current folder or on `PATH`
-//! (`soyeht_platform::library::preload`), and a computer without them says so.
+//! (`soyeht_platform::library::preload`), and a computer without them says so. The loading itself is
+//! `soyeht-onnx-runtime`'s, which also checks the library against its pin just before.
 
 use ort::environment::Environment;
-use soyeht_platform::library::{LibraryError, preload};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use soyeht_onnx_runtime::LoadError;
+use soyeht_onnx_runtime::ort;
+use std::path::Path;
+use std::sync::Arc;
 
 /// Why the runtime is not there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,32 +50,26 @@ impl std::fmt::Display for RuntimeError {
 
 impl std::error::Error for RuntimeError {}
 
-/// The one runtime of the process: `ort` loads a library once, whatever path is asked for after.
-static LOADED: Mutex<Option<(PathBuf, Arc<Environment>)>> = Mutex::new(None);
+/// The environment of the runtime installed with `store`, after its library was checked against
+/// its pin immediately before the load.
+pub fn installed_environment(
+    store: &crate::VoiceModelStore,
+) -> Result<Arc<Environment>, RuntimeError> {
+    soyeht_onnx_runtime::environment(store.root()).map_err(RuntimeError::from)
+}
 
-/// The environment of the runtime at `library`. A runtime that failed to load is tried again at the
-/// next call (the person may have installed it since); one that loaded stays.
-pub fn environment(library: &Path) -> Result<Arc<Environment>, RuntimeError> {
-    let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, environment)) = loaded.as_ref() {
-        return Ok(environment.clone());
-    }
-    // The preload keeps the library open for the rest of the process, also when the environment
-    // below then fails to start: it is the same file, the next attempt finds it already open, and
-    // there is no other copy of it to be loaded.
-    preload(library).map_err(|error| {
-        soyeht_platform::log::failure("voice.runtime_preload", &error);
+impl From<LoadError> for RuntimeError {
+    fn from(error: LoadError) -> Self {
         match error {
-            LibraryError::MissingDependency => RuntimeError::MissingDependency,
-            LibraryError::Relative | LibraryError::Missing | LibraryError::Load => {
-                RuntimeError::Load
-            }
+            LoadError::MissingDependency => Self::MissingDependency,
+            LoadError::Start => Self::Start,
+            LoadError::Unsupported
+            | LoadError::Missing
+            | LoadError::Changed
+            | LoadError::Stray
+            | LoadError::Refused(_) => Self::Load,
         }
-    })?;
-    let builder = ort::init_from(library).map_err(|_| RuntimeError::Load)?;
-    let environment = Arc::new(builder.build().map_err(|_| RuntimeError::Start)?);
-    *loaded = Some((library.to_path_buf(), environment.clone()));
-    Ok(environment)
+    }
 }
 
 /// A session of the model file at `model`: one thread, as a model of this size needs no more and the
@@ -108,17 +104,9 @@ pub(crate) fn speech_threads() -> usize {
     cores.saturating_sub(1).max(cores.min(2)).clamp(1, 8)
 }
 
-/// The environment of the runtime library at `library`, whose failure is the speech models' own.
-pub(crate) fn environment_at(library: &Path) -> Result<Arc<Environment>, crate::SpeechModelError> {
-    environment(library).map_err(|_| crate::SpeechModelError::Runtime)
-}
-
 /// The environment of the runtime that `store` holds.
 pub(crate) fn environment_of(
     store: &crate::VoiceModelStore,
 ) -> Result<Arc<Environment>, crate::SpeechModelError> {
-    let library = store
-        .runtime_library()
-        .ok_or(crate::SpeechModelError::Runtime)?;
-    environment_at(&library)
+    installed_environment(store).map_err(|_| crate::SpeechModelError::Runtime)
 }
