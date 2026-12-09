@@ -9,7 +9,9 @@ use super::AgentView;
 use crate::Result;
 use soyeht_protocol::{
     TranscriptKind, TranscriptMessage, TranscriptRole,
-    client_policy::{CAPS_HELD_MESSAGES, CAPS_OFFSCREEN_MESSAGES, PAGE_SIZE_TRANSCRIPT},
+    client_policy::{
+        CAPS_FOLLOWED_READ_TRIES, CAPS_HELD_MESSAGES, CAPS_OFFSCREEN_MESSAGES, PAGE_SIZE_TRANSCRIPT,
+    },
 };
 
 /// The sizes of the window: a pane that is shown and one that is not. A merge trims only past
@@ -132,10 +134,37 @@ impl AgentView {
         let began = followed && !self.followed;
         self.followed = followed;
         if began {
-            self.stale = true;
-            self.reading = true;
+            self.expect_read();
         }
         began
+    }
+
+    /// A new connection reads the newest page of every agent: a view something follows is not
+    /// current until it lands, whatever it held before.
+    pub(crate) fn expect_read(&mut self) {
+        if self.followed {
+            self.stale = true;
+            self.reading = true;
+            self.read_tries = 1;
+            self.read_epoch += 1;
+        }
+    }
+
+    /// See `read_epoch`.
+    pub fn read_epoch(&self) -> u64 {
+        self.read_epoch
+    }
+
+    /// Whether a read that something followed asked for, and that has not landed, is asked for
+    /// again now: a read can be lost (a request that failed, a connection that went), and the
+    /// avatar stays silent until one lands. Called only from `State::transcript_failed`, when the
+    /// read failed; at most `CAPS_FOLLOWED_READ_TRIES` asks in all, the first included.
+    pub(crate) fn retry_read(&mut self) -> bool {
+        let again = self.followed && self.reading && self.read_tries < CAPS_FOLLOWED_READ_TRIES;
+        if again {
+            self.read_tries += 1;
+        }
+        again
     }
 
     /// The command that reads the newest page was asked for by something other than the refill of
@@ -190,18 +219,22 @@ impl AgentView {
     }
 
     /// Folds in a page of the transcript that `next` is the cursor before. Only the newest page
-    /// covers what made the pane stale: a page of earlier messages does not hold it.
+    /// covers what made the pane stale: a page of earlier messages does not hold it. `newest` is
+    /// the read epoch the newest page was asked for at, none for a page of earlier messages.
     pub(crate) fn merge_transcript(
         &mut self,
         page: Vec<TranscriptMessage>,
         next: Option<String>,
-        newest: bool,
+        newest: Option<u64>,
     ) -> Result<()> {
         let newest_held = self.messages.last().and_then(|last| last.seq.parse().ok());
         self.cards.older = older(self.cards.older.as_deref(), next, newest_held);
         self.merge_page(page)?;
-        if newest && std::mem::take(&mut self.reading) {
+        // Only a page asked for at the epoch the pane has now covers it: one asked for before the
+        // pane was read again (a session replayed) holds what that read replaced.
+        if newest == Some(self.read_epoch) && std::mem::take(&mut self.reading) {
             self.stale = false;
+            self.read_tries = 0;
         }
         Ok(())
     }

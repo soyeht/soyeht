@@ -29,11 +29,14 @@ impl State {
     pub fn follow_agent(&mut self, pane_id: &str, followed: bool) -> Option<Command> {
         let began = self.agents.get_mut(pane_id)?.set_followed(followed);
         self.settle_agent_windows();
+        let view = self.agents.get_mut(pane_id)?;
         if began {
-            self.agents.get_mut(pane_id)?.read_asked();
+            view.read_asked();
         }
+        let epoch = view.read_epoch();
         began.then(|| Command::LoadTranscript {
             pane_id: pane_id.to_owned(),
+            epoch,
         })
     }
 

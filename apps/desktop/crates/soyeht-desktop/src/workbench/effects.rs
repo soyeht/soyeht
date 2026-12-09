@@ -19,7 +19,7 @@ impl Workbench {
         let requests = effect.commands();
         if !requests.is_empty() {
             for command in requests {
-                self.send(command);
+                self.send_telling(command);
             }
             return;
         }
@@ -46,19 +46,22 @@ impl Workbench {
                 self.stage.reveal = Some(pane_id.clone());
                 self.focus_request = Some(pane_id);
             }
-            Effect::Send(command) => {
-                // A command the queue refuses never gets an answer: the replica is told, so that
-                // what waits for it is not stuck.
-                let failure = command.failure(&soyeht_client::Error::Busy);
-                if !self.send(command)
-                    && let Some(event) = failure
-                {
-                    let effects = self.state.apply(event);
-                    self.run_effects(effects);
-                }
-            }
+            Effect::Send(command) => self.send_telling(command),
             // Answered above.
             _ => {}
+        }
+    }
+
+    /// Queues a command. One the queue refuses never gets an answer: the replica is told, so that
+    /// what waits for it is not stuck (a message goes back to its composer, a read that something
+    /// follows is asked for again).
+    pub(crate) fn send_telling(&mut self, command: Command) {
+        let failure = command.failure(&soyeht_client::Error::Busy);
+        if !self.send(command)
+            && let Some(event) = failure
+        {
+            let effects = self.state.apply(event);
+            self.run_effects(effects);
         }
     }
 

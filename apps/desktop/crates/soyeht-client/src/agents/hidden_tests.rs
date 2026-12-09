@@ -64,7 +64,8 @@ fn the_growing_text_of_an_agent_in_a_workspace_nobody_shows_comes_with_the_reloa
     assert_eq!(
         state.refill_transcript("h"),
         Some(Command::LoadTranscript {
-            pane_id: "h".into()
+            pane_id: "h".into(),
+            epoch: 0,
         }),
         "what it missed is read once when it is shown"
     );
@@ -106,6 +107,7 @@ fn a_long_run_in_a_hidden_workspace_leaves_no_hole_when_it_is_shown() {
             items: (351..=450).map(item).collect(),
             next_cursor: Some("351".into()),
             newest: true,
+            epoch: 0,
         });
     }
     let seqs: Vec<u64> = state
