@@ -84,6 +84,8 @@ pub struct State {
     pub(crate) usage: Vec<UsageReading>,
     /// The avatar library and the avatar each workspace has.
     pub(crate) avatars: Avatars,
+    /// The avatar screen of a workspace, while it is open.
+    pub(crate) avatar_sheet: Option<crate::avatar_settings::Sheet>,
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
@@ -145,6 +147,7 @@ impl Default for State {
             attention: HashMap::new(),
             usage: Vec::new(),
             avatars: Avatars::default(),
+            avatar_sheet: None,
             harnesses: Vec::new(),
             harnesses_loaded: false,
             catalogues: HashMap::new(),
@@ -406,6 +409,7 @@ impl State {
                 self.pairing.apply(event);
                 Vec::new()
             }
+            Event::Avatar(event) => self.avatar_event(event),
             event @ (Event::ProjectTrust { .. } | Event::ProjectTrustFailed) => {
                 self.trust_event(event)
             }
@@ -773,6 +777,7 @@ fn screen_for(pane: &Pane) -> TerminalScreen {
     TerminalScreen::new(rows, cols)
 }
 
+mod avatar_settings;
 mod avatars;
 mod editor;
 mod effect;
