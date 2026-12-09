@@ -114,6 +114,14 @@ impl Prefs {
 impl Workbench {
     /// Preferences have just opened: the panels read what the engine holds, as the Mac's do when
     /// they appear.
+    /// The Voice panel opens, or a model changed: the models are looked at again, on a thread of their
+    /// own.
+    pub(crate) fn look_at_voice_models(&self) {
+        if let Some(models) = &self.voice_models {
+            models.refresh();
+        }
+    }
+
     pub(crate) fn begin_prefs(&mut self, cx: &mut Context<Self>) {
         self.send(Command::LoadHarnesses { rescan: false });
         let harnesses: Vec<String> = self

@@ -88,18 +88,11 @@ pub(crate) enum State {
 }
 
 /// One line of the panel.
-#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Row {
-    pub(crate) index: usize,
+    pub(crate) entry: &'static Entry,
     pub(crate) state: State,
     /// Why the last removal failed, until the next change.
     pub(crate) removal_failure: Option<String>,
-}
-
-impl Row {
-    pub(crate) fn entry(&self) -> &'static Entry {
-        &ENTRIES[self.index]
-    }
 }
 
 enum Phase {
@@ -162,8 +155,7 @@ impl VoiceModels {
         let failures = lock(&self.removal_failures);
         ENTRIES
             .iter()
-            .enumerate()
-            .map(|(index, entry)| {
+            .map(|entry| {
                 let id = entry.model.id;
                 let state = match jobs.get(id).map(|job| &job.phase) {
                     Some(Phase::Installing(fraction)) => State::Installing {
@@ -177,7 +169,7 @@ impl VoiceModels {
                     None => State::NotInstalled,
                 };
                 Row {
-                    index,
+                    entry,
                     state,
                     removal_failure: failures.get(id).cloned(),
                 }
@@ -204,11 +196,8 @@ impl VoiceModels {
         (self.wake)();
     }
 
-    /// Starts to install the model `index`, which is a press of its Install (or Retry) button.
-    pub(crate) fn install(self: &Arc<Self>, index: usize) {
-        let Some(entry) = ENTRIES.get(index) else {
-            return;
-        };
+    /// Starts to install the model `entry`, which is a press of its Install (or Retry) button.
+    pub(crate) fn install(self: &Arc<Self>, entry: &'static Entry) {
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut jobs = lock(&self.jobs);
@@ -237,22 +226,16 @@ impl VoiceModels {
         });
     }
 
-    /// Asks the install of the model `index` to stop after the file it is fetching.
-    pub(crate) fn cancel(&self, index: usize) {
-        let Some(entry) = ENTRIES.get(index) else {
-            return;
-        };
+    /// Asks the install of the model `entry` to stop after the file it is fetching.
+    pub(crate) fn cancel(&self, entry: &'static Entry) {
         if let Some(job) = lock(&self.jobs).get(entry.model.id) {
             job.cancel.store(true, Ordering::Relaxed);
         }
         (self.wake)();
     }
 
-    /// Takes the model `index` off the disk, and lets go of it when it is loaded.
-    pub(crate) fn remove(self: &Arc<Self>, index: usize) {
-        let Some(entry) = ENTRIES.get(index) else {
-            return;
-        };
+    /// Takes the model `entry` off the disk, and lets go of it when it is loaded.
+    pub(crate) fn remove(self: &Arc<Self>, entry: &'static Entry) {
         let models = Arc::clone(self);
         spawn("soyeht-voice-models-remove", move || {
             let model = entry.model;
@@ -473,7 +456,7 @@ mod tests {
             ]
         );
         // A press of Cancel is seen by the row at once.
-        models.cancel(1);
+        models.cancel(&ENTRIES[1]);
         assert!(matches!(
             models.rows()[1].state,
             State::Installing {

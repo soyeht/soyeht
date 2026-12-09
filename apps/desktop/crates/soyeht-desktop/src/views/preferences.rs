@@ -34,7 +34,7 @@ impl Workbench {
             Section::Harnesses => self.harnesses_page(palette, cx),
             Section::Usage => self.usage_page(palette, cx),
             Section::Skills => self.skills_page(palette, cx),
-            Section::Voice => self.voice_page(palette, cx),
+            Section::Voice => super::prefs_voice::voice_page(self, palette, cx),
         };
         let sidebar = self.sidebar(section, palette, cx);
         sheet::centered_layer()
