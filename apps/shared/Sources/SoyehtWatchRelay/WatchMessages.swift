@@ -293,6 +293,19 @@ public struct WatchAck: Codable, Equatable, Sendable {
   public static let accepted = WatchAck(ok: true)
 
   public static func refused(_ code: String) -> WatchAck { WatchAck(ok: false, code: code) }
+
+  /// The codes of contract 21 section 5.
+  public enum Code {
+    public static let helloNeeded = "hello_needed"
+    public static let unsupportedVersion = "unsupported_version"
+    public static let unknownKind = "unknown_kind"
+    public static let malformed = "malformed"
+    public static let unknownWorkspace = "unknown_workspace"
+    public static let unknownRequest = "unknown_request"
+    public static let engineOffline = "engine_offline"
+    public static let noFace = "no_face"
+    public static let refused = "refused"
+  }
 }
 
 /// Every message of the relay. The kinds the watch sends come first, then the phone's.

@@ -159,7 +159,8 @@ for a watch that did not send `hello`, and it stops when the session ends (secti
   it joins when a measurement on a watch says it plays, as a codec name in `hello` that the phone sends only when
   it is named there.
 - **Flow.** The phone keeps at most `watchSentencesAhead` sentences sent and not yet `speechPlayed`: a long reply
-  does not fill the watch. The watch sends `speechPlayed` for a sentence when it ends, or when it drops it.
+  does not fill the watch. The watch sends `speechPlayed` for a sentence when it ends, when it drops it, and at once for a
+  sentence that came with no audio.
 - **Putting it together.** The watch opens a sentence when it reads `sentence` with a `speech`, and closes it when all
   its chunks have come (`complete`), or when a chunk does not fit its place (`dropped`), or when
   `watchSpeechChunkWaitMs` goes by with no chunk (`dropped`). A chunk that arrives twice changes nothing and one for a
@@ -198,10 +199,10 @@ The phone holds the avatar's package (ADR 0166 section 6). The relay does not re
 The state of a workspace carries the question the agent waits on, when there is one, with the answers the engine
 offers. The watch shows the title, a short detail and one button for each option. `permissionAnswer` answers it as
 the phone's own answer does. A `state` without a question closes the one the watch shows (answered on the phone or the
-Mac, or expired). A question the watch cannot show in full (more options than it takes, a long file change) is shown
-with what fits, and the phone shows the whole of it: a person is never asked to approve what they were not shown, so
-the phone's answer is the one for anything the watch could not show completely. The watch does not offer the answer
-for such a question.
+Mac, or expired). A person is never asked to approve what the watch could not show: the phone sends the question only when all of
+it fits (the title, the detail with the command the agent wants to run, at most `watchAskOptionsMax` options, each
+name within its limit, and no file changes or omitted preview). Otherwise `ask` is absent and the `notice` says that a
+question waits on the phone, which shows the whole of it.
 
 ## 10. The workspaces
 

@@ -1,0 +1,94 @@
+import Foundation
+import SoyehtProtocol
+import SoyehtWatchRelay
+
+/// The face packages of the phone as bundles ready to transfer (contract 21 section 8). A bundle
+/// is made again only when the files of its folder changed, and it is made off the main thread.
+actor WatchFaceLibrary {
+  struct Entry: Equatable, Sendable {
+    let faceId: String
+    let bytes: Int
+    let url: URL
+    let signature: String
+  }
+
+  private var entries: [String: Entry] = [:]
+  private let directory: URL
+
+  init(
+    directory: URL = FileManager.default.temporaryDirectory
+      .appending(path: "soyeht-watch-faces", directoryHint: .isDirectory)
+  ) {
+    self.directory = directory
+  }
+
+  /// The bundle of the package in `folder`, or nil when the folder is not one the relay may send
+  /// (a link, too many files or bytes, a path the bundle refuses, a file that cannot be read).
+  func entry(avatarId: String, folder: URL) -> Entry? {
+    guard let found = Self.files(in: folder) else {
+      entries[avatarId] = nil
+      return nil
+    }
+    let signature = found.map { "\($0.path):\($0.size):\($0.modified)" }.joined(separator: "|")
+    if let held = entries[avatarId], held.signature == signature { return held }
+    do {
+      let bundle = try WatchFaceBundle.pack(
+        try found.map { WatchFaceFile(path: $0.path, bytes: try Data(contentsOf: $0.url)) })
+      let faceId = WatchFaceBundle.id(of: bundle)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let url = directory.appending(path: faceId + ".bundle")
+      if !FileManager.default.fileExists(atPath: url.path) { try bundle.write(to: url) }
+      let made = Entry(faceId: faceId, bytes: bundle.count, url: url, signature: signature)
+      entries[avatarId] = made
+      return made
+    } catch {
+      ClientDiagnostics.reportOnce("watch_face_bundle_failed", key: avatarId, error: error)
+      entries[avatarId] = nil
+      return nil
+    }
+  }
+
+  /// The bundle with this id, when the library made it.
+  func entry(faceId: String) -> Entry? { entries.values.first { $0.faceId == faceId } }
+
+  private struct Found {
+    let path: String
+    let url: URL
+    let size: Int
+    let modified: Double
+  }
+
+  /// The regular files of the folder, by path; nil when it holds a link, or too much.
+  private static func files(in folder: URL) -> [Found]? {
+    let base = folder.resolvingSymlinksInPath()
+    let keys: [URLResourceKey] = [
+      .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey,
+    ]
+    guard
+      let walk = FileManager.default.enumerator(
+        at: base, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
+    else { return nil }
+    var found: [Found] = []
+    var total = 0
+    for case let url as URL in walk {
+      let values: URLResourceValues
+      do { values = try url.resourceValues(forKeys: Set(keys)) } catch {
+        // A file that cannot be read is a package that cannot be sent; the folder is not offered.
+        return nil
+      }
+      if values.isSymbolicLink == true { return nil }
+      guard values.isRegularFile == true else { continue }
+      let size = values.fileSize ?? 0
+      total += size
+      guard found.count < ClientPolicy.watchFaceFilesMax, total <= ClientPolicy.watchFaceBytes
+      else { return nil }
+      let relative = url.resolvingSymlinksInPath().pathComponents
+        .dropFirst(base.pathComponents.count).joined(separator: "/")
+      found.append(
+        Found(
+          path: relative, url: url, size: size,
+          modified: values.contentModificationDate?.timeIntervalSince1970 ?? 0))
+    }
+    return found.sorted { $0.path < $1.path }
+  }
+}
