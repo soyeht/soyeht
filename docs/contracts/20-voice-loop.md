@@ -458,7 +458,15 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   microphone, so the Apple rules for a foreign capture have no counterpart here.
 - **The same waits.** A voice that finishes after the person began to talk is held with its audio and is not made
   again; the voice works on the sentence after the one playing; a sentence that cannot be made is reported and the
-  next one is spoken; a thread that cannot start ends the sentence with a failure and does not hang the loop;
+  next one is spoken; a worker that fails does not hang the loop, and says so, each in its own words: a voice that panics ends the
+  sentence ("The voice stopped while making a sentence.") and the next one is spoken; a voice's thread that cannot
+  start ends it ("The voice could not start."); an end-of-turn model that panics, or whose thread cannot start,
+  is a check that failed to answer, so the turn ends at the pause ("The end-of-turn check stopped unexpectedly."
+  and "The end-of-turn check could not start."); a recognizer of this app that panics is a recognizer that failed
+  ("The recognizer stopped unexpectedly.", and the loop takes what it had heard); and the loop's own thread
+  dying leaves the loop off ("The voice stopped unexpectedly."). A panic is caught by Rust's own means
+  (`crash::caught`) and logged by its kind (`voice.work_panicked`, the work), never its message; a native
+  abort in a library ends the process, which no guard can prevent;
   `stop` does not cancel the agent's work; a microphone that delivers nothing for `watchdogMs` (or nothing at all
   for `firstBufferMs` of the start) ends the loop with the reason, and a wake of the loop that is two beats late or
   more (a beat is a third of `watchdogMs`) starts the count again, in full (the machine's own sleep is not the

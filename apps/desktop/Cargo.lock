@@ -5613,6 +5613,7 @@ dependencies = [
  "icu_properties",
  "serde_json",
  "soyeht-client",
+ "soyeht-platform",
  "soyeht-protocol",
 ]
 
