@@ -7,6 +7,9 @@ import SoyehtWatchRelay
 extension WatchRelay {
   /// The reply to a message of the watch.
   func handle(_ envelope: WatchEnvelope) async -> WatchEnvelope? {
+    // The phone's engine client may be asleep (the app is in the background and a watch woke
+    // it): it is resumed, and the background time of the app is asked for again.
+    wake?()
     let message: WatchMessage
     do {
       message = try WatchMessage(envelope: envelope)
@@ -25,6 +28,7 @@ extension WatchRelay {
     guard peers[session] != nil else {
       return ack(.refused(WatchAck.Code.helloNeeded), to: envelope)
     }
+    transport.keepAwake(true)
     peers[session]?.heardAtMs = now()
     guard peers[session]?.inbound.admit(envelope, message) == true else {
       return ack(.accepted, to: envelope)  // a late one of a kind whose latest word has won
@@ -33,7 +37,7 @@ extension WatchRelay {
     case .select(let value): return await select(value.workspaceId, session, envelope)
     case .prompt(let value): return await prompt(value, session, envelope)
     case .stop(let value): return stop(value.workspaceId, envelope)
-    case .permissionAnswer(let value): return await answer(value, envelope)
+    case .permissionAnswer(let value): return await answer(value, session, envelope)
     case .faceRequest(let value): return await requestFace(value.faceId, session, envelope)
     case .speechPlayed(let value):
       peers[session]?.speech.played(value.n)
@@ -53,11 +57,11 @@ extension WatchRelay {
   private func reply(_ message: WatchMessage, to envelope: WatchEnvelope) -> WatchEnvelope? {
     let version = peers[envelope.session]?.version ?? ClientPolicy.watchVersion
     var sequence: Int?
-    if message.isLatestWins { sequence = peers[envelope.session]?.outbound.next() }
+    if message.orderKey != nil { sequence = peers[envelope.session]?.outbound.next() }
     do {
       return try message.envelope(version: version, session: envelope.session, sequence: sequence)
     } catch {
-      ClientDiagnostics.reportOnce("watch_reply_failed", key: envelope.kind, error: error)
+      WatchLog.failure("watch_reply_failed", error)
       return nil
     }
   }
@@ -83,7 +87,7 @@ extension WatchRelay {
       end(oldest)
     }
     let list = await makeList()
-    let selected = [lastSelected[hello.watchId], list.workspaces.first?.workspaceId]
+    let selected = [lastSelected.value(for: hello.watchId), list.workspaces.first?.workspaceId]
       .compactMap { $0 }.first { id in list.workspaces.contains { $0.workspaceId == id } }
     peers[envelope.session] = Peer(
       watchId: hello.watchId, session: envelope.session, version: agreed, codec: codec,
@@ -96,7 +100,8 @@ extension WatchRelay {
       .welcome(
         WatchWelcome(
           version: agreed, codec: codec, engine: list.engine, workspaces: list.workspaces,
-          selected: selected, state: selected.flatMap(state(of:)))), to: envelope)
+          selected: selected, state: selected.flatMap(state(of:)),
+          reply: selected.flatMap { feeds[$0]?.latest }, more: list.more)), to: envelope)
   }
 
   func end(_ session: String) {
@@ -108,17 +113,19 @@ extension WatchRelay {
       transport.keepAwake(false)
       sweeper?.cancel()
       sweeper = nil
+      onIdle?()
     }
   }
 
   /// The sessions that have said nothing for `watchIdleMs` are over (contract 21 section 11).
   func sweep() {
-    for (session, peer) in peers where now() - peer.heardAtMs >= ClientPolicy.watchIdleMs {
+    for (session, peer) in peers
+    where now() - peer.heardAtMs >= Int64(ClientPolicy.watchIdleMs) {
       end(session)
     }
   }
 
-  private func watchIdle() {
+  func watchIdle() {
     guard sweeper == nil else { return }
     sweeper = Task { [weak self, sleep] in
       while true {
@@ -140,11 +147,19 @@ extension WatchRelay {
     }
     let before = peers[session]?.selected
     peers[session]?.selected = workspaceId
-    if let watchId = peers[session]?.watchId { lastSelected[watchId] = workspaceId }
+    if let watchId = peers[session]?.watchId { lastSelected.store(workspaceId, for: watchId) }
     if before != workspaceId {
+      // What was waiting to be said for the workspace left is not said for the one shown now.
+      if let upTo = peers[session]?.speech.stop(), upTo > 0 {
+        Task { _ = await send(.speechStop(WatchSpeechStop(upTo: upTo)), to: session) }
+      }
       if let before, !peers.values.contains(where: { $0.selected == before }) { unfollow(before) }
       follow(workspaceId)
       refresh()
+    }
+    // The workspace now shown has a reply of its own: its text is told after the answer.
+    if let latest = feeds[workspaceId]?.latest {
+      Task { _ = await send(.reply(latest), to: session) }
     }
     return state(of: workspaceId).flatMap { reply(.state($0), to: envelope) } ?? unknown(envelope)
   }
@@ -155,31 +170,52 @@ extension WatchRelay {
 
   /// The host and the pane of the avatar of a workspace, when the phone has one.
   private func target(of workspaceId: String) -> (any WatchRelayHost, String)? {
-    host?.session(forWorkspace: workspaceId).flatMap { session in host.map { ($0, session.paneId) }
+    host?.session(forWorkspace: workspaceId).flatMap { session in
+      host.map { ($0, session.paneId) }
     }
+  }
+
+  /// Does `work` once for a key of a watch: a repeat of it, while it runs or after it succeeded,
+  /// gets the same answer; one that failed is tried again by its repeat.
+  private func once(
+    _ scope: String, _ key: String, _ work: @escaping @MainActor () async -> WatchAck
+  ) async -> WatchAck {
+    if let running = outcomes[scope]?.value(for: key) { return await running.value }
+    let task = Task { await work() }
+    if outcomes[scope] == nil {
+      outcomeScopes.append(scope)
+      if outcomeScopes.count > ClientPolicy.watchPeersMax * 2 {
+        outcomes[outcomeScopes.removeFirst()] = nil
+      }
+    }
+    outcomes[scope, default: WatchRecent()].store(task, for: key)
+    let result = await task.value
+    if !result.ok { outcomes[scope]?.remove(key) }
+    return result
   }
 
   private func prompt(_ value: WatchPrompt, _ session: String, _ envelope: WatchEnvelope) async
     -> WatchEnvelope?
   {
-    guard let (host, pane) = target(of: value.workspaceId) else { return unknown(envelope) }
+    guard let (host, pane) = target(of: value.workspaceId), let watchId = peers[session]?.watchId
+    else { return unknown(envelope) }
     guard host.engine == .online else {
       return ack(.refused(WatchAck.Code.engineOffline), to: envelope)
     }
-    // A prompt the phone has taken is not sent again when the watch repeats it.
-    guard peers[session]?.prompts.insert(value.key) == true else {
-      return ack(.accepted, to: envelope)
+    // A prompt the phone has taken is not sent again when the watch repeats it, even in a new
+    // session of the same watch.
+    let result = await once(watchId + "/prompt", value.key) { [self] in
+      do {
+        try await host.submit(value.text, to: pane)
+        notices[value.workspaceId] = nil
+        return .accepted
+      } catch {
+        notices[value.workspaceId] = error.localizedDescription
+        refresh()
+        return .refused(WatchAck.Code.refused)
+      }
     }
-    do {
-      try await host.submit(value.text, to: pane)
-      notices[value.workspaceId] = nil
-      return ack(.accepted, to: envelope)
-    } catch {
-      peers[session]?.prompts.remove(value.key)
-      notices[value.workspaceId] = error.localizedDescription
-      refresh()
-      return ack(.refused(WatchAck.Code.refused), to: envelope)
-    }
+    return ack(result, to: envelope)
   }
 
   private func stop(_ workspaceId: String, _ envelope: WatchEnvelope) -> WatchEnvelope? {
@@ -193,40 +229,49 @@ extension WatchRelay {
     return ack(.accepted, to: envelope)
   }
 
-  private func answer(_ value: WatchPermissionAnswer, _ envelope: WatchEnvelope) async
-    -> WatchEnvelope?
+  private func answer(_ value: WatchPermissionAnswer, _ session: String, _ envelope: WatchEnvelope)
+    async -> WatchEnvelope?
   {
-    guard let (host, pane) = target(of: value.workspaceId) else { return unknown(envelope) }
-    guard let request = host.permission(of: pane), request.requestId == value.requestId,
-      request.options.contains(where: { $0.optionId == value.optionId })
-    else { return ack(.refused(WatchAck.Code.unknownRequest), to: envelope) }
-    do {
-      try await host.answerPermission(
-        paneId: pane, requestId: value.requestId, optionId: value.optionId)
-      return ack(.accepted, to: envelope)
-    } catch {
-      return ack(.refused(WatchAck.Code.refused), to: envelope)
+    guard let (host, pane) = target(of: value.workspaceId), let watchId = peers[session]?.watchId
+    else { return unknown(envelope) }
+    let result = await once(watchId + "/answer", value.requestId) {
+      guard host.engine == .online else { return .refused(WatchAck.Code.engineOffline) }
+      // Only a question the watch was sent (and could show in full) is answered from it.
+      guard let request = host.permission(of: pane), request.requestId == value.requestId,
+        Self.ask(request) != nil,
+        request.options.contains(where: { $0.optionId == value.optionId })
+      else { return .refused(WatchAck.Code.unknownRequest) }
+      do {
+        try await host.answerPermission(
+          paneId: pane, requestId: value.requestId, optionId: value.optionId)
+        return .accepted
+      } catch {
+        WatchLog.failure("watch_answer_failed", error)
+        return .refused(WatchAck.Code.refused)
+      }
     }
+    return ack(result, to: envelope)
   }
 
   private func requestFace(_ faceId: String, _ session: String, _ envelope: WatchEnvelope) async
     -> WatchEnvelope?
   {
-    guard let face = await library.entry(faceId: faceId),
-      let avatarId = lastList?.workspaces.first(where: { $0.faceId == faceId })?.avatarId
-    else { return ack(.refused(WatchAck.Code.noFace), to: envelope) }
-    // A request for a face already queued adds nothing, until the wait for it is long over.
-    let asked = faceRequests[faceId]
-    if asked == nil || now() - (asked ?? 0) >= ClientPolicy.watchIdleMs {
-      faceRequests[faceId] = now()
+    guard let face = await library.entry(faceId: faceId) else {
+      return ack(.refused(WatchAck.Code.noFace), to: envelope)
+    }
+    // A request for a face whose transfer has not ended adds nothing.
+    if transfers.insert(faceId).inserted {
       do {
         transport.transfer(
           file: face.url,
-          try WatchMessage.face(WatchFace(faceId: faceId, avatarId: avatarId, bytes: face.bytes))
-            .envelope(
-              version: peers[session]?.version ?? ClientPolicy.watchVersion, session: session))
+          try WatchMessage.face(
+            WatchFace(faceId: faceId, avatarId: face.avatarId, bytes: face.bytes)
+          )
+          .envelope(
+            version: peers[session]?.version ?? ClientPolicy.watchVersion, session: session))
       } catch {
-        ClientDiagnostics.reportOnce("watch_face_failed", key: faceId, error: error)
+        transfers.remove(faceId)
+        WatchLog.failure("watch_face_failed", error)
         return ack(.refused(WatchAck.Code.refused), to: envelope)
       }
     }
@@ -236,7 +281,7 @@ extension WatchRelay {
   // MARK: The avatars the watches show
 
   /// The replies of a workspace are followed while a watch shows it.
-  private func follow(_ workspaceId: String) {
+  func follow(_ workspaceId: String) {
     guard feeds[workspaceId] == nil, let host, let session = host.session(forWorkspace: workspaceId)
     else { return }
     let feed = WatchRelayFeed(
@@ -248,8 +293,18 @@ extension WatchRelay {
     feeds[workspaceId] = feed
   }
 
-  private func unfollow(_ workspaceId: String) {
+  func unfollow(_ workspaceId: String) {
     feeds.removeValue(forKey: workspaceId)?.close()
+  }
+
+  /// A pane that was closed or given another avatar has another conversation; the feeds that
+  /// read the old one follow the new.
+  func refollow() {
+    for (workspaceId, feed) in feeds where host?.session(forWorkspace: workspaceId) !== feed.session
+    {
+      unfollow(workspaceId)
+    }
+    for workspaceId in Set(peers.values.compactMap(\.selected)) { follow(workspaceId) }
   }
 
   /// A sentence goes to the watch that sent the latest message of those that show the workspace.

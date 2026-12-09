@@ -68,7 +68,4 @@ public struct WatchRecent<Value: Sendable>: Sendable {
     keys.removeAll { $0 == key }
     values[key] = nil
   }
-
-  /// Forgets `key`: the message it named did not succeed, and its repeat is to be tried.
-  public mutating func remove(_ key: String) { keys.removeAll { $0 == key } }
 }

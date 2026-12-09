@@ -18,8 +18,7 @@ import SoyehtWatchRelay
     var selected: String?
     var outbound = WatchSequencer()
     var inbound: WatchInbound
-    var prompts = WatchRecentKeys()
-    var heardAtMs: Int
+    var heardAtMs: Int64
     var speech = WatchSpeechFlow()
   }
 
@@ -27,27 +26,43 @@ import SoyehtWatchRelay
   var host: (any WatchRelayHost)?
   var faces: any WatchFaceSource
   var speech: any WatchSpeechSource
-  let library = WatchFaceLibrary()
-  let now: @MainActor () -> Int
+  let library: WatchFaceLibrary
+  let now: @MainActor () -> Int64
   let sleep: @Sendable (Int) async throws -> Void
   var peers: [String: Peer] = [:]
   var feeds: [String: WatchRelayFeed] = [:]
   /// What each watch showed last, so the next `welcome` starts there.
-  var lastSelected: [String: String] = [:]
+  var lastSelected = WatchRecent<String>(capacity: ClientPolicy.watchPeersMax * 4)
   var notices: [String: String] = [:]
-  var faceRequests: [String: Int] = [:]
+  /// What the watches' commands that name themselves did, by watch (contract 21 section 4).
+  var outcomes: [String: WatchRecent<Task<WatchAck, Never>>] = [:]
+  var outcomeScopes: [String] = []
+  /// The face transfers that have not ended.
+  var transfers: Set<String> = []
   var lastList: WatchWorkspaceList?
+  var publishing = false
+  var publishAgain = false
   var lastStates: [String: WatchState] = [:]
   var lastEngine: WatchEngineStatus?
   var lastWorkspaces: [WatchRelayWorkspace] = []
   var sweeper: Task<Void, Never>?
   var armed = 0
 
+  /// The app resumes its engine client: a message of a watch arrived and the client may be asleep.
+  public var wake: (@MainActor () -> Void)?
+  /// The last watch has gone: the app may stop its engine client again if it is in the background.
+  public var onIdle: (@MainActor () -> Void)?
+
+  /// Whether a watch is being served.
+  public var hasSessions: Bool { !peers.isEmpty }
+
   init(
     transport: any WatchTransport, host: (any WatchRelayHost)?, faces: any WatchFaceSource,
-    speech: any WatchSpeechSource, now: @escaping @MainActor () -> Int = WatchRelay.uptimeMs,
-    sleep: @escaping @Sendable (Int) async throws -> Void = WatchRelay.pause
+    speech: any WatchSpeechSource, now: @escaping @MainActor () -> Int64 = WatchRelay.uptimeMs,
+    sleep: @escaping @Sendable (Int) async throws -> Void = WatchRelay.pause,
+    faceDirectory: URL? = nil
   ) {
+    library = faceDirectory.map { WatchFaceLibrary(directory: $0) } ?? WatchFaceLibrary()
     self.transport = transport
     self.host = host
     self.faces = faces
@@ -55,6 +70,8 @@ import SoyehtWatchRelay
     self.now = now
     self.sleep = sleep
     transport.receive = { [weak self] in await self?.handle($0) }
+    transport.onReachabilityChange = { [weak self] in self?.reachabilityChanged() }
+    transport.onTransferFinished = { [weak self] in self?.transferFinished($0) }
     if host != nil { refresh() }
   }
 
@@ -70,12 +87,14 @@ import SoyehtWatchRelay
     (speech as? KitWatchSpeech)?.client = client
     faces = AvatarVoiceKit.installed.faces
     host = client.map { AvatarClientHost($0) }
-    for session in Array(peers.keys) where host == nil { end(session) }
-    armed += 1
+    if host == nil { for session in Array(peers.keys) { end(session) } }
+    for workspaceId in Array(feeds.keys) { unfollow(workspaceId) }
     refresh()
   }
 
-  nonisolated static func uptimeMs() -> Int { Int(ProcessInfo.processInfo.systemUptime * 1000) }
+  nonisolated static func uptimeMs() -> Int64 {
+    Int64(ProcessInfo.processInfo.systemUptime * 1000)
+  }
 
   nonisolated static func pause(_ milliseconds: Int) async throws {
     try await Task.sleep(for: .milliseconds(milliseconds))
@@ -111,6 +130,7 @@ import SoyehtWatchRelay
           self.refresh()
         }
       })
+    refollow()
     for (workspaceId, state) in current.states where lastStates[workspaceId] != state {
       broadcast(.state(state), workspaceId: workspaceId)
     }
@@ -126,8 +146,9 @@ import SoyehtWatchRelay
     guard let host, let session = host.session(forWorkspace: workspaceId) else { return nil }
     let request = host.permission(of: session.paneId)
     let ask = request.flatMap(Self.ask)
-    // A question the watch cannot show in full waits for the phone, and the watch is told so.
-    let notice = notices[workspaceId] ?? (request != nil && ask == nil ? Self.askOnPhone : nil)
+    // A question the watch cannot show in full waits for the phone, and the watch is told so
+    // before anything else is.
+    let notice = request != nil && ask == nil ? Self.askOnPhone : notices[workspaceId]
     return WatchState(
       workspaceId: workspaceId, working: host.activePrompt(of: session.paneId) != nil,
       notice: notice.map { WatchText.head($0, ClientPolicy.watchNoticeChars) }, ask: ask)
@@ -136,14 +157,20 @@ import SoyehtWatchRelay
   static let askOnPhone = "A question waits on your iPhone."
 
   /// The question as the watch can show it in whole, or nil: a person is not asked to approve
-  /// what the watch could not show (contract 21 section 9).
+  /// what the watch could not show (contract 21 section 9). Everything that says what is asked
+  /// (the command, the target, the details, the arguments) goes into the detail, and a question
+  /// whose detail does not fit, or that has file changes, stays on the phone.
   static func ask(_ request: PermissionRequest) -> WatchPermissionAsk? {
     let shown = request.presentation
     guard shown.map({ $0.fileChanges.isEmpty && !$0.previewOmitted }) ?? true,
       (1...ClientPolicy.watchAskOptionsMax).contains(request.options.count)
     else { return nil }
-    let detail = [shown?.command, request.detail].compactMap { $0 }.filter { !$0.isEmpty }
-      .joined(separator: " ")
+    let parts =
+      [shown?.command, shown?.targetPath]
+      + (shown?.executionDetails ?? [])
+      + (shown?.toolArguments ?? []).map { "\($0.name)=\($0.value)" }
+      + [request.detail]
+    let detail = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
     let options = request.options.map {
       WatchPermissionOption(optionId: $0.optionId, kind: $0.kind.rawValue, name: $0.name)
     }
@@ -155,12 +182,15 @@ import SoyehtWatchRelay
       requestId: request.requestId, title: request.title, detail: detail, options: options)
   }
 
+  /// The workspaces with an avatar, cut to what the watch takes before anything is made of them
+  /// (a face bundle is hashed only for a workspace that is listed).
   func makeList() async -> WatchWorkspaceList {
+    let all = (host?.avatarWorkspaces() ?? []).filter {
+      WatchText.length($0.workspaceId) <= ClientPolicy.watchIdChars
+        && WatchText.length($0.avatarId) <= ClientPolicy.watchIdChars
+    }
     var entries: [WatchWorkspace] = []
-    for workspace in (host?.avatarWorkspaces() ?? [])
-    where WatchText.length(workspace.workspaceId) <= ClientPolicy.watchIdChars
-      && WatchText.length(workspace.avatarId) <= ClientPolicy.watchIdChars
-    {
+    for workspace in all.prefix(ClientPolicy.watchWorkspacesMax) {
       let face =
         if let folder = faces.faceFolder(for: workspace.avatarId) {
           await library.entry(avatarId: workspace.avatarId, folder: folder)
@@ -173,22 +203,53 @@ import SoyehtWatchRelay
           name: WatchText.head(workspace.name, ClientPolicy.watchNameChars),
           avatarId: workspace.avatarId, faceId: face?.faceId, faceBytes: face?.bytes))
     }
-    return WatchWorkspaceList(
-      engine: host?.engine ?? .unpaired,
-      workspaces: Array(entries.prefix(ClientPolicy.watchWorkspacesMax)))
+    await library.keep(avatars: Set(entries.map(\.avatarId)))
+    return fitted(
+      WatchWorkspaceList(
+        engine: host?.engine ?? .unpaired, workspaces: entries,
+        more: all.count > entries.count ? true : nil))
   }
 
-  /// The list goes to the application context and to every watch being served.
-  func publishList() async {
-    let list = await makeList()
-    guard list != lastList else { return }
-    lastList = list
-    do {
-      transport.publish(try WatchMessage.workspaces(list).envelope(session: Self.contextSession))
-    } catch {
-      ClientDiagnostics.reportOnce("watch_context_failed", key: "list", error: error)
+  /// The list as it fits in one message: the names are bounded, but a long list of long ids may
+  /// not, and then it loses its tail and says that there is more.
+  private func fitted(_ list: WatchWorkspaceList) -> WatchWorkspaceList {
+    var list = list
+    while !list.workspaces.isEmpty {
+      do {
+        _ = try WatchMessage.workspaces(list).envelope(session: Self.contextSession)
+        return list
+      } catch WatchRelayError.tooLarge {
+        list.workspaces.removeLast()
+        list.more = true
+      } catch {
+        return list
+      }
     }
-    for session in peers.keys { Task { _ = await send(.workspaces(list), to: session) } }
+    return list
+  }
+
+  /// The list goes to the application context and to every watch being served, one publication
+  /// at a time: one asked for while another is made is made after it, from what is then true.
+  func publishList() async {
+    guard transport.hasWatchApp else { return }
+    if publishing {
+      publishAgain = true
+      return
+    }
+    publishing = true
+    repeat {
+      publishAgain = false
+      let list = await makeList()
+      guard list != lastList else { continue }
+      lastList = list
+      do {
+        transport.publish(try WatchMessage.workspaces(list).envelope(session: Self.contextSession))
+      } catch {
+        WatchLog.failure("watch_context_failed", error)
+      }
+      for session in peers.keys { Task { _ = await send(.workspaces(list), to: session) } }
+    } while publishAgain
+    publishing = false
   }
 
   static let contextSession = "context"
@@ -203,7 +264,7 @@ import SoyehtWatchRelay
   @discardableResult
   func send(_ message: WatchMessage, to session: String) async -> Bool {
     guard transport.isReachable, var peer = peers[session] else { return false }
-    let sequence = message.isLatestWins ? peer.outbound.next() : nil
+    let sequence = message.orderKey != nil ? peer.outbound.next() : nil
     peers[session] = peer
     do {
       let envelope = try message.envelope(
@@ -211,8 +272,27 @@ import SoyehtWatchRelay
       _ = try await transport.send(envelope)
       return true
     } catch {
-      ClientDiagnostics.reportOnce("watch_send_failed", key: session, error: error)
+      WatchLog.failure("watch_send_failed", error)
       return false
     }
+  }
+
+  /// The watch's app became reachable again: it is told what is true now, since what was said while
+  /// it was away did not reach it.
+  func reachabilityChanged() {
+    guard transport.isReachable else { return }
+    for (session, peer) in peers {
+      guard let workspaceId = peer.selected else { continue }
+      if let state = state(of: workspaceId) {
+        Task { _ = await send(.state(state), to: session) }
+      }
+      if let latest = feeds[workspaceId]?.latest {
+        Task { _ = await send(.reply(latest), to: session) }
+      }
+    }
+  }
+
+  func transferFinished(_ file: URL) {
+    transfers.remove(file.deletingPathExtension().lastPathComponent)
   }
 }

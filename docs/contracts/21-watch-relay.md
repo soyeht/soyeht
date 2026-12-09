@@ -119,7 +119,7 @@ watch answers each with an `ack` the phone does not wait on beyond the call.
 
 | Kind | Fields | Meaning | Limits |
 | --- | --- | --- | --- |
-| `welcome` | `version`, `codec`, `engine`, `workspaces`, `selected`, `state` | the answer to `hello`: the version and the audio codec agreed (the first of the watch's list that the phone makes), whether the engine is reachable, the workspaces that have an avatar, the one shown and its state | |
+| `welcome` | `version`, `codec`, `engine`, `workspaces`, `more`, `selected`, `state`, `reply` | the answer to `hello`: the version and the audio codec agreed (the first of the watch's list that the phone makes), whether the engine is reachable, the workspaces that have an avatar, the one shown, its state and the text of its latest reply | |
 | `workspaces` | `engine`, `workspaces` | the list changed (a workspace opened, closed or got another avatar, the engine was lost or came back). Also the application context | `watchWorkspacesMax` entries, and `more` is true when the phone has others it did not list; each: `workspaceId`, `name` (`watchNameChars`), `avatarId`, `faceId` and `faceBytes` when the phone holds a package |
 | `state` | `workspaceId`, `working`, `notice`, `ask` | what the workspace's agent is doing, a failure in words, and the question it waits on | `watchNoticeChars`; the question: `requestId`, `title` (`watchAskTitleChars`), `detail` (`watchAskDetailChars`), 1 to `watchAskOptionsMax` options, each `optionId`, `kind`, `name` (`watchAskOptionChars`) |
 | `reply` | `workspaceId`, `replyId`, `text`, `clipped`, `final` | the text of the agent's latest reply as it grows: the whole of it so far, as the voice would say it (its speech text), not what is new | the end of the text when it is longer than `watchReplyChars` (the cut starts at a whole word), and `clipped` says so |
@@ -211,8 +211,9 @@ The state of a workspace carries the question the agent waits on, when there is 
 offers. The watch shows the title, a short detail and one button for each option. `permissionAnswer` answers it as
 the phone's own answer does. A `state` without a question closes the one the watch shows (answered on the phone or the
 Mac, or expired). A person is never asked to approve what the watch could not show: the phone sends the question only when all of
-it fits (the title, the detail with the command the agent wants to run, at most `watchAskOptionsMax` options, each
-name within its limit, and no file changes or omitted preview). Otherwise `ask` is absent and the `notice` says that a
+it fits (the title; the detail, which holds the command the agent wants to run, the target path, the execution details
+and the tool's arguments as well as the engine's own detail; at most `watchAskOptionsMax` options, each name within its
+limit; and no file changes or omitted preview). The phone answers an answer only for a question it sent in that form. Otherwise `ask` is absent and the `notice` says that a
 question waits on the phone, which shows the whole of it.
 
 ## 10. The workspaces
@@ -229,13 +230,16 @@ numbers are measured in W0 (section 16):
 
 - A message of the watch wakes the phone's app, which answers it. `hello` and every command are such messages. The
   phone does not wake the watch, and does not queue a sentence for a watch that cannot be reached.
-- While a session is on the phone holds a background task for it, released at `bye` and after `watchIdleMs` with no
-  message from the watch. The watch sends `ping` each `watchKeepAliveMs` while it shows the conversation, and every
+- While a session is on the phone holds a background task for it, asked for again with every message (a task the system
+  ended is begun again), and released at `bye` and after `watchIdleMs` with no message from the watch. The watch sends `ping` each `watchKeepAliveMs` while it shows the conversation, and every
   `ping` answers, which wakes the phone again if it was suspended.
-- The engine connection of the phone is its own: it connects when the phone's app runs, as it does for the phone's
-  screen. The phone's own stop of the connection when it goes to the background still applies; a message of the watch
-  that arrives then wakes the app, which resumes (and sends `welcome` with the state it found, and then the reply that
-  is current if there is one).
+- The engine connection of the phone is its own, and the phone's app does not keep it in the background for the phone's
+  own screen. A message of a watch resumes it (and a launch by the watch, with no screen, loads the credential and
+  connects), and the connection is stopped again when the last watch session ends while the app is in the background.
+  So that a locked phone can read its credential, the Keychain class is `AfterFirstUnlockThisDeviceOnly`
+  (ADR 0177). The message that wakes the phone is answered with the state it finds, which may be "the computer is not
+  reachable" until the connection is up; the phone then tells the watch the state and the current reply as they
+  come, and again when the watch's app becomes reachable after being away.
 - When the phone cannot answer (suspended, off, out of range) the watch's call fails: the watch shows the still face
   with "iPhone not reachable", keeps what the person typed, and tries again on the next `ping` and the person's next
   action. It does not retry in a loop.

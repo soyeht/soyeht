@@ -10,6 +10,10 @@ import Testing
 /// The phone's side of the watch relay against fakes of its three seams (contract 21).
 @MainActor private final class RelayLink: WatchTransport {
   var isReachable = true
+  var hasWatchApp = true
+  var failing = false
+  var onReachabilityChange: (@MainActor () -> Void)?
+  var onTransferFinished: (@MainActor (URL) -> Void)?
   var receive: (@MainActor (WatchEnvelope) async -> WatchEnvelope?)?
   var sent: [WatchMessage] = []
   var published: [WatchMessage] = []
@@ -17,6 +21,7 @@ import Testing
   var awake: [Bool] = []
 
   func send(_ envelope: WatchEnvelope) async throws -> WatchEnvelope? {
+    if failing { throw WatchTransportError.failed }
     sent.append(try WatchMessage(envelope: envelope))
     return nil
   }
@@ -91,7 +96,9 @@ private struct RelayRefused: LocalizedError {
     let box = box
     relay = WatchRelay(
       transport: link, host: host, faces: RelayFaces(folder: folder), speech: voice,
-      now: { box.now }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
+      now: { box.now }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
+      faceDirectory: FileManager.default.temporaryDirectory.appending(
+        path: "relay-\(UUID().uuidString)"))
   }
 
   /// Waits in turns of the loop for `condition`, and fails when it does not come.
@@ -130,7 +137,7 @@ private struct RelayRefused: LocalizedError {
   }
 }
 
-@MainActor private final class ClockBox { var now = 1_000 }
+@MainActor private final class ClockBox { var now: Int64 = 1_000 }
 
 private let twoSentences = "The first sentence is long enough. The second sentence is long too."
 
@@ -236,11 +243,12 @@ private let twoSentences = "The first sentence is long enough. The second senten
   try await bench.eventually {
     bench.link.sent.contains(.speechStop(WatchSpeechStop(upTo: 2)))
   }
-  // What the cancelled turn says after that, under the same prompt, is neither shown nor said.
+  // What the cancelled turn says after that, under the same prompt, is shown and not said.
   let texts = bench.link.replies.count
   bench.say(twoSentences + " And a third sentence that is long.", id: "m2")
+  try await bench.eventually { bench.link.replies.count > texts }
   try await Task.sleep(for: .milliseconds(100))
-  #expect(bench.link.replies.count == texts && bench.link.sentences.count == 2)
+  #expect(bench.link.sentences.count == 2)
 }
 
 @MainActor @Test func aQuestionOfTheAgentGoesToTheWatchAndItsAnswerToTheEngine() async throws {
@@ -274,6 +282,14 @@ private let twoSentences = "The first sentence is long enough. The second senten
   }
   #expect(WatchRelay.ask(request(options: 2)) != nil)
   #expect(WatchRelay.ask(request(options: 5)) == nil)
+  var arguments = request(options: 2)
+  arguments.presentation = PermissionPresentation(
+    targetPath: "/etc/hosts", toolArguments: [PermissionToolArgument(name: "mode", value: "w")],
+    fileChanges: [], previewOmitted: false)
+  // What the question names but its title does not goes into the detail the watch shows.
+  #expect(WatchRelay.ask(arguments)?.detail == "/etc/hosts mode=w")
+  arguments.presentation?.executionDetails = [String(repeating: "x", count: 400)]
+  #expect(WatchRelay.ask(arguments) == nil)
   #expect(WatchRelay.ask(request(options: 2, preview: true)) == nil)
 }
 
@@ -302,6 +318,10 @@ private let twoSentences = "The first sentence is long enough. The second senten
   #expect(
     bench.link.transferred[0].1
       == .face(WatchFace(faceId: faceId, avatarId: "a1", bytes: packed.count)))
+  // A transfer that has not ended is not queued again; one that ended may be asked for again.
+  bench.link.onTransferFinished?(bench.link.transferred[0].0)
+  #expect(try await bench.ask(.faceRequest(WatchFaceRequest(faceId: faceId))) == .ack(.accepted))
+  #expect(bench.link.transferred.count == 2)
   let unknown = WatchFaceRequest(faceId: String(repeating: "0", count: 64))
   #expect(try await bench.ask(.faceRequest(unknown)) == .ack(.refused("no_face")))
 }
@@ -309,7 +329,7 @@ private let twoSentences = "The first sentence is long enough. The second senten
 @MainActor @Test func aWatchThatIsSilentIsForgottenAndTheLinkNoLongerHeld() async throws {
   let bench = Bench()
   _ = try await bench.hello()
-  bench.box.now += ClientPolicy.watchIdleMs - 1
+  bench.box.now += Int64(ClientPolicy.watchIdleMs) - 1
   bench.relay.sweep()
   #expect(bench.relay.peers.count == 1)
   bench.box.now += 1
@@ -332,4 +352,114 @@ func speechGoesToTheWatchThatSpokeLastAndAnotherSessionOfTheSameWatchReplacesThe
   #expect(bench.relay.peers["s1"]?.speech.lastN == 2 && bench.relay.peers["s2"]?.speech.lastN == 0)
   _ = try await bench.hello(session: "s3", watchId: "watch-1")
   #expect(Set(bench.relay.peers.keys) == ["s2", "s3"])
+}
+
+@MainActor @Test func aSentenceThatCannotBeSentFreesTheFlowInsteadOfStallingIt() async throws {
+  let bench = Bench()
+  _ = try await bench.hello()
+  bench.link.failing = true
+  bench.say(twoSentences)
+  try await bench.eventually { bench.relay.peers["s1"]?.speech.pumping == false }
+  #expect(bench.relay.peers["s1"]?.speech.unplayed.isEmpty == true)
+  #expect(bench.relay.peers["s1"]?.speech.queue.isEmpty == true)
+  // The link is back: the next reply is sent, and nothing stays owed for the lost one.
+  bench.link.failing = false
+  bench.say("A new reply that is long enough to say.", id: "m2")
+  try await bench.eventually { !bench.link.sentences.isEmpty }
+}
+
+@MainActor @Test func aWatchThatJoinsOrComesBackIsGivenTheCurrentTextOfTheReply() async throws {
+  let bench = Bench()
+  bench.host.messages = [transcriptMessage("m1", twoSentences)]
+  let welcome = try await bench.hello()
+  // What the pane said before is history for the speech, and still the text the watch shows.
+  #expect(welcome.reply?.text == twoSentences && welcome.reply?.final == true)
+  try await Task.sleep(for: .milliseconds(60))
+  #expect(bench.link.sentences.isEmpty)
+  bench.link.sent = []
+  bench.link.onReachabilityChange?()
+  try await bench.eventually { bench.link.replies.last?.text == twoSentences }
+  #expect(bench.link.states.last?.workspaceId == "w")
+  // And a watch that picks the workspace is given the text the pane holds for it.
+  bench.link.sent = []
+  try await bench.ask(.select(WatchSelect(workspaceId: "w")), sequence: 1)
+  try await bench.eventually { bench.link.replies.last?.text == twoSentences }
+}
+
+@MainActor @Test func aPromptKeyBelongsToTheWatchAndNotToItsSession() async throws {
+  let bench = Bench()
+  _ = try await bench.hello(session: "s1")
+  let prompt = WatchPrompt(workspaceId: "w", key: "k1", text: "Read chapter two")
+  #expect(try await bench.ask(.prompt(prompt), session: "s1") == .ack(.accepted))
+  _ = try await bench.hello(session: "s2")
+  #expect(try await bench.ask(.prompt(prompt), session: "s2") == .ack(.accepted))
+  #expect(bench.host.submitted == ["Read chapter two"])
+}
+
+@MainActor @Test func aQuestionIsAnsweredOnceAndOnlyWhenTheWatchWasSentIt() async throws {
+  let bench = Bench()
+  _ = try await bench.hello()
+  func request(_ options: Int) -> PermissionRequest {
+    PermissionRequest(
+      requestId: "r1", paneId: "p", generation: 1, promptId: "x", title: "Run it?", detail: "",
+      options: (0..<options).map {
+        PermissionOption(optionId: "o\($0)", kind: .allow_once, name: "Yes")
+      },
+      expiresAt: "")
+  }
+  // A question the watch could not be sent in full is not answered from it.
+  bench.host.permission = request(5)
+  let tooMany = WatchPermissionAnswer(workspaceId: "w", requestId: "r1", optionId: "o0")
+  #expect(try await bench.ask(.permissionAnswer(tooMany)) == .ack(.refused("unknown_request")))
+  bench.host.permission = request(2)
+  let answer = WatchPermissionAnswer(workspaceId: "w", requestId: "r1", optionId: "o1")
+  #expect(try await bench.ask(.permissionAnswer(answer)) == .ack(.accepted))
+  bench.host.permission = nil
+  #expect(try await bench.ask(.permissionAnswer(answer)) == .ack(.accepted))
+  #expect(bench.host.answers == ["o1"])
+  bench.host.online = false
+  let other = WatchPermissionAnswer(workspaceId: "w", requestId: "r2", optionId: "o1")
+  #expect(try await bench.ask(.permissionAnswer(other)) == .ack(.refused("engine_offline")))
+}
+
+@MainActor @Test func aPlayedSentenceFreesEverySentenceBelowItAndAMessageWakesTheClient()
+  async throws
+{
+  var flow = WatchSpeechFlow()
+  for text in ["one", "two"] { flow.enqueue(.init(workspaceId: "w", replyId: "m", text: text)) }
+  _ = flow.reserve()
+  _ = flow.reserve()
+  flow.played(2)
+  #expect(flow.unplayed.isEmpty)
+
+  let bench = Bench()
+  var woken = 0
+  var idle = 0
+  bench.relay.wake = { woken += 1 }
+  bench.relay.onIdle = { idle += 1 }
+  _ = try await bench.hello()
+  try await bench.ask(.ping)
+  #expect(woken == 2 && bench.relay.hasSessions)
+  try await bench.ask(.bye)
+  #expect(idle == 1 && !bench.relay.hasSessions)
+}
+
+@MainActor @Test func nothingIsMadeForAPhoneWithoutAWatchApp() async throws {
+  let bench = Bench()
+  bench.link.hasWatchApp = false
+  await bench.relay.publishList()
+  #expect(bench.link.published.isEmpty)
+}
+
+@MainActor @Test func aPaneWithAnotherConversationIsFollowedAgain() async throws {
+  let bench = Bench()
+  _ = try await bench.hello()
+  let before = try #require(bench.relay.feeds["w"]?.session)
+  bench.host.avatarSession = AvatarPaneSession(
+    paneId: "p", workspaceId: "w", avatarId: "a2", host: bench.host, stage: nil,
+    preferences: scratchDefaults("watch-relay-2"), makeLoop: { fatalError("no voice on the phone") }
+  )
+  bench.relay.refresh()
+  #expect(bench.relay.feeds["w"]?.session !== before)
+  #expect(bench.relay.feeds["w"]?.session === bench.host.avatarSession)
 }

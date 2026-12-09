@@ -19,7 +19,7 @@ extension WatchRelay {
         audio = try await speech.speak(sentence.text, workspaceId: sentence.workspaceId)
       } catch {
         // The sentence goes as text, with no sound.
-        ClientDiagnostics.reportOnce("watch_speech_failed", key: sentence.workspaceId, error: error)
+        WatchLog.failure("watch_speech_failed", error)
       }
       // The person may have stopped the avatar, or the watch gone, while it was rendered.
       guard peers[session]?.speech.isLive(n) == true else { continue }
@@ -36,11 +36,21 @@ extension WatchRelay {
           WatchSentence(
             workspaceId: sentence.workspaceId, replyId: sentence.replyId, n: n,
             text: sentence.text, speech: announced)), to: session)
-      guard sent, let file else { continue }
+      guard sent else {
+        // A watch that cannot be reached is owed nothing: the sentence is let go, and so is what
+        // waits behind it, so the flow does not stall for good.
+        peers[session]?.speech.abandon(n)
+        continue
+      }
+      guard let file else { continue }
       for (index, part) in WatchSpeechChunks.split(file).enumerated() {
-        guard peers[session]?.speech.isLive(n) == true,
-          await send(.speechChunk(WatchSpeechChunk(n: n, index: index, bytes: part)), to: session)
-        else { break }
+        guard peers[session]?.speech.isLive(n) == true else { break }
+        let delivered = await send(
+          .speechChunk(WatchSpeechChunk(n: n, index: index, bytes: part)), to: session)
+        if !delivered {
+          peers[session]?.speech.abandon(n)
+          break
+        }
       }
     }
     peers[session]?.speech.pumping = false

@@ -16,6 +16,13 @@ public enum WatchTransportError: Error, Sendable {
 @MainActor public protocol WatchTransport: AnyObject {
   /// Whether the watch's app can be reached now.
   var isReachable: Bool { get }
+  /// Whether a watch is paired with this phone and has the watch app installed. Nothing is made
+  /// for a watch that is not there.
+  var hasWatchApp: Bool { get }
+  /// The system says the watch's app became reachable or stopped being so.
+  var onReachabilityChange: (@MainActor () -> Void)? { get set }
+  /// A file transfer ended, whether it arrived or not.
+  var onTransferFinished: (@MainActor (URL) -> Void)? { get set }
   /// What the relay does with a message of the watch; its result is the reply the watch waits for.
   var receive: (@MainActor (WatchEnvelope) async -> WatchEnvelope?)? { get set }
   /// Sends a message and waits for the watch's answer to it.

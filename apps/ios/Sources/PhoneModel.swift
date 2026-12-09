@@ -21,6 +21,16 @@ final class PhoneModel {
   @ObservationIgnored private var pairTask: Task<Void, Never>?
   @ObservationIgnored private var loaded = false
 
+  init() {
+    // A message of a watch may start the app with no screen (or find it in the background): the
+    // engine client is resumed for it, and let go again when the last watch is gone and the app
+    // is still in the background (contract 21 section 11).
+    watch.wake = { [weak self] in self?.resume() }
+    watch.onIdle = { [weak self] in
+      if UIApplication.shared.applicationState == .background { self?.client?.stop() }
+    }
+  }
+
   func resume() {
     if !loaded {
       do {

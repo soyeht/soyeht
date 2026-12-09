@@ -3,9 +3,11 @@ import SoyehtProtocol
 import SoyehtWatchRelay
 
 /// The face packages of the phone as bundles ready to transfer (contract 21 section 8). A bundle
-/// is made again only when the files of its folder changed, and it is made off the main thread.
+/// is made again only when the files of its folder changed, it is made off the main thread, and a
+/// bundle no avatar of the list has any more is deleted.
 actor WatchFaceLibrary {
   struct Entry: Equatable, Sendable {
+    let avatarId: String
     let faceId: String
     let bytes: Int
     let url: URL
@@ -38,11 +40,12 @@ actor WatchFaceLibrary {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let url = directory.appending(path: faceId + ".bundle")
       if !FileManager.default.fileExists(atPath: url.path) { try bundle.write(to: url) }
-      let made = Entry(faceId: faceId, bytes: bundle.count, url: url, signature: signature)
+      let made = Entry(
+        avatarId: avatarId, faceId: faceId, bytes: bundle.count, url: url, signature: signature)
       entries[avatarId] = made
       return made
     } catch {
-      ClientDiagnostics.reportOnce("watch_face_bundle_failed", key: avatarId, error: error)
+      WatchLog.failure("watch_face_bundle_failed", error)
       entries[avatarId] = nil
       return nil
     }
@@ -50,6 +53,21 @@ actor WatchFaceLibrary {
 
   /// The bundle with this id, when the library made it.
   func entry(faceId: String) -> Entry? { entries.values.first { $0.faceId == faceId } }
+
+  /// Keeps the bundles of these avatars and deletes every other, in the library and on disk.
+  func keep(avatars: Set<String>) {
+    entries = entries.filter { avatars.contains($0.key) }
+    let kept = Set(entries.values.map { $0.url.lastPathComponent })
+    let names: [String]
+    do { names = try FileManager.default.contentsOfDirectory(atPath: directory.path) } catch {
+      return  // no folder yet: nothing was made
+    }
+    for name in names where !kept.contains(name) {
+      do { try FileManager.default.removeItem(at: directory.appending(path: name)) } catch {
+        WatchLog.failure("watch_face_prune_failed", error)
+      }
+    }
+  }
 
   private struct Found {
     let path: String

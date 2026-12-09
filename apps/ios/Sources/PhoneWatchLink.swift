@@ -12,6 +12,8 @@ final class PhoneWatchLink: NSObject, WatchTransport, WCSessionDelegate {
   private let session: WCSession? = WCSession.isSupported() ? .default : nil
   private var background = UIBackgroundTaskIdentifier.invalid
   var receive: (@MainActor (WatchEnvelope) async -> WatchEnvelope?)?
+  var onReachabilityChange: (@MainActor () -> Void)?
+  var onTransferFinished: (@MainActor (URL) -> Void)?
 
   override init() {
     super.init()
@@ -20,6 +22,11 @@ final class PhoneWatchLink: NSObject, WatchTransport, WCSessionDelegate {
   }
 
   var isReachable: Bool { session?.activationState == .activated && session?.isReachable == true }
+
+  var hasWatchApp: Bool {
+    session?.activationState == .activated && session?.isPaired == true
+      && session?.isWatchAppInstalled == true
+  }
 
   func send(_ envelope: WatchEnvelope) async throws -> WatchEnvelope? {
     guard let session, isReachable else { throw WatchTransportError.unreachable }
@@ -42,7 +49,7 @@ final class PhoneWatchLink: NSObject, WatchTransport, WCSessionDelegate {
     do {
       try session?.updateApplicationContext(try envelope.dictionary())
     } catch {
-      watchLinkLogger.error("application context refused: \(error.localizedDescription)")
+      watchLinkLogger.error("application context refused")
     }
   }
 
@@ -50,7 +57,7 @@ final class PhoneWatchLink: NSObject, WatchTransport, WCSessionDelegate {
     do {
       session?.transferFile(file, metadata: try envelope.dictionary())
     } catch {
-      watchLinkLogger.error("file transfer refused: \(error.localizedDescription)")
+      watchLinkLogger.error("file transfer refused")
     }
   }
 
@@ -77,7 +84,23 @@ final class PhoneWatchLink: NSObject, WatchTransport, WCSessionDelegate {
   nonisolated func session(
     _ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
     error: Error?
-  ) {}
+  ) {
+    Task { @MainActor in self.onReachabilityChange?() }
+  }
+
+  nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+    Task { @MainActor in self.onReachabilityChange?() }
+  }
+
+  /// A face transfer ended: the relay may send that face again if the watch asks, and a failure
+  /// is logged by its fact, never its text.
+  nonisolated func session(
+    _ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?
+  ) {
+    if error != nil { watchLinkLogger.error("file transfer failed") }
+    let file = fileTransfer.file.fileURL
+    Task { @MainActor in self.onTransferFinished?(file) }
+  }
 
   nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
 
@@ -106,12 +129,13 @@ final class PhoneWatchLink: NSObject, WatchTransport, WCSessionDelegate {
     }
   }
 
-  /// The answer to a message that is not one of the relay's.
+  /// The answer to a message that is not one of the relay's, made as every answer is.
   private nonisolated static var refusal: [String: Any] {
-    [
-      WatchEnvelope.keys.version: 1, WatchEnvelope.keys.kind: "ack",
-      WatchEnvelope.keys.session: "",
-      WatchEnvelope.keys.fields: Data(#"{"ok":false,"code":"malformed"}"#.utf8),
-    ]
+    do {
+      return try WatchMessage.ack(.refused(WatchAck.Code.malformed)).envelope(session: "")
+        .dictionary()
+    } catch {
+      return [:]  // the system then answers with an empty dictionary
+    }
   }
 }

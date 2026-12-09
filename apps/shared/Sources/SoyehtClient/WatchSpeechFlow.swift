@@ -31,7 +31,15 @@ struct WatchSpeechFlow {
   /// Whether sentence `n` is still wanted: it was not stopped while it was being rendered.
   func isLive(_ n: Int) -> Bool { unplayed.contains(n) }
 
-  mutating func played(_ n: Int) { unplayed.removeAll { $0 == n } }
+  /// Sentence `n` was played or dropped, which frees it and every sentence below it.
+  mutating func played(_ n: Int) { unplayed.removeAll { $0 <= n } }
+
+  /// A sentence could not be sent: it is not owed, and nothing behind it goes to a watch that
+  /// cannot be reached.
+  mutating func abandon(_ n: Int) {
+    played(n)
+    queue = []
+  }
 
   /// The person stopped the avatar: nothing waits and nothing is owed. Returns the number of the
   /// last sentence sent, the `upTo` of the stop message.

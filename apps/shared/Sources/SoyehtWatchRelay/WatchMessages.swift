@@ -104,13 +104,16 @@ public struct WatchWelcome: Codable, Equatable, Sendable {
   public var workspaces: [WatchWorkspace]
   public var selected: String?
   public var state: WatchState?
+  /// The latest text of the selected workspace's avatar, so the first screen has it.
+  public var reply: WatchReply?
   /// The phone has more workspaces with an avatar than `watchWorkspacesMax`.
   public var more: Bool?
 
   public init(
     version: Int, codec: String, engine: WatchEngineStatus, workspaces: [WatchWorkspace],
-    selected: String?, state: WatchState?, more: Bool? = nil
+    selected: String?, state: WatchState?, reply: WatchReply? = nil, more: Bool? = nil
   ) {
+    self.reply = reply
     self.more = more
     self.version = version
     self.codec = codec
