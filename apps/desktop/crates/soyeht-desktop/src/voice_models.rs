@@ -8,6 +8,8 @@
 //! progress and of cancelling: the file in flight finishes, and the files already kept are not
 //! fetched again by the next install).
 
+pub(crate) mod runtime;
+
 use soyeht_voice::Wake;
 use soyeht_voice_models::VoiceModelStore;
 use soyeht_voice_models::catalogue::{PinnedModel, SILERO_VAD, SMART_TURN};
@@ -116,6 +118,8 @@ pub(crate) struct VoiceModels {
     installed: Mutex<HashSet<&'static str>>,
     jobs: Mutex<HashMap<&'static str, Job>>,
     removal_failures: Mutex<HashMap<&'static str, String>>,
+    /// The ONNX Runtime the models run on, which has a row of its own.
+    runtime: runtime::Runtime,
 }
 
 impl VoiceModels {
@@ -131,6 +135,7 @@ impl VoiceModels {
             installed: Mutex::default(),
             jobs: Mutex::default(),
             removal_failures: Mutex::default(),
+            runtime: runtime::Runtime::new(data.join("models")),
         })
     }
 
@@ -194,11 +199,16 @@ impl VoiceModels {
             .map(|model| model.id)
             .collect();
         *lock(&self.installed) = now;
+        self.runtime.look();
         (self.wake)();
     }
 
     /// Starts to install the model `entry`, which is a press of its Install (or Retry) button.
     pub(crate) fn install(self: &Arc<Self>, entry: &'static Entry) {
+        // The runtime's own install writes the folder the models' installs write too.
+        if self.runtime.installing() {
+            return;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut jobs = lock(&self.jobs);

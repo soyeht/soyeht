@@ -28,12 +28,18 @@ pub(super) fn voice_page(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
-    let group = match wb.voice_models.as_ref().map(|models| models.rows()) {
-        Some(rows) => {
-            let cards = rows
+    let group = match wb.voice_models.clone() {
+        Some(models) => {
+            let mut cards: Vec<AnyElement> = models
+                .rows()
                 .iter()
                 .map(|model| model_card(model, palette, cx))
                 .collect();
+            cards.push(super::prefs_voice_runtime::runtime_card(
+                &models.runtime_row(),
+                palette,
+                cx,
+            ));
             voice_group(palette, "On-device models", INTRO, cards)
         }
         None => voice_group(palette, "On-device models", NO_MODELS, Vec::new()),
@@ -103,9 +109,17 @@ fn pressed(
     entry: &'static Entry,
     action: fn(&Arc<VoiceModels>, &'static Entry),
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    pressed_with(cx, move |models| action(models, entry))
+}
+
+/// A press of a button of the voice models: `action` on the models of the window, then a redraw.
+pub(super) fn pressed_with(
+    cx: &mut Context<Workbench>,
+    action: impl Fn(&Arc<VoiceModels>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |this, _: &ClickEvent, _, cx| {
         if let Some(models) = this.voice_models.clone() {
-            action(&models, entry);
+            action(&models);
         }
         cx.notify();
     })
@@ -179,12 +193,12 @@ fn offer(
 }
 
 /// The bold line over a group or a card.
-fn heading(text: String) -> Div {
+pub(super) fn heading(text: String) -> Div {
     chrome_text(FontWeight::BOLD, type_scale::BODY).child(SharedString::from(text))
 }
 
 /// A line of small text in `color`.
-fn caption(text: &str, color: u32) -> Div {
+pub(super) fn caption(text: &str, color: u32) -> Div {
     div()
         .min_w_0()
         .chrome()
@@ -194,7 +208,7 @@ fn caption(text: &str, color: u32) -> Div {
 }
 
 /// The raised card of a model.
-fn card(palette: &Palette, key: SharedString) -> Stateful<Div> {
+pub(super) fn card(palette: &Palette, key: SharedString) -> Stateful<Div> {
     neo::raised(palette, radius::CONTROL, elevation::TASK_CARD)
         .id(key)
         .p(px(space::X12))
@@ -204,7 +218,7 @@ fn card(palette: &Palette, key: SharedString) -> Stateful<Div> {
 }
 
 /// How far an install is: a track on the page's well, filled in the accent.
-fn progress_bar(palette: &Palette, fraction: f32) -> Div {
+pub(super) fn progress_bar(palette: &Palette, fraction: f32) -> Div {
     let fill = div()
         .h_full()
         .rounded_full()

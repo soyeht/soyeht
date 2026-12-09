@@ -35,6 +35,11 @@ impl Pinned {
     pub fn download_bytes(&self) -> u64 {
         self.wheel.size
     }
+
+    /// The address an install fetches the wheel from, for a screen that says where it comes from.
+    pub fn download_url(&self) -> &str {
+        &self.wheel.url
+    }
 }
 
 #[derive(Deserialize)]

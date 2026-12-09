@@ -234,6 +234,12 @@ impl VoiceCatalogue {
         installed
     }
 
+    /// Lets go of every model that is loaded: the removal of the runtime they run on needs it (a library
+    /// that is in use cannot be removed on Windows).
+    pub fn release(&self) {
+        *self.loaded.lock().unwrap_or_else(PoisonError::into_inner) = Loaded::default();
+    }
+
     /// Takes the model off the disk. The runtime stays: it is `soyeht-onnx-runtime`'s, in a folder
     /// the avatar build reads too, and nothing in this catalogue knows what else needs it.
     pub fn remove(&self, model: &PinnedModel) -> std::io::Result<()> {
