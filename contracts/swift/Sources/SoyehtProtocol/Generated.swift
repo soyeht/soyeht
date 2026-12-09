@@ -8304,6 +8304,55 @@ public struct AvatarBuildProgressEvent: Codable, Sendable {
     }
 }
 
+public struct AvatarModel: Codable, Sendable {
+    public var `id`: String
+    public var `bytes`: Decimal?
+    public var `installed`: Bool
+    public var `reason`: String?
+    public init(`id`: String, `bytes`: Decimal? = nil, `installed`: Bool, `reason`: String? = nil) {
+        self.`id` = `id`
+        self.`bytes` = `bytes`
+        self.`installed` = `installed`
+        self.`reason` = `reason`
+    }
+}
+
+public struct AvatarModelsStatus: Codable, Sendable {
+    public var `models`: [AvatarModel]
+    public var `installing`: Bool
+    public var `failure`: String?
+    public init(`models`: [AvatarModel], `installing`: Bool, `failure`: String? = nil) {
+        self.`models` = `models`
+        self.`installing` = `installing`
+        self.`failure` = `failure`
+    }
+}
+
+public struct AvatarModelsStatusParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct AvatarModelsInstallParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct AvatarModelsProgressEvent: Codable, Sendable {
+    public var `stage`: String
+    public var `done`: UInt32
+    public var `total`: UInt32
+    public init(`stage`: String, `done`: UInt32, `total`: UInt32) {
+        self.`stage` = `stage`
+        self.`done` = `done`
+        self.`total` = `total`
+    }
+}
+
 public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case hello = "hello"
     case stateSnapshot = "state.snapshot"
@@ -8465,6 +8514,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case avatarAssign = "avatar.assign"
     case avatarBuild = "avatar.build"
     case avatarPackageRead = "avatar.package.read"
+    case avatarModelsStatus = "avatar.models.status"
+    case avatarModelsInstall = "avatar.models.install"
 }
 
 public enum EventName: String, Codable, Sendable, CaseIterable {
@@ -8547,6 +8598,8 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case writingChanged = "writing.changed"
     case avatarChanged = "avatar.changed"
     case avatarBuildProgress = "avatar.build.progress"
+    case avatarModelsChanged = "avatar.models.changed"
+    case avatarModelsProgress = "avatar.models.progress"
 }
 
 public struct EventDescriptor: Sendable {
@@ -8638,4 +8691,6 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .writingChanged: EventDescriptor(paramsType: "WritingChangedEvent", durable: true),
     .avatarChanged: EventDescriptor(paramsType: "AvatarChangedEvent", durable: true),
     .avatarBuildProgress: EventDescriptor(paramsType: "AvatarBuildProgressEvent", durable: false),
+    .avatarModelsChanged: EventDescriptor(paramsType: "AvatarModelsStatus", durable: false),
+    .avatarModelsProgress: EventDescriptor(paramsType: "AvatarModelsProgressEvent", durable: false),
 ]

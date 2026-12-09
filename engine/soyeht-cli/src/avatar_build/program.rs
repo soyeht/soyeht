@@ -34,17 +34,31 @@ const PICTURE_BYTES: u64 = limits::AVATAR_PICTURE_BYTES as u64;
 pub fn models_command(directory: &Path, rest: &[&str]) -> Result<Value> {
     match rest {
         ["status"] => Ok(status(directory)),
-        ["install"] => {
+        ["install", flags @ ..] => {
+            let flags = Flags::parse(flags, &["--progress-file"])?;
+            let progress_file = flags.get("--progress-file").map(PathBuf::from);
+            // The runtime, then the two models: what a screen counts, in the order it is fetched.
+            let total = u32::try_from(models::MODELS.len() + 1).unwrap_or(u32::MAX);
             models::install(directory, |id, bytes| {
                 // The person asked for the install: say what is being fetched.
                 log::event(
                     "avatar.model_install",
                     &[("model", id), ("bytes", &bytes.to_string())],
                 );
+                if let Some(file) = &progress_file {
+                    // How many of the three came before this one, whichever were already there.
+                    let before = models::MODELS
+                        .iter()
+                        .position(|model| model.id == id)
+                        .map_or(0, |position| position + 1);
+                    write_step(file, id, u32::try_from(before).unwrap_or(0), total);
+                }
             })?;
             Ok(status(directory))
         }
-        _ => Err(invalid("avatar models status | avatar models install")),
+        _ => Err(invalid(
+            "avatar models status | avatar models install [--progress-file FILE]",
+        )),
     }
 }
 
@@ -162,7 +176,12 @@ fn read_picture(path: &Path) -> Result<Vec<u8>> {
 /// The last step of the build as a small JSON file, which the engine reads while the build runs
 /// (`--progress-file`). A step that cannot be written is logged and the build goes on.
 fn write_progress(file: &Path, step: Progress) {
-    let text = json!({"stage": step.stage, "done": step.done, "total": step.total}).to_string();
+    write_step(file, step.stage, step.done, step.total);
+}
+
+/// One step of a job, in the same small file.
+fn write_step(file: &Path, stage: &str, done: u32, total: u32) {
+    let text = json!({"stage": stage, "done": done, "total": total}).to_string();
     if let Err(error) = write_atomic(file, text.as_bytes(), WriteMode::OwnerOnly) {
         log::failure("avatar.progress_file_failed", &error);
     }

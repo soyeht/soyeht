@@ -2,7 +2,7 @@
 //! the shipped engine, and a stand-in in a test (`Hooks::avatar_builder`).
 
 use soyeht_protocol::AvatarPackageFile;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What a build is run on: the avatar's source picture, the folder of frames and where the package
 /// is made, with the file the build writes its steps to.
@@ -26,6 +26,28 @@ pub struct Step {
 /// the job and never under the Core lock.
 pub trait AvatarBuilder: Send + Sync {
     fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built;
+
+    /// The ONNX Runtime and the face models, with whether each is installed in `data`.
+    fn models(&self, data: &Path) -> std::result::Result<Vec<ModelState>, &'static str>;
+
+    /// Installs what is not installed in `data`, writing its steps to `progress_file` and calling
+    /// `step` for each, as `build` does; fails with a stable kind.
+    fn install_models(
+        &self,
+        data: &Path,
+        progress_file: &Path,
+        step: &(dyn Fn(Step) + Sync),
+    ) -> std::result::Result<(), &'static str>;
+}
+
+/// One thing a build needs on this computer, as the program says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelState {
+    pub id: String,
+    pub bytes: Option<u64>,
+    pub installed: bool,
+    /// Why it cannot be installed here, a stable kind.
+    pub reason: Option<String>,
 }
 
 /// What a build answers: the report, or the stable kind it failed with.

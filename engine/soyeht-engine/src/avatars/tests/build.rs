@@ -3,7 +3,7 @@
 
 use super::*;
 
-use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, Step};
+use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, ModelState, Step};
 use soyeht_protocol::AvatarPackageFile;
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -107,6 +107,19 @@ impl AvatarBuilder for StandIn {
             ),
         };
         Ok(BuildReport { hash, files })
+    }
+
+    fn models(&self, _: &Path) -> std::result::Result<Vec<ModelState>, &'static str> {
+        Err("build_failed")
+    }
+
+    fn install_models(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &(dyn Fn(Step) + Sync),
+    ) -> std::result::Result<(), &'static str> {
+        Err("build_failed")
     }
 }
 
@@ -434,7 +447,7 @@ fn the_failure_kinds_of_the_engine_are_the_ones_the_contract_lists() {
 }
 
 /// Frames the watcher was sent since the last call, as `(method, detail)`.
-async fn heard(receiver: &mut outbox::Receiver) -> Vec<(String, Value)> {
+pub(super) async fn heard(receiver: &mut outbox::Receiver) -> Vec<(String, Value)> {
     let mut found = Vec::new();
     while let Ok(Ok(Some(packet))) =
         tokio::time::timeout(std::time::Duration::from_millis(20), receiver.next()).await

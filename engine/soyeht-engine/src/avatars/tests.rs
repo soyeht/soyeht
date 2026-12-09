@@ -747,4 +747,5 @@ fn the_engine_offers_the_avatars_capability() {
 }
 
 mod build;
+mod models;
 mod project_pane;

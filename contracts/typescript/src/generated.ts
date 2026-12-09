@@ -3817,6 +3817,33 @@ export interface AvatarBuildProgressEvent {
   "total": number;
 }
 
+export interface AvatarModel {
+  "id": string;
+  "bytes"?: Decimal;
+  "installed": boolean;
+  "reason"?: string;
+}
+
+export interface AvatarModelsStatus {
+  "models": Array<AvatarModel>;
+  "installing": boolean;
+  "failure"?: string;
+}
+
+export interface AvatarModelsStatusParams {
+
+}
+
+export interface AvatarModelsInstallParams {
+
+}
+
+export interface AvatarModelsProgressEvent {
+  "stage": string;
+  "done": number;
+  "total": number;
+}
+
 export interface Methods {
   "hello": { params: HelloParams; result: Welcome };
   "state.snapshot": { params: StateSnapshotParams; result: StateSnapshotResult };
@@ -3978,6 +4005,8 @@ export interface Methods {
   "avatar.assign": { params: AvatarAssignParams; result: AvatarAssignResult };
   "avatar.build": { params: AvatarBuildParams; result: AvatarBuildResult };
   "avatar.package.read": { params: AvatarPackageReadParams; result: AvatarPackageReadResult };
+  "avatar.models.status": { params: AvatarModelsStatusParams; result: AvatarModelsStatus };
+  "avatar.models.install": { params: AvatarModelsInstallParams; result: AvatarModelsStatus };
 }
 
 export interface Events {
@@ -4060,6 +4089,8 @@ export interface Events {
   "writing.changed": WritingChangedEvent;
   "avatar.changed": AvatarChangedEvent;
   "avatar.build.progress": AvatarBuildProgressEvent;
+  "avatar.models.changed": AvatarModelsStatus;
+  "avatar.models.progress": AvatarModelsProgressEvent;
 }
 export type EventName = keyof Events;
 export interface EventDescriptor {
@@ -4146,4 +4177,6 @@ export const eventRegistry = {
   "writing.changed": { paramsType: "WritingChangedEvent", durable: true },
   "avatar.changed": { paramsType: "AvatarChangedEvent", durable: true },
   "avatar.build.progress": { paramsType: "AvatarBuildProgressEvent", durable: false },
+  "avatar.models.changed": { paramsType: "AvatarModelsStatus", durable: false },
+  "avatar.models.progress": { paramsType: "AvatarModelsProgressEvent", durable: false },
 } as const satisfies Record<EventName, EventDescriptor>;

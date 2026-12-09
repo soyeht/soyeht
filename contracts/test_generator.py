@@ -430,7 +430,10 @@ class SchemaTests(unittest.TestCase):
             "avatarProviderIdChars": [("AvatarVoice", "providerId"), ("AvatarHearing", "providerId")],
             "avatarVoiceIdChars": [("AvatarVoice", "voiceId")],
             "avatarLanguageChars": [("AvatarHearing", "language")],
-            "avatarBuildStageChars": [("AvatarBuildProgressEvent", "stage")],
+            "avatarBuildStageChars": [
+                ("AvatarBuildProgressEvent", "stage"),
+                ("AvatarModelsProgressEvent", "stage"),
+            ],
             "avatarSettingChars": [
                 ("AvatarBinding", "model"),
                 ("AvatarBinding", "effort"),
