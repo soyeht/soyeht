@@ -76,6 +76,7 @@ extension EngineClient {
     discardTerminalPane(paneId)
     discardAgentPane(paneId)
     agentTranscriptRevisions.removeValue(forKey: paneId)
+    agentSessionStarts.removeValue(forKey: paneId)
     agentTranscriptLoadsInFlight.removeValue(forKey: paneId)
     slashSources.commands.removeValue(forKey: paneId)
     discardEditorPane(paneId)

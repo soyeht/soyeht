@@ -102,9 +102,16 @@ static PLAIN: SessionConfig = SessionConfig {
     voice: None,
 };
 
+/// A reply of the agent. Its place in the transcript follows its name: `old` first, then `m1`, `m2`.
 fn reply(id: &str, text: &str, complete: bool) -> TranscriptMessage {
-    serde_json::from_value(json!({"localId": id, "generation": 1, "seq": "1",
-        "role": "assistant", "kind": "message", "text": text, "complete": complete}))
+    let seq = id
+        .trim_start_matches(char::is_alphabetic)
+        .parse::<u64>()
+        .map_or(1, |number| number + 1);
+    serde_json::from_value(
+        json!({"localId": id, "generation": 1, "seq": seq.to_string(),
+        "role": "assistant", "kind": "message", "text": text, "complete": complete}),
+    )
     .unwrap()
 }
 
@@ -112,6 +119,7 @@ fn look<'a>(messages: &'a [TranscriptMessage], active: Option<&'a str>) -> Look<
     Look {
         messages,
         current: true,
+        epoch: 0,
         active_prompt: active,
         config: &PLAIN,
     }
@@ -132,6 +140,28 @@ fn started(conversation: &mut Conversation, history: &[TranscriptMessage]) {
     assert_eq!(conversation.toggle_voice(), [Step::Follow(true)]);
     conversation.observe(unread(&[], None));
     conversation.observe(look(history, None));
+}
+
+/// A conversation by voice, started on an empty pane, and the loop it made.
+fn talking_started() -> (Conversation, Rc<RefCell<Probe>>) {
+    let (mut conversation, probe) = talking();
+    started(&mut conversation, &[]);
+    (conversation, probe)
+}
+
+/// A turn the loop hands over, with nothing heard of an interrupted reply.
+fn turn(text: &str) -> LoopOutput {
+    LoopOutput::Turn {
+        text: text.into(),
+        heard: None,
+    }
+}
+
+/// A reply said before, that the conversation has seen and spoken.
+fn said_before(conversation: &mut Conversation) -> [TranscriptMessage; 1] {
+    let before = [reply("m1", "Said before.", true)];
+    conversation.observe(look(&before, None));
+    before
 }
 
 #[test]
@@ -315,7 +345,11 @@ fn a_pane_that_closes_stops_its_voice_and_a_click_interrupts_it() {
 
 #[test]
 fn the_first_session_is_made_from_what_the_pane_says_the_avatar_is_at_its_first_look() {
-    let (mut conversation, probe) = talking();
+    let woke = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&woke);
+    let (mut conversation, probe) = talking_with(std::sync::Arc::new(move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
     let spoken = SessionConfig {
         hearing_provider: Some("apple".into()),
         language: Some("pt-BR".into()),
@@ -335,6 +369,10 @@ fn the_first_session_is_made_from_what_the_pane_says_the_avatar_is_at_its_first_
     });
     assert_eq!(probe.borrow().config.as_ref(), Some(&spoken));
     assert_eq!(probe.borrow().made, 1);
+    // The session is given the conversation's own wake: calling it from its thread wakes the window.
+    let handed = probe.borrow().wake.clone().unwrap();
+    std::thread::spawn(move || handed()).join().unwrap();
+    assert_eq!(woke.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -363,4 +401,218 @@ fn a_spoken_turn_the_engine_gave_back_ends_the_wait_and_the_reason_stays_until_a
     // The next turn that begins does, whether it came by voice or by keyboard.
     conversation.observe(look(&[], Some("p1")));
     assert_eq!(conversation.notice(), None);
+}
+
+#[test]
+fn what_the_agent_said_while_the_connection_was_away_is_history_once_the_pane_is_read_again() {
+    let (mut conversation, probe) = talking_started();
+    let before = said_before(&mut conversation);
+    let spoken = probe.borrow().replies.len();
+    assert_eq!(spoken, 1);
+    // A connection begins: the pane is read again and is not current until the page lands.
+    conversation.observe(unread(&before, None));
+    // The page brings a reply that finished while nobody was connected, and the one now arriving.
+    let after = [before[0].clone(), reply("m2", "Finished while away.", true)];
+    conversation.observe(look(&after, None));
+    assert_eq!(probe.borrow().replies.len(), spoken);
+    let now = [
+        after[0].clone(),
+        after[1].clone(),
+        reply("m3", "Said now.", true),
+    ];
+    conversation.observe(look(&now, Some("p1")));
+    assert_eq!(probe.borrow().replies.last().unwrap().2, "m3");
+}
+
+/// The replies the voice was handed, by id.
+fn heard_ids(probe: &Rc<RefCell<Probe>>) -> Vec<String> {
+    probe.borrow().replies.iter().map(|r| r.2.clone()).collect()
+}
+
+#[test]
+fn a_reply_being_spoken_when_the_connection_dropped_goes_on_and_one_that_began_away_is_history() {
+    let (mut conversation, probe) = talking();
+    started(&mut conversation, &[]);
+    let streaming = [reply("m1", "First sentence.", false)];
+    conversation.observe(look(&streaming, Some("p1")));
+    assert_eq!(heard_ids(&probe), ["m1"]);
+    // The connection drops and begins again: the pane is read, and the page brings the rest of the
+    // reply and another one that began and ended while nobody was connected.
+    conversation.observe(unread(&streaming, Some("p1")));
+    let page = [
+        reply("m1", "First sentence. Second sentence.", false),
+        reply("m2", "Said while away.", true),
+    ];
+    conversation.observe(look(&page, Some("p1")));
+    let finished = [
+        reply("m1", "First sentence. Second sentence. Done.", true),
+        page[1].clone(),
+    ];
+    conversation.observe(look(&finished, None));
+    let heard: Vec<(String, bool)> = probe
+        .borrow()
+        .replies
+        .iter()
+        .map(|r| (r.2.clone(), r.1))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            ("m1".to_owned(), false),
+            ("m1".to_owned(), false),
+            ("m1".to_owned(), true)
+        ],
+        "the reply goes on to its end and the one that began away is not spoken"
+    );
+}
+
+#[test]
+fn a_turn_cancelled_before_a_read_of_the_pane_stays_cancelled() {
+    let (mut conversation, probe) = talking();
+    started(&mut conversation, &[]);
+    let streaming = [reply("m1", "Going on and on.", false)];
+    conversation.observe(look(&streaming, Some("p1")));
+    probe.borrow_mut().outputs = vec![LoopOutput::CancelReply];
+    conversation.observe(look(&streaming, Some("p1")));
+    conversation.observe(unread(&streaming, Some("p1")));
+    // The same turn goes on after the read, with another message that is first seen afterwards.
+    let more = [
+        reply("m1", "Going on and on and on.", false),
+        reply("m2", "Another message of the same turn.", true),
+    ];
+    conversation.observe(look(&more, Some("p1")));
+    assert_eq!(heard_ids(&probe), ["m1"], "nothing of the cancelled turn");
+    let next = [more[0].clone(), more[1].clone(), reply("m3", "Next.", true)];
+    conversation.observe(look(&next, Some("p2")));
+    assert_eq!(heard_ids(&probe), ["m1", "m3"]);
+}
+
+#[test]
+fn a_session_replayed_by_the_engine_is_read_as_history_not_as_new_replies() {
+    let (mut conversation, probe) = talking_started();
+    let before = said_before(&mut conversation);
+    assert_eq!(heard_ids(&probe), ["m1"]);
+    // The engine loads the session again: its transcript is the replay, with ids of its own and
+    // higher numbers. The view is read again, and none of it was said just now.
+    conversation.observe(unread(&before, None));
+    let replay = [
+        reply("m10", "Said before.", true),
+        reply("m11", "Said before too.", true),
+    ];
+    conversation.observe(look(&replay, None));
+    assert_eq!(heard_ids(&probe), ["m1"]);
+    let live = [
+        replay[0].clone(),
+        replay[1].clone(),
+        reply("m12", "Now.", true),
+    ];
+    conversation.observe(look(&live, Some("p1")));
+    assert_eq!(heard_ids(&probe), ["m1", "m12"]);
+}
+
+#[test]
+fn two_turns_sent_in_one_look_are_told_apart_when_the_engine_takes_one_and_gives_back_the_other() {
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("first"), turn("second")];
+    conversation.observe(look(&[], None));
+    // The engine takes the first: its turn begins.
+    conversation.observe(look(&[], Some("p1")));
+    // It gives back the second, and a message typed that says the same as the first is no refusal
+    // of the voice.
+    conversation.turn_refused("first");
+    assert_eq!(probe.borrow().ended, 0);
+    conversation.turn_refused("second");
+    assert_eq!(probe.borrow().ended, 1);
+    assert_eq!(
+        conversation.notice(),
+        Some("The engine did not take what you said.")
+    );
+}
+
+/// The window's look at a pane that was read again (`epoch` changed) before the look: the read
+/// began and landed between two draws, so no look found the view not current.
+fn read_again<'a>(
+    messages: &'a [TranscriptMessage],
+    active: Option<&'a str>,
+    epoch: u64,
+) -> Look<'a> {
+    Look {
+        epoch,
+        ..look(messages, active)
+    }
+}
+
+#[test]
+fn a_connection_that_began_and_whose_page_landed_between_two_looks_is_read_again_all_the_same() {
+    let (mut conversation, probe) = talking_started();
+    let before = said_before(&mut conversation);
+    let page = [before[0].clone(), reply("m2", "Finished while away.", true)];
+    // No look found the view not current: only the epoch changed.
+    conversation.observe(read_again(&page, None, 1));
+    assert_eq!(heard_ids(&probe), ["m1"]);
+    let now = [page[0].clone(), page[1].clone(), reply("m3", "Now.", true)];
+    conversation.observe(read_again(&now, Some("p1"), 1));
+    assert_eq!(heard_ids(&probe), ["m1", "m3"]);
+}
+
+#[test]
+fn a_session_replayed_and_read_between_two_looks_is_history_not_new_replies() {
+    let (mut conversation, probe) = talking_started();
+    said_before(&mut conversation);
+    let replay = [
+        reply("m10", "Said before.", true),
+        reply("m11", "Said before too.", true),
+    ];
+    conversation.observe(read_again(&replay, None, 1));
+    assert_eq!(heard_ids(&probe), ["m1"]);
+}
+
+#[test]
+fn the_reply_being_spoken_goes_on_when_the_read_landed_between_two_looks() {
+    let (mut conversation, probe) = talking_started();
+    conversation.observe(look(&[reply("m1", "First sentence.", false)], Some("p1")));
+    let grown = [
+        reply("m1", "First sentence. Second sentence.", false),
+        reply("m2", "Said while away.", true),
+    ];
+    conversation.observe(read_again(&grown, Some("p1"), 1));
+    assert_eq!(heard_ids(&probe), ["m1", "m1"]);
+}
+
+/// A message the person typed or spoke, as the pane holds it once the engine took it.
+fn said(prompt: &str, text: &str) -> TranscriptMessage {
+    serde_json::from_value(
+        json!({"localId": format!("u-{prompt}"), "generation": 1, "seq": "1",
+        "role": "user", "kind": "message", "text": text, "complete": true, "promptId": prompt}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn two_turns_that_follow_each_other_with_no_idle_between_are_both_taken() {
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("first"), turn("second")];
+    conversation.observe(look(&[], None));
+    // The agent goes from the first turn to the second with no look at it idle.
+    conversation.observe(look(&[said("p1", "first")], Some("p1")));
+    conversation.observe(look(
+        &[said("p1", "first"), said("p2", "second")],
+        Some("p2"),
+    ));
+    // A message typed later that says the same as one of them is no refusal of the voice.
+    conversation.turn_refused("second");
+    conversation.turn_refused("first");
+    assert_eq!(probe.borrow().ended, 0);
+    assert_eq!(conversation.notice(), None);
+}
+
+#[test]
+fn a_turn_the_person_typed_is_not_one_the_voice_sent() {
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("spoken")];
+    conversation.observe(look(&[], None));
+    // The typed turn goes first; the spoken one is queued behind it.
+    conversation.observe(look(&[said("p1", "typed")], Some("p1")));
+    conversation.turn_refused("spoken");
+    assert_eq!(probe.borrow().ended, 1, "the spoken turn is still waiting");
 }

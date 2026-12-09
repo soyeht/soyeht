@@ -70,7 +70,10 @@ fn a_snapshot_lists_workspaces_and_panes_and_subscribes_every_terminal() {
             Effect::LoadHarnesses,
             Effect::LoadReadiness,
             Effect::LoadSupervisor,
-            Effect::LoadTranscript("a1".into()),
+            Effect::LoadTranscript {
+                pane_id: "a1".into(),
+                epoch: 0
+            },
             Effect::LoadCommands("a1".into()),
             Effect::LoadSkills(Some("w1".into())),
         ]
@@ -419,13 +422,18 @@ fn a_web_pane_follows_its_page_and_other_panes_do_not() {
 #[test]
 fn an_effect_that_only_asks_the_engine_is_its_requests_and_the_others_are_not() {
     assert_eq!(
-        Effect::LoadTranscript("p".to_owned()).commands(),
+        Effect::LoadTranscript {
+            pane_id: "p".to_owned(),
+            epoch: 0
+        }
+        .commands(),
         vec![
             Command::LoadQueue {
                 pane_id: "p".to_owned()
             },
             Command::LoadTranscript {
-                pane_id: "p".to_owned()
+                pane_id: "p".to_owned(),
+                epoch: 0,
             },
         ]
     );
