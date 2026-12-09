@@ -136,13 +136,11 @@ pub fn avatar(id: &str, name: &str) -> soyeht_protocol::Avatar {
     .unwrap()
 }
 
-/// The binding of workspace `w` to the avatar `a1`, at `revision`.
+/// The binding of workspace `w` to the avatar `a1`, at `revision`, with no hearing and no voice.
 pub fn binding(revision: &str, persona: &str) -> soyeht_protocol::AvatarBinding {
     serde_json::from_value(
         json!({"workspaceId": "w", "avatarId": "a1", "harness": "claude",
-        "persona": persona, "revision": revision,
-        "hearing": {"providerId": "whisper", "language": "pt-BR"},
-        "voice": {"providerId": "kokoro", "voiceId": "af_heart"}}),
+        "persona": persona, "revision": revision}),
     )
     .unwrap()
 }

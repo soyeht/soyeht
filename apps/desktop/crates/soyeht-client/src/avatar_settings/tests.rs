@@ -6,7 +6,7 @@ use crate::{
     Effect, State,
     commands::Command as Request,
     testing,
-    testing::{avatar, binding, vector},
+    testing::{avatar, vector},
 };
 use serde_json::json;
 use soyeht_protocol::{ErrorKind, HarnessInfo};
@@ -15,6 +15,16 @@ fn harness(id: &str, available: bool) -> HarnessInfo {
     serde_json::from_value(json!({"id": id, "name": id, "available": available,
         "capabilities": [], "options": [], "authMethods": []}))
     .unwrap()
+}
+
+/// The binding of `w` that hears in Portuguese with Whisper and speaks with Kokoro.
+fn binding(revision: &str, persona: &str) -> soyeht_protocol::AvatarBinding {
+    let mut bound = testing::binding(revision, persona);
+    bound.hearing =
+        serde_json::from_value(json!({"providerId": "whisper", "language": "pt-BR"})).ok();
+    bound.voice =
+        serde_json::from_value(json!({"providerId": "kokoro", "voiceId": "af_heart"})).ok();
+    bound
 }
 
 fn row(id: &str, usable: bool) -> ProviderRow {
