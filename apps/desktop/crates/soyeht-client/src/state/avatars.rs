@@ -11,14 +11,37 @@ impl State {
     /// The engine's answer to `avatar.list`.
     pub(super) fn adopt_avatar_list(&mut self, list: AvatarListResult) -> Vec<Effect> {
         self.avatars.adopt(list);
-        Vec::new()
+        // The whole library has been read: the packages of avatars that are gone are forgotten.
+        let mut effects = vec![Effect::KeepAvatarPackages(self.avatars.library_ids())];
+        effects.extend(self.avatar_package_effects());
+        effects
+    }
+
+    /// The packages this window has to have and has not asked for.
+    fn avatar_package_effects(&mut self) -> Vec<Effect> {
+        self.avatars
+            .wanted_packages()
+            .into_iter()
+            .map(|avatar| Effect::FetchAvatarPackage(Box::new(avatar)))
+            .collect()
     }
 
     /// The engine changed an avatar, or the avatar a workspace has.
     pub(super) fn avatar_changed(&mut self, params: Value) -> serde_json::Result<Vec<Effect>> {
-        self.avatars
-            .changed(serde_json::from_value::<AvatarChangedEvent>(params)?);
-        Ok(Vec::new())
+        let event = serde_json::from_value::<AvatarChangedEvent>(params)?;
+        let gone = (event.removed == Some(true)).then(|| event.avatar_id.clone());
+        self.avatars.changed(event);
+        let mut effects: Vec<Effect> = gone.into_iter().map(Effect::ForgetAvatarPackage).collect();
+        effects.extend(self.avatar_package_effects());
+        Ok(effects)
+    }
+
+    /// A package was brought, or was not: a failed one is asked for again at the next change.
+    pub(super) fn avatar_package_arrived(&mut self, avatar_id: &str, kept: bool) -> Vec<Effect> {
+        if !kept {
+            self.avatars.package_failed(avatar_id);
+        }
+        Vec::new()
     }
 
     /// Something besides a screen starts or stops following the conversation of `pane_id` (an

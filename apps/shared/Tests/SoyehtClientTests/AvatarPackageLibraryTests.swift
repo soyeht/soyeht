@@ -1,0 +1,155 @@
+import Foundation
+import SoyehtAvatar
+import SoyehtProtocol
+import Testing
+
+@testable import SoyehtClient
+
+/// A package of three files and an engine that serves it, in ranges, from memory.
+@MainActor private final class FakeEngine: AvatarPackageReading {
+  var files: [String: Data]
+  var reads = 0
+  /// Changes what a read answers, to play an engine that is wrong or has moved on.
+  var tamper: (String, Data) -> Data = { $1 }
+  var failure: (any Error)?
+
+  init(files: [String: Data]) { self.files = files }
+
+  static func sample(_ tag: UInt8) -> [String: Data] {
+    let document = Data(#"{"files":[{"path":"base.png"},{"path":"eyes/blink.png"}]}"#.utf8)
+    // The first picture is larger than a range of the wire, so it is read in two.
+    let base = Data(repeating: tag, count: ProtocolLimits.attachmentPayloadBytes + 100)
+    return [
+      "avatar.json": document, "base.png": base,
+      "eyes/blink.png": Data(repeating: tag &+ 1, count: 40),
+    ]
+  }
+
+  var avatar: Avatar {
+    let entries = files.map {
+      AvatarPackageEntry(
+        path: $0.key, bytes: UInt64($0.value.count), sha256: AvatarPackageFetch.sha256(of: $0.value)
+      )
+    }
+    let listed = entries.sorted { $0.path < $1.path }.map {
+      AvatarPackageFile(path: $0.path, bytes: String($0.bytes), sha256: $0.sha256)
+    }
+    return Avatar(
+      avatarId: "a1", name: "Ada", kind: "uploaded", sourceHash: String(repeating: "0", count: 64),
+      createdAt: "2026-12-09T00:00:00Z",
+      build: AvatarBuild(
+        state: "ready", packageHash: AvatarPackageFetch.packageHash(of: entries), files: listed))
+  }
+
+  func readPackageRange(
+    avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
+  ) async throws -> AvatarPackageChunk {
+    reads += 1
+    if let failure { throw failure }
+    let file = try #require(files[path])
+    let end = min(Int(offset) + length, file.count)
+    return AvatarPackageChunk(
+      size: UInt64(file.count), data: tamper(path, file.subdata(in: Int(offset)..<end)))
+  }
+}
+
+@MainActor private func library() -> (AvatarPackageLibrary, URL) {
+  let root = FileManager.default.temporaryDirectory.appending(path: "faces-" + UUID().uuidString)
+  return (AvatarPackageLibrary(faces: { AvatarFaces(root: root) }), root)
+}
+
+@MainActor @Test func aPackageIsReadInRangesCheckedAndKeptWhereThePanesReadFaces() async throws {
+  let engine = FakeEngine(files: FakeEngine.sample(7))
+  let (library, root) = library()
+  defer { try? FileManager.default.removeItem(at: root) }
+  var kept: [String] = []
+  library.onKept = { kept.append($0) }
+
+  let hash = try #require(try await library.bring(engine.avatar, reader: engine))
+  #expect(hash == engine.avatar.build?.packageHash)
+  #expect(engine.reads == 4)  // the document, the large picture in two ranges, the small one
+  #expect(kept == ["a1"])
+  #expect(library.keptHash(for: "a1") == hash)
+  let folder = root.appending(path: "a1", directoryHint: .isDirectory)
+  #expect(AvatarFaces(root: root).folder(for: "a1") == folder)
+  #expect(library.keptFolder(for: "a1") == folder)
+  #expect(
+    try Data(contentsOf: folder.appending(path: "eyes/blink.png")) == engine.files["eyes/blink.png"]
+  )
+  // The package that is kept is not read again.
+  _ = try await library.bring(engine.avatar, reader: engine)
+  #expect(engine.reads == 4)
+}
+
+@MainActor @Test func aPackageThatDoesNotCheckOutIsNotKeptAndLeavesNothingBehind() async throws {
+  let (library, root) = library()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let engine = FakeEngine(files: FakeEngine.sample(3))
+  engine.tamper = { path, data in
+    path == "eyes/blink.png" ? Data(data.reversed().map { $0 &+ 1 }) : data
+  }
+  await #expect(throws: AvatarPackageFetchError.fileMismatch) {
+    try await library.bring(engine.avatar, reader: engine)
+  }
+  #expect(library.keptHash(for: "a1") == nil)
+  #expect((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] == [])
+
+  var wrong = engine.avatar
+  wrong.build?.packageHash = String(repeating: "a", count: 64)
+  await #expect(throws: AvatarPackageFetchError.hashMismatch) {
+    try await library.bring(wrong, reader: engine)
+  }
+  engine.failure = ClientFailure.remote(ErrorKind.stale_version.rawValue, "")
+  await #expect(throws: AvatarPackageFetchFailure.superseded) {
+    try await library.bring(engine.avatar, reader: engine)
+  }
+}
+
+@MainActor @Test func aNewPackageReplacesTheOneKeptAndAnAvatarThatIsGoneTakesItsPackageWithIt()
+  async throws
+{
+  let (library, root) = library()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let first = FakeEngine(files: FakeEngine.sample(1))
+  let second = FakeEngine(files: FakeEngine.sample(2))
+  _ = try await library.bring(first.avatar, reader: first)
+  _ = try await library.bring(second.avatar, reader: second)
+  #expect(library.keptHash(for: "a1") == second.avatar.build?.packageHash)
+  #expect(library.keptFolder(for: "a1") != nil)
+  let base = try Data(contentsOf: root.appending(path: "a1/base.png"))
+  #expect(base.first == 2)
+
+  library.forget(keeping: ["other"])
+  #expect(library.keptHash(for: "a1") == nil)
+}
+
+@Test func theAnswerOfAPackageReadCarriesItsBytesAsAnAttachment() throws {
+  let reference = AttachmentRef(
+    attachmentId: "00112233-4455-4677-8899-aabbccddeeff", mimeType: "image/png", name: "base.png",
+    bytes: "3")
+  let result = try JsonValue.encoded(
+    AvatarPackageReadResult(
+      avatarId: "a1", packageHash: "h", path: "base.png", offset: "0", size: "3", data: reference))
+  let found = try responseAttachmentReference(method: .avatarPackageRead, result: result)
+  #expect(found?.attachmentId == reference.attachmentId)
+}
+
+@MainActor @Test func aRelayIsGivenWhatTheDeviceHoldsWhenTheEngineCannotBeAsked() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: "relay-" + UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let client = EngineClient(socket: "/tmp/avatar-relay.sock")
+  client.avatarPackages.faces = { AvatarFaces(root: root) }
+  let (older, newer) = (
+    FakeEngine(files: FakeEngine.sample(1)), FakeEngine(files: FakeEngine.sample(2))
+  )
+  try await client.avatarPackages.bring(older.avatar, reader: older)
+  client.avatars.load(AvatarListResult(avatars: [newer.avatar], bindings: []))
+  client.requestStub = { _, _ in throw ClientFailure.disconnected }
+
+  // The engine has another package and cannot be asked for it: the folder of the one held is given.
+  let folder = try await client.currentAvatarPackageFolder("a1")
+  #expect(folder == root.appending(path: "a1", directoryHint: .isDirectory))
+  #expect(client.avatarPackages.keptHash(for: "a1") == older.avatar.build?.packageHash)
+  // An avatar nobody knows has none to give.
+  #expect(try await client.currentAvatarPackageFolder("nobody") == nil)
+}

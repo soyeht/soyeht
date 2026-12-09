@@ -1,7 +1,7 @@
 # Contract 19 · The workspace's avatar
 
-Status: v1, slices 1, 2 and 9b of ADR 0166 (the library, the binding, the project folder and the avatar pane,
-and the build of the package and its read, section 7; the animation and the voice loop are other slices). Code: `soyeht_engine::avatars`,
+Status: v1, slices 1, 2, 9b and 12 of ADR 0166 (the library, the binding, the project folder and the avatar pane,
+the build of the package and its read, section 7, and the package on the clients' devices, section 8; the animation and the voice loop are other slices). Code: `soyeht_engine::avatars`,
 `soyeht_store::avatars`, `soyeht_avatar_build` (the program the build runs). Limits: `avatar*` of `x-limits` in `contracts/protocol.json`.
 
 A workspace is a project, and it has one avatar agent: a person-shaped face the person talks to by voice
@@ -35,7 +35,8 @@ the engine starts.
 **The build** of an avatar, its package and its files are section 7. The package format stays unstable
 (0.x, ADR 0166 section 6) until the engine's side of a build and the phone's fetch have both consumed it,
 so nothing here promises that an avatar built today loads in a later version, and an avatar is not final
-once built: it can be built again.
+once built: it can be built again. The clients' fetch (section 8) has now consumed the package, so the
+only consumer the format waits for is the watch.
 
 **Binding** (one per open workspace, `AvatarBinding`):
 
@@ -159,7 +160,8 @@ state, the failure kind, the package hash and the file list to `avatars`; every 
 
 The package format, the runtime and the animation (slices 3 to 5); speech providers and the voice loop
 (slices 6 to 8); the frame tooling, the `soyeht avatar` commands and the `avatar-builder` skill (slice 9a);
-the preset pack, which is what produces `kind: preset`; the screens (slices 10 and 12). The avatar pane on the Apple clients (slice 11) is `docs/contracts/20-voice-loop.md` section 6.
+the preset pack, which is what produces `kind: preset`; the screens (slice 10); the export and the import of
+a package file (section 8). The avatar pane on the Apple clients (slice 11) is `docs/contracts/20-voice-loop.md` section 6.
 
 ## 6. The avatar pane (slice 2)
 
@@ -250,3 +252,71 @@ avatar when it is deleted.
   is `not_found`; an `offset` at or past the end of the file, or a `length` out of range, is
   `invalid_params`. The caller knows it has the file when it has `size` bytes, and checks it against the
   file's `sha256`.
+
+## 8. The library and the package on a device (slice 12)
+
+The engine keeps the library and every package it built (sections 1 and 7). A client that draws an
+avatar, or that carries it to a device with no connection of its own (the watch, through the phone),
+needs the package on that device. **This slice changes no method, event, type or limit of the wire**:
+a client learns about a package from `Avatar.build` (`avatar.list` when it connects, `avatar.changed`
+after: `state` is `ready` and `packageHash` is new), and reads it with `avatar.package.read`.
+
+**What a client fetches.** The package of each avatar that an open workspace has, as soon as the
+client sees it `ready` and does not hold that hash; again when the engine builds another (another hash);
+and, for a relay, the package of any avatar it is asked for (below). The package of an avatar that no
+workspace has is not fetched on the client's own: a library of 200 avatars is not 200 packages on a
+phone. A fetch that fails is not repeated until the avatar changes or the connection begins again.
+
+**How.** From `Avatar.build.files`, which lists every file with its size and SHA-256:
+
+1. The listing is checked before anything is read (`check_listing` of `soyeht-avatar`,
+   `AvatarPackageFetch.check` in Swift; the cases are `contracts/vectors/avatar-package-fetch.json`,
+   which both pass): at most the format's pictures and the document; each path `avatar.json` or a plain
+   picture path of the format, none repeated (a name that differs only in case is the same file on some
+   systems); no file empty or larger than its limit; the pictures together no larger than the format's
+   total; and the hash of the listing (section 7) the `packageHash` the client holds. A listing that does
+   not pass is never read, so a hostile or damaged engine cannot make a client allocate or write what the
+   format does not allow.
+2. Each file is read in ranges of at most `attachmentPayloadBytes`, one request for each range, under
+   the `packageHash` of the listing. A range whose `size` is not the listed size, an empty one, or one
+   longer than asked is an answer that is not the one asked for. A `stale_version` means the engine
+   built another package while this one was being read: the client keeps nothing and takes the
+   package of the next `avatar.changed`.
+3. Each file is checked, with its size and its SHA-256, against its entry (`check_file`).
+4. Only when every file passed is the package kept, and kept in one step.
+
+**Where.** `<data>/avatar-faces/<avatarId>/`, which is where the avatar panes already read a face
+from (`<avatarId>/avatar.json`), with the files at the paths the listing gives and a file
+`package.sha256` beside them that holds the hash kept (it is no picture, so no package has a file of that
+name). The package is written to a folder of its own and put in place of the one before, so a pane that
+loads the folder finds the package before or the package after, and a failed fetch leaves what was kept.
+`avatarId` is a folder name only when it is letters, digits, `_` and `-` (at most 128 bytes); another is
+never fetched. A folder named `fixture` is the person's own way to try a face, and is never touched. What
+the client keeps is not checked again: it is the person's own disk.
+
+**The panes follow.** A pane that draws an avatar whose package was kept draws the new one. A pane that was
+told "no picture on this device yet" draws the face when it arrives.
+
+**The library.** `avatar.rename` and `avatar.delete` are section 2. A client that deletes an avatar, or
+sees `avatar.changed` with `removed`, forgets its package and the small copy of its picture it kept for
+the picker; a client that reads the whole library when it connects forgets the packages of avatars the
+library no longer has (and the leftovers of a fetch that did not finish). **Reuse across workspaces** is
+`avatar.assign` of the same avatar to another workspace: the package is kept once for the avatar, and every
+pane that has it draws that one.
+
+**The seam of a relay.** The phone carries the avatar to the watch with the package it holds, never with a
+connection of the watch's own. What the relay moves is the folder the phone's panes read: `<data>/avatar-faces/<avatarId>/`
+is whole, or is not there. `AvatarPackageProviding.currentAvatarPackageFolder(avatarId)` (Swift, `EngineClient` is
+the provider) answers with the folder of the package of the avatar as this device holds it after asking the engine
+for a newer one: the one the engine has ready now, or the one it held before when the engine cannot be asked or
+cannot send it (`avatar.json` and the pictures it lists), or nil when there is none anywhere this device can reach. A
+relay that does not need the newest asks the folder with no wait (`AvatarFaces`). The files in the folder were checked
+before they were kept (above) and the hash of what is kept is in `package.sha256`; a watch that is sent the files
+checks them with the same rules if it wants more than its own (`AvatarPackageFetch` of `SoyehtAvatar`, which a watch
+links). Nothing about the relay is on the wire between the phone and the engine.
+
+**Not in this version: the export and the import of a package file** that ADR 0166 lists for this slice.
+A file the person moves between engines or sends to another person is a stranger's bytes read by the
+engine (a container to parse, and the library's limits to hold over it), which needs its own format and
+its own review of how it is read; nothing here is half of it. Until then an avatar moves between
+computers by its source picture and the frames, and a package is built again (`avatar.build`).

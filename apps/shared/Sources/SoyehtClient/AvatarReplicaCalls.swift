@@ -45,6 +45,18 @@ extension AvatarReplica {
     return renamed
   }
 
+  /// Removes the avatar from the library: its picture and its package go with it, here as on the
+  /// engine. An avatar an open workspace has is refused (`pane_busy`): the person gives that
+  /// workspace another avatar first.
+  public func delete(_ avatarId: String, through client: EngineClient) async throws {
+    let params = AvatarDeleteParams(avatarId: avatarId, idempotencyKey: UUID().uuidString)
+    let result = try await client.mutation(.avatarDelete, params).decoded(AvatarDeleteResult.self)
+    guard result.removed else { return }
+    remove(avatarId)
+    client.avatarPackages.forget(avatarId)
+    AvatarPictureCache().forget(avatarId)
+  }
+
   /// Gives `workspaceId` the avatar and its settings, replacing the binding it had. The call names
   /// the revision this client holds, so an older copy cannot overwrite a newer binding.
   public func assign(

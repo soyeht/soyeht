@@ -1,0 +1,117 @@
+import Foundation
+import SoyehtAvatar
+
+/// A file of a package: its path in the package and its bytes.
+struct AvatarPackageFileData: Sendable, Equatable {
+  var path: String
+  var data: Data
+}
+
+/// What can go wrong keeping a package on the device, as a kind and never a path.
+enum AvatarPackageStoreError: Error, Equatable {
+  /// The avatar's identifier is not a name this device can give a folder.
+  case unsafeName
+}
+
+/// The packages this device keeps, one folder for each avatar in `faces`' folder, which is where
+/// the avatar panes read a face from (`<root>/<avatarId>/avatar.json`). A package is written to a
+/// folder of its own beside the others and put in place in one step, so a pane that is reading the
+/// folder sees the package before or the package after, never half of either. The hash of the
+/// package kept is written beside its files (`package.sha256`: not a picture, so no package has a
+/// file of that name), so the next start knows what it has without reading it.
+struct AvatarPackageStore: Sendable {
+  static let hashFile = "package.sha256"
+  private static let incoming = ".incoming-"
+
+  var faces: AvatarFaces
+
+  /// Whether `name` can name a folder of a package: letters, digits, `_` and `-`, and not the
+  /// fixture's name.
+  static func isFolderName(_ name: String) -> Bool {
+    !name.isEmpty && name.utf8.count <= 128 && name != AvatarFaces.fixtureName
+      && name.utf8.allSatisfy {
+        (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) || (0x61...0x7A).contains($0)
+          || $0 == UInt8(ascii: "_") || $0 == UInt8(ascii: "-")
+      }
+  }
+
+  /// The folder of the avatar's package, or nil when its identifier is no name for one.
+  func folder(for avatarId: String) -> URL? {
+    Self.isFolderName(avatarId)
+      ? faces.root.appending(path: avatarId, directoryHint: .isDirectory) : nil
+  }
+
+  /// The hash of the package kept for `avatarId`, or nil when none is kept.
+  func keptHash(for avatarId: String) -> String? {
+    guard let folder = folder(for: avatarId),
+      let data = FileManager.default.contents(
+        atPath: folder.appending(path: Self.hashFile).path),
+      let text = String(data: data, encoding: .utf8)
+    else { return nil }
+    let hash = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let present = FileManager.default.fileExists(
+      atPath: folder.appending(path: AvatarPackageFetch.document).path)
+    return present && hash.utf8.count == 64 ? hash : nil
+  }
+
+  /// Keeps `files` as the package `hash` of `avatarId`, replacing the one kept. `files` have been
+  /// checked: their paths are the plain ones of the format.
+  func install(_ files: [AvatarPackageFileData], hash: String, for avatarId: String) throws {
+    guard let target = folder(for: avatarId) else { throw AvatarPackageStoreError.unsafeName }
+    let manager = FileManager.default
+    try manager.createDirectory(at: faces.root, withIntermediateDirectories: true)
+    let staging = faces.root.appending(
+      path: Self.incoming + UUID().uuidString, directoryHint: .isDirectory)
+    try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+    do {
+      for file in files {
+        let destination = staging.appending(path: file.path, directoryHint: .notDirectory)
+        try manager.createDirectory(
+          at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try file.data.write(to: destination)
+      }
+      try Data(hash.utf8).write(to: staging.appending(path: Self.hashFile))
+      if manager.fileExists(atPath: target.path) {
+        _ = try manager.replaceItemAt(target, withItemAt: staging)
+      } else {
+        try manager.moveItem(at: staging, to: target)
+      }
+    } catch {
+      removeQuietly(staging)
+      throw error
+    }
+  }
+
+  /// Removes the package kept for `avatarId`, and every folder of an install that did not finish.
+  func remove(_ avatarId: String) {
+    guard let folder = folder(for: avatarId) else { return }
+    removeQuietly(folder)
+  }
+
+  /// Removes the packages of the avatars that are not in `kept`, and the leftovers of installs
+  /// that did not finish. The fixture is the device's own and stays.
+  func prune(keeping kept: Set<String>) {
+    guard FileManager.default.fileExists(atPath: faces.root.path) else { return }
+    let names: [String]
+    do {
+      names = try FileManager.default.contentsOfDirectory(atPath: faces.root.path)
+    } catch {
+      ClientDiagnostics.reportOnce("avatar_packages_not_listed", key: "root", error: error)
+      return
+    }
+    for name in names
+    where name.hasPrefix(Self.incoming) || (Self.isFolderName(name) && !kept.contains(name)) {
+      removeQuietly(faces.root.appending(path: name))
+    }
+  }
+
+  /// A removal that fails leaves a folder the next prune removes: it is no error of the caller's.
+  private func removeQuietly(_ url: URL) {
+    do {
+      try FileManager.default.removeItem(at: url)
+    } catch {
+      ClientDiagnostics.reportOnce(
+        "avatar_package_not_removed", key: url.lastPathComponent, error: error)
+    }
+  }
+}

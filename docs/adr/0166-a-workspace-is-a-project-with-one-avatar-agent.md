@@ -1,7 +1,8 @@
 # ADR 0166: A workspace is a project with one avatar agent
 
 - Status: proposed, and being built by slices (slices 1, 3, 6 and 13 are merged, slice 2 is in review,
-  slice 9b part 1, the build in Rust, is in review, the others are not started). The owner decided on 2026-11-14 that it is required for 0.1.0
+  slice 9b part 1, the build in Rust, is in review, slice 12, the clients' fetch of the package, is in
+  review, the others are not started). The owner decided on 2026-11-14 that it is required for 0.1.0
 - Date: 2026-11-14; revised 2026-11-15 with the owner's decisions on the image model (see "Owner
   decisions") and the lab's measurements; slice 2 (this change) added `project.folder.create`, which the
   folder flow needs and the text below did not name, and chose the persona channel by measurement; slice 1 (PR #265) moved the build call, the package read, the
@@ -695,3 +696,30 @@ Built, in `apps/shared`, drawn by the same screen on the Mac and the phone:
 
 Not built: editing a cloud provider (remove it and add it again), a native adapter for a provider that does
 not follow the common audio endpoints, and the same screens on Windows and Linux.
+
+## Slice 12: what was built
+
+Built: the package of an avatar on the clients' devices (`docs/contracts/19-avatar.md` section 8), with no
+change to the wire. A client that sees an avatar `ready` that an open workspace has reads its package with
+`avatar.package.read`, checks the listing before reading and each file after, and keeps the package, in one
+step, in `<data>/avatar-faces/<avatarId>/`, where the avatar panes already read a face from. The rules of
+the check are one vector file, `contracts/vectors/avatar-package-fetch.json`, which `soyeht-avatar` (the
+Windows and Linux app) and `SoyehtAvatar` (the Mac, the phone and, through the phone, the watch) pass: at
+most the format's files and sizes, plain paths, no name twice, the listed hash the package's hash, each file the
+size and the SHA-256 it was listed with. The Mac and the phone fetch in `AvatarPackageLibrary`
+(`apps/shared`), the Windows and Linux app in `soyeht_client::avatar_package`; the Rust client learned to
+receive the attachment that comes before an answer (`Rpc::call_download`), which it had ignored. A pane
+that had no picture for the avatar draws the face when it arrives, and draws the new one when the engine
+builds another. The library: `avatar.delete` has its call in the Swift client, which forgets the package and
+the picker's small copy of the picture of an avatar that is deleted, and a client that reads the library
+forgets the packages of avatars it no longer has. The seam for the relay to the watch is
+`AvatarPackageProviding.currentAvatarPackageFolder`: the folder of the package as the phone holds it,
+brought up to date first when the engine can be asked.
+
+Not built: **the export and the import of a package file** that this slice's row lists. It is a stranger's
+file read by the engine: a container to parse (the engine has no archive reader, and the one in the
+workspace belongs to the builder), the library's limits to hold over it and a review of how it is read. It
+is its own change. Not built either: a button that deletes an avatar (the call is there), the fetch of
+packages that no workspace has, and the watch's side of the relay (W2). Not measured: the fetch on a
+device over the tailnet (a package is at most 12 MiB, a request for each 256 KiB); not run: the Windows and Linux
+app's fetch against a real engine on a Linux host.

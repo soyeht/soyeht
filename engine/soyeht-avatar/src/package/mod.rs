@@ -5,6 +5,7 @@
 //! document against them.
 
 pub(crate) mod acting_bounds;
+mod fetch;
 mod hash;
 pub(crate) mod limits;
 mod model;
@@ -13,6 +14,7 @@ mod validate;
 #[cfg(test)]
 pub(crate) use validate::blend_work;
 
+pub use fetch::{DOCUMENT, Entry, FetchError, check_file, check_listing, sha256_hex};
 pub use hash::package_hash;
 pub use limits::{MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_SIDE, MAX_TOTAL_BYTES};
 pub use model::{

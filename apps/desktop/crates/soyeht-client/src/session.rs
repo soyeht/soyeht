@@ -5,7 +5,7 @@ use crate::{
     Error, Result,
     device::Credential,
     event::Event,
-    rpc::{Kind, Rpc},
+    rpc::{Answer, Kind, Rpc},
     snapshot::Snapshot,
     streams::TerminalStreams,
     transport::Link,
@@ -13,10 +13,10 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AuthChallengeEvent, ClientCapability, EventName, EventsSubscribeParams, HelloParams,
-    PaneClosedEvent, Request, RpcError, StateSnapshotParams, StateSnapshotResult, StreamInfo,
-    WebCommandParams, Welcome, client_policy, frame::Frame, handshake, method,
-    snapshot::SnapshotAssembler,
+    AttachmentRef, AuthChallengeEvent, ClientCapability, EventName, EventsSubscribeParams,
+    HelloParams, PaneClosedEvent, Request, RpcError, StateSnapshotParams, StateSnapshotResult,
+    StreamInfo, WebCommandParams, Welcome, attachment::AttachmentAssembler, client_policy,
+    frame::Frame, handshake, limits, method, snapshot::SnapshotAssembler,
 };
 use std::{
     io::Read,
@@ -82,6 +82,7 @@ impl Session {
             cursor: Arc::clone(&cursor),
             events,
             streams: TerminalStreams::default(),
+            attachments: AttachmentAssembler::new(limits::ATTACHMENT_PAYLOAD_BYTES)?,
             host,
         };
         let thread = std::thread::spawn(move || routing.run(reader));
@@ -174,6 +175,8 @@ struct Router {
     cursor: Arc<AtomicU64>,
     events: EventSink,
     streams: TerminalStreams,
+    /// The attachment that comes before the answer that names it (`Kind::Download`).
+    attachments: AttachmentAssembler,
     host: Option<Arc<Host>>,
 }
 
@@ -209,8 +212,10 @@ impl Router {
                 let output = self.streams.accept(pane_ref, generation, offset, bytes)?;
                 self.emit_terminal(output)
             }
-            // Attachments belong to features this client does not have yet.
-            Frame::Attachment { .. } => Ok(()),
+            // The frames of an answer come before it; one from an engine that is not accepted yet
+            // is not an answer to anything of ours.
+            Frame::Attachment { .. } if !self.accepted.load(Ordering::Acquire) => Ok(()),
+            Frame::Attachment { header, bytes } => Ok(self.attachments.push(header, &bytes)?),
         }
     }
 
@@ -294,10 +299,18 @@ impl Router {
         };
         if let Some(error) = message.get("error") {
             let error = serde_json::from_value::<RpcError>(error.clone())?;
+            self.attachments.discard();
             pending.complete(Err(Error::Remote(error)));
             return Ok(());
         }
         let result = message.get("result").cloned().unwrap_or(Value::Null);
+        if pending.kind == Kind::Download {
+            let answer = self.download(result);
+            pending.complete_with(answer);
+            return Ok(());
+        }
+        // Frames that no answer named are not kept for the next one.
+        self.attachments.discard();
         if pending.kind == Kind::StreamSubscribe {
             // Frames follow the answer immediately, so the stream is tracked before they do.
             let info = serde_json::from_value::<StreamInfo>(result.clone())?;
@@ -305,6 +318,24 @@ impl Router {
         }
         pending.complete(Ok(result));
         Ok(())
+    }
+
+    /// The answer of a download: its result, and the bytes of the attachment it names in `data`. A
+    /// bad answer fails the call and leaves nothing pending for the next.
+    fn download(&mut self, result: Value) -> Result<Answer> {
+        let reference = result
+            .get("data")
+            .cloned()
+            .ok_or(Error::Invalid("the answer names no attachment"))
+            .and_then(|data| Ok(serde_json::from_value::<AttachmentRef>(data)?));
+        let bytes = reference.and_then(|reference| Ok(self.attachments.commit(&reference)?));
+        // `commit` leaves the assembler empty on success and on failure; a reference that could
+        // not be read leaves frames behind that nothing will claim.
+        self.attachments.discard();
+        Ok(Answer {
+            result,
+            attachment: Some(bytes?),
+        })
     }
 
     fn notification(&mut self, method: &str, params: Value) -> Result<()> {
@@ -361,3 +392,6 @@ impl Router {
             .map_err(|_| Error::Disconnected)
     }
 }
+
+#[cfg(test)]
+mod tests;

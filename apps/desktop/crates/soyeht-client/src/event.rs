@@ -72,6 +72,8 @@ pub enum Event {
     Usage(Vec<UsageReading>),
     /// The avatar library and the avatar each workspace has.
     Avatars(AvatarListResult),
+    /// The package of an avatar was brought to this device (`kept`), or was not.
+    AvatarPackage { avatar_id: String, kept: bool },
     /// The agent harnesses the engine can start.
     Harnesses(Vec<HarnessInfo>),
     /// The models and options a harness offers.

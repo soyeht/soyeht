@@ -4,6 +4,7 @@
 use crate::{
     Error, Result,
     autostart::{self, Autostart, Watch},
+    avatar_package::Packages,
     catalogue,
     commands::{self, Command, INPUT_CHUNK_BYTES},
     device::{self, Credential},
@@ -441,6 +442,12 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
             },
         };
         let command = commands::coalesce(next, queue, &mut carry);
+        if let Command::FetchAvatarPackage(avatar) = &command {
+            // A package takes a request for each range, so it has a thread of its own and the
+            // queue goes on with what the person is waiting for.
+            fetch_package(shared.rpc(), avatar, events);
+            continue;
+        }
         let outcome = match shared.rpc() {
             Some(rpc) => execute(&rpc, &command),
             None => Err(Error::Disconnected),
@@ -479,8 +486,39 @@ fn report<E: Failure + Display>(events: &EventSink, error: &E) -> bool {
         .is_ok()
 }
 
+/// Brings the package of `avatar` here on a thread of its own, and says whether it came.
+fn fetch_package(rpc: Option<Arc<Rpc>>, avatar: &soyeht_protocol::Avatar, events: &EventSink) {
+    let (avatar, events) = (avatar.clone(), events.clone());
+    std::thread::spawn(move || {
+        let kept = rpc
+            .ok_or(Error::Disconnected)
+            .and_then(|rpc| Packages::of_profile()?.fetch(&avatar, &*rpc));
+        if let Err(error) = &kept {
+            soyeht_platform::log::failure("desktop.avatar_package_not_fetched", error);
+        }
+        // The window quit while the package came: nobody is told.
+        if events
+            .send_blocking(Event::AvatarPackage {
+                avatar_id: avatar.avatar_id,
+                kept: kept.is_ok(),
+            })
+            .is_err()
+        {
+            soyeht_platform::log::event("desktop.avatar_package_unreported", &[]);
+        }
+    });
+}
+
 fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
     match command {
+        Command::KeepAvatarPackages(ids) => {
+            Packages::of_profile()?.prune(&ids.iter().cloned().collect());
+            return Ok(None);
+        }
+        Command::ForgetAvatarPackage(id) => {
+            Packages::of_profile()?.forget(id);
+            return Ok(None);
+        }
         Command::Input { pane_id, bytes } => return send_input(rpc, pane_id, bytes).map(|()| None),
         Command::Editor(editor) => return editor::commands::run(rpc, editor),
         Command::Writing(writing) => return writing::commands::run(rpc, writing),

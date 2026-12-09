@@ -5540,6 +5540,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "soyeht-avatar",
  "soyeht-platform",
  "soyeht-process",
  "soyeht-protocol",

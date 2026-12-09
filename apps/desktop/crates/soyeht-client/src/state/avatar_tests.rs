@@ -328,3 +328,46 @@ fn a_read_asked_before_a_session_replay_and_landing_after_its_read_leaves_the_pa
     state.apply(page_at(before));
     assert!(state.agent("c1").unwrap().is_current());
 }
+
+fn ready(hash: &str) -> Value {
+    json!({"eventId": "4", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+        "avatar": {"avatarId": "a1", "name": "Ada", "kind": "uploaded",
+            "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z",
+            "build": {"state": "ready", "packageHash": hash, "files": []}}})
+}
+
+fn fetched(effects: &[Effect]) -> usize {
+    effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::FetchAvatarPackage(_)))
+        .count()
+}
+
+#[test]
+fn the_package_of_the_avatar_a_workspace_has_is_asked_for_once_for_each_build_and_again_after_a_failure()
+ {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    let change = |state: &mut State, hash: &str| {
+        state.apply(Event::Notification {
+            name: EventName::AvatarChanged,
+            params: ready(hash),
+        })
+    };
+    assert_eq!(fetched(&change(&mut state, &"a".repeat(64))), 1);
+    // The same package told again, as a replayed event does, is not asked for again.
+    assert_eq!(fetched(&change(&mut state, &"a".repeat(64))), 0);
+    assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
+    state.apply(Event::AvatarPackage {
+        avatar_id: "a1".into(),
+        kept: false,
+    });
+    assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
+    // An avatar that was deleted takes its package away.
+    let gone = json!({"eventId": "5", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+        "removed": true});
+    let effects = state.apply(Event::Notification {
+        name: EventName::AvatarChanged,
+        params: gone,
+    });
+    assert!(effects.contains(&Effect::ForgetAvatarPackage("a1".into())));
+}

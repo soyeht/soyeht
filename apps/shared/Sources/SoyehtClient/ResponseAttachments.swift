@@ -45,6 +45,8 @@ func responseAttachmentReference(
   switch method {
   case .writingAssetRead, .webScreenshot, .webRead:
     return try result["image"].decoded(AttachmentRef.self)
+  case .avatarPackageRead:
+    return try result["data"].decoded(AttachmentRef.self)
   case .webSnapshot where result["screenshot"] != .null:
     return try result["screenshot"].decoded(AttachmentRef.self)
   default:

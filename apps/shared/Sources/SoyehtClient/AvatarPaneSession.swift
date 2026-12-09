@@ -49,7 +49,7 @@ struct AvatarReadEpoch: Equatable {
   /// The avatar this session was made for.
   let avatarId: String
   /// The face and its state; nil when the device has no package for this avatar.
-  public let stage: AvatarStageModel?
+  public private(set) var stage: AvatarStageModel?
   /// The person asked for a conversation by voice (and it has not ended).
   public private(set) var voiceOn = false
   /// Why the voice is not running, in words for the person, until the next attempt.
@@ -120,6 +120,15 @@ struct AvatarReadEpoch: Equatable {
     stage?.voice = { [weak self] in self?.heardVoice() }
     watch()
     reconcile()
+  }
+
+  /// The package on the device changed: the pane draws the new face. The voice that moves the
+  /// mouth follows the stage it is given.
+  func replaceStage(_ new: AvatarStageModel?) {
+    guard !closed else { return }
+    new?.voice = { [weak self] in self?.heardVoice() }
+    new?.state = state
+    stage = new
   }
 
   // MARK: What the person does
