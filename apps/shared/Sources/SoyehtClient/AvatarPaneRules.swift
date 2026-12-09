@@ -144,10 +144,10 @@ public struct AvatarSpeechGate: Sendable {
 
   public init() {}
 
-  /// The voice begins: what the transcript holds is not said.
+  /// The voice begins: what the transcript holds is not said. A cancelled turn stays cancelled
+  /// until the agent has left it, a voice that began in between included (`admits` forgets it).
   public mutating func begin(over messages: [TranscriptMessage]) {
     skipped.formUnion(AvatarReplyDiff.replyIds(in: messages))
-    cancelledPrompt = nil
   }
 
   /// The pane was read again (a connection began, a session started): the replies it holds that
