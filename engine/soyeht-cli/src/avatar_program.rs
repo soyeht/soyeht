@@ -6,11 +6,7 @@ use serde_json::{Value, json};
 use soyeht_cli::{Error, Result};
 use soyeht_platform::log;
 use soyeht_process::Limits;
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-    time::Duration,
-};
+use std::{path::Path, process::Command, time::Duration};
 
 /// The most the program may print: its answer, and the lines of a build's progress.
 const OUTPUT_BYTES: usize = 1 << 20;
@@ -18,13 +14,6 @@ const OUTPUT_BYTES: usize = 1 << 20;
 const PROGRAM: &str = "soyeht-avatar-build";
 /// How long the check of one picture may take.
 const FACE_DEADLINE: Duration = Duration::from_secs(120);
-
-fn program() -> PathBuf {
-    std::env::current_exe()
-        .unwrap_or_default()
-        .with_file_name(PROGRAM)
-        .with_extension(std::env::consts::EXE_EXTENSION)
-}
 
 /// Runs `soyeht-avatar-build --data-dir DIRECTORY COMMAND ARGUMENTS` and returns what it printed.
 /// What it wrote on standard error (the steps of a build) is passed on when it ends, and a failure
@@ -35,7 +24,12 @@ pub fn run(
     arguments: &[&str],
     deadline: Duration,
 ) -> Result<Value> {
-    let path = program();
+    let path = soyeht_platform::process::sibling_executable(PROGRAM).map_err(|error| {
+        Error::AvatarProgram {
+            message: format!("this program's own path is not known: {error}"),
+            kind: Some("build_program_missing".into()),
+        }
+    })?;
     if !path.is_file() {
         return Err(Error::AvatarProgram {
             message: format!("{PROGRAM} is not installed next to soyeht"),
@@ -67,7 +61,8 @@ pub fn run(
                 .as_str()
                 .unwrap_or("the avatar program failed")
                 .to_owned(),
-            kind: said["kind"].as_str().map(str::to_owned),
+            // A program that ended with no line that says why (it was killed, it crashed) is a failed build.
+            kind: Some(said["kind"].as_str().unwrap_or("build_failed").to_owned()),
         });
     }
     pass_on(&stderr);

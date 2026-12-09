@@ -23,7 +23,7 @@ use crate::ports::{
 use crate::vault::ProviderKeyVault;
 use soyeht_platform::log;
 use soyeht_voice::{SpeechRecognizing, SpeechSynthesizing};
-use soyeht_voice_models::catalogue::{PinnedModel, SILERO_VAD, SMART_TURN};
+use soyeht_voice_models::catalogue::PinnedModel;
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
 use soyeht_voice_models::{
     InstallError, Kokoro, SpeechModel, SpeechModelError, VoiceModelStore, Whisper,
@@ -234,7 +234,8 @@ impl VoiceCatalogue {
         installed
     }
 
-    /// Takes the model off the disk, and the runtime when no other model of this catalogue needs it.
+    /// Takes the model off the disk. The runtime stays: it is `soyeht-onnx-runtime`'s, in a folder
+    /// the avatar build reads too, and nothing in this catalogue knows what else needs it.
     pub fn remove(&self, model: &PinnedModel) -> std::io::Result<()> {
         // What is loaded is let go first: a library that is in use cannot be removed on Windows.
         {
@@ -245,17 +246,7 @@ impl VoiceCatalogue {
                 loaded.kokoro = None;
             }
         }
-        self.store.remove(model)?;
-        // The runtime is the loop's models' too (Silero and Smart Turn load from it): it goes when
-        // no model of any kind is left. A runtime that cannot be removed (Windows keeps its library
-        // open while the process runs) is not a failure of removing the model, which is done.
-        let needed = [&SILERO_VAD, &SMART_TURN, &WHISPER_SMALL, &KOKORO]
-            .into_iter()
-            .any(|other| other.id != model.id && self.store.is_installed(other));
-        if !needed && let Err(error) = self.store.remove_runtime() {
-            log::failure("voice.runtime_not_removed", &error);
-        }
-        Ok(())
+        self.store.remove(model)
     }
 
     /// Whether `model` and the runtime it runs on are installed, as the loop needs them to load.
@@ -369,6 +360,7 @@ mod tests {
     use crate::vault::memory::MemoryKeyVault;
     use crate::wav;
     use soyeht_voice::{CancelToken, RecognitionSink, SpeechEvent, SpeechSession};
+    use soyeht_voice_models::catalogue::SILERO_VAD;
     use std::time::Duration;
 
     fn cloud(base: &str, requires_key: bool) -> CloudSpeechConfiguration {
@@ -578,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_model_keeps_the_runtime_while_any_model_of_the_app_is_left() {
+    fn removing_a_model_never_removes_the_runtime_which_the_avatar_build_reads_too() {
         let folder = std::env::temp_dir().join(format!("soyeht-remove-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&folder));
         let store = Arc::new(VoiceModelStore::new(folder.clone()));
@@ -597,16 +589,16 @@ mod tests {
         }
         let runtime = soyeht_onnx_runtime::folder(&folder);
         std::fs::create_dir_all(&runtime).unwrap();
-        // A model of the speech pair goes: Silero is still there, so the runtime stays.
         catalogue.remove(&KOKORO).unwrap();
         assert!(!store.is_installed(&KOKORO) && store.is_installed(&SILERO_VAD));
         assert!(runtime.exists());
         // Removing what is not installed is not an error.
         catalogue.remove(&WHISPER_SMALL).unwrap();
         assert!(runtime.exists());
-        // The last one goes, and the runtime with it.
+        // The last one goes, and the runtime stays: other programs of the app read it.
         catalogue.remove(&SILERO_VAD).unwrap();
-        assert!(!runtime.exists());
+        assert!(!store.is_installed(&SILERO_VAD));
+        assert!(runtime.exists());
         drop(std::fs::remove_dir_all(folder));
     }
 }

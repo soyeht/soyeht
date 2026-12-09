@@ -4,7 +4,7 @@
 //! it on request, and a load checks the library against its pin again just before.
 
 use crate::error::{Error, Result};
-use ort::environment::Environment;
+use soyeht_onnx_runtime::ort::environment::Environment;
 use soyeht_onnx_runtime::{InstallError, LoadError};
 use std::{
     path::{Path, PathBuf},

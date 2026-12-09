@@ -110,17 +110,19 @@ impl Built {
             .unwrap_or(Path::new("."));
         let temporary = beside.join(format!(".{name}.building-{}", std::process::id()));
         let aside = beside.join(format!(".{name}.building-{}-old", std::process::id()));
-        for leftover in [&temporary, &aside] {
-            if leftover.exists() {
-                fs::remove_dir_all(leftover)?;
-            }
-        }
+        // The folders above the package are made too, as a build into a new place has always done.
+        fs::create_dir_all(beside)?;
+        remove_leftovers(beside, &name, &[&temporary, &aside])?;
         fs::create_dir_all(&temporary)?;
         let written = self
             .write_files(&temporary)
             .and_then(|()| swap(&temporary, folder, &aside));
-        if written.is_err() && temporary.exists() {
-            fs::remove_dir_all(&temporary)?;
+        // A cleanup that fails is logged and never takes the place of the error that is returned.
+        if written.is_err()
+            && temporary.exists()
+            && let Err(error) = fs::remove_dir_all(&temporary)
+        {
+            soyeht_platform::log::failure("avatar.build_cleanup_failed", &error);
         }
         written
     }
@@ -322,6 +324,36 @@ pub fn check_out(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How old the folder a killed build left must be before the next build removes it: a build that
+/// runs takes seconds to minutes, so an hour is a build that does not run any more.
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Removes this build's own two folders if they are there, and the `.{name}.building-*` folders of
+/// builds that were killed (older than [`STALE_AFTER`]): they would pile up beside the package.
+fn remove_leftovers(beside: &Path, name: &str, own: &[&Path]) -> Result<()> {
+    for leftover in own {
+        if leftover.exists() {
+            fs::remove_dir_all(leftover)?;
+        }
+    }
+    let prefix = format!(".{name}.building-");
+    for entry in fs::read_dir(beside)?.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > STALE_AFTER);
+        if old
+            && entry.file_name().to_string_lossy().starts_with(&prefix)
+            && let Err(error) = fs::remove_dir_all(entry.path())
+        {
+            soyeht_platform::log::failure("avatar.build_cleanup_failed", &error);
+        }
+    }
+    Ok(())
+}
+
 /// Puts the finished folder where `folder` is. What was there goes aside first and is removed only
 /// once the new one is in place, so a rename that fails leaves the old package as it was.
 fn swap(finished: &Path, folder: &Path, aside: &Path) -> Result<()> {
@@ -353,16 +385,19 @@ fn is_empty_or_an_earlier_build(folder: &Path) -> Result<bool> {
     if entries.is_empty() {
         return Ok(true);
     }
-    let known = |name: &str| {
-        matches!(
-            name,
-            "avatar.json" | "base.png" | "mouth_atlas.png" | "eyes"
-        )
+    // Each name is what a build writes: the pictures and the document are regular files and `eyes` is a
+    // folder, no link, so a folder of the person's own that has one of these names is not removed.
+    let known = |entry: &fs::DirEntry| {
+        let Ok(kind) = entry.file_type() else {
+            return false;
+        };
+        match entry.file_name().to_string_lossy().as_ref() {
+            "avatar.json" | "base.png" | "mouth_atlas.png" => kind.is_file(),
+            "eyes" => kind.is_dir(),
+            _ => false,
+        }
     };
-    if entries
-        .iter()
-        .any(|entry| !known(&entry.file_name().to_string_lossy()))
-    {
+    if !entries.iter().all(known) {
         return Ok(false);
     }
     // A stranger's `avatar.json` is read bounded: what is not a regular file of a document's size is
@@ -422,5 +457,42 @@ mod tests {
         .unwrap();
         assert!(!is_empty_or_an_earlier_build(&folder).unwrap());
         assert!(matches!(check_out(&folder), Err(Error::OutNotEmpty)));
+    }
+
+    #[test]
+    fn a_folder_of_the_person_that_is_named_like_a_picture_of_a_build_is_not_removed() {
+        let folder = soyeht_platform::testing::scratch_dir("avatar-build-named");
+        fs::write(
+            folder.join("avatar.json"),
+            format!("{{\"format\":\"{FORMAT}\"}}"),
+        )
+        .unwrap();
+        assert!(is_empty_or_an_earlier_build(&folder).unwrap());
+        fs::create_dir(folder.join("base.png")).unwrap();
+        assert!(!is_empty_or_an_earlier_build(&folder).unwrap());
+    }
+
+    #[test]
+    fn the_folders_of_killed_builds_are_removed_when_they_are_old_and_the_builds_own_always() {
+        let beside = soyeht_platform::testing::scratch_dir("avatar-build-stale");
+        let (own, old, fresh, other) = (
+            beside.join(".package.building-1"),
+            beside.join(".package.building-2"),
+            beside.join(".package.building-3"),
+            beside.join(".other.building-2"),
+        );
+        for folder in [&own, &old, &fresh, &other] {
+            fs::create_dir(folder).unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - STALE_AFTER * 2;
+        for folder in [&old, &other] {
+            fs::File::open(folder)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        remove_leftovers(&beside, "package", &[&own]).unwrap();
+        assert!(!own.exists() && !old.exists());
+        assert!(fresh.exists() && other.exists());
     }
 }

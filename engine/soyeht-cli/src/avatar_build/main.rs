@@ -29,11 +29,12 @@ fn run() -> Result<Value> {
         .first()
         .is_some_and(|argument| argument == "--data-dir")
     {
-        let mut taken = args.drain(..2);
-        directory = taken.nth(1).map(PathBuf::from);
-        if directory.is_none() {
+        // The flag needs its value: `--data-dir` last is an error, not a panic.
+        if args.len() < 2 {
             return Err(Error::MissingDataDirectory);
         }
+        let taken: Vec<String> = args.drain(..2).collect();
+        directory = taken.get(1).map(PathBuf::from);
     }
     let (_, directory) = resolve(
         std::env::var_os(SELECTION_ENV).as_deref(),

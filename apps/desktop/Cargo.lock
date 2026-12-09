@@ -5639,7 +5639,6 @@ dependencies = [
 name = "soyeht-voice-models"
 version = "0.1.0"
 dependencies = [
- "ort",
  "realfft",
  "serde_json",
  "soyeht-onnx-runtime",

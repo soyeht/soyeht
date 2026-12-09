@@ -1539,7 +1539,6 @@ dependencies = [
 name = "soyeht-avatar-build"
 version = "0.1.0"
 dependencies = [
- "ort",
  "png",
  "serde",
  "serde_json",

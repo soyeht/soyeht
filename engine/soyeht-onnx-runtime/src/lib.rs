@@ -8,9 +8,12 @@
 //! - `install`: the opt-in download. The wheel is checked against its pin, only the three files are
 //!   taken out and each is checked again, and the library is written last (its presence says the
 //!   runtime is installed).
-//! - `load`: the library is checked against its pin again immediately before it is loaded, opened by
-//!   its full path (`soyeht_platform::library::preload`: on Windows through the system folder and
-//!   the library's own only) and handed to `ort`; a refusal says its cause.
+//! - `load`: the library is checked against its pin once for the process, immediately before it is
+//!   first loaded: its folder must hold only the pinned files, and the file that was hashed is held
+//!   open until it loads (`soyeht_platform::library`: on Linux it loads through that open file and
+//!   its system needs are opened first by soname, so its `$ORIGIN` run path is never searched; on
+//!   Windows only the system folder is searched for what it imports). It is handed to `ort`; a
+//!   refusal says its cause.
 //!
 //! The runtime sits in one folder under the models folder of a data directory
 //! (`<models>/onnxruntime-<version>`): the avatar build and the voice models of the Windows and
@@ -21,7 +24,9 @@ mod load;
 mod pins;
 
 pub use install::{Curl, Fetch, InstallError, download, install, install_with, remove};
-pub use load::{Cause, LoadError, environment, environment_at};
+pub use load::{Cause, LoadError, environment};
+/// `ort`, whose version only this crate pins.
+pub use ort;
 pub use pins::{
     ID, Pinned, folder, installed_library, license, pinned, sha256_hex, verified_library,
 };

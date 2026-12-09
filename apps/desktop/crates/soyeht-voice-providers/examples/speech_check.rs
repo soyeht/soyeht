@@ -2,12 +2,12 @@
 //! for a person or an agent to run where a new system or a new pinned file needs checking:
 //!
 //!     cargo run --release -p soyeht-voice-providers --example speech_check -- FOLDER \
-//!         [--install] [--library LIB] [--stt FILE.wav[:LANGUAGE]]... [--tts "TEXT|VOICE|OUT.wav"]...
+//!         [--install] [--direct] [--stt FILE.wav[:LANGUAGE]]... [--tts "TEXT|VOICE|OUT.wav"]...
 //!
-//! `--install` downloads about 370 MB (the models and, with no `--library`, the ONNX Runtime of this
-//! system) and keeps only what the catalogue pins. With `--library` the models are loaded directly on
-//! that runtime library (a system the app does not run on, such as the Mac this is developed on);
-//! without it they go through the catalogue, as the app's loop gets them. Each recognition and each
+//! `--install` downloads about 370 MB (the models and the ONNX Runtime of this system) and keeps only
+//! what the catalogue pins. With `--direct` the models are loaded straight from the folder, on the
+//! runtime installed there (the same one the avatar build uses); without it they go through the
+//! catalogue, as the app's loop gets them. Each recognition and each
 //! voice prints its time and its real-time factor (time taken over the length of the audio). The WAV
 //! files must be 16 kHz.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -32,7 +32,7 @@ fn usage() -> ExitCode {
 struct Job {
     folder: PathBuf,
     install: bool,
-    library: Option<PathBuf>,
+    direct: bool,
     listen: Vec<String>,
     speak: Vec<String>,
 }
@@ -42,7 +42,7 @@ fn parse() -> Option<Job> {
     let mut job = Job {
         folder: PathBuf::from(args.next()?),
         install: false,
-        library: None,
+        direct: false,
         listen: Vec::new(),
         speak: Vec::new(),
     };
@@ -51,9 +51,12 @@ fn parse() -> Option<Job> {
             job.install = true;
             continue;
         }
+        if flag == "--direct" {
+            job.direct = true;
+            continue;
+        }
         let value = args.next()?;
         match flag.as_str() {
-            "--library" => job.library = Some(PathBuf::from(value)),
             "--stt" => job.listen.push(value),
             "--tts" => job.speak.push(value),
             _ => return None,
@@ -107,7 +110,7 @@ fn list(catalogue: &VoiceCatalogue) {
     }
 }
 
-/// The models, loaded directly on a runtime library.
+/// The models, loaded directly on the runtime installed beside them.
 type Direct = (Whisper, Kokoro);
 
 /// Listens to `FILE.wav[:LANGUAGE]`; false when it failed.
@@ -178,12 +181,12 @@ fn main() -> ExitCode {
     };
     let store = Arc::new(VoiceModelStore::new(job.folder.join("models")));
     if job.install {
-        install(&store, job.library.is_none());
+        install(&store, true);
     }
-    let direct = job.library.as_ref().map(|library| {
+    let direct = job.direct.then(|| {
         let load = Instant::now();
-        let whisper = Whisper::load_from_library(library, &store).unwrap();
-        let kokoro = Kokoro::load_from_library(library, &store).unwrap();
+        let whisper = Whisper::load_installed(&store).unwrap();
+        let kokoro = Kokoro::load_installed(&store).unwrap();
         println!("load both: {:.2} s", load.elapsed().as_secs_f64());
         (whisper, kokoro)
     });

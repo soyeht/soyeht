@@ -9,6 +9,7 @@
 
 use ort::environment::Environment;
 use soyeht_onnx_runtime::LoadError;
+use soyeht_onnx_runtime::ort;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -48,11 +49,6 @@ impl std::fmt::Display for RuntimeError {
 }
 
 impl std::error::Error for RuntimeError {}
-
-/// The environment of the runtime at `library` (a file the caller has checked, or a test's own).
-pub fn environment(library: &Path) -> Result<Arc<Environment>, RuntimeError> {
-    soyeht_onnx_runtime::environment_at(library).map_err(RuntimeError::from)
-}
 
 /// The environment of the runtime installed with `store`, after its library was checked against
 /// its pin immediately before the load.
@@ -105,11 +101,6 @@ pub(crate) fn speech_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     // One core is left, but never fewer than two threads on a machine that has two.
     cores.saturating_sub(1).max(cores.min(2)).clamp(1, 8)
-}
-
-/// The environment of the runtime library at `library`, whose failure is the speech models' own.
-pub(crate) fn environment_at(library: &Path) -> Result<Arc<Environment>, crate::SpeechModelError> {
-    environment(library).map_err(|_| crate::SpeechModelError::Runtime)
 }
 
 /// The environment of the runtime that `store` holds.

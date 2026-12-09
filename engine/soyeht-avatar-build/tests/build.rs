@@ -191,6 +191,10 @@ fn a_package_is_written_in_one_step_into_an_empty_or_earlier_build_folder_and_ne
         })
         .collect();
     assert!(Package::load(&document, &assets).is_ok());
+    // Into a place whose folders are not there yet, as a first build is.
+    let elsewhere = soyeht_platform::testing::scratch_dir("avatar-build-write-new");
+    built.write(&elsewhere.join("new/folders/package")).unwrap();
+    assert!(elsewhere.join("new/folders/package/avatar.json").is_file());
     // Again over what the build made: it is replaced, and nothing is left beside it.
     built.write(&folder).unwrap();
     let names = |dir: &std::path::Path| -> Vec<String> {
