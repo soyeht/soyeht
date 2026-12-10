@@ -82,6 +82,7 @@ SCALAR_GROUPS = (
     "editor",
     "voice",
     "watch",
+    "remote",
 )
 
 
@@ -176,6 +177,12 @@ def validate(policy, schema):
     for key, value in policy["timeouts"].items():
         if not key.endswith("Ms") or not isinstance(value, int) or value <= 0:
             raise ValueError(f"x-clientPolicy.timeouts.{key} must be positive whole milliseconds")
+    for key, value in policy["remote"].items():
+        # What `ssh` takes as whole seconds and counts is whole and positive; the rest is text.
+        whole = key.endswith(("Seconds", "Misses"))
+        bad = (type(value) is not int or value <= 0) if whole else (not isinstance(value, str) or not value)
+        if bad:
+            raise ValueError(f"x-clientPolicy.remote.{key} must be a positive whole number or a text")
     share = policy[WEB_READ]["deadlineShare"]
     if isinstance(share, bool) or not isinstance(share, int | float) or not 0 < share <= 1:
         raise ValueError("x-clientPolicy.webRead.deadlineShare must be a share above 0 and at most 1")

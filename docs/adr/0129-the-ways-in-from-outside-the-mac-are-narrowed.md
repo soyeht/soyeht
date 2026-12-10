@@ -1,6 +1,7 @@
 # ADR 0129: The ways in from outside the Mac are narrowed
 
-- Status: accepted
+- Status: accepted; rule 4 is amended by ADR 0180 for a computer, which keeps a credential for each
+  machine it pairs with
 - Date: 2026-10-31
 
 ## Context
