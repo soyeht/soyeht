@@ -162,6 +162,19 @@ extension EngineClient {
     ) { try await self.loadAgentQueue(paneId) }
   }
 
+  /// The transcript of an agent pane read again after an event of it.
+  func refreshAgent(_ paneId: String, replacing: Bool = false) {
+    refresh(onPane: paneId, rereading: true) {
+      try await self.loadAgentPane(paneId, replacing: replacing)
+    }
+  }
+
+  func refreshAgentQueue(_ paneId: String) {
+    refresh(onPane: paneId, kind: "queue_refresh", rereading: true) {
+      try await self.loadAgentQueue(paneId)
+    }
+  }
+
   /// The beat that says the person is typing in this pane (the engine holds an agent's queue while
   /// it is). It repeats while they type, so a beat that fails is not shown: the next one says it
   /// again.
