@@ -143,7 +143,9 @@ an already owned task is refused with a reason.
   opens a second reviewer pane, which runs the contract-drift step (2026-09-11
   addendum) first and then approves or returns the task with a reason.
   The reviewer's answer is its last message, and only that message: what it
-  writes between reading files is not read. Its prompt never exceeds the prompt
+  writes between reading files is not read. In that message the answer is the
+  JSON array that ends it, bare or in one `json` fence, after any text that
+  explains it. Its prompt never exceeds the prompt
   limit: every touched surface is named, the patches share the room left, and a
   patch that is cut ends in a marker and tells the reviewer to read the rest in
   the working tree. A review with more surfaces than the prompt can name is
