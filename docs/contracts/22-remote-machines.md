@@ -342,8 +342,10 @@ All optional, all in `contracts/protocol.json`, with vectors in `contracts/vecto
 
 **A kind the engine does not know does not fail the pairing.** `pair.begin.deviceKind` is text, not
 the enum: the engine keeps a value it knows and keeps no kind for any other, so a later device with
-a kind an older engine has never heard of pairs and is shown by its name alone. The clients read
-the kind they are given as an open enum and show a value they do not know as no kind.
+a kind an older engine has never heard of pairs and is shown by its name alone. The text has a
+bound, like every text the engine reads: one over 32 characters is a malformed request and is
+refused as such. The clients read the kind they are given as an open enum and show a value they do
+not know as no kind.
 
 **The names are shown, never trusted.** The engine sends `machine.name` and `machine.user` without
 control characters or characters that hide text, and a client drops them again before it shows
