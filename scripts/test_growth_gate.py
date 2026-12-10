@@ -15,6 +15,22 @@ from gate_pr_text import statements
 REASON = "the new protocol needs one test per frame kind"
 
 
+def run_gate(root, arguments):
+    """(exit code, standard error) of `growth.main()` on the repository `root`."""
+    errors = io.StringIO()
+    with (mock.patch.object(growth, "ROOT", root), mock.patch.object(hardening_gate, "ROOT", root),
+          mock.patch.object(sys, "argv", ["growth_gate.py", *arguments]), contextlib.redirect_stdout(io.StringIO()),
+          contextlib.redirect_stderr(errors)):
+        return growth.main(), errors.getvalue()
+
+
+def git(root, *arguments):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@x.y", *arguments], cwd=root,
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
 class TestCodeTests(unittest.TestCase):
     def test_a_file_is_test_code_by_where_it_is_in_each_language(self):
         yes = (
@@ -91,21 +107,17 @@ class MainTests(unittest.TestCase):
             root = Path(directory) / "repo"
             (root / "engine/a/tests").mkdir(parents=True)
             (root / "engine/a/tests/t.rs").write_text("fn base() {}\n")
-            for command in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@x.y",
-                                                             "commit", "-qm", "base"]):
-                subprocess.run(["git", *command], cwd=root, check=True, capture_output=True)
-            base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            git(root, "init", "-q")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "base")
+            base = git(root, "rev-parse", "HEAD")
             (root / "engine/a/tests/t.rs").write_text("fn added() {}\n" * lines)
-            arguments = ["growth_gate.py", "--base", base]
+            arguments = ["--base", base]
             if body is not None:
                 event = Path(directory) / "event.json"
                 event.write_text(json.dumps({"pull_request": {"body": body}}))
                 arguments += ["--event-file", str(event)]
-            errors = io.StringIO()
-            with (mock.patch.object(growth, "ROOT", root), mock.patch.object(hardening_gate, "ROOT", root),
-                  mock.patch.object(sys, "argv", arguments), contextlib.redirect_stdout(io.StringIO()),
-                  contextlib.redirect_stderr(errors)):
-                return growth.main(), errors.getvalue()
+            return run_gate(root, arguments)
 
     def test_a_change_over_the_limit_fails_unless_its_body_carries_the_allowance(self):
         # The base file has one line, so a head of 401 lines is a net of 400.
@@ -116,6 +128,82 @@ class MainTests(unittest.TestCase):
         allowance = f"Test growth allowance: 401 lines because {REASON}"
         self.assertEqual(self.run_main(402, allowance)[0], 0)
         self.assertEqual(self.run_main(402, "Test growth allowance: 401 lines")[0], 1)
+
+
+class OwnDiffTests(unittest.TestCase):
+    """The hosted run checks out a merge ref and gives the event's base commit, which can be older
+    than the main the merge ref holds: the net is the pull request's own diff all the same."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name) / "repo"
+        (self.root / "engine/a/tests").mkdir(parents=True)
+
+    def git(self, *arguments):
+        return git(self.root, *arguments)
+
+    def commit(self, name, lines):
+        (self.root / f"engine/a/tests/{name}.rs").write_text("fn t() {}\n" * lines)
+        self.git("add", "-A")
+        self.git("commit", "-qm", name)
+        return self.git("rev-parse", "HEAD")
+
+    def run_gate(self, request, base=None):
+        """The result of the gate, run from the checked-out commit with the event `request`."""
+        event = Path(self.directory.name) / "event.json"
+        event.write_text(json.dumps({"pull_request": request}))
+        return run_gate(self.root, ["--event-file", str(event)] + (["--base", base] if base else []))
+
+    def start(self):
+        self.git("init", "-q", "-b", "main")
+        fork = self.commit("fork", 1)
+        self.git("update-ref", "refs/remotes/origin/main", fork)
+        return fork
+
+    def test_the_tests_that_landed_on_main_after_the_fork_are_not_the_pull_requests(self):
+        fork = self.start()
+        self.git("checkout", "-qb", "change")
+        head = self.commit("change", 100)
+        self.git("checkout", "-q", "main")
+        landed = self.commit("landed", 500)
+        self.git("update-ref", "refs/remotes/origin/main", landed)
+        self.git("checkout", "-q", "--detach", landed)
+        self.git("merge", "-q", "--no-ff", "-m", "merge ref", head)
+        request = {"head": {"sha": head}, "base": {"ref": "main", "sha": fork}, "body": ""}
+        self.assertEqual(self.run_gate(request, base=fork), (0, ""))
+        # Without the head, the checkout and the stale base are all there is: the old measure.
+        code, errors = self.run_gate({"base": request["base"], "body": ""}, base=fork)
+        self.assertEqual(code, 1)
+        self.assertIn("adds 600 net lines", errors)
+
+    def test_the_own_diff_still_fails_over_the_limit_and_takes_the_allowance(self):
+        fork = self.start()
+        self.git("checkout", "-qb", "change")
+        head = self.commit("change", 450)
+        landed = {"head": {"sha": head}, "base": {"ref": "main", "sha": fork}}
+        code, errors = self.run_gate({**landed, "body": ""}, base=fork)
+        self.assertEqual(code, 1)
+        self.assertIn("adds 450 net lines", errors)
+        allowance = f"Test growth allowance: 450 lines because {REASON}"
+        self.assertEqual(self.run_gate({**landed, "body": allowance}, base=fork)[0], 0)
+
+    def test_a_pull_request_stacked_on_a_branch_counts_its_diff_against_that_branch(self):
+        self.start()
+        self.git("checkout", "-qb", "below")
+        below = self.commit("below", 500)
+        self.git("update-ref", "refs/remotes/origin/below", below)
+        self.git("checkout", "-qb", "above")
+        head = self.commit("above", 30)
+        request = {"head": {"sha": head}, "base": {"ref": "below", "sha": below}, "body": ""}
+        self.assertEqual(self.run_gate(request, base=below), (0, ""))
+        # The branch below is merged and deleted: the event's base commit still names it.
+        self.git("update-ref", "-d", "refs/remotes/origin/below")
+        self.assertEqual(self.run_gate(request, base=below), (0, ""))
+        # With no trace of it, the pull request is for main and counts what main lacks.
+        code, errors = self.run_gate(request, base="0" * 40)
+        self.assertEqual(code, 1)
+        self.assertIn("adds 530 net lines", errors)
 
 
 if __name__ == "__main__":
