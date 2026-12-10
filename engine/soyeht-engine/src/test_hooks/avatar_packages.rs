@@ -22,9 +22,6 @@ use std::{fs, path::Path};
 /// What this stand-in says to what it does not do: it builds the package and keeps the models in
 /// a file.
 const NOT_HERE: &str = "unsupported";
-const MODELS_MARKER: &str = "test-avatar-models";
-const HOLD_MARKER: &str = "test-avatar-hold";
-const FAIL_MARKER: &str = "test-avatar-face-fail";
 /// How long a held step waits for the marker to go: a test that forgot it is not held for ever.
 const HOLD_LIMIT: u32 = 1_200;
 /// The pictures the stand-in says it makes, and the step it holds at.
@@ -40,7 +37,7 @@ const MODEL_SIZES: [(&str, u64); 3] = [
 /// Waits while the hold marker is in the data directory.
 fn held(data: &Path) {
     for _ in 0..HOLD_LIMIT {
-        if !data.join(HOLD_MARKER).is_file() {
+        if !data.join(super::AVATAR_HOLD).is_file() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -48,7 +45,7 @@ fn held(data: &Path) {
 }
 
 fn models_missing(data: &Path) -> bool {
-    fs::read_to_string(data.join(MODELS_MARKER)).is_ok_and(|text| text.trim() == "missing")
+    fs::read_to_string(data.join(super::AVATAR_MODELS)).is_ok_and(|text| text.trim() == "missing")
 }
 
 /// The bytes of a picture of a package: the same for every build, and not worth compressing.
@@ -114,10 +111,11 @@ impl AvatarBuilder for StandInBuilder {
                 held(&job.data);
             }
         }
-        match fs::read_to_string(job.data.join(FAIL_MARKER)) {
-            Ok(kind) => Err(crate::avatars::build::kind_named(kind.trim())),
-            Err(_) => Ok(vec!["A".to_owned(), "blink".to_owned()]),
+        let failure = fs::read_to_string(job.data.join(super::AVATAR_FACE_FAIL));
+        if let Ok(kind) = &failure {
+            return Err(crate::avatars::build::kind_named(kind.trim()));
         }
+        Ok(vec!["A".to_owned(), "blink".to_owned()])
     }
 
     fn remake_frame(&self, _job: &FramesJob, _frame: &str, _attempt: u32) -> Installed {
@@ -149,7 +147,7 @@ impl AvatarBuilder for StandInBuilder {
             total: 3,
         });
         held(data);
-        fs::write(data.join(MODELS_MARKER), b"installed").map_err(|_| "io")?;
+        fs::write(data.join(super::AVATAR_MODELS), b"installed").map_err(|_| "io")?;
         self.models(data)
     }
 }

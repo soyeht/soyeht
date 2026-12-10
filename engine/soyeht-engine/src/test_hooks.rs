@@ -43,6 +43,13 @@ const DROP_AGENT_BEFORE_POLL: &str = "test-drop-current-agent-before-poll";
 const ADVANCE_SCREEN_BEFORE_SWITCH: &str = "test-advance-screen-before-harness-switch-commit";
 /// Makes closing the process a harness switch retired fail.
 const FAIL_OLD_CLOSE: &str = "test-fail-harness-switch-old-close";
+/// Makes the stand-in avatar builder say the face models are not installed while it holds `missing`
+/// (its install writes `installed` into it).
+const AVATAR_MODELS: &str = "test-avatar-models";
+/// Makes the stand-in avatar builder wait at its install and at its third picture while it exists.
+const AVATAR_HOLD: &str = "test-avatar-hold";
+/// Makes the stand-in avatar builder fail the making of the pictures with the kind it holds.
+const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
 /// While this marker exists every local client counts as the signed Mac app.
