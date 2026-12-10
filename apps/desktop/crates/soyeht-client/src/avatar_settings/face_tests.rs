@@ -1,0 +1,223 @@
+//! The face section through the replica: what the engine says, what the person chooses, and the
+//! requests that follow (contract 19 sections 9 to 11).
+
+use super::tests::{choices, replica, sheet};
+use super::{Command as AvatarCommand, *};
+use crate::{Effect, State, commands::Command as Request, pairing::Refusal};
+use serde_json::json;
+use soyeht_protocol::{AvatarImageProvider, AvatarModelsStatus, EventName};
+
+fn provider(
+    id: &str,
+    needs_key: bool,
+    endpoint: Option<&str>,
+    hosts: &[&str],
+) -> AvatarImageProvider {
+    serde_json::from_value(json!({
+        "id": id, "name": id, "summary": "Edits the picture.",
+        "locality": if needs_key { "cloud" } else { "local" },
+        "sends": if needs_key { json!(["picture", "text"]) } else { json!([]) },
+        "license": {"name": format!("Terms of {id}")}, "needsKey": needs_key,
+        "keySet": !hosts.is_empty(), "keyHosts": hosts, "endpoint": endpoint,
+        "takesModel": needs_key,
+    }))
+    .unwrap()
+}
+
+fn models(installed: bool, installing: bool) -> AvatarModelsStatus {
+    serde_json::from_value(json!({
+        "models": [{"id": "face-detector", "bytes": "29000000", "installed": installed}],
+        "installing": installing,
+    }))
+    .unwrap()
+}
+
+/// The screen is open on the avatar "a1" and the engine said what it has.
+fn opened(installed: bool) -> State {
+    let mut state = replica(false);
+    // The engine reports a build for the avatar, as one that makes faces does.
+    let mut avatar = crate::testing::avatar("a1", "Ada");
+    avatar.build = serde_json::from_value(json!({"state": "none"})).ok();
+    state.avatars.record_avatar(avatar);
+    state.open_avatar_settings("w", &choices());
+    state.edit_avatar_settings(&choices(), |sheet, _| sheet.draft.avatar_id = "a1".into());
+    says(
+        &mut state,
+        Event::FaceRead {
+            providers: vec![
+                provider("local", false, Some("http://127.0.0.1:8188"), &[]),
+                provider("cloud", true, None, &[]),
+            ],
+            models: models(installed, false),
+        },
+    );
+    state
+}
+
+/// The engine answers the screen.
+fn says(state: &mut State, event: Event) {
+    state.apply(crate::Event::Avatar(event));
+}
+
+fn sent(effects: &[Effect]) -> Vec<&AvatarCommand> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Send(Request::Avatar(command)) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn opening_the_screen_reads_what_making_a_face_needs() {
+    let mut state = replica(false);
+    let effects = state.open_avatar_settings("w", &choices());
+    assert!(sent(&effects).contains(&&AvatarCommand::LoadFace));
+}
+
+#[test]
+fn the_models_come_first_and_their_install_is_followed_through_the_engines_events() {
+    let mut state = opened(false);
+    let face = state.avatar_face_state().unwrap();
+    assert_eq!(face.action, FaceAction::InstallModels);
+    assert!(face.caption.ends_with("They are about 29 MB."));
+    let effects = state.avatar_face_perform();
+    assert_eq!(sent(&effects), [&AvatarCommand::InstallModels]);
+    assert!(sheet(&state).face.busy);
+    // The call is answered, and the engine tells the steps and the end.
+    says(&mut state, Event::ModelsInstalling(models(false, true)));
+    assert!(!sheet(&state).face.busy);
+    state.apply(crate::Event::Notification {
+        name: EventName::AvatarModelsProgress,
+        params: json!({"stage": "face-detector", "done": 1, "total": 3}),
+    });
+    let face = state.avatar_face_state().unwrap();
+    assert_eq!(face.caption, "Installing the face models (1 of 3)");
+    assert_eq!(face.progress, Some((1, 3)));
+    state.apply(crate::Event::Notification {
+        name: EventName::AvatarModelsChanged,
+        params: json!({"models": [{"id": "face-detector", "installed": true}], "installing": false}),
+    });
+    let face = state.avatar_face_state().unwrap();
+    assert_eq!(
+        (face.action, face.button),
+        (FaceAction::MakeFace, Some("Make the face"))
+    );
+}
+
+#[test]
+fn the_face_is_made_with_the_chosen_provider_and_only_a_changed_address_is_sent() {
+    let mut state = opened(true);
+    let effects = state.avatar_face_perform();
+    assert_eq!(
+        sent(&effects),
+        [&AvatarCommand::MakeFace {
+            avatar_id: "a1".into(),
+            provider_id: "local".into(),
+            endpoint: None,
+            model: None,
+        }]
+    );
+    // One call at a time; the answer says the build runs.
+    assert!(state.avatar_face_perform().is_empty());
+    let mut building = crate::testing::avatar("a1", "Ada");
+    building.build = serde_json::from_value(json!({"state": "building"})).ok();
+    says(&mut state, Event::FaceStarted(building));
+    assert_eq!(
+        state.avatar_face_state().unwrap().caption,
+        "Making the face"
+    );
+    // A failed build is tried again, with what the person wrote under "Advanced".
+    let mut failed = crate::testing::avatar("a1", "Ada");
+    failed.build = serde_json::from_value(json!({"state": "failed", "failure": "no_face"})).ok();
+    state.avatars.record_avatar(failed);
+    state.edit_avatar_settings(&choices(), |sheet, _| {
+        sheet.face.endpoint = "http://192.168.0.5:8188".into();
+    });
+    let face = state.avatar_face_state().unwrap();
+    assert_eq!(face.button, Some("Try again"));
+    let effects = state.avatar_face_perform();
+    assert!(matches!(
+        sent(&effects)[..],
+        [AvatarCommand::MakeFace { endpoint: Some(address), .. }] if address == "http://192.168.0.5:8188"
+    ));
+}
+
+#[test]
+fn a_key_is_sent_once_for_its_address_and_nothing_of_it_stays() {
+    let mut state = opened(true);
+    state.avatar_face_choose("cloud");
+    assert!(!state.avatar_face_has_key());
+    assert!(!state.avatar_face_state().unwrap().enabled);
+    state.edit_avatar_settings(&choices(), |sheet, _| {
+        sheet.face.endpoint = "https://images.example.com/v1".into();
+    });
+    assert!(state.avatar_face_save_key("   ".into()).is_empty());
+    let effects = state.avatar_face_save_key("sk-not-a-real-key".into());
+    let [
+        AvatarCommand::SetKey {
+            provider_id,
+            endpoint,
+            key,
+        },
+    ] = sent(&effects)[..]
+    else {
+        panic!("the key is sent");
+    };
+    assert_eq!(provider_id, "cloud");
+    assert_eq!(endpoint.as_deref(), Some("https://images.example.com/v1"));
+    assert_eq!(key.expose(), "sk-not-a-real-key");
+    // Nothing prints it, whatever logs the command.
+    assert!(!format!("{effects:?}").contains("sk-not-a-real-key"));
+    // The engine's answer is the provider with its key set for that address.
+    says(
+        &mut state,
+        Event::KeyChanged(provider("cloud", true, None, &["images.example.com:443"])),
+    );
+    assert!(state.avatar_face_has_key());
+    assert!(state.avatar_face_state().unwrap().enabled);
+    assert!(!format!("{:?}", sheet(&state)).contains("sk-not-a-real-key"));
+    let effects = state.avatar_face_clear_key();
+    assert!(matches!(
+        sent(&effects)[..],
+        [AvatarCommand::ClearKey { .. }]
+    ));
+}
+
+#[test]
+fn a_call_that_fails_says_why_and_a_read_an_old_engine_cannot_answer_says_nothing() {
+    let mut state = opened(true);
+    state.avatar_face_choose("cloud");
+    state.avatar_face_save_key("sk-bad".into());
+    let refusal = Refusal {
+        kind: None,
+        message: "The key cannot be used".into(),
+    };
+    says(
+        &mut state,
+        Event::Failed {
+            step: Step::Key,
+            refusal: refusal.clone(),
+        },
+    );
+    assert_eq!(
+        sheet(&state).face.failure.as_deref(),
+        Some("The key cannot be used")
+    );
+    assert!(!sheet(&state).face.busy);
+    says(
+        &mut state,
+        Event::Failed {
+            step: Step::Face,
+            refusal,
+        },
+    );
+    assert_eq!(
+        sheet(&state).face.failure.as_deref(),
+        Some("The key cannot be used")
+    );
+    // Choosing another provider forgets the failure and the address typed for the other.
+    state.avatar_face_choose("local");
+    assert_eq!(sheet(&state).face.failure, None);
+}

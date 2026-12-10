@@ -134,6 +134,11 @@ pub struct BuildStep {
     pub total: u32,
 }
 
+/// The sentence of a failure kind; a kind this client does not know says what `build_failed` says.
+pub fn failure_text(kind: &str) -> &'static str {
+    failure_sentence(kind)
+}
+
 fn failure_sentence(kind: &str) -> &'static str {
     let named = |wanted: &str| {
         FAILURES
@@ -149,7 +154,11 @@ fn failure_sentence(kind: &str) -> &'static str {
 /// "Reading the pictures (4 of 28)"; a stage this client does not know is "Making the face", and a
 /// step with no total says no count.
 pub fn progress_text(step: &BuildStep) -> String {
-    let label = match step.stage.strip_prefix(REMAKE_PREFIX).filter(|id| !id.is_empty()) {
+    let label = match step
+        .stage
+        .strip_prefix(REMAKE_PREFIX)
+        .filter(|id| !id.is_empty())
+    {
         // A picture the build refused, made again (contract 19 section 10).
         Some(frame) => format!("Making picture {frame} again"),
         None => STAGES

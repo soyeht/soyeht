@@ -45,8 +45,14 @@ private func facts(_ value: JsonValue) throws -> AvatarFaceFacts {
     #expect(state.action.rawValue == entry["action"].string, "\(name)")
     #expect(state.button == entry["button"].string, "\(name)")
     #expect(state.enabled == (entry["enabled"].bool ?? false), "\(name)")
-    let expected = entry["progress"] == .null ? nil : try step(entry["progress"])
-    #expect(state.progress.map { [$0.done, $0.total] } == expected.map { [$0.done, $0.total] }, "\(name)")
+    let expected =
+      entry["progress"] == .null
+      ? nil
+      : [
+        try need(entry["progress"]["done"].int, "done"),
+        try need(entry["progress"]["total"].int, "total"),
+      ]
+    #expect(state.progress.map { [$0.done, $0.total] } == expected, "\(name)")
   }
   for entry in ContractVector.cases(vector, "sizes") {
     #expect(

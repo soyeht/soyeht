@@ -1,10 +1,11 @@
 //! The avatar screen of a workspace, as the Mac's sheet draws it (ADR 0166 section 3): the title,
-//! the sections in the order of the design (picture, agent, hearing, voice, persona), and the bar
+//! the sections in the order of the design (picture, face, agent, hearing, voice, persona), and the bar
 //! with Cancel and Save. What it says and decides is `soyeht_client::avatar_settings`; the hearing
 //! and the voice are `avatar_voice_sections`; what the window keeps and what a click does is
 //! `avatar_settings_ui`.
 
 use super::{
+    avatar_face::face_section,
     avatar_voice_sections as voice,
     form_fields::{editor, label, single_line},
     harness_menu::{Pick, Picker},
@@ -57,6 +58,7 @@ pub(super) fn sheet(
     let body = column()
         .gap(px(space::X14))
         .child(picture_section(&drawing, cx))
+        .child(face_section(wb, &drawing, cx))
         .child(agent_section(wb, &drawing, cx))
         .child(voice::hearing_section(&drawing, cx))
         .child(voice::voice_section(&drawing, cx))

@@ -120,8 +120,12 @@ struct Listing {
 /// bytes that were measured for the load rules are the bytes that are decoded. The document is
 /// checked against the files before any picture is decoded.
 pub fn load_folder(dir: &Path) -> Result<Avatar, LoadError> {
-    let json = read_regular_under(dir, Path::new(soyeht_avatar::DOCUMENT), MAX_DOCUMENT_BYTES as u64)
-        .map_err(|error| LoadError::Io(error.kind()))?;
+    let json = read_regular_under(
+        dir,
+        Path::new(soyeht_avatar::DOCUMENT),
+        MAX_DOCUMENT_BYTES as u64,
+    )
+    .map_err(|error| LoadError::Io(error.kind()))?;
     let json = String::from_utf8(json).map_err(|_| {
         LoadError::Package(PackageError {
             kind: ErrorKind::Malformed,

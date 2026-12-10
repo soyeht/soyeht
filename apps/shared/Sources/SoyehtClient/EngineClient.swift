@@ -43,6 +43,8 @@ public final class EngineClient {
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
   public let avatars = AvatarReplica()
+  /// What making a face needs on the engine: the image providers and the face models.
+  public let avatarFace = AvatarFaceReplica()
   /// The conversations with the avatars, one per avatar pane.
   public let avatarPanes = AvatarPanes()
   /// The packages of the avatars this device keeps and relays.
@@ -278,6 +280,7 @@ public final class EngineClient {
     _ = try await request(.eventsSubscribe, .object(["since": .string(String(cursor))]))
     try await loadUsage()
     try await avatars.load(from: self)
+    await avatarFace.load(from: self)
     avatarPanes.settle(in: self)
     avatarPackages.settle(in: self, listed: true)
     if !pairedDevice { try await loadLocalServers() }
@@ -430,9 +433,10 @@ public final class EngineClient {
       avatarPanes.settle(in: self)
       avatarPackages.settle(in: self, listed: false)
     case .avatarBuildProgress: try avatars.applyProgress(params)
+    case .avatarModelsChanged: try avatarFace.applyStatus(params)
+    case .avatarModelsProgress: try avatarFace.applyProgress(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
-      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
-      .avatarModelsChanged, .avatarModelsProgress:
+      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

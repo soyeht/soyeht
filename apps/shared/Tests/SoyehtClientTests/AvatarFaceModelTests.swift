@@ -1,0 +1,163 @@
+import Foundation
+import SoyehtProtocol
+import Testing
+
+@testable import SoyehtClient
+
+private func imageProvider(
+  _ id: String, needsKey: Bool, endpoint: String?, keyHosts: [String] = [], model: String? = nil
+) -> AvatarImageProvider {
+  AvatarImageProvider(
+    id: id, name: "Service \(id)", summary: "Edits the picture.",
+    locality: needsKey ? "cloud" : "local",
+    sends: needsKey ? ["picture", "text"] : [], license: AvatarImageLicense(name: "Terms of \(id)"),
+    needsKey: needsKey, keySet: !keyHosts.isEmpty, keyHosts: keyHosts, endpoint: endpoint,
+    model: model, takesModel: needsKey)
+}
+
+private func avatar(build: AvatarBuild? = nil) -> Avatar {
+  Avatar(
+    avatarId: "a1", name: "Maya", kind: "uploaded", sourceHash: String(repeating: "a", count: 64),
+    createdAt: "2026-12-01T10:00:00Z", build: build)
+}
+
+/// What the engine was asked, and what it answers, for the face section.
+@MainActor private final class Engine {
+  var requests: [(method: RequestMethod, params: JsonValue)] = []
+  var providers = [
+    imageProvider("local", needsKey: false, endpoint: "http://127.0.0.1:8188"),
+    imageProvider("cloud", needsKey: true, endpoint: nil),
+  ]
+  var models = AvatarModelsStatus(
+    models: [AvatarModel(id: "face-detector", bytes: "29000000", installed: false)],
+    installing: false)
+  var refuseKey: ClientFailure?
+
+  func params(_ method: RequestMethod) -> JsonValue? {
+    requests.last { $0.method == method }?.params
+  }
+}
+
+@MainActor private func bench(build: AvatarBuild? = AvatarBuild(state: "none"))
+  async -> (EngineClient, AvatarFaceModel, Engine)
+{
+  let client = EngineClient(socket: "/tmp/avatar-face.sock")
+  let engine = Engine()
+  client.connected = true
+  client.avatars.load(AvatarListResult(avatars: [avatar(build: build)], bindings: []))
+  client.requestStub = { method, params in
+    engine.requests.append((method, params))
+    switch method {
+    case .avatarProviders: return try .encoded(AvatarProvidersResult(providers: engine.providers))
+    case .avatarModelsStatus: return try .encoded(engine.models)
+    case .avatarModelsInstall:
+      engine.models.installing = true
+      return try .encoded(engine.models)
+    case .avatarProviderKeySet:
+      if let refusal = engine.refuseKey { throw refusal }
+      let id = params["providerId"].string ?? ""
+      let host = params["endpoint"].string.flatMap(AvatarFaceModel.keyHost(of:)) ?? ""
+      let stored = imageProvider(id, needsKey: true, endpoint: nil, keyHosts: [host])
+      engine.providers = engine.providers.map { $0.id == id ? stored : $0 }
+      return try .encoded(AvatarProviderKeyResult(provider: stored))
+    case .avatarProviderKeyClear:
+      let cleared = imageProvider(params["providerId"].string ?? "", needsKey: true, endpoint: nil)
+      return try .encoded(AvatarProviderKeyResult(provider: cleared))
+    case .avatarFramesGenerate:
+      return try .encoded(AvatarBuildResult(avatar: avatar(build: AvatarBuild(state: "building"))))
+    default: throw ClientFailure.invalidFrame
+    }
+  }
+  await client.avatarFace.refresh(through: client)
+  let model = AvatarFaceModel(client: client, selectedAvatar: { client.avatars.avatar("a1") })
+  return (client, model, engine)
+}
+
+@MainActor @Test func theSectionOffersTheModelsFirstThenTheFaceAndFollowsTheEnginesEvents() async {
+  let (client, model, engine) = await bench()
+  #expect(model.state.action == .installModels)
+  #expect(model.state.button == "Install the face models")
+  #expect(model.state.caption.hasSuffix("They are about 29 MB."))
+  await model.perform()
+  #expect(engine.requests.last?.method == .avatarModelsInstall)
+  #expect(model.state.caption == "Installing the face models")
+  #expect(model.state.action == .none)
+  // The engine tells the step, and then that the models are there.
+  client.avatarFace.apply(
+    AvatarModelsStatus(
+      models: [AvatarModel(id: "face-detector", installed: false)], installing: true))
+  try? client.avatarFace.applyProgress(
+    .encoded(AvatarModelsProgressEvent(stage: "face-detector", done: 1, total: 3)))
+  #expect(model.state.caption == "Installing the face models (1 of 3)")
+  #expect(model.state.progress?.done == 1)
+  client.avatarFace.apply(
+    AvatarModelsStatus(
+      models: [AvatarModel(id: "face-detector", installed: true)], installing: false))
+  #expect(model.state.action == .makeFace && model.state.button == "Make the face")
+}
+
+@MainActor @Test func theFaceIsMadeWithTheChosenProviderAndItsDefaultsAreNotSent() async {
+  let (client, model, engine) = await bench()
+  client.avatarFace.apply(AvatarModelsStatus(models: [], installing: false))
+  #expect(model.provider?.id == "local")
+  await model.perform()
+  let sent = engine.params(.avatarFramesGenerate)
+  #expect(sent?["providerId"].string == "local" && sent?["avatarId"].string == "a1")
+  #expect(sent?["endpoint"] == nil || sent?["endpoint"] == .null)
+  #expect(sent?["idempotencyKey"].string != nil)
+  #expect(model.state.caption == "Making the face")
+  // What the person wrote under "Advanced" is sent.
+  model.endpoint = "http://192.168.0.5:8188"
+  client.avatars.record(
+    avatar(build: AvatarBuild(state: "failed", failure: "provider_unreachable")))
+  #expect(model.state.action == .tryAgain && model.state.button == "Try again")
+  await model.perform()
+  #expect(engine.params(.avatarFramesGenerate)?["endpoint"].string == "http://192.168.0.5:8188")
+}
+
+@MainActor @Test func aKeyIsSentOnceStoredForItsAddressAndForgottenByTheScreen() async {
+  let (client, model, engine) = await bench()
+  client.avatarFace.apply(AvatarModelsStatus(models: [], installing: false))
+  model.choose(client.avatarFace.providers[1])
+  #expect(model.needsKey && !model.hasKey)
+  #expect(model.state.caption == AvatarFaceState.needsKey && !model.state.enabled)
+  model.endpoint = "https://images.example.com/v1"
+  model.keyText = "sk-not-a-real-key"
+  await model.saveKey()
+  let sent = engine.params(.avatarProviderKeySet)
+  #expect(sent?["key"].string == "sk-not-a-real-key")
+  #expect(sent?["endpoint"].string == "https://images.example.com/v1")
+  #expect(model.keyText.isEmpty, "the screen keeps nothing of the key")
+  #expect(model.hasKey && model.state.enabled && model.state.action == .makeFace)
+  await model.clearKey()
+  #expect(engine.requests.last?.method == .avatarProviderKeyClear)
+  #expect(!model.hasKey)
+}
+
+@MainActor @Test func aKeyTheEngineRefusedStaysToBeCorrectedAndTheEnginesWordsAreShown() async {
+  let (client, model, engine) = await bench()
+  model.choose(client.avatarFace.providers[1])
+  engine.refuseKey = .remote(ErrorKind.invalid_params.rawValue, "The key cannot be used")
+  model.endpoint = "https://images.example.com/v1"
+  model.keyText = "sk bad"
+  await model.saveKey()
+  #expect(model.keyText == "sk bad")
+  #expect(model.failure != nil && !model.busy)
+}
+
+@MainActor @Test func anAddressIsStoredUnderItsHostAndPortAsInTheSharedVector() throws {
+  let vector = try ContractVector.load("avatar-face")
+  for entry in ContractVector.cases(vector, "hostKeys") {
+    let address = try need(entry["address"].string, "address")
+    #expect(AvatarFaceModel.keyHost(of: address) == entry["key"].string, "\(address)")
+  }
+}
+
+@MainActor @Test func theDisclosureSaysWhatTheProviderReceivesAndItsTerms() async {
+  let (client, model, _) = await bench()
+  #expect(model.disclosure == "Nothing leaves your computers. Terms: Terms of local")
+  model.choose(client.avatarFace.providers[1])
+  #expect(
+    model.disclosure
+      == "This service receives the picture and the instructions. Terms: Terms of cloud")
+}

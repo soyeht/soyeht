@@ -21,6 +21,7 @@ no screen yet.
 | An Install button for the hearing and voice models of that screen (Nemotron, Kokoro) | Yes | Not yet |
 | An install screen for the turn-taking models (Silero VAD, Smart Turn) | Not yet | Not yet |
 | A screen to add a cloud speech provider or to enter its key | Not yet | Not yet |
+| Making the face on the engine's computer from the picture (the "Face" section of the avatar screen: install the face models, choose an image service and give its key, press "Make the face" or "Try again") | Yes | Yes |
 | Drawing the avatar's speaking face from its picture | Not yet | Not yet |
 
 Giving an avatar to a workspace works, and the pane then opens with the voice and the conversation.

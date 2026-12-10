@@ -3,7 +3,7 @@ import SoyehtProtocol
 
 /// What the face section of the avatar screen knows: the avatar, the engine's build of it, the face
 /// models on the engine's computer and the image provider chosen (contract 19 sections 9 to 11).
-struct AvatarFaceFacts: Equatable {
+struct AvatarFaceFacts {
   /// The face models of the engine's computer, as `avatar.models.status` says.
   struct Models: Equatable {
     var known = false
@@ -86,7 +86,8 @@ struct AvatarFaceState: Equatable {
     }
     if facts.models.installing {
       let step = facts.models.step
-      caption = step.map { "\(Self.installingModels) (\($0.done) of \($0.total))" }
+      caption =
+        step.map { "\(Self.installingModels) (\($0.done) of \($0.total))" }
         ?? Self.installingModels
       progress = step
       return

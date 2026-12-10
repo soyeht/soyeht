@@ -1,21 +1,30 @@
 {
-  "_comment": "Cases of the face section of the avatar screen (contract 19 sections 9 to 11), which the Apple clients and the Windows and Linux app both pass (apps/shared AvatarFaceVectorTests, soyeht-client avatar_settings face tests): from what the screen knows (the avatar, the engine's build of it, the face models, the image provider chosen), the line it says, the one action it offers and how far a job has gone. Rules, first that applies: no avatar saved yet says to choose a picture; an engine that does not report a build cannot make a face; a build that runs says its step; models being installed say theirs; models known not to be installed offer to install them (with the size, or the sentence of the kind the last install failed with; `unsupported` offers nothing); a ready build says the face is made, and offers Make the face again when a provider is chosen; no provider chosen says to choose one; a provider that needs a key and has none for the address says so and offers Make the face, disabled; a failed build (or a state this client does not know) offers Try again with its sentence (avatar-build.json); a build never made offers Make the face. `busy` is a call of this screen in flight: it disables the action. `bytes` is the sum of the models not installed. A step is `{stage, done, total}`; the line of a step reads as in avatar-build.json, and the models' as `Installing the face models (<done> of <total>)`, whatever the model.",
+  "_comment": "Cases of the face section of the avatar screen (contract 19 sections 9 to 11), which the Apple clients and the Windows and Linux app both pass (apps/shared AvatarFaceVectorTests, soyeht-client avatar_settings face tests): from what the screen knows (the avatar, the engine's build of it, the face models, the image provider chosen), the line it says, the one action it offers and how far a job has gone. Rules, first that applies: no avatar saved yet says to choose a picture; an engine that does not report a build cannot make a face; a build that runs says its step; models being installed say theirs; models known not to be installed offer to install them (with the size, or the sentence of the kind the last install failed with; `unsupported` offers nothing); a ready build says the face is made, and offers Make the face again when a provider is chosen; no provider chosen says to choose one; a provider that needs a key and has none for the address says so and offers Make the face, disabled; a failed build (or a state this client does not know) offers Try again with its sentence (avatar-build.json); a build never made offers Make the face. `busy` is a call of this screen in flight: it disables the action. `bytes` is the sum of the models not installed. A step is `{stage, done, total}`; the line of a step reads as in avatar-build.json, and the models' as `Installing the face models (<done> of <total>)`, whatever the model. `hostKeys` is what a key is stored under for an address (the engine's `host:port`): the host in lower case and the port, the scheme's own when none is given; text that is not an address has none.",
   "cases": [
     {
       "name": "no avatar saved yet",
-      "facts": { "avatar": false },
+      "facts": {
+        "avatar": false
+      },
       "caption": "Add or choose a picture first.",
       "action": "none"
     },
     {
       "name": "an engine that reports no build",
-      "facts": { "avatar": true },
+      "facts": {
+        "avatar": true
+      },
       "caption": "This engine cannot make a face yet.",
       "action": "none"
     },
     {
       "name": "a build that runs, no step yet",
-      "facts": { "avatar": true, "build": { "state": "building" } },
+      "facts": {
+        "avatar": true,
+        "build": {
+          "state": "building"
+        }
+      },
       "caption": "Making the face",
       "action": "none"
     },
@@ -23,46 +32,79 @@
       "name": "making the pictures",
       "facts": {
         "avatar": true,
-        "build": { "state": "building" },
-        "step": { "stage": "generate", "done": 3, "total": 16 }
+        "build": {
+          "state": "building"
+        },
+        "step": {
+          "stage": "generate",
+          "done": 3,
+          "total": 16
+        }
       },
       "caption": "Making the pictures (3 of 16)",
       "action": "none",
-      "progress": { "done": 3, "total": 16 }
+      "progress": {
+        "done": 3,
+        "total": 16
+      }
     },
     {
       "name": "a picture made again",
       "facts": {
         "avatar": true,
-        "build": { "state": "building" },
-        "step": { "stage": "remake:A", "done": 2, "total": 3 }
+        "build": {
+          "state": "building"
+        },
+        "step": {
+          "stage": "remake:A",
+          "done": 2,
+          "total": 3
+        }
       },
       "caption": "Making picture A again (2 of 3)",
       "action": "none",
-      "progress": { "done": 2, "total": 3 }
+      "progress": {
+        "done": 2,
+        "total": 3
+      }
     },
     {
       "name": "models being installed",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
+        "build": {
+          "state": "none"
+        },
         "models": {
           "known": true,
           "installed": false,
           "installing": true,
-          "step": { "stage": "face-detector", "done": 1, "total": 3 }
+          "step": {
+            "stage": "face-detector",
+            "done": 1,
+            "total": 3
+          }
         }
       },
       "caption": "Installing the face models (1 of 3)",
       "action": "none",
-      "progress": { "done": 1, "total": 3 }
+      "progress": {
+        "done": 1,
+        "total": 3
+      }
     },
     {
       "name": "models being installed, no step yet",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
-        "models": { "known": true, "installed": false, "installing": true }
+        "build": {
+          "state": "none"
+        },
+        "models": {
+          "known": true,
+          "installed": false,
+          "installing": true
+        }
       },
       "caption": "Installing the face models",
       "action": "none"
@@ -71,8 +113,14 @@
       "name": "models not installed",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
-        "models": { "known": true, "installed": false, "bytes": 29000000 }
+        "build": {
+          "state": "none"
+        },
+        "models": {
+          "known": true,
+          "installed": false,
+          "bytes": 29000000
+        }
       },
       "caption": "The face models are not installed on the engine's computer. They are about 29 MB.",
       "action": "installModels",
@@ -83,8 +131,14 @@
       "name": "models not installed, a call in flight",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
-        "models": { "known": true, "installed": false, "bytes": 29000000 },
+        "build": {
+          "state": "none"
+        },
+        "models": {
+          "known": true,
+          "installed": false,
+          "bytes": 29000000
+        },
         "busy": true
       },
       "caption": "The face models are not installed on the engine's computer. They are about 29 MB.",
@@ -96,7 +150,9 @@
       "name": "the last install failed",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
+        "build": {
+          "state": "none"
+        },
         "models": {
           "known": true,
           "installed": false,
@@ -113,15 +169,26 @@
       "name": "models that cannot be installed here",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
-        "models": { "known": true, "installed": false, "failure": "unsupported" }
+        "build": {
+          "state": "none"
+        },
+        "models": {
+          "known": true,
+          "installed": false,
+          "failure": "unsupported"
+        }
       },
       "caption": "Making a face is not available on the engine's system yet.",
       "action": "none"
     },
     {
       "name": "models not known yet, no provider chosen",
-      "facts": { "avatar": true, "build": { "state": "none" } },
+      "facts": {
+        "avatar": true,
+        "build": {
+          "state": "none"
+        }
+      },
       "caption": "Choose an image service.",
       "action": "none"
     },
@@ -129,9 +196,18 @@
       "name": "a provider that needs a key and has none for the address",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
-        "models": { "known": true, "installed": true },
-        "provider": { "chosen": true, "needsKey": true, "keyForAddress": false }
+        "build": {
+          "state": "none"
+        },
+        "models": {
+          "known": true,
+          "installed": true
+        },
+        "provider": {
+          "chosen": true,
+          "needsKey": true,
+          "keyForAddress": false
+        }
       },
       "caption": "This image service needs your key. It is kept on the engine's computer, and only there.",
       "action": "makeFace",
@@ -142,9 +218,18 @@
       "name": "a build never made",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
-        "models": { "known": true, "installed": true },
-        "provider": { "chosen": true, "needsKey": false, "keyForAddress": false }
+        "build": {
+          "state": "none"
+        },
+        "models": {
+          "known": true,
+          "installed": true
+        },
+        "provider": {
+          "chosen": true,
+          "needsKey": false,
+          "keyForAddress": false
+        }
       },
       "caption": "This avatar has no face yet.",
       "action": "makeFace",
@@ -155,9 +240,18 @@
       "name": "a provider with its key",
       "facts": {
         "avatar": true,
-        "build": { "state": "none" },
-        "models": { "known": true, "installed": true },
-        "provider": { "chosen": true, "needsKey": true, "keyForAddress": true }
+        "build": {
+          "state": "none"
+        },
+        "models": {
+          "known": true,
+          "installed": true
+        },
+        "provider": {
+          "chosen": true,
+          "needsKey": true,
+          "keyForAddress": true
+        }
       },
       "caption": "This avatar has no face yet.",
       "action": "makeFace",
@@ -168,9 +262,19 @@
       "name": "a failed build",
       "facts": {
         "avatar": true,
-        "build": { "state": "failed", "failure": "no_face" },
-        "models": { "known": true, "installed": true },
-        "provider": { "chosen": true, "needsKey": false, "keyForAddress": false }
+        "build": {
+          "state": "failed",
+          "failure": "no_face"
+        },
+        "models": {
+          "known": true,
+          "installed": true
+        },
+        "provider": {
+          "chosen": true,
+          "needsKey": false,
+          "keyForAddress": false
+        }
       },
       "caption": "No face was found in the photo. Choose a photo with one face that looks at the camera.",
       "action": "tryAgain",
@@ -181,9 +285,19 @@
       "name": "a failed build with a kind of a later engine",
       "facts": {
         "avatar": true,
-        "build": { "state": "failed", "failure": "a kind of a later engine" },
-        "models": { "known": true, "installed": true },
-        "provider": { "chosen": true, "needsKey": false, "keyForAddress": false }
+        "build": {
+          "state": "failed",
+          "failure": "a kind of a later engine"
+        },
+        "models": {
+          "known": true,
+          "installed": true
+        },
+        "provider": {
+          "chosen": true,
+          "needsKey": false,
+          "keyForAddress": false
+        }
       },
       "caption": "The face could not be made. Try again.",
       "action": "tryAgain",
@@ -194,9 +308,19 @@
       "name": "a failed build while a call is in flight",
       "facts": {
         "avatar": true,
-        "build": { "state": "failed", "failure": "provider_failed" },
-        "models": { "known": true, "installed": true },
-        "provider": { "chosen": true, "needsKey": false, "keyForAddress": false },
+        "build": {
+          "state": "failed",
+          "failure": "provider_failed"
+        },
+        "models": {
+          "known": true,
+          "installed": true
+        },
+        "provider": {
+          "chosen": true,
+          "needsKey": false,
+          "keyForAddress": false
+        },
         "busy": true
       },
       "caption": "The image service did not make the pictures. Try again.",
@@ -208,9 +332,19 @@
       "name": "a failed build because the provider needs a key it has not got",
       "facts": {
         "avatar": true,
-        "build": { "state": "failed", "failure": "provider_key" },
-        "models": { "known": true, "installed": true },
-        "provider": { "chosen": true, "needsKey": true, "keyForAddress": false }
+        "build": {
+          "state": "failed",
+          "failure": "provider_key"
+        },
+        "models": {
+          "known": true,
+          "installed": true
+        },
+        "provider": {
+          "chosen": true,
+          "needsKey": true,
+          "keyForAddress": false
+        }
       },
       "caption": "This image service needs your key. It is kept on the engine's computer, and only there.",
       "action": "makeFace",
@@ -221,9 +355,18 @@
       "name": "a build that is ready",
       "facts": {
         "avatar": true,
-        "build": { "state": "ready" },
-        "models": { "known": true, "installed": true },
-        "provider": { "chosen": true, "needsKey": false, "keyForAddress": false }
+        "build": {
+          "state": "ready"
+        },
+        "models": {
+          "known": true,
+          "installed": true
+        },
+        "provider": {
+          "chosen": true,
+          "needsKey": false,
+          "keyForAddress": false
+        }
       },
       "caption": "The face is made.",
       "action": "makeFace",
@@ -232,15 +375,54 @@
     },
     {
       "name": "a build that is ready needs no provider to be said",
-      "facts": { "avatar": true, "build": { "state": "ready" } },
+      "facts": {
+        "avatar": true,
+        "build": {
+          "state": "ready"
+        }
+      },
       "caption": "The face is made.",
       "action": "none"
     }
   ],
   "sizes": [
-    { "bytes": 0, "text": "" },
-    { "bytes": 29000000, "text": "about 29 MB" },
-    { "bytes": 500000, "text": "less than 1 MB" },
-    { "bytes": 1499999, "text": "about 1 MB" }
+    {
+      "bytes": 0,
+      "text": ""
+    },
+    {
+      "bytes": 29000000,
+      "text": "about 29 MB"
+    },
+    {
+      "bytes": 400000,
+      "text": "less than 1 MB"
+    },
+    {
+      "bytes": 1499999,
+      "text": "about 1 MB"
+    }
+  ],
+  "hostKeys": [
+    {
+      "address": "https://images.example.com/v1",
+      "key": "images.example.com:443"
+    },
+    {
+      "address": "http://127.0.0.1:8188",
+      "key": "127.0.0.1:8188"
+    },
+    {
+      "address": "http://images.example.com",
+      "key": "images.example.com:80"
+    },
+    {
+      "address": "https://Images.Example.com:8443/path",
+      "key": "images.example.com:8443"
+    },
+    {
+      "address": "not an address",
+      "key": null
+    }
   ]
 }

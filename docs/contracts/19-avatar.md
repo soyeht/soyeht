@@ -456,3 +456,29 @@ failure logs its kind, and the engine holds the key as a `Secret`, which prints 
 key twice is the same call. A client keeps nothing of it after the call: the key is typed into a secure field, sent, and
 forgotten, and `keySet` is what the screen shows afterwards. The engine passes it to no program: the build's and the
 frames' programs read the vault themselves, so the key is on a command line or in an environment nowhere.
+
+## 12. The face on the avatar screen (slice 10)
+
+The avatar screen of every client has a "Face" section after the picture, which makes a face without a
+terminal. What it says and offers is one rule, and both clients pass the same cases
+(`contracts/vectors/avatar-face.json`; the words of a step and of a failure are `avatar-build.json`):
+
+- It says one line and offers at most one action. In order: no avatar saved yet says to choose a picture; an
+  engine that reports no build cannot make a face; a build that runs says its step with a progress bar (the
+  pictures, a picture made again as "Making picture A again (2 of 3)", then the build's own steps); an install of the
+  face models says its step; models known not to be installed offer **"Install the face models"** with their size
+  (or the sentence of the kind the last install failed with); a ready build says the face is made and offers
+  "Make the face again"; no image service chosen says to choose one; a service that needs a key and has none for the
+  address in use says so and offers "Make the face" disabled; a failed build offers **"Try again"** with its
+  sentence; a build never made offers **"Make the face"**. A call in flight disables the action.
+- The image service is a choice among `avatar.providers`. It names what the service receives and its terms before
+  the first use. A service that needs a key shows a hidden field with "Save the key" (`avatar.provider.key.set`) and,
+  when the engine holds one, "Remove the key": the field is emptied as the key is sent, the client keeps nothing of it,
+  and what stays is whether the engine holds it for the address. The address and the model are under a collapsed
+  **"Advanced"** with the catalogue's own filled in; one the person leaves as it is is not sent. A key is found by the
+  `host:port` of the address (`hostKeys` in the vector).
+- Unlike the rest of the screen these are not a draft: each asks the engine at once, because a key is stored where
+  it is typed and a face takes minutes. Making the face is `avatar.frames.generate`; its steps are
+  `avatar.build.progress` and its end `avatar.changed`. The install is `avatar.models.install`; its steps and its end
+  are `avatar.models.progress` and `avatar.models.changed`.
+
