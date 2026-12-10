@@ -4,7 +4,8 @@
 use super::*;
 
 use crate::avatar_builder::{
-    AvatarBuilder, BuildJob, BuildReport, Built, FramesJob, Installed, ModelState, Step,
+    AvatarBuilder, BuildError, BuildJob, BuildReport, Built, Framed, FramesJob, Installed,
+    ModelState, Step,
 };
 use soyeht_protocol::AvatarPackageFile;
 use std::sync::{Arc, Mutex, mpsc};
@@ -76,7 +77,17 @@ pub(super) struct StandIn {
     gate: Option<Mutex<mpsc::Receiver<()>>>,
     /// Making the frames fails with this kind.
     pub(super) frames_fail: Option<&'static str>,
+    /// The frames it makes, by id.
+    pub(super) frame_ids: Vec<&'static str>,
+    /// What the next builds refuse, one each: a kind and the frame it is about, when it is about one.
+    pub(super) refusals: Mutex<std::collections::VecDeque<(&'static str, Option<&'static str>)>>,
+    /// The frames made again, with the attempt.
+    pub(super) remade: Mutex<Vec<(String, u32)>>,
     pub(super) framed: Mutex<Vec<Asked>>,
+    /// What the program says is installed: all of it, unless a test says otherwise.
+    pub(super) models: std::result::Result<Vec<ModelState>, &'static str>,
+    /// The frames the program makes before it fails with `frames_fail`.
+    pub(super) frames_before_failing: usize,
 }
 
 impl StandIn {
@@ -87,7 +98,19 @@ impl StandIn {
             defect: None,
             gate: None,
             frames_fail: None,
+            frame_ids: vec!["A", "blink"],
+            refusals: Mutex::default(),
+            remade: Mutex::default(),
             framed: Mutex::default(),
+            models: Ok(["onnxruntime", "face-detector", "face-landmarker"]
+                .map(|id| ModelState {
+                    id: id.to_owned(),
+                    bytes: Some(1),
+                    installed: true,
+                    reason: None,
+                })
+                .to_vec()),
+            frames_before_failing: 0,
         }
     }
 }
@@ -106,7 +129,13 @@ impl AvatarBuilder for StandIn {
         step(at(2));
         assert!(job.frames.is_dir() && job.source.is_file());
         if let Some(kind) = self.fails {
-            return Err(kind);
+            return Err(kind.into());
+        }
+        if let Some((kind, frame)) = self.refusals.lock().unwrap().pop_front() {
+            return Err(BuildError {
+                kind,
+                frame: frame.map(str::to_owned),
+            });
         }
         let document = br#"{"format":"soyeht-avatar"}"#.to_vec();
         std::fs::create_dir_all(job.out.join("eyes")).unwrap();
@@ -158,29 +187,41 @@ impl AvatarBuilder for StandIn {
         Ok(BuildReport { hash, files })
     }
 
-    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Installed {
+    fn remake_frame(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
+        self.remade
+            .lock()
+            .unwrap()
+            .push((frame.to_owned(), attempt));
+        std::fs::copy(&job.source, job.out.join(format!("{frame}.png"))).unwrap();
+        Ok(())
+    }
+
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Framed {
         self.framed.lock().unwrap().push((
             job.provider.clone(),
             job.endpoint.clone(),
             job.model.clone(),
         ));
-        if let Some(kind) = self.frames_fail {
-            return Err(kind);
-        }
         std::fs::create_dir_all(&job.out).unwrap();
-        for (index, id) in ["A", "blink"].into_iter().enumerate() {
+        let total = u32::try_from(self.frame_ids.len()).unwrap();
+        for (index, id) in self.frame_ids.iter().enumerate() {
+            if let Some(kind) = self.frames_fail
+                && index >= self.frames_before_failing
+            {
+                return Err(kind);
+            }
             std::fs::copy(&job.source, job.out.join(format!("{id}.png"))).unwrap();
             step(Step {
                 stage: "generate".into(),
                 done: u32::try_from(index + 1).unwrap(),
-                total: 2,
+                total,
             });
         }
-        Ok(())
+        Ok(self.frame_ids.iter().map(|id| (*id).to_owned()).collect())
     }
 
     fn models(&self, _: &Path) -> std::result::Result<Vec<ModelState>, &'static str> {
-        Err("build_failed")
+        self.models.clone()
     }
 
     fn install_models(
@@ -188,7 +229,7 @@ impl AvatarBuilder for StandIn {
         _: &Path,
         _: &Path,
         _: &(dyn Fn(Step) + Sync),
-    ) -> std::result::Result<(), &'static str> {
+    ) -> std::result::Result<Vec<ModelState>, &'static str> {
         Err("build_failed")
     }
 }
@@ -477,6 +518,7 @@ fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_s
     for name in [
         "package.building-one",
         ".package.building-one.building-4242",
+        "frames.building-one",
         "package",
     ] {
         std::fs::create_dir_all(folder.join(name)).unwrap();

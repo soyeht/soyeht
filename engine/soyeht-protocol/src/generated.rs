@@ -387,6 +387,8 @@ pub struct Device {
     pub fingerprint: String,
     #[serde(rename = "revoked")]
     pub revoked: bool,
+    #[serde(rename = "kind", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DeviceKind>,
     #[serde(rename = "addedAt", skip_serializing_if = "Option::is_none")]
     pub added_at: Option<String>,
     #[serde(rename = "node", skip_serializing_if = "Option::is_none")]
@@ -452,6 +454,32 @@ pub struct Welcome {
     pub db_id: Id,
     #[serde(rename = "engineProof", skip_serializing_if = "Option::is_none")]
     pub engine_proof: Option<ByteString>,
+    #[serde(rename = "machine", skip_serializing_if = "Option::is_none")]
+    pub machine: Option<EngineMachine>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MachineSystem {
+    #[serde(rename = "macos")]
+    Macos,
+    #[serde(rename = "linux")]
+    Linux,
+    #[serde(rename = "windows")]
+    Windows,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EngineMachine {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "system")]
+    pub system: MachineSystem,
+    #[serde(rename = "architecture", skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<String>,
+    #[serde(rename = "user", skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Empty {}
@@ -946,6 +974,21 @@ pub struct PairBeginParams {
     pub device_public_key: ByteString,
     #[serde(rename = "idempotencyKey")]
     pub idempotency_key: Id,
+    #[serde(rename = "deviceKind", skip_serializing_if = "Option::is_none")]
+    pub device_kind: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum DeviceKind {
+    #[serde(rename = "phone")]
+    Phone,
+    #[serde(rename = "tablet")]
+    Tablet,
+    #[serde(rename = "computer")]
+    Computer,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PairBeginResult {
@@ -1010,6 +1053,11 @@ pub struct EngineStatusResult {
     pub db: DbStatus,
     #[serde(rename = "reachability", skip_serializing_if = "Option::is_none")]
     pub reachability: Option<EngineReachability>,
+    #[serde(
+        rename = "keepsRunningAfterLogout",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub keeps_running_after_logout: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ReadinessSystem {
@@ -1254,6 +1302,8 @@ pub struct DevicePairRequestedEvent {
     pub device_name: String,
     #[serde(rename = "fingerprint")]
     pub fingerprint: String,
+    #[serde(rename = "deviceKind", skip_serializing_if = "Option::is_none")]
+    pub device_kind: Option<DeviceKind>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DevicePairedEvent {
@@ -1435,6 +1485,8 @@ pub struct DevicePairPending {
     pub device_name: String,
     #[serde(rename = "fingerprint")]
     pub fingerprint: String,
+    #[serde(rename = "deviceKind", skip_serializing_if = "Option::is_none")]
+    pub device_kind: Option<DeviceKind>,
     #[serde(rename = "expiresAt")]
     pub expires_at: String,
 }
@@ -8866,6 +8918,8 @@ pub struct DevicePairRequestedDraft {
     pub device_name: String,
     #[serde(rename = "fingerprint")]
     pub fingerprint: String,
+    #[serde(rename = "deviceKind", skip_serializing_if = "Option::is_none")]
+    pub device_kind: Option<DeviceKind>,
 }
 impl EventParams for DevicePairRequestedDraft {
     const NAME: EventName = EventName::DevicePairRequested;

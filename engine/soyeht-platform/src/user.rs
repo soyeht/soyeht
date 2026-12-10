@@ -16,6 +16,18 @@ pub(crate) fn effective_id() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// The name of the account this process runs as, as the system's user database gives it (Unix)
+/// or as the session names it (Windows). `None` when the account has no entry, as a bare user
+/// id in a container has none.
+///
+/// The lookup may reach a directory service: a caller under a lock asks once, before it.
+///
+/// # Errors
+/// The error of the user database when it could not be read.
+pub fn name() -> io::Result<Option<String>> {
+    system::name()
+}
+
 /// The shell a person's terminals and shell probes start, chosen by one rule on every caller.
 ///
 /// On Unix: `$SHELL` when it names an existing absolute file (the login sets it; a program a
@@ -109,6 +121,20 @@ mod system {
     }
 
     fn login_shell() -> io::Result<Option<PathBuf>> {
+        Ok(account_field(|record| record.pw_shell)?
+            .map(|shell| PathBuf::from(OsStr::from_bytes(&shell))))
+    }
+
+    pub(super) fn name() -> io::Result<Option<String>> {
+        Ok(account_field(|record| record.pw_name)?
+            .map(|name| String::from_utf8_lossy(&name).into_owned()))
+    }
+
+    /// One text field of this account's entry in the user database: `None` when the account has
+    /// no entry, or the field is absent or empty.
+    fn account_field(
+        field: impl Fn(&libc::passwd) -> *mut libc::c_char,
+    ) -> io::Result<Option<Vec<u8>>> {
         // SAFETY: sysconf only reads a limit.
         let hint = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
         // -1 (no limit known) or 0 asks for the usual size.
@@ -136,13 +162,14 @@ mod system {
             match status {
                 0 if found.is_null() => return Ok(None),
                 0 => {
-                    if record.pw_shell.is_null() {
+                    let text = field(&record);
+                    if text.is_null() {
                         return Ok(None);
                     }
-                    // SAFETY: on success `pw_shell` is a NUL-terminated string inside `buffer`,
-                    // which is alive here; it is copied before the buffer is dropped.
-                    let shell = unsafe { CStr::from_ptr(record.pw_shell) }.to_bytes();
-                    return Ok((!shell.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(shell))));
+                    // SAFETY: on success a field of the record is a NUL-terminated string inside
+                    // `buffer`, which is alive here; it is copied before the buffer is dropped.
+                    let text = unsafe { CStr::from_ptr(text) }.to_bytes();
+                    return Ok((!text.is_empty()).then(|| text.to_vec()));
                 }
                 libc::ERANGE if size < MAX_RECORD => size *= 2,
                 code => return Err(io::Error::from_raw_os_error(code)),
@@ -180,6 +207,17 @@ mod system {
             // A CI container may run as a user with no entry or no shell; an entry names a program.
             if let Some(shell) = login_shell().unwrap() {
                 assert!(shell.is_absolute(), "{shell:?}");
+            }
+        }
+
+        #[test]
+        fn the_account_name_is_read_from_the_user_database() {
+            // A CI container may run as a user with no entry; an entry has a name of one line.
+            if let Some(name) = name().unwrap() {
+                assert!(
+                    !name.is_empty() && !name.contains(['\n', '\0', '/']),
+                    "{name:?}"
+                );
             }
         }
 
@@ -310,6 +348,12 @@ mod system {
 
     pub(super) fn preferred_shell() -> io::Result<PathBuf> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(super) fn name() -> io::Result<Option<String>> {
+        Ok(std::env::var_os("USERNAME")
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty()))
     }
 
     pub(super) fn id() -> io::Result<String> {

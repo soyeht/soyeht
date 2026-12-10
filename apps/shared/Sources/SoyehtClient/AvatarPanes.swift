@@ -54,8 +54,8 @@ import SoyehtProtocol
 }
 
 /// An avatar pane's way into the client it lives in.
-@MainActor private final class AvatarClientHost: AvatarPaneHost {
-  private weak var client: EngineClient?
+@MainActor final class AvatarClientHost: AvatarPaneHost {
+  private(set) weak var client: EngineClient?
 
   init(_ client: EngineClient) { self.client = client }
 

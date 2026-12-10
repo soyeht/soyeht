@@ -1,8 +1,8 @@
 //! The Voice panel of Preferences, as the Mac's "On-device models" of the avatar's settings: the models
 //! the voice loop runs on, each with its size, its license and where it is downloaded from before the
 //! person agrees, and an Install, a Cancel and a Remove. Nothing downloads until Install is pressed.
-//! The panel is a stack of groups (`voice_group`); the cloud providers will be another group beside
-//! the models.
+//! The panel is a stack of groups (`voice_group`); the cloud providers are another group beside
+//! the models (`prefs_voice_cloud`).
 
 use super::cards::{Role, button};
 use super::preferences::page;
@@ -28,21 +28,30 @@ pub(super) fn voice_page(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
-    let group = match wb.voice_models.as_ref().map(|models| models.rows()) {
-        Some(rows) => {
-            let cards = rows
+    let models = wb.voice_models.clone();
+    let page_body = match models {
+        Some(models) => {
+            let cards = models
+                .rows()
                 .iter()
                 .map(|model| model_card(model, palette, cx))
                 .collect();
-            voice_group(palette, "On-device models", INTRO, cards)
+            let installs = voice_group(palette, "On-device models", INTRO, cards);
+            let cloud = super::prefs_voice_cloud::cloud_group(wb, &models, palette, cx);
+            column().gap(px(space::X14)).child(installs).child(cloud)
         }
-        None => voice_group(palette, "On-device models", NO_MODELS, Vec::new()),
+        None => column().child(voice_group(
+            palette,
+            "On-device models",
+            NO_MODELS,
+            Vec::new(),
+        )),
     };
-    page(palette, "Voice", Some(SUMMARY), None, column().child(group))
+    page(palette, "Voice", Some(SUMMARY), None, page_body)
 }
 
 /// A titled group of the Voice panel: its title, a sentence under it, then its cards. The models are the
-/// first group; the cloud providers will be the next.
+/// first group; the cloud providers are the next.
 pub(super) fn voice_group(
     palette: &Palette,
     title: &str,
@@ -179,12 +188,12 @@ fn offer(
 }
 
 /// The bold line over a group or a card.
-fn heading(text: String) -> Div {
+pub(super) fn heading(text: String) -> Div {
     chrome_text(FontWeight::BOLD, type_scale::BODY).child(SharedString::from(text))
 }
 
 /// A line of small text in `color`.
-fn caption(text: &str, color: u32) -> Div {
+pub(super) fn caption(text: &str, color: u32) -> Div {
     div()
         .min_w_0()
         .chrome()
@@ -194,7 +203,7 @@ fn caption(text: &str, color: u32) -> Div {
 }
 
 /// The raised card of a model.
-fn card(palette: &Palette, key: SharedString) -> Stateful<Div> {
+pub(super) fn card(palette: &Palette, key: SharedString) -> Stateful<Div> {
     neo::raised(palette, radius::CONTROL, elevation::TASK_CARD)
         .id(key)
         .p(px(space::X12))

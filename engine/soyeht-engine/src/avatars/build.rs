@@ -40,6 +40,7 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 use uuid::Uuid;
 
@@ -58,7 +59,7 @@ const READY: &str = "ready";
 const FAILED: &str = "failed";
 
 /// The kinds a failure may have, which the contract lists. The build's program reports the first
-/// fifteen (`soyeht_avatar_build::Error::KINDS`) and the frame program the provider's and the
+/// sixteen (`soyeht_avatar_build::Error::KINDS`) and the frame program the provider's and the
 /// picture's (`soyeht_image::Error::kind`); the engine itself finds the rest.
 pub(crate) const FAILURE_KINDS: [&str; 26] = [
     "missing_frame",
@@ -100,6 +101,7 @@ pub(crate) fn kind_named(word: &str) -> &'static str {
 
 mod cli;
 pub(super) mod frames;
+pub(crate) mod retry;
 pub(crate) use cli::CliBuilder;
 
 fn building() -> AvatarBuild {
@@ -170,6 +172,7 @@ pub(crate) fn avatar_frames_generate(
         provider: request.provider_id,
         endpoint: request.endpoint,
         model: request.model,
+        seed_key: request.idempotency_key,
     };
     begin(
         core,
@@ -181,6 +184,9 @@ pub(crate) fn avatar_frames_generate(
     )
 }
 
+/// What the job answers: the report of the package it built, or the stable kind it failed with.
+type Finished = std::result::Result<BuildReport, &'static str>;
+
 /// Where the frames of a build come from.
 enum Frames {
     /// A folder of the engine's computer that holds them.
@@ -190,6 +196,8 @@ enum Frames {
         provider: String,
         endpoint: Option<String>,
         model: Option<String>,
+        /// What the seeds of the pictures are made from: the request's idempotency key.
+        seed_key: String,
     },
 }
 
@@ -239,15 +247,19 @@ fn job_key(avatar_id: &str) -> String {
 /// Starts the job that builds. A job that cannot start fails the build at once.
 fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
     let directory = avatar_directory(core, avatar_id);
+    let ends_at = Instant::now() + retry::JOB_DEADLINE;
     let (frames, made) = match frames {
         Frames::Folder(folder) => (folder, None),
         Frames::Made {
             provider,
             endpoint,
             model,
+            seed_key,
         } => {
             let out = directory.join(format!("{FRAMES}-{}", Uuid::new_v4()));
             let job = FramesJob {
+                ends_at,
+                seed_key,
                 data: core.directory.clone(),
                 source: directory.join(super::SOURCE_FILE),
                 out: out.clone(),
@@ -259,6 +271,7 @@ fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
         }
     };
     let job = BuildJob {
+        ends_at,
         data: core.directory.clone(),
         source: directory.join(super::SOURCE_FILE),
         frames,
@@ -333,7 +346,7 @@ fn run(
     directory: &Path,
     avatar_id: &str,
     posts: &crate::offload::Posts,
-) -> crate::avatar_builder::Built {
+) -> Finished {
     // The package of an earlier build goes at once: the state says `building`, and a build that
     // fails leaves none. So does the folder an earlier build left when the engine stopped.
     remove(&directory.join(PACKAGE));
@@ -361,10 +374,7 @@ fn run(
     };
     // The frames are made first when the build asked for them, and are not kept: they are only what
     // the package is built from.
-    let outcome = match made.map_or(Ok(()), |frames| builder.make_frames(frames, &post)) {
-        Ok(()) => builder.build(job, &post),
-        Err(kind) => Err(kind),
-    };
+    let outcome = retry::produce(builder, job, made, &post);
     if made.is_some() {
         remove(&job.frames);
     }

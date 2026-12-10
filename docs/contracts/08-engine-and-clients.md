@@ -51,6 +51,11 @@ and Windows), CLI and agents' MCP server.
 | A program in a terminal pane (`soyeht-mcp` for the harness the person runs there, `soyeht message`) | same local socket | `hello` with the `binding` in the `SOYEHT_PANE_BINDING` variable of the pane's environment (ADR 0165). It is `PANE.TAG`: the pane's id and a keyed hash, made with a key of this engine, of the pane's id, the instance key of its process and its generation. The engine derives it and puts none in its database; the supervisor records the environment of every process it holds, so the bindings of the running terminals are also in its registry file (owner only), and the engine adds the variable only to a start sent to a supervisor that lists the `pane-binding` feature in its welcome. It is granted `Role.agent` for `agent.list` and `agent.message` only, as that pane, and every other method is `forbidden_role`; it ends with the process, because a restart, a recovery or a harness switch gives the pane another instance key and generation, so a `hello` that presents it is `unauthorized`, and so is the next request of a connection that holds it |
 | iPhone | plaintext WebSocket on the Soyeht port at Tailscale addresses (contract 06); a handshake with an `Origin` header (a web page) is refused with 403 (ADR 0129) | `deviceToken` issued during pairing (§2.2) |
 
+A client on another computer reaches the engine by one of two routes of contract 22: through
+`soyeht connect`, which the person's `ssh` runs on the engine's machine and which connects to the
+local socket as its own account (the first row above), or as a paired device (the last row), which a
+computer may be as well as a phone (ADR 0180).
+
 Declared limit: arbitrary processes belonging to the same user can open the
 local socket; isolation is per OS user, not per process.
 
@@ -78,7 +83,7 @@ in `SECURITY.md` and is revisited after launch.
    no `clientNonce` is answered `protocol_version_unsupported`, with the reason
    in the message, because it could not check the engine's answer.
 3. The engine responds ONCE: `welcome {engineVersion, protocolVersion,
-   connectionId, role, capabilities, dbId, engineProof?}` or an error
+   connectionId, role, capabilities, dbId, engineProof?, machine?}` or an error
    (`unauthorized`, `protocol_version_unsupported`) and closes. To a device,
    `engineProof = Ed25519(engine private key, bytes = "soyeht-engine-v1" ||
    nonce || clientNonce || engineId || 0x00 || deviceId)`. The device holds the
@@ -86,6 +91,8 @@ in `SECURITY.md` and is revisited after launch.
    proof is absent or does not verify (`not_your_mac` on the device, which keeps
    trying with backoff: only an engine's own refusal stops it). The vectors of
    `contracts/vectors/engine-proof.json` hold the bytes for both languages.
+   `machine` names the computer the engine runs on, for a client that shows
+   several engines (contract 22, section 6).
 No other request is accepted before `welcome` (`unauthorized` response and
 connection closed). Without valid `hello` within 5 s, the engine closes.
 `role` ∈ `human_local | human_device | agent | chief`. The pairing dialogue
@@ -103,7 +110,8 @@ while the Mac's “Pair iPhone or iPad” window is open:
    system camera cannot hand them to another app (ADR 0153). The in-app scanners read both forms. The app also shows,
    when `reachability.remote` is false, why devices cannot reach the Mac.
 2. iPhone: `pair.begin {code, deviceName, devicePublicKey (Ed25519, 32
-   bytes, base64)}` → `{requestId, challenge (32 random bytes, base64),
+   bytes, base64), deviceKind?}` (`deviceKind`: `phone`, `tablet` or `computer`,
+   contract 22 section 6) → `{requestId, challenge (32 random bytes, base64),
    engineProof}`, where `engineProof = Ed25519(engine private key, bytes =
    "soyeht-engine-pair-v1" || challenge || devicePublicKey || requestId)`. The
    iPhone checks it against the `engineKey` of the QR before it proves the
@@ -155,7 +163,7 @@ An engine in `PersonsCode` mode lists `pairing-code` in its `capabilities`, and:
 - each pairing window is bound in memory to the local connection that opened it (at most four live
   per connection; the fifth closes the oldest): only that connection decides the requests that
   come in on it and sees them in its snapshot. `pair.begin` and `pair.prove` are refused on a
-  local connection, and the device name may hold no control or bidirectional-control character.
+  local connection. The device name is cleaned, never refused: what is dropped, what is kept and the name `Device` for a name with nothing to read are ADR 0164's.
 - a client sends `approvalCode` only when the capability is offered; in `SignedApp` mode the field
   is ignored.
 
@@ -303,15 +311,20 @@ without them push is off. Still to come: `task.moved` to “your turn”,
 
 **2.4 Role matrix** (who may do what):
 
-A paired device (`human_device`, iPhone or iPad) is a full remote control of
+A paired device (`human_device`: an iPhone, an iPad, an Android phone or tablet,
+or a computer, ADR 0180) is a full remote control of
 the Mac by owner decision on 2026-09-26: it has exactly the powers of
 `human_local`. Pairing is what protects the Mac: a device must be approved on
 the Mac (§2.2) and sign every `hello` with its key (§2.1); an unpaired, unsigned
 or revoked connection gets nothing. Two differences are about where code runs,
 not about permission: only the local Mac app may register as the web host,
 and pane-state experiment data is recorded only in the signed Mac app.
+The engine takes the `web_host` capability from any local human connection, and
+a client that reached the engine through `soyeht connect` from another computer
+is one: such a client does not send the capability, and answers `web.command`
+only from the engine of its own computer (contract 22, section 7).
 
-| Operation | human_local | human_device (iPhone, iPad) | agent (pane MCP) | chief |
+| Operation | human_local | human_device (a paired device) | agent (pane MCP) | chief |
 |---|---|---|---|---|
 | view everything in the workspace | yes | yes | own task/pane only | yes |
 | `pane.input` (type into raw terminal) | yes | yes | no | no |
@@ -511,7 +524,8 @@ closed source `not_probed | native_session`),
 workspaceDirectory?}` and `skills.read|create|update|delete` over the user's and
 a workspace's skill folders (ADR 0075), `engine.status` → `{version, generation,
 ptyd: {connected, version, generation}, db: {id, schemaVersion},
-reachability?: {remote, reason?}}`. `engine.reachability_changed` (transient)
+reachability?: {remote, reason?}, keepsRunningAfterLogout?}` (the last one: contract 22,
+section 6). `engine.reachability_changed` (transient)
 carries the same `reachability` when it changes (ADR 0078).
 `engine.readiness` → `{system, items}` lists the programs the engine and the harnesses need and
 which of them this machine has, with the install command for it (contract 12).

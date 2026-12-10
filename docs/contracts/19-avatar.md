@@ -379,15 +379,36 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
   minutes for each edit), into `<avatar>/frames.building-<id>/`. Then it builds exactly as section 7 says from that
   folder, and removes the folder when the build ends, whether it worked or not: the frames are only what the package was
   built from, and a package is the whole or nothing.
+- **Checked before the first picture.** The engine reads the face models (section 9, off the Core lock, in the job)
+  before it asks the provider for anything, so that a person is not made to wait for sixteen pictures and then told the
+  build cannot run: a model that is not installed fails the job at once with `model_missing`, one that cannot be
+  installed here with its reason (`unsupported`), and a status that cannot be read with the kind of why.
+- **One deadline for the whole job: two hours.** The pictures, the pictures made again and the builds together may take
+  two hours from the start of the job. Each program also has its own deadline (twenty minutes for a picture, ten for a
+  build), and none runs past the end of the job: a program that would is ended there, and a job whose time is over
+  starts none. It fails with `timed_out`, like an edit that took too long.
 - **Progress** is `avatar.build.progress` (section 7): first `generate`, with `done` pictures of `total` (the number of
   frames, 16 today), then the build's own steps (`source` to `package`, 28). A screen shows the two as two phases.
+- **A frame made again.** A model that redraws a face sometimes draws a mouth the build cannot use. When the build
+  refuses a frame of this job with a kind that a new picture of that frame can fix (`lips_outside`: the mouth opens
+  wider than the mesh holds; `no_face`: no face is found in the frame; `frame_size`: the frame is not the size of the
+  photo), the engine makes that frame again with another seed and builds again, as the person would by hand. The kinds
+  that name no frame (`face_too_small`, `face_too_large`, `face_near_edge`, `no_face` of the photo itself) and those a new
+  picture does not fix are the failure at once, and so is a frame this job did not make. It is bounded: **at most three
+  pictures of each frame** (the first made it) and **at most six made again in one job**; after that the build fails with
+  the kind it was refused with. The remake is the progress step `remake:<frame id>`, with `done` the attempt and
+  `total` three (a screen says "Making picture A again (2 of 3)"), and the build's steps then begin again. The
+  build program says which frame it refused (`frame` beside `kind` on standard error), and **the seed of each picture is
+  made from the request's idempotency key, the frame and the attempt**, so a rerun makes the same pictures and another
+  attempt another (a provider that takes no seed is given none). A package built from frames of a folder
+  (`avatar.build`) is never made again: there is no provider to ask.
 - **Failure.** The state is `failed` with a kind of section 7's list, now with the provider's and the picture's:
   `provider_unknown` (the catalogue has no such id), `provider_settings` (an address, a model or a request the provider
   does not take), `provider_key` (the key is not stored, is for another address, or was refused), `provider_unreachable`,
   `provider_failed` (it answered with an error, asked to slow down, or sent something unreadable) and `picture_size` (the
   provider needs a picture whose sides are a multiple of a size the source is not). `timed_out` is an edit that took too
-  long, `build_program_missing` the `soyeht` program that is not next to the engine, and the build's own kinds are the
-  build's. The words are `soyeht_image::Error::kind`, which `soyeht avatar frame` prints on standard error as `kind`,
+  long or a job that took longer than its two hours, `build_program_missing` the `soyeht` program that is not next to
+  the engine, and the build's own kinds are the build's. The words are `soyeht_image::Error::kind`, which `soyeht avatar frame` prints on standard error as `kind`,
   and a kind that is not in the list is `build_failed`: a failure is a kind and never a message.
 - **Not done here.** The engine does not look at the frames it made: the build does (`no_face`, `lips_outside`,
   `frame_size`, ...), and a picture that is bad is the build's failure, which a client offers to try again. Choosing among
