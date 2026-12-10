@@ -20,45 +20,44 @@ const CUT: &str = "... [truncated]";
 const RECORDED: &str =
     "Recorded for the person. Nobody answers during this run: go on with what you can.";
 
-impl Core {
-    pub(crate) fn agent_report_problem(&mut self, connection: &str, raw: &Value) -> Result<Value> {
-        let params: AgentReportProblemParams = serde_json::from_value(raw.clone())
-            .map_err(|_| errors::invalid("Invalid problem report"))?;
-        let sender = self.agent_sender(connection)?;
-        let words = text_reduction::reduce(&params.text);
-        if words.trim().is_empty() {
-            return Err(errors::invalid("A problem report needs words"));
-        }
-        let kind = errors::wire_name(&params.kind);
-        let item = AttentionItem {
-            attention_id: format!("problem:{}", Uuid::new_v4()),
-            pane_id: sender.pane_id.clone(),
-            request_id: None,
-            message: format!(
-                "{} reported a problem ({kind}): {}",
-                text_reduction::name(&sender.name),
-                shown(&words)
-            ),
-            created_at: self.timestamp(),
-        };
-        let workspace = sender.workspace_id.clone();
-        let result = json!({"attentionId": item.attention_id, "message": RECORDED});
-        let first = self.mutate(
-            connection,
-            soyeht_protocol::method::AGENT_REPORT_PROBLEM,
-            raw,
-            |change| {
-                agents::save_attention(change, &workspace, &item)?;
-                let items = agents::attention_in_change(change, &workspace)?;
-                Ok((result, vec![model::attention_changed(&workspace, &items)]))
-            },
-        )?;
-        if !first.repeated {
-            // The words can hold a path or a secret: the log gets the kind and nothing else.
-            log::event("engine.agent_problem_reported", &[("kind", &kind)]);
-        }
-        Ok(first.result)
+/// Records a problem the agent bound to `connection` reports, as the person's attention item.
+pub(crate) fn report(core: &mut Core, connection: &str, raw: &Value) -> Result<Value> {
+    let params: AgentReportProblemParams = serde_json::from_value(raw.clone())
+        .map_err(|_| errors::invalid("Invalid problem report"))?;
+    let sender = core.agent_sender(connection)?;
+    let words = text_reduction::reduce(&params.text);
+    if words.trim().is_empty() {
+        return Err(errors::invalid("A problem report needs words"));
     }
+    let kind = errors::wire_name(&params.kind);
+    let item = AttentionItem {
+        attention_id: format!("problem:{}", Uuid::new_v4()),
+        pane_id: sender.pane_id.clone(),
+        request_id: None,
+        message: format!(
+            "{} reported a problem ({kind}): {}",
+            text_reduction::name(&sender.name),
+            shown(&words)
+        ),
+        created_at: core.timestamp(),
+    };
+    let workspace = sender.workspace_id.clone();
+    let result = json!({"attentionId": item.attention_id, "message": RECORDED});
+    let first = core.mutate(
+        connection,
+        soyeht_protocol::method::AGENT_REPORT_PROBLEM,
+        raw,
+        |change| {
+            agents::save_attention(change, &workspace, &item)?;
+            let items = agents::attention_in_change(change, &workspace)?;
+            Ok((result, vec![model::attention_changed(&workspace, &items)]))
+        },
+    )?;
+    if !first.repeated {
+        // The words can hold a path or a secret: the log gets the kind and nothing else.
+        log::event("engine.agent_problem_reported", &[("kind", &kind)]);
+    }
+    Ok(first.result)
 }
 
 fn shown(words: &str) -> String {

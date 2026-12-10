@@ -197,6 +197,9 @@ impl Core {
             let sender = self.agent_sender(connection)?;
             return self.agent_list(sender);
         }
+        if method == method::AGENT_REPORT_PROBLEM {
+            return super::problem::report(self, connection, params).map(Outcome::Reply);
+        }
         self.agent_peer_method(connection, method, params)
             .map(Outcome::Reply)
     }

@@ -437,10 +437,9 @@ impl Core {
             method if crate::agents::methods::handles(method) => {
                 self.agent_method(connection, method, params, attachments.prompt)?
             }
-            method::AGENT_LIST | method::AGENT_MESSAGE => {
+            method::AGENT_LIST | method::AGENT_MESSAGE | method::AGENT_REPORT_PROBLEM => {
                 return self.agent_peer(connection, method, params);
             }
-            method::AGENT_REPORT_PROBLEM => self.agent_report_problem(connection, params)?,
             method::PANE_PERMISSION_ANSWER => self.permission_answer(connection, method, params)?,
             method::PANE_ELICITATION_ANSWER => self.agent_answer(connection, method, params)?,
             method::TASK_SHOW | method::TASK_LIST | method::TASK_COMMENTS => {

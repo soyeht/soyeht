@@ -116,8 +116,7 @@ pub struct Core {
     /// (ADR 0078), its machine and whether it outlives the logout (contract 22, section 6).
     pub(crate) host: crate::machine::Host,
     pub push: crate::push::Notifier,
-    /// The task events a chief hears of at the next tick (`tasks::notices`).
-    pub(crate) task_notices: crate::tasks::notices::TaskNotices,
+    task_notices: crate::tasks::notices::TaskNotices,
 }
 
 /// Removes export temporaries a crashed engine left behind and logs the outcome.
@@ -357,6 +356,10 @@ impl Core {
             client.outbox.send(frame.clone());
         }
         Ok(())
+    }
+
+    pub(crate) fn task_notices(&self) -> &crate::tasks::notices::TaskNotices {
+        &self.task_notices
     }
 
     pub fn publish(&self, events: &[Event]) -> Result<()> {
@@ -717,7 +720,7 @@ impl Core {
         self.isolated("task_blocking", Self::advance_task_blocking);
         self.isolated("task_dispatches", Self::advance_task_dispatches);
         self.isolated("task_loops", Self::advance_task_loops);
-        self.isolated("task_notices", Self::advance_task_notices);
+        self.isolated("task_notices", crate::tasks::notices::advance);
         drained
     }
 
