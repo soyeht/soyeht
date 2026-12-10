@@ -4,16 +4,14 @@
 //! says is `soyeht_client::avatar_settings::FaceState`, which the Mac's and the phone's screen pass
 //! the same cases for; the window draws it flat, with palette roles only.
 
+use super::avatar_settings::{Drawing, action_button, caption_in, group, link, small};
 use super::{
-    avatar_settings::{Drawing, action_button, caption_in, group, small},
     form_fields::single_line,
     option_row::{Detail, detail_rows},
     prelude::*,
 };
-use crate::{
-    avatar_settings_ui::{self as ui_state, Choice},
-    theme::{Palette, pane_interior, space, type_scale},
-};
+use crate::avatar_settings_ui::{self as ui_state, Choice};
+use crate::theme::{Palette, pane_interior, space};
 use gpui::relative;
 
 const KEY_STORED: &str = "Your key is stored on the engine's computer.";
@@ -84,12 +82,7 @@ fn provider_rows(
             .iter()
             .map(|provider| (provider.id.clone(), provider.name.clone()))
             .collect(),
-        set: |sheet, id| {
-            sheet.face.provider = Some(id.to_owned());
-            sheet.face.endpoint.clear();
-            sheet.face.model.clear();
-            sheet.face.failure = None;
-        },
+        set: |sheet, id| sheet.face.choose(id),
     };
     section = detail_rows(section, drawing, detail, cx);
     let Some(provider) = wb.state.avatar_face_provider() else {
@@ -142,14 +135,11 @@ fn advanced_toggle(
     open: bool,
     cx: &mut Context<Workbench>,
 ) -> gpui::Stateful<Div> {
-    row()
-        .id("avatar-face-advanced")
-        .cursor_pointer()
-        .text_size(px(type_scale::CAPTION))
-        .text_color(rgb(palette.accent))
-        .child(if open { "Advanced (open)" } else { "Advanced" })
-        .own_press()
-        .on_click(
-            cx.listener(|this, _: &ClickEvent, _, cx| ui_state::face_toggle_advanced(this, cx)),
-        )
+    let text = if open { "Advanced (open)" } else { "Advanced" };
+    link(
+        cx,
+        palette,
+        ("avatar-face-advanced", text),
+        ui_state::face_toggle_advanced,
+    )
 }

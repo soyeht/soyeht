@@ -190,6 +190,23 @@ pub(super) fn small(palette: &Palette, text: &str) -> Div {
     caption(palette).child(SharedString::from(text.to_owned()))
 }
 
+/// A line of small text in the accent that does `act` when pressed.
+pub(super) fn link(
+    cx: &mut Context<Workbench>,
+    palette: &'static Palette,
+    (key, text): (&'static str, &'static str),
+    act: fn(&mut Workbench, &mut Context<Workbench>),
+) -> gpui::Stateful<Div> {
+    row()
+        .id(key)
+        .cursor_pointer()
+        .text_size(px(type_scale::CAPTION))
+        .text_color(rgb(palette.accent))
+        .child(text)
+        .own_press()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| act(this, cx)))
+}
+
 /// A line of small text in `color`.
 pub(super) fn caption_in(text: &str, color: u32) -> Div {
     div()
@@ -370,16 +387,12 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let used = sheet.draft.persona.chars().count();
     let over = used > limits::AVATAR_PERSONA_CHARS;
     let suggest = (!sheet.persona_is_suggestion()).then(|| {
-        row()
-            .id("avatar-persona-suggest")
-            .cursor_pointer()
-            .text_size(px(type_scale::CAPTION))
-            .text_color(rgb(palette.accent))
-            .child("Use the suggested text")
-            .own_press()
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                ui_state::choose(this, cx, |sheet, _| sheet.use_suggested_persona());
-            }))
+        link(
+            cx,
+            palette,
+            ("avatar-persona-suggest", "Use the suggested text"),
+            |this, cx| ui_state::choose(this, cx, |sheet, _| sheet.use_suggested_persona()),
+        )
     });
     let size = format!("{used} of {}", limits::AVATAR_PERSONA_CHARS);
     column()

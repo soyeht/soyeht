@@ -57,6 +57,16 @@ pub struct FaceDraft {
     pub failure: Option<String>,
 }
 
+impl FaceDraft {
+    /// The person picked a provider: its own address and model are the ones in use again.
+    pub fn choose(&mut self, id: &str) {
+        self.provider = Some(id.to_owned());
+        self.endpoint.clear();
+        self.model.clear();
+        self.failure = None;
+    }
+}
+
 /// What the face section knows.
 #[derive(Debug, Clone, Default)]
 pub struct FaceFacts {

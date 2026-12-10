@@ -6,12 +6,6 @@ import Testing
 
 /// `contracts/vectors/avatar-face.json`: what the face section of the avatar screen says and
 /// offers from what it knows, which the Windows and Linux app passes too.
-private func step(_ value: JsonValue) throws -> AvatarBuildStep {
-  AvatarBuildStep(
-    stage: try need(value["stage"].string, "stage"), done: try need(value["done"].int, "done"),
-    total: try need(value["total"].int, "total"))
-}
-
 private func facts(_ value: JsonValue) throws -> AvatarFaceFacts {
   var facts = AvatarFaceFacts()
   facts.avatar = value["avatar"].bool ?? false

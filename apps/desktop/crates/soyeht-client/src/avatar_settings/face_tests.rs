@@ -1,9 +1,9 @@
 //! The face section through the replica: what the engine says, what the person chooses, and the
 //! requests that follow (contract 19 sections 9 to 11).
 
-use super::tests::{choices, replica, sheet};
+use super::tests::{choices, replica, sent, sheet};
 use super::{Command as AvatarCommand, *};
-use crate::{Effect, State, commands::Command as Request, pairing::Refusal};
+use crate::{State, pairing::Refusal};
 use serde_json::json;
 use soyeht_protocol::{AvatarImageProvider, AvatarModelsStatus, EventName};
 
@@ -57,16 +57,6 @@ fn opened(installed: bool) -> State {
 /// The engine answers the screen.
 fn says(state: &mut State, event: Event) {
     state.apply(crate::Event::Avatar(event));
-}
-
-fn sent(effects: &[Effect]) -> Vec<&AvatarCommand> {
-    effects
-        .iter()
-        .filter_map(|effect| match effect {
-            Effect::Send(Request::Avatar(command)) => Some(command),
-            _ => None,
-        })
-        .collect()
 }
 
 #[test]

@@ -6,7 +6,7 @@ import Testing
 
 /// `contracts/vectors/avatar-build.json`: what each failure kind of a build says, how a step reads
 /// and what a pane says in place of a face, which the Windows and Linux app passes too.
-private func step(_ value: JsonValue) throws -> AvatarBuildStep {
+func step(_ value: JsonValue) throws -> AvatarBuildStep {
   AvatarBuildStep(
     stage: try need(value["stage"].string, "stage"), done: try need(value["done"].int, "done"),
     total: try need(value["total"].int, "total"))

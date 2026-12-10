@@ -79,15 +79,19 @@ impl State {
 
     /// The address to send, or `None` when the entry's own is meant.
     fn face_endpoint(&self) -> Option<String> {
-        let typed = self.avatar_sheet.as_ref()?.face.endpoint.trim().to_owned();
-        let provider = self.avatar_face_provider()?;
-        (!typed.is_empty() && Some(&typed) != provider.endpoint.as_ref()).then_some(typed)
+        let typed = &self.avatar_sheet.as_ref()?.face.endpoint;
+        Self::unless_own(typed, self.avatar_face_provider()?.endpoint.as_ref())
     }
 
     fn face_model(&self) -> Option<String> {
-        let typed = self.avatar_sheet.as_ref()?.face.model.trim().to_owned();
-        let provider = self.avatar_face_provider()?;
-        (!typed.is_empty() && Some(&typed) != provider.model.as_ref()).then_some(typed)
+        let typed = &self.avatar_sheet.as_ref()?.face.model;
+        Self::unless_own(typed, self.avatar_face_provider()?.model.as_ref())
+    }
+
+    /// What the person typed, when it is something and not what the entry already says.
+    fn unless_own(typed: &str, own: Option<&String>) -> Option<String> {
+        let typed = typed.trim();
+        (!typed.is_empty() && Some(typed) != own.map(String::as_str)).then(|| typed.to_owned())
     }
 
     /// The engine holds a key for the provider at the address in use.
@@ -162,10 +166,7 @@ impl State {
     /// The person picked a provider: its own address and model are the ones in use again.
     pub fn avatar_face_choose(&mut self, id: &str) {
         if let Some(sheet) = self.avatar_sheet.as_mut() {
-            sheet.face.provider = Some(id.to_owned());
-            sheet.face.endpoint.clear();
-            sheet.face.model.clear();
-            sheet.face.failure = None;
+            sheet.face.choose(id);
         }
     }
 

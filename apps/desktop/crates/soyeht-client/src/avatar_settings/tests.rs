@@ -112,7 +112,7 @@ fn blocker(state: &State) -> Option<Blocker> {
     sheet(state).blocker(&state.avatar_facts(&choices))
 }
 
-fn sent(effects: &[Effect]) -> Vec<&Command> {
+pub(super) fn sent(effects: &[Effect]) -> Vec<&Command> {
     effects
         .iter()
         .filter_map(|effect| match effect {
