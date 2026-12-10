@@ -39,6 +39,9 @@ Security.
   is now version 2.6.0, installed from the same kind of lockfile; a pane opened before the update moves to it
   the next time Soyeht starts it. The adapter no longer asks the model for a suggested next message after every turn.
 
+- Typing in a terminal from a paired iPhone, iPad or Android device shows each character sooner. The echo of a key
+  used to wait until the device acknowledged the answer before it, tens of milliseconds on every key.
+
 ### Removed
 
 - `soyeht device pair-start` is gone. A pairing is started and approved only in the Soyeht app.
