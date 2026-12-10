@@ -81,8 +81,6 @@ pub struct Core {
     pub revision: SharedPort<dyn crate::tasks::revision::RevisionPort>,
     pub worktrees: SharedPort<dyn crate::tasks::worktree::WorktreePort>,
     pub(crate) background: crate::offload::Background,
-    /// Whether the face models are being installed, and how the last install ended.
-    pub(crate) avatar_models: crate::avatars::models::Installation,
     pub usage: crate::usage::Service,
     pub web: crate::web::Service,
     pub ink: crate::ink::Service,
@@ -219,7 +217,6 @@ impl Core {
             revision: SharedPort::new(Box::new(GitRevision)),
             worktrees: SharedPort::new(Box::new(CommandWorktree::default())),
             background: Default::default(),
-            avatar_models: Default::default(),
             usage: crate::usage::service_over(usage_readings, directory, hooks.usage_host()),
             web: crate::web::Service::new(
                 hooks

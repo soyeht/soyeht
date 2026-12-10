@@ -28,7 +28,7 @@ pub trait AvatarBuilder: Send + Sync {
     fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built;
 
     /// The ONNX Runtime and the face models, with whether each is installed in `data`.
-    fn models(&self, data: &Path) -> std::result::Result<Vec<ModelState>, &'static str>;
+    fn models(&self, data: &Path) -> ModelsRead;
 
     /// Installs what is not installed in `data`, writing its steps to `progress_file` and calling
     /// `step` for each, as `build` does; fails with a stable kind.
@@ -37,8 +37,14 @@ pub trait AvatarBuilder: Send + Sync {
         data: &Path,
         progress_file: &Path,
         step: &(dyn Fn(Step) + Sync),
-    ) -> std::result::Result<(), &'static str>;
+    ) -> Installed;
 }
+
+/// What the models are, or the stable kind of why they could not be read.
+pub type ModelsRead = std::result::Result<Vec<ModelState>, &'static str>;
+
+/// An install that worked, or the stable kind of why it did not.
+pub type Installed = std::result::Result<(), &'static str>;
 
 /// One thing a build needs on this computer, as the program says it.
 #[derive(Debug, Clone, PartialEq, Eq)]

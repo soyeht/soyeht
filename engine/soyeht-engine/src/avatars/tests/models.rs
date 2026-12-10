@@ -57,10 +57,7 @@ impl AvatarBuilder for StandIn {
         };
         step(at("onnxruntime", 0));
         if let Some(gate) = &self.gate {
-            gate.lock()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(30))
-                .unwrap();
+            super::build::wait_at(gate);
         }
         step(at("face-detector", 1));
         if let Some(kind) = self.fails {
@@ -157,16 +154,7 @@ fn an_agent_cannot_read_or_install_the_models() {
 async fn an_install_runs_on_its_own_thread_one_at_a_time_and_its_steps_arrive_before_its_end() {
     let mut rig = Rig::new();
     rig.core.background = crate::offload::Background::default();
-    let (outbox, mut receiver) = outbox::channel();
-    let watcher = rig.core.connect(true, true, outbox).unwrap();
-    rig.core
-        .dispatch(
-            &watcher,
-            json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
-            "client":"watcher","clientVersion":"1","protocolVersion":1}}),
-        )
-        .unwrap();
-    rig.core.clients.get_mut(&watcher).unwrap().events = true;
+    let mut receiver = super::build::watching(&mut rig);
     let (release, gate) = mpsc::channel();
     let mut stand_in = StandIn::new(None);
     stand_in.gate = Some(Mutex::new(gate));

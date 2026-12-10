@@ -204,6 +204,8 @@ pub struct Background {
     finished: Arc<Mutex<Vec<(String, ApplyJob)>>>,
     retry_after: BTreeMap<String, Instant>,
     failures: BTreeMap<String, Streak>,
+    /// The kind the last job of a key ended with, for a screen that asks (`last_failure`).
+    outcomes: BTreeMap<String, &'static str>,
     /// Keys whose next job runs on a thread of its own (see `run_alone`).
     alone: BTreeSet<String>,
     /// The signal of each job running alone, so a request can wait for it off the lock.
@@ -305,6 +307,19 @@ impl Background {
 
     pub(crate) fn is_active(&self, key: &str) -> bool {
         self.active.contains(key)
+    }
+
+    /// Remembers how the last job of `key` ended: the stable kind it failed with, or none.
+    pub(crate) fn remember_outcome(&mut self, key: &str, failure: Option<&'static str>) {
+        match failure {
+            Some(kind) => self.outcomes.insert(key.to_owned(), kind),
+            None => self.outcomes.remove(key),
+        };
+    }
+
+    /// The kind the last job of `key` failed with, when it did.
+    pub(crate) fn last_failure(&self, key: &str) -> Option<&'static str> {
+        self.outcomes.get(key).copied()
     }
 
     /// The signal a job raises when it asks to be applied at once.

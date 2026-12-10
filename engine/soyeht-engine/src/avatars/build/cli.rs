@@ -3,7 +3,9 @@
 
 use super::kind_named;
 use crate::agents::mcp::sibling_executable;
-use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, ModelState, Step};
+use crate::avatar_builder::{
+    AvatarBuilder, BuildJob, BuildReport, Built, Installed, ModelState, ModelsRead, Step,
+};
 use serde_json::Value;
 use soyeht_platform::log;
 use soyeht_process::Limits;
@@ -153,14 +155,45 @@ fn watch(file: &Path, stop: &AtomicBool, step: &(dyn Fn(Step) + Sync)) {
     look();
 }
 
+/// Runs the program on this thread, which is the one the bounded runner checks, with a thread beside
+/// it that reads the steps from `progress_file` (when there is one), and turns how it ended into
+/// what `read` makes of its output or the stable kind of the failure. `what` names the job in the log.
+fn run_program<T>(
+    command: Command,
+    limits: Limits,
+    watched: Option<(&Path, &(dyn Fn(Step) + Sync))>,
+    what: &str,
+    read: impl FnOnce(&[u8]) -> Option<T>,
+) -> std::result::Result<T, &'static str> {
+    let stop = AtomicBool::new(false);
+    let ran = thread::scope(|scope| {
+        let watcher = watched.map(|(file, step)| scope.spawn(|| watch(file, &stop, step)));
+        // Raised when the run ends or unwinds, so the watcher never outlives it.
+        let _raise = RaiseOnDrop(&stop);
+        let ran = soyeht_process::run(command, limits);
+        stop.store(true, Ordering::Release);
+        if watcher.is_some_and(|watcher| watcher.join().is_err()) {
+            log::event("engine.avatar_steps_stopped", &[("job", what)]);
+        }
+        ran
+    });
+    match ran {
+        Ok(output) if output.success() => read(&output.stdout).ok_or_else(|| {
+            log::event("engine.avatar_report_unreadable", &[("job", what)]);
+            "build_failed"
+        }),
+        Ok(output) => Err(failure_kind(&output.stderr)),
+        Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
+        Err(error) => {
+            log::failure("engine.avatar_program_failed", &error);
+            Err("build_failed")
+        }
+    }
+}
+
 impl AvatarBuilder for CliBuilder {
-    fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> crate::avatar_builder::Built {
-        let program = self
-            .program
-            .clone()
-            .or_else(program)
-            .ok_or("build_program_missing")?;
-        let mut command = Command::new(program);
+    fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built {
+        let mut command = Command::new(self.program_file()?);
         command
             .arg("--data-dir")
             .arg(&job.data)
@@ -172,87 +205,37 @@ impl AvatarBuilder for CliBuilder {
             .arg(&job.out)
             .arg("--progress-file")
             .arg(&job.progress_file);
-        // The program runs on the thread of the job, which is the one the bounded runner checks;
-        // a thread beside it reads the steps.
-        let stop = AtomicBool::new(false);
-        let ran = thread::scope(|scope| {
-            let watcher = scope.spawn(|| watch(&job.progress_file, &stop, step));
-            // Raised when the run ends or unwinds, so the watcher never outlives it.
-            let _raise = RaiseOnDrop(&stop);
-            let ran = soyeht_process::run(command, Limits::new(self.deadline, REPORT_BYTES));
-            stop.store(true, Ordering::Release);
-            if watcher.join().is_err() {
-                log::event("engine.avatar_build_steps_stopped", &[]);
-            }
-            ran
-        });
-        match ran {
-            Ok(output) if output.success() => report_of(&output.stdout).ok_or_else(|| {
-                log::event("engine.avatar_build_report_unreadable", &[]);
-                "build_failed"
-            }),
-            Ok(output) => Err(failure_kind(&output.stderr)),
-            Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
-            Err(error) => {
-                log::failure("engine.avatar_build_program_failed", &error);
-                Err("build_failed")
-            }
-        }
+        let limits = Limits::new(self.deadline, REPORT_BYTES);
+        let watched = Some((job.progress_file.as_path(), step));
+        run_program(command, limits, watched, "build", report_of)
     }
 
-    fn models(&self, data: &Path) -> std::result::Result<Vec<ModelState>, &'static str> {
+    fn models(&self, data: &Path) -> ModelsRead {
         let mut command = Command::new(self.program_file()?);
         command
             .arg("--data-dir")
             .arg(data)
             .args(["models", "status"]);
-        match soyeht_process::run(command, Limits::new(STATUS_DEADLINE, REPORT_BYTES)) {
-            Ok(output) if output.success() => models_of(&output.stdout).ok_or_else(|| {
-                log::event("engine.avatar_models_unreadable", &[]);
-                "build_failed"
-            }),
-            Ok(output) => Err(failure_kind(&output.stderr)),
-            Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
-            Err(error) => {
-                log::failure("engine.avatar_models_program_failed", &error);
-                Err("build_failed")
-            }
-        }
+        let limits = Limits::new(STATUS_DEADLINE, REPORT_BYTES);
+        run_program(command, limits, None, "models", models_of)
     }
 
     fn install_models(
         &self,
         data: &Path,
-        progress_file: &Path,
+        progress: &Path,
         step: &(dyn Fn(Step) + Sync),
-    ) -> std::result::Result<(), &'static str> {
+    ) -> Installed {
         let mut command = Command::new(self.program_file()?);
         command
             .arg("--data-dir")
             .arg(data)
             .args(["models", "install", "--progress-file"])
-            .arg(progress_file);
-        let stop = AtomicBool::new(false);
-        let ran = thread::scope(|scope| {
-            let watcher = scope.spawn(|| watch(progress_file, &stop, step));
-            let _raise = RaiseOnDrop(&stop);
-            let ran =
-                soyeht_process::run(command, Limits::new(self.install_deadline, REPORT_BYTES));
-            stop.store(true, Ordering::Release);
-            if watcher.join().is_err() {
-                log::event("engine.avatar_models_steps_stopped", &[]);
-            }
-            ran
-        });
-        match ran {
-            Ok(output) if output.success() => Ok(()),
-            Ok(output) => Err(failure_kind(&output.stderr)),
-            Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
-            Err(error) => {
-                log::failure("engine.avatar_models_program_failed", &error);
-                Err("build_failed")
-            }
-        }
+            .arg(progress);
+        let limits = Limits::new(self.install_deadline, REPORT_BYTES);
+        run_program(command, limits, Some((progress, step)), "install", |_| {
+            Some(())
+        })
     }
 }
 
