@@ -6,7 +6,7 @@ import Testing
 @testable import SoyehtClient
 @testable import SoyehtVoice
 
-@MainActor @Observable private final class FakeHost: AvatarPaneHost {
+@MainActor @Observable final class AvatarPaneFakeHost: AvatarPaneHost {
   var messages: [TranscriptMessage] = []
   var active: String?
   var epoch = AvatarReadEpoch()
@@ -17,6 +17,11 @@ import Testing
   /// Whether a read of the pane lands.
   @ObservationIgnored var refreshLands = true
   @ObservationIgnored var refusal: (any Error)?
+  // What the watch relay asks of it besides (`WatchRelayTests`).
+  var online = true
+  var permission: PermissionRequest?
+  @ObservationIgnored var answers: [String] = []
+  @ObservationIgnored var avatarSession: AvatarPaneSession?
 
   func transcript(of paneId: String) -> [TranscriptMessage] { messages }
   func activePrompt(of paneId: String) -> String? { active }
@@ -48,7 +53,7 @@ private struct Refused: LocalizedError {
 }
 
 @MainActor private final class Bench {
-  let host = FakeHost()
+  let host = AvatarPaneFakeHost()
   let audio = FakeAudio()
   let recognizer = LoopFakeRecognizer()
   let voice = FakeVoice()
@@ -294,8 +299,9 @@ extension Bench {
   }
 
   /// The person talks, the agent is in a turn, and its reply has begun to be spoken.
-  fileprivate static func talkingInATurn() async throws -> Bench {
-    let bench = Bench()
+  fileprivate static func talkingInATurn(reading: Bool = false) async throws -> Bench {
+    let bench = Bench(speakReplies: reading)
+    bench.session.setStageShown(reading)
     bench.session.toggleVoice()
     try await bench.eventually { bench.audio.startCount == 1 }
     bench.host.active = "p1"
@@ -340,12 +346,20 @@ extension Bench {
   bench.audio.finishPlayback()
   bench.host.epoch.connection += 1
   try await bench.eventually { bench.host.refreshes >= 2 }
-  bench.say("Another message of the cancelled turn.", id: "m2")
-  try await Task.sleep(for: .milliseconds(150))
-  #expect(await bench.voice.spoken == ["The first words are these."])
-  bench.host.active = "p2"
-  bench.say("The next turn.", id: "m3")
-  try await bench.eventually { bench.audio.played.count == 2 }
+  try await bench.theCancelledTurnGoesOnAndTheNextIsSpoken()
+}
+
+extension Bench {
+  /// The agent goes on with the turn that was cancelled: nothing of it is spoken, and the turn
+  /// that follows it is.
+  fileprivate func theCancelledTurnGoesOnAndTheNextIsSpoken() async throws {
+    say("Another message of the cancelled turn.", id: "m2")
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(await voice.spoken == ["The first words are these."])
+    host.active = "p2"
+    say("The next turn.", id: "m3")
+    try await eventually { audio.played.count == 2 }
+  }
 }
 
 @MainActor @Test func aReadThatDoesNotLandIsAskedForAgainWhenThePaneHasNewsAndNotWithoutEnd()
@@ -527,4 +541,28 @@ func aSessionTheEngineLoadsAgainChangesTheEpochOfItsPaneAloneAndAConnectionThatO
   #expect(bench.session.voiceStartPending)
   bench.session.close()
   #expect(!bench.session.voiceStartPending)
+}
+
+@MainActor @Test func aCancelledTurnStaysCancelledWhenTheMicOffBeginsAVoiceInTheSameTurn()
+  async throws
+{
+  let bench = try await Bench.talkingInATurn(reading: true)
+  bench.loop?.onCancelReply?()
+  bench.audio.finishPlayback()
+  // The microphone goes off while p1 is still active: the voice that only reads begins.
+  bench.session.toggleVoice()
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  try await bench.theCancelledTurnGoesOnAndTheNextIsSpoken()
+}
+
+@MainActor @Test func aVoiceTurnedOnOffAndOnBeforeItsFirstReadReturnsStartsOneLoop() async throws {
+  let bench = Bench()
+  bench.host.holdRefreshes = true
+  for _ in 0..<3 { bench.session.toggleVoice() }
+  try await bench.eventually { !bench.host.held.isEmpty }
+  try await Task.sleep(for: .milliseconds(50))
+  for read in bench.host.held { read.resume() }
+  try await bench.eventually { bench.audio.startCount >= 1 }
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(bench.audio.startCount == 1, "the loop the voice replaced does not start")
 }

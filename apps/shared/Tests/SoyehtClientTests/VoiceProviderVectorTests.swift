@@ -74,6 +74,127 @@ private func hex(_ text: String) -> Data {
   }
 }
 
+@MainActor @Test func aNameBecomesTheSlugOfAnIdAsTheVectorSays() throws {
+  for value in ContractVector.cases(try vector(), "slugs") {
+    try ContractVector.expectKeys(value, ["name", "slug"], "slugs")
+    let name = try need(value["name"].string, "name")
+    #expect(CloudSpeechStore.slug(name) == value["slug"].string, "\(name)")
+  }
+}
+
+private func form(_ value: JsonValue) throws -> CloudSpeechForm {
+  try ContractVector.expectKeys(
+    value,
+    ["name", "address", "hearingModel", "speechModel", "voices", "requiresKey", "key"], "form")
+  var form = CloudSpeechForm()
+  form.name = try need(value["name"].string, "name")
+  form.address = try need(value["address"].string, "address")
+  form.hearingModel = try need(value["hearingModel"].string, "hearingModel")
+  form.speechModel = try need(value["speechModel"].string, "speechModel")
+  form.voices = try need(value["voices"].string, "voices")
+  form.requiresKey = try need(value["requiresKey"].bool, "requiresKey")
+  form.key = try need(value["key"].string, "key")
+  return form
+}
+
+@Test func theFormMakesAProviderOrSaysWhyNotAsTheVectorSays() throws {
+  for value in ContractVector.cases(try vector(), "forms") {
+    try ContractVector.expectKeys(value, ["name", "form", "problem", "configuration"], "forms")
+    let name = try need(value["name"].string, "name")
+    let result = try form(value["form"]).configuration(id: "cloud.example")
+    switch result {
+    case .failure(let problem):
+      #expect(problem.message == value["problem"].string, "\(name)")
+    case .success(let made):
+      #expect(value["problem"].string == nil, "\(name)")
+      let want = value["configuration"]
+      try ContractVector.expectKeys(
+        want,
+        ["name", "baseURL", "transcriptionModel", "speechModel", "voices", "requiresKey"],
+        "configuration")
+      #expect(made.name == want["name"].string, "\(name)")
+      #expect(made.baseURL.absoluteString == want["baseURL"].string, "\(name)")
+      #expect(made.transcriptionModel == want["transcriptionModel"].string, "\(name)")
+      #expect(made.speechModel == want["speechModel"].string, "\(name)")
+      #expect(made.voices == (try ContractVector.strings(want["voices"], "voices")), "\(name)")
+      #expect(made.requiresKey == want["requiresKey"].bool, "\(name)")
+    }
+  }
+}
+
+@Test func theVoicesOfAFormAreListedAsTheVectorSays() throws {
+  for value in ContractVector.cases(try vector(), "voiceLists") {
+    try ContractVector.expectKeys(value, ["text", "voices"], "voiceLists")
+    var form = CloudSpeechForm()
+    form.voices = try need(value["text"].string, "text")
+    #expect(form.voiceList == (try ContractVector.strings(value["voices"], "voices")))
+  }
+}
+
+@Test func aProviderSaysWhatItOffersAsTheVectorSays() throws {
+  for value in ContractVector.cases(try vector(), "offers") {
+    try ContractVector.expectKeys(
+      value, ["transcriptionModel", "speechModel", "label"], "offers")
+    let configuration = CloudSpeechConfiguration(
+      id: "cloud.example", name: "Example",
+      baseURL: try need(URL(string: "https://speech.example.com/v1"), "a URL"),
+      transcriptionModel: value["transcriptionModel"].string,
+      speechModel: value["speechModel"].string, voices: ["river"], requiresKey: true)
+    #expect(configuration.offers == value["label"].string)
+  }
+}
+
+@Test func whatAProviderReceivesIsSaidAsTheVectorSays() throws {
+  for value in ContractVector.cases(try vector(), "disclosures") {
+    try ContractVector.expectKeys(
+      value, ["host", "sends", "sentUnencrypted", "sentence"], "disclosures")
+    let sends = try ContractVector.strings(value["sends"], "sends").compactMap(CloudPayload.init)
+    let info = CloudProviderInfo(
+      host: try need(value["host"].string, "host"), sends: Set(sends),
+      sentUnencrypted: try need(value["sentUnencrypted"].bool, "sentUnencrypted"))
+    #expect(AvatarProviderRow.disclosure(of: info) == value["sentence"].string)
+  }
+}
+
+@MainActor
+@Test func theSavedListIsReadAndKeptAsTheVectorSays() throws {
+  for value in ContractVector.cases(try vector(), "lists") {
+    try ContractVector.expectKeys(
+      value, ["name", "saved", "ids", "failure", "add", "keeps"], "lists")
+    let name = try need(value["name"].string, "name")
+    let suite = "soyeht-vector-lists-\(UUID().uuidString)"
+    let defaults = try need(UserDefaults(suiteName: suite), "defaults")
+    defer { defaults.removePersistentDomain(forName: suite) }
+    if value["saved"] != .null {
+      defaults.set(try JSONEncoder().encode(value["saved"]), forKey: CloudSpeechStore.defaultsKey)
+    }
+    let store = CloudSpeechStore(defaults: defaults, vault: MemoryProviderKeyVault())
+    #expect(store.configurations.map(\.id) == (try ContractVector.strings(value["ids"], "ids")))
+    #expect(store.failure == value["failure"].string, "\(name)")
+    var added = CloudSpeechForm()
+    added.name = "Added"
+    added.address = "https://speech.example.com/v1"
+    added.hearingModel = "listen-1"
+    added.key = "sk-test-1"
+    let id = store.add(added)
+    let want = try need(value["add"].string, "add")
+    if want == "ok" {
+      #expect(id != nil, "\(name)")
+    } else {
+      #expect(id == nil && store.failure == want, "\(name)")
+    }
+    let written = try defaults.data(forKey: CloudSpeechStore.defaultsKey).map {
+      try JSONDecoder().decode(JsonValue.self, from: $0)
+    }
+    for keep in try need(value["keeps"].array, "keeps") {
+      try ContractVector.expectKeys(keep, ["id", "field", "value"], "keeps")
+      let entry = written?.array?.first { $0["id"].string == keep["id"].string }
+      let field = try need(keep["field"].string, "field")
+      #expect(entry?[field] == keep["value"], "\(name): \(field)")
+    }
+  }
+}
+
 @Test func theKeyIsReadAsTheVectorSays() throws {
   for value in ContractVector.cases(try vector(), "credentials") {
     try ContractVector.expectKeys(
