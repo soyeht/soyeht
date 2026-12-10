@@ -152,7 +152,8 @@ pub const MACHINE_ENGINE_CHANGED: &str = "The Soyeht on this machine is not the 
 pub const MACHINE_ENGINE_CHANGED_CONFIRM: &str = "Use this machine";
 pub const MACHINE_SAME_ENGINE: &str = "This is the same Soyeht as another machine in your list.";
 pub const MACHINE_LINGER_WARNING: &str = "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:";
-pub const MACHINE_LINGER_COMMAND: &str = "sudo loginctl enable-linger --";
+pub const MACHINE_LINGER_COMMAND: &str = "sudo loginctl enable-linger \"$USER\"";
+pub const MACHINE_LINGER_COMMAND_FOR: &str = "sudo loginctl enable-linger --";
 pub const MACHINE_REVOKED: &str =
     "This computer's access to this machine was revoked there. Pair again to use it.";
 pub const MACHINE_NOT_PAIRED_ENGINE: &str =

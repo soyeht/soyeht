@@ -1,5 +1,5 @@
 {
-  "description": "The ssh route to a remote machine (contract 22, section 4): which texts are a target, the arguments a client gives ssh for each (after the program) and the command a person is shown for it, where the bridge's greeting is in what the client reads, and what an end of the route means. Written by contracts/ssh_route_vectors.py for the values of x-clientPolicy.remote.",
+  "description": "The ssh route to a remote machine (contract 22, section 4): which texts are a target, the arguments a client gives ssh for each (after the program) and the command a person is shown for it, where the bridge's greeting is in what the client reads, what an end of the route means, and the command that makes the engine's account linger (section 6). Written by contracts/ssh_route_vectors.py for the values of x-clientPolicy.remote and its texts.",
   "policy": "x-clientPolicy.remote",
   "options": [
     "-T",
@@ -1071,5 +1071,55 @@
   "retried": [
     "unreachable",
     "ended"
+  ],
+  "lingerCommands": [
+    {
+      "user": "ana",
+      "command": "sudo loginctl enable-linger -- ana"
+    },
+    {
+      "user": "deploy_1.x-y",
+      "command": "sudo loginctl enable-linger -- deploy_1.x-y"
+    },
+    {
+      "user": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "command": "sudo loginctl enable-linger -- aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "user": null,
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "-ana",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "ana; reboot",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "$(id)",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "ana root",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "ana\nroot",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "an\u00e3",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    }
   ]
 }

@@ -118,15 +118,30 @@ fn the_ssh_route_cases_hold_the_generated_policy() {
         assert!(arguments.starts_with(options), "{text}");
         assert_eq!(arguments.last().unwrap(), policy::REMOTE_BRIDGE_COMMAND);
     }
+    // The cases built by repetition stand on either side of the preamble cap.
     for case in vector["greetings"].as_array().unwrap() {
         let Some(repeated) = case["repeats"].as_str() else {
             continue;
         };
         let times = usize::try_from(case["times"].as_u64().unwrap()).unwrap();
-        assert!(
-            repeated.len() * times > policy::CAPS_BRIDGE_PREAMBLE_BYTES,
+        let ends_its_line = case["then"].as_str().unwrap().starts_with('\n');
+        let preamble = repeated.len() * times + usize::from(ends_its_line);
+        assert_eq!(
+            case["is"] == "bridge",
+            preamble <= policy::CAPS_BRIDGE_PREAMBLE_BYTES,
             "{}",
             case["why"]
+        );
+    }
+    // The command names a user only after the text the policy gives for that, or it is the fixed one.
+    for case in vector["lingerCommands"].as_array().unwrap() {
+        let command = case["command"].as_str().unwrap();
+        let named = case["user"]
+            .as_str()
+            .map(|user| format!("{} {user}", policy::MACHINE_LINGER_COMMAND_FOR));
+        assert!(
+            command == policy::MACHINE_LINGER_COMMAND || Some(command) == named.as_deref(),
+            "{command}"
         );
     }
 }

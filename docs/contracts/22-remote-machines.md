@@ -398,13 +398,19 @@ again every minute (`soyeht_platform::session`), because an administrator can ch
 engine runs; that read looks for one local file, and an engine with no answer to read (the last
 three rows) reads nothing.
 A client asks `engine.status` after each connection to a remote engine and when the person opens the
-machine's details. When the answer is `false` it shows `machineLingerWarning` with the command
-`machineLingerCommand`, and a "Check again" action that asks once more; it does not poll. The
-command is the text `machineLingerCommand`, a blank, and `machine.user`: the account whose programs
-must keep running is the engine's, which is not the account of the person at the client, nor the
-one a shell on the machine would name when an administrator runs it. The client adds the user only
-when it is a user of the target grammar (section 4.2); an engine that names none, or one that is
-not, gets the warning without a command.
+machine's details. When the answer is `false` it shows `machineLingerWarning` with a command, and a
+"Check again" action that asks once more; it does not poll.
+
+The command names the engine's account when the client can name it safely. The account whose
+programs must keep running is the engine's, which is not the account of the person at the client,
+nor the one a shell on the machine would name when an administrator runs the command. So when
+`machine.user` is a user of the target grammar (section 4.2), the command is the text
+`machineLingerCommandFor`, a blank, and that user. The client checks the grammar itself, on the text
+it received: the person pastes the command into a shell that runs it as root, and the rule that
+makes `machine.user` readable does not make it safe there. For an engine that names no user, or one
+outside the grammar, the command is the fixed text `machineLingerCommand`, which names the account
+of whoever runs it and so is right when the engine's account does. The `lingerCommands` cases of
+`contracts/vectors/ssh-route.json` give the command for each kind of user.
 
 ## 7. What a client must not assume of a remote engine, and what a remote engine may not make it do
 

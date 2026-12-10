@@ -102,22 +102,17 @@ pub struct Bridge<'a> {
     pub wait: Duration,
 }
 
-enum Attempt {
-    Connected(Stream),
-    Absent,
-    Refused,
-    Failed,
-}
-
-fn attempt(endpoint: &Path) -> Attempt {
+/// A connection to the engine at `endpoint`, `None` when no engine answers there, or the end
+/// that a connection the engine refused, or one that failed, gives the bridge.
+fn attempt(endpoint: &Path) -> Result<Option<Stream>, End> {
     match connect(endpoint) {
-        Ok(stream) => Attempt::Connected(stream),
+        Ok(stream) => Ok(Some(stream)),
         Err(error) => match error.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Attempt::Absent,
-            io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData => Attempt::Refused,
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Ok(None),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData => Err(End::Refused),
             _ => {
                 log::failure(FAILED_EVENT, &error);
-                Attempt::Failed
+                Err(End::Failed)
             }
         },
     }
@@ -138,11 +133,8 @@ impl Bridge<'_> {
 
     /// A connection to the engine, started first when it is absent and a start was asked for.
     fn open(&self) -> Result<Stream, End> {
-        match attempt(self.endpoint) {
-            Attempt::Connected(stream) => return Ok(stream),
-            Attempt::Refused => return Err(End::Refused),
-            Attempt::Failed => return Err(End::Failed),
-            Attempt::Absent => {}
+        if let Some(stream) = attempt(self.endpoint)? {
+            return Ok(stream);
         }
         let Some(services) = &self.services else {
             return Err(End::NoEngine);
@@ -160,11 +152,8 @@ impl Bridge<'_> {
         };
         if lock.is_some() {
             // The engine may have come up while the lock was awaited.
-            match attempt(self.endpoint) {
-                Attempt::Connected(stream) => return Ok(stream),
-                Attempt::Refused => return Err(End::Refused),
-                Attempt::Failed => return Err(End::Failed),
-                Attempt::Absent => {}
+            if let Some(stream) = attempt(self.endpoint)? {
+                return Ok(stream);
             }
             match ask(Arc::clone(services), deadline) {
                 Started::Asked => {}
@@ -173,13 +162,13 @@ impl Bridge<'_> {
             }
         }
         loop {
-            match attempt(self.endpoint) {
-                Attempt::Connected(stream) => return Ok(stream),
-                Attempt::Refused => return Err(End::Refused),
-                Attempt::Failed => return Err(End::Failed),
-                Attempt::Absent if Instant::now() >= deadline => return Err(End::NotStarted),
-                Attempt::Absent => std::thread::sleep(POLL),
+            if let Some(stream) = attempt(self.endpoint)? {
+                return Ok(stream);
             }
+            if Instant::now() >= deadline {
+                return Err(End::NotStarted);
+            }
+            std::thread::sleep(POLL);
         }
     }
 }
@@ -238,12 +227,18 @@ fn carry(stream: Stream, input: impl Read + Send + 'static, mut output: impl Wri
 
 /// Copies `from` to `to`, one read at a time, until `from` ends or either side fails. A failure is
 /// an end like any other: the route is over, and the client reads that from the stream closing.
+/// A read that failed says its kind on standard error first.
 fn copy(mut from: impl Read, mut to: impl Write) {
     let mut buffer = vec![0_u8; COPY_BYTES];
     loop {
         let read = match from.read(&mut buffer) {
-            Ok(0) | Err(_) => return,
+            Ok(0) => return,
             Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                log::failure(FAILED_EVENT, &error);
+                return;
+            }
         };
         let Some(bytes) = buffer.get(..read) else {
             return;

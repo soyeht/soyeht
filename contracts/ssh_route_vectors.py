@@ -7,7 +7,7 @@ The cases are written here by hand from the rules of `docs/contracts/22-remote-m
 script lays them out and builds each argument list from the values of `x-clientPolicy.remote` in
 `protocol.json`, so that the file cannot drift from the policy. Every client that starts `ssh`
 passes the whole file: what a target is, the exact arguments, the command a person is shown, where
-the greeting is, and what an end of the route means.
+the greeting is, what an end of the route means, and the command that makes an account linger.
 """
 
 import json
@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "vectors" / "ssh-route.json"
 POLICY = json.loads((ROOT / "protocol.json").read_text())["x-clientPolicy"]
 REMOTE = POLICY["remote"]
+TEXTS = POLICY["texts"]
 CAP = POLICY["caps"]["bridgePreambleBytes"]
 
 # Options a configuration may set that only a later `ssh` knows. An `ssh` from before them reads
@@ -219,6 +220,19 @@ REASONS = [
     "not_registered", "not_started", "refused", "failed", "version", "not_soyeht",
 ]
 
+# The command a person is shown to make an account linger (section 6): it names `machine.user` only
+# when that is a user of the target grammar, because the person pastes it into a root shell. For
+# any other, the fixed text, which names the account of whoever runs it.
+LINGER_USERS = [
+    ("ana", True), ("deploy_1.x-y", True), ("a" * 64, True),
+    (None, False), ("", False), ("-ana", False), ("ana; reboot", False), ("$(id)", False),
+    ("ana root", False), ("ana\nroot", False), ("an\u00e3", False), ("a" * 65, False),
+]
+
+
+def linger_command(user, named):
+    return f"{TEXTS['machineLingerCommandFor']} {user}" if named else TEXTS["machineLingerCommand"]
+
 
 def document():
     return {
@@ -226,8 +240,9 @@ def document():
             "The ssh route to a remote machine (contract 22, section 4): which texts are a "
             "target, the arguments a client gives ssh for each (after the program) and the "
             "command a person is shown for it, where the bridge's greeting is in what the "
-            "client reads, and what an end of the route means. Written by "
-            "contracts/ssh_route_vectors.py for the values of x-clientPolicy.remote."
+            "client reads, what an end of the route means, and the command that makes the "
+            "engine's account linger (section 6). Written by contracts/ssh_route_vectors.py "
+            "for the values of x-clientPolicy.remote and its texts."
         ),
         "policy": "x-clientPolicy.remote",
         "options": options(),
@@ -248,6 +263,9 @@ def document():
         ],
         "reasons": REASONS,
         "retried": RETRIED,
+        "lingerCommands": [
+            {"user": user, "command": linger_command(user, named)} for user, named in LINGER_USERS
+        ],
     }
 
 

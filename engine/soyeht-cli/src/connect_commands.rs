@@ -39,8 +39,8 @@ impl Services for LoginServices {
         match self.start_both() {
             Ok(true) => Started::Asked,
             Ok(false) | Err(Error::NotRegistered) => Started::NotRegistered,
+            // ignored: what the service manager printed may name paths; the line says only that it refused
             Err(_) => {
-                // What the service manager printed may name paths: the line says only that it refused.
                 log::event("cli.connect_start_refused", &[]);
                 Started::Refused
             }

@@ -135,6 +135,18 @@ class SshRouteVectorTests(unittest.TestCase):
         live = json.loads(vectors.read_text())["wake"]["live"]
         self.assertEqual(live["probeDeadlineMs"], ssh_route_vectors.POLICY["timeouts"]["machineProbeMs"])
 
+    def test_the_lingering_command_names_only_a_user_of_the_target_grammar(self):
+        texts = ssh_route_vectors.TEXTS
+        named = 0
+        for case in self.vectors["lingerCommands"]:
+            user = case["user"]
+            if user is not None and re.fullmatch(USER, user):
+                named += 1
+                self.assertEqual(case["command"], f"{texts['machineLingerCommandFor']} {user}")
+            else:
+                self.assertEqual(case["command"], texts["machineLingerCommand"], repr(user))
+        self.assertEqual(named, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
