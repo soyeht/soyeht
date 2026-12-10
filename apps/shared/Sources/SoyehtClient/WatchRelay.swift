@@ -37,7 +37,7 @@ import SoyehtWatchRelay
   /// What the watches' commands that name themselves did, by watch (contract 21 section 4).
   var outcomes: [String: WatchRecent<Task<WatchAck, Never>>] = [:]
   var outcomeScopes: [String] = []
-  /// The face transfers that have not ended.
+  /// The face transfers that have not ended, by watch and face.
   var transfers: Set<String> = []
   var lastList: WatchWorkspaceList?
   var publishing = false
@@ -72,6 +72,11 @@ import SoyehtWatchRelay
     transport.receive = { [weak self] in await self?.handle($0) }
     transport.onReachabilityChange = { [weak self] in self?.reachabilityChanged() }
     transport.onTransferFinished = { [weak self] in self?.transferFinished($0) }
+    // Another watch became the active one, or this one's session ended: what was queued for the
+    // old one is gone with it.
+    transport.onDeactivate = { [weak self] in self?.transfers = [] }
+    // A watch app installed later is a watch to serve: the list is published to it then.
+    transport.onWatchStateChange = { [weak self] in Task { await self?.publishList() } }
     if host != nil { refresh() }
   }
 
@@ -228,6 +233,34 @@ import SoyehtWatchRelay
     return list
   }
 
+  /// The welcome as it fits in one message: it carries the list, a state with a question and the
+  /// reply's text, and when all of them are too much the list gives way first, then the reply.
+  func fitted(_ welcome: WatchWelcome) -> WatchWelcome {
+    var welcome = welcome
+    while true {
+      do {
+        _ = try WatchMessage.welcome(welcome).envelope(session: Self.contextSession)
+        return welcome
+      } catch WatchRelayError.tooLarge {
+        if !welcome.workspaces.isEmpty {
+          welcome.workspaces.removeLast()
+          welcome.more = true
+          if !welcome.workspaces.contains(where: { $0.workspaceId == welcome.selected }) {
+            welcome.selected = welcome.workspaces.first?.workspaceId
+            welcome.state = nil
+            welcome.reply = nil
+          }
+        } else if welcome.reply != nil {
+          welcome.reply = nil
+        } else {
+          return welcome
+        }
+      } catch {
+        return welcome
+      }
+    }
+  }
+
   /// The list goes to the application context and to every watch being served, one publication
   /// at a time: one asked for while another is made is made after it, from what is then true.
   func publishList() async {
@@ -293,6 +326,7 @@ import SoyehtWatchRelay
   }
 
   func transferFinished(_ file: URL) {
-    transfers.remove(file.deletingPathExtension().lastPathComponent)
+    let faceId = file.deletingPathExtension().lastPathComponent
+    transfers = transfers.filter { !$0.hasSuffix("/" + faceId) }
   }
 }

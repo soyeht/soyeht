@@ -14,6 +14,8 @@ import Testing
   var failing = false
   var onReachabilityChange: (@MainActor () -> Void)?
   var onTransferFinished: (@MainActor (URL) -> Void)?
+  var onDeactivate: (@MainActor () -> Void)?
+  var onWatchStateChange: (@MainActor () -> Void)?
   var receive: (@MainActor (WatchEnvelope) async -> WatchEnvelope?)?
   var sent: [WatchMessage] = []
   var published: [WatchMessage] = []
@@ -21,7 +23,7 @@ import Testing
   var awake: [Bool] = []
 
   func send(_ envelope: WatchEnvelope) async throws -> WatchEnvelope? {
-    if failing { throw WatchTransportError.failed }
+    if failing { throw WatchLinkError.failed }
     sent.append(try WatchMessage(envelope: envelope))
     return nil
   }
@@ -103,8 +105,7 @@ private struct RelayRefused: LocalizedError {
 
   /// Waits in turns of the loop for `condition`, and fails when it does not come.
   func eventually(_ condition: @MainActor () -> Bool) async throws {
-    for _ in 0..<2_000 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
-    #expect(condition())
+    try await waitUntil(condition)
   }
 
   func envelope(_ message: WatchMessage, session: String = "s1", sequence: Int? = nil)
@@ -329,6 +330,10 @@ private let twoSentences = "The first sentence is long enough. The second senten
   bench.link.onTransferFinished?(bench.link.transferred[0].0)
   #expect(try await bench.ask(.faceRequest(WatchFaceRequest(faceId: faceId))) == .ack(.accepted))
   #expect(bench.link.transferred.count == 2)
+  // A session that ended takes the queued transfers with it.
+  bench.link.onDeactivate?()
+  #expect(try await bench.ask(.faceRequest(WatchFaceRequest(faceId: faceId))) == .ack(.accepted))
+  #expect(bench.link.transferred.count == 3)
   let unknown = WatchFaceRequest(faceId: String(repeating: "0", count: 64))
   #expect(try await bench.ask(.faceRequest(unknown)) == .ack(.refused("no_face")))
 }
@@ -462,4 +467,56 @@ func speechGoesToTheWatchThatSpokeLastAndAnotherSessionOfTheSameWatchReplacesThe
   bench.relay.refresh()
   #expect(bench.relay.feeds["w"]?.session !== before)
   #expect(bench.relay.feeds["w"]?.session === bench.host.avatarSession)
+}
+
+@MainActor @Test func aWatchAppInstalledLaterGetsTheListAndAnUnreachableWatchIsNotRenderedFor()
+  async throws
+{
+  let bench = Bench()
+  bench.link.hasWatchApp = false
+  await bench.relay.publishList()
+  #expect(bench.link.published.isEmpty)
+  bench.link.hasWatchApp = true
+  bench.link.onWatchStateChange?()
+  try await bench.eventually { !bench.link.published.isEmpty }
+
+  _ = try await bench.hello()
+  bench.link.isReachable = false
+  bench.say(twoSentences)
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(bench.voice.spoken.isEmpty && bench.relay.peers["s1"]?.speech.unplayed.isEmpty == true)
+}
+
+@MainActor @Test func aWelcomeTooLargeForAMessageLosesItsListAndThenItsReply() async throws {
+  let bench = Bench()
+  let wide = String(repeating: "\u{1D11E}", count: 4)
+  let long = String(repeating: "a", count: ClientPolicy.watchIdChars - 3)
+  let list = (0..<ClientPolicy.watchWorkspacesMax).map {
+    WatchWorkspace(
+      workspaceId: long + String($0), name: String(repeating: wide, count: 16), avatarId: long,
+      faceId: String(repeating: "a", count: 64), faceBytes: 1)
+  }
+  let last = try #require(list.last?.workspaceId)
+  let ask = WatchPermissionAsk(
+    requestId: long,
+    title: String(repeating: wide, count: ClientPolicy.watchAskTitleChars / 4),
+    detail: String(repeating: wide, count: ClientPolicy.watchAskDetailChars / 4),
+    options: (0..<ClientPolicy.watchAskOptionsMax).map {
+      WatchPermissionOption(
+        optionId: long + String($0), kind: "allow_once",
+        name: String(repeating: wide, count: ClientPolicy.watchAskOptionChars / 4))
+    })
+  let welcome = WatchWelcome(
+    version: 1, codec: "wav", engine: .online, workspaces: list, selected: last,
+    state: WatchState(
+      workspaceId: last, working: true, notice: String(repeating: wide, count: 40), ask: ask),
+    reply: WatchReply(
+      workspaceId: last, replyId: long, text: String(repeating: wide, count: 150), clipped: false,
+      final: true))
+  let fits: (WatchWelcome) -> Bool = {
+    (try? WatchMessage.welcome($0).envelope(session: "s")) != nil
+  }
+  let fitted = bench.relay.fitted(welcome)
+  #expect(fits(fitted))
+  #expect(fits(welcome) || fitted.more == true)
 }

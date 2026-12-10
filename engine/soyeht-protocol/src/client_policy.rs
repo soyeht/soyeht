@@ -211,6 +211,7 @@ pub const WATCH_ID_CHARS: u64 = 128;
 pub const WATCH_SESSION_CHARS: u64 = 64;
 pub const WATCH_CODECS_MAX: u64 = 8;
 pub const WATCH_CODEC_CHARS: u64 = 16;
+pub const WATCH_TIMING_KIND_CHARS: u64 = 16;
 pub const WATCH_MESSAGE_BYTES: usize = 49152;
 pub const WATCH_SPEECH_CHUNK_BYTES: usize = 32768;
 pub const WATCH_SPEECH_BYTES: usize = 786432;
@@ -235,6 +236,9 @@ pub const WATCH_PROMPTS_REMEMBERED: u64 = 16;
 pub const WATCH_FACE_FILES_MAX: u64 = 65;
 pub const WATCH_FACE_BYTES: usize = 9437184;
 pub const WATCH_FACE_PATH_BYTES: usize = 96;
+pub const WATCH_FACE_MAX_SIDE: u64 = 256;
+pub const WATCH_FACE_IDLE_MS: u64 = 66;
+pub const WATCH_FACE_SPEAKING_MS: u64 = 33;
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

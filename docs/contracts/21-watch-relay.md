@@ -175,8 +175,10 @@ for a watch that did not send `hello`, and it stops when the session ends (secti
 - **Putting it together.** The watch opens a sentence when it reads `sentence` with a `speech`, and closes it when all
   its chunks have come (`complete`), or when a chunk does not fit its place (`dropped`), or when
   `watchSpeechChunkWaitMs` goes by with no chunk (`dropped`). A chunk that arrives twice changes nothing and one for a
-  sentence that is not open is ignored. It plays the sentences in the order of `n`, one at a time, and a sentence that
-  was dropped is still shown as text. It does not play a sentence whose `n` is at or under a `speechStop`'s.
+  sentence that is not open is ignored. It plays the sentences it holds in ascending order of `n`, one at a time, and a sentence that
+  was dropped is still shown as text. The numbers can skip (a sentence the phone could not send, a workspace that was not
+  shown): the watch never waits for a number it does not hold, only for the audio of a sentence it was announced, and a
+  sentence announced below one that already played is not played. It does not play a sentence whose `n` is at or under a `speechStop`'s.
 - **Stop.** The person taps stop: the watch stops playing and sends `stop`. The phone cancels the agent's turn as its
   own stop does, stops sending, and sends `speechStop` with the last `n` it sent, and the watch drops what it holds up
   to it. What the agent says after that, from the same turn, is not spoken, and its text is still shown.
@@ -291,17 +293,45 @@ said).
   of the pairing, and a person who does not want a watch to act removes the watch app.
 - There is no microphone in v1: the person's words are the system's text input, which hands the app text.
 
-## 15. Not in v1
+## 15. The watch app
+
+The app is a target of the iPhone project (`SoyehtWatch`, a dependent app: its bundle identifier is the phone app's
+with `.watchkitapp`, and `WKCompanionAppBundleIdentifier` names the phone app), at watchOS 11 or later, built for
+`arm64` and `arm64_32`. Its version and build number are the phone app's (`release.py`). Everything it decides is
+`WatchCompanion` of `SoyehtWatchRelay`; the app's files are the views, the link over `WCSession`, the player and the
+stage.
+
+- **The scene.** It asks for a session when it becomes active and sends `bye` when it goes inactive (the wrist dropped,
+  the app left), and a `ping` each `watchKeepAliveMs` while active. Nothing plays when it is inactive.
+- **The face.** The stage of `SoyehtAvatar` at a side of at most `watchFaceMaxSide` and the frame intervals of
+  `watchFaceIdleMs` and `watchFaceSpeakingMs`; the package is the phone's, reduced as it loads. The stage does not draw
+  while the watch is dimmed (the always-on display), and a face that cannot reach its phone is drawn still.
+- **The sound.** A sentence's WAV file plays on the watch's speaker, in the foreground, through the player's meter: the
+  mouth follows its level.
+- **The person.** The system's text input hands the app the person's words; what does not get through (the computer is
+  not reachable, or the phone does not answer) stays on the screen with a button to send it again, and a repeat of the
+  same text keeps its key. Stop is shown while the avatar speaks or the agent works. A question's buttons are shown only
+  when `ask` is present. The workspaces are a list to pick from.
+- **The face package.** The watch asks for the face of the shown workspace when it does not hold it, checks that the
+  SHA-256 of what arrives is the id it asked for, reads the bundle with the limits of section 8 and writes each file only
+  inside its own folder (a path that would leave it fails the whole bundle), keeps a package whole or not at all, asks
+  again once when one fails, and deletes the faces of workspaces that are no longer listed.
+- **Listening.** The text input is a system sheet the app cannot observe: the face listens from the tap on the reply
+  field until the text is handed over or the app is active again. That is an approximation to be looked at on a watch
+  (section 17).
+
+## 16. Not in v1
 
 The microphone on the watch and a conversation by voice (hold to talk, hands-free); the part of a reply the person
 heard before they spoke over it; a compressed audio codec; a package reduced by the phone; any path from the watch to the
 engine that does not go through the phone; and a Wear OS implementation, which would speak this contract from the
 Android app, the contract then moving to `contracts/` as a generated form.
 
-## 16. What W0 measures that changes a number here
+## 17. What W0 measures that changes a number here
 
 How long the phone's app runs after the watch wakes it, locked, in a pocket (section 11); the largest message the link
 takes (`watchMessageBytes`, `watchSpeechChunkBytes`); the time of a message and of a chunk, and of a sentence's audio as a
-whole (`watchSentencesAhead`, `watchSpeechChunkWaitMs`); the watch's frame cost and memory with the face loaded, and
+whole (`watchSentencesAhead`, `watchSpeechChunkWaitMs`); whether the face's "listening" while the system's text sheet is
+open follows what the person sees; the watch's frame cost and memory with the face loaded, and
 whether a compressed codec plays. A result changes a number of `x-clientPolicy.watch` and, with it, the vectors that
 name the number.

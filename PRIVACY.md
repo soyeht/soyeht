@@ -213,10 +213,24 @@ that provider and that address only, and is never printed, logged or sent to ano
 check them, which sends them to that agent's provider as any file it reads. The apps hold no image
 key, and a phone that uses an avatar needs none.
 
-**Apple Watch.** There is no Apple Watch app in this version, and nothing in the code sends anything
-to a watch. A watch app is planned as a companion of the iPhone app. The iPhone app has one place
-where such a companion would receive the text of the avatar's replies, with nothing attached to it. This
-document will say what a watch app does in the same change that adds it.
+**Apple Watch.** The Apple Watch app is a companion of the iPhone app and works only through it
+(`docs/contracts/21-watch-relay.md`). The watch holds no credential for your computer and has no way to reach
+it: everything the watch shows or says comes from the iPhone app over the system's link between the two, and
+everything you do on it goes back the same way. To the watch, the iPhone app sends the names of the
+workspaces that have an avatar, the text of the avatar's replies and, rendered by the voice you chose on the
+iPhone, the speech of each sentence (a cloud voice receives the text of those sentences as it does for the
+iPhone's own speaker, and is told nothing else), a question the agent asks you with its answers, and the
+avatar's picture files. From the watch, the iPhone app receives the text you type, dictate or scribble
+through the system's own text input (dictation and handwriting recognition on a watch are Apple's, under Apple's
+terms; the app asks for no microphone and never hears audio), a stop and your answer to a question, and
+passes the text to your agent as it would a message you typed on the iPhone. The watch keeps the avatar
+pictures of the workspaces that are listed, in the app's own storage, and nothing else; it keeps no
+history of replies or of what you typed, and the app's log records the kind of a failure, never a text.
+Nothing is sent to the developer or to anyone else. Whoever can use an unlocked watch on your wrist can type
+to your agents and answer the questions it shows, as whoever holds an unlocked iPhone can; the watch's own
+passcode and wrist detection are the guard. On the iPhone, the access to your computer is kept in the
+Keychain so that it can be read after the first unlock, which lets the iPhone app answer the watch while it
+is locked (ADR 0177); it never leaves the iPhone.
 
 ### Model downloads (optional)
 

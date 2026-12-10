@@ -54,7 +54,7 @@
 		"244210E48437B6556980A702" = {
 			"buildConfigurationList" = "76F8DEC3DFE0BDB465198890";
 			"packageReferences" = ( "BC4A71180870F7945155FBB0", "DB0000000000000000000A01", );
-			"targets" = ( "34A04005BCAF206EEC990BD9", );
+			"targets" = ( "34A04005BCAF206EEC990BD9", "E10000000000000000000100", );
 			"developmentRegion" = "en";
 			"knownRegions" = ( "en", "Base", );
 			"isa" = "PBXProject";
@@ -127,7 +127,7 @@
 		"AD936FCBED631FA67E05C3EA" = {
 			"isa" = "PBXGroup";
 			"sourceTree" = "<group>";
-			"children" = ( "41CF6794BA4200B839C53531", "F30000000000000000000100", "D90000000000000000000011", "D90000000000000000000012", "DB0000000000000000000011", "DB0000000000000000000012", "DB0000000000000000000013", "DB0000000000000000000014", "DB0000000000000000000015", "0A3E27B8CA818264D75C8D81", );
+			"children" = ( "41CF6794BA4200B839C53531", "F30000000000000000000100", "D90000000000000000000011", "D90000000000000000000012", "DB0000000000000000000011", "DB0000000000000000000012", "DB0000000000000000000013", "DB0000000000000000000014", "DB0000000000000000000015", "E1000000000000000000010C", "E1000000000000000000010D", "0A3E27B8CA818264D75C8D81", );
 		};
 		"4C9A8D7A2C3C670C889D63E4" = {
 			"isa" = "XCBuildConfiguration";
@@ -356,7 +356,7 @@
 		"41CF6794BA4200B839C53531" = {
 			"path" = "Sources";
 			"isa" = "PBXGroup";
-			"children" = ( "9933069774EE38043B04DD7F", "561FB3BFE26076EF0D5F7228", "820408B6E6B478829DDDBB45", "D20000000000000000000012", "D30000000000000000000012", "D40000000000000000000012", "360BC8301BC106F0418D20BA", "67D16B616E39D5EF7047BCDA", "D50000000000000000000012", "D60000000000000000000012", "D70000000000000000000012", "D80000000000000000000012", "DA0000000000000000000012", "DC0100000000000000000012", "DC0200000000000000000012", "DC0300000000000000000012", "DC0400000000000000000012", "DC0500000000000000000012", "DD0000000000000000000012", "DE0000000000000000000012", "DF0100000000000000000012", "DF0200000000000000000012", "DF0300000000000000000012", "DF0400000000000000000012", "DF0500000000000000000012", "DF0600000000000000000012", "DC0600000000000000000012", "DC0700000000000000000012", "DC0800000000000000000012", "DC0900000000000000000012", );
+			"children" = ( "9933069774EE38043B04DD7F", "561FB3BFE26076EF0D5F7228", "820408B6E6B478829DDDBB45", "D20000000000000000000012", "D30000000000000000000012", "D40000000000000000000012", "360BC8301BC106F0418D20BA", "67D16B616E39D5EF7047BCDA", "D50000000000000000000012", "D60000000000000000000012", "D70000000000000000000012", "D80000000000000000000012", "DA0000000000000000000012", "DC0100000000000000000012", "DC0200000000000000000012", "DC0300000000000000000012", "DC0400000000000000000012", "DC0500000000000000000012", "DD0000000000000000000012", "DE0000000000000000000012", "DF0100000000000000000012", "DF0200000000000000000012", "DF0300000000000000000012", "DF0400000000000000000012", "DF0500000000000000000012", "DF0600000000000000000012", "DC0600000000000000000012", "DC0700000000000000000012", "DC0800000000000000000012", "DC0900000000000000000012", "E10000000000000000000200", "E10000000000000000000201", "E10000000000000000000202", "E10000000000000000000203", "E10000000000000000000204", );
 			"sourceTree" = "<group>";
 		};
 		"878A52FC5FF6A57D50B7B870" = {
@@ -386,15 +386,250 @@
 			"packageProductDependencies" = ( "F26350DAFE3F19AABFD69AC4", "DB0000000000000000000A02", );
 			"productName" = "Soyeht Dev";
 			"isa" = "PBXNativeTarget";
-			"buildPhases" = ( "878A52FC5FF6A57D50B7B870", "E2AA269EB967A8853A258BFA", "41D311A605520FC7B8B9A980", "F30000000000000000000200", "CC1D3B0234846714B0AEDA6C", );
-			"dependencies" = ();
+			"buildPhases" = ( "878A52FC5FF6A57D50B7B870", "E2AA269EB967A8853A258BFA", "41D311A605520FC7B8B9A980", "F30000000000000000000200", "CC1D3B0234846714B0AEDA6C", "E1000000000000000000010A", );
+			"dependencies" = ( "E10000000000000000000109", );
 			"name" = "SoyehtPhone";
 			"buildRules" = ();
+		};
+		"E10000000000000000000200" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Watch/SoyehtWatchApp.swift";
+			"sourceTree" = "<group>";
+		};
+		"E10000000000000000000220" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E10000000000000000000200";
+		};
+		"E10000000000000000000201" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Watch/WatchPhoneChannel.swift";
+			"sourceTree" = "<group>";
+		};
+		"E10000000000000000000221" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E10000000000000000000201";
+		};
+		"E10000000000000000000202" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Watch/WatchSpeaker.swift";
+			"sourceTree" = "<group>";
+		};
+		"E10000000000000000000222" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E10000000000000000000202";
+		};
+		"E10000000000000000000203" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Watch/WatchRootView.swift";
+			"sourceTree" = "<group>";
+		};
+		"E10000000000000000000223" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E10000000000000000000203";
+		};
+		"E10000000000000000000204" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Watch/WatchFaceView.swift";
+			"sourceTree" = "<group>";
+		};
+		"E10000000000000000000224" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E10000000000000000000204";
+		};
+		"E1000000000000000000010C" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text.plist.xml";
+			"path" = "WatchInfo.plist";
+			"sourceTree" = "<group>";
+		};
+		"E1000000000000000000010D" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text.xml";
+			"path" = "Resources/Watch/PrivacyInfo.xcprivacy";
+			"sourceTree" = "<group>";
+		};
+		"E1000000000000000000010E" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E1000000000000000000010D";
+		};
+		"E10000000000000000000260" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "DB0000000000000000000011";
+		};
+		"E10000000000000000000261" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "DB0000000000000000000014";
+		};
+		"E10000000000000000000262" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "DB0000000000000000000015";
+		};
+		"E10000000000000000000101" = {
+			"isa" = "PBXFileReference";
+			"explicitFileType" = "wrapper.application";
+			"includeInIndex" = "0";
+			"path" = "Soyeht Dev.app";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"E10000000000000000000240" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"productName" = "SoyehtAvatar";
+		};
+		"E10000000000000000000250" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "E10000000000000000000240";
+		};
+		"E10000000000000000000241" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"productName" = "SoyehtVoice";
+		};
+		"E10000000000000000000251" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "E10000000000000000000241";
+		};
+		"E10000000000000000000242" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"productName" = "SoyehtWatchRelay";
+		};
+		"E10000000000000000000252" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "E10000000000000000000242";
+		};
+		"E10000000000000000000243" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"productName" = "SoyehtTheme";
+		};
+		"E10000000000000000000253" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "E10000000000000000000243";
+		};
+		"E10000000000000000000105" = {
+			"isa" = "PBXSourcesBuildPhase";
+			"buildActionMask" = "2147483647";
+			"files" = ( "E10000000000000000000220", "E10000000000000000000221", "E10000000000000000000222", "E10000000000000000000223", "E10000000000000000000224", );
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"E10000000000000000000106" = {
+			"isa" = "PBXFrameworksBuildPhase";
+			"buildActionMask" = "2147483647";
+			"files" = ( "E10000000000000000000250", "E10000000000000000000251", "E10000000000000000000252", "E10000000000000000000253", );
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"E10000000000000000000107" = {
+			"isa" = "PBXResourcesBuildPhase";
+			"buildActionMask" = "2147483647";
+			"files" = ( "E10000000000000000000260", "E1000000000000000000010E", "E10000000000000000000261", "E10000000000000000000262", );
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"E10000000000000000000103" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "100000";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf";
+				"ENABLE_USER_SCRIPT_SANDBOXING" = "NO";
+				"EXCLUDED_SOURCE_FILE_NAMES[sdk=watchsimulator*]" = "Assets.xcassets";
+				"GENERATE_INFOPLIST_FILE" = "NO";
+				"INFOPLIST_FILE" = "WatchInfo.plist";
+				"LD_RUNPATH_SEARCH_PATHS" = ( "$(inherited)", "@executable_path/Frameworks", );
+				"MARKETING_VERSION" = "0.1.0";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(SOYEHT_APP_BUNDLE_ID).watchkitapp";
+				"PRODUCT_NAME" = "$(SOYEHT_PRODUCT_NAME)";
+				"SDKROOT" = "watchos";
+				"SKIP_INSTALL" = "YES";
+				"SOYEHT_APP_BUNDLE_ID" = "com.soyeht.next.dev.ios";
+				"SOYEHT_PRODUCT_NAME" = "Soyeht Dev";
+				"SUPPORTED_PLATFORMS" = "watchos watchsimulator";
+				"SWIFT_STRICT_CONCURRENCY" = "complete";
+				"SWIFT_TREAT_WARNINGS_AS_ERRORS" = "YES";
+				"SWIFT_VERSION" = "6.0";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+				"TARGETED_DEVICE_FAMILY" = "4";
+				"WATCHOS_DEPLOYMENT_TARGET" = "11.0";
+			};
+			"name" = "Debug";
+		};
+		"E10000000000000000000104" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "100000";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf";
+				"ENABLE_USER_SCRIPT_SANDBOXING" = "NO";
+				"EXCLUDED_SOURCE_FILE_NAMES[sdk=watchsimulator*]" = "Assets.xcassets";
+				"GENERATE_INFOPLIST_FILE" = "NO";
+				"INFOPLIST_FILE" = "WatchInfo.plist";
+				"LD_RUNPATH_SEARCH_PATHS" = ( "$(inherited)", "@executable_path/Frameworks", );
+				"MARKETING_VERSION" = "0.1.0";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(SOYEHT_APP_BUNDLE_ID).watchkitapp";
+				"PRODUCT_NAME" = "$(SOYEHT_PRODUCT_NAME)";
+				"SDKROOT" = "watchos";
+				"SKIP_INSTALL" = "YES";
+				"SOYEHT_APP_BUNDLE_ID" = "com.soyeht.next.dev.ios";
+				"SOYEHT_PRODUCT_NAME" = "Soyeht Dev";
+				"SUPPORTED_PLATFORMS" = "watchos watchsimulator";
+				"SWIFT_STRICT_CONCURRENCY" = "complete";
+				"SWIFT_TREAT_WARNINGS_AS_ERRORS" = "YES";
+				"SWIFT_VERSION" = "6.0";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+				"TARGETED_DEVICE_FAMILY" = "4";
+				"WATCHOS_DEPLOYMENT_TARGET" = "11.0";
+			};
+			"name" = "Release";
+		};
+		"E10000000000000000000102" = {
+			"isa" = "XCConfigurationList";
+			"defaultConfigurationIsVisible" = "0";
+			"defaultConfigurationName" = "Release";
+			"buildConfigurations" = ( "E10000000000000000000103", "E10000000000000000000104", );
+		};
+		"E10000000000000000000100" = {
+			"isa" = "PBXNativeTarget";
+			"productType" = "com.apple.product-type.application";
+			"productReference" = "E10000000000000000000101";
+			"buildConfigurationList" = "E10000000000000000000102";
+			"packageProductDependencies" = ( "E10000000000000000000240", "E10000000000000000000241", "E10000000000000000000242", "E10000000000000000000243", );
+			"productName" = "SoyehtWatch";
+			"buildPhases" = ( "E10000000000000000000105", "E10000000000000000000106", "E10000000000000000000107", );
+			"dependencies" = ();
+			"name" = "SoyehtWatch";
+			"buildRules" = ();
+		};
+		"E10000000000000000000108" = {
+			"isa" = "PBXContainerItemProxy";
+			"containerPortal" = "244210E48437B6556980A702";
+			"proxyType" = "1";
+			"remoteGlobalIDString" = "E10000000000000000000100";
+			"remoteInfo" = "SoyehtWatch";
+		};
+		"E10000000000000000000109" = {
+			"isa" = "PBXTargetDependency";
+			"target" = "E10000000000000000000100";
+			"targetProxy" = "E10000000000000000000108";
+		};
+		"E1000000000000000000010A" = {
+			"isa" = "PBXShellScriptBuildPhase";
+			"buildActionMask" = "2147483647";
+			"files" = ();
+			"inputPaths" = ();
+			"name" = "Embed watch app";
+			"outputPaths" = ();
+			"runOnlyForDeploymentPostprocessing" = "0";
+			"shellPath" = "/bin/sh";
+			"shellScript" = "set -eu\n# The watch app is embedded only when asked (SOYEHT_EMBED_WATCH=YES: the archive of a release, which\n# is built on a host that has the watchOS platform). Xcode refuses to build a scheme that embeds a\n# watch app on a host without it, and a build of the phone's app does not need the watch inside.\n[ \"${SOYEHT_EMBED_WATCH:-NO}\" = YES ] || exit 0\ncase \"$PLATFORM_NAME\" in iphoneos) watch=watchos ;; iphonesimulator) watch=watchsimulator ;; *) exit 0 ;; esac\nsource=\"$BUILD_DIR/$CONFIGURATION-$watch/$PRODUCT_NAME.app\"\ntest -d \"$source\" || { echo \"the watch app is not built: $source\" >&2; exit 1; }\ndestination=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Watch\"\nmkdir -p \"$destination\"\nrsync -a --delete \"$source/\" \"$destination/$PRODUCT_NAME.app/\"\n";
 		};
 		"0A3E27B8CA818264D75C8D81" = {
 			"isa" = "PBXGroup";
 			"name" = "Products";
-			"children" = ( "A8792157CB4F27FB949C035F", );
+			"children" = ( "A8792157CB4F27FB949C035F", "E10000000000000000000101", );
 			"sourceTree" = "<group>";
 		};
 		"CBE79372575C6BD5A9131E8F" = {

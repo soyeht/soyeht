@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds the three targets of apps/shared that a watch app links, `SoyehtAvatar`, `SoyehtVoice` and
-# `SoyehtWatchRelay`,
+# Builds the four targets of apps/shared that a watch app links, `SoyehtAvatar`, `SoyehtVoice`,
+# `SoyehtWatchRelay` and `SoyehtTheme`,
 # for the watchOS SDK, once for each slice a watch runs: `arm64` (Series 9 and later, the Ultra 2
 # and later and the SE 3) and `arm64_32` (Series 6 to 8, the second-generation SE and the first
 # Ultra, where `Int` has 32 bits). The deployment target is the `.watchOS(...)` of
@@ -16,7 +16,7 @@
 # generic/platform=watchOS` is not used: it refuses the destination unless the watchOS platform
 # component is installed through Xcode, which a SDK on disk does not make true, and `swift build
 # --product` would build SwiftTerm, which has no watchOS support and is not a dependency of these
-# three targets. A host without the watchOS SDK fails here: a step that skipped would hide a break.
+# four targets. A host without the watchOS SDK fails here: a step that skipped would hide a break.
 set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 sdk="$(xcrun --sdk watchos --show-sdk-path 2>/dev/null)" || {
@@ -24,10 +24,36 @@ sdk="$(xcrun --sdk watchos --show-sdk-path 2>/dev/null)" || {
     exit 1
 }
 for arch in arm64 arm64_32; do
-    for target in SoyehtAvatar SoyehtVoice SoyehtWatchRelay; do
+    for target in SoyehtAvatar SoyehtVoice SoyehtWatchRelay SoyehtTheme; do
         echo "== $target for watchOS $arch"
         swift build --package-path "$repo_root/apps/shared" --target "$target" \
             --scratch-path "$repo_root/.cache/swift-watchos/$arch" \
             --sdk "$sdk" --triple "$arch-apple-watchos"
     done
+done
+
+# The watch app itself (`SoyehtWatch` of the iPhone project) for the same two device slices and for the
+# watch simulator, unsigned. A target build with `-sdk` is used for the reason above: a destination
+# needs a platform component that a SDK on disk does not make true. The build must leave a binary of
+# the slice it was asked for: a project whose target holds no phase builds nothing and still succeeds.
+# The asset catalog (the app's icon) is left out of these builds: the watch's asset compiler wants a
+# simulator runtime of the SDK's own version, which a host that has the SDK may not have (the project
+# leaves it out of the simulator's build for the same reason), and the iPhone app's archive, which
+# the release builds on a host that has it, compiles it.
+packages="$repo_root/.cache/apple-packages"
+for slice in "watchos arm64" "watchos arm64_32" "watchsimulator arm64"; do
+    read -r sdk_name arch <<<"$slice"
+    echo "== SoyehtWatch for $sdk_name $arch"
+    work="$repo_root/.cache/watch-app/$sdk_name-$arch"
+    xcodebuild -project "$repo_root/apps/ios/SoyehtPhone.xcodeproj" -target SoyehtWatch -sdk "$sdk_name" \
+        -configuration Release -skipPackagePluginValidation -clonedSourcePackagesDirPath "$packages" \
+        SYMROOT="$work/Products" OBJROOT="$work/Intermediates" ARCHS="$arch" ONLY_ACTIVE_ARCH=NO \
+        CODE_SIGNING_ALLOWED=NO EXCLUDED_SOURCE_FILE_NAMES=Assets.xcassets build
+    app="$(find "$work/Products" -maxdepth 2 -name '*.app' -type d | head -1)"
+    binary="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+    [[ -f "$binary" ]] || { echo "check_watchos: the watch app has no binary for $slice" >&2; exit 1; }
+    [[ "$(lipo -archs "$binary")" == "$arch" ]] || {
+        echo "check_watchos: the watch app is not built for $arch (it is $(lipo -archs "$binary"))" >&2
+        exit 1
+    }
 done

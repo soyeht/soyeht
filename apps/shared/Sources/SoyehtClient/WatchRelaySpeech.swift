@@ -14,6 +14,11 @@ extension WatchRelay {
 
   private func run(_ session: String) async {
     while let (n, sentence) = peers[session]?.speech.reserve() {
+      // A watch that cannot be reached is not rendered for: a voice costs, and nothing would hear it.
+      guard transport.isReachable else {
+        peers[session]?.speech.abandon(n)
+        continue
+      }
       var audio: SynthesizedSpeech?
       do {
         audio = try await speech.speak(sentence.text, workspaceId: sentence.workspaceId)

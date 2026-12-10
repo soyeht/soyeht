@@ -98,10 +98,11 @@ extension WatchRelay {
     refresh()
     return reply(
       .welcome(
-        WatchWelcome(
-          version: agreed, codec: codec, engine: list.engine, workspaces: list.workspaces,
-          selected: selected, state: selected.flatMap(state(of:)),
-          reply: selected.flatMap { feeds[$0]?.latest }, more: list.more)), to: envelope)
+        fitted(
+          WatchWelcome(
+            version: agreed, codec: codec, engine: list.engine, workspaces: list.workspaces,
+            selected: selected, state: selected.flatMap(state(of:)),
+            reply: selected.flatMap { feeds[$0]?.latest }, more: list.more))), to: envelope)
   }
 
   func end(_ session: String) {
@@ -271,7 +272,8 @@ extension WatchRelay {
       return ack(.refused(WatchAck.Code.noFace), to: envelope)
     }
     // A request for a face whose transfer has not ended adds nothing.
-    if transfers.insert(faceId).inserted {
+    let key = (peers[session]?.watchId ?? session) + "/" + faceId
+    if transfers.insert(key).inserted {
       do {
         transport.transfer(
           file: face.url,
@@ -281,7 +283,7 @@ extension WatchRelay {
           .envelope(
             version: peers[session]?.version ?? ClientPolicy.watchVersion, session: session))
       } catch {
-        transfers.remove(faceId)
+        transfers.remove(key)
         WatchLog.failure("watch_face_failed", error)
         return ack(.refused(WatchAck.Code.refused), to: envelope)
       }

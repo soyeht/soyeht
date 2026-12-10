@@ -3,12 +3,6 @@ import SoyehtProtocol
 import SoyehtVoice
 import SoyehtWatchRelay
 
-/// Why the link to the watch did not carry a message.
-public enum WatchTransportError: Error, Sendable {
-  case unreachable
-  case failed
-}
-
 /// The phone's link to the watch: the app implements it over `WCSession` (the one file of the
 /// iPhone app that imports WatchConnectivity), and a test implements it with a fake. Every message
 /// is an envelope; turning it into the system's dictionary is the link's part (contract 21
@@ -21,6 +15,11 @@ public enum WatchTransportError: Error, Sendable {
   var hasWatchApp: Bool { get }
   /// The system says the watch's app became reachable or stopped being so.
   var onReachabilityChange: (@MainActor () -> Void)? { get set }
+  /// The system's session ended, because another watch became the active one: what was queued is
+  /// gone.
+  var onDeactivate: (@MainActor () -> Void)? { get set }
+  /// A watch was paired or unpaired, or its app installed or removed.
+  var onWatchStateChange: (@MainActor () -> Void)? { get set }
   /// A file transfer ended, whether it arrived or not.
   var onTransferFinished: (@MainActor (URL) -> Void)? { get set }
   /// What the relay does with a message of the watch; its result is the reply the watch waits for.

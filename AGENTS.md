@@ -99,21 +99,26 @@ Each layer depends only on the layers listed above it.
    here so `swift test --package-path apps/shared` covers it. The package has a second, small
    target, `SoyehtAvatarRaster`: the avatar's per-pixel code (`docs/avatar-runtime.md`), compiled
    optimised in a debug build too, which the targets above it use by `package` access and which has
-   no Soyeht dependency. Three more targets sit below `SoyehtClient` so that a watch app can link
+   no Soyeht dependency. Four more targets sit below `SoyehtClient` so that a watch app can link
    them without it: `SoyehtAvatar` (the avatar runtime, renderer and stage, over
    `SoyehtAvatarRaster`), `SoyehtVoice` (the voice loop's rules, the speech protocols and the
-   Markdown reply parser, over `SoyehtProtocol`) and `SoyehtWatchRelay` (the rules of what the
+   Markdown reply parser, over `SoyehtProtocol`), `SoyehtTheme` (the palettes and design tokens
+   generated from `contracts/design-tokens.json`) and `SoyehtWatchRelay` (the rules of what the
    phone and the watch say to each other, `docs/contracts/21-watch-relay.md`, over `SoyehtProtocol`
    and `SoyehtVoice`). None depends on SwiftTerm, the speech framework or a view of the client,
    `SoyehtClient` re-exports them, and `scripts/check_watchos.sh` (step `swift:watchos-build`)
-   builds them for the watchOS SDK in `arm64` and `arm64_32`.
+   builds them, and the watch app that links them, for the watchOS SDK in `arm64` and `arm64_32` and
+   for the watch simulator.
    `apps/dictation` (`SoyehtDictation`) is a second package on top of it: the
    dictation engines and the text-to-speech providers that need third-party
    dependencies (Nemotron, Kokoro), and the catalogues of both
    (`DictationCatalogue`, `VoiceCatalogue`, and `VoiceModelCatalogue` for the voice loop's
    voice-activity and end-of-turn models; ADR 0083, ADR 0166).
 6. `apps/mac/Sources` and `apps/ios/Sources`: thin views over `SoyehtClient`.
-   They render and forward input. They do not own state rules or wire handling. The Mac
+   They render and forward input. They do not own state rules or wire handling. The watch app
+   (`apps/ios/Sources/Watch`, the `SoyehtWatch` target of the iPhone project) is the same kind of
+   thin view over `SoyehtWatchRelay`, `SoyehtAvatar` and `SoyehtTheme`: its conversation is
+   `WatchCompanion`, and it links nothing of `SoyehtClient`. The Mac
    creates and injects every observable environment object once, in `SoyehtMacApp.swift`
    (`check_mac_environment.py`).
 7. `apps/desktop`: the Rust client for Linux and Windows (GPUI, ADR 0084). It is

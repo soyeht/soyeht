@@ -135,6 +135,7 @@ export const clientPolicy = {
     "sessionChars": 64,
     "codecsMax": 8,
     "codecChars": 16,
+    "timingKindChars": 16,
     "messageBytes": 49152,
     "speechChunkBytes": 32768,
     "speechBytes": 786432,
@@ -158,7 +159,10 @@ export const clientPolicy = {
     "promptsRemembered": 16,
     "faceFilesMax": 65,
     "faceBytes": 9437184,
-    "facePathBytes": 96
+    "facePathBytes": 96,
+    "faceMaxSide": 256,
+    "faceIdleMs": 66,
+    "faceSpeakingMs": 33
   },
   "clientName": {
     "mac": "mac",

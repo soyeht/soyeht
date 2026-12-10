@@ -25,13 +25,16 @@ final class PhoneModel {
     // A message of a watch may start the app with no screen (or find it in the background): the
     // engine client is resumed for it, and let go again when the last watch is gone and the app
     // is still in the background (contract 21 section 11).
-    watch.wake = { [weak self] in self?.resume() }
+    watch.wake = { [weak self] in self?.resume(quiet: true) }
     watch.onIdle = { [weak self] in
       if UIApplication.shared.applicationState == .background { self?.client?.stop() }
     }
   }
 
-  func resume() {
+  /// `quiet`: a watch woke the app with no one looking. A credential that cannot be read then
+  /// is not an alert for later, and is read again the next time (the Keychain may not be open
+  /// yet); the person sees the problem only when they open the app.
+  func resume(quiet: Bool = false) {
     if !loaded {
       do {
         if let saved = try CredentialVault.load() {
@@ -40,7 +43,7 @@ final class PhoneModel {
           watch.attach(client)
         }
         loaded = true
-      } catch { problem = error.localizedDescription }
+      } catch { if !quiet { problem = error.localizedDescription } }
     }
     client?.start()
   }
