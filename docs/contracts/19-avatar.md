@@ -276,7 +276,9 @@ defaults filled in.
   (`endpoint`, else the entry's own): a call for another address does not find it. `key` is printable characters with
   no space, quote or backslash, at most `avatarImageKeyChars`; an empty or longer one, a provider that takes no key
   (`needsKey` false), an unknown provider (`not_found`) and an address the catalogue refuses (a cloud provider is
-  reached over https; no user name, password, query or fragment) are `invalid_params`. The reply is the provider as
+  reached over https; no user name, password, query or fragment, and a `host:port` of at most `avatarImageTextChars`, the
+  length of a `keyHosts` item) are `invalid_params`. A failure of the vault's files is `internal_error`, saying the key
+  "could not be saved" (or removed), and the log names its kind. The reply is the provider as
   `avatar.providers` lists it, now with `keySet` true: **the key is never echoed**. Setting a key again replaces it.
 - `avatar.provider.key.clear {providerId, endpoint?}` -> `{provider}`: forgets the key at that address, or every key of
   the provider when `endpoint` is absent. Clearing what is not there is not an error. A key of an entry that has left

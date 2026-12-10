@@ -41,16 +41,26 @@ pub(crate) fn request(core: &Core, method: &str, params: &Value) -> Result<Outco
     }
 }
 
-/// A fixed phrase for what went wrong with a provider or a key: the image crate's errors carry no
-/// key and no path (their text is fixed), so they may be said.
-fn refused(error: ImageError) -> errors::Error {
+/// What went wrong with a provider or a key, in a fixed phrase: the image crate's errors carry no
+/// key and no path (their text is fixed), so they may be said. A failure of the vault's files
+/// says `failed` (what the engine was doing when it did not work), and the log gets its kind.
+fn refused_when(error: ImageError, failed: &'static str) -> errors::Error {
     match error {
         ImageError::UnknownProvider(_) => errors::not_found("No image provider has that id"),
-        ImageError::Io(_) | ImageError::Data(_) => {
-            errors::internal("The image providers could not be read")
+        ImageError::Io(kind) => {
+            soyeht_platform::log::event(
+                "engine.avatar_provider_vault_failed",
+                &[("kind", &format!("{kind:?}"))],
+            );
+            errors::internal(failed)
         }
+        ImageError::Data(_) => errors::internal(failed),
         other => errors::invalid(other.to_string()),
     }
+}
+
+fn refused(error: ImageError) -> errors::Error {
+    refused_when(error, "The image providers could not be read")
 }
 
 /// The provider as a client reads it: the entry, and whether and where the vault has a key for it.
@@ -145,8 +155,17 @@ fn key_set(data: PathBuf, params: &Value) -> Result<Outcome> {
             return Err(errors::invalid("This provider does not use a key"));
         }
         let host = descriptor.key_host(endpoint.as_deref()).map_err(refused)?;
+        // `keyHosts` lists it, and a reply that does not fit the contract is no reply: an address
+        // longer than the list's item is no address a key is stored for.
+        if host.chars().count() > limits::AVATAR_IMAGE_TEXT_CHARS {
+            return Err(errors::invalid(
+                "The address is too long to store a key for",
+            ));
+        }
         let vault = Vault::new(&data);
-        vault.set(&id, &host, key.expose()).map_err(refused)?;
+        vault
+            .set(&id, &host, key.expose())
+            .map_err(|error| refused_when(error, "The key could not be saved"))?;
         model::to_value(&AvatarProviderKeyResult {
             provider: wire(&descriptor, &vault)?,
         })
@@ -164,7 +183,9 @@ fn key_clear(data: PathBuf, params: &Value) -> Result<Outcome> {
             .transpose()
             .map_err(refused)?;
         let vault = Vault::new(&data);
-        vault.clear(&id, host.as_deref()).map_err(refused)?;
+        vault
+            .clear(&id, host.as_deref())
+            .map_err(|error| refused_when(error, "The key could not be removed"))?;
         model::to_value(&AvatarProviderKeyResult {
             provider: wire(&descriptor, &vault)?,
         })
