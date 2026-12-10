@@ -3,9 +3,10 @@
 //! `cargo test` covers them.
 
 use super::{
-    Blocker, Choices, Draft, PERSONA_SUGGESTION,
+    Blocker, Choices, Draft, PERSONA_SUGGESTION, VOICE_TEST_NOT_READY,
     commands::Assignment,
     picture::{AvatarPicture, PictureFailure},
+    sample_line,
 };
 use crate::harness_picker;
 use soyeht_protocol::{Avatar, AvatarBinding, HarnessInfo, limits};
@@ -17,6 +18,16 @@ pub struct Facts<'a> {
     pub harnesses: &'a [HarnessInfo],
     pub choices: &'a Choices,
     pub connected: bool,
+}
+
+/// The sentence of the voice test and the voice that says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceTest {
+    pub provider: String,
+    pub voice: Option<String>,
+    /// The hearing language chosen, which a voice that speaks one language only is held to.
+    pub language: Option<String>,
+    pub line: String,
 }
 
 /// A picture on its way into the library: chosen from a file, shown, named, and then added.
@@ -192,6 +203,25 @@ impl Sheet {
                 .map(|voice| voice.id.clone())
                 .unwrap_or_default();
         }
+    }
+
+    /// What the "Test voice" button speaks, and with which voice, or why it cannot.
+    pub fn voice_test(&self, facts: &Facts) -> Result<VoiceTest, &'static str> {
+        let draft = &self.draft;
+        let ready = facts
+            .choices
+            .voice_option(&draft.voice_provider)
+            .is_some_and(|option| option.row.is_usable());
+        if !ready {
+            return Err(VOICE_TEST_NOT_READY);
+        }
+        let set = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+        Ok(VoiceTest {
+            provider: draft.voice_provider.clone(),
+            voice: set(&draft.voice_id),
+            language: set(&draft.hearing_language),
+            line: sample_line(self.name(facts).trim()),
+        })
     }
 
     /// What stops the workspace from getting this avatar, or none when it can.

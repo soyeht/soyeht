@@ -7,12 +7,19 @@ use crate::{
     core_lock::Shared,
     pairing_peers::{ListenerKind, Peer},
     server::{CatalogJob, connection},
+    streak::Streak,
     transport, ui_attestation,
 };
 use soyeht_platform::local::asynchronous::{Listener, Stream, same_user};
+use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::profile::Profile;
-use std::{io, sync::Arc, time::Duration};
-use tokio::{net::TcpListener, sync::mpsc};
+use std::{io, net::SocketAddr, sync::Arc, time::Duration};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+};
+
+const NO_DELAY_FAILED_EVENT: &str = "engine.no_delay_failed";
 
 fn local_peer_audit_token(stream: &Stream) -> Option<ui_attestation::PeerAuditToken> {
     same_user(stream)
@@ -61,6 +68,35 @@ pub(crate) async fn serve_local(mut local: Listener, accept: Accept) -> crate::e
     }
 }
 
+/// The next connection of a network listener, set to send each frame at once.
+///
+/// A key typed on a device gets two small frames back: the answer to its request and the terminal's
+/// echo. Left to the system's default, the second waits until the device acknowledges the first
+/// (Nagle's algorithm), and a device delays that acknowledgement when it has nothing to send, so
+/// every echo arrived tens of milliseconds late. The local loopback endpoint already sends at once
+/// (`soyeht_platform::local`).
+///
+/// A connection that cannot take the option is still served, only slower; the failure is logged by
+/// its kind, once per run of failures.
+async fn next_remote(
+    listener: &mut TcpListener,
+    failures: &mut Failures,
+    no_delay: &mut Streak,
+) -> io::Result<(TcpStream, SocketAddr)> {
+    let (stream, peer) = failures.next(listener).await?;
+    match stream.set_nodelay(true) {
+        Ok(()) => {
+            no_delay.succeed();
+        }
+        Err(error) => {
+            if no_delay.fail(&error.failure_kind()) {
+                log::failure(NO_DELAY_FAILED_EVENT, &error);
+            }
+        }
+    }
+    Ok((stream, peer))
+}
+
 /// Accepts the connections of a TCP listener for as long as the engine runs. A failed `accept` is
 /// logged and waited out; a listener that cannot recover ends with its error (`accept_loop`).
 pub(crate) async fn serve_tcp(
@@ -73,8 +109,9 @@ pub(crate) async fn serve_tcp(
             .local_addr()
             .map_or_else(|_| "tcp".to_owned(), |address| address.to_string()),
     );
+    let mut no_delay = Streak::once();
     loop {
-        let (stream, peer) = failures.next(&mut listener).await?;
+        let (stream, peer) = next_remote(&mut listener, &mut failures, &mut no_delay).await?;
         let Some(slot) = accept.admission.remote(peer.ip()) else {
             continue;
         };
@@ -90,5 +127,32 @@ pub(crate) async fn serve_tcp(
                 connection(core, catalog_tx, false, false, Some(peer), reader, writer).await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_connection_from_the_network_sends_each_frame_at_once() {
+        let mut listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut failures = Failures::new("test".to_owned());
+        let mut no_delay = Streak::once();
+
+        // The system's default delays small writes: without the option this test proves nothing.
+        let plain = TcpStream::connect(address).await.unwrap();
+        let (untouched, _) = listener.accept().await.unwrap();
+        assert!(!untouched.nodelay().unwrap());
+        drop((plain, untouched));
+
+        let device = TcpStream::connect(address).await.unwrap();
+        let (accepted, peer) = next_remote(&mut listener, &mut failures, &mut no_delay)
+            .await
+            .unwrap();
+        assert!(accepted.nodelay().unwrap());
+        assert_eq!(peer, device.local_addr().unwrap());
+        assert_eq!(no_delay.attempts(), 0);
     }
 }

@@ -6733,6 +6733,28 @@ pub struct Avatar {
     pub voice: Option<AvatarVoice>,
     #[serde(rename = "createdAt")]
     pub created_at: String,
+    #[serde(rename = "build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<AvatarBuild>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarBuild {
+    #[serde(rename = "state")]
+    pub state: String,
+    #[serde(rename = "failure", skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    #[serde(rename = "packageHash", skip_serializing_if = "Option::is_none")]
+    pub package_hash: Option<String>,
+    #[serde(rename = "files", skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<AvatarPackageFile>>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarPackageFile {
+    #[serde(rename = "path")]
+    pub path: String,
+    #[serde(rename = "bytes")]
+    pub bytes: Decimal,
+    #[serde(rename = "sha256")]
+    pub sha256: String,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AvatarBinding {
@@ -6867,6 +6889,59 @@ pub struct AvatarChangedEvent {
     pub binding: Option<AvatarBinding>,
     #[serde(rename = "removed", skip_serializing_if = "Option::is_none")]
     pub removed: Option<bool>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarBuildParams {
+    #[serde(rename = "avatarId")]
+    pub avatar_id: Id,
+    #[serde(rename = "framesFolder")]
+    pub frames_folder: String,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarBuildResult {
+    #[serde(rename = "avatar")]
+    pub avatar: Avatar,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarPackageReadParams {
+    #[serde(rename = "avatarId")]
+    pub avatar_id: Id,
+    #[serde(rename = "packageHash")]
+    pub package_hash: String,
+    #[serde(rename = "path")]
+    pub path: String,
+    #[serde(rename = "offset")]
+    pub offset: Decimal,
+    #[serde(rename = "length")]
+    pub length: Decimal,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarPackageReadResult {
+    #[serde(rename = "avatarId")]
+    pub avatar_id: Id,
+    #[serde(rename = "packageHash")]
+    pub package_hash: String,
+    #[serde(rename = "path")]
+    pub path: String,
+    #[serde(rename = "offset")]
+    pub offset: Decimal,
+    #[serde(rename = "size")]
+    pub size: Decimal,
+    #[serde(rename = "data")]
+    pub data: AttachmentRef,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarBuildProgressEvent {
+    #[serde(rename = "avatarId")]
+    pub avatar_id: Id,
+    #[serde(rename = "stage")]
+    pub stage: String,
+    #[serde(rename = "done")]
+    pub done: u32,
+    #[serde(rename = "total")]
+    pub total: u32,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "method", content = "params")]
@@ -7187,6 +7262,10 @@ pub enum Request {
     AvatarDelete(AvatarDeleteParams),
     #[serde(rename = "avatar.assign")]
     AvatarAssign(AvatarAssignParams),
+    #[serde(rename = "avatar.build")]
+    AvatarBuild(AvatarBuildParams),
+    #[serde(rename = "avatar.package.read")]
+    AvatarPackageRead(AvatarPackageReadParams),
 }
 pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("hello", "HelloParams", "Welcome", false),
@@ -7867,6 +7946,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "AvatarAssignResult",
         true,
     ),
+    (
+        "avatar.build",
+        "AvatarBuildParams",
+        "AvatarBuildResult",
+        true,
+    ),
+    (
+        "avatar.package.read",
+        "AvatarPackageReadParams",
+        "AvatarPackageReadResult",
+        false,
+    ),
 ];
 pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.role.set", "paneId"),
@@ -8086,6 +8177,8 @@ pub enum EventName {
     WritingChanged,
     #[serde(rename = "avatar.changed")]
     AvatarChanged,
+    #[serde(rename = "avatar.build.progress")]
+    AvatarBuildProgress,
 }
 impl EventName {
     pub const fn as_str(self) -> &'static str {
@@ -8168,6 +8261,7 @@ impl EventName {
             Self::WebAgentDriving => "web.agent_driving",
             Self::WritingChanged => "writing.changed",
             Self::AvatarChanged => "avatar.changed",
+            Self::AvatarBuildProgress => "avatar.build.progress",
         }
     }
 }
@@ -8567,6 +8661,11 @@ pub const EVENTS: &[EventDescriptor] = &[
         name: EventName::AvatarChanged,
         params_type: "AvatarChangedEvent",
         durable: true,
+    },
+    EventDescriptor {
+        name: EventName::AvatarBuildProgress,
+        params_type: "AvatarBuildProgressEvent",
+        durable: false,
     },
 ];
 // Events with no `EventParams` type:
@@ -9382,6 +9481,9 @@ pub struct AvatarChangedDraft {
 impl EventParams for AvatarChangedDraft {
     const NAME: EventName = EventName::AvatarChanged;
 }
+impl EventParams for AvatarBuildProgressEvent {
+    const NAME: EventName = EventName::AvatarBuildProgress;
+}
 pub mod method {
     pub const HELLO: &str = "hello";
     pub const STATE_SNAPSHOT: &str = "state.snapshot";
@@ -9541,6 +9643,8 @@ pub mod method {
     pub const AVATAR_RENAME: &str = "avatar.rename";
     pub const AVATAR_DELETE: &str = "avatar.delete";
     pub const AVATAR_ASSIGN: &str = "avatar.assign";
+    pub const AVATAR_BUILD: &str = "avatar.build";
+    pub const AVATAR_PACKAGE_READ: &str = "avatar.package.read";
 }
 pub mod method_family {
     pub const PAIR: &[&str] = &[super::method::PAIR_BEGIN, super::method::PAIR_PROVE];
@@ -9676,6 +9780,7 @@ pub mod event {
     pub const WEB_AGENT_DRIVING: &str = "web.agent_driving";
     pub const WRITING_CHANGED: &str = "writing.changed";
     pub const AVATAR_CHANGED: &str = "avatar.changed";
+    pub const AVATAR_BUILD_PROGRESS: &str = "avatar.build.progress";
 }
 
 pub fn error_code(kind: &ErrorKind) -> i64 {
