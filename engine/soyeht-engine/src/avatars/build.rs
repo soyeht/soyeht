@@ -410,8 +410,8 @@ pub(crate) fn package_read(core: &Core, params: &Value) -> Result<Outcome> {
         )));
     }
     let package = avatar_directory(core, &request.avatar_id).join(PACKAGE);
-    // Only the range is read, from the file opened without following a link; the state and the hash
-    // were checked above, under the lock.
+    // Only the range is read (at most one attachment payload), from the file opened without following
+    // a link; the state and the hash were checked above. This one bounded read is still under the lock.
     let (size, bytes) = read_regular_range_under(
         &package,
         Path::new(&file.path),
