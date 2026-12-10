@@ -165,7 +165,8 @@ export const clientPolicy = {
     "facePathBytes": 96,
     "faceMaxSide": 256,
     "faceIdleMs": 66,
-    "faceSpeakingMs": 33
+    "faceSpeakingMs": 33,
+    "faceHeightShare": 0.6
   },
   "clientName": {
     "mac": "mac",

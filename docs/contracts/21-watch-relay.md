@@ -307,7 +307,11 @@ stage.
   the text input the face listened for.
 - **The face.** The stage of `SoyehtAvatar` at a side of at most `watchFaceMaxSide` and the frame intervals of
   `watchFaceIdleMs` and `watchFaceSpeakingMs`; the package is the phone's, reduced as it loads. The stage does not draw
-  while the watch is dimmed (the always-on display), and a face that cannot reach its phone is drawn still.
+  while the watch is dimmed (the always-on display), and a face that cannot reach its phone is drawn still. The
+  face is at most `watchFaceHeightShare` of the height of the screen, so that the name of the workspace, a question and
+  the button to reply are there without scrolling on every size of watch; the name is a line under the face, and the
+  button at the top is an icon (a name as long as the person made it would cover the clock). While the watch is
+  dimmed, what the person said, what the avatar said and what the agent asks are not shown.
 - **The sound.** A sentence's WAV file plays on the watch's speaker, in the foreground, through the player's meter: the
   mouth follows its level. A sentence that could not play is said played, as one with no sound is, so the phone goes on; one the
   person stopped is not.
