@@ -49,7 +49,7 @@ struct AvatarReadEpoch: Equatable {
   /// The avatar this session was made for.
   let avatarId: String
   /// The face and its state; nil when the device has no package for this avatar.
-  public let stage: AvatarStageModel?
+  public private(set) var stage: AvatarStageModel?
   /// The person asked for a conversation by voice (and it has not ended).
   public private(set) var voiceOn = false
   /// Why the voice is not running, in words for the person, until the next attempt.
@@ -122,6 +122,15 @@ struct AvatarReadEpoch: Equatable {
     reconcile()
   }
 
+  /// The package on the device changed: the pane draws the new face. The voice that moves the
+  /// mouth follows the stage it is given.
+  func replaceStage(_ new: AvatarStageModel?) {
+    guard !closed else { return }
+    new?.voice = { [weak self] in self?.heardVoice() }
+    new?.state = state
+    stage = new
+  }
+
   // MARK: What the person does
 
   /// The microphone button: a conversation by voice starts, or ends.
@@ -178,15 +187,17 @@ struct AvatarReadEpoch: Equatable {
     self.loop = loop
     watch()
     Task {
-      // The voice may have ended before this ran (on, then off): it asks nothing then.
-      guard mode == wanted else { return }
+      // The voice may have ended before this ran, or ended and begun again (on, off, on): the
+      // loop is the one this task made, not just a mode that is wanted again. A loop that was
+      // replaced asks nothing and starts nothing.
+      guard self.loop === loop else { return }
       // The loop starts after what the pane said before now is read as history.
       await catchUp(voiceStarts: true)
-      guard mode == wanted else { return }
+      guard self.loop === loop else { return }
       do {
         if wanted == .speaking { try loop.startSpeaking() } else { try await loop.start() }
       } catch {
-        guard mode == wanted else { return }
+        guard self.loop === loop else { return }
         notice = error.localizedDescription
         if wanted == .listening { voiceOn = false }
         mode = .off

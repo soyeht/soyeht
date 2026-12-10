@@ -12,7 +12,7 @@ use crate::{
     attachments::{Draft, Upload},
     composer::ReturnedPrompt,
     editor::EditorCommand,
-    event::Event,
+    event::{Event, PackageOutcome, PackageReport},
     pairing::Command as PairingCommand,
     preference_requests,
     writing::Command as WritingCommand,
@@ -140,6 +140,13 @@ pub enum Command {
     LoadUsage,
     /// Fetch the avatar library and the avatar each workspace has.
     LoadAvatars,
+    /// Bring the package of an avatar to this device (`avatar_package`). It has threads of its
+    /// own: a package takes many requests, and the queue must not wait for them.
+    FetchAvatarPackage(Box<soyeht_protocol::Avatar>),
+    /// Remove the packages of the avatars that are not in the library.
+    KeepAvatarPackages(Vec<String>),
+    /// Remove the package of an avatar that was deleted.
+    ForgetAvatarPackage(String),
     /// Ask the usage readers for a fresh reading, of one provider or of all.
     RefreshUsage {
         provider: Option<UsageProvider>,
@@ -395,6 +402,10 @@ impl Command {
             Self::SetLayout { workspace_id, .. } => Some(Event::LayoutRejected {
                 workspace_id: workspace_id.clone(),
             }),
+            Self::FetchAvatarPackage(avatar) => Some(Event::AvatarPackage(PackageReport {
+                avatar_id: avatar.avatar_id.clone(),
+                outcome: PackageOutcome::Failed,
+            })),
             _ => None,
         }
     }
@@ -422,6 +433,9 @@ impl Command {
                 | Self::LoadQueue { .. }
                 | Self::LoadUsage
                 | Self::LoadAvatars
+                | Self::FetchAvatarPackage(_)
+                | Self::KeepAvatarPackages(_)
+                | Self::ForgetAvatarPackage(_)
                 | Self::LoadHarnesses { .. }
                 | Self::LoadCatalogue { .. }
                 | Self::LoadPreferences { .. }

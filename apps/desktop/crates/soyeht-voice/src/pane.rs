@@ -193,10 +193,10 @@ pub struct SpeechGate {
 }
 
 impl SpeechGate {
-    /// The voice begins: what the transcript holds is not said.
+    /// The voice begins: what the transcript holds is not said. A cancelled turn stays cancelled
+    /// until the agent has left it, a voice that began in between included (`admits` forgets it).
     pub fn begin(&mut self, messages: &[TranscriptMessage]) {
         self.skipped.extend(reply_ids(messages).map(str::to_owned));
-        self.cancelled_prompt = None;
     }
 
     /// The pane was read again (a connection began, a session started): the replies it holds that

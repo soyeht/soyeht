@@ -440,7 +440,11 @@ pub(crate) fn verify(out: &Path, report: &BuildReport) -> std::result::Result<()
     if listed == 0 || listed > soyeht_avatar::MAX_FILES + 1 {
         return Err("file_count");
     }
-    if !report.files.iter().any(|f| f.path == "avatar.json") {
+    if !report
+        .files
+        .iter()
+        .any(|f| f.path == soyeht_avatar::DOCUMENT)
+    {
         return Err("no_document");
     }
     let mut paths: Vec<&str> = report.files.iter().map(|f| f.path.as_str()).collect();

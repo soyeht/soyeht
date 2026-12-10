@@ -7,7 +7,7 @@ use soyeht_protocol::{
     AgentPaneRole, Avatar, AvatarBinding, AvatarChangedEvent, AvatarListResult, EngineCapability,
     Pane, PaneMode,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// What a voice session is made from, as the binding and the avatar say it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -26,6 +26,9 @@ pub struct Avatars {
     bindings: HashMap<String, AvatarBinding>,
     /// The engine of this connection offers `avatars` (its snapshot says so).
     offered: bool,
+    /// The package hash that was asked for, by avatar, on this connection: a package is asked for
+    /// once, and again when the engine builds another or the request failed.
+    requested: HashMap<String, String>,
 }
 
 impl Avatars {
@@ -43,6 +46,7 @@ impl Avatars {
     /// its revision is higher: the answer may have been read before an `avatar.changed` that has
     /// already been applied.
     pub fn adopt(&mut self, list: AvatarListResult) {
+        self.requested.clear();
         self.avatars = list.avatars;
         let mut held = std::mem::take(&mut self.bindings);
         self.bindings = list
@@ -101,6 +105,45 @@ impl Avatars {
             voice_provider: voice.map(|v| v.provider_id.clone()),
             voice: voice.map(|v| v.voice_id.clone()),
         })
+    }
+
+    /// The avatars of open workspaces whose package is ready and has not been asked for yet: the
+    /// ones this window draws and has to have the package of.
+    pub fn wanted_packages(&mut self) -> Vec<Avatar> {
+        let bound: HashSet<&str> = self
+            .bindings
+            .values()
+            .map(|b| b.avatar_id.as_str())
+            .collect();
+        let mut wanted = Vec::new();
+        for avatar in &self.avatars {
+            let Some(hash) = avatar
+                .build
+                .as_ref()
+                .filter(|build| build.state == "ready")
+                .and_then(|build| build.package_hash.as_ref())
+            else {
+                continue;
+            };
+            if bound.contains(avatar.avatar_id.as_str())
+                && self.requested.get(&avatar.avatar_id) != Some(hash)
+            {
+                self.requested
+                    .insert(avatar.avatar_id.clone(), hash.clone());
+                wanted.push(avatar.clone());
+            }
+        }
+        wanted
+    }
+
+    /// The package of `avatar_id` was not brought: the next change of the avatar asks again.
+    pub fn package_failed(&mut self, avatar_id: &str) {
+        self.requested.remove(avatar_id);
+    }
+
+    /// The identifiers of the library.
+    pub fn library_ids(&self) -> Vec<String> {
+        self.avatars.iter().map(|a| a.avatar_id.clone()).collect()
     }
 
     pub fn forget(&mut self, workspace_id: &str) {

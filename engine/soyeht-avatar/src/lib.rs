@@ -53,10 +53,10 @@ pub use eye_frame::eye_frame;
 pub use mesh::{Layer, composite};
 pub use mouth::Mouth;
 pub use package::{
-    AssetInfo, Atlas, Chest, EYE_IDS, ErrorKind, FORMAT, FileDecl, MAX_DOCUMENT_BYTES,
-    MAX_FILE_BYTES, MAX_FILES, MAX_SIDE, MAX_TOTAL_BYTES, MeshPart, MouthModel, Package,
-    PackageError, PartKind, Patch, Region, ShapeMesh, Size, VERSION, Warp, package_hash,
-    plain_png_path, png_size,
+    AssetInfo, Atlas, Chest, DOCUMENT, EYE_IDS, Entry, ErrorKind, FORMAT, FetchError, FileDecl,
+    MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_SIDE, MAX_TOTAL_BYTES, MeshPart, MouthModel,
+    Package, PackageError, PartKind, Patch, Region, ShapeMesh, Size, VERSION, Warp, check_file,
+    check_listing, package_hash, plain_png_path, png_size, sha256_hex,
 };
 pub use params::{MorphWeights, Params, Shape, weights_from_params};
 pub use phoneme::{Kind, Phoneme};

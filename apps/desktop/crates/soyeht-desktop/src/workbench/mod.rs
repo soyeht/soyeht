@@ -22,7 +22,7 @@ use crate::{
 };
 use gpui::{Context, FocusHandle, Task, actions};
 use soyeht_client::{
-    Command, Engine, Event, State, diagnostics, login_start::LoginStart, loops,
+    Command, Engine, Event, PackageOutcome, State, diagnostics, login_start::LoginStart, loops,
     screen::TerminalScreen, state::problem::kind, update::Updates,
 };
 use soyeht_platform::log::Failure;
@@ -246,6 +246,11 @@ impl Workbench {
         for event in events {
             if let Event::PromptReturned(returned) = &event {
                 crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
+            }
+            if let Event::AvatarPackage(report) = &event
+                && report.outcome == PackageOutcome::Kept
+            {
+                self.panes.face_changed(&report.avatar_id);
             }
             repaint |= self.state.changes_view(&event);
             let effects = self.state.apply(event);

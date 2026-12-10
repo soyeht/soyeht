@@ -121,7 +121,8 @@ Each layer depends only on the layers listed above it.
    (ADR 0166), `engine/soyeht-avatar`; its `avatar` module is the stage view, which has the picture
    drawn on a background thread by `soyeht-avatar-raster`, a crate of its own with no window (the
    package folder and the software rasteriser, optimised in debug builds too). Its
-   `soyeht-client` crate holds the connection and state (the local socket and, for a paired device,
+   `soyeht-client` crate holds the connection and state (and the avatar packages fetched from the engine and kept
+   for the avatar panes, `avatar_package`, contract 19 section 8; the local socket and, for a paired device,
    the WebSocket, the pairing and the check of the engine's proof: its `device` module, which the
    Android core uses; and the web host the engine's agents
    read a web pane through), `soyeht-webview` the system web view (WebKitGTK on Linux, loaded at
