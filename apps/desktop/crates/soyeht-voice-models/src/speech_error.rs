@@ -50,21 +50,20 @@ impl SpeechModelError {
 
 impl fmt::Display for SpeechModelError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(help) = self.help() {
-            return help.fmt(formatter);
-        }
-        formatter.write_str(match self {
+        let plain = match self {
+            // Its sentence is its `Help`'s.
+            Self::RuntimeLibrary => return fmt::Display::fmt(&Help::RuntimeLibrary, formatter),
             Self::Files => {
                 "The files of the speech model are missing or are not the ones expected."
             }
             Self::Runtime => "The ONNX Runtime is not installed, or cannot be loaded.",
-            Self::RuntimeLibrary => "",
             Self::Load => "The speech model could not be loaded.",
             Self::Run => "The speech model did not run.",
             Self::Cancelled => "The speech model was told to stop.",
             Self::NothingToSay => "There is nothing to say.",
             Self::NoVoice => "No voice is available for this language.",
-        })
+        };
+        formatter.write_str(plain)
     }
 }
 
