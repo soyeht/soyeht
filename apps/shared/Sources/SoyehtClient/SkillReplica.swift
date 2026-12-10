@@ -87,12 +87,16 @@ extension EngineClient {
         event.scope == .user || $0 == event.workspaceId
       }
       for key in keys {
-        perform { try await self.loadSkills(workspaceId: key.isEmpty ? nil : key) }
+        performUnrequested(kind: "skills_changed", key: key) {
+          try await self.loadSkills(workspaceId: key.isEmpty ? nil : key)
+        }
       }
     case .paneCommandsChanged:
       let event = try params.decoded(PaneCommandsChangedEvent.self)
       guard slashSources.commands[event.paneId] != nil else { return }
-      perform { try await self.loadCommands(paneId: event.paneId) }
+      refresh(onPane: event.paneId, kind: "commands_changed") {
+        try await self.loadCommands(paneId: event.paneId)
+      }
     default:
       break
     }

@@ -92,18 +92,35 @@ extension EngineClient {
 
   /// Settles the failure of a load nobody asked for. A failure that says the connection failed (a
   /// request whose deadline passed, a connection that was lost, a line of requests that is full:
-  /// `ClientFailure.isTransient`) is
-  /// logged, once for each `kind` and `key` in a run, and never shown: a modal over the window
-  /// takes the keys of the person typing (the Return that was to send a prompt dismisses it),
-  /// `connectionText` already shows the connection and the app reconnects, and the next event
-  /// or connection loads it again. Any other failure is shown, as it was.
-  func settleUnrequested(_ error: any Error, kind: String, key: String) {
+  /// `ClientFailure.isTransient`) is logged, once for each `kind`, `key` and kind of failure in a
+  /// run, and never shown: a modal over the window takes the keys of the person typing (the Return
+  /// that was to send a prompt dismisses it), `connectionText` already shows the connection and the
+  /// app reconnects, and the next event or connection loads it again. Any other failure is shown,
+  /// as it was.
+  ///
+  /// Nothing retries a load that failed this way while the connection stays up, so a pane whose
+  /// read it was (`rereading`) is marked stale: the next view of it, or its next event, reads it
+  /// again.
+  func settleUnrequested(
+    _ error: any Error, kind: String, key: String, rereading paneId: String? = nil
+  ) {
     guard let failure = error as? ClientFailure, failure.isTransient else {
       problem = error.localizedDescription
       return
     }
-    ClientDiagnostics.reportOnce("unrequested_\(kind)_failed", key: key, error: failure)
+    ClientDiagnostics.reportOnce(
+      "unrequested_\(kind)_failed", key: key + "\u{0}" + failure.kindName, error: failure)
     quietFailures += 1
+    if let paneId { agentPanes.markStale(paneId) }
+  }
+
+  /// Runs a load that an engine event started, without waiting for it: a failure settles as above.
+  func performUnrequested(
+    kind: String, key: String, _ action: @escaping @MainActor () async throws -> Void
+  ) {
+    Task {
+      do { try await action() } catch { settleUnrequested(error, kind: kind, key: key) }
+    }
   }
 
   /// Runs a refresh of a pane that nobody asked for, without waiting for it: a failure settles as
@@ -111,13 +128,14 @@ extension EngineClient {
   /// With `coalescing`, refreshes with the same key do not pile up: one runs, and one more waits
   /// for it and reads what the engine holds then (`ReadFlights`).
   func refresh(
-    onPane paneId: String, coalescing key: String? = nil,
-    _ action: @escaping @MainActor () async throws -> Void
+    onPane paneId: String, kind: String = "pane_refresh", rereading: Bool = false,
+    coalescing key: String? = nil, _ action: @escaping @MainActor () async throws -> Void
   ) {
     let load: @MainActor () async -> Void = { [self] in
       do { try await action() } catch {
         if !absorbMissingPane(paneId, error) {
-          settleUnrequested(error, kind: "pane_refresh", key: paneId)
+          settleUnrequested(
+            error, kind: kind, key: paneId, rereading: rereading ? paneId : nil)
         }
       }
     }
@@ -132,14 +150,16 @@ extension EngineClient {
   func refreshAgent(_ paneId: String, replacing: Bool = false) {
     let kind = replacing ? "replace" : "merge"
     refresh(
-      onPane: paneId, coalescing: "\(RequestMethod.paneTranscript.rawValue):\(kind):\(paneId)"
+      onPane: paneId, rereading: true,
+      coalescing: "\(RequestMethod.paneTranscript.rawValue):\(kind):\(paneId)"
     ) { try await self.loadAgentPane(paneId, replacing: replacing) }
   }
 
   func refreshAgentQueue(_ paneId: String) {
-    refresh(onPane: paneId, coalescing: "\(RequestMethod.paneQueueList.rawValue):\(paneId)") {
-      try await self.loadAgentQueue(paneId)
-    }
+    refresh(
+      onPane: paneId, kind: "queue_refresh", rereading: true,
+      coalescing: "\(RequestMethod.paneQueueList.rawValue):\(paneId)"
+    ) { try await self.loadAgentQueue(paneId) }
   }
 
   /// The beat that says the person is typing in this pane (the engine holds an agent's queue while

@@ -22,7 +22,7 @@ struct SoyehtPhoneApp: App {
         .task { model.resume() }
         .onChange(of: phase) { _, phase in
           if phase == .active { model.resume() }
-          if phase == .background { model.client?.stop() }
+          if phase == .background, !model.watch.hasSessions { model.client?.stop() }
         }
         .onChange(of: model.client?.connectionRevision) {
           // Asked once the paired Mac is reachable, never at launch.

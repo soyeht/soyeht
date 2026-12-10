@@ -68,6 +68,8 @@ pub struct Prefs {
     pub skill_form: Option<SkillForm>,
     /// The skill whose deletion waits for a second press.
     pub skill_to_delete: Option<String>,
+    /// The cloud provider forms of the Voice panel.
+    pub(crate) cloud: crate::cloud_form::CloudUi,
 }
 
 /// How wide the sheet of Preferences is in a window of `window` points: as wide as the Mac's,
@@ -123,6 +125,7 @@ impl Workbench {
     }
 
     pub(crate) fn begin_prefs(&mut self, cx: &mut Context<Self>) {
+        self.prefs.cloud = crate::cloud_form::CloudUi::default();
         self.send(Command::LoadHarnesses { rescan: false });
         let harnesses: Vec<String> = self
             .state
@@ -149,6 +152,10 @@ impl Workbench {
     }
 
     pub(crate) fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        // Choosing the panel that is open keeps what is half typed in it.
+        if self.prefs.section != Some(section) {
+            self.prefs.cloud = crate::cloud_form::CloudUi::default();
+        }
         self.prefs.section = Some(section);
         self.prefs.status_open = None;
         self.prefs.mode_menu = None;

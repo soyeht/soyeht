@@ -181,7 +181,9 @@ extension EngineClient {
 
   private func scheduleTaskRefresh(workspaceId: String, taskId: String) {
     guard connected else { return }
-    perform { try await self.loadTask(workspaceId: workspaceId, taskId: taskId) }
+    performUnrequested(kind: "task_refresh", key: taskId) {
+      try await self.loadTask(workspaceId: workspaceId, taskId: taskId)
+    }
   }
 
   private func loadTask(workspaceId: String, taskId: String) async throws {

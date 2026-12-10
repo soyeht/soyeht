@@ -254,7 +254,7 @@ extension EngineClient {
       } catch {
         if absorbMissingPane(paneId, error) { continue }
         if connected && connectionRevision == revision {
-          settleUnrequested(error, kind: "pane_hydration", key: paneId)
+          settleUnrequested(error, kind: "pane_hydration", key: paneId, rereading: paneId)
         }
       }
     }
