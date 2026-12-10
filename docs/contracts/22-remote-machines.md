@@ -2,9 +2,10 @@
 
 Status: v1, specified. Decisions: ADR 0178 (a window shows several engines), ADR 0179 (a Linux server is
 reached through the person's SSH), ADR 0180 (a computer pairs with another computer's engine as a
-device). What is built: the wire fields of section 6, their generated types and their vectors. Nothing
-else of this contract is built yet; each section says which slice builds it, and section 9 lists the
-slices.
+device). What is built: the wire fields of section 6, their generated types and their vectors, and
+the engine's side of them (it names its machine, answers about the logout, and keeps the kind of a
+device). Nothing else of this contract is built yet; each section says which slice builds it, and
+section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -109,8 +110,7 @@ the route makes that no wider.
 
 ## 5. The `paired` route for a computer
 
-Built in slices F3 to F5, with the kind of device stored by the engine in the slice that changes its
-store.
+Built in slices F3 to F5. The engine already keeps the kind a device sends.
 
 A computer pairs with a remote engine exactly as a phone does (contract 08, section 2.2): the remote
 Mac opens the pairing window in its signed app and shows the link, the computer takes the link as
@@ -149,7 +149,15 @@ sends only these.
 A client reads `keepsRunningAfterLogout` after it connects to a remote engine and when the machine is
 added. When it is `false` the client says that the programs on that machine stop when the person logs
 out of it, with the command that changes it there. The engine finds the answer out of the Core lock
-(ADR 0079) and never blocks `engine.status` on it.
+(ADR 0079) and never blocks `engine.status` on it: it reads it when it starts and every minute after,
+because an administrator can change it while the engine runs.
+
+On Linux the engine answers only when a systemd user manager started it, as its login service does
+(`soyeht_platform::session`): `true` when the account lingers, `false` when it does not. An engine
+that a login session started by hand gives no answer, because what becomes of it at the logout is a
+setting of that system this does not read. The engine reads its machine once, before it accepts a
+connection, so the first `welcome` names it; a system whose user database does not answer within
+two seconds leaves the machine unnamed for that run.
 
 ## 7. What a client must not assume of a remote engine
 

@@ -30,6 +30,7 @@ pub mod launch;
 mod listeners;
 mod lock_usage;
 pub mod log_rotation;
+mod machine;
 #[cfg(feature = "test-hooks")]
 mod measuring;
 pub mod model;

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use soyeht_platform::log;
 use soyeht_protocol::{
-    Device, DevicePairDecideParams, DevicePairDecideResult, DevicePairPending,
+    Device, DeviceKind, DevicePairDecideParams, DevicePairDecideResult, DevicePairPending,
     DevicePairRequestedDraft, DevicePairStartParams, DevicePairStartResult, DevicePairedDraft,
     DeviceRevokeParams, DeviceRevokeResult, DeviceRevokedDraft, PairBeginParams, PairBeginResult,
     PairProveParams, PairProveResult, PairResultEvent, Role, event, limits, method, pairing_link,
@@ -47,6 +47,10 @@ pub(crate) struct Pending {
     /// That node's name, shown in the notice of a device added.
     #[serde(default)]
     node_name: Option<String>,
+    /// What the device said it is in `pair.begin` (contract 22, section 5); a request kept by an
+    /// engine from before the field has none.
+    #[serde(default)]
+    kind: Option<DeviceKind>,
 }
 
 /// The calls `device_request` serves: who may control this computer, and what a person is told of
@@ -144,7 +148,7 @@ impl Core {
                     request_id: pending.id,
                     device_name: pending.name,
                     fingerprint: auth::fingerprint(&public),
-                    device_kind: None,
+                    device_kind: pending.kind,
                     expires_at,
                 });
             }
@@ -206,8 +210,7 @@ impl Core {
             device_name: name,
             device_public_key: key,
             idempotency_key: idem,
-            // Read and kept from the slice that stores a device's kind (contract 22, section 5).
-            device_kind: _,
+            device_kind: kind,
         } = begin;
         let public = auth::public_key(&key).map_err(|error| errors::invalid(error.to_string()))?;
         let scope = format!("pair:{}", auth::fingerprint(&public));
@@ -253,6 +256,7 @@ impl Core {
             expires,
             node: admitted.map(|admitted| admitted.node.id.clone()),
             node_name: admitted.and_then(|admitted| admitted.node.name.clone()),
+            kind,
         };
         let now = self.now_unix();
         // Signed here and kept in the receipt: a replay answers with the same proof.
@@ -319,7 +323,7 @@ impl Core {
                 request_id: id.clone(),
                 device_name: pending.name.clone(),
                 fingerprint: auth::fingerprint(&public),
-                device_kind: None,
+                device_kind: pending.kind.clone(),
             })?]
         };
         let result = model::to_value(&PairProveResult {
@@ -352,13 +356,12 @@ impl Core {
         self.pairing.address = update
             .pair_address
             .map_or_else(|| loopback.to_string(), |address| address.to_string());
-        if self.reachability == update.reachability {
+        if !self.host.reach(update.reachability) {
             return Ok(());
         }
-        self.reachability = update.reachability;
         self.transient_event(
             event::ENGINE_REACHABILITY_CHANGED,
-            model::to_value(&self.reachability)?,
+            model::to_value(self.host.reachability())?,
         )
     }
 
@@ -522,7 +525,7 @@ impl Core {
                 pairing_gate::confirm_tailnet(self)?;
             }
         }
-        result.reachability = Some(self.reachability.clone());
+        result.reachability = Some(self.host.reachability().clone());
         let change = pairing_gate::tailnet_change(self);
         result.tailnet_changed = change.is_some().then_some(true);
         (result.tailnet_name, result.tailnet_pin) = match change {
@@ -609,8 +612,7 @@ impl Core {
                 name: pending.name.clone(),
                 fingerprint: auth::fingerprint(&public),
                 revoked: false,
-                // Kept from `pair.begin` from the slice that stores it (contract 22, section 5).
-                kind: None,
+                kind: pending.kind.clone(),
                 // Where the person's code is asked for, a device is dated and named for where it
                 // came from, so that adding one is not silent (ADR 0164). The Mac writes neither.
                 added_at: asks_for_code
