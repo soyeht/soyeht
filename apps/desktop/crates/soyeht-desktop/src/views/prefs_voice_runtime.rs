@@ -144,6 +144,20 @@ fn installed(runtime: &RuntimeRow, palette: &'static Palette, cx: &mut Context<W
         .child(confirm)
 }
 
+/// Something is wrong with the runtime: why, in the danger color, and what repairs it, the offer with its
+/// button.
+fn broken(
+    why: &str,
+    (line, label, role): (&str, &'static str, Role),
+    runtime: &RuntimeRow,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Div {
+    let said = caption(why, palette.danger());
+    let repair = offer(line, label, role, runtime, palette, cx);
+    column().gap(px(space::X6)).child(said).child(repair)
+}
+
 /// A folder that will not load: the loader's sentence, and an Install that repairs it.
 fn repair(
     sentence: &str,
@@ -151,18 +165,15 @@ fn repair(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
-    let line = format!("It cannot be used: {sentence}.");
-    column()
-        .gap(px(space::X6))
-        .child(caption(&line, palette.danger()))
-        .child(offer(
-            "Install takes out what does not belong, and fetches the runtime again only if it must.",
-            "Install",
-            Role::Primary,
-            runtime,
-            palette,
-            cx,
-        ))
+    let line =
+        "Install takes out what does not belong, and fetches the runtime again only if it must.";
+    broken(
+        &format!("It cannot be used: {sentence}."),
+        (line, "Install", Role::Primary),
+        runtime,
+        palette,
+        cx,
+    )
 }
 
 /// An install that ended badly: why, and a Retry.
@@ -172,15 +183,11 @@ fn failed(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
-    column()
-        .gap(px(space::X6))
-        .child(caption(reason, palette.danger()))
-        .child(offer(
-            &runtime.offer,
-            "Retry",
-            Role::Secondary,
-            runtime,
-            palette,
-            cx,
-        ))
+    broken(
+        reason,
+        (&runtime.offer, "Retry", Role::Secondary),
+        runtime,
+        palette,
+        cx,
+    )
 }

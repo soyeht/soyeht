@@ -95,14 +95,14 @@ impl Runtime {
     }
 
     fn offer(&self) -> String {
-        match soyeht_onnx_runtime::pinned() {
-            Ok(pinned) => format!(
-                "Not installed. Downloads {} from {}.",
-                size_line(pinned.download_bytes()),
-                host_of(pinned.download_url())
-            ),
-            Err(_) => "Not available on this system.".to_owned(),
-        }
+        let Ok(pinned) = soyeht_onnx_runtime::pinned() else {
+            return "Not available on this system.".to_owned();
+        };
+        format!(
+            "Not installed. Downloads {} from {}.",
+            size_line(pinned.download_bytes()),
+            host_of(pinned.download_url())
+        )
     }
 
     fn standing(&self) -> Standing {
