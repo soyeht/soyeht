@@ -42,9 +42,9 @@ use std::{
 
 const ENGINE_PROGRAM: &str = "soyeht-engine";
 const SUPERVISOR_PROGRAM: &str = "soyeht-ptyd";
-/// Serialises the windows that start an engine. It lives in the data directory, next to the
-/// engine's own `engine.lock`.
-const LOCK_NAME: &str = "desktop-start.lock";
+/// Serialises the programs that start an engine. It lives in the data directory, next to the
+/// engine's own `engine.lock`, and the bridge of the `ssh` route takes the same one.
+const LOCK_NAME: &str = soyeht_protocol::data_directory::START_LOCK;
 /// How often a start looks at whether the engine answers, and how many looks it takes before it
 /// gives up: 30 seconds, which a release engine on a busy host does not use.
 const POLL_MS: u64 = 100;

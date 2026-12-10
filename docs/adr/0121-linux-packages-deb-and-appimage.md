@@ -83,8 +83,14 @@ pane). The tools the Setup page lists as required (`git`, `nodejs`, `npm`) are `
 the window opens without them, and a machine may have them in another form. `curl` stays in
 `Depends`: the window runs it for the update check (ADR 0122) and the engine's usage host runs
 it. The libraries the window links (`libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`) come from
-the first rule. The AppImage bundles no library: the graphics stack and the web view must be
-the machine's own, and the notes in `docs/platforms.md` list them.
+the first rule. The sound library of the voice (`libasound.so.2`, linked by the window since ADR 0174) is
+`libasound2t64 | libasound2` there: the first name is Ubuntu 24.04's and every newer release's, the second the older
+ones. The AppImage bundles no library: the graphics stack, the web view and the sound library must be
+the machine's own, and the notes in `docs/platforms.md` list them. A program whose library is missing does not
+start, and an AppImage opened from a menu has no terminal to say so, so `AppRun` asks `ldd` about the window before
+it starts it and, when `libasound.so.2` is missing, says which package to install for the distribution
+(`os-release` `ID` and `ID_LIKE`) on the terminal and in a dialog (`zenity`, `kdialog` or `notify-send`, whichever the
+session has), then stops.
 
 **Portability is the build base.** A binary needs at least the glibc of the machine that built
 it. The script refuses a build that needs more than `--max-glibc` (default 2.35, Ubuntu 22.04), so

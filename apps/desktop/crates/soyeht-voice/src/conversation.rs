@@ -6,7 +6,7 @@
 //! here.
 
 use crate::{
-    Face, ReplyDiff, SpeechGate, VoiceTurnPhase,
+    Face, Help, Remedy, ReplyDiff, SpeechGate, System, VoiceTurnPhase,
     pane::{Mode, face, mode, prompt_for},
 };
 use soyeht_protocol::{TranscriptKind, TranscriptMessage, TranscriptRole};
@@ -67,6 +67,15 @@ pub trait VoiceSession {
     fn phase(&self) -> VoiceTurnPhase;
     /// Why the last thing failed, until the next turn starts.
     fn failure(&self) -> Option<String>;
+    /// What the person can do about `failure`, when there is something.
+    fn help(&self) -> Option<Help> {
+        None
+    }
+    /// The two together, read at one moment: a failure that arrives between two reads must not lose
+    /// its help.
+    fn failure_and_help(&self) -> (Option<String>, Option<Help>) {
+        (self.failure(), self.help())
+    }
     /// The sentence that plays, or none.
     fn heard(&self) -> Option<StageVoice>;
     /// What happened since the last call.
@@ -131,6 +140,8 @@ pub struct Conversation {
     diff: ReplyDiff,
     gate: SpeechGate,
     notice: Option<String>,
+    /// What the person can do about `notice`, when there is something: its button follows from it.
+    notice_help: Option<Help>,
     /// The engine did not take a message: shown until the next turn begins, whatever the session
     /// does meanwhile.
     refusal: Option<String>,
@@ -163,6 +174,7 @@ impl Conversation {
             diff: ReplyDiff::default(),
             gate: SpeechGate::default(),
             notice: None,
+            notice_help: None,
             refusal: None,
             spoken: Vec::new(),
             face: Face::Idle,
@@ -191,6 +203,20 @@ impl Conversation {
         self.refusal.as_deref().or(self.notice.as_deref())
     }
 
+    /// The button that goes with the notice, when the notice is a failure the person can fix in a
+    /// page of the system's settings or at an official download (`guidance`).
+    pub fn remedy(&self) -> Option<Remedy> {
+        self.remedy_on(System::current())
+    }
+
+    pub(crate) fn remedy_on(&self, system: System) -> Option<Remedy> {
+        // A refusal of the engine, which the notice puts before the voice's own, has no button.
+        if self.refusal.is_some() {
+            return None;
+        }
+        self.notice_help.and_then(|help| help.remedy(system))
+    }
+
     /// The avatar's voice as the stage hears it now.
     pub fn heard(&self) -> Option<StageVoice> {
         self.voice.as_ref().and_then(|voice| voice.heard())
@@ -204,6 +230,7 @@ impl Conversation {
         }
         self.voice_on = !self.voice_on;
         self.notice = None;
+        self.notice_help = None;
         self.refusal = None;
         self.reconcile()
     }
@@ -385,6 +412,7 @@ impl Conversation {
         };
         if let Err(reason) = started {
             self.notice = Some(reason);
+            self.notice_help = None;
             self.end_voice();
             steps.extend(self.settle());
         }
@@ -418,9 +446,11 @@ impl Conversation {
         let Some(voice) = &self.voice else {
             return;
         };
-        let (phase, failure) = (voice.phase(), voice.failure());
+        let phase = voice.phase();
+        let (failure, help) = voice.failure_and_help();
         if self.mode != Mode::Off {
             self.notice = failure.clone();
+            self.notice_help = help;
         }
         if !self.started {
             return;
@@ -429,6 +459,7 @@ impl Conversation {
             self.ran_once = true;
         } else if self.ran_once || failure.is_some() {
             self.notice = failure;
+            self.notice_help = help;
             self.end_voice();
             steps.extend(self.settle());
         }
