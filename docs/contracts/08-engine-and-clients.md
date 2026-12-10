@@ -311,15 +311,20 @@ without them push is off. Still to come: `task.moved` to “your turn”,
 
 **2.4 Role matrix** (who may do what):
 
-A paired device (`human_device`, iPhone or iPad) is a full remote control of
+A paired device (`human_device`: an iPhone, an iPad, an Android phone or tablet,
+or a computer, ADR 0180) is a full remote control of
 the Mac by owner decision on 2026-09-26: it has exactly the powers of
 `human_local`. Pairing is what protects the Mac: a device must be approved on
 the Mac (§2.2) and sign every `hello` with its key (§2.1); an unpaired, unsigned
 or revoked connection gets nothing. Two differences are about where code runs,
 not about permission: only the local Mac app may register as the web host,
 and pane-state experiment data is recorded only in the signed Mac app.
+The engine takes the `web_host` capability from any local human connection, and
+a client that reached the engine through `soyeht connect` from another computer
+is one: such a client does not send the capability, and answers `web.command`
+only from the engine of its own computer (contract 22, section 7).
 
-| Operation | human_local | human_device (iPhone, iPad) | agent (pane MCP) | chief |
+| Operation | human_local | human_device (a paired device) | agent (pane MCP) | chief |
 |---|---|---|---|---|
 | view everything in the workspace | yes | yes | own task/pane only | yes |
 | `pane.input` (type into raw terminal) | yes | yes | no | no |

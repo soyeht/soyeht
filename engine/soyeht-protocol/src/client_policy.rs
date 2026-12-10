@@ -13,8 +13,8 @@ pub const APPLY_BUDGET_MS: u64 = 4;
 pub const DIAGNOSTICS_MS: u64 = 30000;
 pub const COPIED_FEEDBACK_MS: u64 = 1500;
 pub const SERVICE_COMMAND_MS: u64 = 60000;
-pub const SSH_CONNECT_MS: u64 = 10000;
-pub const SSH_ALIVE_MS: u64 = 15000;
+pub const BRIDGE_START_MS: u64 = 20000;
+pub const BRIDGE_GREETING_MS: u64 = 45000;
 pub const WEB_READ_SETTLE_POLL_MS: u64 = 80;
 pub const WEB_READ_DEADLINE_SHARE: f64 = 0.8;
 pub const TERMINAL_INPUT_CHUNK_BYTES: usize = 16384;
@@ -38,7 +38,7 @@ pub const CAPS_INCOMING_QUEUE_BYTES: usize = 33554432;
 pub const CAPS_REQUEST_WINDOWS: usize = 2;
 pub const CAPS_REQUESTS_IN_FLIGHT: usize = 2;
 pub const CAPS_SERVICE_REPORT_BYTES: usize = 65536;
-pub const CAPS_SSH_ALIVE_MISSES: usize = 4;
+pub const CAPS_BRIDGE_PREAMBLE_BYTES: usize = 65536;
 pub const PAGE_SIZE_QUEUE: u32 = 64;
 pub const PAGE_SIZE_HARNESSES: u32 = 64;
 pub const PAGE_SIZE_MODELS: u32 = 64;
@@ -132,6 +132,36 @@ pub const PAIRING_CODE_TITLE: &str = "Type this code on your computer";
 pub const PAIRING_CODE_INSTRUCTION: &str = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:";
 pub const PAIRING_CODE_MISMATCH: &str = "If it shows another one, or none, tap Cancel.";
 pub const PAIRING_CODE_REFUSED: &str = "The code was not accepted. Start again on the computer.";
+pub const MACHINE_NEEDS_LOGIN: &str = "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.";
+pub const MACHINE_HOST_KEY: &str = "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.";
+pub const MACHINE_NOT_INSTALLED: &str = "Soyeht is not installed on this machine.";
+pub const MACHINE_NOT_REGISTERED: &str =
+    "Soyeht is installed on this machine but not set up to start. Run this there once:";
+pub const MACHINE_NOT_REGISTERED_COMMAND: &str = "soyeht service install";
+pub const MACHINE_NOT_STARTED: &str = "Soyeht's engine did not start on this machine.";
+pub const MACHINE_REFUSED: &str = "Soyeht's engine on this machine refused the connection.";
+pub const MACHINE_VERSION: &str =
+    "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.";
+pub const MACHINE_UNREACHABLE: &str = "This machine cannot be reached. Soyeht keeps trying.";
+pub const MACHINE_NOT_SOYEHT: &str = "This machine answered with something that is not Soyeht.";
+pub const MACHINE_ENGINE_CHANGED: &str = "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.";
+pub const MACHINE_ENGINE_CHANGED_CONFIRM: &str = "Use this machine";
+pub const MACHINE_SAME_ENGINE: &str = "This is the same Soyeht as another machine in your list.";
+pub const MACHINE_LINGER_WARNING: &str = "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:";
+pub const MACHINE_LINGER_COMMAND: &str = "sudo loginctl enable-linger \"$USER\"";
+pub const MACHINE_REVOKED: &str =
+    "This computer's access to this machine was revoked there. Pair again to use it.";
+pub const MACHINE_NOT_PAIRED_ENGINE: &str =
+    "The engine that answered is not the one this computer paired with. Soyeht keeps trying.";
+pub const MACHINE_NO_TAILNET: &str = "Tailscale is not connected on this computer.";
+pub const MACHINE_SIGNED_APP_ONLY: &str = "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.";
+pub const MACHINE_NO_WEB_PANE: &str =
+    "A web pane opens on the machine itself. This window cannot show one from another machine yet.";
+pub const MACHINE_LOCAL_ADDRESS: &str = "This address is on that machine, not on this computer.";
+pub const MACHINE_REMOVE_STILL_LISTED: &str =
+    "This computer stays in that machine's list of devices until it is revoked there.";
+pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
+    "After you remove it, this computer cannot pair with that machine again for 24 hours.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";
 pub const CLIENT_NAME_IPHONE: &str = "iphone";
@@ -238,6 +268,12 @@ pub const WATCH_PROMPTS_REMEMBERED: u64 = 16;
 pub const WATCH_FACE_FILES_MAX: u64 = 65;
 pub const WATCH_FACE_BYTES: usize = 9437184;
 pub const WATCH_FACE_PATH_BYTES: usize = 96;
+pub const REMOTE_SSH_CONNECT_SECONDS: u64 = 10;
+pub const REMOTE_SSH_ALIVE_SECONDS: u64 = 15;
+pub const REMOTE_SSH_ALIVE_MISSES: u64 = 4;
+pub const REMOTE_BRIDGE_GREETING: &str = "soyeht-connect 1";
+pub const REMOTE_BRIDGE_COMMAND: &str =
+    "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'";
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

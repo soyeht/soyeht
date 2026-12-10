@@ -1,0 +1,818 @@
+{
+  "description": "The ssh route to a remote machine (contract 22, section 4): which texts are a target, the arguments a client gives ssh for each (after the program), where the bridge's greeting is in what the client reads, and what an end of the route means. Written by contracts/ssh_route_vectors.py for the values of x-clientPolicy.remote.",
+  "policy": "x-clientPolicy.remote",
+  "options": [
+    "-T",
+    "-e",
+    "none",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "RemoteCommand=none",
+    "-o",
+    "ControlPath=none",
+    "-o",
+    "ClearAllForwardings=yes",
+    "-o",
+    "ForwardAgent=no",
+    "-o",
+    "ForwardX11=no",
+    "-o",
+    "PermitLocalCommand=no",
+    "-o",
+    "LogLevel=ERROR",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=4"
+  ],
+  "command": "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'",
+  "greeting": "soyeht-connect 1",
+  "targets": [
+    {
+      "text": "gpu-box",
+      "user": null,
+      "host": "gpu-box",
+      "port": null,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        "gpu-box",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "ana@gpu-box",
+      "user": "ana",
+      "host": "gpu-box",
+      "port": null,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        "ana@gpu-box",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "ana@gpu-box.example.org:2222",
+      "user": "ana",
+      "host": "gpu-box.example.org",
+      "port": 2222,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "-p",
+        "2222",
+        "--",
+        "ana@gpu-box.example.org",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "10.0.0.7",
+      "user": null,
+      "host": "10.0.0.7",
+      "port": null,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        "10.0.0.7",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "deploy_1@10.0.0.7:22",
+      "user": "deploy_1",
+      "host": "10.0.0.7",
+      "port": 22,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "-p",
+        "22",
+        "--",
+        "deploy_1@10.0.0.7",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "build.server_2",
+      "user": null,
+      "host": "build.server_2",
+      "port": null,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        "build.server_2",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "[2001:db8::7]",
+      "user": null,
+      "host": "2001:db8::7",
+      "port": null,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        "2001:db8::7",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "ana@[2001:db8::7]:2222",
+      "user": "ana",
+      "host": "2001:db8::7",
+      "port": 2222,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "-p",
+        "2222",
+        "--",
+        "ana@2001:db8::7",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "[fe80::1%en0]",
+      "user": null,
+      "host": "fe80::1%en0",
+      "port": null,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        "fe80::1%en0",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "box:65535",
+      "user": null,
+      "host": "box",
+      "port": 65535,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "-p",
+        "65535",
+        "--",
+        "box",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+      "user": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "host": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+      "port": null,
+      "arguments": [
+        "-T",
+        "-e",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+        "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+      ]
+    }
+  ],
+  "refused": [
+    {
+      "text": "",
+      "why": "empty"
+    },
+    {
+      "text": " ",
+      "why": "a blank"
+    },
+    {
+      "text": "gpu box",
+      "why": "a blank"
+    },
+    {
+      "text": "gpu-box ",
+      "why": "a blank"
+    },
+    {
+      "text": "gpu\tbox",
+      "why": "a control character"
+    },
+    {
+      "text": "gpu-box\n",
+      "why": "a control character"
+    },
+    {
+      "text": "gpu\u0000box",
+      "why": "a control character"
+    },
+    {
+      "text": "-oProxyCommand=id",
+      "why": "starts with a hyphen"
+    },
+    {
+      "text": "-l",
+      "why": "starts with a hyphen"
+    },
+    {
+      "text": "ana@-gpu-box",
+      "why": "a host that starts with a hyphen"
+    },
+    {
+      "text": "-ana@gpu-box",
+      "why": "starts with a hyphen"
+    },
+    {
+      "text": "@gpu-box",
+      "why": "an empty user"
+    },
+    {
+      "text": "ana@",
+      "why": "an empty host"
+    },
+    {
+      "text": "ana@bia@gpu-box",
+      "why": "two users"
+    },
+    {
+      "text": "ana:secret@gpu-box",
+      "why": "a character a user name does not have"
+    },
+    {
+      "text": "gpu-box:",
+      "why": "an empty port"
+    },
+    {
+      "text": "gpu-box:0",
+      "why": "a port out of range"
+    },
+    {
+      "text": "gpu-box:65536",
+      "why": "a port out of range"
+    },
+    {
+      "text": "gpu-box:22:22",
+      "why": "two ports"
+    },
+    {
+      "text": "gpu-box:ssh",
+      "why": "a port that is not a number"
+    },
+    {
+      "text": "gpu-box:+22",
+      "why": "a port that is not a number"
+    },
+    {
+      "text": "ssh://ana@gpu-box",
+      "why": "an address form this version does not take"
+    },
+    {
+      "text": "2001:db8::7",
+      "why": "an IPv6 address outside brackets"
+    },
+    {
+      "text": "[2001:db8::7",
+      "why": "an open bracket"
+    },
+    {
+      "text": "[gpu-box]",
+      "why": "brackets around a name"
+    },
+    {
+      "text": "gpu-box;id",
+      "why": "a character a host does not have"
+    },
+    {
+      "text": "gpu-box$(id)",
+      "why": "a character a host does not have"
+    },
+    {
+      "text": "gpu-box/path",
+      "why": "a character a host does not have"
+    },
+    {
+      "text": ".gpu-box",
+      "why": "a host that starts with a dot"
+    },
+    {
+      "text": "gpu\u202ebox",
+      "why": "a character that hides text"
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@gpu-box",
+      "why": "a user that is too long"
+    },
+    {
+      "text": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+      "why": "a host that is too long"
+    }
+  ],
+  "greetings": [
+    {
+      "reads": "\nsoyeht-connect 1\nFRAMES",
+      "is": "bridge",
+      "frames": "FRAMES"
+    },
+    {
+      "reads": "soyeht-connect 1\nFRAMES",
+      "is": "bridge",
+      "frames": "FRAMES"
+    },
+    {
+      "reads": "Last login: Mon\nWelcome to gpu-box\n\nsoyeht-connect 1\nFRAMES",
+      "is": "bridge",
+      "frames": "FRAMES"
+    },
+    {
+      "reads": "soyeht-connect 1\r\nFRAMES",
+      "is": "bridge",
+      "frames": "FRAMES",
+      "why": "a carriage return before the line feed is not part of the line"
+    },
+    {
+      "reads": "Welcome soyeht-connect 1\n",
+      "is": "waiting",
+      "why": "the greeting is a whole line; a line that only ends with it is login text"
+    },
+    {
+      "reads": " soyeht-connect 1\n",
+      "is": "waiting",
+      "why": "a blank before it makes another line"
+    },
+    {
+      "reads": "soyeht-connect 1 \n",
+      "is": "waiting",
+      "why": "a blank after it makes another line"
+    },
+    {
+      "reads": "soyeht-connect\n",
+      "is": "waiting",
+      "why": "no version"
+    },
+    {
+      "reads": "soyeht-connect 1",
+      "is": "waiting",
+      "why": "the line has not ended"
+    },
+    {
+      "reads": "soyeht-connect 2\n",
+      "is": "version",
+      "why": "a bridge of a later version: this client is the older one"
+    },
+    {
+      "reads": "soyeht-connect 10\n",
+      "is": "version",
+      "why": "10 is not 1"
+    },
+    {
+      "reads": "soyeht-connect 01\n",
+      "is": "waiting",
+      "why": "not a version as the bridge writes one"
+    },
+    {
+      "repeats": "motd\n",
+      "times": 13108,
+      "is": "not_soyeht",
+      "why": "more than bridgePreambleBytes without a greeting"
+    }
+  ],
+  "outcomes": [
+    {
+      "afterGreeting": true,
+      "status": 0,
+      "stderr": "",
+      "reason": "ended"
+    },
+    {
+      "afterGreeting": true,
+      "status": 255,
+      "stderr": "client_loop: send disconnect: Broken pipe",
+      "reason": "ended"
+    },
+    {
+      "afterGreeting": true,
+      "status": 255,
+      "stderr": "Timeout, server gpu-box not responding.",
+      "reason": "ended"
+    },
+    {
+      "afterGreeting": true,
+      "status": 6,
+      "stderr": "",
+      "reason": "ended"
+    },
+    {
+      "afterGreeting": true,
+      "status": null,
+      "stderr": "",
+      "reason": "ended"
+    },
+    {
+      "afterGreeting": false,
+      "status": 127,
+      "stderr": "sh: 1: soyeht: not found",
+      "reason": "not_installed"
+    },
+    {
+      "afterGreeting": false,
+      "status": 127,
+      "stderr": "bash: line 1: soyeht: command not found",
+      "reason": "not_installed"
+    },
+    {
+      "afterGreeting": false,
+      "status": 126,
+      "stderr": "sh: 1: soyeht: Permission denied",
+      "reason": "not_installed"
+    },
+    {
+      "afterGreeting": false,
+      "status": 5,
+      "stderr": "",
+      "reason": "not_registered"
+    },
+    {
+      "afterGreeting": false,
+      "status": 6,
+      "stderr": "",
+      "reason": "not_started"
+    },
+    {
+      "afterGreeting": false,
+      "status": 3,
+      "stderr": "",
+      "reason": "not_started"
+    },
+    {
+      "afterGreeting": false,
+      "status": 4,
+      "stderr": "",
+      "reason": "refused"
+    },
+    {
+      "afterGreeting": false,
+      "status": 1,
+      "stderr": "unknown command",
+      "reason": "version"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "ana@gpu-box: Permission denied (publickey).",
+      "reason": "needs_login"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "ana@gpu-box: Permission denied (publickey,password,keyboard-interactive).",
+      "reason": "needs_login"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "Received disconnect from 10.0.0.7 port 22:2: Too many authentication failures",
+      "reason": "needs_login"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "Host key verification failed.",
+      "reason": "host_key"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @",
+      "reason": "host_key"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "ssh: Could not resolve hostname gpu-box: nodename nor servname provided, or not known",
+      "reason": "unreachable"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "ssh: connect to host gpu-box port 22: Connection refused",
+      "reason": "unreachable"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "ssh: connect to host gpu-box port 22: Operation timed out",
+      "reason": "unreachable"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "Connection closed by 10.0.0.7 port 22",
+      "reason": "unreachable"
+    },
+    {
+      "afterGreeting": false,
+      "status": 255,
+      "stderr": "",
+      "reason": "unreachable"
+    },
+    {
+      "afterGreeting": false,
+      "status": null,
+      "stderr": "",
+      "reason": "unreachable"
+    },
+    {
+      "afterGreeting": false,
+      "status": 0,
+      "stderr": "",
+      "reason": "not_soyeht"
+    },
+    {
+      "afterGreeting": false,
+      "status": 2,
+      "stderr": "",
+      "reason": "not_soyeht"
+    },
+    {
+      "afterGreeting": false,
+      "status": 130,
+      "stderr": "",
+      "reason": "not_soyeht"
+    }
+  ],
+  "reasons": [
+    "ended",
+    "unreachable",
+    "needs_login",
+    "host_key",
+    "not_installed",
+    "not_registered",
+    "not_started",
+    "refused",
+    "version",
+    "not_soyeht"
+  ],
+  "retried": [
+    "unreachable",
+    "ended"
+  ]
+}
