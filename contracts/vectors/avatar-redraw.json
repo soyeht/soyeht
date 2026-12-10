@@ -1,0 +1,1584 @@
+{
+  "_comment": "When a frame that the runtime stepped is drawn (docs/avatar-runtime.md, \"Which frames are drawn\"): AvatarRedraw in apps/shared (AvatarRedrawTests) and Redraw of soyeht-avatar-raster in apps/desktop (tests/redraw_vectors.rs). A step is the seconds since the step before (dt), the state, the eyes (gaze, lid, soft), the mouth (the weights of the A drawing, `mouth`, and of the LDT drawing, `mouthLdt`; the other six are 0) and the pose (rot in degrees, breath and zoom; the rest of the pose is 0, and zoom 1 is no zoom); `draw` is whether a picture is drawn for it. `slowAfter` is the time in seconds, `weightTolerance` the share of a morph weight (half a level of an 8-bit pixel). Only the idle and thinking states are drawn at the slow pace when just the pose moved, and not within `settleAfterChange` seconds of a change of state, when the head and the brows move fast to the new state.",
+  "slowAfter": 0.05,
+  "weightTolerance": 0.00196078431372549,
+  "cases": [
+    {
+      "name": "the first frame is drawn",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a frame equal to the last one drawn is not drawn again",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        }
+      ]
+    },
+    {
+      "name": "an idle pose that only sways is drawn every other step of 30 a second",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.04,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.05,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.06,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "an idle pose that only breathes is drawn every other step",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.1,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.2,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.3,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.4,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "an idle pose that only zooms is drawn every other step",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.001,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.002,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.003,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.004,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a thinking pose that only moves is drawn every other step",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.04,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a pose that moves within 0.6 s of a change of state is drawn at every step, and after that at the slow pace again",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.3,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.01,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.3,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.01,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.04,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.05,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.05,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "the 0.6 s after a change of state count from the change and not from the last picture",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.2,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.2,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.1,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.01,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.2,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.01,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.04,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        }
+      ]
+    },
+    {
+      "name": "a listening pose that moves is drawn at every step: its nods are what is looked at",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.1,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.2,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.2,
+          "zoom": 1.0,
+          "draw": false
+        }
+      ]
+    },
+    {
+      "name": "a step that comes early does not draw, and the one that reaches the time does",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.02,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.02,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.02,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "the time counts through frames that did not change",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a pose that moved after a long still is drawn at once",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.5,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.5,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.5,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        }
+      ]
+    },
+    {
+      "name": "a step of no time adds nothing",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.0,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.0,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.04,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a blink is drawn at the step it begins on",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "half",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "closed",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "half",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.04,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a glance is drawn at once",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "left",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "the soft eyes of listening are drawn at once",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": true,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a change of state is drawn at once",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "thinking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "speech that starts right after a skipped step is drawn at that step",
+      "steps": [
+        {
+          "dt": 0.016666666666666666,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.04,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "listening that starts right after a skipped step is drawn at that step",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "listening",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.03,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a mouth that moved by more than half a level is drawn at once, whichever drawing moved",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.003,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.003,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "a mouth that drifts by less is not drawn by itself, whichever drawing drifts",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.001,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0015,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0019,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0019,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        }
+      ]
+    },
+    {
+      "name": "a mouth that drifts is drawn once the drift adds up, against what was drawn and not the step before",
+      "steps": [
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0012,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0018,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.03333333333333333,
+          "state": "idle",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0021,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "while speaking every frame that moved is drawn",
+      "steps": [
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.01,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.2,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.02,
+          "breath": 0.0,
+          "zoom": 1.001,
+          "draw": true
+        }
+      ]
+    },
+    {
+      "name": "while speaking a frame equal to the last one is not drawn",
+      "steps": [
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": true
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        },
+        {
+          "dt": 0.016666666666666666,
+          "state": "speaking",
+          "gaze": "center",
+          "lid": "open",
+          "soft": false,
+          "mouth": 0.0,
+          "mouthLdt": 0.0,
+          "rot": 0.0,
+          "breath": 0.0,
+          "zoom": 1.0,
+          "draw": false
+        }
+      ]
+    }
+  ],
+  "settleAfterChange": 0.6
+}
