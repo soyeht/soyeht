@@ -1114,7 +1114,23 @@
       "command": "sudo loginctl enable-linger \"$USER\""
     },
     {
+      "user": "ana\n",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
       "user": "an\u00e3",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "ana`id`",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "ana'x",
+      "command": "sudo loginctl enable-linger \"$USER\""
+    },
+    {
+      "user": "\u0663\u0664",
       "command": "sudo loginctl enable-linger \"$USER\""
     },
     {

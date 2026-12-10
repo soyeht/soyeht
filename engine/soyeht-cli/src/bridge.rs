@@ -151,7 +151,7 @@ impl Bridge<'_> {
             }
         };
         if lock.is_some() {
-            // The engine may have come up while the lock was awaited.
+            // The engine may have come up since the first attempt.
             if let Some(stream) = attempt(self.endpoint)? {
                 return Ok(stream);
             }
@@ -190,17 +190,9 @@ fn ask(services: Arc<dyn Services>, deadline: Instant) -> Started {
         .unwrap_or(Started::Refused)
 }
 
-/// Writes the greeting, then copies until either side ends.
+/// Writes the greeting, then copies until either side ends. Everything that can fail to set the
+/// copy up is done before the greeting, so a status other than 0 never follows it.
 fn carry(stream: Stream, input: impl Read + Send + 'static, mut output: impl Write) -> End {
-    let greeting = format!("\n{REMOTE_BRIDGE_GREETING}\n");
-    if output
-        .write_all(greeting.as_bytes())
-        .and_then(|()| output.flush())
-        .is_err()
-    {
-        // Nobody reads the other end any more: there is no route to end.
-        return End::Ended;
-    }
     let upstream = match stream.try_clone() {
         Ok(upstream) => upstream,
         Err(error) => {
@@ -208,7 +200,12 @@ fn carry(stream: Stream, input: impl Read + Send + 'static, mut output: impl Wri
             return End::Failed;
         }
     };
+    let (go, gone) = mpsc::channel::<()>();
     let to_engine = std::thread::Builder::new().spawn(move || {
+        // Held back until the greeting is out: the client's first bytes follow it.
+        if gone.recv().is_err() {
+            return;
+        }
         copy(input, &upstream);
         // The client has gone, or the engine has: the other direction ends with this one.
         if let Err(error) = upstream.shutdown(Shutdown::Both)
@@ -220,6 +217,19 @@ fn carry(stream: Stream, input: impl Read + Send + 'static, mut output: impl Wri
     if let Err(error) = to_engine {
         log::failure(FAILED_EVENT, &error);
         return End::Failed;
+    }
+    let greeting = format!("\n{REMOTE_BRIDGE_GREETING}\n");
+    if output
+        .write_all(greeting.as_bytes())
+        .and_then(|()| output.flush())
+        .is_err()
+    {
+        // Nobody reads the other end any more: there is no route to end. Dropping `go` ends the
+        // thread that was waiting for it.
+        return End::Ended;
+    }
+    if go.send(()).is_err() {
+        return End::Ended;
     }
     copy(&stream, output);
     End::Ended

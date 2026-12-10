@@ -133,15 +133,23 @@ fn the_ssh_route_cases_hold_the_generated_policy() {
             case["why"]
         );
     }
-    // The command names a user only after the text the policy gives for that, or it is the fixed one.
+    // The command names a user exactly when it is a user of the target grammar (contract 22,
+    // section 4.2: 1 to 64 of ASCII letters, digits, ".", "_" and "-", not starting with "-").
+    let in_grammar = |user: &str| {
+        (1..=64).contains(&user.len())
+            && !user.starts_with('-')
+            && user
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    };
     for case in vector["lingerCommands"].as_array().unwrap() {
         let command = case["command"].as_str().unwrap();
-        let named = case["user"]
-            .as_str()
-            .map(|user| format!("{} {user}", policy::MACHINE_LINGER_COMMAND_FOR));
-        assert!(
-            command == policy::MACHINE_LINGER_COMMAND || Some(command) == named.as_deref(),
-            "{command}"
-        );
+        let expected = match case["user"].as_str() {
+            Some(user) if in_grammar(user) => {
+                format!("{} {user}", policy::MACHINE_LINGER_COMMAND_FOR)
+            }
+            _ => policy::MACHINE_LINGER_COMMAND.to_owned(),
+        };
+        assert_eq!(command, expected, "{}", case["user"]);
     }
 }

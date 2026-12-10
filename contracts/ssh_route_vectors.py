@@ -226,7 +226,8 @@ REASONS = [
 LINGER_USERS = [
     ("ana", True), ("deploy_1.x-y", True), ("a" * 64, True),
     (None, False), ("", False), ("-ana", False), ("ana; reboot", False), ("$(id)", False),
-    ("ana root", False), ("ana\nroot", False), ("an\u00e3", False), ("a" * 65, False),
+    ("ana root", False), ("ana\nroot", False), ("ana\n", False), ("an\u00e3", False),
+    ("ana`id`", False), ("ana'x", False), ("\u0663\u0664", False), ("a" * 65, False),
 ]
 
 
