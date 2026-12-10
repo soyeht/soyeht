@@ -189,9 +189,18 @@ def is_commit(revision: str) -> bool:
     ).returncode == 0
 
 
+def checkout_commits() -> set[str]:
+    """HEAD and its parents: a merge ref has the pull request's head as one of its parents."""
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD", "HEAD^@"], cwd=ROOT, capture_output=True, text=True,
+    )
+    return set(result.stdout.split()) if result.returncode == 0 else set()
+
+
 def own_diff(request: dict, explicit_base: str | None) -> tuple[str, str] | None:
     """(base, head) of the pull request's own diff, or None when the event names no head commit
-    this checkout has.
+    that is the checkout or one of its parents (a head the checkout does not hold, or one that is
+    not what is checked out, measures nothing of this tree).
 
     The head is the pull request's own commit, not the merge ref the runner checks out: the merge
     ref carries every commit that landed on the base branch since the fork, and the `base.sha` of
@@ -201,11 +210,13 @@ def own_diff(request: dict, explicit_base: str | None) -> tuple[str, str] | None
     stacked on another branch, that branch (the event's base commit when the branch is gone, then
     `origin/main`)."""
     head = (request.get("head") or {}).get("sha") or ""
-    if not FULL_OID.fullmatch(head) or not is_commit(head):
+    if not FULL_OID.fullmatch(head) or head not in checkout_commits():
         return None
     target = (request.get("base") or {}).get("ref") or BASE_BRANCH.removeprefix("origin/")
     candidates = [BASE_BRANCH]
     if target != BASE_BRANCH.removeprefix("origin/"):
+        if explicit_base and not FULL_OID.fullmatch(explicit_base):
+            raise BaseError("--base must be a full commit OID")
         candidates = [f"origin/{target}", explicit_base or "", BASE_BRANCH]
     for candidate in candidates:
         if candidate and is_commit(candidate):
@@ -218,7 +229,9 @@ def own_diff(request: dict, explicit_base: str | None) -> tuple[str, str] | None
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("--base", help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD)")
+    parser.add_argument("--base", help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD); with a pull request\n"
+                        "head in the event, the base is that head's own merge-base and this names only the\n"
+                        "branch a stacked pull request is for")
     parser.add_argument("--event-file", type=Path)
     arguments = parser.parse_args()
     request = pull_request(arguments.event_file)

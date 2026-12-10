@@ -205,6 +205,32 @@ class OwnDiffTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("adds 530 net lines", errors)
 
+    def test_a_head_the_checkout_does_not_hold_or_is_not_falls_back_to_the_work_tree(self):
+        fork = self.start()
+        self.git("checkout", "-qb", "other")
+        other = self.commit("other", 500)
+        self.git("checkout", "-q", "main")
+        self.git("checkout", "-qb", "change")
+        self.commit("change", 20)
+        for head in ("1" * 40, other):  # not in the repository, in it but not the checkout
+            request = {"head": {"sha": head}, "base": {"ref": "main", "sha": fork}, "body": ""}
+            self.assertEqual(self.run_gate(request, base=fork), (0, ""), head)
+            self.assertIsNone(growth.own_diff(request, fork), head)
+
+    def test_a_pull_request_for_main_needs_origin_main_and_a_stacked_one_a_full_base(self):
+        fork = self.start()
+        self.git("checkout", "-qb", "change")
+        head = self.commit("change", 20)
+        main = {"head": {"sha": head}, "base": {"ref": "main", "sha": fork}, "body": ""}
+        stacked = {"head": {"sha": head}, "base": {"ref": "below", "sha": fork}, "body": ""}
+        with mock.patch.object(growth, "ROOT", self.root):
+            self.assertEqual(growth.own_diff(main, fork), (fork, head))
+            with self.assertRaises(growth.BaseError):
+                growth.own_diff(stacked, "abc123")
+            self.git("update-ref", "-d", "refs/remotes/origin/main")
+            with self.assertRaises(growth.BaseError):
+                growth.own_diff(main, fork)
+
 
 if __name__ == "__main__":
     unittest.main()
