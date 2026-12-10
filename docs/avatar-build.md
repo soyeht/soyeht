@@ -145,7 +145,7 @@ question, ADR 0166 section 6).
 the bounded runner (`soyeht_process::run`, a deadline of ten minutes), as a background job on a thread of
 its own, so the Core lock is held for two changes of state and never while the program runs. A crash of
 the runtime ends the program and fails the build with a kind. While the program runs a thread of the job
-reads its progress file every 250 ms and has each new step published under the lock as a
+reads its progress file every 100 ms and has each new step published under the lock as a
 `avatar.build.progress` event (`Posts` of `offload.rs`). The program's report (the package hash and every
 file with its size and SHA-256) is checked by reading every file back before the package replaces the
 one before. A test replaces the program with `Hooks::avatar_builder` (a stand-in that makes a package of

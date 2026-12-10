@@ -280,5 +280,5 @@ forgets it and starts with nothing running. When the program cannot say what is 
   installed at that moment. A client shows the install with these two events and reads the status again when it
   connects.
 
-A `build_failed` word the program says that is not in the list of section 7 is `build_failed`: a failure is a
-kind and never a message.
+A word the program says that is not in the list of section 7 is `build_failed`: a failure is a kind and never a
+message.

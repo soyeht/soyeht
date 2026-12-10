@@ -433,6 +433,12 @@ class SchemaTests(unittest.TestCase):
             "avatarBuildStageChars": [
                 ("AvatarBuildProgressEvent", "stage"),
                 ("AvatarModelsProgressEvent", "stage"),
+                ("AvatarModel", "id"),
+            ],
+            "avatarFailureKindChars": [
+                ("AvatarBuild", "failure"),
+                ("AvatarModelsStatus", "failure"),
+                ("AvatarModel", "reason"),
             ],
             "avatarSettingChars": [
                 ("AvatarBinding", "model"),
