@@ -18,6 +18,15 @@ pub const INSTALL_BUTTON: &str = "Install the face models";
 pub const MAKE_BUTTON: &str = "Make the face";
 pub const MAKE_AGAIN_BUTTON: &str = "Make the face again";
 pub const TRY_AGAIN_BUTTON: &str = "Try again";
+/// The words of the provider's rows (`labels` of the vector), which both clients draw.
+pub const KEY_STORED: &str = "Your key is stored on the engine's computer.";
+pub const KEY_ASKED: &str = "Your key";
+pub const SAVE_KEY_BUTTON: &str = "Save the key";
+pub const REMOVE_KEY_BUTTON: &str = "Remove the key";
+pub const ADVANCED: &str = "Advanced";
+pub const ADDRESS: &str = "Address";
+pub const MODEL: &str = "Model";
+pub const IMAGE_SERVICE: &str = "Image service";
 /// The kind that says the engine's system has no runtime to make a face with.
 const UNSUPPORTED: &str = "unsupported";
 
@@ -55,6 +64,8 @@ pub struct FaceDraft {
     pub busy: bool,
     /// Why the last call of the section did not happen, in the engine's words.
     pub failure: Option<String>,
+    /// The provider the key field belongs to: what is typed there is for this one and no other.
+    key_owner: Option<String>,
 }
 
 impl FaceDraft {
@@ -64,6 +75,22 @@ impl FaceDraft {
         self.endpoint.clear();
         self.model.clear();
         self.failure = None;
+    }
+
+    /// The provider picked is not in the catalogue any more: the first of it is in use, with its
+    /// own address and model, and not what was typed for the one that went.
+    pub fn forget_provider(&mut self) {
+        self.provider = None;
+        self.endpoint.clear();
+        self.model.clear();
+    }
+
+    /// Whether the key field has to be emptied now, as it is drawn: what was typed in it was for
+    /// another provider than `provider`, and a key typed for one is never stored under another.
+    pub fn key_field_changed_owner(&mut self, provider: Option<&str>) -> bool {
+        let changed = self.key_owner.as_deref() != provider;
+        self.key_owner = provider.map(str::to_owned);
+        changed
     }
 }
 
@@ -184,6 +211,22 @@ impl FaceState {
     }
 }
 
+/// What a provider receives and its terms, which the screen names before the first use.
+pub fn disclosure(sends: &[String], license: &str, commercial_use: Option<bool>) -> String {
+    let mut parts = vec![if sends.is_empty() {
+        "Nothing leaves your computers.".to_owned()
+    } else if sends.iter().any(|sent| sent == "picture") {
+        "This service receives the picture and the instructions.".to_owned()
+    } else {
+        "This service receives the instructions.".to_owned()
+    }];
+    parts.push(format!("Terms: {license}."));
+    if commercial_use == Some(false) {
+        parts.push("Research use only.".to_owned());
+    }
+    parts.join(" ")
+}
+
 /// "about 29 MB", "less than 1 MB", and nothing for nothing: the download of the models.
 pub fn size_text(bytes: u64) -> String {
     if bytes == 0 {
@@ -224,7 +267,7 @@ pub fn key_host(address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::cases;
+    use crate::testing::{cases, vector};
     use serde_json::Value;
 
     fn step(value: &Value) -> Option<BuildStep> {
@@ -304,5 +347,48 @@ mod tests {
                 "{address}"
             );
         }
+    }
+
+    #[test]
+    fn the_words_of_the_service_rows_and_what_a_service_says_first_are_the_vectors() {
+        let labels = &vector("avatar-face")["labels"];
+        for (key, text) in [
+            ("imageService", IMAGE_SERVICE),
+            ("keyStored", KEY_STORED),
+            ("keyAsked", KEY_ASKED),
+            ("saveKey", SAVE_KEY_BUTTON),
+            ("removeKey", REMOVE_KEY_BUTTON),
+            ("advanced", ADVANCED),
+            ("address", ADDRESS),
+            ("model", MODEL),
+        ] {
+            assert_eq!(labels[key].as_str(), Some(text), "{key}");
+        }
+        for case in cases("avatar-face", "disclosures") {
+            let sends: Vec<String> = case["sends"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|sent| sent.as_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(
+                disclosure(
+                    &sends,
+                    case["license"].as_str().unwrap(),
+                    case["commercialUse"].as_bool()
+                ),
+                case["text"].as_str().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_field_is_emptied_when_the_provider_in_use_changes() {
+        let mut draft = FaceDraft::default();
+        // The first time the field is drawn it belongs to the provider in use, and is empty.
+        assert!(draft.key_field_changed_owner(Some("a")));
+        assert!(!draft.key_field_changed_owner(Some("a")));
+        assert!(draft.key_field_changed_owner(Some("b")));
+        assert!(!draft.key_field_changed_owner(Some("b")));
     }
 }

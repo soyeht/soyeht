@@ -128,20 +128,21 @@ private func avatar(build: AvatarBuild? = nil) -> Avatar {
   #expect(sent?["key"].string == "sk-not-a-real-key")
   #expect(sent?["endpoint"].string == "https://images.example.com/v1")
   #expect(model.keyText.isEmpty, "the screen keeps nothing of the key")
+  #expect(model.keyFieldGeneration > 0, "and draws a new field, whose undo history holds none")
   #expect(model.hasKey && model.state.enabled && model.state.action == .makeFace)
   await model.clearKey()
   #expect(engine.requests.last?.method == .avatarProviderKeyClear)
   #expect(!model.hasKey)
 }
 
-@MainActor @Test func aKeyTheEngineRefusedStaysToBeCorrectedAndTheEnginesWordsAreShown() async {
+@MainActor @Test func aKeyTheEngineRefusedIsGoneFromTheScreenAndTheEnginesWordsAreShown() async {
   let (client, model, engine) = await bench()
   model.choose(client.avatarFace.providers[1])
   engine.refuseKey = .remote(ErrorKind.invalid_params.rawValue, "The key cannot be used")
   model.endpoint = "https://images.example.com/v1"
   model.keyText = "sk bad"
   await model.saveKey()
-  #expect(model.keyText == "sk bad")
+  #expect(model.keyText.isEmpty, "a refused key is typed again, not kept")
   #expect(model.failure != nil && !model.busy)
 }
 
@@ -160,4 +161,37 @@ private func avatar(build: AvatarBuild? = nil) -> Avatar {
   #expect(
     model.disclosure
       == "This service receives the picture and the instructions. Terms: Terms of cloud.")
+}
+
+@MainActor @Test func aProviderThatLeftTheCatalogueTakesWhatWasTypedForItWithIt() async {
+  let (client, model, engine) = await bench()
+  model.choose(client.avatarFace.providers[1])
+  model.endpoint = "https://images.example.com/v1"
+  model.modelName = "gpt-image"
+  model.keyText = "sk-typed-for-the-cloud"
+  engine.providers = [engine.providers[0]]
+  await model.refresh()
+  #expect(model.provider?.id == "local")
+  #expect(model.endpoint.isEmpty && model.modelName.isEmpty && model.keyText.isEmpty)
+}
+
+@MainActor @Test func theRowsWordsAndTheDisclosureAreTheSharedVectors() throws {
+  let vector = try ContractVector.load("avatar-face")
+  let labels = vector["labels"]
+  #expect(labels["imageService"].string == AvatarFaceState.imageService)
+  #expect(labels["keyStored"].string == AvatarFaceState.keyStored)
+  #expect(labels["keyAsked"].string == AvatarFaceState.keyAsked)
+  #expect(labels["saveKey"].string == AvatarFaceState.saveKey)
+  #expect(labels["removeKey"].string == AvatarFaceState.removeKey)
+  #expect(labels["advanced"].string == AvatarFaceState.advanced)
+  #expect(labels["address"].string == AvatarFaceState.address)
+  #expect(labels["model"].string == AvatarFaceState.model)
+  for entry in ContractVector.cases(vector, "disclosures") {
+    let sends = (entry["sends"].array ?? []).compactMap(\.string)
+    #expect(
+      AvatarFaceState.disclosure(
+        sends: sends, license: entry["license"].string ?? "",
+        commercialUse: entry["commercialUse"].bool)
+        == entry["text"].string)
+  }
 }

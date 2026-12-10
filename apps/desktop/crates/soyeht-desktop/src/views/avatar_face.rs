@@ -14,9 +14,10 @@ use super::{
 use crate::avatar_settings_ui::{self as ui_state, Choice};
 use crate::theme::{Palette, pane_interior, space, type_scale};
 use gpui::relative;
-
-const KEY_STORED: &str = "Your key is stored on the engine's computer.";
-const KEY_ASKED: &str = "Your key";
+use soyeht_client::avatar_settings::{
+    ADDRESS, ADVANCED, IMAGE_SERVICE, KEY_ASKED, KEY_STORED, MODEL, REMOVE_KEY_BUTTON,
+    SAVE_KEY_BUTTON,
+};
 
 pub(super) fn face_section(wb: &Workbench, drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let (palette, sheet) = (drawing.palette, drawing.sheet);
@@ -73,7 +74,7 @@ fn provider_rows(
         .unwrap_or_default();
     let detail = Detail {
         key: "avatar-face-provider",
-        title: (Icon::Cpu, "Image service"),
+        title: (Icon::Cpu, IMAGE_SERVICE),
         choice: Choice::Provider,
         chosen: &chosen,
         first: None,
@@ -94,11 +95,13 @@ fn provider_rows(
         section = section.child(caption_in(&disclosure, palette.muted));
     }
     if provider.needs_key {
+        // The field is read as the sheet is drawn, as the name's is, so the button follows typing.
+        let key_empty = ui.key.read(&*cx).draft().text().trim().is_empty();
         let stored = wb.state.avatar_face_has_key();
         let mut buttons = row().gap(px(space::X10)).child(action_button(
             palette,
             "avatar-face-key-save",
-            ("Save the key", false, !sheet.face.busy),
+            (SAVE_KEY_BUTTON, false, !sheet.face.busy && !key_empty),
             cx,
             ui_state::face_save_key,
         ));
@@ -106,7 +109,7 @@ fn provider_rows(
             buttons = buttons.child(action_button(
                 palette,
                 "avatar-face-key-clear",
-                ("Remove the key", false, !sheet.face.busy),
+                (REMOVE_KEY_BUTTON, false, !sheet.face.busy),
                 cx,
                 ui_state::face_clear_key,
             ));
@@ -119,11 +122,11 @@ fn provider_rows(
     section = section.child(advanced_toggle(palette, sheet.face.advanced, cx));
     if sheet.face.advanced {
         section = section
-            .child(small(palette, "Address"))
+            .child(small(palette, ADDRESS))
             .child(single_line(palette, &ui.endpoint));
         if provider.takes_model {
             section = section
-                .child(small(palette, "Model"))
+                .child(small(palette, MODEL))
                 .child(single_line(palette, &ui.model));
         }
     }
@@ -143,7 +146,7 @@ fn advanced_toggle(
         .text_size(px(type_scale::CAPTION))
         .text_color(rgb(palette.secondary))
         .child(disclosure_chevron(open, palette.secondary))
-        .child("Advanced")
+        .child(ADVANCED)
         .own_press()
         .on_click(
             cx.listener(|this, _: &ClickEvent, _, cx| ui_state::face_toggle_advanced(this, cx)),

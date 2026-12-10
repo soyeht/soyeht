@@ -6,7 +6,7 @@ use crate::{
     avatar_build::BuildStep,
     avatar_settings::{
         Command as AvatarCommand, Event, FaceAction, FaceFacts, FaceState, ModelFacts,
-        ProviderFacts, Step, key_host,
+        ProviderFacts, Step, disclosure, key_host,
     },
     commands::Command,
     pairing::Refusal,
@@ -106,19 +106,23 @@ impl State {
     /// What the provider receives and its terms, which the screen names before the first use.
     pub fn avatar_face_disclosure(&self) -> Option<String> {
         let provider = self.avatar_face_provider()?;
-        let mut parts = Vec::new();
-        parts.push(if provider.sends.is_empty() {
-            "Nothing leaves your computers.".to_owned()
-        } else if provider.sends.iter().any(|sent| sent == "picture") {
-            "This service receives the picture and the instructions.".to_owned()
-        } else {
-            "This service receives the instructions.".to_owned()
-        });
-        parts.push(format!("Terms: {}.", provider.license.name));
-        if provider.license.commercial_use == Some(false) {
-            parts.push("Research use only.".to_owned());
+        Some(disclosure(
+            &provider.sends,
+            &provider.license.name,
+            provider.license.commercial_use,
+        ))
+    }
+
+    /// Whether the key field must be emptied as the screen is drawn: it was typed for another
+    /// provider than the one in use now.
+    pub fn avatar_face_key_field_stale(&mut self) -> bool {
+        let owner = self
+            .avatar_face_provider()
+            .map(|provider| provider.id.clone());
+        match self.avatar_sheet.as_mut() {
+            Some(sheet) => sheet.face.key_field_changed_owner(owner.as_deref()),
+            None => false,
         }
-        Some(parts.join(" "))
     }
 
     /// What the section says and offers.
@@ -283,6 +287,22 @@ impl State {
             Event::FaceRead { providers, models } => {
                 self.avatar_face.providers = providers;
                 self.avatar_face.adopt(models);
+                // The provider the person picked may have left the catalogue: what was typed for
+                // it is not for the one that takes its place.
+                let picked = self
+                    .avatar_sheet
+                    .as_ref()
+                    .and_then(|sheet| sheet.face.provider.clone());
+                let gone = picked.is_some_and(|id| {
+                    !self
+                        .avatar_face
+                        .providers
+                        .iter()
+                        .any(|known| known.id == id)
+                });
+                if let (true, Some(sheet)) = (gone, self.avatar_sheet.as_mut()) {
+                    sheet.face.forget_provider();
+                }
             }
             Event::ModelsInstalling(status) => {
                 self.avatar_face.adopt(status);

@@ -213,9 +213,15 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let choices = choices(wb);
     let effects = wb.state.settle_avatar_settings(&choices);
     wb.run_effects(effects);
+    // A key typed for one provider is never stored under another: the field is emptied when the
+    // provider in use changes (with `clear`, so that undo cannot bring the key back).
+    let key_stale = wb.state.avatar_face_key_field_stale();
     let Some(ui) = wb.avatar_ui.as_mut() else {
         return;
     };
+    if key_stale {
+        ui.key.update(cx, |field, cx| field.clear(cx));
+    }
     let typed = [
         &ui.name,
         &ui.persona,
@@ -317,7 +323,8 @@ pub(crate) fn face_save_key(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let key = ui.key.read(cx).draft().text().to_owned();
     let effects = wb.state.avatar_face_save_key(key);
     if !effects.is_empty() {
-        ui.key.update(cx, |field, cx| field.replace("", cx));
+        // `clear`, not a replace by nothing: a replace is an undo step that holds the key.
+        ui.key.update(cx, |field, cx| field.clear(cx));
     }
     wb.run_effects(effects);
     cx.notify();

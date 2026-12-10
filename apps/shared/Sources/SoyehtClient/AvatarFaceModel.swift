@@ -21,6 +21,9 @@ import SoyehtProtocol
   public var modelName = ""
   /// The key as it is typed. It is sent by `saveKey` and forgotten at once.
   public var keyText = ""
+  /// Changes each time the key is forgotten, so that the screen makes a new field: a field that
+  /// was typed in keeps what was typed in its undo history, and Undo must not bring a key back.
+  public private(set) var keyFieldGeneration = 0
   public var advancedOpen = false
   public private(set) var busy = false
   /// Why the last call of this section did not happen, in the engine's words.
@@ -40,13 +43,36 @@ import SoyehtProtocol
     pickedId.flatMap { replica.provider($0) } ?? replica.providers.first
   }
 
+  /// The catalogue was read again: a provider the person picked that is not in it any more leaves
+  /// the address, the model and the key typed for it, and the first of the catalogue is in use.
+  public func reconcile() {
+    guard let pickedId, replica.provider(pickedId) == nil else { return }
+    self.pickedId = nil
+    endpoint = ""
+    modelName = ""
+    forgetKey()
+  }
+
+  /// Reads the catalogue and the models again, as the screen appears: a key may have been set or
+  /// cleared from another device meanwhile.
+  public func refresh() async {
+    await replica.refresh(through: client)
+    reconcile()
+  }
+
   public func choose(_ provider: AvatarImageProvider) {
     guard provider.id != self.provider?.id else { return }
     pickedId = provider.id
     endpoint = ""
     modelName = ""
-    keyText = ""
+    forgetKey()
     failure = nil
+  }
+
+  /// Empties the key field and makes the screen draw a new one.
+  private func forgetKey() {
+    keyText = ""
+    keyFieldGeneration += 1
   }
 
   /// The address the engine will use: what the person typed, else the entry's own.
@@ -88,17 +114,9 @@ import SoyehtProtocol
   /// What the provider receives and its terms, which the screen names before the first use.
   public var disclosure: String? {
     guard let provider else { return nil }
-    var parts = [String]()
-    if provider.sends.isEmpty {
-      parts.append("Nothing leaves your computers.")
-    } else {
-      let what =
-        provider.sends.contains("picture") ? "the picture and the instructions" : "the instructions"
-      parts.append("This service receives \(what).")
-    }
-    parts.append("Terms: \(provider.license.name).")
-    if provider.license.commercialUse == false { parts.append("Research use only.") }
-    return parts.joined(separator: " ")
+    return AvatarFaceState.disclosure(
+      sends: provider.sends, license: provider.license.name,
+      commercialUse: provider.license.commercialUse)
   }
 
   // MARK: What the section says and offers
@@ -138,12 +156,13 @@ import SoyehtProtocol
   public func saveKey() async {
     guard let provider, canSaveKey else { return }
     let key = keyText.trimmingCharacters(in: .whitespaces)
-    let sent = await run {
+    // The field is emptied as the key is sent, whatever the engine answers: one that was refused
+    // is typed again, and nothing of a key stays on the screen.
+    forgetKey()
+    await run {
       try await self.replica.setKey(
         key, for: provider.id, endpoint: self.chosenEndpoint, through: self.client)
     }
-    // A key that was refused is kept to be corrected; one that was stored is forgotten.
-    if sent { keyText = "" }
   }
 
   public func clearKey() async {

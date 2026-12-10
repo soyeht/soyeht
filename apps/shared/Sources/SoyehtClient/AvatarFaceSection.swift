@@ -45,7 +45,8 @@ struct AvatarFaceProviderCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
       AvatarMenuRow(
-        title: "Image service", value: model.provider?.name ?? "Choose one", style: style,
+        title: AvatarFaceState.imageService, value: model.provider?.name ?? "Choose one",
+        style: style,
         identifier: "avatar-face-provider"
       ) {
         ForEach(model.providers, id: \.id) { provider in
@@ -76,19 +77,21 @@ struct AvatarFaceKeyRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
-      Text(model.hasKey ? "Your key is stored on the engine's computer." : "Your key")
+      Text(model.hasKey ? AvatarFaceState.keyStored : AvatarFaceState.keyAsked)
         .font(style.captionFont).foregroundStyle(style.secondary)
         .accessibilityIdentifier("avatar-face-key-state")
       AvatarTextField(
         text: Binding(get: { model.keyText }, set: { model.keyText = $0 }), label: "Key",
-        style: style, identifier: "avatar-face-key", secret: true)
+        style: style, identifier: "avatar-face-key", secret: true
+      )
+      .id(model.keyFieldGeneration)
       HStack(spacing: PaneInteriorMetrics.rowSpacing) {
-        Button("Save the key") { Task { await model.saveKey() } }
+        Button(AvatarFaceState.saveKey) { Task { await model.saveKey() } }
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
           .disabled(!model.canSaveKey)
           .accessibilityIdentifier("avatar-face-key-save")
         if model.hasKey {
-          Button("Remove the key") { Task { await model.clearKey() } }
+          Button(AvatarFaceState.removeKey) { Task { await model.clearKey() } }
             .buttonStyle(PanePillButtonStyle(.secondary, style: style))
             .disabled(model.busy)
             .accessibilityIdentifier("avatar-face-key-clear")
@@ -105,12 +108,12 @@ struct AvatarFaceAdvanced: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
-      Text("Address").font(style.captionFont).foregroundStyle(style.secondary)
+      Text(AvatarFaceState.address).font(style.captionFont).foregroundStyle(style.secondary)
       AvatarTextField(
         text: Binding(get: { model.endpointShown }, set: { model.endpoint = $0 }),
         label: "Address of the image service", style: style, identifier: "avatar-face-endpoint")
       if model.provider?.takesModel == true {
-        Text("Model").font(style.captionFont).foregroundStyle(style.secondary)
+        Text(AvatarFaceState.model).font(style.captionFont).foregroundStyle(style.secondary)
         AvatarTextField(
           text: Binding(get: { model.modelShown }, set: { model.modelName = $0 }),
           label: "Model of the image service", style: style, identifier: "avatar-face-model")
@@ -131,7 +134,7 @@ struct AvatarFaceAdvancedToggle: View {
     } label: {
       HStack(spacing: PaneInteriorMetrics.tightSpacing) {
         Image(systemName: model.advancedOpen ? "chevron.down" : "chevron.right")
-        Text("Advanced")
+        Text(AvatarFaceState.advanced)
       }
       .font(style.controlFont).foregroundStyle(style.secondary)
     }

@@ -211,3 +211,45 @@ fn a_call_that_fails_says_why_and_a_read_an_old_engine_cannot_answer_says_nothin
     state.avatar_face_choose("local");
     assert_eq!(sheet(&state).face.failure, None);
 }
+
+#[test]
+fn picking_another_service_empties_the_key_field_and_a_service_that_left_resets_the_address() {
+    let mut state = opened(true);
+    state.avatar_face_choose("cloud");
+    // The field is drawn for the service now in use; a key typed there is for it.
+    assert!(state.avatar_face_key_field_stale());
+    assert!(!state.avatar_face_key_field_stale());
+    state.avatar_face_choose("local");
+    assert!(
+        state.avatar_face_key_field_stale(),
+        "a key typed for one service is never stored under another"
+    );
+    // A service the person picked is not in the catalogue any more: what was typed for it goes.
+    state.avatar_face_choose("cloud");
+    state.edit_avatar_settings(&choices(), |sheet, _| {
+        sheet.face.endpoint = "https://images.example.com/v1".into();
+        sheet.face.model = "gpt-image".into();
+    });
+    says(
+        &mut state,
+        Event::FaceRead {
+            providers: vec![provider("local", false, Some("http://127.0.0.1:8188"), &[])],
+            models: models(true, false),
+        },
+    );
+    let face = &sheet(&state).face;
+    assert_eq!(
+        (
+            face.provider.as_deref(),
+            face.endpoint.as_str(),
+            face.model.as_str()
+        ),
+        (None, "", "")
+    );
+    assert_eq!(
+        state
+            .avatar_face_provider()
+            .map(|provider| provider.id.as_str()),
+        Some("local")
+    );
+}

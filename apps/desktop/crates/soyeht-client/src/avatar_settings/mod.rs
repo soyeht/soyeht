@@ -19,8 +19,9 @@ mod text;
 pub use commands::{Assignment, Command, Event, Step};
 pub use draft::Draft;
 pub use face::{
-    Action as FaceAction, FaceDraft, FaceFacts, FaceState, ModelFacts, ProviderFacts, key_host,
-    size_text,
+    ADDRESS, ADVANCED, Action as FaceAction, FaceDraft, FaceFacts, FaceState, IMAGE_SERVICE,
+    KEY_ASKED, KEY_STORED, MODEL, ModelFacts, ProviderFacts, REMOVE_KEY_BUTTON, SAVE_KEY_BUTTON,
+    disclosure, key_host, size_text,
 };
 pub use picture::{AvatarPicture, FILE_LIMIT_BYTES, PictureFailure, face_file};
 pub use rows::{Choices, HearingOption, ProviderRow, VoiceChoice, VoiceOption};

@@ -1,5 +1,5 @@
 {
-  "_comment": "Cases of the face section of the avatar screen (contract 19 sections 9 to 11), which the Apple clients and the Windows and Linux app both pass (apps/shared AvatarFaceVectorTests, soyeht-client avatar_settings face tests): from what the screen knows (the avatar, the engine's build of it, the face models, the image provider chosen), the line it says, the one action it offers and how far a job has gone. Rules, first that applies: no avatar saved yet says to choose a picture; an engine that does not report a build cannot make a face; a build that runs says its step; models being installed say theirs; models known not to be installed offer to install them (with the size, or the sentence of the kind the last install failed with; `unsupported` offers nothing); a ready build says the face is made, and offers Make the face again when a provider is chosen; no provider chosen says to choose one; a provider that needs a key and has none for the address says so and offers Make the face, disabled; a failed build (or a state this client does not know) offers Try again with its sentence (avatar-build.json); a build never made offers Make the face. `busy` is a call of this screen in flight: it disables the action. `bytes` is the sum of the models not installed. A step is `{stage, done, total}`; the line of a step reads as in avatar-build.json, and the models' as `Installing the face models (<done> of <total>)`, whatever the model. `hostKeys` is what a key is stored under for an address (the engine's `host:port`): the host in lower case and the port, the scheme's own when none is given; text that is not an address has none.",
+  "_comment": "Cases of the face section of the avatar screen (contract 19 sections 9 to 11), which the Apple clients and the Windows and Linux app both pass (apps/shared AvatarFaceVectorTests, soyeht-client avatar_settings face tests): from what the screen knows (the avatar, the engine's build of it, the face models, the image provider chosen), the line it says, the one action it offers and how far a job has gone. Rules, first that applies: no avatar saved yet says to choose a picture; an engine that does not report a build cannot make a face; a build that runs says its step; models being installed say theirs; models known not to be installed offer to install them (with the size, or the sentence of the kind the last install failed with; `unsupported` offers nothing); a ready build says the face is made, and offers Make the face again when a provider is chosen; no provider chosen says to choose one; a provider that needs a key and has none for the address says so and offers Make the face, disabled; a failed build (or a state this client does not know) offers Try again with its sentence (avatar-build.json); a build never made offers Make the face. `busy` is a call of this screen in flight: it disables the action. `bytes` is the sum of the models not installed. A step is `{stage, done, total}`; the line of a step reads as in avatar-build.json, and the models' as `Installing the face models (<done> of <total>)`, whatever the model. `hostKeys` is what a key is stored under for an address (the engine's `host:port`): the host in lower case and the port, the scheme's own when none is given; text that is not an address has none. `labels` are the words of the service rows both clients draw, and `disclosures` what a service says before its first use: its `sends` (picture, text, or nothing), the name of its license and whether it allows commercial use (absent when not known).",
   "cases": [
     {
       "name": "no avatar saved yet",
@@ -423,6 +423,40 @@
     {
       "address": "not an address",
       "key": null
+    }
+  ],
+  "labels": {
+    "imageService": "Image service",
+    "keyStored": "Your key is stored on the engine's computer.",
+    "keyAsked": "Your key",
+    "saveKey": "Save the key",
+    "removeKey": "Remove the key",
+    "advanced": "Advanced",
+    "address": "Address",
+    "model": "Model"
+  },
+  "disclosures": [
+    {
+      "sends": [],
+      "license": "Qwen Research License Agreement",
+      "commercialUse": false,
+      "text": "Nothing leaves your computers. Terms: Qwen Research License Agreement. Research use only."
+    },
+    {
+      "sends": [
+        "picture",
+        "text"
+      ],
+      "license": "The provider's terms",
+      "text": "This service receives the picture and the instructions. Terms: The provider's terms."
+    },
+    {
+      "sends": [
+        "text"
+      ],
+      "license": "Terms of a text service",
+      "commercialUse": true,
+      "text": "This service receives the instructions. Terms: Terms of a text service."
     }
   ]
 }

@@ -45,7 +45,10 @@ public struct AvatarSettingsScreen: View {
       AvatarSettingsBar(model: model, style: style, close: close)
     }
     .background(style.face)
-    .task { model.refresh() }
+    .task {
+      model.refresh()
+      await model.face.refresh()
+    }
     .onDisappear { model.voiceTest.stop() }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("avatar-settings")
