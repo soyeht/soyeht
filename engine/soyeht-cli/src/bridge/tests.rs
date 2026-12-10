@@ -1,0 +1,137 @@
+use super::*;
+use serde_json::Value;
+use soyeht_platform::{
+    local::{Listener, pair},
+    testing::scratch_dir,
+};
+use soyeht_protocol::profile::ENGINE_SOCKET;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU32, Ordering},
+    thread::JoinHandle,
+};
+
+const ROUTE: &str = include_str!("../../../../contracts/vectors/ssh-route.json");
+/// What the engine sends: a frame header, a line feed and bytes that are no text.
+const FROM_ENGINE: &[u8] = b"\x01\x00\x00\x00\x05\n\xff\x00hi";
+
+/// An engine's endpoint in `directory`: it sends [`FROM_ENGINE`] to the first connection, reads
+/// `expected` bytes from it, returns them and ends the connection.
+fn engine(directory: &Path, expected: usize) -> JoinHandle<Vec<u8>> {
+    let listener = Listener::bind(&directory.join(ENGINE_SOCKET)).unwrap();
+    std::thread::spawn(move || {
+        let mut stream = listener.accept().unwrap();
+        stream.write_all(FROM_ENGINE).unwrap();
+        let mut read = vec![0; expected];
+        stream.read_exact(&mut read).unwrap();
+        read
+    })
+}
+
+/// A service manager that answers `started`, and starts an engine in `engine` when it has one.
+struct Fake {
+    started: Started,
+    engine: Option<PathBuf>,
+    asked: AtomicU32,
+}
+
+impl Fake {
+    fn answering(started: Started, engine: Option<PathBuf>) -> Self {
+        Self {
+            started,
+            engine,
+            asked: AtomicU32::new(0),
+        }
+    }
+}
+
+impl Services for Fake {
+    fn start(&self) -> Started {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        if let Some(directory) = &self.engine {
+            engine(directory, 0);
+        }
+        self.started
+    }
+}
+
+/// One run of the bridge for a client that types `typed` and stays until the engine ends.
+fn run(directory: &Path, services: Option<&Fake>, typed: &[u8]) -> (End, Vec<u8>) {
+    let (mut client, input) = pair().unwrap();
+    client.write_all(typed).unwrap();
+    let mut output = Vec::new();
+    let bridge = Bridge {
+        endpoint: &directory.join(ENGINE_SOCKET),
+        directory,
+        services: services.map(|services| services as &dyn Services),
+        wait: Duration::from_millis(300),
+    };
+    let end = bridge.run(input, &mut output);
+    drop(client);
+    (end, output)
+}
+
+#[test]
+fn the_greeting_is_a_line_of_its_own_and_every_other_byte_is_the_engines() {
+    let directory = scratch_dir("bridge");
+    let typed = b"\x01\x00\x00\x00\x02{}";
+    let received = engine(&directory, typed.len());
+    let (end, output) = run(&directory, None, typed);
+    assert_eq!(end, End::Ended);
+    let route: Value = serde_json::from_str(ROUTE).unwrap();
+    assert_eq!(route["greeting"], REMOTE_BRIDGE_GREETING);
+    let greeting = format!("\n{REMOTE_BRIDGE_GREETING}\n");
+    assert_eq!(output, [greeting.as_bytes(), FROM_ENGINE].concat());
+    assert_eq!(received.join().unwrap(), typed);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn every_failure_comes_before_the_greeting_with_the_status_the_route_reads() {
+    let directory = scratch_dir("bridge-absent");
+    let route: Value = serde_json::from_str(ROUTE).unwrap();
+    // The reason a client gives the status of `end`, when it comes before the greeting.
+    let reason = |end: End| {
+        let outcomes = route["outcomes"].as_array().unwrap();
+        let read = outcomes
+            .iter()
+            .find(|outcome| outcome["afterGreeting"] == false && outcome["status"] == end.status());
+        read.unwrap()["reason"].as_str().unwrap().to_owned()
+    };
+    // No start was asked for: nothing is started and nothing is written.
+    assert_eq!(run(&directory, None, b""), (End::NoEngine, vec![]));
+    for (started, end, named) in [
+        (Started::NotRegistered, End::NotRegistered, "not_registered"),
+        (Started::Refused, End::NotStarted, "not_started"),
+        // Asked, and no engine ever answers.
+        (Started::Asked, End::NotStarted, "not_started"),
+    ] {
+        let services = Fake::answering(started, None);
+        assert_eq!(run(&directory, Some(&services), b""), (end, vec![]));
+        assert_eq!(services.asked.load(Ordering::SeqCst), 1, "once per absence");
+        assert_eq!(reason(end), named);
+    }
+    assert_eq!(reason(End::NoEngine), "not_started");
+    assert_eq!(reason(End::Refused), "refused");
+    assert_eq!(reason(End::Failed), "version");
+    assert_eq!(End::Ended.status(), 0);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_start_brings_the_engine_up_and_another_program_holding_the_lock_is_waited_for() {
+    let directory = scratch_dir("bridge-start");
+    let services = Fake::answering(Started::Asked, Some(directory.clone()));
+    let (end, output) = run(&directory, Some(&services), b"");
+    assert_eq!(end, End::Ended);
+    assert!(output.ends_with(FROM_ENGINE));
+    std::fs::remove_file(directory.join(ENGINE_SOCKET)).unwrap();
+
+    // A window on this machine holds the start lock: the bridge asks nothing and waits for it.
+    let held = fs::lock_singleton(&directory, START_LOCK).unwrap();
+    let waiting = Fake::answering(Started::Asked, None);
+    assert_eq!(run(&directory, Some(&waiting), b"").0, End::NotStarted);
+    assert_eq!(waiting.asked.load(Ordering::SeqCst), 0);
+    drop(held);
+    std::fs::remove_dir_all(directory).unwrap();
+}

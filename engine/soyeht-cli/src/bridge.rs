@@ -1,0 +1,240 @@
+//! The bridge of the `ssh` route to a remote machine (contract 22, section 4.1): `soyeht connect`.
+//!
+//! A client on another computer starts `ssh`, which runs this on the machine of the engine. The
+//! bridge connects to the engine's local endpoint as its own account and copies bytes both ways
+//! between that connection and its standard streams. It parses no frame and holds no data beyond
+//! the read it is copying, so the client speaks to the engine as if it were on the socket.
+//!
+//! Standard output carries one thing of the bridge's own, before the first byte of the engine: a
+//! line feed, the greeting and a line feed. Every failure comes before that, as an exit status the
+//! client reads (`contracts/vectors/ssh-route.json`) and one log line on standard error.
+
+use soyeht_platform::{
+    fs::{self, LockError},
+    local::{Stream, connect},
+    log,
+};
+use soyeht_protocol::{client_policy::REMOTE_BRIDGE_GREETING, data_directory::START_LOCK};
+use std::{
+    io::{self, Read, Write},
+    net::Shutdown,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const FAILED_EVENT: &str = "cli.connect_failed";
+/// One read of either side: as much as a terminal frame holds, so a frame is one write.
+const COPY_BYTES: usize = 128 * 1024;
+/// How often a bridge that asked for a start looks at whether the engine answers.
+const POLL: Duration = Duration::from_millis(100);
+
+/// How a bridge ended. Everything but [`End::Ended`] comes before the greeting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// The connection ended, on either side, after the greeting.
+    Ended,
+    /// A failure the bridge does not name.
+    Failed,
+    /// No engine answered and no start was asked for.
+    NoEngine,
+    /// The endpoint is there and refused this program.
+    Refused,
+    /// A start was asked for and the login services are not registered on this machine.
+    NotRegistered,
+    /// The services were asked to start and no engine answered in time.
+    NotStarted,
+}
+
+impl End {
+    /// The exit status of the command.
+    pub fn status(self) -> i32 {
+        match self {
+            Self::Ended => 0,
+            Self::Failed => 1,
+            Self::NoEngine => 3,
+            Self::Refused => 4,
+            Self::NotRegistered => 5,
+            Self::NotStarted => 6,
+        }
+    }
+
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Ended => "ended",
+            Self::Failed => "failed",
+            Self::NoEngine => "no_engine",
+            Self::Refused => "refused",
+            Self::NotRegistered => "not_registered",
+            Self::NotStarted => "not_started",
+        }
+    }
+}
+
+/// What became of asking the service manager to start the engine's login services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Started {
+    /// The service manager was asked and took the request.
+    Asked,
+    /// The services are not registered on this machine.
+    NotRegistered,
+    /// The service manager refused, or could not be asked.
+    Refused,
+}
+
+/// The login services of the engine, as `--start` uses them.
+pub trait Services {
+    /// Asks the service manager to start them, and nothing else: the bridge starts no program of
+    /// its own, so what starts inherits none of its streams. An implementation logs why a start
+    /// was refused.
+    fn start(&self) -> Started;
+}
+
+/// One run of the bridge.
+pub struct Bridge<'a> {
+    /// The engine's local endpoint.
+    pub endpoint: &'a Path,
+    /// The data directory, where the start lock is (ADR 0102).
+    pub directory: &'a Path,
+    /// The services to start when no engine answers; `None` starts nothing.
+    pub services: Option<&'a dyn Services>,
+    /// How long a start may take to bring the endpoint up.
+    pub wait: Duration,
+}
+
+enum Attempt {
+    Connected(Stream),
+    Absent,
+    Refused,
+    Failed,
+}
+
+fn attempt(endpoint: &Path) -> Attempt {
+    match connect(endpoint) {
+        Ok(stream) => Attempt::Connected(stream),
+        Err(error) => match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Attempt::Absent,
+            io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData => Attempt::Refused,
+            _ => {
+                log::failure(FAILED_EVENT, &error);
+                Attempt::Failed
+            }
+        },
+    }
+}
+
+impl Bridge<'_> {
+    /// Runs the bridge between the engine and the two streams, and says how it ended.
+    pub fn run(&self, input: impl Read + Send + 'static, output: impl Write) -> End {
+        let end = match self.open() {
+            Ok(stream) => carry(stream, input, output),
+            Err(end) => end,
+        };
+        if end != End::Ended {
+            log::event(FAILED_EVENT, &[("kind", end.kind())]);
+        }
+        end
+    }
+
+    /// A connection to the engine, started first when it is absent and a start was asked for.
+    fn open(&self) -> Result<Stream, End> {
+        match attempt(self.endpoint) {
+            Attempt::Connected(stream) => return Ok(stream),
+            Attempt::Refused => return Err(End::Refused),
+            Attempt::Failed => return Err(End::Failed),
+            Attempt::Absent => {}
+        }
+        let Some(services) = self.services else {
+            return Err(End::NoEngine);
+        };
+        let deadline = Instant::now() + self.wait;
+        // One program at a time decides to start an engine: a window on this machine takes the
+        // same lock. When another holds it, the bridge only waits for what that one starts.
+        let lock = match fs::lock_singleton(self.directory, START_LOCK) {
+            Ok(lock) => Some(lock),
+            Err(LockError::Held) => None,
+            Err(LockError::Io(error)) => {
+                log::failure(FAILED_EVENT, &error);
+                return Err(End::Failed);
+            }
+        };
+        if lock.is_some() {
+            // The engine may have come up while the lock was awaited.
+            match attempt(self.endpoint) {
+                Attempt::Connected(stream) => return Ok(stream),
+                Attempt::Refused => return Err(End::Refused),
+                Attempt::Failed => return Err(End::Failed),
+                Attempt::Absent => {}
+            }
+            match services.start() {
+                Started::Asked => {}
+                Started::NotRegistered => return Err(End::NotRegistered),
+                Started::Refused => return Err(End::NotStarted),
+            }
+        }
+        loop {
+            match attempt(self.endpoint) {
+                Attempt::Connected(stream) => return Ok(stream),
+                Attempt::Refused => return Err(End::Refused),
+                Attempt::Failed => return Err(End::Failed),
+                Attempt::Absent if Instant::now() >= deadline => return Err(End::NotStarted),
+                Attempt::Absent => std::thread::sleep(POLL),
+            }
+        }
+    }
+}
+
+/// Writes the greeting, then copies until either side ends.
+fn carry(stream: Stream, input: impl Read + Send + 'static, mut output: impl Write) -> End {
+    let greeting = format!("\n{REMOTE_BRIDGE_GREETING}\n");
+    if output
+        .write_all(greeting.as_bytes())
+        .and_then(|()| output.flush())
+        .is_err()
+    {
+        // Nobody reads the other end any more: there is no route to end.
+        return End::Ended;
+    }
+    let upstream = match stream.try_clone() {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            log::failure(FAILED_EVENT, &error);
+            return End::Failed;
+        }
+    };
+    let to_engine = std::thread::Builder::new().spawn(move || {
+        copy(input, &upstream);
+        // The client has gone, or the engine has: the other direction ends with this one.
+        if let Err(error) = upstream.shutdown(Shutdown::Both)
+            && error.kind() != io::ErrorKind::NotConnected
+        {
+            log::failure(FAILED_EVENT, &error);
+        }
+    });
+    if let Err(error) = to_engine {
+        log::failure(FAILED_EVENT, &error);
+        return End::Failed;
+    }
+    copy(&stream, output);
+    End::Ended
+}
+
+/// Copies `from` to `to`, one read at a time, until `from` ends or either side fails. A failure is
+/// an end like any other: the route is over, and the client reads that from the stream closing.
+fn copy(mut from: impl Read, mut to: impl Write) {
+    let mut buffer = vec![0_u8; COPY_BYTES];
+    loop {
+        let read = match from.read(&mut buffer) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => read,
+        };
+        let Some(bytes) = buffer.get(..read) else {
+            return;
+        };
+        if to.write_all(bytes).and_then(|()| to.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
