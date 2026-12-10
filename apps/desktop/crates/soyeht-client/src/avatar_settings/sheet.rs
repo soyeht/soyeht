@@ -3,9 +3,10 @@
 //! `cargo test` covers them.
 
 use super::{
-    Blocker, Choices, Draft, PERSONA_SUGGESTION, VOICE_TEST_NOT_READY, sample_line,
+    Blocker, Choices, Draft, PERSONA_SUGGESTION, VOICE_TEST_NOT_READY,
     commands::Assignment,
     picture::{AvatarPicture, PictureFailure},
+    sample_line,
 };
 use crate::harness_picker;
 use soyeht_protocol::{Avatar, AvatarBinding, HarnessInfo, limits};

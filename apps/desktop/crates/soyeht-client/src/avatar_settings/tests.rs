@@ -533,7 +533,8 @@ fn what_arrives_after_the_screen_opened_fills_in_what_a_workspace_with_no_avatar
 }
 
 #[test]
-fn the_voice_test_speaks_the_sample_line_with_the_chosen_voice_and_refuses_a_voice_that_is_not_ready() {
+fn the_voice_test_speaks_the_sample_line_with_the_chosen_voice_and_refuses_a_voice_that_is_not_ready()
+ {
     let mut state = replica(true);
     let choices = choices();
     state.open_avatar_settings("w", &choices);
