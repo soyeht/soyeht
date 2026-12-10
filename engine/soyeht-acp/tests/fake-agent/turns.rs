@@ -371,6 +371,9 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
     output
 }
 
+/// A task whose title holds this makes the fake reviewer write a sentence before its findings.
+const REVIEWER_NARRATES: &str = "narrate before findings";
+
 fn review_turn(text: &str) -> Option<String> {
     if !text.starts_with("Run the contract-drift review before any other review.") {
         return None;
@@ -451,6 +454,20 @@ fn execute_turn(
         return format!("Checking the account.\n\n{reply}");
     }
     if let Some(output) = review_turn(text) {
+        if text.contains(REVIEWER_NARRATES) {
+            // A reviewer that thinks aloud: a sentence in a message of its own, then the findings
+            // in the last one, as a harness writes between its reads of the files.
+            for (id, chunk) in [
+                ("narration", "I will read the changed files first."),
+                ("findings", &output),
+            ] {
+                runtime.update(
+                    session,
+                    json!({"sessionUpdate":"agent_message_chunk","messageId":id,"content":{"type":"text","text":chunk}}),
+                );
+            }
+            return format!("I will read the changed files first.\n\n{output}");
+        }
         emit(runtime, session, &output);
         return output;
     }

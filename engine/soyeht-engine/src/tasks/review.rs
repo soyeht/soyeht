@@ -276,10 +276,11 @@ impl Core {
             })
             .collect::<Result<Vec<_>>>()?;
         ordered.sort_by_key(|(sequence, _)| *sequence);
-        let text = ordered
-            .into_iter()
-            .map(|(_, text)| text)
-            .collect::<String>();
+        // The answer is the reviewer's last message: what it wrote between its reads of the files
+        // is not part of it.
+        let Some((_, text)) = ordered.pop() else {
+            return Ok(vec![malformed_finding()]);
+        };
         if text.len() > limits::JSON_BYTES {
             return Ok(vec![malformed_finding()]);
         }
@@ -575,7 +576,7 @@ fn prepare_reviewer(
     state.disable_mcp();
     let repository = review_repository(core, task)?;
     let prompt = state.enqueue(
-        reviewer_prompt(task, &revision),
+        reviewer_prompt(task, &revision)?,
         PromptOrigin::Automatic,
         core.timestamp(),
     )?;

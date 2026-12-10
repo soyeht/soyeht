@@ -118,8 +118,11 @@ an already owned task is refused with a reason.
   `review requested changes` > `working · last commit X ago` >
   `available to claim` > `blocked: <reason>` > `completed`.
 - Agent comments = report. The first prompt requests: “create subitems
-  before starting; comment at each milestone; request review when done;
-  if blocked, state the type”.
+  before starting; comment at each milestone; when the work is done and every
+  subitem is closed, call `task_request_review` and then `task_complete` (the
+  review closes only after both, and the task completes when the reviewer
+  agrees); if it comes back, address each line and request review again; if
+  blocked, state the type”.
 - Typed blocking: `dependency` (waiting for another task; returns to
   `todo` automatically when the other closes), `missing_information`
   (waiting for you; enters the attention inbox), `external_error` (network,
@@ -139,6 +142,12 @@ an already owned task is refused with a reason.
 - Agent review (DECIDED by Caio, 2026-09-11: in v1): entering `in_review`
   opens a second reviewer pane, which runs the contract-drift step (2026-09-11
   addendum) first and then approves or returns the task with a reason.
+  The reviewer's answer is its last message, and only that message: what it
+  writes between reading files is not read. Its prompt never exceeds the prompt
+  limit: every touched surface is named, the patches share the room left, and a
+  patch that is cut ends in a marker and tells the reviewer to read the rest in
+  the working tree. A review with more surfaces than the prompt can name is
+  refused with that cause, and the task is to be split.
 - Complete: the agent calls `task_complete` with a summary, or you drag.
   With the PR contract enabled (PENDING Q4), completion requires a merged
   PR or green required checks on the current commit.
