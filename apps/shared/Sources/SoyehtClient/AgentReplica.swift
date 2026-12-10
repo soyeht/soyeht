@@ -551,7 +551,7 @@ extension EngineClient {
     }
   }
 
-  private func loadAgentQueue(_ paneId: String) async throws {
+  func loadAgentQueue(_ paneId: String) async throws {
     var cursor: String?
     var items: [PromptItem] = []
     var paused = false
@@ -568,14 +568,6 @@ extension EngineClient {
     } while cursor != nil && items.count < ClientPolicy.capsWaitingMessages
     agentPanes[paneId, default: AgentPaneView()].queue = items
     agentPanes[paneId, default: AgentPaneView()].queuePaused = paused
-  }
-
-  func refreshAgent(_ paneId: String, replacing: Bool = false) {
-    refresh(onPane: paneId) { try await self.loadAgentPane(paneId, replacing: replacing) }
-  }
-
-  func refreshAgentQueue(_ paneId: String) {
-    refresh(onPane: paneId) { try await self.loadAgentQueue(paneId) }
   }
 
   private func loadHarnesses(rescan: Bool) async throws {

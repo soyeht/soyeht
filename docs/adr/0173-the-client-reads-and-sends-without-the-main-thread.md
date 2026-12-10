@@ -65,8 +65,15 @@ request whose answer had to come back through the same turns before the next key
   actor. Connection loss is retried with the same idempotency key, as `mutation` does.
 - **The client does not queue a burst in front of its own keys.** At most `ClientPolicy.capsRequestsInFlight`
   requests wait for the engine at once (`RequestAdmission`); the others wait in the client, in the order they
-  were made, and their wait counts against their deadline (which a request the engine is answering others
-  meanwhile extends, below). Requests are queued for sending synchronously, in call order, so two requests
+  were made. A request's deadline starts when it leaves that line for the wire, not when it is made: one that
+  waits for a place has not been given to the engine, so it is never timed out as the engine's fault (a
+  deadline that passes while the engine answers others meanwhile is extended, below). The line is bounded by
+  `ClientPolicy.capsRequestsQueued`: a request that would join a full line fails at once, unsent, with
+  `ClientFailure.requestLineFull`, which a load nobody asked for logs and never shows. A burst of reads of
+  one pane (the transcript or the queue after each event) is one read in flight and one waiting for it
+  (`ReadFlights`), not one for each event: on VM1 with 24 streaming agents, 600 to 2000 queue reads a run
+  stood in the line, 140 to 240 of their deadlines passed before the request was sent, and the line's wait,
+  not the engine or the reply path, was the 24 s. Requests are queued for sending synchronously, in call order, so two requests
   made one after the other reach the engine in that order. When a place is freed the next waiters are started
   by one thread, one after the other: a start refused at once (the wire is closed) must not nest one level
   deeper for every request in a line of thousands. A request that finds a free place while that thread

@@ -67,6 +67,8 @@ public final class EngineClient {
   public var problem: String?
   /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
   @ObservationIgnored var quietFailures = 0
+  /// The reads of a pane that wait for one another (`refresh(onPane:coalescing:)`).
+  @ObservationIgnored let readFlights = ReadFlights()
   var backgroundLoads: [BackgroundLoad: BackgroundLoadRecord] = [:]
   public internal(set) var selectedPaneId: String?
   @ObservationIgnored lazy var terminalPresenters = TerminalPresenters(control: self)

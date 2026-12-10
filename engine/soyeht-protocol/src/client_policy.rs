@@ -35,6 +35,7 @@ pub const CAPS_DIAGNOSTICS_REPORT_BYTES: usize = 4194304;
 pub const CAPS_INCOMING_QUEUE_BYTES: usize = 33554432;
 pub const CAPS_REQUEST_WINDOWS: usize = 2;
 pub const CAPS_REQUESTS_IN_FLIGHT: usize = 2;
+pub const CAPS_REQUESTS_QUEUED: usize = 128;
 pub const CAPS_SERVICE_REPORT_BYTES: usize = 65536;
 pub const PAGE_SIZE_QUEUE: u32 = 64;
 pub const PAGE_SIZE_HARNESSES: u32 = 64;
