@@ -183,8 +183,10 @@ speaks, at most 512 pixels across until a frame is measured on Windows and at le
 that cost more than three fifths of its interval in the drawing thread's processor time
 (`soyeht_platform::cpu::thread_time`) makes the next pictures a quarter narrower, and three
 seconds of frames under a third of the interval make them a third wider again. A window that is
-not painted for half a second is taken as hidden and its timer ends. The voice, the
-configuration screens and the pane are later slices.
+not painted for half a second is taken as hidden and its timer ends. The runtime is stepped at that
+pace, but a picture is drawn only for a step that changes something a person can see (`Redraw`,
+the rule of the section "Which frames are drawn" below). The voice, the configuration screens and
+the pane are later slices.
 
 **Frame cost** (Linux, one core, an Intel Xeon E5-2680 v4 at 2.4 GHz on a shared host, so a slow
 core; a canvas of 512 pixels drawn at 512 by 512, a mouth mesh of 320 triangles in three parts, a
@@ -292,6 +294,18 @@ in the background, and (on the Mac) in a window that is not covered or minimised
 however many views show the model. With Reduce Motion on, one still picture is drawn per state and
 nothing is drawn between changes of state. A package that did not load leaves a failure the views
 show by its kind (`failureText`, no path) and the log records.
+
+**Which frames are drawn** (`AvatarRedraw` on the Apple clients, `Redraw` of `soyeht-avatar-raster`
+on Windows and Linux; the cases are `contracts/vectors/avatar-redraw.json`, which both pass). The
+runtime is stepped at the frame rate whatever the rule says, so a blink, a glance or a word is found
+at the step it begins on. Drawing is what costs: the warp of the whole picture, and the system's
+conversion of every picture handed to the view. An idle face differs from the frame before only by
+the sway of the head and the breath, a fraction of a pixel in a second. A frame is drawn when there
+is none drawn yet; when the eyes, the state or the mouth (by more than half a level of an 8-bit pixel
+in any weight) are not what the last picture drew; when the avatar speaks and anything moved; or
+when only the pose moved and 0.05 s have passed since the last picture, which is every other step
+of 30 a second. A frame equal to the last one drawn is not drawn, and the view is not given the same
+picture again.
 
 The picture starts at the size the renderer made (at most 512). A frame that costs, in thread CPU
 time, more than the time it has, six times in a row, makes the picture a quarter smaller (down to

@@ -64,13 +64,22 @@ private func error(_ body: () throws -> Any) -> AvatarPackageErrorKind? {
   return condition()
 }
 
-@Test func theEngineDrawsAFrameForEachStepAndTheHeadLives() async throws {
+@Test func theEngineDrawsTheFirstStepAndTheHeadLivesAndAStillStepGivesNoPicture() async throws {
   let made = try AvatarFixture.make(canvas: 128)
   let loaded = AvatarLoadedPackage(package: made.package, images: made.images)
   let engine = try AvatarStageEngine(loaded: loaded, seed: 9, settings: .small)
   let first = await engine.frame(dt: 0, state: .listening, allowed: 1)
   var later = first
-  for _ in 1...120 { later = await engine.frame(dt: 1.0 / 60, state: .listening, allowed: 1) }
+  var drawn = 0
+  for _ in 1...120 {
+    if let picture = await engine.frame(dt: 1.0 / 60, state: .listening, allowed: 1) {
+      later = picture
+      drawn += 1
+    }
+  }
+  // A step that changes nothing a person can see is not drawn: 120 steps of 1/60 s is two
+  // seconds, and the sway is drawn 15 times a second, not 60.
+  #expect(drawn > 0 && drawn < 80)
   #expect(first?.size == CGSize(width: 64, height: 64))
   let a = first.flatMap { AvatarBitmap(image: $0.image) }
   let b = later.flatMap { AvatarBitmap(image: $0.image) }
@@ -84,8 +93,9 @@ private func error(_ body: () throws -> Any) -> AvatarPackageErrorKind? {
     let engine = try AvatarStageEngine(loaded: loaded, seed: 9, settings: .small)
     var picture = await engine.frame(dt: 0, state: .speaking, allowed: 1)
     for _ in 1...30 {
-      picture = await engine.frame(
+      let next = await engine.frame(
         dt: 1.0 / 60, state: .speaking, audio: voice?.audio, allowed: 1)
+      picture = next ?? picture
     }
     return try #require(picture.flatMap { AvatarBitmap(image: $0.image) }).pixels
   }
