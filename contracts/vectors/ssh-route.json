@@ -1,14 +1,22 @@
 {
-  "description": "The ssh route to a remote machine (contract 22, section 4): which texts are a target, the arguments a client gives ssh for each (after the program), where the bridge's greeting is in what the client reads, and what an end of the route means. Written by contracts/ssh_route_vectors.py for the values of x-clientPolicy.remote.",
+  "description": "The ssh route to a remote machine (contract 22, section 4): which texts are a target, the arguments a client gives ssh for each (after the program) and the command a person is shown for it, where the bridge's greeting is in what the client reads, and what an end of the route means. Written by contracts/ssh_route_vectors.py for the values of x-clientPolicy.remote.",
   "policy": "x-clientPolicy.remote",
   "options": [
     "-T",
     "-e",
     "none",
     "-o",
+    "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+    "-o",
     "BatchMode=yes",
     "-o",
     "RemoteCommand=none",
+    "-o",
+    "SessionType=default",
+    "-o",
+    "StdinNull=no",
+    "-o",
+    "ForkAfterAuthentication=no",
     "-o",
     "ControlPath=none",
     "-o",
@@ -41,9 +49,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -65,7 +81,8 @@
         "--",
         "gpu-box",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh gpu-box"
     },
     {
       "text": "ana@gpu-box",
@@ -77,9 +94,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -101,7 +126,8 @@
         "--",
         "ana@gpu-box",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh ana@gpu-box"
     },
     {
       "text": "ana@gpu-box.example.org:2222",
@@ -113,9 +139,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -139,7 +173,8 @@
         "--",
         "ana@gpu-box.example.org",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh -p 2222 ana@gpu-box.example.org"
     },
     {
       "text": "10.0.0.7",
@@ -151,9 +186,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -175,7 +218,8 @@
         "--",
         "10.0.0.7",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh 10.0.0.7"
     },
     {
       "text": "deploy_1@10.0.0.7:22",
@@ -187,9 +231,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -213,7 +265,8 @@
         "--",
         "deploy_1@10.0.0.7",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh -p 22 deploy_1@10.0.0.7"
     },
     {
       "text": "build.server_2",
@@ -225,9 +278,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -249,7 +310,8 @@
         "--",
         "build.server_2",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh build.server_2"
     },
     {
       "text": "[2001:db8::7]",
@@ -261,9 +323,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -285,7 +355,8 @@
         "--",
         "2001:db8::7",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh 2001:db8::7"
     },
     {
       "text": "ana@[2001:db8::7]:2222",
@@ -297,9 +368,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -323,7 +402,8 @@
         "--",
         "ana@2001:db8::7",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh -p 2222 ana@2001:db8::7"
     },
     {
       "text": "[fe80::1%en0]",
@@ -335,9 +415,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -359,7 +447,8 @@
         "--",
         "fe80::1%en0",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh fe80::1%en0"
     },
     {
       "text": "box:65535",
@@ -371,9 +460,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -397,7 +494,8 @@
         "--",
         "box",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh -p 65535 box"
     },
     {
       "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
@@ -409,9 +507,17 @@
         "-e",
         "none",
         "-o",
+        "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication",
+        "-o",
         "BatchMode=yes",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "SessionType=default",
+        "-o",
+        "StdinNull=no",
+        "-o",
+        "ForkAfterAuthentication=no",
         "-o",
         "ControlPath=none",
         "-o",
@@ -433,7 +539,8 @@
         "--",
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
         "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
-      ]
+      ],
+      "shown": "ssh aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
     }
   ],
   "refused": [
@@ -522,6 +629,10 @@
       "why": "a port that is not a number"
     },
     {
+      "text": "gpu-box:\uff12\uff12",
+      "why": "a port in digits that are not ASCII"
+    },
+    {
       "text": "ssh://ana@gpu-box",
       "why": "an address form this version does not take"
     },
@@ -558,6 +669,22 @@
       "why": "a character that hides text"
     },
     {
+      "text": "an\u00e1@gpu-box",
+      "why": "a user with a letter that is not ASCII"
+    },
+    {
+      "text": "gpu-b\u00f6x",
+      "why": "a host with a letter that is not ASCII"
+    },
+    {
+      "text": "\u4f8b\u3048.jp",
+      "why": "a host in letters that are not ASCII"
+    },
+    {
+      "text": "gpu-b\u043ex",
+      "why": "a host with a letter that only looks like an ASCII one"
+    },
+    {
       "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@gpu-box",
       "why": "a user that is too long"
     },
@@ -581,6 +708,12 @@
       "reads": "Last login: Mon\nWelcome to gpu-box\n\nsoyeht-connect 1\nFRAMES",
       "is": "bridge",
       "frames": "FRAMES"
+    },
+    {
+      "reads": "Welcome \nsoyeht-connect 1\nFRAMES",
+      "is": "bridge",
+      "frames": "FRAMES",
+      "why": "a login left a line unfinished, and the bridge's own line feed ends it"
     },
     {
       "reads": "soyeht-connect 1\r\nFRAMES",
@@ -629,171 +762,293 @@
       "why": "not a version as the bridge writes one"
     },
     {
+      "repeats": "x",
+      "times": 65535,
+      "then": "\nsoyeht-connect 1\nFRAMES",
+      "is": "bridge",
+      "frames": "FRAMES",
+      "why": "a preamble of exactly bridgePreambleBytes, its line feed counted"
+    },
+    {
+      "repeats": "x",
+      "times": 65536,
+      "then": "\nsoyeht-connect 1\nFRAMES",
+      "is": "not_soyeht",
+      "why": "one byte more than bridgePreambleBytes before the greeting"
+    },
+    {
+      "repeats": "x",
+      "times": 65537,
+      "then": "",
+      "is": "not_soyeht",
+      "why": "a line that never ends is given up on at the bound, not waited for"
+    },
+    {
       "repeats": "motd\n",
       "times": 13108,
+      "then": "",
       "is": "not_soyeht",
-      "why": "more than bridgePreambleBytes without a greeting"
+      "why": "more than bridgePreambleBytes of lines without a greeting"
+    }
+  ],
+  "stderrRules": [
+    {
+      "holds": [
+        "Bad configuration option",
+        "Bad owner or permissions"
+      ],
+      "reason": "ssh_unusable"
+    },
+    {
+      "holds": [
+        "Host key verification failed",
+        "REMOTE HOST IDENTIFICATION HAS CHANGED"
+      ],
+      "reason": "host_key"
+    },
+    {
+      "holds": [
+        "Permission denied",
+        "Too many authentication failures"
+      ],
+      "reason": "needs_login"
     }
   ],
   "outcomes": [
     {
       "afterGreeting": true,
+      "spawned": true,
       "status": 0,
       "stderr": "",
       "reason": "ended"
     },
     {
       "afterGreeting": true,
+      "spawned": true,
       "status": 255,
       "stderr": "client_loop: send disconnect: Broken pipe",
       "reason": "ended"
     },
     {
       "afterGreeting": true,
+      "spawned": true,
       "status": 255,
       "stderr": "Timeout, server gpu-box not responding.",
       "reason": "ended"
     },
     {
       "afterGreeting": true,
+      "spawned": true,
       "status": 6,
       "stderr": "",
       "reason": "ended"
     },
     {
       "afterGreeting": true,
+      "spawned": true,
       "status": null,
       "stderr": "",
       "reason": "ended"
     },
     {
       "afterGreeting": false,
+      "spawned": false,
+      "status": null,
+      "stderr": "",
+      "reason": "ssh_unusable"
+    },
+    {
+      "afterGreeting": false,
+      "spawned": true,
       "status": 127,
       "stderr": "sh: 1: soyeht: not found",
       "reason": "not_installed"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
+      "status": 127,
+      "stderr": "sh: line 1: exec: soyeht: not found",
+      "reason": "not_installed"
+    },
+    {
+      "afterGreeting": false,
+      "spawned": true,
       "status": 127,
       "stderr": "bash: line 1: soyeht: command not found",
       "reason": "not_installed"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 126,
       "stderr": "sh: 1: soyeht: Permission denied",
       "reason": "not_installed"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 5,
-      "stderr": "",
+      "stderr": "{\"event\":\"cli.connect_failed\",\"kind\":\"not_registered\"}",
       "reason": "not_registered"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 6,
-      "stderr": "",
+      "stderr": "{\"event\":\"cli.connect_failed\",\"kind\":\"not_started\"}",
       "reason": "not_started"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 3,
-      "stderr": "",
+      "stderr": "{\"event\":\"cli.connect_failed\",\"kind\":\"no_engine\"}",
       "reason": "not_started"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 4,
-      "stderr": "",
+      "stderr": "{\"event\":\"cli.connect_failed\",\"kind\":\"refused\"}",
       "reason": "refused"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 1,
-      "stderr": "unknown command",
-      "reason": "version"
+      "stderr": "{\"event\":\"cli.connect_failed\",\"kind\":\"failed\"}",
+      "reason": "failed"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
+      "status": 1,
+      "stderr": "",
+      "reason": "failed"
+    },
+    {
+      "afterGreeting": false,
+      "spawned": true,
       "status": 255,
-      "stderr": "ana@gpu-box: Permission denied (publickey).",
-      "reason": "needs_login"
+      "stderr": "command-line: line 0: Bad configuration option: sessiontype",
+      "reason": "ssh_unusable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 255,
-      "stderr": "ana@gpu-box: Permission denied (publickey,password,keyboard-interactive).",
-      "reason": "needs_login"
+      "stderr": "/Users/ana/.ssh/config: line 7: Bad configuration option: nosuchoption",
+      "reason": "ssh_unusable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 255,
-      "stderr": "Received disconnect from 10.0.0.7 port 22:2: Too many authentication failures",
-      "reason": "needs_login"
+      "stderr": "Bad owner or permissions on /home/ana/.ssh/config",
+      "reason": "ssh_unusable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 255,
       "stderr": "Host key verification failed.",
       "reason": "host_key"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 255,
       "stderr": "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @",
       "reason": "host_key"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
+      "status": 255,
+      "stderr": "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nPassword authentication is disabled to avoid man-in-the-middle attacks.\nana@gpu-box: Permission denied (publickey,password).",
+      "reason": "host_key"
+    },
+    {
+      "afterGreeting": false,
+      "spawned": true,
+      "status": 255,
+      "stderr": "ana@gpu-box: Permission denied (publickey).",
+      "reason": "needs_login"
+    },
+    {
+      "afterGreeting": false,
+      "spawned": true,
+      "status": 255,
+      "stderr": "ana@gpu-box: Permission denied (publickey,password,keyboard-interactive).",
+      "reason": "needs_login"
+    },
+    {
+      "afterGreeting": false,
+      "spawned": true,
+      "status": 255,
+      "stderr": "Received disconnect from 10.0.0.7 port 22:2: Too many authentication failures",
+      "reason": "needs_login"
+    },
+    {
+      "afterGreeting": false,
+      "spawned": true,
       "status": 255,
       "stderr": "ssh: Could not resolve hostname gpu-box: nodename nor servname provided, or not known",
       "reason": "unreachable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 255,
       "stderr": "ssh: connect to host gpu-box port 22: Connection refused",
       "reason": "unreachable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 255,
       "stderr": "ssh: connect to host gpu-box port 22: Operation timed out",
       "reason": "unreachable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 255,
       "stderr": "Connection closed by 10.0.0.7 port 22",
       "reason": "unreachable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 255,
       "stderr": "",
       "reason": "unreachable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": null,
       "stderr": "",
       "reason": "unreachable"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 0,
       "stderr": "",
       "reason": "not_soyeht"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 2,
       "stderr": "",
       "reason": "not_soyeht"
     },
     {
       "afterGreeting": false,
+      "spawned": true,
       "status": 130,
       "stderr": "",
       "reason": "not_soyeht"
@@ -804,10 +1059,12 @@
     "unreachable",
     "needs_login",
     "host_key",
+    "ssh_unusable",
     "not_installed",
     "not_registered",
     "not_started",
     "refused",
+    "failed",
     "version",
     "not_soyeht"
   ],

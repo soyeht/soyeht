@@ -13,7 +13,8 @@ export const clientPolicy = {
     "copiedFeedbackMs": 1500,
     "serviceCommandMs": 60000,
     "bridgeStartMs": 20000,
-    "bridgeGreetingMs": 45000
+    "bridgeGreetingMs": 45000,
+    "machineProbeMs": 3000
   },
   "webRead": {
     "settlePollMs": 80,
@@ -43,7 +44,8 @@ export const clientPolicy = {
     "requestWindows": 2,
     "requestsInFlight": 2,
     "serviceReportBytes": 65536,
-    "bridgePreambleBytes": 65536
+    "bridgePreambleBytes": 65536,
+    "bridgeStderrBytes": 16384
   },
   "pageSize": {
     "queue": 64,
@@ -259,6 +261,8 @@ export const clientPolicy = {
     "machineNotRegisteredCommand": "soyeht service install",
     "machineNotStarted": "Soyeht's engine did not start on this machine.",
     "machineRefused": "Soyeht's engine on this machine refused the connection.",
+    "machineFailed": "Soyeht on this machine could not open the connection.",
+    "machineSshUnusable": "SSH on this computer could not start: its configuration has an error, or the program is missing.",
     "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
     "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
     "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
@@ -266,7 +270,7 @@ export const clientPolicy = {
     "machineEngineChangedConfirm": "Use this machine",
     "machineSameEngine": "This is the same Soyeht as another machine in your list.",
     "machineLingerWarning": "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:",
-    "machineLingerCommand": "sudo loginctl enable-linger \"$USER\"",
+    "machineLingerCommand": "sudo loginctl enable-linger --",
     "machineRevoked": "This computer's access to this machine was revoked there. Pair again to use it.",
     "machineNotPairedEngine": "The engine that answered is not the one this computer paired with. Soyeht keeps trying.",
     "machineNoTailnet": "Tailscale is not connected on this computer.",

@@ -28,6 +28,8 @@ public enum ClientPolicy {
     public static let bridgeStartSeconds: Double = 20.0
     public static let bridgeGreetingMs = 45000
     public static let bridgeGreetingSeconds: Double = 45.0
+    public static let machineProbeMs = 3000
+    public static let machineProbeSeconds: Double = 3.0
     public static let webReadSettlePollMs = 80
     public static let webReadSettlePollSeconds: Double = 0.08
     public static let webReadDeadlineShare: Double = 0.8
@@ -56,6 +58,7 @@ public enum ClientPolicy {
     public static let capsRequestsInFlight = 2
     public static let capsServiceReportBytes = 65536
     public static let capsBridgePreambleBytes = 65536
+    public static let capsBridgeStderrBytes = 16384
     public static let pageSizeQueue: UInt32 = 64
     public static let pageSizeHarnesses: UInt32 = 64
     public static let pageSizeModels: UInt32 = 64
@@ -140,6 +143,8 @@ public enum ClientPolicy {
     public static let machineNotRegisteredCommand = "soyeht service install"
     public static let machineNotStarted = "Soyeht's engine did not start on this machine."
     public static let machineRefused = "Soyeht's engine on this machine refused the connection."
+    public static let machineFailed = "Soyeht on this machine could not open the connection."
+    public static let machineSshUnusable = "SSH on this computer could not start: its configuration has an error, or the program is missing."
     public static let machineVersion = "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both."
     public static let machineUnreachable = "This machine cannot be reached. Soyeht keeps trying."
     public static let machineNotSoyeht = "This machine answered with something that is not Soyeht."
@@ -147,7 +152,7 @@ public enum ClientPolicy {
     public static let machineEngineChangedConfirm = "Use this machine"
     public static let machineSameEngine = "This is the same Soyeht as another machine in your list."
     public static let machineLingerWarning = "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:"
-    public static let machineLingerCommand = "sudo loginctl enable-linger \"$USER\""
+    public static let machineLingerCommand = "sudo loginctl enable-linger --"
     public static let machineRevoked = "This computer's access to this machine was revoked there. Pair again to use it."
     public static let machineNotPairedEngine = "The engine that answered is not the one this computer paired with. Soyeht keeps trying."
     public static let machineNoTailnet = "Tailscale is not connected on this computer."

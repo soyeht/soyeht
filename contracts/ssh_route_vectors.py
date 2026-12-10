@@ -6,8 +6,8 @@
 The cases are written here by hand from the rules of `docs/contracts/22-remote-machines.md`. The
 script lays them out and builds each argument list from the values of `x-clientPolicy.remote` in
 `protocol.json`, so that the file cannot drift from the policy. Every client that starts `ssh`
-passes the whole file: what a target is, the exact arguments, where the greeting is, and what an
-end of the route means.
+passes the whole file: what a target is, the exact arguments, the command a person is shown, where
+the greeting is, and what an end of the route means.
 """
 
 import json
@@ -18,13 +18,22 @@ ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "vectors" / "ssh-route.json"
 POLICY = json.loads((ROOT / "protocol.json").read_text())["x-clientPolicy"]
 REMOTE = POLICY["remote"]
+CAP = POLICY["caps"]["bridgePreambleBytes"]
+
+# Options a configuration may set that only a later `ssh` knows. An `ssh` from before them reads
+# `IgnoreUnknown` first and skips them; one that knows them takes the value given here.
+LATER_OPTIONS = ["SessionType", "StdinNull", "ForkAfterAuthentication"]
 
 
 def options():
     """The arguments before the port and the target, the same for every machine."""
     fixed = [
+        "IgnoreUnknown=" + ",".join(LATER_OPTIONS),
         "BatchMode=yes",
         "RemoteCommand=none",
+        "SessionType=default",
+        "StdinNull=no",
+        "ForkAfterAuthentication=no",
         "ControlPath=none",
         "ClearAllForwardings=yes",
         "ForwardAgent=no",
@@ -41,11 +50,19 @@ def options():
     return arguments
 
 
+def destination(user, host):
+    return f"{user}@{host}" if user else host
+
+
 def arguments(user, host, port):
     """Everything after the program for one target: options, port, `--`, destination, command."""
-    destination = f"{user}@{host}" if user else host
     port_arguments = ["-p", str(port)] if port else []
-    return options() + port_arguments + ["--", destination, REMOTE["bridgeCommand"]]
+    return options() + port_arguments + ["--", destination(user, host), REMOTE["bridgeCommand"]]
+
+
+def shown(user, host, port):
+    """The command a person runs once in a terminal to sign in or to check a host key."""
+    return " ".join(["ssh", *(["-p", str(port)] if port else []), destination(user, host)])
 
 
 # What the person types, and the user, host and port it is: (text, user, host, port).
@@ -86,6 +103,7 @@ REFUSED = [
     ("gpu-box:22:22", "two ports"),
     ("gpu-box:ssh", "a port that is not a number"),
     ("gpu-box:+22", "a port that is not a number"),
+    ("gpu-box:２２", "a port in digits that are not ASCII"),
     ("ssh://ana@gpu-box", "an address form this version does not take"),
     ("2001:db8::7", "an IPv6 address outside brackets"),
     ("[2001:db8::7", "an open bracket"),
@@ -95,6 +113,10 @@ REFUSED = [
     ("gpu-box/path", "a character a host does not have"),
     (".gpu-box", "a host that starts with a dot"),
     ("gpu‮box", "a character that hides text"),
+    ("aná@gpu-box", "a user with a letter that is not ASCII"),
+    ("gpu-böx", "a host with a letter that is not ASCII"),
+    ("例え.jp", "a host in letters that are not ASCII"),
+    ("gpu-bоx", "a host with a letter that only looks like an ASCII one"),
     ("a" * 65 + "@gpu-box", "a user that is too long"),
     ("h" * 254, "a host that is too long"),
 ]
@@ -102,12 +124,15 @@ REFUSED = [
 GREETING = REMOTE["bridgeGreeting"]
 
 # What the client reads first, and what it makes of it. `frames` is what follows the greeting line.
-# A case with `repeats` and `times` reads that text that many times.
+# A case with `repeats` and `times` reads that text that many times, then `then`. The bytes before
+# the greeting line are the preamble, and it may hold up to bridgePreambleBytes.
 GREETINGS = [
     {"reads": f"\n{GREETING}\nFRAMES", "is": "bridge", "frames": "FRAMES"},
     {"reads": f"{GREETING}\nFRAMES", "is": "bridge", "frames": "FRAMES"},
     {"reads": f"Last login: Mon\nWelcome to gpu-box\n\n{GREETING}\nFRAMES", "is": "bridge",
      "frames": "FRAMES"},
+    {"reads": f"Welcome \n{GREETING}\nFRAMES", "is": "bridge", "frames": "FRAMES",
+     "why": "a login left a line unfinished, and the bridge's own line feed ends it"},
     {"reads": f"{GREETING}\r\nFRAMES", "is": "bridge", "frames": "FRAMES",
      "why": "a carriage return before the line feed is not part of the line"},
     {"reads": f"Welcome {GREETING}\n", "is": "waiting",
@@ -120,50 +145,78 @@ GREETINGS = [
      "why": "a bridge of a later version: this client is the older one"},
     {"reads": "soyeht-connect 10\n", "is": "version", "why": "10 is not 1"},
     {"reads": "soyeht-connect 01\n", "is": "waiting", "why": "not a version as the bridge writes one"},
-    {"repeats": "motd\n", "times": POLICY["caps"]["bridgePreambleBytes"] // 5 + 1,
-     "is": "not_soyeht", "why": "more than bridgePreambleBytes without a greeting"},
+    {"repeats": "x", "times": CAP - 1, "then": f"\n{GREETING}\nFRAMES", "is": "bridge",
+     "frames": "FRAMES", "why": "a preamble of exactly bridgePreambleBytes, its line feed counted"},
+    {"repeats": "x", "times": CAP, "then": f"\n{GREETING}\nFRAMES", "is": "not_soyeht",
+     "why": "one byte more than bridgePreambleBytes before the greeting"},
+    {"repeats": "x", "times": CAP + 1, "then": "", "is": "not_soyeht",
+     "why": "a line that never ends is given up on at the bound, not waited for"},
+    {"repeats": "motd\n", "times": CAP // 5 + 1, "then": "", "is": "not_soyeht",
+     "why": "more than bridgePreambleBytes of lines without a greeting"},
 ]
 
 # How the route ended, and the reason the client shows. `status` is the exit status of `ssh`,
-# which is the remote command's when `ssh` itself worked, and null when the client ended it.
+# which is the remote command's when `ssh` itself worked, and null when the client ended it or
+# `ssh` was ended by a signal. `spawned` false is an `ssh` that is missing or could not start.
+# The rows of one status are tried in this order and the first that matches wins.
 OUTCOMES = [
-    (True, 0, "", "ended"),
-    (True, 255, "client_loop: send disconnect: Broken pipe", "ended"),
-    (True, 255, "Timeout, server gpu-box not responding.", "ended"),
-    (True, 6, "", "ended"),
-    (True, None, "", "ended"),
-    (False, 127, "sh: 1: soyeht: not found", "not_installed"),
-    (False, 127, "bash: line 1: soyeht: command not found", "not_installed"),
-    (False, 126, "sh: 1: soyeht: Permission denied", "not_installed"),
-    (False, 5, "", "not_registered"),
-    (False, 6, "", "not_started"),
-    (False, 3, "", "not_started"),
-    (False, 4, "", "refused"),
-    (False, 1, "unknown command", "version"),
-    (False, 255, "ana@gpu-box: Permission denied (publickey).", "needs_login"),
-    (False, 255, "ana@gpu-box: Permission denied (publickey,password,keyboard-interactive).",
+    # after, spawned, status, stderr, reason
+    (True, True, 0, "", "ended"),
+    (True, True, 255, "client_loop: send disconnect: Broken pipe", "ended"),
+    (True, True, 255, "Timeout, server gpu-box not responding.", "ended"),
+    (True, True, 6, "", "ended"),
+    (True, True, None, "", "ended"),
+    (False, False, None, "", "ssh_unusable"),
+    (False, True, 127, "sh: 1: soyeht: not found", "not_installed"),
+    (False, True, 127, "sh: line 1: exec: soyeht: not found", "not_installed"),
+    (False, True, 127, "bash: line 1: soyeht: command not found", "not_installed"),
+    (False, True, 126, "sh: 1: soyeht: Permission denied", "not_installed"),
+    (False, True, 5, '{"event":"cli.connect_failed","kind":"not_registered"}', "not_registered"),
+    (False, True, 6, '{"event":"cli.connect_failed","kind":"not_started"}', "not_started"),
+    (False, True, 3, '{"event":"cli.connect_failed","kind":"no_engine"}', "not_started"),
+    (False, True, 4, '{"event":"cli.connect_failed","kind":"refused"}', "refused"),
+    (False, True, 1, '{"event":"cli.connect_failed","kind":"failed"}', "failed"),
+    (False, True, 1, "", "failed"),
+    (False, True, 255, "command-line: line 0: Bad configuration option: sessiontype", "ssh_unusable"),
+    (False, True, 255, "/Users/ana/.ssh/config: line 7: Bad configuration option: nosuchoption",
+     "ssh_unusable"),
+    (False, True, 255, "Bad owner or permissions on /home/ana/.ssh/config", "ssh_unusable"),
+    (False, True, 255, "Host key verification failed.", "host_key"),
+    (False, True, 255, "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @", "host_key"),
+    (False, True, 255,
+     "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
+     "Password authentication is disabled to avoid man-in-the-middle attacks.\n"
+     "ana@gpu-box: Permission denied (publickey,password).", "host_key"),
+    (False, True, 255, "ana@gpu-box: Permission denied (publickey).", "needs_login"),
+    (False, True, 255, "ana@gpu-box: Permission denied (publickey,password,keyboard-interactive).",
      "needs_login"),
-    (False, 255, "Received disconnect from 10.0.0.7 port 22:2: Too many authentication failures",
+    (False, True, 255, "Received disconnect from 10.0.0.7 port 22:2: Too many authentication failures",
      "needs_login"),
-    (False, 255, "Host key verification failed.", "host_key"),
-    (False, 255, "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @", "host_key"),
-    (False, 255, "ssh: Could not resolve hostname gpu-box: nodename nor servname provided, or not known",
+    (False, True, 255, "ssh: Could not resolve hostname gpu-box: nodename nor servname provided, or not known",
      "unreachable"),
-    (False, 255, "ssh: connect to host gpu-box port 22: Connection refused", "unreachable"),
-    (False, 255, "ssh: connect to host gpu-box port 22: Operation timed out", "unreachable"),
-    (False, 255, "Connection closed by 10.0.0.7 port 22", "unreachable"),
-    (False, 255, "", "unreachable"),
-    (False, None, "", "unreachable"),
-    (False, 0, "", "not_soyeht"),
-    (False, 2, "", "not_soyeht"),
-    (False, 130, "", "not_soyeht"),
+    (False, True, 255, "ssh: connect to host gpu-box port 22: Connection refused", "unreachable"),
+    (False, True, 255, "ssh: connect to host gpu-box port 22: Operation timed out", "unreachable"),
+    (False, True, 255, "Connection closed by 10.0.0.7 port 22", "unreachable"),
+    (False, True, 255, "", "unreachable"),
+    (False, True, None, "", "unreachable"),
+    (False, True, 0, "", "not_soyeht"),
+    (False, True, 2, "", "not_soyeht"),
+    (False, True, 130, "", "not_soyeht"),
+]
+
+# What a text on standard error means when `ssh` itself failed (status 255), in the order tried.
+STDERR_RULES = [
+    {"holds": ["Bad configuration option", "Bad owner or permissions"], "reason": "ssh_unusable"},
+    {"holds": ["Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED"],
+     "reason": "host_key"},
+    {"holds": ["Permission denied", "Too many authentication failures"], "reason": "needs_login"},
 ]
 
 # The reasons a timer tries again by itself. Every other reason waits for the person.
 RETRIED = ["unreachable", "ended"]
 REASONS = [
-    "ended", "unreachable", "needs_login", "host_key", "not_installed", "not_registered",
-    "not_started", "refused", "version", "not_soyeht",
+    "ended", "unreachable", "needs_login", "host_key", "ssh_unusable", "not_installed",
+    "not_registered", "not_started", "refused", "failed", "version", "not_soyeht",
 ]
 
 
@@ -171,9 +224,10 @@ def document():
     return {
         "description": (
             "The ssh route to a remote machine (contract 22, section 4): which texts are a "
-            "target, the arguments a client gives ssh for each (after the program), where the "
-            "bridge's greeting is in what the client reads, and what an end of the route means. "
-            "Written by contracts/ssh_route_vectors.py for the values of x-clientPolicy.remote."
+            "target, the arguments a client gives ssh for each (after the program) and the "
+            "command a person is shown for it, where the bridge's greeting is in what the "
+            "client reads, and what an end of the route means. Written by "
+            "contracts/ssh_route_vectors.py for the values of x-clientPolicy.remote."
         ),
         "policy": "x-clientPolicy.remote",
         "options": options(),
@@ -181,14 +235,16 @@ def document():
         "greeting": GREETING,
         "targets": [
             {"text": text, "user": user, "host": host, "port": port,
-             "arguments": arguments(user, host, port)}
+             "arguments": arguments(user, host, port), "shown": shown(user, host, port)}
             for text, user, host, port in TARGETS
         ],
         "refused": [{"text": text, "why": why} for text, why in REFUSED],
         "greetings": GREETINGS,
+        "stderrRules": STDERR_RULES,
         "outcomes": [
-            {"afterGreeting": after, "status": status, "stderr": stderr, "reason": reason}
-            for after, status, stderr, reason in OUTCOMES
+            {"afterGreeting": after, "spawned": spawned, "status": status, "stderr": stderr,
+             "reason": reason}
+            for after, spawned, status, stderr, reason in OUTCOMES
         ],
         "reasons": REASONS,
         "retried": RETRIED,

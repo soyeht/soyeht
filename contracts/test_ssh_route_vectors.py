@@ -24,37 +24,42 @@ def parse(text):
     return user, name or v6, int(port) if port else None
 
 
-def classify(after_greeting, status, stderr):
-    if after_greeting:
+def classify(outcome, rules):
+    """The reason of one end of a route, by the table of contract 22, section 4.5."""
+    if not outcome["spawned"]:
+        return "ssh_unusable"
+    if outcome["afterGreeting"]:
         return "ended"
+    status, stderr = outcome["status"], outcome["stderr"]
     by_status = {127: "not_installed", 126: "not_installed", 5: "not_registered", 6: "not_started",
-                 3: "not_started", 4: "refused", 1: "version"}
+                 3: "not_started", 4: "refused", 1: "failed"}
     if status in by_status:
         return by_status[status]
     if status == 255 or status is None:
-        if "Permission denied" in stderr or "Too many authentication failures" in stderr:
-            return "needs_login"
-        if ("Host key verification failed" in stderr
-                or "REMOTE HOST IDENTIFICATION HAS CHANGED" in stderr):
-            return "host_key"
+        for rule in rules:
+            if any(text in stderr for text in rule["holds"]):
+                return rule["reason"]
         return "unreachable"
     return "not_soyeht"
 
 
 def read(case, greeting, cap):
     """What a client makes of the first bytes it reads."""
-    text = case["repeats"] * case["times"] if "repeats" in case else case["reads"]
+    text = case["repeats"] * case["times"] + case["then"] if "repeats" in case else case["reads"]
     consumed = 0
     while True:
         end = text.find("\n", consumed)
         if end < 0:
-            return ("not_soyeht" if len(text) > cap else "waiting"), None
+            # A line still unfinished is preamble once it is longer than the greeting can be.
+            unfinished = len(text) - consumed
+            over = unfinished > len(greeting) + 1 and len(text) > cap
+            return ("not_soyeht" if over else "waiting"), None
         line = text[consumed:end].removesuffix("\r")
-        consumed = end + 1
         if line == greeting:
-            return "bridge", text[consumed:]
+            return "bridge", text[end + 1:]
         if re.fullmatch(r"soyeht-connect [1-9][0-9]*", line):
             return "version", None
+        consumed = end + 1
         if consumed > cap:
             return "not_soyeht", None
 
@@ -86,12 +91,19 @@ class SshRouteVectorTests(unittest.TestCase):
             destination = (target["user"] + "@" if target["user"] else "") + target["host"]
             self.assertEqual(rest, ["--", destination, self.vectors["command"]])
             self.assertFalse(destination.startswith("-"))
+            # What a person is shown runs in a terminal: the port is an option there too.
+            port = ["-p", str(target["port"])] if target["port"] else []
+            self.assertEqual(target["shown"], " ".join(["ssh", *port, destination]))
 
     def test_the_options_take_the_route_out_of_the_persons_configuration(self):
         options = self.vectors["options"]
         given = {options[i + 1] for i, argument in enumerate(options) if argument == "-o"}
         remote = ssh_route_vectors.REMOTE
+        # An older ssh must be told to skip the later options before it meets one.
+        later = "IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication"
+        self.assertEqual(options[3:5], ["-o", later])
         for option in (
+            "SessionType=default", "StdinNull=no", "ForkAfterAuthentication=no",
             "BatchMode=yes", "RemoteCommand=none", "ControlPath=none", "ClearAllForwardings=yes",
             "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "LogLevel=ERROR",
             f"ConnectTimeout={remote['sshConnectSeconds']}",
@@ -111,14 +123,17 @@ class SshRouteVectorTests(unittest.TestCase):
 
     def test_every_end_of_the_route_has_one_reason_and_only_two_are_tried_again(self):
         for outcome in self.vectors["outcomes"]:
-            self.assertEqual(
-                classify(outcome["afterGreeting"], outcome["status"], outcome["stderr"]),
-                outcome["reason"],
-                outcome,
-            )
+            self.assertEqual(classify(outcome, self.vectors["stderrRules"]), outcome["reason"], outcome)
         named = {outcome["reason"] for outcome in self.vectors["outcomes"]}
+        # A later bridge is told apart by its greeting, not by how the route ended.
+        named |= {case["is"] for case in self.vectors["greetings"]} - {"bridge", "waiting"}
         self.assertEqual(named, set(self.vectors["reasons"]))
         self.assertEqual(self.vectors["retried"], ["unreachable", "ended"])
+
+    def test_the_probe_of_a_live_route_has_the_deadline_of_the_policy(self):
+        vectors = ssh_route_vectors.ROOT / "vectors" / "reconnect.json"
+        live = json.loads(vectors.read_text())["wake"]["live"]
+        self.assertEqual(live["probeDeadlineMs"], ssh_route_vectors.POLICY["timeouts"]["machineProbeMs"])
 
 
 if __name__ == "__main__":

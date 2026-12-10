@@ -19,6 +19,7 @@ use std::{
     io::{self, Read, Write},
     net::Shutdown,
     path::Path,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -82,7 +83,7 @@ pub enum Started {
 }
 
 /// The login services of the engine, as `--start` uses them.
-pub trait Services {
+pub trait Services: Send + Sync {
     /// Asks the service manager to start them, and nothing else: the bridge starts no program of
     /// its own, so what starts inherits none of its streams. An implementation logs why a start
     /// was refused.
@@ -96,8 +97,8 @@ pub struct Bridge<'a> {
     /// The data directory, where the start lock is (ADR 0102).
     pub directory: &'a Path,
     /// The services to start when no engine answers; `None` starts nothing.
-    pub services: Option<&'a dyn Services>,
-    /// How long a start may take to bring the endpoint up.
+    pub services: Option<Arc<dyn Services>>,
+    /// The bound of a start, all of it: the lock, the service manager and the endpoint coming up.
     pub wait: Duration,
 }
 
@@ -143,7 +144,7 @@ impl Bridge<'_> {
             Attempt::Failed => return Err(End::Failed),
             Attempt::Absent => {}
         }
-        let Some(services) = self.services else {
+        let Some(services) = &self.services else {
             return Err(End::NoEngine);
         };
         let deadline = Instant::now() + self.wait;
@@ -165,7 +166,7 @@ impl Bridge<'_> {
                 Attempt::Failed => return Err(End::Failed),
                 Attempt::Absent => {}
             }
-            match services.start() {
+            match ask(Arc::clone(services), deadline) {
                 Started::Asked => {}
                 Started::NotRegistered => return Err(End::NotRegistered),
                 Started::Refused => return Err(End::NotStarted),
@@ -181,6 +182,23 @@ impl Bridge<'_> {
             }
         }
     }
+}
+
+/// Asks the service manager to start the services, and waits for its answer no later than
+/// `deadline`: a service manager that is still at it then is one that did not start them.
+fn ask(services: Arc<dyn Services>, deadline: Instant) -> Started {
+    let (answer, answered) = mpsc::channel();
+    let asking = std::thread::Builder::new().spawn(move || {
+        // ignored: past its bound the bridge has stopped waiting for this answer
+        answer.send(services.start()).ok();
+    });
+    if let Err(error) = asking {
+        log::failure(FAILED_EVENT, &error);
+        return Started::Refused;
+    }
+    answered
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or(Started::Refused)
 }
 
 /// Writes the greeting, then copies until either side ends.

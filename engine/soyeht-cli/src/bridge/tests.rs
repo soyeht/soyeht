@@ -28,26 +28,30 @@ fn engine(directory: &Path, expected: usize) -> JoinHandle<Vec<u8>> {
     })
 }
 
-/// A service manager that answers `started`, and starts an engine in `engine` when it has one.
+/// A service manager that takes `slow` to answer `started`, and starts an engine in `engine` when
+/// it has one.
 struct Fake {
     started: Started,
     engine: Option<PathBuf>,
+    slow: Duration,
     asked: AtomicU32,
 }
 
 impl Fake {
-    fn answering(started: Started, engine: Option<PathBuf>) -> Self {
-        Self {
+    fn answering(started: Started, engine: Option<PathBuf>) -> Arc<Self> {
+        Arc::new(Self {
             started,
             engine,
+            slow: Duration::ZERO,
             asked: AtomicU32::new(0),
-        }
+        })
     }
 }
 
 impl Services for Fake {
     fn start(&self) -> Started {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.slow);
         if let Some(directory) = &self.engine {
             engine(directory, 0);
         }
@@ -56,14 +60,14 @@ impl Services for Fake {
 }
 
 /// One run of the bridge for a client that types `typed` and stays until the engine ends.
-fn run(directory: &Path, services: Option<&Fake>, typed: &[u8]) -> (End, Vec<u8>) {
+fn run(directory: &Path, services: Option<&Arc<Fake>>, typed: &[u8]) -> (End, Vec<u8>) {
     let (mut client, input) = pair().unwrap();
     client.write_all(typed).unwrap();
     let mut output = Vec::new();
     let bridge = Bridge {
         endpoint: &directory.join(ENGINE_SOCKET),
         directory,
-        services: services.map(|services| services as &dyn Services),
+        services: services.map(|services| Arc::clone(services) as Arc<dyn Services>),
         wait: Duration::from_millis(300),
     };
     let end = bridge.run(input, &mut output);
@@ -113,7 +117,21 @@ fn every_failure_comes_before_the_greeting_with_the_status_the_route_reads() {
     }
     assert_eq!(reason(End::NoEngine), "not_started");
     assert_eq!(reason(End::Refused), "refused");
-    assert_eq!(reason(End::Failed), "version");
+    assert_eq!(reason(End::Failed), "failed");
+    // A service manager that is still at it at the bound did not start them: the bound is all of it.
+    let slow = Arc::new(Fake {
+        started: Started::Asked,
+        engine: None,
+        slow: Duration::from_secs(5),
+        asked: AtomicU32::new(0),
+    });
+    let began = Instant::now();
+    assert_eq!(run(&directory, Some(&slow), b""), (End::NotStarted, vec![]));
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
     assert_eq!(End::Ended.status(), 0);
     std::fs::remove_dir_all(directory).unwrap();
 }

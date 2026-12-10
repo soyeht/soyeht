@@ -13,18 +13,32 @@ use soyeht_protocol::{
     profile::{ENGINE_SOCKET, Profile},
 };
 use soyeht_service::{Component, Error, Layout, Manager, Real};
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// The services of this profile, started the way `soyeht service start` starts them.
 struct LoginServices {
     layout: Layout,
 }
 
+impl LoginServices {
+    /// Starts both services, when both are registered: a machine with one of the two is not
+    /// registered, and nothing is started on it.
+    fn start_both(&self) -> std::result::Result<bool, Error> {
+        let manager = Manager::new(&self.layout, &Real);
+        for component in Component::START_ORDER {
+            if !manager.status(component)?.registered {
+                return Ok(false);
+            }
+        }
+        manager.start(&Component::START_ORDER).map(|()| true)
+    }
+}
+
 impl Services for LoginServices {
     fn start(&self) -> Started {
-        match Manager::new(&self.layout, &Real).start(&Component::START_ORDER) {
-            Ok(()) => Started::Asked,
-            Err(Error::NotRegistered) => Started::NotRegistered,
+        match self.start_both() {
+            Ok(true) => Started::Asked,
+            Ok(false) | Err(Error::NotRegistered) => Started::NotRegistered,
             Err(_) => {
                 // What the service manager printed may name paths: the line says only that it refused.
                 log::event("cli.connect_start_refused", &[]);
@@ -41,16 +55,16 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
         [flag] if flag == "--start" => true,
         _ => return Err(invalid("Expected connect or connect --start")),
     };
-    let services = match start {
-        true => Some(LoginServices {
+    let services: Option<Arc<dyn Services>> = match start {
+        true => Some(Arc::new(LoginServices {
             layout: Layout::current(profile, directory.clone())?,
-        }),
+        })),
         false => None,
     };
     let bridge = Bridge {
         endpoint: &directory.join(ENGINE_SOCKET),
         directory: &directory,
-        services: services.as_ref().map(|services| services as &dyn Services),
+        services,
         wait: Duration::from_millis(BRIDGE_START_MS),
     };
     Ok(bridge
