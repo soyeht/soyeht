@@ -12,7 +12,7 @@ use crate::{
     attachments::{Draft, Upload},
     composer::ReturnedPrompt,
     editor::EditorCommand,
-    event::Event,
+    event::{Event, PackageOutcome, PackageReport},
     pairing::Command as PairingCommand,
     preference_requests,
     writing::Command as WritingCommand,
@@ -402,10 +402,10 @@ impl Command {
             Self::SetLayout { workspace_id, .. } => Some(Event::LayoutRejected {
                 workspace_id: workspace_id.clone(),
             }),
-            Self::FetchAvatarPackage(avatar) => Some(Event::AvatarPackage {
+            Self::FetchAvatarPackage(avatar) => Some(Event::AvatarPackage(PackageReport {
                 avatar_id: avatar.avatar_id.clone(),
-                outcome: crate::event::PackageOutcome::Failed,
-            }),
+                outcome: PackageOutcome::Failed,
+            })),
             _ => None,
         }
     }

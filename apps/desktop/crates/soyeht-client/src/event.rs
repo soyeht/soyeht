@@ -73,10 +73,7 @@ pub enum Event {
     /// The avatar library and the avatar each workspace has.
     Avatars(AvatarListResult),
     /// What became of the package of an avatar a window has to have.
-    AvatarPackage {
-        avatar_id: String,
-        outcome: PackageOutcome,
-    },
+    AvatarPackage(PackageReport),
     /// The agent harnesses the engine can start.
     Harnesses(Vec<HarnessInfo>),
     /// The models and options a harness offers.
@@ -115,6 +112,13 @@ pub enum Event {
     Writing(WritingEvent),
     /// The engine's answer to what the pairing sheet asked, or why it gave none.
     Pairing(pairing::Event),
+}
+
+/// What became of the package of one avatar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackageReport {
+    pub avatar_id: String,
+    pub outcome: PackageOutcome,
 }
 
 /// What became of the fetch of an avatar's package.

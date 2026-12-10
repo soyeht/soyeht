@@ -9,7 +9,7 @@ use crate::{
     commands::{self, Command, INPUT_CHUNK_BYTES},
     device::{self, Credential},
     editor,
-    event::{Event, PackageOutcome},
+    event::{Event, PackageOutcome, PackageReport},
     paging, pairing, preferences,
     reconnect::Backoff,
     rpc::Rpc,
@@ -498,10 +498,10 @@ fn fetch_package(rpc: Option<Arc<Rpc>>, avatar: &soyeht_protocol::Avatar, events
         };
         // The window quit while the package came: nobody is told.
         if events
-            .send_blocking(Event::AvatarPackage {
+            .send_blocking(Event::AvatarPackage(PackageReport {
                 avatar_id: avatar.avatar_id,
                 outcome,
-            })
+            }))
             .is_err()
         {
             soyeht_platform::log::event("desktop.avatar_package_unreported", &[]);

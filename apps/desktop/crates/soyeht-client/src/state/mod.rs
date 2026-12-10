@@ -367,9 +367,7 @@ impl State {
                 Vec::new()
             }
             Event::Avatars(list) => self.adopt_avatar_list(list),
-            Event::AvatarPackage { avatar_id, outcome } => {
-                self.package_arrived(&avatar_id, outcome)
-            }
+            Event::AvatarPackage(report) => self.package_arrived(&report),
             Event::Harnesses(items) => {
                 self.harnesses = items;
                 self.harnesses_loaded = true;

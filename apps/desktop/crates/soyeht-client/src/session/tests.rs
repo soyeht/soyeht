@@ -59,7 +59,10 @@ fn plain_answer(id: u64, result: Value) -> Vec<u8> {
 }
 
 /// The download is request 1; `plain` calls request 2, a plain one, before the engine answers.
-fn serve(wire: Vec<u8>, plain: bool) -> (Result<(Value, Vec<u8>)>, Option<Result<Value>>) {
+/// What the two callers got: the download, and the plain call when there was one.
+type Served = (Result<(Value, Vec<u8>)>, Option<Result<Value>>);
+
+fn serve(wire: Vec<u8>, plain: bool) -> Served {
     let (signal, written) = mpsc::channel();
     let rpc = Arc::new(Rpc::new(Box::new(Written(signal)), Arc::new(|| {}), 1));
     let download = {

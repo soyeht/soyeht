@@ -247,12 +247,10 @@ impl Workbench {
             if let Event::PromptReturned(returned) = &event {
                 crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
             }
-            if let Event::AvatarPackage {
-                avatar_id,
-                outcome: PackageOutcome::Kept,
-            } = &event
+            if let Event::AvatarPackage(report) = &event
+                && report.outcome == PackageOutcome::Kept
             {
-                self.panes.face_changed(avatar_id);
+                self.panes.face_changed(&report.avatar_id);
             }
             repaint |= self.state.changes_view(&event);
             let effects = self.state.apply(event);

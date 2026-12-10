@@ -3,7 +3,11 @@
 //! library and the bindings are `crate::avatars`.
 
 use super::{Effect, State};
-use crate::{avatars::AvatarVoiceChoice, commands::Command};
+use crate::{
+    avatars::AvatarVoiceChoice,
+    commands::Command,
+    event::{PackageOutcome, PackageReport},
+};
 use serde_json::Value;
 use soyeht_protocol::{AvatarBinding, AvatarChangedEvent, AvatarListResult, Pane};
 
@@ -37,13 +41,9 @@ impl State {
     }
 
     /// A package was brought, or was not: a failed one is asked for again at the next change.
-    pub(super) fn package_arrived(
-        &mut self,
-        avatar_id: &str,
-        outcome: crate::event::PackageOutcome,
-    ) -> Vec<Effect> {
-        if outcome == crate::event::PackageOutcome::Failed {
-            self.avatars.package_failed(avatar_id);
+    pub(super) fn package_arrived(&mut self, report: &PackageReport) -> Vec<Effect> {
+        if report.outcome == PackageOutcome::Failed {
+            self.avatars.package_failed(&report.avatar_id);
         }
         Vec::new()
     }

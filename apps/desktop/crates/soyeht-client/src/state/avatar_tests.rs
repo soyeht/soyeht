@@ -357,10 +357,10 @@ fn the_package_of_the_avatar_a_workspace_has_is_asked_for_once_for_each_build_an
     // The same package told again, as a replayed event does, is not asked for again.
     assert_eq!(fetched(&change(&mut state, &"a".repeat(64))), 0);
     assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
-    state.apply(Event::AvatarPackage {
+    state.apply(Event::AvatarPackage(crate::event::PackageReport {
         avatar_id: "a1".into(),
         outcome: crate::event::PackageOutcome::Failed,
-    });
+    }));
     assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
     // An avatar that was deleted takes its package away.
     let gone = json!({"eventId": "5", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",

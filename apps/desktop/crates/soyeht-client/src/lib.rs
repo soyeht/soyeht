@@ -72,7 +72,7 @@ pub mod writing;
 pub use commands::Command;
 pub use engine::{CLIENT_NAME, Engine, ServiceChange};
 pub use error::{Error, Result};
-pub use event::{Event, PackageOutcome};
+pub use event::{Event, PackageOutcome, PackageReport};
 pub use session::Session;
 pub use snapshot::Snapshot;
 pub use state::{Connection, Effect, State};

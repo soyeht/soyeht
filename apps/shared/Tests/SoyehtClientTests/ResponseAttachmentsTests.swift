@@ -39,7 +39,7 @@ private func id(_ name: String) -> Data {
   }
 }
 
-@Test func anAnswerThatNamesAnAttachmentGetsItsBytesAndAFrameThatIsNotOneIsRefused() throws {
+@Test func responseAttachmentsAreBoundedOrderedAndIdentityChecked() throws {
   let uuid = UUID()
   let header = withUnsafeBytes(of: uuid.uuid) { Data($0) }
   let reference = AttachmentRef(
