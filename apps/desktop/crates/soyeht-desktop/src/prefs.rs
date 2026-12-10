@@ -152,11 +152,14 @@ impl Workbench {
     }
 
     pub(crate) fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        // Choosing the panel that is open keeps what is half typed in it.
+        if self.prefs.section != Some(section) {
+            self.prefs.cloud = crate::cloud_form::CloudUi::default();
+        }
         self.prefs.section = Some(section);
         self.prefs.status_open = None;
         self.prefs.mode_menu = None;
         self.prefs.skill_to_delete = None;
-        self.prefs.cloud = crate::cloud_form::CloudUi::default();
         if section == Section::Voice {
             self.look_at_voice_models();
         }

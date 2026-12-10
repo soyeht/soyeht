@@ -320,7 +320,8 @@ def saved():
 
 def slugs():
     """The readable part of a provider's id: ASCII letters and digits only, since the key store names a file
-    by the id; every other character, in any script, separates words; never empty, at most 24 characters."""
+    by the id; every other character, in any script, separates words; never empty, at most 24 characters, and
+    never ending on the separator a cut falls after."""
     return [
         {"name": "My Provider!", "slug": "my-provider"},
         {"name": "  --  ", "slug": "provider"},
@@ -332,7 +333,8 @@ def slugs():
         {"name": "\u97f3\u58f0", "slug": "provider"},
         {"name": "\u0130stanbul speech", "slug": "stanbul-speech"},
         {"name": "a" * 40, "slug": "a" * 24},
-        {"name": "one two three four five six seven", "slug": "one-two-three-four-five-"},
+        {"name": "one two three four five six seven", "slug": "one-two-three-four-five"},
+        {"name": "ab cd ef gh ij kl mn op qr st", "slug": "ab-cd-ef-gh-ij-kl-mn-op"},
     ]
 
 

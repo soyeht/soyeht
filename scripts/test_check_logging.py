@@ -40,6 +40,9 @@ class LoggingGateTests(unittest.TestCase):
         (root / "engine/soyeht-platform/src/log.rs").write_text('fn w() { eprintln!("{}", 1); }\n')
         (root / "engine/soyeht-platform/src/other.rs").write_text('fn w() { eprintln!("{}", 1); }\n')
         (root / "engine/soyeht-cli/src/main.rs").write_text('fn main() { eprintln!("e"); }\n')
+        (root / "engine/soyeht-cli/src/second").mkdir()
+        for name in ("main", "other"):
+            (root / f"engine/soyeht-cli/src/second/{name}.rs").write_text(f"fn {name}() {{ eprintln!(\"e\"); }}\n")
         (root / "apps/desktop/crates/ui/src").mkdir(parents=True)
         (root / "apps/desktop/crates/ui/examples").mkdir(parents=True)
         (root / "apps/desktop/crates/ui/src/app.rs").write_text('fn f() { eprintln!("soyeht: x"); }\n')
@@ -51,6 +54,7 @@ class LoggingGateTests(unittest.TestCase):
         self.assertEqual(
             found,
             [
+                ("engine/soyeht-cli/src/second/other.rs", 1),
                 ("engine/soyeht-engine/src/lib.rs", 3),
                 ("engine/soyeht-engine/src/lib.rs", 4),
                 ("engine/soyeht-platform/src/other.rs", 1),

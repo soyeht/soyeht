@@ -35,6 +35,7 @@ impl Workbench {
         self.menus.any_open()
             || self.switch.is_some()
             || self.state.trust_prompt().is_some()
+            || self.state.avatar_settings().is_some()
             || self.stage.gestures.dragging_divider()
     }
 

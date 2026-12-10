@@ -5575,6 +5575,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "soyeht-onnx-runtime"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ort",
+ "serde",
+ "serde_json",
+ "sha2",
+ "soyeht-platform",
+ "soyeht-process",
+ "zip",
+]
+
+[[package]]
 name = "soyeht-platform"
 version = "0.1.0"
 dependencies = [
@@ -5629,15 +5643,12 @@ dependencies = [
 name = "soyeht-voice-models"
 version = "0.1.0"
 dependencies = [
- "ort",
  "realfft",
  "serde_json",
- "sha2",
+ "soyeht-onnx-runtime",
  "soyeht-platform",
- "soyeht-process",
  "soyeht-protocol",
  "soyeht-voice",
- "zip",
 ]
 
 [[package]]
@@ -5646,6 +5657,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "soyeht-onnx-runtime",
  "soyeht-platform",
  "soyeht-process",
  "soyeht-protocol",

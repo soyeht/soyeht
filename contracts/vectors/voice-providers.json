@@ -43,7 +43,8 @@
     {"name": "音声", "slug": "provider"},
     {"name": "İstanbul speech", "slug": "stanbul-speech"},
     {"name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "slug": "aaaaaaaaaaaaaaaaaaaaaaaa"},
-    {"name": "one two three four five six seven", "slug": "one-two-three-four-five-"}
+    {"name": "one two three four five six seven", "slug": "one-two-three-four-five"},
+    {"name": "ab cd ef gh ij kl mn op qr st", "slug": "ab-cd-ef-gh-ij-kl-mn-op"}
   ],
   "forms": [
     {"name": "a good form", "form": {"name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": "sk-test-1"}, "problem": null, "configuration": {"name": "My Provider", "baseURL": "https://speech.example.com/v1", "transcriptionModel": "listen-1", "speechModel": "speak-1", "voices": ["river", "stone"], "requiresKey": true}},

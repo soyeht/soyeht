@@ -325,3 +325,76 @@ fn a_form_never_prints_its_key() {
     let shown = format!("{:?}", form());
     assert!(!shown.contains("sk-test") && shown.contains("<redacted>"));
 }
+
+/// A vault that, once it has saved a key, tells the test and waits to be let go on: the time in which the
+/// list of the provider is not yet written.
+struct Pausing {
+    inner: FileKeyVault,
+    saved: std::sync::mpsc::Sender<()>,
+    go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl ProviderKeyVault for Pausing {
+    fn key(&self, provider: &str) -> Result<Option<soyeht_platform::secret::Secret>, KeyFailure> {
+        self.inner.key(provider)
+    }
+
+    fn save(&self, provider: &str, key: &str) -> Result<(), KeyFailure> {
+        self.inner.save(provider, key)?;
+        self.saved.send(()).unwrap();
+        self.go
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        Ok(())
+    }
+
+    fn forget(&self, provider: &str) -> Result<(), KeyFailure> {
+        self.inner.forget(provider)
+    }
+
+    fn providers(&self) -> Result<Vec<String>, KeyFailure> {
+        self.inner.providers()
+    }
+}
+
+#[test]
+fn a_store_opened_between_the_key_and_the_list_of_an_add_waits_and_forgets_nothing() {
+    let scratch = Scratch::new("race");
+    let (saved, saw) = std::sync::mpsc::channel();
+    let (let_go, go) = std::sync::mpsc::channel();
+    let slow = Arc::new(Pausing {
+        inner: FileKeyVault::new(scratch.0.join("keys")),
+        saved,
+        go: std::sync::Mutex::new(go),
+    });
+    let list = scratch.list();
+    let adding = {
+        let (list, slow) = (list.clone(), slow.clone());
+        std::thread::spawn(move || CloudProviderStore::open(&list, slow).add(&form()))
+    };
+    // The key is on disk and the list is not: this is when another program opens the store.
+    saw.recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    let opening = {
+        let (list, vault) = (list.clone(), scratch.vault());
+        std::thread::spawn(move || CloudProviderStore::open(&list, vault).configurations())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(
+        !opening.is_finished(),
+        "the second store waits for the change in progress"
+    );
+    let_go.send(()).unwrap();
+    let id = adding.join().unwrap().unwrap();
+    let seen = opening.join().unwrap();
+    assert_eq!(
+        seen.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        [id.as_str()]
+    );
+    assert!(
+        key_of(&scratch.vault(), &id).is_some(),
+        "the new key was not swept"
+    );
+}

@@ -741,3 +741,35 @@ With two threads the virtual machine took 1.9 s for a sentence. The time of Whis
 turn's end waits for about that long after the person stops. That is under `finalizeTimeoutMs` (3000 ms) on these two
 machines and the loop waits longer for a longer turn (above), and the number to measure on the target before the
 launch.
+
+## 10. The avatar screen on the Windows and Linux app
+
+The screen that gives a workspace its avatar is the Mac's sheet and the phone's screen (`AvatarSettingsModel`), made
+for this app: a sheet over the window, opened from the settings button of an avatar pane or from "Avatar of This
+Workspace…" of the View menu, while the engine offers `avatars`. Its sections are the Mac's, in order: **Picture**
+(the avatars of the library with their faces, "Upload", and the name), **Agent** ("Thinks with", "Model", "Effort"),
+**Hearing** (the providers, and "Language"), **Voice** (the providers, and "Voice") and **Persona**, then a bar that
+says what stops Save, with Cancel and Save. It is made of two parts that carry no rule of the window's:
+
+- `soyeht_client::avatar_settings` holds the draft, what stops Save (`Blocker`, in the order the Mac checks
+  them: no avatar, a blank or too long name, no agent, an agent that is not ready, a persona that is too long, a
+  hearing that is not ready, a voice that is not ready; a provider this device does not know is another device's and
+  blocks nothing), the starting choices of a workspace with no avatar (the preferred agent, the first hearing and the
+  first voice that work here, the suggested persona), the calls (`avatar.create` with the picture as an
+  attachment, `avatar.rename`, `avatar.assign` naming the revision of the binding held, so that a binding changed
+  elsewhere is `stale_version`: the screen then shows the new settings and asks for the change again) and the
+  picture (a PNG the engine takes is kept as it is, any other picture is made one within the limits, and a small copy is
+  kept in `<data>/avatar-pictures/<avatarId>.png` to draw the tile). Its words are `contracts/vectors/avatar-settings.json`,
+  which the Apple clients pass too: what stops Save, the suggested persona, the sample line, what a cloud provider
+  receives (`Sends ... to <host>.`) and the label of a licence that does not allow commercial use.
+- `Choices` are the two lists, made from the voice catalogue (`voice_choices`) as the last look at the models left
+  them: each provider with its name and summary, what it needs (a model that is not installed, a reason it cannot
+  run on this system) and what the person must know before choosing it. The lists offer the providers that work now
+  and the one chosen; installing a model, and the cloud providers, are the Voice page of Preferences. The language of
+  a hearing is a tag of its provider's list, or none (the provider detects it), and a voice is one of its
+  provider's.
+
+"Save" renames the avatar when its name changed, then gives the workspace the avatar with everything chosen; a picture
+is added to the library at once, as a step of its own. The picture is kept by the engine, and this device keeps its
+small copy. The face the stage draws is `avatar-faces/<avatarId>` as in section 6: the screen does not build one.
+There is no "Test voice" button yet.

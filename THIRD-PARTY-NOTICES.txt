@@ -12,7 +12,7 @@ apps/desktop/ and apps/android/, the Package.resolved files of the Swift package
 apps/android/app/build.gradle.kts and scripts/third_party/. Do not edit it:
     uv run python scripts/third_party_notices.py generate
 
-1. Components (932)
+1. Components (933)
 
 Rust crates (852)
   accesskit 0.24.1  (MIT OR Apache-2.0)  [apps/desktop]
@@ -416,7 +416,7 @@ Rust crates (852)
       following: MIT
       https://github.com/tkaitchuck/constrandom
       Copyright (c) 2016 Amanieu d'Antras
-  constant_time_eq 0.6.2  (CC0-1.0 OR MIT-0 OR Apache-2.0)  [apps/desktop]
+  constant_time_eq 0.6.2  (CC0-1.0 OR MIT-0 OR Apache-2.0)  [apps/desktop, engine]
       following: CC0-1.0
       https://codeberg.org/cesarb/constant_time_eq
   convert_case 0.10.0  (MIT)  [apps/desktop]
@@ -1144,7 +1144,7 @@ Rust crates (852)
   libloading 0.8.9  (ISC)  [apps/desktop]
       https://github.com/nagisa/rust_libloading/
       Copyright © 2015, Simonas Kazlauskas
-  libloading 0.9.1  (ISC)  [apps/desktop]
+  libloading 0.9.1  (ISC)  [apps/desktop, engine]
       https://github.com/nagisa/rust_libloading/
       Copyright © 2015, Simonas Kazlauskas
   libm 0.2.16  (MIT)  [apps/desktop]
@@ -1228,7 +1228,7 @@ Rust crates (852)
   malloc_buf 0.0.6  (MIT)  [apps/desktop]
       https://github.com/SSheldon/malloc_buf
       Copyright (c) Steven Sheldon (named by the package metadata)
-  matrixmultiply 0.3.11  (MIT/Apache-2.0)  [apps/desktop]
+  matrixmultiply 0.3.11  (MIT/Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/bluss/matrixmultiply/
   maybe-rayon 0.1.1  (MIT)  [apps/desktop]
@@ -1291,7 +1291,7 @@ Rust crates (852)
       Copyright (c) 2025 The gfx-rs developers
   nanorand 0.7.0  (Zlib)  [apps/desktop]
       https://github.com/Absolucy/nanorand-rs
-  ndarray 0.17.2  (MIT OR Apache-2.0)  [apps/desktop]
+  ndarray 0.17.2  (MIT OR Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/rust-ndarray/ndarray
   ndk 0.9.0  (MIT OR Apache-2.0)  [apps/desktop]
@@ -1309,7 +1309,7 @@ Rust crates (852)
   new_debug_unreachable 1.0.6  (MIT)  [apps/desktop]
       https://github.com/mbrubeck/rust-debug-unreachable
       Copyright (c) 2015 Jonathan Reem
-  nix 0.32.0  (MIT)  [apps/desktop]
+  nix 0.32.0  (MIT)  [apps/desktop, engine]
       https://github.com/nix-rust/nix
       Copyright (c) 2015 Carl Lerche + nix-rust Authors
   no_std_io2 0.9.4  (Apache-2.0 OR MIT)  [apps/desktop]
@@ -1350,7 +1350,7 @@ Rust crates (852)
       following: MIT
       https://github.com/dignifiedquire/num-bigint
       Copyright (c) 2014 The Rust Project Developers
-  num-complex 0.4.6  (MIT OR Apache-2.0)  [apps/desktop]
+  num-complex 0.4.6  (MIT OR Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/rust-num/num-complex
       Copyright (c) 2014 The Rust Project Developers
@@ -1362,7 +1362,7 @@ Rust crates (852)
       following: MIT
       https://github.com/rust-num/num-derive
       Copyright (c) 2014 The Rust Project Developers
-  num-integer 0.1.47  (MIT OR Apache-2.0)  [apps/desktop]
+  num-integer 0.1.47  (MIT OR Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/rust-num/num-integer
       Copyright (c) 2014 The Rust Project Developers
@@ -1501,12 +1501,12 @@ Rust crates (852)
   ordered-stream 0.2.0  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/danieldg/ordered-stream
-  ort 2.0.0-rc.15  (MIT OR Apache-2.0)  [apps/desktop]
+  ort 2.0.0-rc.15  (MIT OR Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/pykeio/ort
       Copyright (c) 2023-2026 pyke.io
       Copyright (c) 2020 Nicolas Bigaouette
-  ort-sys 2.0.0-rc.15  (MIT OR Apache-2.0)  [apps/desktop]
+  ort-sys 2.0.0-rc.15  (MIT OR Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/pykeio/ort
       Copyright (c) 2023-2026 pyke.io
@@ -1604,10 +1604,10 @@ Rust crates (852)
       following: MIT
       https://github.com/linebender/kurbo
       Copyright (c) 2018 Raph Levien
-  portable-atomic 1.15.0  (Apache-2.0 OR MIT)  [apps/desktop]
+  portable-atomic 1.15.0  (Apache-2.0 OR MIT)  [apps/desktop, engine]
       following: MIT
       https://github.com/taiki-e/portable-atomic
-  portable-atomic-util 0.2.8  (Apache-2.0 OR MIT)  [apps/desktop]
+  portable-atomic-util 0.2.8  (Apache-2.0 OR MIT)  [apps/desktop, engine]
       following: MIT
       https://github.com/taiki-e/portable-atomic-util
   postage 0.5.0  (MIT)  [apps/desktop]
@@ -1767,7 +1767,7 @@ Rust crates (852)
   raw-window-metal 1.1.0  (MIT OR Apache-2.0)  [apps/desktop]
       following: MIT
       https://github.com/rust-windowing/raw-window-metal
-  rawpointer 0.2.1  (MIT/Apache-2.0)  [apps/desktop]
+  rawpointer 0.2.1  (MIT/Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/bluss/rawpointer/
       Copyright (c) 2015
@@ -2333,7 +2333,7 @@ Rust crates (852)
       https://github.com/snapview/tungstenite-rs
       Copyright (c) 2017 Alexey Galakhov
       Copyright (c) 2016 Jason Housley
-  typed-path 0.13.0  (MIT OR Apache-2.0)  [apps/desktop]
+  typed-path 0.13.0  (MIT OR Apache-2.0)  [apps/desktop, engine]
       following: MIT
       https://github.com/chipsenkbeil/typed-path
   typeid 1.0.3  (MIT OR Apache-2.0)  [apps/desktop]
@@ -2984,7 +2984,7 @@ Rust crates (852)
       following: MIT
       https://github.com/RustCrypto/utils
       Copyright (c) 2018-2026 The RustCrypto Project Developers
-  zeroize_derive 1.5.0  (Apache-2.0 OR MIT)  [apps/desktop]
+  zeroize_derive 1.5.0  (Apache-2.0 OR MIT)  [apps/desktop, engine]
       following: MIT
       https://github.com/RustCrypto/utils
       Copyright (c) 2019-2026 The RustCrypto Project Developers
@@ -2994,7 +2994,7 @@ Rust crates (852)
       https://github.com/unicode-org/icu4x
   zerovec-derive 0.11.6  (Unicode-3.0)  [apps/desktop, engine]
       https://github.com/unicode-org/icu4x
-  zip 9.9.0  (MIT)  [apps/desktop]
+  zip 9.9.0  (MIT)  [apps/desktop, engine]
       https://github.com/zip-rs/zip2
       Copyright (c) 2014 Mathijs van de Nes
   zlib-rs 0.6.8  (Zlib)  [apps/android, apps/desktop, engine]
@@ -3185,7 +3185,7 @@ Fonts and icons (7)
   Nunito  (OFL-1.1)
       https://github.com/googlefonts/nunito
 
-Speech models, dictionaries and pronunciation tables (12)
+Speech models, dictionaries and pronunciation tables (13)
   Kokoro English pronunciation dictionaries (us_gold, us_silver)  (Apache-2.0)
       https://huggingface.co/aufklarer/Kokoro-82M-CoreML
       downloaded with the model; the model card states Apache-2.0 for the dictionaries and gives no upstream source for their data
@@ -3198,14 +3198,19 @@ Speech models, dictionaries and pronunciation tables (12)
       https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
       the text-to-speech model of the voice loop on the Windows and Linux app (ADR 0166, slice 8b), run by the ONNX Runtime: the 8-bit model file, its token table and the 28 English voices (the style files), downloaded after the person presses Install and never bundled; fetched at this commit and checked against the size and SHA-256 of each file
       license: the model card metadata of the export (license: apache-2.0), read on 2026-12-06; base model hexgrad/Kokoro-82M, apache-2.0 in its card
+  MediaPipe Face Landmarker as ONNX (t9749/mediapipe-face-landmarker-onnx): BlazeFace short-range face detector and the 478-point face mesh 5c3cc92b90fee044d05504404ed52983b3fd8eab  (Apache-2.0)
+      https://huggingface.co/t9749/mediapipe-face-landmarker-onnx
+      the two face networks that `soyeht avatar build` and `soyeht avatar check` read, downloaded after the person runs `soyeht avatar models install` and never bundled; fetched at this commit and checked against the SHA-256 and the size of each file (soyeht-avatar-build, models.rs)
+      license: the model card metadata (license: apache-2.0), which says the files are tf2onnx conversions of the models inside Google's face_landmarker.task (float16, Apache-2.0), read on 2026-12-05; the repository is one person's, a mirror under the project's control is a follow-up for the owner
   misaki pronunciation lists (hexgrad/misaki: us_gold, us_silver, gb_gold, gb_silver) fba1236595f2d2bf21d414ba6e57d25256afada3  (Apache-2.0)
       https://github.com/hexgrad/misaki
       the English words and their phonemes that Kokoro was trained on, read by the grapheme-to-phoneme step of the Windows and Linux app's voice (ADR 0166, slice 8b), downloaded with the model and never bundled; fetched at this commit and checked against the size and SHA-256 of each file
       license: the LICENSE file of the repository at that commit, the Apache License 2.0 (read on 2026-12-06)
-  ONNX Runtime (microsoft/onnxruntime, the onnxruntime wheel of the Python Package Index) 1.32.0  (MIT)
-      https://onnxruntime.ai
-      the runtime that runs the two voice models on the Windows and Linux app, loaded at run time by `ort` from a library the person installs with the models; fetched as the project's own wheel for the system (Windows and Linux, x86-64 and Arm64), checked against its size and SHA-256, and only the library, its LICENSE and its ThirdPartyNotices.txt are taken out of it and kept together
-      license: the LICENSE file of the wheel, the MIT license of Microsoft (read on 2026-12-05); the wheel's ThirdPartyNotices.txt lists the licenses of what the library contains and is kept beside it
+  ONNX Runtime 1.32.0 (the onnxruntime wheel of the Python Package Index) 1.32.0  (MIT)
+      https://pypi.org/project/onnxruntime/1.32.0/
+      the one runtime of the avatar build's face models and of the voice models of the Windows and Linux app, downloaded after the person asks (`soyeht avatar models install`, or Install of a voice model) and never bundled or linked: the wheel of this system (macOS arm64, Linux x86_64 and aarch64 manylinux_2_28, Windows x64 and arm64) is fetched from files.pythonhosted.org, checked against its pinned size and SHA-256, and only the library, LICENSE and ThirdPartyNotices.txt are taken out of it and checked again; the library is checked again immediately before every load; both read the one install folder (`<models>/onnxruntime-1.32.0`) through `soyeht-onnx-runtime`, whose pins are scripts/third_party/onnxruntime.json
+      distributor: Microsoft Corporation, as the onnxruntime package on the Python Package Index (the PyPI metadata says license MIT License, author Microsoft Corporation); license: the LICENSE file of the wheel, the MIT license of Microsoft Corporation (read on 2026-12-07 from the wheel of each system); the binary's third-party components are named in the ThirdPartyNotices.txt of the same wheel (334795 bytes on macOS and Linux, 341120 on Windows), which the install keeps next to the library
+      the `ort` crate (MIT OR Apache-2.0) loads the library by its full path (`load-dynamic`); nothing of the runtime is linked into any program of ours, and on a Mac only `soyeht-avatar-build` loads it (ADR 0120)
   pinyin-to-ipa mapping (stefantaubert/pinyin-to-ipa)  (MIT)
       https://github.com/stefantaubert/pinyin-to-ipa
       adapted in ChinesePhonemizer.swift of the KokoroTTS target of speech-swift, which is linked but offers no language but English
@@ -3250,7 +3255,9 @@ Used by: androidx.activity:activity-compose 1.9.3, androidx.camera:camera-camera
     dictionaries (us_gold, us_silver), Kokoro-82M CoreML (aufklarer/Kokoro-82M-CoreML), Kokoro-82M
     v1.0 ONNX, 8-bit (onnx-community/Kokoro-82M-v1.0-ONNX; weights of hexgrad/Kokoro-82M)
     1939ad2a8e416c0acfeecc08a694d14ef25f2231, Kotlin standard library, AndroidX, Room, Firebase
-    components, Datatransport, OkHttp and Okio libraries (transitive), misaki pronunciation lists
+    components, Datatransport, OkHttp and Okio libraries (transitive), MediaPipe Face Landmarker as
+    ONNX (t9749/mediapipe-face-landmarker-onnx): BlazeFace short-range face detector and the
+    478-point face mesh 5c3cc92b90fee044d05504404ed52983b3fd8eab, misaki pronunciation lists
     (hexgrad/misaki: us_gold, us_silver, gb_gold, gb_silver)
     fba1236595f2d2bf21d414ba6e57d25256afada3, mlx-swift 0.31.6, net.java.dev.jna:jna 5.14.0, ring
     0.17.14, ryu 1.0.23, self_cell 1.3.0, similar 3.2.0, spirv 0.4.0+sdk-1.4.341.0, stacksafe 0.1.4,
@@ -6881,11 +6888,11 @@ Used by: accesskit 0.24.1, accesskit_atspi_common 0.18.1, accesskit_consumer 0.3
     objc2-core-image 0.2.2, objc2-encode 4.1.0, objc2-foundation 0.2.2, objc2-foundation 0.3.2,
     objc2-io-surface 0.3.2, objc2-metal 0.2.2, objc2-metal 0.3.2, objc2-quartz-core 0.2.2,
     objc2-quartz-core 0.3.2, objc2-vision 0.3.2, objc_exception 0.1.2, objc_id 0.1.1, object 0.37.3,
-    once_cell 1.21.4, ONNX Runtime (microsoft/onnxruntime, the onnxruntime wheel of the Python
-    Package Index) 1.32.0, oo7 0.6.0, ordered-float 5.5.0, ordered-stream 0.2.0, ort 2.0.0-rc.15,
-    ort-sys 2.0.0-rc.15, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, paste 1.0.15,
-    pastey 0.1.1, pathfinder_geometry 0.5.1, pathfinder_simd 0.5.6, pbkdf2 0.12.2, percent-encoding
-    2.3.2, phf 0.13.1, phf_generator 0.13.1, phf_macros 0.13.1, phf_shared 0.13.1, pico-args 0.5.0,
+    once_cell 1.21.4, ONNX Runtime 1.32.0 (the onnxruntime wheel of the Python Package Index)
+    1.32.0, oo7 0.6.0, ordered-float 5.5.0, ordered-stream 0.2.0, ort 2.0.0-rc.15, ort-sys
+    2.0.0-rc.15, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, paste 1.0.15, pastey
+    0.1.1, pathfinder_geometry 0.5.1, pathfinder_simd 0.5.6, pbkdf2 0.12.2, percent-encoding 2.3.2,
+    phf 0.13.1, phf_generator 0.13.1, phf_macros 0.13.1, phf_shared 0.13.1, pico-args 0.5.0,
     pin-project 1.1.13, pin-project-internal 1.1.13, pin-project-lite 0.2.17, pinyin-to-ipa mapping
     (stefantaubert/pinyin-to-ipa), piper 0.2.5, pkcs8 0.10.2, plain 0.2.3, png 0.17.16, png 0.18.1,
     polling 3.11.0, pollster 0.2.5, pollster 0.4.0, polycool 0.4.0, portable-atomic 1.15.0,

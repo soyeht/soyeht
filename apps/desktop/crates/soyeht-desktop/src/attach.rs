@@ -19,18 +19,32 @@ impl Workbench {
 
     /// The "+" of the composer: the system's file picker.
     pub(crate) fn pick_attachments(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let pane_id = pane_id.to_owned();
+        self.pick_files(true, cx, move |this, paths, cx| {
+            this.attach_paths(&pane_id, paths, cx);
+        });
+    }
+
+    /// The system's file picker, for one file or many: `chosen` gets the files picked. A picker
+    /// that could not open or closed without answering is told to the person; one that was
+    /// cancelled does nothing.
+    pub(crate) fn pick_files(
+        &mut self,
+        multiple: bool,
+        cx: &mut Context<Self>,
+        chosen: impl FnOnce(&mut Self, Vec<PathBuf>, &mut Context<Self>) + 'static,
+    ) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: true,
+            multiple,
             prompt: None,
         });
-        let pane_id = pane_id.to_owned();
         cx.spawn(async move |this, cx| {
             let outcome = picked.await;
             // Once the window is gone the update fails, and nobody waits for the answer.
             this.update(cx, |this, cx| match outcome {
-                Ok(Ok(Some(paths))) => this.attach_paths(&pane_id, paths, cx),
+                Ok(Ok(Some(paths))) => chosen(this, paths, cx),
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => this.report(
                     kind::ATTACH_PICKER_FAILED,

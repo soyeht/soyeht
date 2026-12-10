@@ -50,7 +50,8 @@ ids and cloud rules must reach a person on the other system, and they must not b
   keys (`voice/keys`), owner-only, in the Apple clients' `Codable` shape; the models are in the data folder's
   `models`, and only `voice` is made private. An entry this version cannot read, and the fields of an entry that
   it does not know, are kept and written back, and a file that is not a list is never written over. The list is
-  read again inside every change, and a key that no entry owns is forgotten when the list is opened. The key is
+  read again inside every change, under a system lock on a file beside it (also held while the list is opened and
+  swept), and a key that no entry owns is forgotten when the list is opened. The key is
   typed into a field that draws stars and never copies out, goes to the key file before the list is written (and
   is forgotten again when the list cannot be written), and is never shown again: a row says only whether one is
   saved, and Test says the kind of an error with a fixed sentence, never the provider's words. An id is `cloud.`,

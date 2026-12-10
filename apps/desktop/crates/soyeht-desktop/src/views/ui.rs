@@ -717,8 +717,9 @@ mod tests {
     #[test]
     fn a_scroller_in_a_pane_goes_through_pane_scroll() {
         // `permission.rs` scrolls both ways and keeps every turn with `keep_every_wheel`.
-        // `tiles.rs` is the stage itself and `top_bar.rs` the workspace tabs.
-        const OUTSIDE_PANES: [&str; 11] = [
+        // `tiles.rs` is the stage itself and `top_bar.rs` the workspace tabs; the sheets (the avatar
+        // screen, `sheet.rs`, the trust question) are over the window, not in a pane.
+        const OUTSIDE_PANES: [&str; 12] = [
             "views/ui.rs",
             "views/permission.rs",
             "views/tiles.rs",
@@ -730,6 +731,7 @@ mod tests {
             "views/switch_popover.rs",
             "views/trust_prompt.rs",
             "views/sheet.rs",
+            "views/avatar_settings.rs",
         ];
         fn sources(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(directory).unwrap() {

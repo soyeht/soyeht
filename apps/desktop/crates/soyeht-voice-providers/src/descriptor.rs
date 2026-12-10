@@ -31,8 +31,8 @@ pub struct CloudProviderInfo {
 }
 
 impl CloudProviderInfo {
-    /// What the provider receives, in one sentence a screen shows before the first use, as the Apple
-    /// clients' screens say it.
+    /// What a cloud provider receives, in one sentence the screen shows before the first use
+    /// (ADR 0166 section 8): the same words as the Apple clients' `AvatarProviderRow.disclosure`.
     pub fn disclosure(&self) -> String {
         let parts: Vec<&str> = [
             CloudPayload::Audio,
@@ -76,6 +76,15 @@ pub struct ProviderLicense {
     pub name: String,
     pub url: Option<String>,
     pub commercial_use: Option<bool>,
+}
+
+/// "Research use only (name)" for the first of `licenses` whose terms do not allow commercial use,
+/// the label ADR 0166 section 8 asks for before the first use. Terms that are not known say nothing.
+pub fn research_label(licenses: &[&ProviderLicense]) -> Option<String> {
+    licenses
+        .iter()
+        .find(|license| license.commercial_use == Some(false))
+        .map(|license| format!("Research use only ({})", license.name))
 }
 
 /// Why a provider cannot be used on this system, or that it can.

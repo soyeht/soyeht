@@ -383,6 +383,9 @@ final class LazySpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
       }
     }
     let slug = words.filter { !$0.isEmpty }.joined(separator: "-")
-    return slug.isEmpty ? "provider" : String(slug.prefix(24))
+    // Cut at the length, and never left ending on the separator the cut fell after.
+    var cut = String(slug.prefix(24))
+    while cut.hasSuffix("-") { cut.removeLast() }
+    return cut.isEmpty ? "provider" : cut
   }
 }

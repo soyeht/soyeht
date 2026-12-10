@@ -155,7 +155,9 @@ pub fn slug(name: &str) -> String {
     if joined.is_empty() {
         "provider".to_owned()
     } else {
-        joined.chars().take(SLUG_LENGTH).collect()
+        // Cut at the length, and never left ending on the separator the cut fell after.
+        let cut: String = joined.chars().take(SLUG_LENGTH).collect();
+        cut.trim_end_matches('-').to_owned()
     }
 }
 
@@ -163,6 +165,40 @@ pub fn slug(name: &str) -> String {
 fn suffix() -> String {
     let random = RandomState::new().build_hasher().finish();
     format!("{:06x}", random & 0x00ff_ffff)
+}
+
+/// The lock that serialises the programs sharing one list: held across a change (the key and then the list,
+/// which another program must not see between) and across the reading and the sweep that opens the list. It
+/// is a file beside the list, locked by the system, which lets go of it when the holder ends, crashed or not.
+struct ListLock(std::fs::File);
+
+impl ListLock {
+    fn take(list: &Path) -> Result<Self, String> {
+        let not_locked = |kind: &'static str| {
+            soyeht_platform::log::event("voice.cloud_providers_not_locked", &[("kind", kind)]);
+            NOT_SAVED.to_owned()
+        };
+        if let Some(folder) = list.parent() {
+            ensure_private_dir(folder).map_err(|_| not_locked("private_dir"))?;
+        }
+        let mut open = std::fs::OpenOptions::new();
+        open.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        let file = open
+            .open(list.with_extension("lock"))
+            .map_err(|_| not_locked("open"))?;
+        file.lock().map_err(|_| not_locked("lock"))?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for ListLock {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            soyeht_platform::log::failure("voice.cloud_providers_unlock_failed", &error);
+        }
+    }
 }
 
 /// One saved provider, with the fields of its entry that this version does not know.
@@ -272,8 +308,13 @@ impl CloudProviderStore {
             locked: false,
             failure: None,
         };
+        // Under the lock, so a change another program is in the middle of (its key written, its list
+        // not yet) is not read as a key that no entry owns. Without the lock nothing is swept.
+        let held = ListLock::take(path);
         store.reload();
-        store.sweep();
+        if held.is_ok() {
+            store.sweep();
+        }
         store
     }
 
@@ -376,18 +417,19 @@ impl CloudProviderStore {
 
     /// The list as the file holds it now, ready to be changed; a list that cannot be written over says
     /// so before anything is changed.
-    fn begin(&mut self) -> Result<(), String> {
+    fn begin(&mut self) -> Result<ListLock, String> {
+        let held = ListLock::take(&self.path)?;
         self.reload();
         if self.locked {
             return Err(LOCKED.to_owned());
         }
-        Ok(())
+        Ok(held)
     }
 
     /// Keeps a new provider: its key goes to the vault first, then the rest to the file. Returns the
     /// new provider's id, or why nothing was kept.
     pub fn add(&mut self, form: &CloudSpeechForm) -> Result<String, String> {
-        self.begin()?;
+        let _held = self.begin()?;
         let id = loop {
             let id = format!("{ID_PREFIX}{}-{}", slug(&form.name), suffix());
             if self.saved.iter().all(|known| known.configuration.id != id) {
@@ -422,7 +464,7 @@ impl CloudProviderStore {
     /// Drops a provider and its key: the list first, so a failure to write it leaves the provider as it
     /// was, and then the key (one left behind is forgotten when the list is next opened).
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
-        self.begin()?;
+        let _held = self.begin()?;
         let Some(at) = self
             .saved
             .iter()
@@ -445,7 +487,7 @@ impl CloudProviderStore {
 
     /// Saves a key for a provider that is kept, replacing the one there.
     pub fn set_key(&mut self, id: &str, key: &str) -> Result<(), String> {
-        self.begin()?;
+        let _held = self.begin()?;
         if self.saved.iter().all(|known| known.configuration.id != id) {
             return Err(NOT_SAVED.to_owned());
         }

@@ -91,6 +91,28 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<(
 /// Fails with [`io::ErrorKind::InvalidInput`] for a path that is not plain or has a link in it,
 /// [`io::ErrorKind::InvalidData`] for a file that is not regular or is larger than `limit`.
 pub fn read_regular_under(root: &Path, relative: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    read_regular(root, relative, limit, system::open_regular).map(|(_, bytes)| bytes)
+}
+
+/// [`read_regular_under`] that also gives back the open file, which stays the file that was read
+/// for as long as it is held. On Windows it is open with a share mode that lets nobody else write
+/// to it or delete it meanwhile; on Unix the open file is the inode that was read, whatever
+/// happens to its name. A caller that checks the bytes and then uses the file (loads a library)
+/// does it through this handle, so what it checked is what it uses.
+pub fn read_regular_held_under(
+    root: &Path,
+    relative: &Path,
+    limit: u64,
+) -> io::Result<(File, Vec<u8>)> {
+    read_regular(root, relative, limit, system::open_regular_held)
+}
+
+fn read_regular(
+    root: &Path,
+    relative: &Path,
+    limit: u64,
+    open: fn(&Path) -> io::Result<File>,
+) -> io::Result<(File, Vec<u8>)> {
     use std::path::Component;
     let refuse = |kind| Err(io::Error::from(kind));
     let mut path = root.to_path_buf();
@@ -107,16 +129,16 @@ pub fn read_regular_under(root: &Path, relative: &Path, limit: u64) -> io::Resul
             return refuse(io::ErrorKind::InvalidInput);
         }
     }
-    let file = system::open_regular(&path)?;
+    let file = open(&path)?;
     if !file.metadata()?.is_file() {
         return refuse(io::ErrorKind::InvalidData);
     }
     let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes)?;
+    (&file).take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return refuse(io::ErrorKind::InvalidData);
     }
-    Ok(bytes)
+    Ok((file, bytes))
 }
 
 /// The canonical form of `path`, as [`std::fs::canonicalize`] gives it, written the way a
