@@ -10,6 +10,7 @@
 use ort::environment::Environment;
 use soyeht_onnx_runtime::LoadError;
 use soyeht_onnx_runtime::ort;
+use soyeht_voice::{System, missing_runtime_library};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -39,10 +40,7 @@ impl std::fmt::Display for RuntimeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Load => "The ONNX Runtime is not installed, or cannot be loaded.",
-            Self::MissingDependency => {
-                "The ONNX Runtime needs a system library that this computer does not have: on \
-                 Windows, the Microsoft Visual C++ Redistributable."
-            }
+            Self::MissingDependency => missing_runtime_library(System::current()),
             Self::Start => "The ONNX Runtime did not start.",
         })
     }
@@ -108,5 +106,10 @@ pub(crate) fn speech_threads() -> usize {
 pub(crate) fn environment_of(
     store: &crate::VoiceModelStore,
 ) -> Result<Arc<Environment>, crate::SpeechModelError> {
-    installed_environment(store).map_err(|_| crate::SpeechModelError::Runtime)
+    installed_environment(store).map_err(|error| match error {
+        // A library the runtime imports is missing: the person can fix it, so it keeps its own
+        // sentence (and the button that goes with it) instead of the general one.
+        RuntimeError::MissingDependency => crate::SpeechModelError::RuntimeLibrary,
+        RuntimeError::Load | RuntimeError::Start => crate::SpeechModelError::Runtime,
+    })
 }

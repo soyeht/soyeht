@@ -11,9 +11,9 @@
 use crate::voice_choices::choices_of;
 use soyeht_client::avatar_settings::Choices;
 use soyeht_voice::Wake;
-use soyeht_voice_models::VoiceModelStore;
 use soyeht_voice_models::catalogue::{PinnedModel, SILERO_VAD, SMART_TURN};
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
+use soyeht_voice_models::{VoiceModelStore, install_failure_text};
 use soyeht_voice_providers::{FileKeyVault, VoiceCatalogue};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -289,7 +289,7 @@ impl VoiceModels {
             });
             if let Err(error) = result {
                 if let Some(job) = lock(&self.jobs).get_mut(model.id) {
-                    job.phase = Phase::Failed(error.to_string());
+                    job.phase = Phase::Failed(install_failure_text(error));
                 }
                 (self.wake)();
                 return;

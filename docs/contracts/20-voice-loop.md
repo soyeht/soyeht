@@ -532,6 +532,25 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   a windowed-sinc resampler, a loudspeaker that opens at the first sentence and stays open until `stop`. The
   system's refusal of the microphone, a missing device and a stream that stops are `AudioError`s with fixed
   texts. No echo cancellation is attempted in this slice.
+- **When the voice cannot start for a reason the person can fix**, the line under the stage names the exact
+  place, in the words of the system's own settings, so that nobody needs a terminal; the Mac's first words
+  ("Allow the microphone for Soyeht in ...", "There is no microphone to listen with.") are kept. The sentences
+  are `soyeht_voice::guidance` and nowhere else (an `AudioError` or a `SpeechModelError` asks it for its text), and
+  where the system has a page for it a button beside the line opens it (`Conversation::remedy`, the sentence
+  and its button come from one function, so they cannot drift apart):
+
+  | Failure | Windows | Linux |
+  | --- | --- | --- |
+  | The system keeps the microphone from the app (`AudioError::Denied`) | "Allow the microphone for Soyeht in Settings > Privacy & security > Microphone: turn on Microphone access and Let desktop apps access your microphone." Button: opens `ms-settings:privacy-microphone` | "Soyeht cannot open the microphone. Check that your account can use audio (it is in the audio group and PipeWire or PulseAudio is running), then try again." No button |
+  | No microphone (`AudioError::NoInput`) | "There is no microphone to listen with. Plug one in or turn it on in Settings > System > Sound > Input, then try again." Button: opens `ms-settings:sound` | "There is no microphone to listen with. Plug one in or choose one under Input in your system's sound settings, then try again." No button |
+  | The ONNX Runtime needs the Visual C++ runtime and the computer has none (`SpeechModelError::RuntimeLibrary`) | "The voice models need the Microsoft Visual C++ Redistributable, which this computer does not have. Install it from aka.ms/vs/17/release/vc_redist.x64.exe (`arm64` on Arm), then try again." Button: opens that address | not applicable |
+
+  Only the microphone is a privacy setting: a loudspeaker that is refused is `AudioError::Open`. A model whose
+  install fails says what failed (no connection, the server's refusal, a file that is not the pinned one, a disk
+  that cannot take it) and what to check, and the Voice panel offers Retry (`InstallError`). The Linux package
+  asks for the sound library (ALSA, `libasound.so.2`) in its `Depends`, and the AppImage's launcher checks for it
+  before it starts the window and says which package to install, as the window cannot start without it
+  (ADR 0121).
 
 ## 8. Privacy
 
@@ -547,7 +566,9 @@ the only other requests are the downloads of the files of the models, which the 
 addresses of `soyeht_voice_models::catalogue` and `speech_catalogue`, and nothing about the person in
 them). A recognizer or a voice that sends audio or text to a provider (section 9) says so where the
 person chooses it. Windows asks the person in its microphone privacy setting, and a Linux account needs access to
-its sound devices: the app reports a refusal as `AudioError::Denied` and does not work around it.
+its sound devices: the app reports a refusal as `AudioError::Denied` and does not work around it. The text the installers show before the
+install, and the section of `PRIVACY.md` for these two systems, say what the microphone is for, that the models
+on the device send nothing and what a cloud provider receives (`apps/desktop/packaging/PRIVACY-VOICE.txt`).
 
 ## 9. What listens and what speaks on the Windows and Linux app (slice 8b)
 

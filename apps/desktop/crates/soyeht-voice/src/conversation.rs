@@ -6,7 +6,8 @@
 //! here.
 
 use crate::{
-    Face, ReplyDiff, SpeechGate, VoiceTurnPhase,
+    Face, Remedy, ReplyDiff, SpeechGate, System, VoiceTurnPhase,
+    guidance::remedy_for,
     pane::{Mode, face, mode, prompt_for},
 };
 use soyeht_protocol::{TranscriptKind, TranscriptMessage, TranscriptRole};
@@ -189,6 +190,13 @@ impl Conversation {
     /// Why the voice is not running, or what the engine did not take, in words for the person.
     pub fn notice(&self) -> Option<&str> {
         self.refusal.as_deref().or(self.notice.as_deref())
+    }
+
+    /// The button that goes with the notice, when the notice is a failure the person can fix in a
+    /// page of the system's settings or at an official download (`guidance`).
+    pub fn remedy(&self) -> Option<Remedy> {
+        self.notice()
+            .and_then(|notice| remedy_for(notice, System::current()))
     }
 
     /// The avatar's voice as the stage hears it now.

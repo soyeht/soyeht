@@ -1,0 +1,26 @@
+Soyeht and your voice (Windows and Linux)
+
+The voice is optional. Nothing listens and nothing speaks until you press the microphone or
+the speaker button of an avatar pane.
+
+What the microphone is for
+  Pressing "Talk by voice" opens the microphone, and it stays open until you press the button
+  again. What you say is turned into text, and the text goes to your agent as your next message,
+  as if you had typed it. With the models on this computer, no recording is kept. "Read replies
+  aloud" never opens the microphone.
+
+On-device models send nothing
+  The hearing, voice and detection models you install in Preferences, Voice, run on this
+  computer. Using them sends nothing anywhere. Installing one downloads it once, only when you
+  press Install, from huggingface.co and files.pythonhosted.org (the ONNX Runtime they run on);
+  those servers see your IP address and nothing else about you.
+
+What a cloud provider receives
+  Only a provider you add yourself. A provider that hears you receives each recording of your
+  speech. It is written for a moment to a file that only your account can read and removed once
+  it is sent. A provider that speaks receives the text of each sentence it reads. Your key is kept
+  in a file that only your account can read and is sent only to that provider's own address,
+  over HTTPS. What the provider does next is governed by its own terms and privacy policy.
+
+Soyeht has no server of its own and receives none of this. The full policy is PRIVACY.md, in this
+install and at https://github.com/soyeht/soyeht/blob/main/PRIVACY.md.

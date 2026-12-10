@@ -87,6 +87,13 @@ Every feature starts in `docs/contracts/`; if it is not in a contract, it is not
 
 Soyeht collects no data and has no account or server of its own. `PRIVACY.md` lists everything that leaves your devices and why. For help, open an issue at <https://github.com/soyeht/soyeht/issues>; report security problems as `SECURITY.md` says.
 
+The voice of an avatar is optional and is off until you press its microphone or speaker button. On Windows and Linux, the
+microphone is used only while you talk by voice, to turn what you say into the text of your next message. The models you
+install in Preferences, Voice, run on your computer and send nothing; only a cloud provider you add yourself receives
+your speech (to hear you) or the text it reads (to speak). If Windows or Linux keeps the microphone from Soyeht, the line
+under the avatar says where to turn it on, with no terminal needed. The installers show this text
+(`apps/desktop/packaging/PRIVACY-VOICE.txt`), and `PRIVACY.md` has the details.
+
 ## License
 
 Apache-2.0. See `LICENSE` and `NOTICE`. The third-party provider logos are from Lobe Icons

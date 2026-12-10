@@ -4,6 +4,7 @@
 //! this build shows the stage and what the avatar does, and no buttons.
 
 use super::{
+    cards::{Role, button},
     composer::round_frame,
     ui::{acting, column, hint, id, row},
 };
@@ -18,7 +19,26 @@ use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_voice::caption;
+use soyeht_voice::{Remedy, caption};
+
+/// The button beside the caption that takes the person to the page that fixes what the caption says
+/// (the system's settings, or an official download): `Remedy`.
+fn remedy_button(
+    remedy: Remedy,
+    pane_id: &str,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    let address = remedy.address;
+    button(
+        id("avatar-remedy", pane_id),
+        Role::Secondary,
+        remedy.label,
+        palette,
+    )
+    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(address)))
+    .into_any_element()
+}
 
 /// The strip of an avatar pane, or nothing for a pane that is not one.
 pub(super) fn avatar_strip(
@@ -35,6 +55,7 @@ pub(super) fn avatar_strip(
         conversation.speak_replies(),
     );
     let caption = caption(conversation.face(), conversation.notice());
+    let remedy = conversation.remedy();
     drop(conversation);
     let stage = match &ui.face {
         FaceSource::Ready(stage) => div().size_full().child(stage.clone()).into_any_element(),
@@ -77,6 +98,7 @@ pub(super) fn avatar_strip(
                             ))
                             .children(caption.map(|(text, _)| text)),
                     )
+                    .children(remedy.map(|remedy| remedy_button(remedy, pane_id, palette, cx)))
                     .child(
                         round_frame(
                             &format!("avatar-settings:{pane_id}"),

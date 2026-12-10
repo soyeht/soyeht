@@ -3,6 +3,7 @@
 //! these seams own the rest. A client with no recognizer or voice of its own (slice 8b of ADR 0166
 //! provides them) builds the loop from the two traits below, and tests build it from fakes.
 
+use crate::guidance::{System, microphone_denied, no_microphone};
 use crate::heard::WordTiming;
 use std::fmt;
 use std::sync::Arc;
@@ -45,9 +46,9 @@ impl fmt::Display for AudioError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Unsupported => "This system has no audio that Soyeht can use.",
-            Self::NoInput => "There is no microphone.",
+            Self::NoInput => no_microphone(System::current()),
             Self::NoOutput => "There is no loudspeaker.",
-            Self::Denied => "The system does not let Soyeht use the audio device.",
+            Self::Denied => microphone_denied(System::current()),
             Self::Open => "The audio device could not be opened.",
             Self::Stream => "The audio device stopped.",
         })

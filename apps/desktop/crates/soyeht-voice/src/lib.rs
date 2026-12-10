@@ -26,6 +26,7 @@ mod chunker;
 mod config;
 mod conversation;
 mod front_end;
+mod guidance;
 mod heard;
 mod held_back;
 mod interruption;
@@ -46,6 +47,9 @@ pub use front_end::{
     EndOfTurn, EnergyVoiceActivity, FRAME_SAMPLES, Frame, FrontEnd, ModelError, Processed,
     SAMPLE_RATE, SilenceEndOfTurn, TURN_WINDOW_SAMPLES, VoiceActivity, checked_probability,
     pad_turn_window, rms, speech_level,
+};
+pub use guidance::{
+    Remedy, System, microphone_denied, missing_runtime_library, no_microphone, remedy_for,
 };
 pub use heard::{WordTiming, heard_text};
 pub use machine::{

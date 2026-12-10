@@ -22,7 +22,7 @@ use crate::ports::{
 };
 use crate::vault::ProviderKeyVault;
 use soyeht_platform::log;
-use soyeht_voice::{SpeechRecognizing, SpeechSynthesizing};
+use soyeht_voice::{SpeechRecognizing, SpeechSynthesizing, System, missing_runtime_library};
 use soyeht_voice_models::catalogue::PinnedModel;
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
 use soyeht_voice_models::{
@@ -39,6 +39,8 @@ pub enum ProviderError {
     NotInstalled,
     /// The runtime the local models need is not installed or will not load.
     Runtime,
+    /// The runtime needs a system library that this computer does not have.
+    RuntimeLibrary,
     /// The model would not load.
     Model(SpeechModelError),
     /// The provider's configuration or key is not usable now, with the reason in words.
@@ -53,6 +55,7 @@ impl ProviderError {
             Self::Unknown => "unknown",
             Self::NotInstalled => "not_installed",
             Self::Runtime => "runtime",
+            Self::RuntimeLibrary => "runtime_library",
             Self::Model(_) => "model",
             Self::Unavailable(_) => "unavailable",
             Self::NoVoice => "no_voice",
@@ -68,6 +71,7 @@ impl std::fmt::Display for ProviderError {
             Self::Runtime => {
                 formatter.write_str("The ONNX Runtime is not installed, or cannot be loaded.")
             }
+            Self::RuntimeLibrary => formatter.write_str(missing_runtime_library(System::current())),
             Self::Model(error) => error.fmt(formatter),
             Self::Unavailable(reason) => formatter.write_str(reason),
             Self::NoVoice => formatter.write_str("No voice is available for this language."),
@@ -262,6 +266,7 @@ impl VoiceCatalogue {
         log::failure("voice.model_load_failed", &error);
         match error {
             SpeechModelError::Runtime => ProviderError::Runtime,
+            SpeechModelError::RuntimeLibrary => ProviderError::RuntimeLibrary,
             other => ProviderError::Model(other),
         }
     }

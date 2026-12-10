@@ -1,4 +1,5 @@
 use super::*;
+use crate::guidance::microphone_denied;
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
@@ -303,6 +304,32 @@ fn the_face_listens_only_while_the_microphone_is_open_and_thinks_while_the_agent
     // A turn that ends with nothing to say ends the wait.
     conversation.observe(look(&[], None));
     assert_eq!(probe.borrow().ended, 1);
+}
+
+#[test]
+fn a_refusal_the_person_can_fix_in_the_systems_settings_comes_with_its_button() {
+    let (mut conversation, probe) = talking();
+    // The sentence the audio gives for a microphone the system keeps from the app, on this system.
+    let denied = microphone_denied(System::current());
+    probe.borrow_mut().refuse = Some(denied.into());
+    conversation.toggle_voice();
+    conversation.observe(look(&[], None));
+    assert_eq!(conversation.notice(), Some(denied));
+    assert_eq!(
+        conversation.remedy(),
+        remedy_for(denied, System::current()),
+        "the button is the one of the sentence"
+    );
+    assert_eq!(
+        conversation.remedy().is_some(),
+        cfg!(windows),
+        "Windows has a page to open, Linux has none"
+    );
+    // Another notice has no button, and the next start clears the refusal with it.
+    probe.borrow_mut().refuse = Some("The audio device stopped.".into());
+    conversation.toggle_voice();
+    conversation.observe(look(&[], None));
+    assert_eq!(conversation.remedy(), None);
 }
 
 #[test]
