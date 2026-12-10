@@ -584,6 +584,42 @@ fn executor_and_preset_name_their_fields_and_task_update_takes_the_verification_
 }
 
 #[test]
+fn an_executor_is_not_offered_how_its_task_is_verified_and_cannot_send_it() {
+    let agent = listed(Role::Agent);
+    let update = agent
+        .iter()
+        .find(|tool| tool["name"] == "task_update")
+        .unwrap();
+    for name in ["howToVerify", "mustNotChange"] {
+        assert!(
+            update["inputSchema"]["properties"][name].is_null(),
+            "{name}"
+        );
+    }
+    assert!(update["inputSchema"]["properties"]["title"].is_object());
+    let mut service = Service::new(
+        FakeEngine {
+            role: Role::Agent,
+            calls: VecDeque::new(),
+        },
+        context(true),
+    );
+    let refused = service
+        .call(
+            "task_update",
+            json!({"version":1,"mustNotChange":"Nothing"}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("from the chief only"), "{refused}");
+    assert!(
+        service
+            .call("task_update", json!({"version":1,"title":"Revised"}))
+            .is_ok()
+    );
+}
+
+#[test]
 fn a_call_that_cannot_be_made_says_which_part_of_it_is_wrong() {
     let mut service = Service::new(
         FakeEngine {

@@ -115,7 +115,7 @@ const TOOLS: [Tool; 36] = [
         name: "task_update",
         method: method::TASK_UPDATE,
         audience: Audience::Both,
-        description: "Update task fields using its current version.",
+        description: "Update task fields using its current version. howToVerify and mustNotChange are offered to the chief only: an executor does not rewrite how its own task is judged.",
         schema: update_schema,
     },
     Tool {
@@ -459,6 +459,16 @@ impl<P: EnginePort> Service<P> {
                 unknown.chars().take(NAME_CHARS).collect::<String>()
             )));
         }
+        if tool.name == "task_update"
+            && self.engine.role() == &Role::Agent
+            && let Some(name) = CHIEF_ONLY_UPDATES
+                .iter()
+                .find(|name| params.contains_key(**name))
+        {
+            return Err(Error::InvalidArguments(format!(
+                "`task_update` takes `{name}` from the chief only: an executor does not change how its own task is judged"
+            )));
+        }
         let missing = missing_required(&schema, &params);
         if !missing.is_empty() {
             return Err(Error::InvalidArguments(format!(
@@ -518,6 +528,9 @@ impl<P: EnginePort> Service<P> {
     }
 }
 
+/// The fields of `task_update` that only the chief writes (the engine refuses them from an executor).
+const CHIEF_ONLY_UPDATES: [&str; 2] = ["howToVerify", "mustNotChange"];
+
 /// What the service adds to a call itself, from the pane's identity: a model need not give it.
 const FILLED_IN: [&str; 6] = [
     "workspaceId",
@@ -546,6 +559,14 @@ fn schema_for(tool: &Tool, role: &Role) -> Value {
         && let Some(properties) = schema["properties"].as_object_mut()
     {
         properties.remove("taskId");
+    }
+    if role == &Role::Agent
+        && tool.name == "task_update"
+        && let Some(properties) = schema["properties"].as_object_mut()
+    {
+        for name in CHIEF_ONLY_UPDATES {
+            properties.remove(name);
+        }
     }
     if role == &Role::Chief
         && matches!(tool.name, "task_show" | "task_update" | "task_comment")

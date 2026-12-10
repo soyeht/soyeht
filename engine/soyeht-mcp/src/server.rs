@@ -159,8 +159,8 @@ fn dispatch<P: EnginePort>(
                 refused(
                     id,
                     &format!(
-                        "The Soyeht engine could not be reached or answered badly ({}): try again; \
-                         if it keeps failing, report it with report_problem or tell the person",
+                        "The Soyeht engine could not be reached or answered badly ({}): try again, \
+                         and tell the person if it keeps failing",
                         soyeht_platform::log::Failure::failure_kind(&error)
                     ),
                 )

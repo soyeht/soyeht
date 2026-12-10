@@ -181,7 +181,8 @@ It does not move tasks to `completed`; that belongs to the executor or you.
 ## 11. MCP tools (final names)
 
 `task_create`, `task_next`, `task_show`, `task_list` (lead and you),
-`task_update` (title/description/priority/dependencies), `task_comment`,
+`task_update` (title/description/priority/dependencies for the executor and the lead; `howToVerify` and
+`mustNotChange` too, but for the lead only, and an executor that sends them is `forbidden_role`), `task_comment`,
 `task_subitem_add`, `task_subitem_done`, `task_block {type, reason}`,
 `task_release` (return), `task_request_review`, `task_complete {summary,
 contractChanges, outOfScopeEdits}` (fields defined in the 2026-09-11 addendum),
