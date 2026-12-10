@@ -99,8 +99,10 @@ debug = 0
 # are stripped from the binary: a release is smaller and the engine hashes its whole executable at
 # start. `docs/platforms.md` describes the profile. The programs are built for size, with fat LTO,
 # and the crates that do work in bulk are built for speed: the editor and what it scans and parses
-# with, the terminal's escape sequence parser and the hash of the engine's own executable
-# (`docs/platforms.md` has the sizes and the editor's numbers).
+# with, the hash of the engine's own executable, SQLite and the avatar build's pictures
+# (`docs/platforms.md` has the sizes and the editor's numbers). A crate of generic code (the
+# terminal's parser, JSON) is compiled inside the program that uses it, at the program's level, so an
+# override of it does nothing and none is listed.
 [profile.release]
 opt-level = "s"
 lto = "fat"
@@ -122,11 +124,9 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.tree-sitter]
 opt-level = 3
-[profile.release.package.vt100]
-opt-level = 3
 [profile.release.package.sha2]
 opt-level = 3
-[profile.release.package.serde_json]
+[profile.release.package.libsqlite3-sys]
 opt-level = 3
 # The avatar build lines up, blurs and mixes whole pictures a pixel at a time, as in the dev profile.
 [profile.release.package.soyeht-avatar-build]

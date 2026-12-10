@@ -75,7 +75,7 @@ The package is arm64 only, and the script asserts it with `lipo -archs`. The rea
   paths to test, on machines the project has none of.
 - No Intel Mac is available to test on, and macOS 26 is the last release that runs on one.
 - The engine programs would need the `x86_64-apple-darwin` target, a second release build of
-  every crate (thin LTO with one codegen unit is the slowest build of the project) and `lipo`.
+  every crate (fat LTO with one codegen unit is the slowest build of the project) and `lipo`.
 
 If the owner wants Intel back, the Rust side is a second `--target` and a `lipo -create`; the
 Swift side is `ARCHS="arm64 x86_64"` once the dictation package allows it. I did not build

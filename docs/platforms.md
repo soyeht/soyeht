@@ -151,13 +151,15 @@ A release made by `package_mac.py`, `package_linux.py` or `package_windows.py` i
 Both cargo workspaces (`engine/` and `apps/desktop/`) have a `[profile.release]` with
 `codegen-units = 1` and `strip = "symbols"`, and both have `lto = "fat"`. The window's has
 `opt-level = 3` (fat LTO made it 7% smaller and 4% faster on the terminal reflow). The engine's programs have
-`opt-level = "s"`, so they are a fifth smaller (`soyeht-engine` 27.1 MB to 22 MB on macOS arm64, which is
+`opt-level = "s"`, so they are a fifth smaller (`soyeht-engine` 27.3 MB to 22.1 MB on macOS arm64, which is
 1.2 MB less in the disk image), and the crates that do work in bulk are `opt-level = 3` in
 `[profile.release.package.*]`: the editor and what it scans and parses with (`memchr`, the `regex` family,
-`aho-corasick`, `tree-sitter`), the terminal's parser (`vt100`), the hash of the executable (`sha2`), JSON
-(`serde_json`) and the avatar build's pictures (`soyeht-avatar-build`, `soyeht-avatar` and the PNG crates).
-The editor benchmark (`check_editor_performance.py --rust`) measured 38 and 59 ms (open 100k lines, search 1 GB) before and
-39 and 59 ms after. `panic` stays
+`aho-corasick`, `tree-sitter`), the hash of the executable (`sha2`), SQLite (`libsqlite3-sys`, C compiled by the build
+script at the package's level) and the avatar build's pictures (`soyeht-avatar-build`, `soyeht-avatar` and the PNG
+crates). A crate of generic code, such as the terminal's parser (`vt100`) or JSON (`serde_json`), is compiled
+inside the program that uses it, at that program's level, so an override of it does nothing (the parser measured
+124 MB/s against 146 MB/s). The editor benchmark (`check_editor_performance.py --rust`) measured 38 ms (open 100k
+lines) and 57 ms (search 1 GB) before, and 39 and 58 ms after. `panic` stays
 `"unwind"`, written out so nobody changes it by accident: the engine recovers a poisoned small lock
 (a poisoned Core lock is logged and ends the engine with exit code 70, so the service manager starts a
 new one, ADR 0159), joins a panicked thread and reports a panicked task as a failure of that task, and `abort` would
