@@ -318,10 +318,142 @@ def saved():
     return [full, minimal]
 
 
+def slugs():
+    """The readable part of a provider's id: ASCII letters and digits only, since the key store names a file
+    by the id; every other character, in any script, separates words; never empty, at most 24 characters, and
+    never ending on the separator a cut falls after."""
+    return [
+        {"name": "My Provider!", "slug": "my-provider"},
+        {"name": "  --  ", "slug": "provider"},
+        {"name": "A_B C", "slug": "a-b-c"},
+        {"name": "Speech 2", "slug": "speech-2"},
+        {"name": "UPPER Case", "slug": "upper-case"},
+        {"name": "Transcri\u00e7\u00e3o", "slug": "transcri-o"},
+        {"name": "\u00c1udio local", "slug": "udio-local"},
+        {"name": "\u97f3\u58f0", "slug": "provider"},
+        {"name": "\u0130stanbul speech", "slug": "stanbul-speech"},
+        {"name": "a" * 40, "slug": "a" * 24},
+        {"name": "one two three four five six seven", "slug": "one-two-three-four-five"},
+        {"name": "ab cd ef gh ij kl mn op qr st", "slug": "ab-cd-ef-gh-ij-kl-mn-op"},
+    ]
+
+
+GOOD_FORM = {
+    "name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "listen-1",
+    "speechModel": "speak-1", "voices": "river, stone", "requiresKey": True, "key": "sk-test-1",
+}
+
+
+def form(**over):
+    return {**GOOD_FORM, **over}
+
+
+def made(**over):
+    """The configuration a form makes: its fields trimmed, an empty model left out."""
+    return {
+        "name": "My Provider", "baseURL": "https://speech.example.com/v1", "transcriptionModel": "listen-1",
+        "speechModel": "speak-1", "voices": ["river", "stone"], "requiresKey": True, **over,
+    }
+
+
+def forms():
+    """What a form makes, or the sentence that says why not (the Apple clients' and this one's alike)."""
+    no_key = "The key cannot be empty or contain blanks."
+    def refused(name, why, sentence):
+        return {"name": name, "form": form(**why), "problem": sentence, "configuration": None}
+    return [
+        {"name": "a good form", "form": form(), "problem": None, "configuration": made()},
+        {"name": "blanks around the fields are dropped",
+         "form": form(name="  My Provider \n", address=" https://speech.example.com/v1 ", hearingModel=" listen-1 ",
+                      speechModel="\tspeak-1 ", voices=" river ,\nstone\n river ", key="  sk-test-1  "),
+         "problem": None, "configuration": made()},
+        {"name": "a provider that only hears needs no voice", "form": form(speechModel="", voices=""),
+         "problem": None, "configuration": made(speechModel=None, voices=[])},
+        {"name": "a server on this computer takes no key",
+         "form": form(address="http://localhost:8880/v1", requiresKey=False, key=""), "problem": None,
+         "configuration": made(baseURL="http://localhost:8880/v1", requiresKey=False)},
+        refused("no name", {"name": "   "}, "Give the provider a name."),
+        refused("no key", {"key": ""}, "Paste the provider's API key."),
+        refused("a key of blanks", {"key": "   "}, no_key),
+        refused("a key with a blank inside", {"key": "sk test"}, no_key),
+        refused("an address that is not a URL", {"address": "speech.example.com"}, NOT_A_URL),
+        refused("plain http to another computer with a key", {"address": "http://speech.example.com/v1"}, NOT_HTTPS),
+        refused("a user name in the address", {"address": "https://user:pw@speech.example.com/v1"}, USERINFO),
+        refused("no model at all", {"hearingModel": "", "speechModel": "", "voices": ""}, NO_MODEL),
+        refused("speech with no voice", {"voices": " , "}, NO_VOICE),
+    ]
+
+
+def voice_lists():
+    """The voices a form's text names: separated by commas or lines, trimmed, each once, in order."""
+    return [
+        {"text": "river, stone\nriver", "voices": ["river", "stone"]},
+        {"text": " a ,, b\r\nc ", "voices": ["a", "b", "c"]},
+        {"text": "", "voices": []},
+        {"text": " , \n ", "voices": []},
+    ]
+
+
+def offers():
+    """What a screen says a provider does, from the models it names."""
+    both, hears, speaks = "Hears and speaks", "Hears", "Speaks"
+    return [
+        {"transcriptionModel": "listen-1", "speechModel": "speak-1", "label": both},
+        {"transcriptionModel": "listen-1", "speechModel": None, "label": hears},
+        {"transcriptionModel": "listen-1", "speechModel": "", "label": hears},
+        {"transcriptionModel": None, "speechModel": "speak-1", "label": speaks},
+    ]
+
+
+def disclosures():
+    """The sentence that says what a cloud provider receives, before the first use."""
+    def one(sends, sentence, host="speech.example.com", unencrypted=False):
+        return {"host": host, "sends": sends, "sentUnencrypted": unencrypted, "sentence": sentence}
+    return [
+        one(["audio", "vocabulary"], "Sends your voice, your vocabulary to speech.example.com."),
+        one(["text"], "Sends the words it speaks or hears to speech.example.com."),
+        one(["audio", "vocabulary", "text"],
+            "Sends your voice, your vocabulary, the words it speaks or hears to speech.example.com."),
+        one(["text"], "Sends the words it speaks or hears to 192.168.1.20. It is sent over plain HTTP: others can "
+            "read it.", host="192.168.1.20", unencrypted=True),
+    ]
+
+
+def lists():
+    """The saved list as a client reads it, and what a change keeps: an entry it cannot read, a field it does
+    not know, and a file that is not a list at all (never written over, and no key written for it)."""
+    cannot_read = "{} saved cloud provider(s) could not be read and are kept as they are."
+    locked = "The saved cloud providers could not be read, so they are left as they are."
+    refused = "The saved cloud providers could not be read, so nothing was changed."
+    a = {"id": "cloud.a", "name": "A", "baseURL": "https://a.example.com/v1", "transcriptionModel": "listen-1",
+         "voices": [], "languages": ["en-US"], "requiresKey": True, "futureField": {"keep": True}}
+    b = {"id": "cloud.b", "name": "B", "baseURL": "http://localhost:8880/v1", "speechModel": "kokoro",
+         "voices": ["af"], "languages": ["en-US"], "requiresKey": False}
+    c = {"id": "cloud.c", "kind": "something else", "from": "a later version"}
+    keeps = [{"id": "cloud.a", "field": "futureField", "value": {"keep": True}},
+             {"id": "cloud.c", "field": "from", "value": "a later version"}]
+    def one(name, saved, ids, failure, add="ok", keeps=()):
+        return {"name": name, "saved": saved, "ids": ids, "failure": failure, "add": add, "keeps": list(keeps)}
+    return [
+        one("no saved list is no providers", None, [], None),
+        one("two providers read as they were saved", [a, b], ["cloud.a", "cloud.b"], None),
+        one("an entry this version cannot read is kept, and so is a field it does not know", [a, c], ["cloud.a"],
+            cannot_read.format(1), keeps=keeps),
+        one("a saved file that is not a list is left as it is", {"not": "a list"}, [], locked, add=refused),
+        one("a list of other things is no providers and is kept", [1, "two"], [], cannot_read.format(2)),
+    ]
+
+
 DATA = {
     "policy": "x-clientPolicy.voice",
     "configurations": configurations(),
     "saved": saved(),
+    "slugs": slugs(),
+    "forms": forms(),
+    "voiceLists": voice_lists(),
+    "offers": offers(),
+    "disclosures": disclosures(),
+    "lists": lists(),
     "credentials": credentials(),
     "requests": requests(),
     "primaryLanguages": [

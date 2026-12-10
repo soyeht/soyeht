@@ -276,6 +276,9 @@ impl Core {
         // its streak (`ensure_supervisor`).
         let _ = core.connect_supervisor();
         core.system_event(event::ENGINE_RESTARTED, json!({"generation":generation}))?;
+        // A build that was running when the engine stopped is failed now, so `building` only ever
+        // names a build that is running.
+        crate::avatars::interrupt_builds(&mut core);
         Ok(core)
     }
 

@@ -126,6 +126,26 @@ LIBRARY_LOADING = (
     "apps/mac/SoyehtAvatarBuild.entitlements",
 )
 
+# Where a provider's API key is kept, read and sent, on every client, and the cases both clients pass: a
+# change here needs a reviewer (ADR 0166 section 5, ADR 0175). The key store, the cloud adapters, the
+# bounded `curl` runner that carries the key without putting it on a command line, the window's forms and
+# its secret field, and the Apple clients' store, transport, configuration and vault.
+SECRET_KEEPING = (
+    "apps/desktop/crates/soyeht-voice-providers/src/vault.rs",
+    "apps/desktop/crates/soyeht-voice-providers/src/cloud/",
+    "apps/desktop/crates/soyeht-desktop/src/voice_models.rs",
+    "apps/desktop/crates/soyeht-desktop/src/cloud_providers.rs",
+    "apps/desktop/crates/soyeht-desktop/src/cloud_form.rs",
+    "apps/desktop/crates/soyeht-desktop/src/composer_field.rs",
+    "engine/soyeht-process/src/curl.rs",
+    "apps/shared/Sources/SoyehtClient/CloudSpeech.swift",
+    "apps/shared/Sources/SoyehtClient/CloudSpeechStore.swift",
+    "apps/shared/Sources/SoyehtClient/CloudSpeechTransport.swift",
+    "apps/shared/Sources/SoyehtClient/CloudSpeechConfiguration.swift",
+    "apps/shared/Sources/SoyehtClient/ProviderKeyVault.swift",
+    "contracts/vectors/voice-providers.json",
+)
+
 ENGINE_CORE = ("core", "dispatch", "server", "agents")
 SECURITY_ENGINE = ("auth", "pairing", "push", "network", "ui_attestation")
 
@@ -251,6 +271,7 @@ def review_reasons(path: str) -> list[str]:
         ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/"))
          or name.startswith(SECURITY_ENGINE)
          or ("permissions" in path and "web" in path)),
+        ("secret keeping", path.startswith(SECRET_KEEPING)),
         ("library loading", path.startswith(LIBRARY_LOADING)),
         ("dependencies", manifest),
         ("ratchet exception", path in RATCHET_EXCEPTIONS),
