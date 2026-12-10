@@ -172,3 +172,15 @@ fn a_listener_that_does_not_answer_yet_is_no_engine_to_a_bridge_that_waits_for_o
         assert!(matches!(classify(&Error::from(kind), false), Ok(None)));
     }
 }
+
+#[test]
+fn a_socket_another_account_bound_is_refused_and_a_kernel_that_cannot_say_is_a_failure() {
+    let ours = || pair().unwrap().0;
+    assert!(matches!(owned_by_this_user(ours(), Ok(true)), Ok(Some(_))));
+    assert_eq!(
+        owned_by_this_user(ours(), Ok(false)).err(),
+        Some(End::Refused)
+    );
+    let unknown = Err(std::io::Error::from(std::io::ErrorKind::Other));
+    assert_eq!(owned_by_this_user(ours(), unknown).err(), Some(End::Failed));
+}

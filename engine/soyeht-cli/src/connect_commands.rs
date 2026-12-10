@@ -2,7 +2,6 @@
 //! through, over `ssh` (contract 22, section 4.1). It prints no JSON: standard output is the
 //! greeting and then the engine's bytes, and the exit status says how it ended.
 
-use crate::args::invalid;
 use soyeht_cli::{
     Result,
     bridge::{Bridge, End, FAILED_EVENT, Services, Started},
@@ -77,7 +76,11 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
     let start = match args {
         [] => false,
         [flag] if flag == "--start" => true,
-        _ => return Err(invalid("Expected connect or connect --start")),
+        _ => {
+            // Only `connect` and `connect --start` exist: the line says so by its kind.
+            log::event(FAILED_EVENT, &[("kind", "usage")]);
+            return Ok(End::Failed.status());
+        }
     };
     let services: Option<Arc<dyn Services>> = match start {
         true => match Layout::current(profile, directory.clone()) {

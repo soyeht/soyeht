@@ -126,8 +126,9 @@ standard input and output until either side closes.
   production profile in a released package. The client's own profile is not sent.
 - **It checks who is on the other end.** Where the system can say it (a Unix socket), the bridge
   checks that the engine's socket was bound by the same account before it sends a byte, and ends
-  with status 4 when it was not. It reads one terminal frame at most at a time and writes each read
-  in one call, so a frame is not cut in two on the way out.
+  with status 4 when it was not. It reads at most one terminal frame's worth at a time and writes
+  each read in one call, so the bridge adds no cut of its own; a client reassembles frames from the
+  stream as it does on the socket.
 - **It adds nothing and keeps nothing.** It parses no frame and holds no data beyond the read it is
   copying: when one side stops reading, it stops reading the other, and when either side ends, it
   ends. The engine's `auth.challenge` is the first frame the client sees.

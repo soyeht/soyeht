@@ -134,7 +134,14 @@ fn attempt(endpoint: &Path, waiting: bool) -> Result<Option<Stream>, End> {
         Ok(stream) => stream,
         Err(error) => return classify(&error, waiting),
     };
-    match peer_is_same_user(&stream) {
+    let same_user = peer_is_same_user(&stream);
+    owned_by_this_user(stream, same_user)
+}
+
+/// `stream` when the kernel said its peer runs as this user; a peer that runs as another is a
+/// refusal, and a kernel that could not say is a failure.
+fn owned_by_this_user(stream: Stream, same_user: io::Result<bool>) -> Result<Option<Stream>, End> {
+    match same_user {
         Ok(true) => Ok(Some(stream)),
         Ok(false) => Err(End::Refused),
         Err(error) => {

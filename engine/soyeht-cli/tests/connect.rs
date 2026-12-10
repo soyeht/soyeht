@@ -80,13 +80,14 @@ fn start_in(
         .args(arguments)
         .env_remove("XDG_CONFIG_HOME")
         .env("HOME", home)
-        .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+        // Only the stand-ins: the real service manager, with the real labels, is out of reach.
+        .env("PATH", tools)
         .stdin(Stdio::null())
         .output()
         .unwrap()
 }
 
-/// A `launchctl` and a `systemctl` that answer `script` (a shell `case` on their arguments).
+/// A `launchctl` and a `systemctl` (shell scripts that call nothing outside the shell) that answer `script` (a shell `case` on their arguments).
 #[cfg(unix)]
 fn tools(directory: &Path, script: &str) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -186,4 +187,27 @@ fn a_data_directory_that_is_not_the_apps_is_refused_before_anything_is_tried() {
     }
     // Nothing was made: not the directory, nor a lock in it.
     assert!(!directory.exists());
+}
+
+#[test]
+fn an_argument_it_does_not_know_is_status_one_with_one_line_that_has_a_kind() {
+    let directory = scratch_dir("next-u");
+    for arguments in [
+        &["connect", "--bogus"][..],
+        &["connect", "--start", "x"][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_soyeht"))
+            .args(["--profile", "dev", "--data-dir"])
+            .arg(&directory)
+            .args(arguments)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(said.contains(r#""kind":"usage""#), "{said}");
+    }
+    std::fs::remove_dir_all(directory).unwrap();
 }

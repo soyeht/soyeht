@@ -24,6 +24,8 @@
 //!   Unix, a job object on Windows), the Windows launch of a child into one, and the start of a
 //!   program that outlives its parent (`process::detached`), and `process::end_child`, which kills a
 //!   `std::process::Child` that still runs and reaps it within a bound.
+//! - [`stdio`]: standard output with no buffer of its own, for a program that carries bytes
+//!   between its streams and a socket.
 //! - [`tailscale`]: a request to the local Tailscale daemon, which says who a peer address is.
 //! - [`program`]: a program that ends itself when its own file is gone.
 //! - [`fs`]: owner-only files and directories and opens that never follow a link.
