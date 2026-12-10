@@ -487,6 +487,10 @@
         "revoked": {
           "type": "boolean"
         },
+        "kind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` the device sent when it paired (contract 22). A device that sent none has none."
+        },
         "addedAt": {
           "type": "string",
           "description": "When the device was paired (RFC 3339, whole seconds). Written only by an engine that asks for the person's code (`pairing-code`; ADR 0164): a pairing with a Mac records none, and neither does a device paired before this field existed."
@@ -636,6 +640,10 @@
         },
         "engineProof": {
           "$ref": "#/$defs/ByteString"
+        },
+        "machine": {
+          "$ref": "#/$defs/EngineMachine",
+          "description": "The machine this engine runs on, for a client that shows several engines (contract 22). An engine from before this field sends none, and the client then names the engine by the way it reached it."
         }
       },
       "required": [
@@ -645,6 +653,39 @@
         "role",
         "capabilities",
         "dbId"
+      ],
+      "additionalProperties": true
+    },
+    "MachineSystem": {
+      "type": "string",
+      "enum": [
+        "macos",
+        "linux",
+        "windows"
+      ]
+    },
+    "EngineMachine": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The machine's host name without its domain, as the system reports it, held to `deviceNameBytes`."
+        },
+        "system": {
+          "$ref": "#/$defs/MachineSystem"
+        },
+        "architecture": {
+          "type": "string",
+          "description": "The processor architecture the engine was built for, as Rust names it: `aarch64` or `x86_64`."
+        },
+        "user": {
+          "type": "string",
+          "description": "The name of the account the engine runs as, held to `deviceNameBytes`."
+        }
+      },
+      "required": [
+        "name",
+        "system"
       ],
       "additionalProperties": true
     },
@@ -1753,6 +1794,11 @@
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
+        },
+        "deviceKind": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "What kind of device asks to pair, as a value of `DeviceKind`, so that the approval and the list of devices can say it (contract 22). It is text and not the enum on purpose: the engine keeps a value it knows and keeps no kind for any other, so a newer device with a kind an older engine does not know still pairs. A device that sends none is shown by its name alone."
         }
       },
       "required": [
@@ -1762,6 +1808,14 @@
         "idempotencyKey"
       ],
       "additionalProperties": true
+    },
+    "DeviceKind": {
+      "type": "string",
+      "enum": [
+        "phone",
+        "tablet",
+        "computer"
+      ]
     },
     "PairBeginResult": {
       "type": "object",
@@ -1868,6 +1922,10 @@
         },
         "reachability": {
           "$ref": "#/$defs/EngineReachability"
+        },
+        "keepsRunningAfterLogout": {
+          "type": "boolean",
+          "description": "Whether the engine and the programs it holds keep running when the last session of its account on this machine ends (contract 22). On Linux it is the lingering of the account: `false` means the service manager stops them at the last logout. Absent while the engine has not found out, and on a system it has no answer for."
         }
       },
       "required": [
@@ -2362,6 +2420,10 @@
         },
         "fingerprint": {
           "type": "string"
+        },
+        "deviceKind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` of the request's `pair.begin`, when it sent one (contract 22)."
         }
       },
       "required": [
@@ -2751,6 +2813,10 @@
         },
         "fingerprint": {
           "type": "string"
+        },
+        "deviceKind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` of the request's `pair.begin`, when it sent one (contract 22)."
         },
         "expiresAt": {
           "type": "string"
@@ -13923,12 +13989,14 @@
   "x-openEnums": [
     "AgentLoginPhase",
     "AgentMessageKind",
+    "DeviceKind",
     "EngineReachabilityReason",
     "ErrorKind",
     "HarnessEnvironmentIssue",
     "HarnessSetupReason",
     "HarnessSetupState",
     "LspState",
+    "MachineSystem",
     "PermissionOptionKind",
     "PermissionRequestKind",
     "PromptStatus",
@@ -16207,7 +16275,9 @@
       "applyBudgetMs": 4,
       "diagnosticsMs": 30000,
       "copiedFeedbackMs": 1500,
-      "serviceCommandMs": 60000
+      "serviceCommandMs": 60000,
+      "bridgeStartMs": 20000,
+      "bridgeGreetingMs": 45000
     },
     "webRead": {
       "settlePollMs": 80,
@@ -16236,7 +16306,8 @@
       "incomingQueueBytes": 33554432,
       "requestWindows": 2,
       "requestsInFlight": 2,
-      "serviceReportBytes": 65536
+      "serviceReportBytes": 65536,
+      "bridgePreambleBytes": 65536
     },
     "pageSize": {
       "queue": "maximum",
@@ -16366,6 +16437,13 @@
       "android": "android",
       "androidDev": "android-dev"
     },
+    "remote": {
+      "sshConnectSeconds": 10,
+      "sshAliveSeconds": 15,
+      "sshAliveMisses": 4,
+      "bridgeGreeting": "soyeht-connect 1",
+      "bridgeCommand": "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+    },
     "texts": {
       "harnessSwitchTitle": "Switch agent",
       "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
@@ -16437,7 +16515,30 @@
       "pairingCodeTitle": "Type this code on your computer",
       "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
       "pairingCodeMismatch": "If it shows another one, or none, tap Cancel.",
-      "pairingCodeRefused": "The code was not accepted. Start again on the computer."
+      "pairingCodeRefused": "The code was not accepted. Start again on the computer.",
+      "machineNeedsLogin": "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.",
+      "machineHostKey": "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.",
+      "machineNotInstalled": "Soyeht is not installed on this machine.",
+      "machineNotRegistered": "Soyeht is installed on this machine but not set up to start. Run this there once:",
+      "machineNotRegisteredCommand": "soyeht service install",
+      "machineNotStarted": "Soyeht's engine did not start on this machine.",
+      "machineRefused": "Soyeht's engine on this machine refused the connection.",
+      "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
+      "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
+      "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
+      "machineEngineChanged": "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.",
+      "machineEngineChangedConfirm": "Use this machine",
+      "machineSameEngine": "This is the same Soyeht as another machine in your list.",
+      "machineLingerWarning": "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:",
+      "machineLingerCommand": "sudo loginctl enable-linger \"$USER\"",
+      "machineRevoked": "This computer's access to this machine was revoked there. Pair again to use it.",
+      "machineNotPairedEngine": "The engine that answered is not the one this computer paired with. Soyeht keeps trying.",
+      "machineNoTailnet": "Tailscale is not connected on this computer.",
+      "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
+      "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
+      "machineLocalAddress": "This address is on that machine, not on this computer.",
+      "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+      "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours."
     },
     "inlineImageTypes": [
       "image/png",

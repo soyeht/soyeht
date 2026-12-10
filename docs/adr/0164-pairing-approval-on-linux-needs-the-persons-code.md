@@ -191,9 +191,37 @@ voids the bindings. This stops a program from deciding, or reading the request l
 person's app opened, and from replaying a window code read from the database. It does not stop it
 from opening windows of its own.
 
-**The device name is sanitised** at `pair.begin` before it is stored or shown: at most
-`deviceNameBytes`, no control character and none of the bidirectional controls (U+061C, U+200E,
-U+200F, U+202A to U+202E, U+2066 to U+2069), else `invalid_params`.
+**The device name is cleaned, never refused**, wherever it is shown (the request listed to the
+person, the event, the device record and the notice of a device added; the same rule gives the name of
+a tailnet or a node). A refusal would be an `invalid_params` that the person cannot fix, and a device
+cannot always choose its name, so the engine keeps what the device sent (its proof is made over
+those bytes) and shows this:
+- dropped: the controls; the bidirectional controls and the line and paragraph separators; every
+  Unicode `Default_Ignorable_Code_Point` (soft hyphen, the Hangul and Mongolian fillers, U+034F,
+  the invisible operators U+2060 to U+2064, the byte order mark, the tag characters and the
+  unassigned code points of those blocks, taken from the Unicode version of the engine's ICU data),
+  with U+2800 and U+FFF9 to U+FFFB;
+- kept only after a character they change: the variation selectors (U+FE00 to U+FE0F, U+E0100 to
+  U+E01EF, and the Mongolian U+180B to U+180D and U+180F; U+180E is dropped);
+- kept only after a character they change, like a selector: a combining mark, so a name does not
+  begin with marks stacked on nothing (a mark after a letter, or after another mark on it, stays);
+- kept only between a character a person reads (or a mark on one) and a character or a mark that
+  follows: the joiners U+200D and U+200C, so a family emoji, a Persian word and the Indic conjuncts
+  (Sinhala, Devanagari, Kannada, Bengali) keep theirs. The tag characters are dropped, so a flag
+  written as a tag sequence (England, Scotland, Wales) loses its tags and shows as the black
+  flag alone;
+- cut at a character so that it is at most `deviceNameBytes` (a tailnet's or a node's name can be
+  longer; a device's cannot, see below).
+
+**The size is refused, the rest is cleaned.** `pair.begin` refuses a name longer than `deviceNameBytes`
+with `invalid_params` in every mode (every client keeps to it already: the Apple pairing session,
+the Windows and Linux app and the Android core): the name is kept as sent, because the device's
+proof is made over those bytes, and a name of a megabyte in each of many requests would be cleaned
+again each time the requests are listed under the Core lock.
+
+"Readable" means at least one character that is not ignorable, a selector, a joiner, a gap or a
+combining mark. A device whose name has nothing readable (or is empty) is shown as `Device`. The
+Windows and Linux app and the Apple clients check only that a name is not empty and not too long.
 
 The earlier rule that the approval code is unique among the pending requests is dropped: a code is
 checked against its own request, so uniqueness buys nothing.
@@ -513,8 +541,8 @@ Tests:
 - Windows: the three methods and the pairing stay refused, with the message.
 - No leak: a whole pairing, then a scan of every frame a local connection received, the database
   file, the receipts and the log for the approval code.
-- Pairing windows and names: a fifth window closes the oldest; a name with a bidirectional control is
-  refused.
+- Pairing windows and names: a fifth window closes the oldest; a name with a bidirectional control,
+  a filler or a line break is cleaned and shown without it, and one over `deviceNameBytes` is refused.
 - Desktop: the pairing state machine against a scripted engine (window, request, wrong code, right
   code, denial, expiry, refusals); sends `approvalCode` only with the capability. Swift:
   `PairingSession` with and without the field, the vector file, the notice. Contract:
