@@ -36,6 +36,38 @@ extension EngineClient {
     }
   }
 
+  /// Runs a refresh that nobody asked for: a pane's replica loaded again after one of its events,
+  /// the beat of a draft. A failure that says the engine is slow or away (a request that timed out,
+  /// a connection that was lost) is logged and never shown: a modal over the window takes the keys
+  /// of the person typing (the Return that was to send a prompt dismisses it), that failure is the
+  /// connection's, which `connectionText` shows and reconnects, and the next event of the pane
+  /// loads it again. Any other failure is shown, as for `perform(onPane:)`, and the engine not
+  /// holding the pane drops it quietly.
+  func refresh(onPane paneId: String, _ action: @escaping @MainActor () async throws -> Void) {
+    Task {
+      do { try await action() } catch {
+        if absorbMissingPane(paneId, error) { return }
+        if let failure = error as? ClientFailure, failure.canRetry {
+          ClientDiagnostics.reportOnce("pane_refresh_failed", key: paneId, error: failure)
+        } else {
+          problem = error.localizedDescription
+        }
+      }
+    }
+  }
+
+  /// The beat that says the person is typing in this pane (the engine holds an agent's queue while
+  /// it is). It repeats while they type, so a beat that fails is logged, not shown: the next one
+  /// says it again, and a modal would take their keys.
+  public func setDraft(_ paneId: String, active: Bool) {
+    refresh(onPane: paneId) {
+      _ = try await self.mutation(
+        .paneDraft,
+        PaneDraftParams(
+          paneId: paneId, active: active, idempotencyKey: UUID().uuidString))
+    }
+  }
+
   /// Tells the engine which pane has focus. False when the pane is gone, which drops it.
   func focusEnginePane(_ paneId: String) async throws -> Bool {
     do {

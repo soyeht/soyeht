@@ -337,7 +337,13 @@ extension EngineClient {
       }
     case .paneQueued:
       let event = try params.decoded(PaneQueuedEvent.self)
-      refreshAgentQueue(event.paneId)
+      // The queue is drawn by the conversation, so a pane that is not shown reads it, with the
+      // rest of the pane, when it is shown.
+      if agentPanes.isShown(event.paneId) {
+        refreshAgentQueue(event.paneId)
+      } else {
+        agentPanes.markStale(event.paneId)
+      }
     case .paneQueuePaused, .paneQueueResumed:
       let event = try params.decoded(PaneQueueStateEvent.self)
       agentPanes[event.paneId, default: AgentPaneView()].queuePaused = event.paused
@@ -562,11 +568,11 @@ extension EngineClient {
   }
 
   func refreshAgent(_ paneId: String, replacing: Bool = false) {
-    perform(onPane: paneId) { try await self.loadAgentPane(paneId, replacing: replacing) }
+    refresh(onPane: paneId) { try await self.loadAgentPane(paneId, replacing: replacing) }
   }
 
   func refreshAgentQueue(_ paneId: String) {
-    perform(onPane: paneId) { try await self.loadAgentQueue(paneId) }
+    refresh(onPane: paneId) { try await self.loadAgentQueue(paneId) }
   }
 
   private func loadHarnesses(rescan: Bool) async throws {
@@ -770,15 +776,6 @@ extension EngineClient {
     ).decoded(PaneHarnessSwitchResult.self)
     try await loadAgentPane(paneId, replacing: false)
     return result
-  }
-
-  public func setDraft(_ paneId: String, active: Bool) {
-    perform {
-      _ = try await self.mutation(
-        .paneDraft,
-        PaneDraftParams(
-          paneId: paneId, active: active, idempotencyKey: UUID().uuidString))
-    }
   }
 
   public func removeQueuedPrompt(_ paneId: String, promptId: String) {
