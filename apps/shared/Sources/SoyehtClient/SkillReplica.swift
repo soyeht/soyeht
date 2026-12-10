@@ -27,13 +27,17 @@ extension EngineClient {
     } catch {
       // A workspace the engine no longer holds is on its way out of the replica (its close
       // event follows); its pane and its listing are not at fault, so nothing is raised.
-      if !Self.isNotFound(error) { problem = error.localizedDescription }
+      if !Self.isNotFound(error) {
+        settleUnrequested(error, kind: "slash_skills", key: workspaceId)
+      }
       return
     }
     do {
       try await loadCommands(paneId: paneId)
     } catch {
-      if !absorbMissingPane(paneId, error) { problem = error.localizedDescription }
+      if !absorbMissingPane(paneId, error) {
+        settleUnrequested(error, kind: "slash_commands", key: paneId)
+      }
     }
   }
 
@@ -83,12 +87,16 @@ extension EngineClient {
         event.scope == .user || $0 == event.workspaceId
       }
       for key in keys {
-        perform { try await self.loadSkills(workspaceId: key.isEmpty ? nil : key) }
+        performUnrequested(kind: "skills_changed", key: key) {
+          try await self.loadSkills(workspaceId: key.isEmpty ? nil : key)
+        }
       }
     case .paneCommandsChanged:
       let event = try params.decoded(PaneCommandsChangedEvent.self)
       guard slashSources.commands[event.paneId] != nil else { return }
-      perform { try await self.loadCommands(paneId: event.paneId) }
+      refresh(onPane: event.paneId, kind: "commands_changed") {
+        try await self.loadCommands(paneId: event.paneId)
+      }
     default:
       break
     }
