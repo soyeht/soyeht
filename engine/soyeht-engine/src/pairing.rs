@@ -144,6 +144,7 @@ impl Core {
                     request_id: pending.id,
                     device_name: pending.name,
                     fingerprint: auth::fingerprint(&public),
+                    device_kind: None,
                     expires_at,
                 });
             }
@@ -205,6 +206,8 @@ impl Core {
             device_name: name,
             device_public_key: key,
             idempotency_key: idem,
+            // Read and kept from the slice that stores a device's kind (contract 22, section 5).
+            device_kind: _,
         } = begin;
         let public = auth::public_key(&key).map_err(|error| errors::invalid(error.to_string()))?;
         let scope = format!("pair:{}", auth::fingerprint(&public));
@@ -316,6 +319,7 @@ impl Core {
                 request_id: id.clone(),
                 device_name: pending.name.clone(),
                 fingerprint: auth::fingerprint(&public),
+                device_kind: None,
             })?]
         };
         let result = model::to_value(&PairProveResult {
@@ -605,6 +609,8 @@ impl Core {
                 name: pending.name.clone(),
                 fingerprint: auth::fingerprint(&public),
                 revoked: false,
+                // Kept from `pair.begin` from the slice that stores it (contract 22, section 5).
+                kind: None,
                 // Where the person's code is asked for, a device is dated and named for where it
                 // came from, so that adding one is not silent (ADR 0164). The Mac writes neither.
                 added_at: asks_for_code

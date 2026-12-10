@@ -1,5 +1,11 @@
 {
-  "description": "How long a client waits before it connects to the engine again (x-clientPolicy timeouts reconnectDelayMs and reconnectCeilingMs). The wait doubles after every refusal up to the ceiling, and a connection that was established starts it over. The Mac (ReconnectBackoff) and the desktop client (soyeht_client::reconnect) pass the same waits.",
+  "description": "How long a client waits before it connects to the engine again (x-clientPolicy timeouts reconnectDelayMs and reconnectCeilingMs). The wait doubles after every refusal up to the ceiling, and a connection that was established starts it over. The Mac (ReconnectBackoff) and the desktop client (soyeht_client::reconnect) pass the same waits. `wake` is the rule for a remote machine (contract 22, section 8): when the client's system wakes, or says that its network path changed, the client ends every route to a remote engine, dials each at once and starts the waits over, whatever wait it was in.",
   "waitsMs": [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000],
-  "afterResetMs": 1000
+  "afterResetMs": 1000,
+  "wake": {
+    "waitsBeforeMs": [1000, 2000, 4000, 8000],
+    "endsTheRoute": true,
+    "dialAfterMs": 0,
+    "waitsAfterMs": [1000, 2000, 4000]
+  }
 }

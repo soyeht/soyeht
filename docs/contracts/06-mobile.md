@@ -44,6 +44,9 @@ it has been confirmed to work”. Evidence of today's behavior is in
    the same powers. At regular width (iPad full screen or a wide Split View or
    Stage Manager window) it shows workspaces and panes in a sidebar next to the
    selected pane; at compact width it keeps the list that pushes a pane.
+9. **Computers**: a computer may be a paired device too, of another computer's
+   engine, with the same pairing, role and network as the phone. It keeps a
+   credential for each machine it pairs with (ADR 0180; contract 22, section 5).
 
 ## 2. Outside v1
 Cloud relay; connections without Tailscale; a custom mesh (10.44/16) for
