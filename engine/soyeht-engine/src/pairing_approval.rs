@@ -325,17 +325,45 @@ fn hides_text(c: char) -> bool {
         )
 }
 
+/// A character that takes no room on the screen and says nothing: it fills a name without making
+/// it readable. A name made only of these (and of gaps between words) is a blank, and the person is shown no
+/// name instead. The variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF) are only part of
+/// a name after the character they change.
+fn is_filler(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{3164}'
+            | '\u{FFA0}'
+    )
+}
+
+fn is_variation_selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
 /// A tailnet's or a node's name as the person reads it, in the notice of a device added and in a
 /// tailnet change they are asked to confirm. The name is whatever its owner gave it, so it is shown under the device name's rules instead of being
 /// refused: what a person cannot read is dropped, and the rest is held to the device name's
-/// length. A name with nothing left is none.
+/// length. A name with nothing readable left (a name of invisible fillers, variation selectors and
+/// gaps included) is none.
 pub(crate) fn readable_name(name: &str) -> Option<String> {
     let mut readable = String::new();
-    for c in name.chars().filter(|c| !hides_text(*c)) {
+    // Whether the last character kept is one a variation selector can follow.
+    let mut after_text = false;
+    for c in name.chars().filter(|c| !hides_text(*c) && !is_filler(*c)) {
+        if is_variation_selector(c) && !after_text {
+            continue;
+        }
         if readable.len() + c.len_utf8() > limits::DEVICE_NAME_BYTES {
             break;
         }
         readable.push(c);
+        after_text = !c.is_whitespace() && !is_variation_selector(c);
     }
     let readable = readable.trim();
     (!readable.is_empty()).then(|| readable.to_owned())
@@ -539,5 +567,66 @@ mod tests {
         }
         // The neighbours of the ranges are ordinary characters.
         assert!(check_device_name("\u{2065}\u{206A}\u{200A}\u{2061}\u{E0080}").is_ok());
+    }
+
+    #[test]
+    fn a_name_of_invisible_characters_is_no_name_and_a_visible_one_keeps_its_text() {
+        // Each of these takes no room on the screen: alone, or between gaps, there is nothing to read.
+        let invisible = [
+            '\u{00AD}',
+            '\u{034F}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{180B}',
+            '\u{180D}',
+            '\u{180E}',
+            '\u{180F}',
+            '\u{2060}',
+            '\u{2062}',
+            '\u{2064}',
+            '\u{3164}',
+            '\u{FE00}',
+            '\u{FE0F}',
+            '\u{FFA0}',
+            '\u{E0100}',
+            '\u{E01EF}',
+        ];
+        for c in invisible {
+            assert_eq!(readable_name(&c.to_string()), None, "{c:?}");
+            assert_eq!(readable_name(&format!(" {c}{c} {c}")), None, "{c:?}");
+        }
+        let all: String = invisible.iter().collect();
+        assert_eq!(readable_name(&all), None);
+        // The text around them is what is shown.
+        assert_eq!(
+            readable_name("Ana\u{3164}\u{00AD} Lima\u{FFA0}"),
+            Some("Ana Lima".into())
+        );
+        // An emoji keeps the selector that follows it, and a selector with nothing before it goes.
+        assert_eq!(
+            readable_name("\u{FE0F}\u{2764}\u{FE0F}"),
+            Some("\u{2764}\u{FE0F}".into())
+        );
+        // The neighbours of the ranges are ordinary characters.
+        for c in [
+            '\u{00AC}',
+            '\u{00AE}',
+            '\u{034E}',
+            '\u{0350}',
+            '\u{115E}',
+            '\u{1161}',
+            '\u{180A}',
+            '\u{1810}',
+            '\u{2065}',
+            '\u{3163}',
+            '\u{3165}',
+            '\u{FE10}',
+            '\u{FF9F}',
+            '\u{FFA1}',
+            '\u{E00FF}',
+            '\u{E01F0}',
+        ] {
+            assert_eq!(readable_name(&c.to_string()), Some(c.to_string()), "{c:?}");
+        }
     }
 }
