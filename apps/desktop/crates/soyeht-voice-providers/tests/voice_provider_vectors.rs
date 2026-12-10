@@ -12,9 +12,10 @@ use serde_json::Value;
 use soyeht_platform::secret::Secret;
 use soyeht_voice_providers::wav::{self, WaveError};
 use soyeht_voice_providers::{
-    Body, CloudRequests, CloudSpeechConfiguration, CloudSpeechError, FileKeyVault, KeyFailure,
-    Post, ProviderKeyVault, Reply, Transport, VoiceCatalogue, clamp_speed, deadline,
-    primary_language, prompt,
+    Body, CloudPayload, CloudProviderInfo, CloudProviderStore, CloudRequests,
+    CloudSpeechConfiguration, CloudSpeechError, CloudSpeechForm, FileKeyVault, KeyFailure, Post,
+    ProviderKeyVault, Reply, Transport, VoiceCatalogue, clamp_speed, deadline, primary_language,
+    prompt, slug,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -138,6 +139,184 @@ fn configurations(groups: &mut Groups) {
             transcriptions,
             "{name}"
         );
+        case.done();
+    }
+}
+
+fn slugs(groups: &mut Groups) {
+    for (path, case) in groups.group("slugs") {
+        let mut case = Obj::new(case, path);
+        let name = case.string("name");
+        assert_eq!(slug(name), case.string("slug"), "{name:?}");
+        case.done();
+    }
+}
+
+fn typed(mut form: Obj) -> CloudSpeechForm {
+    let typed = CloudSpeechForm {
+        name: form.string("name").to_owned(),
+        address: form.string("address").to_owned(),
+        hearing_model: form.string("hearingModel").to_owned(),
+        speech_model: form.string("speechModel").to_owned(),
+        voices: form.string("voices").to_owned(),
+        requires_key: form.boolean("requiresKey"),
+        key: form.string("key").to_owned(),
+    };
+    form.done();
+    typed
+}
+
+fn forms(groups: &mut Groups) {
+    for (path, case) in groups.group("forms") {
+        let mut case = Obj::new(case, path);
+        let name = case.string("name");
+        let made = typed(case.object("form")).configuration("cloud.example");
+        let problem = case.get("problem").as_str();
+        let expected = case.get("configuration");
+        match (made, problem) {
+            (Err(said), Some(problem)) => assert_eq!(said, problem, "{name}"),
+            (Ok(made), None) => {
+                let mut want = Obj::new(expected, format!("{name} configuration"));
+                assert_eq!(made.name, want.string("name"), "{name}");
+                assert_eq!(made.base_url, want.string("baseURL"), "{name}");
+                assert_eq!(
+                    made.transcription_model.as_deref(),
+                    want.get("transcriptionModel").as_str(),
+                    "{name}"
+                );
+                assert_eq!(
+                    made.speech_model.as_deref(),
+                    want.get("speechModel").as_str(),
+                    "{name}"
+                );
+                assert_eq!(made.voices, want.strings("voices"), "{name}");
+                assert_eq!(made.requires_key, want.boolean("requiresKey"), "{name}");
+                want.done();
+            }
+            (made, problem) => panic!("{name}: {made:?} against {problem:?}"),
+        }
+        case.done();
+    }
+}
+
+fn voice_lists(groups: &mut Groups) {
+    for (path, case) in groups.group("voiceLists") {
+        let mut case = Obj::new(case, path);
+        let form = CloudSpeechForm {
+            voices: case.string("text").to_owned(),
+            ..CloudSpeechForm::default()
+        };
+        assert_eq!(form.voice_list(), case.strings("voices"));
+        case.done();
+    }
+}
+
+fn offers(groups: &mut Groups) {
+    for (path, case) in groups.group("offers") {
+        let mut case = Obj::new(case, path);
+        let mut configuration = CloudSpeechConfiguration {
+            id: "cloud.example".to_owned(),
+            name: "Example".to_owned(),
+            base_url: "https://speech.example.com/v1".to_owned(),
+            transcription_model: case.get("transcriptionModel").as_str().map(str::to_owned),
+            speech_model: case.get("speechModel").as_str().map(str::to_owned),
+            voices: Vec::new(),
+            languages: Vec::new(),
+            requires_key: true,
+            terms_url: None,
+        };
+        assert_eq!(configuration.offers(), case.string("label"));
+        configuration.voices.push("river".to_owned());
+        assert_eq!(configuration.offers(), case.string("label"));
+        case.done();
+    }
+}
+
+fn disclosures(groups: &mut Groups) {
+    for (path, case) in groups.group("disclosures") {
+        let mut case = Obj::new(case, path);
+        let sends = case
+            .strings("sends")
+            .iter()
+            .map(|payload| match payload.as_str() {
+                "audio" => CloudPayload::Audio,
+                "vocabulary" => CloudPayload::Vocabulary,
+                "text" => CloudPayload::Text,
+                other => panic!("{other} is not a payload"),
+            })
+            .collect();
+        let info = CloudProviderInfo {
+            host: case.string("host").to_owned(),
+            sends,
+            terms_url: None,
+            requires_key: true,
+            sent_unencrypted: case.boolean("sentUnencrypted"),
+        };
+        assert_eq!(info.disclosure(), case.string("sentence"));
+        case.done();
+    }
+}
+
+/// A folder that is removed when the case ends: the cases leave fake key files in it.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+fn lists(groups: &mut Groups) {
+    for (index, (path, case)) in groups.group("lists").into_iter().enumerate() {
+        let mut case = Obj::new(case, path);
+        let name = case.string("name");
+        let folder = Scratch(std::env::temp_dir().join(format!(
+            "soyeht-vector-lists-{}-{index}",
+            std::process::id()
+        )));
+        drop(std::fs::remove_dir_all(&folder.0));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let file = folder.0.join("cloud-providers.json");
+        let saved = case.get("saved");
+        if !saved.is_null() {
+            std::fs::write(&file, serde_json::to_vec(saved).unwrap()).unwrap();
+        }
+        let vault = Arc::new(FileKeyVault::new(folder.0.join("keys")));
+        let mut store = CloudProviderStore::open(&file, vault);
+        let ids: Vec<String> = store
+            .configurations()
+            .iter()
+            .map(|configuration| configuration.id.clone())
+            .collect();
+        assert_eq!(ids, case.strings("ids"), "{name}");
+        assert_eq!(store.failure(), case.get("failure").as_str(), "{name}");
+        let form = CloudSpeechForm {
+            name: "Added".to_owned(),
+            address: "https://speech.example.com/v1".to_owned(),
+            hearing_model: "listen-1".to_owned(),
+            requires_key: true,
+            key: "sk-test-1".to_owned(),
+            ..CloudSpeechForm::default()
+        };
+        let added = store.add(&form);
+        match case.string("add") {
+            "ok" => assert!(added.is_ok(), "{name}: {added:?}"),
+            said => assert_eq!(added.err().as_deref(), Some(said), "{name}"),
+        }
+        let written: Value = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null);
+        for keep in case.array("keeps") {
+            let mut keep = Obj::new(keep, format!("{name} keeps"));
+            let (id, field) = (keep.string("id"), keep.string("field"));
+            let entry = written
+                .as_array()
+                .and_then(|list| list.iter().find(|entry| entry["id"] == id))
+                .unwrap_or_else(|| panic!("{name}: {id} is not in the written list"));
+            assert_eq!(&entry[field], keep.get("value"), "{name}: {id}.{field}");
+            keep.done();
+        }
         case.done();
     }
 }
@@ -412,6 +591,12 @@ fn the_provider_rules_are_those_of_the_vectors() {
     read_groups(&file, "voice-providers.json", |groups| {
         configurations(groups);
         saved(groups);
+        slugs(groups);
+        forms(groups);
+        voice_lists(groups);
+        offers(groups);
+        disclosures(groups);
+        lists(groups);
         credentials(groups);
         requests_of(groups);
         languages(groups);

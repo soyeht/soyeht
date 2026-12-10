@@ -25,7 +25,7 @@ pub fn declaration(
 }
 
 /// The program called `name` that is built and installed next to the engine; Windows adds `.exe`.
-pub(super) fn sibling_executable(name: &str) -> Result<PathBuf> {
+pub(crate) fn sibling_executable(name: &str) -> Result<PathBuf> {
     soyeht_platform::process::sibling_executable(name).map_err(errors::io)
 }
 

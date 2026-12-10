@@ -13,6 +13,9 @@ it has been confirmed to work”. Evidence of today's behavior is in
    encryption is provided by Tailscale. The new iOS app carries the same ATS
    exception (`NSAllowsArbitraryLoads`) with the same explanatory comment.
    Optional evolution without changing the rest: HTTPS/WSS through `tailscale serve`.
+   The engine sets every connection it accepts from the network to no-delay, so each
+   frame leaves at once: the echo of a key does not wait for the device to acknowledge
+   the answer to its request.
 3. **Pairing**: QR (or URI) with address + single-use code; the app opens the
    connection and answers an HMAC challenge; the Mac requests owner consent;
    refusals include a reason (expired, already used, invalid challenge, denied,

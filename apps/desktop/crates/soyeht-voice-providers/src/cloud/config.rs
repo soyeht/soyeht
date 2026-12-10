@@ -125,7 +125,31 @@ fn named(model: &Option<String>) -> bool {
     model.as_deref().is_some_and(|model| !model.is_empty())
 }
 
+/// The fields a saved entry has, by the names it is written with: what is in an entry beyond them is
+/// another version's, and a write keeps it.
+pub(crate) const FIELDS: [&str; 9] = [
+    "id",
+    "name",
+    "baseURL",
+    "transcriptionModel",
+    "speechModel",
+    "voices",
+    "languages",
+    "requiresKey",
+    "termsURL",
+];
+
 impl CloudSpeechConfiguration {
+    /// What a screen says it does, as the Apple clients' rows do: "Hears and speaks", "Hears" or
+    /// "Speaks".
+    pub fn offers(&self) -> &'static str {
+        match (self.transcribes(), self.speaks()) {
+            (true, true) => "Hears and speaks",
+            (true, false) => "Hears",
+            _ => "Speaks",
+        }
+    }
+
     pub fn transcribes(&self) -> bool {
         named(&self.transcription_model)
     }

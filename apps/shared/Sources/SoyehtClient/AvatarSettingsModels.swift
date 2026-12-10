@@ -86,18 +86,10 @@ struct AvatarCloudRow: View {
   let store: CloudSpeechStore
   let style: AgentConversationStyle
 
-  private var offers: String {
-    switch (configuration.transcribes, configuration.speaks) {
-    case (true, true): "Hears and speaks"
-    case (true, false): "Hears"
-    default: "Speaks"
-    }
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
       Text(configuration.name).font(style.bodyFont).foregroundStyle(style.ink)
-      Text("\(offers) through \(configuration.host)")
+      Text("\(configuration.offers) through \(configuration.host)")
         .font(style.captionFont).foregroundStyle(style.secondary)
       Text(keyNote).font(style.captionFont).foregroundStyle(style.muted)
       if let problem = configuration.problem {
