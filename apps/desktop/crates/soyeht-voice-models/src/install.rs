@@ -10,6 +10,13 @@ use soyeht_onnx_runtime::{Curl, Fetch, download};
 use soyeht_platform::fs::{WriteMode, write_atomic};
 use std::path::PathBuf;
 
+/// The runtime that the first install fetches too: where it comes from and how many bytes it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeDownload {
+    pub host: String,
+    pub bytes: u64,
+}
+
 /// What the person is told when an install fails: what failed and what they can check, as the
 /// Mac's dictation panel says a download that failed. The panel's own Retry button follows the
 /// sentence. The text of `InstallError` itself is shared with the avatar build's command line, which
@@ -75,6 +82,19 @@ impl VoiceModelStore {
     /// The runtime's library, which the loader opens, when it is installed.
     pub fn runtime_library(&self) -> Option<PathBuf> {
         soyeht_onnx_runtime::installed_library(&self.root)
+    }
+
+    /// What an install still has to fetch for the models to run: the runtime, when it is not on disk
+    /// and this system has one pinned.
+    pub fn runtime_download(&self) -> Option<RuntimeDownload> {
+        if self.runtime_library().is_some() {
+            return None;
+        }
+        let pinned = soyeht_onnx_runtime::pinned().ok()?;
+        Some(RuntimeDownload {
+            host: pinned.download_host().to_owned(),
+            bytes: pinned.download_bytes(),
+        })
     }
 
     /// Fetches the model's files and keeps each only if it is the pinned one. `report` gets the share

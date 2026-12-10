@@ -14,7 +14,7 @@ use soyeht_client::avatar_settings::Choices;
 use soyeht_voice::Wake;
 use soyeht_voice_models::catalogue::{PinnedModel, SILERO_VAD, SMART_TURN};
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
-use soyeht_voice_models::{VoiceModelStore, install_failure_text};
+use soyeht_voice_models::{RuntimeDownload, VoiceModelStore, install_failure_text};
 use soyeht_voice_providers::{CloudSpeechConfiguration, FileKeyVault, VoiceCatalogue};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -94,6 +94,8 @@ pub(crate) enum State {
 pub(crate) struct Row {
     pub(crate) entry: &'static Entry,
     pub(crate) state: State,
+    /// The runtime this model's install fetches too, until one is on disk.
+    pub(crate) runtime: Option<RuntimeDownload>,
     /// Why the last removal failed, until the next change.
     pub(crate) removal_failure: Option<String>,
 }
@@ -120,6 +122,8 @@ pub(crate) struct VoiceModels {
     wake: Wake,
     /// The models that were on disk at the last look, by id.
     installed: Mutex<HashSet<&'static str>>,
+    /// The runtime an install would fetch too, as the last look left it: none when it is on disk.
+    runtime: Mutex<Option<RuntimeDownload>>,
     jobs: Mutex<HashMap<&'static str, Job>>,
     /// What the avatar screen offers, as the last look left it (`choices`).
     choices: Mutex<Arc<Choices>>,
@@ -149,6 +153,7 @@ impl VoiceModels {
             cloud,
             wake,
             installed: Mutex::default(),
+            runtime: Mutex::default(),
             jobs: Mutex::default(),
             choices: Mutex::default(),
             removal_failures: Mutex::default(),
@@ -188,6 +193,7 @@ impl VoiceModels {
         let installed = lock(&self.installed);
         let jobs = lock(&self.jobs);
         let failures = lock(&self.removal_failures);
+        let runtime = lock(&self.runtime);
         ENTRIES
             .iter()
             .map(|entry| {
@@ -206,6 +212,7 @@ impl VoiceModels {
                 Row {
                     entry,
                     state,
+                    runtime: runtime.clone(),
                     removal_failure: failures.get(id).cloned(),
                 }
             })
@@ -236,6 +243,7 @@ impl VoiceModels {
             .collect();
         *lock(&self.choices) = Arc::new(choices_of(&catalogue, &now));
         *lock(&self.installed) = now;
+        *lock(&self.runtime) = self.store.runtime_download();
         (self.wake)();
     }
 
@@ -381,14 +389,22 @@ pub(crate) fn hosts_of(model: &PinnedModel) -> String {
     hosts.join(" and ")
 }
 
-/// What a model that is not installed says: the size and the host, before the person agrees.
-pub(crate) fn offer_line(model: &PinnedModel) -> String {
-    format!(
-        "Not installed. Downloads {} from {}.",
-        model.size_description,
-        hosts_of(model)
-    )
+/// What a model that is not installed says before the person agrees: the size and every host a press
+/// of Install fetches from, the runtime's too while it is not on disk (the first install fetches it,
+/// once for all the models).
+pub(crate) fn offer_line(model: &PinnedModel, runtime: Option<&RuntimeDownload>) -> String {
+    let model_part = format!("{} from {}", model.size_description, hosts_of(model));
+    match runtime {
+        None => format!("Not installed. Downloads {model_part}."),
+        Some(runtime) => format!(
+            "Not installed. Downloads {model_part}, and the ONNX Runtime the models run on (about {} MB, once for all of them) from {}.",
+            runtime.bytes.div_ceil(BYTES_PER_MEGABYTE),
+            runtime.host
+        ),
+    }
 }
+
+const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
 /// What an install that runs says.
 pub(crate) fn progress_line(fraction: f32, model: &PinnedModel, cancelling: bool) -> String {
@@ -438,16 +454,15 @@ mod tests {
         assert_eq!(hosts_of(&SILERO_VAD), "raw.githubusercontent.com");
     }
 
-    #[test]
-    fn the_privacy_texts_name_every_host_a_model_is_fetched_from_and_the_runtimes_and_the_redirects()
-     {
-        let texts = [
-            (
-                "PRIVACY-VOICE.txt",
-                include_str!("../../../packaging/PRIVACY-VOICE.txt"),
-            ),
-            ("PRIVACY.md", include_str!("../../../../../PRIVACY.md")),
-        ];
+    /// What an install of `model` fetches from, as the card and the privacy texts must name them: the
+    /// hosts of the model's files and, while it is not on disk, the runtime's.
+    fn runtime_to_fetch() -> RuntimeDownload {
+        VoiceModelStore::new(std::env::temp_dir().join("soyeht-no-runtime-here"))
+            .runtime_download()
+            .expect("a runtime is pinned for the system the tests run on")
+    }
+
+    fn hosts_fetched() -> Vec<String> {
         let mut hosts: Vec<String> = ENTRIES
             .iter()
             .flat_map(|entry| {
@@ -457,9 +472,20 @@ mod tests {
                     .collect::<Vec<_>>()
             })
             .collect();
-        // The ONNX Runtime comes from the Python Package Index, with the first model (its pins are
-        // `soyeht-onnx-runtime`'s, which does not say its host to a caller).
-        hosts.push("files.pythonhosted.org".to_owned());
+        hosts.push(runtime_to_fetch().host);
+        hosts
+    }
+
+    #[test]
+    fn the_privacy_texts_and_the_cards_name_every_host_an_install_fetches_from_and_the_redirects() {
+        let texts = [
+            (
+                "PRIVACY-VOICE.txt",
+                include_str!("../../../packaging/PRIVACY-VOICE.txt"),
+            ),
+            ("PRIVACY.md", include_str!("../../../../../PRIVACY.md")),
+        ];
+        let hosts = hosts_fetched();
         for (name, text) in texts {
             for host in &hosts {
                 assert!(text.contains(host.as_str()), "{name} does not name {host}");
@@ -469,13 +495,44 @@ mod tests {
                 "{name} does not say a download follows redirects"
             );
         }
+        // A first install fetches the runtime too: the card says so, with its size, for every model.
+        let runtime = runtime_to_fetch();
+        for entry in &ENTRIES {
+            let line = offer_line(entry.model, Some(&runtime));
+            for host in hosts_of(entry.model)
+                .split(" and ")
+                .chain([runtime.host.as_str()])
+            {
+                assert!(
+                    line.contains(host),
+                    "the card of {} lacks {host}: {line}",
+                    entry.model.id
+                );
+            }
+            assert!(line.contains(entry.model.size_description), "{line}");
+            assert!(
+                line.contains(&format!(
+                    "about {} MB",
+                    runtime.bytes.div_ceil(BYTES_PER_MEGABYTE)
+                )),
+                "{line}"
+            );
+        }
     }
 
     #[test]
     fn the_offer_says_the_size_and_where_it_comes_from_before_the_person_agrees() {
         assert_eq!(
-            offer_line(&SMART_TURN),
+            offer_line(&SMART_TURN, None),
             "Not installed. Downloads about 9 MB from huggingface.co."
+        );
+        let runtime = RuntimeDownload {
+            host: "files.example.test".to_owned(),
+            bytes: 22_518_865,
+        };
+        assert_eq!(
+            offer_line(&SMART_TURN, Some(&runtime)),
+            "Not installed. Downloads about 9 MB from huggingface.co, and the ONNX Runtime the models run on (about 23 MB, once for all of them) from files.example.test."
         );
         assert_eq!(
             progress_line(0.424, &WHISPER_SMALL, false),

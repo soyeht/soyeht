@@ -15,6 +15,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div,
     prelude::*, px, relative, rgb,
 };
+use soyeht_voice_models::RuntimeDownload;
 use std::sync::Arc;
 
 const SUMMARY: &str = "What the avatar uses to hear you and to speak, on this device.";
@@ -75,8 +76,15 @@ fn model_card(model: &Row, palette: &'static Palette, cx: &mut Context<Workbench
             cancelling,
         } => installing(entry, *fraction, *cancelling, palette, cx),
         State::Installed => installed(entry, palette, cx),
-        State::Failed(reason) => failed(entry, reason, palette, cx),
-        State::NotInstalled => offer(entry, "Install", Role::Primary, palette, cx),
+        State::Failed(reason) => failed(entry, reason, model.runtime.as_ref(), palette, cx),
+        State::NotInstalled => offer(
+            entry,
+            "Install",
+            Role::Primary,
+            model.runtime.as_ref(),
+            palette,
+            cx,
+        ),
     };
     let removal = model
         .removal_failure
@@ -160,13 +168,14 @@ fn installed(entry: &'static Entry, palette: &'static Palette, cx: &mut Context<
 fn failed(
     entry: &'static Entry,
     reason: &str,
+    runtime: Option<&RuntimeDownload>,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
     column()
         .gap(px(space::X6))
         .child(caption(reason, palette.danger()))
-        .child(offer(entry, "Retry", Role::Secondary, palette, cx))
+        .child(offer(entry, "Retry", Role::Secondary, runtime, palette, cx))
 }
 
 /// What a model that is not installed offers: its size and where it comes from, then the button.
@@ -174,6 +183,7 @@ fn offer(
     entry: &'static Entry,
     label: &'static str,
     role: Role,
+    runtime: Option<&RuntimeDownload>,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
@@ -183,7 +193,7 @@ fn offer(
         .on_click(pressed(cx, entry, VoiceModels::install));
     column()
         .gap(px(space::X6))
-        .child(caption(&offer_line(entry.model), palette.muted))
+        .child(caption(&offer_line(entry.model, runtime), palette.muted))
         .child(row().child(install))
 }
 
