@@ -32,7 +32,8 @@ private enum FrameCost {
   let environment = FrameCost.environment
   guard environment["SOYEHT_FRAME_COST"] != nil else { return }
   let canvas = Int(environment["SOYEHT_FRAME_CANVAS"] ?? "") ?? 1024
-  let frames = Int(environment["SOYEHT_FRAME_COUNT"] ?? "") ?? 900
+  // The first 60 frames warm the buffers and are not counted: fewer would measure nothing.
+  let frames = max(Int(environment["SOYEHT_FRAME_COUNT"] ?? "") ?? 900, 61)
   let sides = (environment["SOYEHT_FRAME_SIDES"] ?? "192,256,320,384,512")
     .split(separator: ",").compactMap { Int($0) }
   let made = try AvatarFixture.make(canvas: canvas)

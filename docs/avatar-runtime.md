@@ -335,7 +335,7 @@ triangles in three parts, the runtime's step, the renderer and the `CGImage` the
 optimised build; `frameCost` of `AvatarFrameCostTests` prints it): median and 95th percentile, in
 milliseconds, before and after the warp was made cheaper (the grid's cells that move nothing are
 copied, and the bilinear read of the rest is made in whole numbers on two channels at a time, within
-one level of a channel of the read in floats):
+1.6 levels of a channel of the read in floats, measured; a test holds it to two):
 
 | side | before | after |
 | --- | --- | --- |

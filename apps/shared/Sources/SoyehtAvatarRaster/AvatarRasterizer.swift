@@ -64,10 +64,11 @@ package enum AvatarRasterizer {
   }
 
   /// The bilinear sample of `sample`, for the warp, as the four bytes of a pixel and in whole
-  /// numbers: the position is cut to 1/256 of a pixel, and each of the three mixes (along the top
+  /// numbers: the position is rounded to 1/256 of a pixel, and each of the three mixes (along the top
   /// row, along the bottom row, between them) is made on two channels at a time in the 16-bit halves
-  /// of a word, rounded to the nearest. It differs from `sample` by at most one level of a channel,
-  /// and reads a pixel's own centre exactly. The warp reads every pixel of a frame, so this is
+  /// of a word, rounded to the nearest. It differs from `sample` by 1.6 levels of a channel at most
+  /// (measured over noise and positions past the edges: 1.54; with the position cut instead of
+  /// rounded it was 2.11), and reads a pixel's own centre exactly. The warp reads every pixel of a frame, so this is
   /// where the frame's time goes.
   @inline(__always)
   package static func samplePacked(
@@ -77,8 +78,8 @@ package enum AvatarRasterizer {
     let y = Float.minimum(Float.maximum(v - 0.5, 0), Float(height - 1))
     let x0 = Int(x)
     let y0 = Int(y)
-    let fx = UInt32((x - Float(x0)) * 256)
-    let fy = UInt32((y - Float(y0)) * 256)
+    let fx = UInt32((x - Float(x0)) * 256 + 0.5)
+    let fy = UInt32((y - Float(y0)) * 256 + 0.5)
     let at = y0 * width + x0
     let right = x0 + 1 < width ? 1 : 0
     let below = y0 + 1 < height ? width : 0
@@ -92,7 +93,7 @@ package enum AvatarRasterizer {
   }
 
   /// `a * (256 - t) + b * t`, over 256, rounded, in each of the four bytes of two pixels' words
-  /// (`t` is 0 to 255): the red and blue bytes, then the green and alpha ones, each pair in the
+  /// (`t` is 0 to 256): the red and blue bytes, then the green and alpha ones, each pair in the
   /// 16-bit halves of a word, where a byte times 256 still fits.
   @inline(__always)
   private static func mixPacked(_ a: UInt32, _ b: UInt32, _ t: UInt32) -> UInt32 {
