@@ -12,8 +12,8 @@ use crate::theme::{Palette, desktop, elevation, radius, space, type_scale};
 use crate::voice_models::{Entry, INTRO, Row, State, VoiceModels, offer_line, progress_line};
 use crate::workbench::Workbench;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Window, div,
-    prelude::*, px, relative, rgb,
+    AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px,
+    relative, rgb,
 };
 use std::sync::Arc;
 
@@ -111,26 +111,43 @@ fn model_card(model: &Row, palette: &'static Palette, cx: &mut Context<Workbench
         .into_any_element()
 }
 
-/// A press of a button of a model: `action` on the models of the window, for `entry`, then a redraw.
-fn pressed(
-    cx: &mut Context<Workbench>,
-    entry: &'static Entry,
-    action: fn(&Arc<VoiceModels>, &'static Entry),
-) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    pressed_with(cx, move |models| action(models, entry))
-}
-
-/// A press of a button of the voice models: `action` on the models of the window, then a redraw.
-pub(super) fn pressed_with(
+/// A button of the voice models: `action` runs on the models of the window when it is pressed, then
+/// the window is drawn again.
+pub(super) fn action_button(
+    key: SharedString,
+    role: Role,
+    label: &'static str,
+    palette: &'static Palette,
     cx: &mut Context<Workbench>,
     action: impl Fn(&Arc<VoiceModels>) + 'static,
-) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    cx.listener(move |this, _: &ClickEvent, _, cx| {
-        if let Some(models) = this.voice_models.clone() {
-            action(&models);
-        }
-        cx.notify();
-    })
+) -> Stateful<Div> {
+    button(key, role, label, palette)
+        .own_press()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if let Some(models) = this.voice_models.clone() {
+                action(&models);
+            }
+            cx.notify();
+        }))
+}
+
+/// Two parts of a state, one under the other.
+pub(super) fn stacked(upper: impl IntoElement, lower: impl IntoElement) -> Div {
+    column().gap(px(space::X6)).child(upper).child(lower)
+}
+
+/// A line of `color` that takes the width, with the buttons at its end.
+pub(super) fn line_with(
+    text: &str,
+    color: u32,
+    buttons: impl IntoIterator<Item = Stateful<Div>>,
+) -> Div {
+    buttons.into_iter().fold(
+        row()
+            .gap(px(space::X8))
+            .child(caption(text, color).flex_1()),
+        |line, button| line.child(button),
+    )
 }
 
 /// A model whose install runs: the bar, and what it says with a Cancel.
@@ -143,30 +160,31 @@ fn installing(
 ) -> Div {
     let key = entry.model.id;
     let said = progress_line(fraction, entry.model, cancelling);
-    let cancel = button(id("voice-cancel", key), Role::Secondary, "Cancel", palette)
-        .own_press()
-        .on_click(pressed(cx, entry, |models, entry| models.cancel(entry)));
-    column()
-        .gap(px(space::X6))
-        .child(progress_bar(palette, fraction))
-        .child(
-            row()
-                .gap(px(space::X8))
-                .child(caption(&said, palette.muted).flex_1())
-                .child(cancel),
-        )
+    let cancel = action_button(
+        id("voice-cancel", key),
+        Role::Secondary,
+        "Cancel",
+        palette,
+        cx,
+        move |models| models.cancel(entry),
+    );
+    stacked(
+        progress_bar(palette, fraction),
+        line_with(&said, palette.muted, [cancel]),
+    )
 }
 
 /// A model that is installed: what that means, and the button that takes it away.
 fn installed(entry: &'static Entry, palette: &'static Palette, cx: &mut Context<Workbench>) -> Div {
-    let key = id("voice-remove", entry.model.id);
-    let remove = button(key, Role::Destructive, "Remove download", palette)
-        .own_press()
-        .on_click(pressed(cx, entry, VoiceModels::remove));
-    row()
-        .gap(px(space::X8))
-        .child(caption("Installed. Works offline.", palette.muted).flex_1())
-        .child(remove)
+    let remove = action_button(
+        id("voice-remove", entry.model.id),
+        Role::Destructive,
+        "Remove download",
+        palette,
+        cx,
+        move |models| models.remove(entry),
+    );
+    line_with("Installed. Works offline.", palette.muted, [remove])
 }
 
 /// An install that ended badly: why, and a Retry.
@@ -176,10 +194,10 @@ fn failed(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
-    column()
-        .gap(px(space::X6))
-        .child(caption(reason, palette.danger()))
-        .child(offer(entry, "Retry", Role::Secondary, palette, cx))
+    stacked(
+        caption(reason, palette.danger()),
+        offer(entry, "Retry", Role::Secondary, palette, cx),
+    )
 }
 
 /// What a model that is not installed offers: its size and where it comes from, then the button.
@@ -190,14 +208,18 @@ fn offer(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
-    let key = id("voice-install", entry.model.id);
-    let install = button(key, role, label, palette)
-        .own_press()
-        .on_click(pressed(cx, entry, VoiceModels::install));
-    column()
-        .gap(px(space::X6))
-        .child(caption(&offer_line(entry.model), palette.muted))
-        .child(row().child(install))
+    let install = action_button(
+        id("voice-install", entry.model.id),
+        role,
+        label,
+        palette,
+        cx,
+        move |models| models.install(entry),
+    );
+    stacked(
+        caption(&offer_line(entry.model), palette.muted),
+        row().child(install),
+    )
 }
 
 /// The bold line over a group or a card.

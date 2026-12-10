@@ -2,17 +2,20 @@
 //! its state, and the buttons the state offers. Remove says what will stop working and asks again; a
 //! folder that will not load shows the loader's own sentence, and Install is the repair.
 
-use super::cards::{Role, button};
-use super::prefs_voice::{caption, card, heading, pressed_with, progress_bar};
-use super::ui::{OwnPress, column, row};
+use super::cards::Role;
+use super::prefs_voice::{action_button, caption, card, heading, line_with, progress_bar, stacked};
+use super::ui::{column, row};
 use crate::theme::{Palette, space};
 use crate::voice_models::VoiceModels;
 use crate::voice_models::runtime::{RuntimeRow, Standing};
 use crate::workbench::Workbench;
-use gpui::{AnyElement, Context, Div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Stateful, prelude::*, px};
+use std::sync::Arc;
 
 const SUMMARY: &str = "The file the models above run on, from Microsoft's onnxruntime package. It is checked against its published hash before it is used, and the avatar build uses it too.";
 const WAITING: &str = "Another download is running. Install it when that one ends.";
+const REPAIR: &str =
+    "Install takes out what does not belong, and fetches the runtime again only if it must.";
 const UNAVAILABLE: &str = "Needs Windows or Linux on an x86-64 or Arm64 processor.";
 
 /// The card of the runtime.
@@ -25,16 +28,16 @@ pub(super) fn runtime_card(
         Standing::Unsupported => caption(UNAVAILABLE, palette.muted),
         Standing::Installing(fraction) => installing(*fraction, runtime, palette),
         Standing::Installed => installed(runtime, palette, cx),
-        Standing::Repair(sentence) => repair(sentence, runtime, palette, cx),
-        Standing::Failed(reason) => failed(reason, runtime, palette, cx),
-        Standing::NotInstalled => offer(
-            &runtime.offer,
-            "Install",
-            Role::Primary,
-            runtime,
-            palette,
-            cx,
-        ),
+        Standing::Repair(sentence) => {
+            let said = format!("It cannot be used: {sentence}.");
+            let repair = offer(REPAIR, Press::Install, runtime, palette, cx);
+            stacked(caption(&said, palette.danger()), repair)
+        }
+        Standing::Failed(reason) => {
+            let retry = offer(&runtime.offer, Press::Retry, runtime, palette, cx);
+            stacked(caption(reason, palette.danger()), retry)
+        }
+        Standing::NotInstalled => offer(&runtime.offer, Press::Install, runtime, palette, cx),
     };
     card(palette, "voice-runtime".into())
         .child(
@@ -56,24 +59,59 @@ pub(super) fn runtime_card(
         .into_any_element()
 }
 
-fn install_button(
-    label: &'static str,
-    role: Role,
+/// The presses of the card: each is a key, a look and what it runs.
+#[derive(Clone, Copy)]
+enum Press {
+    Install,
+    Retry,
+    Remove,
+    RemoveAnyway,
+    Keep,
+}
+
+fn runtime_button(
+    press: Press,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
-) -> Div {
-    let install = button("voice-runtime-install".into(), role, label, palette)
-        .own_press()
-        .on_click(pressed_with(cx, VoiceModels::install_runtime));
-    row().child(install)
+) -> Stateful<Div> {
+    let (key, role, label, action): (&'static str, Role, &'static str, fn(&Arc<VoiceModels>)) =
+        match press {
+            Press::Install => (
+                "voice-runtime-install",
+                Role::Primary,
+                "Install",
+                VoiceModels::install_runtime,
+            ),
+            Press::Retry => (
+                "voice-runtime-install",
+                Role::Secondary,
+                "Retry",
+                VoiceModels::install_runtime,
+            ),
+            Press::Remove => (
+                "voice-runtime-remove",
+                Role::Destructive,
+                "Remove download",
+                VoiceModels::remove_runtime,
+            ),
+            Press::RemoveAnyway => (
+                "voice-runtime-remove",
+                Role::Destructive,
+                "Remove anyway",
+                VoiceModels::remove_runtime,
+            ),
+            Press::Keep => ("voice-runtime-keep", Role::Secondary, "Keep it", |models| {
+                models.keep_runtime()
+            }),
+        };
+    action_button(key.into(), role, label, palette, cx, action)
 }
 
 /// What an install that has not started offers: its size and where it comes from, then the button, or
 /// the wait while a model downloads.
 fn offer(
     line: &str,
-    label: &'static str,
-    role: Role,
+    press: Press,
     runtime: &RuntimeRow,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
@@ -81,12 +119,9 @@ fn offer(
     let end = if runtime.busy {
         caption(WAITING, palette.muted)
     } else {
-        install_button(label, role, palette, cx)
+        row().child(runtime_button(press, palette, cx))
     };
-    column()
-        .gap(px(space::X6))
-        .child(caption(line, palette.muted))
-        .child(end)
+    stacked(caption(line, palette.muted), end)
 }
 
 fn installing(fraction: f32, runtime: &RuntimeRow, palette: &'static Palette) -> Div {
@@ -96,98 +131,19 @@ fn installing(fraction: f32, runtime: &RuntimeRow, palette: &'static Palette) ->
         .split("Downloads ")
         .nth(1)
         .map_or("", |rest| rest.split(" from ").next().unwrap_or(""));
-    column()
-        .gap(px(space::X6))
-        .child(progress_bar(palette, fraction))
-        .child(caption(
-            &format!("Downloading {percent}% of {size}"),
-            palette.muted,
-        ))
+    stacked(
+        progress_bar(palette, fraction),
+        caption(&format!("Downloading {percent}% of {size}"), palette.muted),
+    )
 }
 
 /// Installed: what it is for, and Remove, which asks again after saying what will stop.
 fn installed(runtime: &RuntimeRow, palette: &'static Palette, cx: &mut Context<Workbench>) -> Div {
     let Some(stops) = &runtime.removal_asked else {
-        let remove = button(
-            "voice-runtime-remove".into(),
-            Role::Destructive,
-            "Remove download",
-            palette,
-        )
-        .own_press()
-        .on_click(pressed_with(cx, VoiceModels::remove_runtime));
-        return row()
-            .gap(px(space::X8))
-            .child(caption("Installed. Works offline.", palette.muted).flex_1())
-            .child(remove);
+        let remove = runtime_button(Press::Remove, palette, cx);
+        return line_with("Installed. Works offline.", palette.muted, [remove]);
     };
-    let confirm = button(
-        "voice-runtime-remove".into(),
-        Role::Destructive,
-        "Remove anyway",
-        palette,
-    )
-    .own_press()
-    .on_click(pressed_with(cx, VoiceModels::remove_runtime));
-    let keep = button(
-        "voice-runtime-keep".into(),
-        Role::Secondary,
-        "Keep it",
-        palette,
-    )
-    .own_press()
-    .on_click(pressed_with(cx, |models| models.keep_runtime()));
-    row()
-        .gap(px(space::X8))
-        .child(caption(stops, palette.warning()).flex_1())
-        .child(keep)
-        .child(confirm)
-}
-
-/// Something is wrong with the runtime: why, in the danger color, and what repairs it, the offer with its
-/// button.
-fn broken(
-    why: &str,
-    (line, label, role): (&str, &'static str, Role),
-    runtime: &RuntimeRow,
-    palette: &'static Palette,
-    cx: &mut Context<Workbench>,
-) -> Div {
-    let said = caption(why, palette.danger());
-    let repair = offer(line, label, role, runtime, palette, cx);
-    column().gap(px(space::X6)).child(said).child(repair)
-}
-
-/// A folder that will not load: the loader's sentence, and an Install that repairs it.
-fn repair(
-    sentence: &str,
-    runtime: &RuntimeRow,
-    palette: &'static Palette,
-    cx: &mut Context<Workbench>,
-) -> Div {
-    let line =
-        "Install takes out what does not belong, and fetches the runtime again only if it must.";
-    broken(
-        &format!("It cannot be used: {sentence}."),
-        (line, "Install", Role::Primary),
-        runtime,
-        palette,
-        cx,
-    )
-}
-
-/// An install that ended badly: why, and a Retry.
-fn failed(
-    reason: &str,
-    runtime: &RuntimeRow,
-    palette: &'static Palette,
-    cx: &mut Context<Workbench>,
-) -> Div {
-    broken(
-        reason,
-        (&runtime.offer, "Retry", Role::Secondary),
-        runtime,
-        palette,
-        cx,
-    )
+    let keep = runtime_button(Press::Keep, palette, cx);
+    let confirm = runtime_button(Press::RemoveAnyway, palette, cx);
+    line_with(stops, palette.warning(), [keep, confirm])
 }
