@@ -68,3 +68,20 @@ private func blocker(named name: String) throws -> AvatarSettingsBlocker {
   #expect(row.unavailableReason == expected["reason"].string)
   #expect(!row.isUsable)
 }
+
+@Test func theVoiceTestRefusalIsSaidAsInTheSharedVector() throws {
+  let vector = try ContractVector.load("avatar-settings")
+  #expect(AvatarSettingsText.voiceTestNotReady == vector["voiceTestNotReady"].string)
+}
+
+/// The Windows and Linux app has no system locale to ask, so it shows each hearing language in its
+/// own words from the table of the vector. Apple's own data says the same for the same tags.
+@Test func theNamesOfTheHearingLanguagesAreThoseAppleGivesEachInItsOwnTag() throws {
+  let vector = try ContractVector.load("avatar-settings")
+  for entry in ContractVector.cases(vector, "languageNames") {
+    let tag = try need(entry["tag"].string, "tag")
+    let apple = Locale(identifier: tag).localizedString(forIdentifier: tag) ?? tag
+    let capitalized = apple.prefix(1).uppercased() + apple.dropFirst()
+    #expect(capitalized == entry["name"].string, "\(tag)")
+  }
+}

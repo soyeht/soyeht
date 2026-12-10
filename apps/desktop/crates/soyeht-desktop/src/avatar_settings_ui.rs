@@ -4,6 +4,7 @@
 //! lists of hearings and voices are the voice catalogue's (`voice_choices`), as this device has it.
 
 use crate::{
+    avatar_voice_test::VoiceTestRun,
     composer_field::{ComposerEvent, ComposerField, new_form_field},
     workbench::Workbench,
 };
@@ -48,6 +49,8 @@ pub(crate) struct AvatarSheetUi {
     pub(crate) faces: HashSet<String>,
     /// Where those pictures are kept.
     pub(crate) face_folder: Option<PathBuf>,
+    /// The "Test voice" sample, while one speaks or has failed.
+    pub(crate) voice_test: VoiceTestRun,
 }
 
 impl AvatarSheetUi {
@@ -129,6 +132,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
         uploading: false,
         faces: HashSet::new(),
         face_folder: faces_folder(),
+        voice_test: VoiceTestRun::default(),
     }
 }
 
