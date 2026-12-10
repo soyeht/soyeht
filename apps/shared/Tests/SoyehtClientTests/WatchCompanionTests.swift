@@ -38,6 +38,11 @@ import Testing
     _ = await receive?(try message.envelope(session: session, sequence: order))
   }
 
+  /// The key of each prompt the watch sent.
+  var promptKeys: [String] {
+    sent.compactMap { if case .prompt(let value) = $0 { value.key } else { nil } }
+  }
+
   var played: [Int] {
     sent.compactMap { if case .speechPlayed(let value) = $0 { value.n } else { nil } }
   }
@@ -94,6 +99,26 @@ private let welcomeList = [
 
   func eventually(_ condition: @MainActor () -> Bool) async throws {
     try await waitUntil(condition)
+  }
+
+  /// The phone sends its list of workspaces, as it does when the engine is back.
+  func listComes() async throws {
+    try await phone.say(
+      .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
+  }
+
+  /// The list comes back, and the first workspace is shown again.
+  func listComesBack() async throws {
+    try await listComes()
+    try await eventually { model.selected == "w1" }
+  }
+
+  /// The phone takes the prompt now: what was kept goes again, with the key it had.
+  func resendAfterTheKeptPromptWasAccepted() async {
+    phone.answer = { _ in .ack(.accepted) }
+    await model.resend()
+    #expect(model.unsent == nil)
+    #expect(phone.promptKeys.count == 2 && phone.promptKeys[0] == phone.promptKeys[1])
   }
 
   func start() async throws {
@@ -156,13 +181,7 @@ private let welcomeList = [
   await watch.model.send("  Read chapter two  ")
   #expect(watch.model.unsent == "Read chapter two" && watch.model.engine == .offline)
   #expect(watch.model.statusLine == "The computer is not reachable")
-  watch.phone.answer = { _ in .ack(.accepted) }
-  await watch.model.resend()
-  #expect(watch.model.unsent == nil)
-  let keys = watch.phone.sent.compactMap { message -> String? in
-    if case .prompt(let value) = message { value.key } else { nil }
-  }
-  #expect(keys.count == 2 && keys[0] == keys[1])
+  await watch.resendAfterTheKeptPromptWasAccepted()
 
   // A phone that does not answer keeps it too.
   watch.phone.isReachable = false
@@ -354,8 +373,7 @@ private func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
   #expect(!watch.phone.sent.contains { if case .prompt = $0 { true } else { false } })
 
   // The list comes: the workspace shown last is shown again, and the phone is told.
-  try await watch.phone.say(
-    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
+  try await watch.listComes()
   try await watch.eventually { watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w2"))) }
   #expect(watch.model.selected == "w2")
   await watch.model.resend()
@@ -442,17 +460,9 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   #expect(watch.model.unsent == "Read chapter two")
   try await watch.phone.say(.workspaces(WatchWorkspaceList(engine: .offline, workspaces: [])))
   #expect(watch.model.selected == nil && watch.model.unsent == "Read chapter two")
-  try await watch.phone.say(
-    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
-  try await watch.eventually { watch.model.selected == "w1" }
+  try await watch.listComesBack()
   #expect(watch.model.unsent == "Read chapter two")
-  watch.phone.answer = { _ in .ack(.accepted) }
-  await watch.model.resend()
-  #expect(watch.model.unsent == nil)
-  let keys = watch.phone.sent.compactMap { message -> String? in
-    if case .prompt(let value) = message { value.key } else { nil }
-  }
-  #expect(keys.count == 2 && keys[0] == keys[1])
+  await watch.resendAfterTheKeptPromptWasAccepted()
 }
 
 @MainActor @Test func aSessionThePhoneLostAndAnEmptyWelcomeDoNotTakeWhatWasTypedAway() async throws
@@ -475,9 +485,7 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   }
   await watch.model.send("Read chapter two")
   #expect(watch.model.selected == nil && watch.model.unsent == "Read chapter two")
-  try await watch.phone.say(
-    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
-  try await watch.eventually { watch.model.selected == "w1" }
+  try await watch.listComesBack()
   #expect(watch.model.unsent == "Read chapter two")
 }
 
@@ -485,9 +493,7 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   let memory = WatchTransientSelection(workspaceId: "gone")
   let watch = Companion(list: [], memory: memory)
   try await watch.start()
-  try await watch.phone.say(
-    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
-  try await watch.eventually { watch.model.selected == "w1" }
+  try await watch.listComesBack()
   #expect(memory.workspaceId == "w1")
 }
 
@@ -524,9 +530,7 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   let watch = Companion(list: [], sleep: { _ in await beats.wait() })
   try await watch.start()
   watch.phone.isReachable = false
-  try await watch.phone.say(
-    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
-  try await watch.eventually { watch.model.selected == "w1" }
+  try await watch.listComesBack()
   watch.phone.isReachable = true
   await beats.fire()
   try await watch.eventually {

@@ -341,16 +341,21 @@ private let twoSentences = "The first sentence is long enough. The second senten
   #expect(try await bench.ask(.faceRequest(unknown)) == .ack(.refused("no_face")))
 }
 
-@MainActor @Test func aTransferOfAnEarlierRunThatTheSystemStillHoldsIsNotQueuedAgain() async throws
-{
+/// A folder with a face package of one file, and the id of its bundle.
+private func faceFolder() throws -> (URL, String) {
   let folder = FileManager.default.temporaryDirectory.appending(
-    path: "relay-held-\(UUID().uuidString)")
+    path: "relay-face-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   try Data("{}".utf8).write(to: folder.appending(path: "avatar.json"))
-  defer { try? FileManager.default.removeItem(at: folder) }
   let packed = try WatchFaceBundle.pack([WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8))]
   )
-  let faceId = WatchFaceBundle.id(of: packed)
+  return (folder, WatchFaceBundle.id(of: packed))
+}
+
+@MainActor @Test func aTransferOfAnEarlierRunThatTheSystemStillHoldsIsNotQueuedAgain() async throws
+{
+  let (folder, faceId) = try faceFolder()
+  defer { try? FileManager.default.removeItem(at: folder) }
   let bench = Bench(folder: folder, outstanding: [faceId])
   _ = try await bench.hello()
   #expect(try await bench.ask(.faceRequest(WatchFaceRequest(faceId: faceId))) == .ack(.accepted))
@@ -364,14 +369,8 @@ private let twoSentences = "The first sentence is long enough. The second senten
 @MainActor @Test func aTransferTheSystemShowsOnlyOnceItsSessionIsActiveIsNotQueuedAgain()
   async throws
 {
-  let folder = FileManager.default.temporaryDirectory.appending(
-    path: "relay-active-\(UUID().uuidString)")
-  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-  try Data("{}".utf8).write(to: folder.appending(path: "avatar.json"))
+  let (folder, faceId) = try faceFolder()
   defer { try? FileManager.default.removeItem(at: folder) }
-  let packed = try WatchFaceBundle.pack([WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8))]
-  )
-  let faceId = WatchFaceBundle.id(of: packed)
   // Before the session is active the system lists nothing; afterwards it lists the earlier run's.
   let bench = Bench(folder: folder)
   _ = try await bench.hello()
