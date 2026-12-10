@@ -1,0 +1,2141 @@
+{
+  "_comment": "Cases of contract 21 (the watch relay) that the Apple clients and any later client of the relay both pass (apps/shared WatchRelayVectorTests). A value {\"$repeat\": [text, times]} stands for the text written that many times; bytes are lowercase hexadecimal; every number is x-clientPolicy.watch. A value {\"$pad\": N} in place of the fields of a message stands for a JSON object with one text field, padded so that the whole message weighs N bytes.",
+  "policy": "x-clientPolicy.watch",
+  "versions": {
+    "agreed": [
+      {
+        "name": "the same range",
+        "ours": [
+          1,
+          1
+        ],
+        "theirs": [
+          1,
+          1
+        ],
+        "agreed": 1
+      },
+      {
+        "name": "the watch is newer and still speaks ours",
+        "ours": [
+          1,
+          1
+        ],
+        "theirs": [
+          1,
+          3
+        ],
+        "agreed": 1
+      },
+      {
+        "name": "both ranges have several versions: the highest in both",
+        "ours": [
+          2,
+          4
+        ],
+        "theirs": [
+          1,
+          3
+        ],
+        "agreed": 3
+      },
+      {
+        "name": "the ranges meet at one version",
+        "ours": [
+          1,
+          2
+        ],
+        "theirs": [
+          2,
+          2
+        ],
+        "agreed": 2
+      },
+      {
+        "name": "the watch speaks only later versions",
+        "ours": [
+          1,
+          1
+        ],
+        "theirs": [
+          2,
+          3
+        ],
+        "agreed": null
+      },
+      {
+        "name": "the watch speaks only earlier versions",
+        "ours": [
+          3,
+          4
+        ],
+        "theirs": [
+          1,
+          2
+        ],
+        "agreed": null
+      }
+    ],
+    "ranges": [
+      {
+        "min": 1,
+        "max": 1,
+        "valid": true
+      },
+      {
+        "min": 1,
+        "max": 5,
+        "valid": true
+      },
+      {
+        "min": 2,
+        "max": 1,
+        "valid": false
+      },
+      {
+        "min": 0,
+        "max": 1,
+        "valid": false
+      }
+    ]
+  },
+  "envelopes": [
+    {
+      "name": "a message with the keys it needs",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "j": "{}"
+      },
+      "kind": "ping",
+      "session": "s1",
+      "sequence": null
+    },
+    {
+      "name": "a sequence and a body",
+      "wire": {
+        "v": 1,
+        "k": "speechChunk",
+        "e": "s1",
+        "s": 7,
+        "j": "{\"n\":1,\"index\":0}",
+        "b": "00ff"
+      },
+      "kind": "speechChunk",
+      "session": "s1",
+      "sequence": 7
+    },
+    {
+      "name": "a key a later version added is ignored",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "j": "{}",
+        "z": "later"
+      },
+      "kind": "ping",
+      "session": "s1",
+      "sequence": null
+    },
+    {
+      "name": "no session",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "j": "{}"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "no fields",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "fields that are not an object",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "j": "[]"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "fields that are not JSON",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "j": "{"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "a sequence that is not a number",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "s": "7",
+        "j": "{}"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "a version that is not a number",
+      "wire": {
+        "v": "1",
+        "k": "ping",
+        "e": "s1",
+        "j": "{}"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "a version that is a boolean",
+      "wire": {
+        "v": true,
+        "k": "ping",
+        "e": "s1",
+        "j": "{}"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "a sequence that is a boolean",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "s": true,
+        "j": "{}"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "a session of the longest length",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": {
+          "$repeat": [
+            "a",
+            64
+          ]
+        },
+        "j": "{}"
+      },
+      "kind": "ping",
+      "session": {
+        "$repeat": [
+          "a",
+          64
+        ]
+      },
+      "sequence": null
+    },
+    {
+      "name": "a session past the longest length",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": {
+          "$repeat": [
+            "a",
+            65
+          ]
+        },
+        "j": "{}"
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "a body that is not bytes",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "j": "{}",
+        "b": 3
+      },
+      "error": "malformed"
+    },
+    {
+      "name": "a message at the limit",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "j": {
+          "$pad": 49152
+        }
+      },
+      "kind": "ping",
+      "session": "s1",
+      "sequence": null
+    },
+    {
+      "name": "a message over the limit",
+      "wire": {
+        "v": 1,
+        "k": "ping",
+        "e": "s1",
+        "j": {
+          "$pad": 49153
+        }
+      },
+      "error": "tooLarge"
+    }
+  ],
+  "messages": [
+    {
+      "name": "a prompt",
+      "kind": "prompt",
+      "fields": {
+        "workspaceId": "w1",
+        "key": "k1",
+        "text": "Run the tests"
+      },
+      "valid": true
+    },
+    {
+      "name": "a prompt at the limit",
+      "kind": "prompt",
+      "fields": {
+        "workspaceId": "w1",
+        "key": "k1",
+        "text": {
+          "$repeat": [
+            "é",
+            2000
+          ]
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "a prompt over the limit",
+      "kind": "prompt",
+      "fields": {
+        "workspaceId": "w1",
+        "key": "k1",
+        "text": {
+          "$repeat": [
+            "é",
+            2001
+          ]
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a prompt of blanks",
+      "kind": "prompt",
+      "fields": {
+        "workspaceId": "w1",
+        "key": "k1",
+        "text": " \n "
+      },
+      "valid": false
+    },
+    {
+      "name": "a prompt with no key",
+      "kind": "prompt",
+      "fields": {
+        "workspaceId": "w1",
+        "text": "Hi"
+      },
+      "valid": false
+    },
+    {
+      "name": "a hello",
+      "kind": "hello",
+      "fields": {
+        "watchId": "watch-1",
+        "version": 1,
+        "minVersion": 1,
+        "codecs": [
+          "wav"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a hello of a later version is read, whatever its envelope version",
+      "kind": "hello",
+      "version": 9,
+      "fields": {
+        "watchId": "watch-1",
+        "version": 9,
+        "minVersion": 2,
+        "codecs": [
+          "wav",
+          "aac"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a hello whose range is upside down",
+      "kind": "hello",
+      "fields": {
+        "watchId": "watch-1",
+        "version": 1,
+        "minVersion": 2,
+        "codecs": [
+          "wav"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a state of a later version is not read",
+      "kind": "state",
+      "version": 2,
+      "fields": {
+        "workspaceId": "w1",
+        "working": true
+      },
+      "error": "unsupportedVersion"
+    },
+    {
+      "name": "a kind a later version added is ignored",
+      "kind": "wristRaise",
+      "fields": {},
+      "error": "unknownKind"
+    },
+    {
+      "name": "a state with a question",
+      "kind": "state",
+      "fields": {
+        "workspaceId": "w1",
+        "working": true,
+        "ask": {
+          "requestId": "r1",
+          "title": "Run npm test?",
+          "detail": "In the project folder",
+          "options": [
+            {
+              "optionId": "o1",
+              "kind": "allow_once",
+              "name": "Yes"
+            },
+            {
+              "optionId": "o2",
+              "kind": "reject_once",
+              "name": "No"
+            }
+          ]
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "a question with no option",
+      "kind": "state",
+      "fields": {
+        "workspaceId": "w1",
+        "working": true,
+        "ask": {
+          "requestId": "r1",
+          "title": "Run it?",
+          "detail": "",
+          "options": []
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a question with five options",
+      "kind": "state",
+      "fields": {
+        "workspaceId": "w1",
+        "working": true,
+        "ask": {
+          "requestId": "r1",
+          "title": "Run it?",
+          "detail": "",
+          "options": [
+            {
+              "optionId": "o0",
+              "kind": "allow_once",
+              "name": "Yes"
+            },
+            {
+              "optionId": "o1",
+              "kind": "allow_once",
+              "name": "Yes"
+            },
+            {
+              "optionId": "o2",
+              "kind": "allow_once",
+              "name": "Yes"
+            },
+            {
+              "optionId": "o3",
+              "kind": "allow_once",
+              "name": "Yes"
+            },
+            {
+              "optionId": "o4",
+              "kind": "allow_once",
+              "name": "Yes"
+            }
+          ]
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a reply at the limit",
+      "kind": "reply",
+      "fields": {
+        "workspaceId": "w1",
+        "replyId": "m1",
+        "text": {
+          "$repeat": [
+            "a",
+            600
+          ]
+        },
+        "clipped": false,
+        "final": false
+      },
+      "valid": true
+    },
+    {
+      "name": "a reply over the limit",
+      "kind": "reply",
+      "fields": {
+        "workspaceId": "w1",
+        "replyId": "m1",
+        "text": {
+          "$repeat": [
+            "a",
+            601
+          ]
+        },
+        "clipped": false,
+        "final": false
+      },
+      "valid": false
+    },
+    {
+      "name": "a sentence with its audio",
+      "kind": "sentence",
+      "fields": {
+        "workspaceId": "w1",
+        "replyId": "m1",
+        "n": 1,
+        "text": "Done.",
+        "speech": {
+          "codec": "wav",
+          "sampleRate": 16000,
+          "bytes": 32769,
+          "chunks": 2
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "a sentence that cannot be rendered",
+      "kind": "sentence",
+      "fields": {
+        "workspaceId": "w1",
+        "replyId": "m1",
+        "n": 2,
+        "text": "Done."
+      },
+      "valid": true
+    },
+    {
+      "name": "a sentence whose chunk count is not its bytes'",
+      "kind": "sentence",
+      "fields": {
+        "workspaceId": "w1",
+        "replyId": "m1",
+        "n": 1,
+        "text": "Done.",
+        "speech": {
+          "codec": "wav",
+          "sampleRate": 16000,
+          "bytes": 32769,
+          "chunks": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a sentence of a codec the watch did not name",
+      "kind": "sentence",
+      "fields": {
+        "workspaceId": "w1",
+        "replyId": "m1",
+        "n": 1,
+        "text": "Done.",
+        "speech": {
+          "codec": "aac",
+          "sampleRate": 16000,
+          "bytes": 100,
+          "chunks": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a sentence with more audio than a sentence has",
+      "kind": "sentence",
+      "fields": {
+        "workspaceId": "w1",
+        "replyId": "m1",
+        "n": 1,
+        "text": "Done.",
+        "speech": {
+          "codec": "wav",
+          "sampleRate": 16000,
+          "bytes": 786433,
+          "chunks": 25
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a list with an engine status a later phone sends is read",
+      "kind": "workspaces",
+      "fields": {
+        "engine": "maintenance",
+        "workspaces": [],
+        "more": true
+      },
+      "valid": true
+    },
+    {
+      "name": "a timing of a kind a later version adds is read",
+      "kind": "sentence",
+      "fields": {
+        "workspaceId": "w1",
+        "replyId": "m1",
+        "n": 1,
+        "text": "Done.",
+        "speech": {
+          "codec": "wav",
+          "sampleRate": 16000,
+          "bytes": 100,
+          "chunks": 1,
+          "timings": [
+            {
+              "kind": "viseme",
+              "text": "A",
+              "ms": 10
+            }
+          ]
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "an answer that says the version is not spoken is read whatever its version",
+      "kind": "ack",
+      "version": 9,
+      "fields": {
+        "ok": false,
+        "code": "unsupported_version",
+        "versions": [
+          1
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a hello with more codecs than a hello has",
+      "kind": "hello",
+      "fields": {
+        "watchId": "watch-1",
+        "version": 1,
+        "minVersion": 1,
+        "codecs": [
+          "wav",
+          "wav",
+          "wav",
+          "wav",
+          "wav",
+          "wav",
+          "wav",
+          "wav",
+          "wav"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "a chunk",
+      "kind": "speechChunk",
+      "fields": {
+        "n": 1,
+        "index": 0
+      },
+      "body": "00ff",
+      "valid": true
+    },
+    {
+      "name": "a chunk with no bytes",
+      "kind": "speechChunk",
+      "fields": {
+        "n": 1,
+        "index": 0
+      },
+      "valid": false
+    },
+    {
+      "name": "a face request",
+      "kind": "faceRequest",
+      "fields": {
+        "faceId": "2a9b6d071e1aeefa8f9adb358b457832b6450f4056b22b0bd9072c0e77f3e029"
+      },
+      "valid": true
+    },
+    {
+      "name": "a face id that is not lowercase hexadecimal",
+      "kind": "faceRequest",
+      "fields": {
+        "faceId": "2A9B6D071E1AEEFA8F9ADB358B457832B6450F4056B22B0BD9072C0E77F3E029"
+      },
+      "valid": false
+    },
+    {
+      "name": "a list of workspaces at the limit",
+      "kind": "workspaces",
+      "fields": {
+        "engine": "online",
+        "workspaces": [
+          {
+            "workspaceId": "w0",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w1",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w2",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w3",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w4",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w5",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w6",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w7",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w8",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w9",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w10",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w11",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w12",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w13",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w14",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w15",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w16",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w17",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w18",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w19",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w20",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w21",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w22",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w23",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w24",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w25",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w26",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w27",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w28",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w29",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w30",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w31",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w32",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w33",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w34",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w35",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w36",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w37",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w38",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w39",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w40",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w41",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w42",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w43",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w44",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w45",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w46",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w47",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w48",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w49",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w50",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w51",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w52",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w53",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w54",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w55",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w56",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w57",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w58",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w59",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w60",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w61",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w62",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w63",
+            "name": "Workspace",
+            "avatarId": "a1"
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "a list over the limit",
+      "kind": "workspaces",
+      "fields": {
+        "engine": "online",
+        "workspaces": [
+          {
+            "workspaceId": "w0",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w1",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w2",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w3",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w4",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w5",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w6",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w7",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w8",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w9",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w10",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w11",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w12",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w13",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w14",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w15",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w16",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w17",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w18",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w19",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w20",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w21",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w22",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w23",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w24",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w25",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w26",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w27",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w28",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w29",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w30",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w31",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w32",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w33",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w34",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w35",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w36",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w37",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w38",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w39",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w40",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w41",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w42",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w43",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w44",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w45",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w46",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w47",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w48",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w49",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w50",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w51",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w52",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w53",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w54",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w55",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w56",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w57",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w58",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w59",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w60",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w61",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w62",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w63",
+            "name": "Workspace",
+            "avatarId": "a1"
+          },
+          {
+            "workspaceId": "w64",
+            "name": "Workspace",
+            "avatarId": "a1"
+          }
+        ]
+      },
+      "valid": false
+    }
+  ],
+  "chunks": [
+    {
+      "bytes": 1,
+      "sizes": [
+        1
+      ]
+    },
+    {
+      "bytes": 32768,
+      "sizes": [
+        32768
+      ]
+    },
+    {
+      "bytes": 32769,
+      "sizes": [
+        32768,
+        1
+      ]
+    },
+    {
+      "bytes": 100000,
+      "sizes": [
+        32768,
+        32768,
+        32768,
+        1696
+      ]
+    },
+    {
+      "bytes": 786432,
+      "sizes": [
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768,
+        32768
+      ]
+    }
+  ],
+  "assembly": [
+    {
+      "name": "chunks in order",
+      "n": 1,
+      "bytes": 70000,
+      "steps": [
+        {
+          "at": 0,
+          "chunk": 0,
+          "events": []
+        },
+        {
+          "at": 10,
+          "chunk": 1,
+          "events": []
+        },
+        {
+          "at": 20,
+          "chunk": 2,
+          "events": [
+            {
+              "complete": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "chunks out of order",
+      "n": 1,
+      "bytes": 70000,
+      "steps": [
+        {
+          "at": 0,
+          "chunk": 2,
+          "events": []
+        },
+        {
+          "at": 10,
+          "chunk": 0,
+          "events": []
+        },
+        {
+          "at": 20,
+          "chunk": 1,
+          "events": [
+            {
+              "complete": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a chunk sent twice changes nothing",
+      "n": 1,
+      "bytes": 40000,
+      "steps": [
+        {
+          "at": 0,
+          "chunk": 0,
+          "events": []
+        },
+        {
+          "at": 5,
+          "chunk": 0,
+          "events": []
+        },
+        {
+          "at": 10,
+          "chunk": 1,
+          "events": [
+            {
+              "complete": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a chunk of the wrong size drops the sentence",
+      "n": 1,
+      "bytes": 40000,
+      "steps": [
+        {
+          "at": 0,
+          "chunk": 0,
+          "size": 100,
+          "events": [
+            {
+              "dropped": 1
+            }
+          ]
+        },
+        {
+          "at": 10,
+          "chunk": 1,
+          "events": []
+        }
+      ]
+    },
+    {
+      "name": "a chunk past the end drops the sentence",
+      "n": 1,
+      "bytes": 40000,
+      "steps": [
+        {
+          "at": 0,
+          "chunk": 2,
+          "events": [
+            {
+              "dropped": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the next chunk does not come in time",
+      "n": 1,
+      "bytes": 70000,
+      "steps": [
+        {
+          "at": 0,
+          "chunk": 0,
+          "events": []
+        },
+        {
+          "at": 4999,
+          "expire": true,
+          "events": []
+        },
+        {
+          "at": 5000,
+          "expire": true,
+          "events": [
+            {
+              "dropped": 1
+            }
+          ]
+        },
+        {
+          "at": 5001,
+          "chunk": 1,
+          "events": []
+        }
+      ]
+    },
+    {
+      "name": "each chunk that comes starts the wait again",
+      "n": 1,
+      "bytes": 70000,
+      "steps": [
+        {
+          "at": 0,
+          "chunk": 0,
+          "events": []
+        },
+        {
+          "at": 4000,
+          "chunk": 1,
+          "events": []
+        },
+        {
+          "at": 8000,
+          "expire": true,
+          "events": []
+        },
+        {
+          "at": 9000,
+          "expire": true,
+          "events": [
+            {
+              "dropped": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a stop closes the sentence and what comes for it is ignored",
+      "n": 1,
+      "bytes": 70000,
+      "steps": [
+        {
+          "at": 0,
+          "chunk": 0,
+          "events": []
+        },
+        {
+          "at": 10,
+          "stop": 1,
+          "events": [
+            {
+              "dropped": 1
+            }
+          ]
+        },
+        {
+          "at": 20,
+          "chunk": 1,
+          "events": []
+        },
+        {
+          "at": 30,
+          "announce": 1,
+          "events": []
+        }
+      ]
+    }
+  ],
+  "order": [
+    {
+      "name": "the latest word of a state wins",
+      "begin": "a",
+      "steps": [
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 3,
+          "admit": true
+        },
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 2,
+          "admit": false
+        },
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 3,
+          "admit": false
+        },
+        {
+          "session": "a",
+          "kind": "reply",
+          "sequence": 4,
+          "admit": true
+        }
+      ]
+    },
+    {
+      "name": "each kind is ordered on its own: a reply does not make an earlier state stale",
+      "begin": "a",
+      "steps": [
+        {
+          "session": "a",
+          "kind": "reply",
+          "sequence": 7,
+          "admit": true
+        },
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 6,
+          "admit": true
+        },
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 5,
+          "admit": false
+        },
+        {
+          "session": "a",
+          "kind": "reply",
+          "sequence": 6,
+          "admit": false
+        }
+      ]
+    },
+    {
+      "name": "each workspace is ordered on its own",
+      "begin": "a",
+      "steps": [
+        {
+          "session": "a",
+          "kind": "state",
+          "workspace": "w1",
+          "sequence": 9,
+          "admit": true
+        },
+        {
+          "session": "a",
+          "kind": "state",
+          "workspace": "w2",
+          "sequence": 8,
+          "admit": true
+        },
+        {
+          "session": "a",
+          "kind": "state",
+          "workspace": "w2",
+          "sequence": 7,
+          "admit": false
+        },
+        {
+          "session": "a",
+          "kind": "reply",
+          "workspace": "w2",
+          "sequence": 3,
+          "admit": true
+        }
+      ]
+    },
+    {
+      "name": "a sentence is not held to the sequence: its own number orders it",
+      "begin": "a",
+      "steps": [
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 5,
+          "admit": true
+        },
+        {
+          "session": "a",
+          "kind": "sentence",
+          "sequence": 4,
+          "admit": true
+        },
+        {
+          "session": "a",
+          "kind": "speechChunk",
+          "sequence": null,
+          "admit": true
+        }
+      ]
+    },
+    {
+      "name": "a message of another session is not taken",
+      "begin": "a",
+      "steps": [
+        {
+          "session": "b",
+          "kind": "state",
+          "sequence": 1,
+          "admit": false
+        },
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 1,
+          "admit": true
+        }
+      ]
+    },
+    {
+      "name": "a face package is taken whatever session it names: it is named by its hash",
+      "begin": "a",
+      "steps": [
+        {
+          "session": "b",
+          "kind": "face",
+          "sequence": null,
+          "admit": true
+        },
+        {
+          "session": "context",
+          "kind": "face",
+          "sequence": null,
+          "admit": true
+        }
+      ]
+    },
+    {
+      "name": "a new session forgets the old numbers",
+      "begin": "a",
+      "steps": [
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 9,
+          "admit": true
+        },
+        {
+          "begin": "b"
+        },
+        {
+          "session": "a",
+          "kind": "state",
+          "sequence": 10,
+          "admit": false
+        },
+        {
+          "session": "b",
+          "kind": "state",
+          "sequence": 1,
+          "admit": true
+        }
+      ]
+    }
+  ],
+  "keys": {
+    "capacity": 3,
+    "inserts": [
+      "a",
+      "b",
+      "a",
+      "c",
+      "d",
+      "a"
+    ],
+    "fresh": [
+      true,
+      true,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "clip": {
+    "tail": [
+      {
+        "text": "short",
+        "limit": 10,
+        "result": "short",
+        "clipped": false
+      },
+      {
+        "text": "one two three four",
+        "limit": 12,
+        "result": "three four",
+        "clipped": true
+      },
+      {
+        "text": "one two three four",
+        "limit": 11,
+        "result": "three four",
+        "clipped": true
+      },
+      {
+        "text": "one two three four",
+        "limit": 6,
+        "result": "four",
+        "clipped": true
+      },
+      {
+        "text": "one two three four",
+        "limit": 10,
+        "result": "three four",
+        "clipped": true
+      },
+      {
+        "text": "abcdefghij",
+        "limit": 4,
+        "result": "ghij",
+        "clipped": true
+      },
+      {
+        "text": "one two\nthree four",
+        "limit": 11,
+        "result": "three four",
+        "clipped": true
+      },
+      {
+        "text": "eins zwei drei",
+        "limit": 0,
+        "result": "",
+        "clipped": true
+      }
+    ],
+    "head": [
+      {
+        "text": "short",
+        "limit": 10,
+        "result": "short"
+      },
+      {
+        "text": "Workspace",
+        "limit": 4,
+        "result": "Work"
+      },
+      {
+        "text": "café 日本",
+        "limit": 6,
+        "result": "café 日"
+      }
+    ]
+  },
+  "coalesce": {
+    "intervalMs": 250,
+    "steps": [
+      {
+        "at": 0,
+        "id": "m1",
+        "text": "Hel",
+        "final": false,
+        "send": true
+      },
+      {
+        "at": 100,
+        "id": "m1",
+        "text": "Hello",
+        "final": false,
+        "send": false
+      },
+      {
+        "at": 200,
+        "id": "m1",
+        "text": "Hello th",
+        "final": false,
+        "send": false
+      },
+      {
+        "at": 249,
+        "due": true,
+        "send": false
+      },
+      {
+        "at": 250,
+        "due": true,
+        "send": true,
+        "text": "Hello th"
+      },
+      {
+        "at": 260,
+        "id": "m1",
+        "text": "Hello there",
+        "final": false,
+        "send": false
+      },
+      {
+        "at": 300,
+        "id": "m1",
+        "text": "Hello there.",
+        "final": true,
+        "send": true
+      },
+      {
+        "at": 310,
+        "due": true,
+        "send": false
+      },
+      {
+        "at": 320,
+        "id": "m2",
+        "text": "N",
+        "final": false,
+        "send": true
+      }
+    ]
+  },
+  "audio": {
+    "resample": [
+      {
+        "samples": [
+          1,
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        "from": 48000,
+        "to": 16000,
+        "result": [
+          1,
+          0
+        ]
+      },
+      {
+        "samples": [
+          3,
+          3,
+          0,
+          0,
+          6,
+          6
+        ],
+        "from": 24000,
+        "to": 16000,
+        "result": [
+          3,
+          1.5,
+          3,
+          6
+        ]
+      },
+      {
+        "samples": [
+          1,
+          2,
+          3
+        ],
+        "from": 16000,
+        "to": 16000,
+        "result": [
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "samples": [
+          1,
+          3
+        ],
+        "from": 8000,
+        "to": 16000,
+        "result": [
+          1,
+          1,
+          3,
+          3
+        ]
+      },
+      {
+        "samples": [],
+        "from": 24000,
+        "to": 16000,
+        "result": []
+      }
+    ],
+    "file": {
+      "samples": [
+        0,
+        1,
+        -1,
+        0.5
+      ],
+      "from": 16000,
+      "bytes": 52,
+      "header": "52494646"
+    }
+  },
+  "bundle": {
+    "files": [
+      {
+        "path": "frames/blink.png",
+        "hex": "89504e47"
+      },
+      {
+        "path": "avatar.json",
+        "hex": "7b7d"
+      },
+      {
+        "path": "base.png",
+        "hex": "00ff"
+      }
+    ],
+    "packed": "535957460003000b6176617461722e6a736f6e000000027b7d0008626173652e706e670000000200ff00106672616d65732f626c696e6b2e706e670000000489504e47",
+    "id": "2a9b6d071e1aeefa8f9adb358b457832b6450f4056b22b0bd9072c0e77f3e029",
+    "invalidPaths": [
+      "",
+      "/a",
+      "a/",
+      "a//b",
+      "./a",
+      "../a",
+      "a/../b",
+      "a\\b",
+      "a\u0001b",
+      {
+        "$repeat": [
+          "a",
+          97
+        ]
+      }
+    ],
+    "validPaths": [
+      "a",
+      "avatar.json",
+      "frames/blink.png",
+      {
+        "$repeat": [
+          "a",
+          96
+        ]
+      }
+    ],
+    "unpackFails": [
+      {
+        "name": "not a bundle",
+        "hex": "00"
+      },
+      {
+        "name": "the end of a file is missing",
+        "hex": "53595746000100016100000001"
+      },
+      {
+        "name": "bytes after the last file",
+        "hex": "535957460001000161000000017800"
+      },
+      {
+        "name": "files out of order",
+        "hex": "5359574600020001620000000000016100000000"
+      },
+      {
+        "name": "a path twice",
+        "hex": "5359574600020001610000000000016100000000"
+      },
+      {
+        "name": "a path that leaves the folder",
+        "hex": "53595746000100022e2e00000000"
+      },
+      {
+        "name": "a size no bundle can hold, which a 32-bit watch cannot even count",
+        "hex": "535957460001000161ffffffff"
+      }
+    ]
+  }
+}

@@ -10,6 +10,8 @@
 
 pub(crate) mod runtime;
 
+use crate::voice_choices::choices_of;
+use soyeht_client::avatar_settings::Choices;
 use soyeht_voice::Wake;
 use soyeht_voice_models::VoiceModelStore;
 use soyeht_voice_models::catalogue::{PinnedModel, SILERO_VAD, SMART_TURN};
@@ -117,6 +119,8 @@ pub(crate) struct VoiceModels {
     /// The models that were on disk at the last look, by id.
     installed: Mutex<HashSet<&'static str>>,
     jobs: Mutex<HashMap<&'static str, Job>>,
+    /// What the avatar screen offers, as the last look left it (`choices`).
+    choices: Mutex<Arc<Choices>>,
     removal_failures: Mutex<HashMap<&'static str, String>>,
     /// The ONNX Runtime the models run on, which has a row of its own.
     runtime: runtime::Runtime,
@@ -134,6 +138,7 @@ impl VoiceModels {
             wake,
             installed: Mutex::default(),
             jobs: Mutex::default(),
+            choices: Mutex::default(),
             removal_failures: Mutex::default(),
             runtime: runtime::Runtime::new(data.join("models")),
         })
@@ -183,6 +188,12 @@ impl VoiceModels {
             .collect()
     }
 
+    /// The lists of the avatar screen as the last look left them: empty until the first look. It
+    /// reads no disk.
+    pub(crate) fn choices(&self) -> Arc<Choices> {
+        Arc::clone(&lock(&self.choices))
+    }
+
     /// Looks at the disk again, on a thread of its own, and wakes the window. Called when the panel
     /// opens and after every change.
     pub(crate) fn refresh(self: &Arc<Self>) {
@@ -198,6 +209,7 @@ impl VoiceModels {
             .filter(|model| catalogue.is_installed(model))
             .map(|model| model.id)
             .collect();
+        *lock(&self.choices) = Arc::new(choices_of(catalogue, &now));
         *lock(&self.installed) = now;
         self.runtime.look();
         (self.wake)();

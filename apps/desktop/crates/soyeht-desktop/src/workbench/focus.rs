@@ -106,6 +106,7 @@ impl Workbench {
     fn form_open(&self) -> bool {
         self.state.trust_prompt().is_some()
             || self.state.pairing.shown()
+            || self.state.avatar_settings().is_some()
             || self.start.as_ref().is_some_and(|start| start.shown)
             || (self.destination == Destination::Tasks && self.tasks_ui.form.is_some())
             || self.places.form_open_in(self.destination)
@@ -120,7 +121,7 @@ impl Workbench {
 
 /// Whether a sheet that is modal for actions is shown (see [`Workbench::sheet_is_modal`]).
 fn modal_sheet_shown(state: &State) -> bool {
-    state.trust_prompt().is_some() || state.pairing.shown()
+    state.trust_prompt().is_some() || state.pairing.shown() || state.avatar_settings().is_some()
 }
 
 /// Who takes the keyboard at the start of a frame.

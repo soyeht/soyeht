@@ -79,6 +79,7 @@ SCALAR_GROUPS = (
     "crashReports",
     "editor",
     "voice",
+    "watch",
 )
 
 

@@ -26,7 +26,7 @@ pub use cloud::{
 };
 pub use descriptor::{
     Availability, CloudPayload, CloudProviderInfo, ProviderInfo, ProviderLicense,
-    RecognizerProvider, SpeechVoice, SynthesizerProvider,
+    RecognizerProvider, SpeechVoice, SynthesizerProvider, research_label,
 };
 pub use ports::BufferedRecognizing;
 pub use vault::{FileKeyVault, KeyFailure, ProviderKeyVault};
