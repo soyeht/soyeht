@@ -4,11 +4,16 @@
 //! The picture is larger than a range of the wire, so a fetch takes more than one request for it.
 
 use crate::{
-    avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, Step},
+    avatar_builder::{
+        AvatarBuilder, BuildJob, BuildReport, Built, Framed, FramesJob, Installed, ModelsRead, Step,
+    },
     immutable_file::hex_digest,
 };
 use soyeht_protocol::AvatarPackageFile;
 use std::{fs, path::Path};
+
+/// What this stand-in says to what it does not do: it only builds the package.
+const NOT_HERE: &str = "unsupported";
 
 /// The bytes of a picture of a package: the same for every build, and not worth compressing.
 const PICTURE_BYTES: usize = 600_000;
@@ -60,5 +65,26 @@ impl AvatarBuilder for StandInBuilder {
                 .map(|file| (file.path.as_str(), file.sha256.as_str())),
         );
         Ok(BuildReport { hash, files })
+    }
+
+    fn make_frames(&self, _job: &FramesJob, _step: &(dyn Fn(Step) + Sync)) -> Framed {
+        Err(NOT_HERE)
+    }
+
+    fn remake_frame(&self, _job: &FramesJob, _frame: &str, _attempt: u32) -> Installed {
+        Err(NOT_HERE)
+    }
+
+    fn models(&self, _data: &Path) -> ModelsRead {
+        Err(NOT_HERE)
+    }
+
+    fn install_models(
+        &self,
+        _data: &Path,
+        _progress_file: &Path,
+        _step: &(dyn Fn(Step) + Sync),
+    ) -> ModelsRead {
+        Err(NOT_HERE)
     }
 }

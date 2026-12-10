@@ -78,12 +78,6 @@ impl Avatars {
         }
     }
 
-    fn avatar(&self, avatar_id: &str) -> Option<&Avatar> {
-        self.avatars
-            .iter()
-            .find(|avatar| avatar.avatar_id == avatar_id)
-    }
-
     fn is_building(&self, avatar_id: &str) -> bool {
         self.avatar(avatar_id)
             .and_then(|avatar| avatar.build.as_ref())
