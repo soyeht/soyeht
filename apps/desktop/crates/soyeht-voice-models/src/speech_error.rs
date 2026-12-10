@@ -1,7 +1,7 @@
 //! Why a speech model did not listen or speak. The texts are fixed and the kinds are what a log line
 //! carries: neither holds a path, a word the person said or a message of the runtime.
 
-use soyeht_voice::{Help, System};
+use soyeht_voice::Help;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +51,7 @@ impl SpeechModelError {
 impl fmt::Display for SpeechModelError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(help) = self.help() {
-            return formatter.write_str(&help.text(System::current()));
+            return help.fmt(formatter);
         }
         formatter.write_str(match self {
             Self::Files => {
@@ -79,6 +79,7 @@ impl soyeht_platform::log::Failure for SpeechModelError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_voice::System;
 
     #[test]
     fn a_missing_system_library_has_its_own_kind_and_the_help_of_the_guidance() {

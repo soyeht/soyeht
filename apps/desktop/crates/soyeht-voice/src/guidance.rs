@@ -104,6 +104,13 @@ impl Help {
     }
 }
 
+/// The sentence in the words of the system this build runs on, as the failures that name a `Help` say it.
+impl std::fmt::Display for Help {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.text(System::current()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

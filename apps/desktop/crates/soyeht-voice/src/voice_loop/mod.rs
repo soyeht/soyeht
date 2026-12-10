@@ -32,7 +32,7 @@ pub use self::session::{LoopSession, RefusedSession};
 use crate::chunker::SentenceChunker;
 use crate::config::VoiceTurnConfig;
 use crate::front_end::{EndOfTurn, VoiceActivity};
-use crate::guidance::{Help, System};
+use crate::guidance::Help;
 use crate::machine::{VoiceTurnPhase, VoiceTurnState};
 use soyeht_protocol::client_policy::{VOICE_FIRST_BUFFER_MS, VOICE_WATCHDOG_MS};
 use std::fmt;
@@ -146,7 +146,7 @@ impl fmt::Display for VoiceLoopError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotAuthorized(reason) => formatter.write_str(reason),
-            Self::Help(help) => formatter.write_str(&help.text(System::current())),
+            Self::Help(help) => help.fmt(formatter),
             Self::Audio(error) => error.fmt(formatter),
         }
     }

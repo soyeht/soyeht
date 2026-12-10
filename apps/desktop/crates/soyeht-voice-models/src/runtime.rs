@@ -10,7 +10,7 @@
 use ort::environment::Environment;
 use soyeht_onnx_runtime::LoadError;
 use soyeht_onnx_runtime::ort;
-use soyeht_voice::{Help, System};
+use soyeht_voice::Help;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -42,9 +42,7 @@ impl std::fmt::Display for RuntimeError {
             Self::Load => {
                 formatter.write_str("The ONNX Runtime is not installed, or cannot be loaded.")
             }
-            Self::MissingDependency => {
-                formatter.write_str(&Help::RuntimeLibrary.text(System::current()))
-            }
+            Self::MissingDependency => Help::RuntimeLibrary.fmt(formatter),
             Self::Start => formatter.write_str("The ONNX Runtime did not start."),
         }
     }
@@ -127,6 +125,7 @@ fn speech_error(error: RuntimeError) -> crate::SpeechModelError {
 mod tests {
     use super::*;
     use crate::SpeechModelError;
+    use soyeht_voice::System;
 
     #[test]
     fn a_missing_library_of_the_runtime_is_the_speech_models_own_failure_and_the_rest_is_the_general_one()

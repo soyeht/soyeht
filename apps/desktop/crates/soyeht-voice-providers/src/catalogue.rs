@@ -22,7 +22,7 @@ use crate::ports::{
 };
 use crate::vault::ProviderKeyVault;
 use soyeht_platform::log;
-use soyeht_voice::{Help, SpeechRecognizing, SpeechSynthesizing, System};
+use soyeht_voice::{Help, SpeechRecognizing, SpeechSynthesizing};
 use soyeht_voice_models::catalogue::PinnedModel;
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
 use soyeht_voice_models::{
@@ -80,9 +80,7 @@ impl std::fmt::Display for ProviderError {
             Self::Runtime => {
                 formatter.write_str("The ONNX Runtime is not installed, or cannot be loaded.")
             }
-            Self::RuntimeLibrary => {
-                formatter.write_str(&Help::RuntimeLibrary.text(System::current()))
-            }
+            Self::RuntimeLibrary => Help::RuntimeLibrary.fmt(formatter),
             Self::Model(error) => error.fmt(formatter),
             Self::Unavailable(reason) => formatter.write_str(reason),
             Self::NoVoice => formatter.write_str("No voice is available for this language."),
@@ -398,6 +396,7 @@ mod tests {
     use crate::descriptor::CloudPayload;
     use crate::vault::memory::MemoryKeyVault;
     use crate::wav;
+    use soyeht_voice::System;
     use soyeht_voice::{CancelToken, RecognitionSink, SpeechEvent, SpeechSession};
     use soyeht_voice_models::catalogue::SILERO_VAD;
     use std::time::Duration;

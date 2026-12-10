@@ -3,7 +3,7 @@
 //! these seams own the rest. A client with no recognizer or voice of its own (slice 8b of ADR 0166
 //! provides them) builds the loop from the two traits below, and tests build it from fakes.
 
-use crate::guidance::{Help, System};
+use crate::guidance::Help;
 use crate::heard::WordTiming;
 use std::fmt;
 use std::sync::Arc;
@@ -54,7 +54,7 @@ impl AudioError {
 impl fmt::Display for AudioError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(help) = self.help() {
-            return formatter.write_str(&help.text(System::current()));
+            return help.fmt(formatter);
         }
         formatter.write_str(match self {
             Self::Unsupported => "This system has no audio that Soyeht can use.",
@@ -189,7 +189,7 @@ impl From<String> for SetupFailure {
 impl From<Help> for SetupFailure {
     fn from(help: Help) -> Self {
         Self {
-            text: help.text(System::current()),
+            text: help.to_string(),
             help: Some(help),
         }
     }
