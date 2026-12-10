@@ -52,7 +52,8 @@ ids and cloud rules must reach a person on the other system, and they must not b
   it does not know, are kept and written back, and a file that is not a list is never written over. The list is
   read again inside every change, under a system lock on a file beside it (made owner-only, never through a link). A change waits
   up to three seconds for it and then says the list was not saved; opening the list, which runs when the window
-  starts, tries once and sweeps nothing while it is held; a file system with no locks goes on without one. A key
+  starts, tries once and sweeps nothing while it is held; a file system with no locks (`soyeht_platform::fs::try_lock_file` says
+  so, ENOLCK included) goes on without one and sweeps nothing. A key
   that no entry owns is forgotten when the list is opened. A person who never added a provider has no folder, no
   list and no lock file. The key is
   typed into a field that draws stars and never copies out, goes to the key file before the list is written (and

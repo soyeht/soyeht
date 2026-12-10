@@ -17,11 +17,12 @@ use super::config::{CloudSpeechConfiguration, FIELDS, default_languages};
 use crate::vault::{KeyFailure, ProviderKeyVault};
 use serde_json::{Map, Value};
 use soyeht_platform::fs::{
-    OpenOptionsPrivateExt as _, WriteMode, ensure_private_dir, write_atomic,
+    FileLock, OpenOptionsPrivateExt as _, WriteMode, ensure_private_dir, try_lock_file,
+    write_atomic,
 };
 use std::collections::{HashSet, hash_map::RandomState};
 use std::fmt;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -177,21 +178,22 @@ const LOCK_WAIT: Duration = Duration::from_secs(3);
 /// How often a waiting change tries the lock again.
 const LOCK_RETRY: Duration = Duration::from_millis(25);
 
-/// Tries the lock of a file once: the system's own, or another in a test.
-type TryLock = fn(&File) -> Result<(), TryLockError>;
+/// Tries the lock of a file once: the platform's, or another in a test.
+type TryLock = fn(&File) -> std::io::Result<FileLock>;
 
 /// The lock that serialises the programs sharing one list: held across a change (the key and then the list,
 /// which another program must not see between) and across the reading and the sweep that opens the list. It
 /// is a file beside the list, locked by the system, which lets go of it when the holder ends, crashed or not.
 /// A file system that has no locks gives no lock and no failure: the programs then go unserialised, as they
-/// did before the lock.
+/// did before the lock, and so nothing is swept (a key that is not yet in a list cannot be told from one
+/// that no list owns).
 struct ListLock(Option<File>);
 
 /// Why a lock was not taken.
 enum NotLocked {
-    /// Another program holds it.
+    /// Another program held it for the whole wait.
     Busy,
-    /// The list's folder or its lock file could not be opened.
+    /// The list's folder or its lock file could not be opened or locked; the log has the kind.
     Failed,
 }
 
@@ -200,6 +202,14 @@ impl ListLock {
     fn take(list: &Path, wait: Duration, try_lock: TryLock) -> Result<Self, NotLocked> {
         let failed = |kind: &'static str| {
             soyeht_platform::log::event("voice.cloud_providers_not_locked", &[("kind", kind)]);
+            NotLocked::Failed
+        };
+        let failed_with = |kind: &'static str, error: &std::io::Error| {
+            soyeht_platform::log::failure_with(
+                "voice.cloud_providers_not_locked",
+                &[("kind", kind)],
+                error,
+            );
             NotLocked::Failed
         };
         if let Some(folder) = list.parent() {
@@ -211,37 +221,28 @@ impl ListLock {
             .truncate(false)
             .owner_only()
             .open_no_follow(&list.with_extension("lock"))
-            .map_err(|_| failed("open"))?;
+            .map_err(|error| failed_with("open", &error))?;
         let deadline = Instant::now() + wait;
         loop {
             match try_lock(&file) {
-                Ok(()) => return Ok(Self(Some(file))),
-                Err(TryLockError::Error(error))
-                    if error.kind() == std::io::ErrorKind::Unsupported =>
-                {
+                Ok(FileLock::Taken) => return Ok(Self(Some(file))),
+                Ok(FileLock::Unsupported) => {
                     soyeht_platform::log::event(
                         "voice.cloud_providers_not_locked",
                         &[("kind", "unsupported")],
                     );
                     return Ok(Self(None));
                 }
-                Err(TryLockError::Error(_)) => return Err(failed("lock")),
-                Err(TryLockError::WouldBlock) if Instant::now() >= deadline => {
-                    return Err(NotLocked::Busy);
-                }
-                Err(TryLockError::WouldBlock) => std::thread::sleep(LOCK_RETRY),
+                Ok(FileLock::Held) if Instant::now() >= deadline => return Err(NotLocked::Busy),
+                Ok(FileLock::Held) => std::thread::sleep(LOCK_RETRY),
+                Err(error) => return Err(failed_with("lock", &error)),
             }
         }
     }
-}
 
-impl Drop for ListLock {
-    fn drop(&mut self) {
-        if let Some(file) = &self.0
-            && let Err(error) = file.unlock()
-        {
-            soyeht_platform::log::failure("voice.cloud_providers_unlock_failed", &error);
-        }
+    /// Whether a lock is really held: with none (a file system that has no locks) nothing may be swept.
+    fn is_held(&self) -> bool {
+        self.0.is_some()
     }
 }
 
@@ -347,7 +348,7 @@ impl CloudProviderStore {
     /// The providers saved in the file at `path`, and the vault their keys are in. No file is no
     /// providers. A key that no provider owns is forgotten.
     pub fn open(path: &Path, vault: Arc<dyn ProviderKeyVault>) -> Self {
-        Self::open_with(path, vault, LOCK_WAIT, File::try_lock)
+        Self::open_with(path, vault, LOCK_WAIT, try_lock_file)
     }
 
     fn open_with(
@@ -368,7 +369,11 @@ impl CloudProviderStore {
         };
         // A person who never added a provider has no list and no key: nothing is read or swept, and the
         // folder and the lock file are not made at launch.
-        if !path.exists() && store.vault.providers().is_ok_and(|held| held.is_empty()) {
+        let no_list = matches!(
+            std::fs::metadata(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
+        if no_list && store.vault.providers().is_ok_and(|held| held.is_empty()) {
             return store;
         }
         // Under the lock, so a change another program is in the middle of (its key written, its list
@@ -376,7 +381,7 @@ impl CloudProviderStore {
         // start, so it tries once: a lock that is held means nothing is swept now.
         let held = ListLock::take(path, Duration::ZERO, try_lock);
         store.reload();
-        if held.is_ok() {
+        if held.as_ref().is_ok_and(ListLock::is_held) {
             store.sweep();
         }
         store
@@ -482,8 +487,15 @@ impl CloudProviderStore {
     /// The list as the file holds it now, ready to be changed; a list that cannot be written over says
     /// so before anything is changed.
     fn begin(&mut self) -> Result<ListLock, String> {
-        let held = ListLock::take(&self.path, self.wait, self.try_lock)
-            .map_err(|_| NOT_SAVED.to_owned())?;
+        let held = ListLock::take(&self.path, self.wait, self.try_lock).map_err(|why| {
+            if matches!(why, NotLocked::Busy) {
+                soyeht_platform::log::event(
+                    "voice.cloud_providers_not_locked",
+                    &[("kind", "busy")],
+                );
+            }
+            NOT_SAVED.to_owned()
+        })?;
         self.reload();
         if self.locked {
             return Err(LOCKED.to_owned());

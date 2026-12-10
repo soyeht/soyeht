@@ -470,16 +470,15 @@ fn opening_the_list_tries_the_lock_once_and_sweeps_nothing_while_it_is_held() {
     );
 }
 
-fn no_locks_here(_: &File) -> Result<(), TryLockError> {
-    Err(TryLockError::Error(std::io::Error::from(
-        std::io::ErrorKind::Unsupported,
-    )))
+fn no_locks_here(_: &File) -> std::io::Result<FileLock> {
+    Ok(FileLock::Unsupported)
 }
 
 #[test]
-fn a_file_system_with_no_locks_goes_on_without_one() {
+fn a_file_system_with_no_locks_goes_on_without_one_and_sweeps_nothing() {
     let scratch = Scratch::new("unsupported");
     let vault = scratch.vault();
+    // A key with no list: with no lock it cannot be told from the key of an add in progress.
     vault.save("cloud.orphan-000001", "sk-orphan").unwrap();
     let mut store = CloudProviderStore::open_with(
         &scratch.list(),
@@ -487,12 +486,19 @@ fn a_file_system_with_no_locks_goes_on_without_one() {
         Duration::from_millis(50),
         no_locks_here,
     );
-    // Opening swept the orphan, and a change works and is not told it failed.
-    assert!(vault.providers().unwrap().is_empty());
+    assert_eq!(
+        vault.providers().unwrap(),
+        ["cloud.orphan-000001"],
+        "nothing was swept"
+    );
+    // A change works and is not told it failed.
     let id = store.add(&form()).unwrap();
     store.set_key(&id, "sk-test-2").unwrap();
     store.remove(&id).unwrap();
     assert!(store.configurations().is_empty());
+    // A program that can lock sweeps it.
+    CloudProviderStore::open(&scratch.list(), vault.clone());
+    assert!(vault.providers().unwrap().is_empty());
 }
 
 #[test]
