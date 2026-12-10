@@ -7,13 +7,10 @@
 //! failure says its kind), and the engine passes it to no program. The reads and writes touch a
 //! few small files and so run as the work of a request, off the Core lock.
 
-use crate::{
-    core::Core,
-    dispatch::Outcome,
-    errors::{self, Result},
-    model,
-    offload::Offload,
-};
+use crate::core::Core;
+use crate::dispatch::Outcome;
+use crate::errors::{self, Result};
+use crate::{model, offload::Offload};
 use serde_json::Value;
 use soyeht_image::{Descriptor, Error as ImageError, Secret, Vault};
 use soyeht_protocol::{

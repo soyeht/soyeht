@@ -211,13 +211,7 @@ fn an_agent_and_a_chief_have_none_of_the_provider_calls_and_a_device_has_all() {
         ),
         ("avatar.provider.key.clear", json!({"providerId": CLOUD})),
     ];
-    for role in [Role::Agent, Role::Chief] {
-        let connection = rig.connect(role, None);
-        for (method, params) in &calls {
-            let refused = rig.call_as(&connection, method, params.clone());
-            assert_eq!(kind(&refused), ErrorKind::ForbiddenRole, "{method}");
-        }
-    }
+    rig.refuses_agent_and_chief(&calls);
     assert!(files_holding(&rig.directory, KEY).is_empty());
     let device = rig.connect(Role::HumanDevice, Some("phone"));
     for (method, params) in &calls {

@@ -119,6 +119,17 @@ impl Rig {
         }
     }
 
+    /// An agent and a chief are refused every call of `calls` as `forbidden_role`.
+    fn refuses_agent_and_chief(&mut self, calls: &[(&str, Value)]) {
+        for role in [Role::Agent, Role::Chief] {
+            let connection = self.connect(role, None);
+            for (method, params) in calls {
+                let refused = self.call_as(&connection, method, params.clone());
+                assert_eq!(kind(&refused), ErrorKind::ForbiddenRole, "{method}");
+            }
+        }
+    }
+
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         let connection = self.local.clone();
         self.call_as(&connection, method, params)
@@ -698,13 +709,7 @@ fn an_agent_and_a_chief_have_none_of_the_avatar_methods() {
             ("avatar.package.read", package),
         ])
         .collect();
-    for role in [Role::Agent, Role::Chief] {
-        let connection = rig.connect(role, None);
-        for (method, params) in &calls {
-            let refused = rig.call_as(&connection, method, params.clone());
-            assert_eq!(kind(&refused), ErrorKind::ForbiddenRole, "{method}");
-        }
-    }
+    rig.refuses_agent_and_chief(&calls);
     let listed = rig.call("avatar.list", json!({})).unwrap();
     assert_eq!(listed["avatars"].as_array().unwrap().len(), 1);
     assert_eq!(listed["bindings"], json!([]));
