@@ -14,6 +14,10 @@ use crate::{
     pairing_peers::Identity,
     streak::Streak,
 };
+use icu_properties::{
+    CodePointMapData, CodePointSetData,
+    props::{DefaultIgnorableCodePoint, GeneralCategory},
+};
 use soyeht_protocol::{approval_code, limits};
 use std::collections::BTreeMap;
 use zeroize::Zeroize;
@@ -294,51 +298,113 @@ impl Pairing {
     }
 }
 
-/// The name a new device gives itself is shown to the person, so it holds no control character
-/// and none of the characters that reorder, hide or break the text around it (the bidirectional
-/// controls, the line and paragraph separators, the zero-width characters and the tag
-/// characters), and is no longer than the contract allows.
-pub(crate) fn check_device_name(name: &str) -> Result<()> {
-    if name.len() > limits::DEVICE_NAME_BYTES || name.chars().any(hides_text) {
-        return Err(errors::invalid("The device name is not allowed"));
-    }
-    Ok(())
-}
+/// What a device is called when its name has nothing to read in it.
+pub(crate) const UNNAMED_DEVICE: &str = "Device";
 
-/// A character that is not text a person reads: a control, or one that reorders, hides or breaks
-/// the text around it.
-fn hides_text(c: char) -> bool {
-    c.is_control()
+/// A character that is not text, and is never kept in a name: a control, one that reorders or
+/// breaks the lines around it (the bidirectional controls and the line and paragraph separators), and
+/// one that is default-ignorable in Unicode, which takes no room on the screen and says nothing
+/// (the soft hyphen, the Hangul and Mongolian fillers, the invisible operators, the byte order mark,
+/// the tag characters and every unassigned code point of those blocks).
+fn is_ignorable(c: char) -> bool {
+    // `Default_Ignorable_Code_Point` of the Unicode version of the engine's `icu_properties` data.
+    CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(c)
+        || c.is_control()
         || matches!(
             c,
-            '\u{061C}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{2028}'
+            // The bidirectional controls and the separators that DICP leaves out, a blank that
+            // is not a space (braille), and the marks that annotate text where they stand.
+            '\u{2028}'
                 | '\u{2029}'
-                | '\u{200B}'..='\u{200D}'
-                | '\u{2060}'
-                | '\u{FEFF}'
-                | '\u{E0000}'..='\u{E007F}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{2800}'
+                | '\u{FFF9}'..='\u{FFFB}'
         )
 }
 
-/// A tailnet's or a node's name as the person reads it, in the notice of a device added and in a
-/// tailnet change they are asked to confirm. The name is whatever its owner gave it, so it is shown under the device name's rules instead of being
-/// refused: what a person cannot read is dropped, and the rest is held to the device name's
-/// length. A name with nothing left is none.
+/// A variation selector changes the character before it; with none it is nothing. The Mongolian
+/// free variation selectors do the same.
+fn is_selector(c: char) -> bool {
+    matches!(
+        c,
+        '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' | '\u{180B}'..='\u{180D}' | '\u{180F}'
+    )
+}
+
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// A combining mark: it changes the character it follows, and with none is nothing. (The variation
+/// selectors are marks too, and have their own rule.)
+fn is_mark(c: char) -> bool {
+    !is_ignorable(c)
+        && !is_selector(c)
+        && matches!(
+            CodePointMapData::<GeneralCategory>::new().get(c),
+            GeneralCategory::NonspacingMark
+                | GeneralCategory::SpacingMark
+                | GeneralCategory::EnclosingMark
+        )
+}
+
+/// Whether `c` is something a person reads: not ignorable, not a selector or a joiner, not a gap
+/// and not a combining mark, which needs a letter to stand on.
+fn is_text(c: char) -> bool {
+    !is_ignorable(c) && !is_selector(c) && !is_joiner(c) && !c.is_whitespace() && !is_mark(c)
+}
+
+/// A name a device, a tailnet or a node gives of itself, as the person reads it: the name is the
+/// device's own word, so it is cleaned and never refused. What is dropped:
+/// - controls, the bidirectional controls, the line and paragraph separators, and every
+///   default-ignorable code point (see `is_ignorable`), with braille's blank and the interlinear
+///   annotation marks;
+/// - a combining mark or a variation selector that does not follow a character it changes, so a
+///   name does not begin with marks stacked on nothing;
+/// - the joiners U+200D and U+200C that are not between a character a person reads (or a mark on
+///   it) and one that follows (a character or a mark: Bengali joins before a virama), so a family
+///   emoji (joined with U+200D), a Persian word (U+200C) and the Indic conjuncts keep theirs;
+/// - what does not fit in `deviceNameBytes`, cut at a character.
+///
+/// A name with no character to read in what is left (only marks, selectors, joiners and gaps
+/// included) is none.
 pub(crate) fn readable_name(name: &str) -> Option<String> {
-    let mut readable = String::new();
-    for c in name.chars().filter(|c| !hides_text(*c)) {
-        if readable.len() + c.len_utf8() > limits::DEVICE_NAME_BYTES {
+    let characters: Vec<char> = name.chars().collect();
+    let mut kept = String::new();
+    // A character is kept that a mark, a selector or a joiner can follow: a letter, or what has
+    // followed one since.
+    let mut after_text = false;
+    for (at, c) in characters.iter().copied().enumerate() {
+        let keep = if is_selector(c) || is_mark(c) {
+            after_text
+        } else if is_joiner(c) {
+            after_text
+                && characters
+                    .get(at + 1)
+                    .is_some_and(|next| is_text(*next) || is_mark(*next))
+        } else {
+            !is_ignorable(c)
+        };
+        if !keep {
+            // What follows a dropped character is not next to what came before it.
+            after_text = false;
+            continue;
+        }
+        if kept.len() + c.len_utf8() > limits::DEVICE_NAME_BYTES {
             break;
         }
-        readable.push(c);
+        kept.push(c);
+        // A mark, a selector or a joiner leaves it as it was; a gap ends it.
+        after_text = is_text(c) || (after_text && (is_selector(c) || is_mark(c) || is_joiner(c)));
     }
-    let readable = readable.trim();
-    (!readable.is_empty()).then(|| readable.to_owned())
+    let kept = kept.trim_end_matches(is_joiner).trim();
+    kept.chars().any(is_text).then(|| kept.to_owned())
+}
+
+/// The name of a new device as it is stored and shown: cleaned, and [`UNNAMED_DEVICE`] when nothing
+/// is left to read. A device that cannot say its name is still a device to pair.
+pub(crate) fn device_name(name: &str) -> String {
+    readable_name(name).unwrap_or_else(|| UNNAMED_DEVICE.to_owned())
 }
 
 /// The kind a device named in `pair.begin`, when it is one this engine knows. Any other text is no
@@ -512,40 +578,118 @@ mod tests {
         assert!(windows.is_bound("other-window"));
     }
 
+    /// The characters of `Default_Ignorable_Code_Point` that this name rule has a reason for, and
+    /// their neighbours that are not ignorable.
+    const IGNORABLE: [char; 24] = [
+        '\u{00AD}',
+        '\u{034F}',
+        '\u{061C}',
+        '\u{115F}',
+        '\u{1160}',
+        '\u{17B4}',
+        '\u{180E}',
+        '\u{200B}',
+        '\u{200E}',
+        '\u{202E}',
+        '\u{2060}',
+        '\u{2061}',
+        '\u{2065}',
+        '\u{206A}',
+        '\u{2800}',
+        '\u{3164}',
+        '\u{FEFF}',
+        '\u{FFA0}',
+        '\u{FFF0}',
+        '\u{FFF9}',
+        '\u{FFFB}',
+        '\u{E0001}',
+        '\u{E0080}',
+        '\u{E0FFF}',
+    ];
+
     #[test]
-    fn a_device_name_has_no_control_and_no_disguising_character() {
-        assert!(check_device_name("Caio's iPhone").is_ok());
-        assert!(check_device_name("ジョンの iPhone").is_ok());
-        assert!(check_device_name(&"a".repeat(limits::DEVICE_NAME_BYTES)).is_ok());
-        assert!(check_device_name(&"a".repeat(limits::DEVICE_NAME_BYTES + 1)).is_err());
-        for bad in [
-            "line\nbreak",
-            "tab\there",
-            "nul\0",
-            "esc\u{1b}",
-            "next\u{85}line",
-            "\u{061C}",
-            "\u{200E}",
-            "\u{200F}",
-            "\u{202A}",
-            "evil\u{202E}fdp.exe",
-            "\u{202E}",
-            "\u{2066}",
-            "\u{2069}",
-            "line\u{2028}separator",
-            "paragraph\u{2029}separator",
-            "zero\u{200B}width",
-            "joiner\u{200C}",
-            "joiner\u{200D}",
-            "word\u{2060}joiner",
-            "\u{FEFF}bom",
-            "tag\u{E0041}",
-            "\u{E0000}",
-            "\u{E007F}",
-        ] {
-            assert!(check_device_name(bad).is_err(), "{bad:?}");
+    fn a_name_of_nothing_a_person_reads_is_no_name() {
+        for c in IGNORABLE {
+            assert_eq!(readable_name(&c.to_string()), None, "{c:?}");
+            assert_eq!(readable_name(&format!(" {c}{c} {c}")), None, "{c:?}");
         }
-        // The neighbours of the ranges are ordinary characters.
-        assert!(check_device_name("\u{2065}\u{206A}\u{200A}\u{2061}\u{E0080}").is_ok());
+        let all: String = IGNORABLE.iter().collect();
+        assert_eq!(readable_name(&all), None);
+        // Selectors, joiners, gaps and a combining mark with nothing to stand on.
+        for bad in [
+            "\u{FE0F}",
+            "\u{E0100}",
+            "\u{180B}",
+            "\u{200D}",
+            "\u{200C}",
+            "\u{0301}",
+            " \u{FE00} ",
+            "",
+            "   ",
+        ] {
+            assert_eq!(readable_name(bad), None, "{bad:?}");
+        }
+        // The text around what is dropped is what is shown, and the first is not a name by itself.
+        assert_eq!(
+            readable_name("Ana\u{3164}\u{00AD} Lima\u{FFA0}"),
+            Some("Ana Lima".into())
+        );
+        assert_eq!(readable_name("a\u{180E}b"), Some("ab".into()));
+        // A mark with no letter before it goes, however many are stacked, and one on a letter stays.
+        assert_eq!(
+            readable_name("\u{0301}\u{0301}e\u{0301}"),
+            Some("e\u{0301}".into())
+        );
+        assert_eq!(readable_name("a \u{0301}b"), Some("a b".into()));
+    }
+
+    #[test]
+    fn a_selector_follows_a_character_and_a_joiner_stands_between_two() {
+        // An emoji keeps its selector, a family keeps its joiners, a Persian word keeps its half space.
+        for kept in [
+            "\u{2764}\u{FE0F}",
+            // A selector after a mark on a letter.
+            "a\u{0301}\u{FE0F}",
+            // The Indic conjuncts: Sinhala, Devanagari with either joiner, Kannada, Bengali, and a
+            // Persian half space after a vowel mark.
+            "\u{0DC1}\u{0DCA}\u{200D}\u{0DBB}\u{0DD3}",
+            "\u{0915}\u{094D}\u{200D}\u{0937}",
+            "\u{0915}\u{094D}\u{200C}\u{0937}",
+            "\u{0CB0}\u{0CCD}\u{200D}\u{0C95}",
+            "\u{09B0}\u{200D}\u{09CD}\u{09AF}",
+            "\u{0646}\u{064E}\u{200C}\u{0628}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+            "\u{1820}\u{180B}",
+        ] {
+            assert_eq!(readable_name(kept), Some(kept.into()), "{kept:?}");
+        }
+        // Nothing before it, nothing after it, or a gap or an ignorable on a side: it is dropped.
+        assert_eq!(readable_name("\u{FE0F}\u{2764}"), Some("\u{2764}".into()));
+        assert_eq!(readable_name("\u{200D}a"), Some("a".into()));
+        assert_eq!(readable_name("a\u{200D}"), Some("a".into()));
+        assert_eq!(readable_name("a\u{200D} b"), Some("a b".into()));
+        assert_eq!(readable_name("a\u{200C}\u{200D}b"), Some("ab".into()));
+        assert_eq!(readable_name("a\u{3164}\u{FE0F}"), Some("a".into()));
+    }
+
+    #[test]
+    fn the_neighbours_of_the_ignorable_blocks_are_ordinary_text() {
+        for c in [
+            '\u{00AC}', '\u{115E}', '\u{1161}', '\u{3163}', '\u{3165}', '\u{FF9F}', '\u{FFA1}',
+            '\u{FFFC}', '\u{2801}',
+        ] {
+            assert_eq!(readable_name(&c.to_string()), Some(c.to_string()), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_cut_at_a_character_and_a_device_with_none_is_called_device() {
+        let long = "\u{1F468}".repeat(limits::DEVICE_NAME_BYTES);
+        let cut = readable_name(&long).unwrap();
+        assert!(cut.len() <= limits::DEVICE_NAME_BYTES && cut.chars().all(|c| c == '\u{1F468}'));
+        assert_eq!(device_name("\u{3164}"), UNNAMED_DEVICE);
+        assert_eq!(device_name(""), UNNAMED_DEVICE);
+        assert_eq!(device_name("Caio's iPhone"), "Caio's iPhone");
     }
 }
