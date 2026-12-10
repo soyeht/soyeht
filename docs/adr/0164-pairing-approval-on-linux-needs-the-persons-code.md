@@ -191,9 +191,25 @@ voids the bindings. This stops a program from deciding, or reading the request l
 person's app opened, and from replaying a window code read from the database. It does not stop it
 from opening windows of its own.
 
-**The device name is sanitised** at `pair.begin` before it is stored or shown: at most
-`deviceNameBytes`, no control character and none of the bidirectional controls (U+061C, U+200E,
-U+200F, U+202A to U+202E, U+2066 to U+2069), else `invalid_params`.
+**The device name is cleaned, never refused**, wherever it is shown (the request listed to the
+person, the event, the device record and the notice of a device added; the same rule gives the name of
+a tailnet or a node). A refusal would be an `invalid_params` that the person cannot fix, and a device
+cannot always choose its name, so the engine keeps what the device sent (its proof is made over
+those bytes) and shows this:
+- dropped: the controls; the bidirectional controls and the line and paragraph separators; every
+  Unicode `Default_Ignorable_Code_Point` (soft hyphen, the Hangul and Mongolian fillers, U+034F,
+  the invisible operators U+2060 to U+2064, the byte order mark, the tag characters and the
+  unassigned code points of those blocks, taken from the Unicode version of the engine's ICU data),
+  with U+2800 and U+FFF9 to U+FFFB;
+- kept only after a character they change: the variation selectors (U+FE00 to U+FE0F, U+E0100 to
+  U+E01EF, and the Mongolian U+180B to U+180D and U+180F; U+180E is dropped);
+- kept only between two characters a person reads: the joiners U+200D and U+200C, so a family
+  emoji and a Persian word keep theirs;
+- cut at a character so that it is at most `deviceNameBytes`.
+
+"Readable" means at least one character that is not ignorable, a selector, a joiner, a space or a
+combining mark. A device whose name has nothing readable (or is empty) is shown as `Device`. The
+Windows and Linux app and the Apple clients check only that a name is not empty and not too long.
 
 The earlier rule that the approval code is unique among the pending requests is dropped: a code is
 checked against its own request, so uniqueness buys nothing.

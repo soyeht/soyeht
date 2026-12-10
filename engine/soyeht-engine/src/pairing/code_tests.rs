@@ -511,23 +511,38 @@ async fn a_local_connection_cannot_be_the_new_device() {
 }
 
 #[tokio::test]
-async fn a_device_name_with_a_bidirectional_control_is_refused() {
+async fn a_device_name_is_cleaned_never_refused_and_a_nameless_device_is_called_device() {
     let mut rig = Rig::new(Approval::PersonsCode);
     let app = rig.connect(true, false);
     let window = rig.open_window(&app);
-    for name in ["evil\u{202E}fdp", "two\nlines", "\u{2066}hidden"] {
-        let phone = rig.connect(false, false);
-        let begun = begin(&mut rig, &phone, &window, name, 11);
-        assert_eq!(kind(&begun), ErrorKind::InvalidParams, "{name:?}");
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let persian = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
+    let names = [
+        ("evil\u{202E}fdp", "evilfdp"),
+        ("two\nlines", "twolines"),
+        ("\u{2066}hidden", "hidden"),
+        ("\u{3164}", "Device"),
+        ("\u{FFA0}\u{FE0F} \u{200D}", "Device"),
+        ("", "Device"),
+        (family, family),
+        (persian, persian),
+    ];
+    for (seed, (sent, shown)) in (20..).zip(names) {
+        // The proof is made over the name as sent, so a device whose name is cleaned still proves it.
+        let device = pair_with(&mut rig, &window, seed, sent);
+        assert_eq!(
+            device.proved["status"], "pending",
+            "{sent:?}: {}",
+            device.proved
+        );
+        let listed = rig.core.pending_pair_view(&app).unwrap();
+        let listed = listed.as_array().unwrap();
+        let item = listed
+            .iter()
+            .find(|item| item["requestId"] == device.request.as_str())
+            .unwrap();
+        assert_eq!(item["deviceName"], shown, "{sent:?}");
     }
-    assert!(
-        rig.core
-            .pending_pair_view(&app)
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
 }
 
 #[tokio::test]
