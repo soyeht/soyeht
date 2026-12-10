@@ -32,6 +32,60 @@
     {"id": "cloud.full", "name": "Full", "baseURL": "https://api.example.com/v1", "transcriptionModel": "whisper-1", "speechModel": "tts-1", "voices": ["alloy", "echo"], "languages": ["en-US", "pt-BR"], "requiresKey": true, "termsURL": "https://example.com/terms"},
     {"id": "cloud.minimal", "name": "Minimal", "baseURL": "http://localhost:8880/v1", "voices": [], "languages": ["en-US"], "requiresKey": false, "speechModel": "kokoro"}
   ],
+  "slugs": [
+    {"name": "My Provider!", "slug": "my-provider"},
+    {"name": "  --  ", "slug": "provider"},
+    {"name": "A_B C", "slug": "a-b-c"},
+    {"name": "Speech 2", "slug": "speech-2"},
+    {"name": "UPPER Case", "slug": "upper-case"},
+    {"name": "Transcrição", "slug": "transcri-o"},
+    {"name": "Áudio local", "slug": "udio-local"},
+    {"name": "音声", "slug": "provider"},
+    {"name": "İstanbul speech", "slug": "stanbul-speech"},
+    {"name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "slug": "aaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"name": "one two three four five six seven", "slug": "one-two-three-four-five"},
+    {"name": "ab cd ef gh ij kl mn op qr st", "slug": "ab-cd-ef-gh-ij-kl-mn-op"}
+  ],
+  "forms": [
+    {"name": "a good form", "form": {"name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": "sk-test-1"}, "problem": null, "configuration": {"name": "My Provider", "baseURL": "https://speech.example.com/v1", "transcriptionModel": "listen-1", "speechModel": "speak-1", "voices": ["river", "stone"], "requiresKey": true}},
+    {"name": "blanks around the fields are dropped", "form": {"name": "  My Provider \n", "address": " https://speech.example.com/v1 ", "hearingModel": " listen-1 ", "speechModel": "\tspeak-1 ", "voices": " river ,\nstone\n river ", "requiresKey": true, "key": "  sk-test-1  "}, "problem": null, "configuration": {"name": "My Provider", "baseURL": "https://speech.example.com/v1", "transcriptionModel": "listen-1", "speechModel": "speak-1", "voices": ["river", "stone"], "requiresKey": true}},
+    {"name": "a provider that only hears needs no voice", "form": {"name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "", "voices": "", "requiresKey": true, "key": "sk-test-1"}, "problem": null, "configuration": {"name": "My Provider", "baseURL": "https://speech.example.com/v1", "transcriptionModel": "listen-1", "speechModel": null, "voices": [], "requiresKey": true}},
+    {"name": "a server on this computer takes no key", "form": {"name": "My Provider", "address": "http://localhost:8880/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": false, "key": ""}, "problem": null, "configuration": {"name": "My Provider", "baseURL": "http://localhost:8880/v1", "transcriptionModel": "listen-1", "speechModel": "speak-1", "voices": ["river", "stone"], "requiresKey": false}},
+    {"name": "no name", "form": {"name": "   ", "address": "https://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": "sk-test-1"}, "problem": "Give the provider a name.", "configuration": null},
+    {"name": "no key", "form": {"name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": ""}, "problem": "Paste the provider's API key.", "configuration": null},
+    {"name": "a key of blanks", "form": {"name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": "   "}, "problem": "The key cannot be empty or contain blanks.", "configuration": null},
+    {"name": "a key with a blank inside", "form": {"name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": "sk test"}, "problem": "The key cannot be empty or contain blanks.", "configuration": null},
+    {"name": "an address that is not a URL", "form": {"name": "My Provider", "address": "speech.example.com", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": "sk-test-1"}, "problem": "The address must be a full URL such as https://api.example.com/v1.", "configuration": null},
+    {"name": "plain http to another computer with a key", "form": {"name": "My Provider", "address": "http://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": "sk-test-1"}, "problem": "The address must use https, unless the server runs on this computer or takes no key.", "configuration": null},
+    {"name": "a user name in the address", "form": {"name": "My Provider", "address": "https://user:pw@speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": "river, stone", "requiresKey": true, "key": "sk-test-1"}, "problem": "The address cannot hold a user name or a password. Put the key in the key field.", "configuration": null},
+    {"name": "no model at all", "form": {"name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "", "speechModel": "", "voices": "", "requiresKey": true, "key": "sk-test-1"}, "problem": "Name a model the provider uses to transcribe or to speak.", "configuration": null},
+    {"name": "speech with no voice", "form": {"name": "My Provider", "address": "https://speech.example.com/v1", "hearingModel": "listen-1", "speechModel": "speak-1", "voices": " , ", "requiresKey": true, "key": "sk-test-1"}, "problem": "Name at least one voice for speech, or leave the speech model empty.", "configuration": null}
+  ],
+  "voiceLists": [
+    {"text": "river, stone\nriver", "voices": ["river", "stone"]},
+    {"text": " a ,, b\r\nc ", "voices": ["a", "b", "c"]},
+    {"text": "", "voices": []},
+    {"text": " , \n ", "voices": []}
+  ],
+  "offers": [
+    {"transcriptionModel": "listen-1", "speechModel": "speak-1", "label": "Hears and speaks"},
+    {"transcriptionModel": "listen-1", "speechModel": null, "label": "Hears"},
+    {"transcriptionModel": "listen-1", "speechModel": "", "label": "Hears"},
+    {"transcriptionModel": null, "speechModel": "speak-1", "label": "Speaks"}
+  ],
+  "disclosures": [
+    {"host": "speech.example.com", "sends": ["audio", "vocabulary"], "sentUnencrypted": false, "sentence": "Sends your voice, your vocabulary to speech.example.com."},
+    {"host": "speech.example.com", "sends": ["text"], "sentUnencrypted": false, "sentence": "Sends the words it speaks or hears to speech.example.com."},
+    {"host": "speech.example.com", "sends": ["audio", "vocabulary", "text"], "sentUnencrypted": false, "sentence": "Sends your voice, your vocabulary, the words it speaks or hears to speech.example.com."},
+    {"host": "192.168.1.20", "sends": ["text"], "sentUnencrypted": true, "sentence": "Sends the words it speaks or hears to 192.168.1.20. It is sent over plain HTTP: others can read it."}
+  ],
+  "lists": [
+    {"name": "no saved list is no providers", "saved": null, "ids": [], "failure": null, "add": "ok", "keeps": []},
+    {"name": "two providers read as they were saved", "saved": [{"id": "cloud.a", "name": "A", "baseURL": "https://a.example.com/v1", "transcriptionModel": "listen-1", "voices": [], "languages": ["en-US"], "requiresKey": true, "futureField": {"keep": true}}, {"id": "cloud.b", "name": "B", "baseURL": "http://localhost:8880/v1", "speechModel": "kokoro", "voices": ["af"], "languages": ["en-US"], "requiresKey": false}], "ids": ["cloud.a", "cloud.b"], "failure": null, "add": "ok", "keeps": []},
+    {"name": "an entry this version cannot read is kept, and so is a field it does not know", "saved": [{"id": "cloud.a", "name": "A", "baseURL": "https://a.example.com/v1", "transcriptionModel": "listen-1", "voices": [], "languages": ["en-US"], "requiresKey": true, "futureField": {"keep": true}}, {"id": "cloud.c", "kind": "something else", "from": "a later version"}], "ids": ["cloud.a"], "failure": "1 saved cloud provider(s) could not be read and are kept as they are.", "add": "ok", "keeps": [{"id": "cloud.a", "field": "futureField", "value": {"keep": true}}, {"id": "cloud.c", "field": "from", "value": "a later version"}]},
+    {"name": "a saved file that is not a list is left as it is", "saved": {"not": "a list"}, "ids": [], "failure": "The saved cloud providers could not be read, so they are left as they are.", "add": "The saved cloud providers could not be read, so nothing was changed.", "keeps": []},
+    {"name": "a list of other things is no providers and is kept", "saved": [1, "two"], "ids": [], "failure": "2 saved cloud provider(s) could not be read and are kept as they are.", "add": "ok", "keeps": []}
+  ],
   "credentials": [
     {"name": "the key of the provider", "configuration": {"id": "cloud.example", "name": "Example speech", "baseURL": "https://speech.example.com/v1", "transcriptionModel": "listen-1", "speechModel": "speak-1", "voices": ["river", "stone"], "requiresKey": true}, "vault": {"cloud.example": "sk-test-0123456789"}, "expect": "key", "reads": 1},
     {"name": "no key", "configuration": {"id": "cloud.example", "name": "Example speech", "baseURL": "https://speech.example.com/v1", "transcriptionModel": "listen-1", "speechModel": "speak-1", "voices": ["river", "stone"], "requiresKey": true}, "vault": {}, "expect": "missingKey", "reads": 1},
