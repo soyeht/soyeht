@@ -2,6 +2,7 @@
 //! agent can act on and carries no path and no text a system gave: the label of `kind` is what a
 //! log line and the engine's build state keep (ADR 0166, slice 9b).
 
+use soyeht_protocol::avatar_build;
 use std::{fmt, io};
 
 #[derive(Debug)]
@@ -48,23 +49,23 @@ impl Error {
     /// A stable label, the same in every language and with no value in it.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Io(_) => "io",
-            Self::Picture(_) => "picture",
-            Self::MissingFrame(_) => "missing_frame",
-            Self::FrameSize(_) => "frame_size",
-            Self::NoFace(_) => "no_face",
-            Self::FaceTooSmall => "face_too_small",
-            Self::FaceTooLarge => "face_too_large",
-            Self::LipsOutside(_) => "lips_outside",
-            Self::OutNotEmpty => "out_not_empty",
-            Self::FrameUnreadable(_) => "io",
-            Self::FaceNearEdge => "face_near_edge",
-            Self::ModelMissing(_) => "model_missing",
-            Self::ModelChecksum(_) => "model_checksum",
-            Self::ModelDownload(_) => "model_download",
-            Self::Runtime(_) => "runtime",
-            Self::Unsupported(_) => "unsupported",
-            Self::Package(_) => "package",
+            Self::Io(_) => avatar_build::FAILURE_IO,
+            Self::Picture(_) => avatar_build::FAILURE_PICTURE,
+            Self::MissingFrame(_) => avatar_build::FAILURE_MISSING_FRAME,
+            Self::FrameSize(_) => avatar_build::FAILURE_FRAME_SIZE,
+            Self::NoFace(_) => avatar_build::FAILURE_NO_FACE,
+            Self::FaceTooSmall => avatar_build::FAILURE_FACE_TOO_SMALL,
+            Self::FaceTooLarge => avatar_build::FAILURE_FACE_TOO_LARGE,
+            Self::LipsOutside(_) => avatar_build::FAILURE_LIPS_OUTSIDE,
+            Self::OutNotEmpty => avatar_build::FAILURE_OUT_NOT_EMPTY,
+            Self::FrameUnreadable(_) => avatar_build::FAILURE_IO,
+            Self::FaceNearEdge => avatar_build::FAILURE_FACE_NEAR_EDGE,
+            Self::ModelMissing(_) => avatar_build::FAILURE_MODEL_MISSING,
+            Self::ModelChecksum(_) => avatar_build::FAILURE_MODEL_CHECKSUM,
+            Self::ModelDownload(_) => avatar_build::FAILURE_MODEL_DOWNLOAD,
+            Self::Runtime(_) => avatar_build::FAILURE_RUNTIME,
+            Self::Unsupported(_) => avatar_build::FAILURE_UNSUPPORTED,
+            Self::Package(_) => avatar_build::FAILURE_PACKAGE,
         }
     }
 }

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use soyeht_cli::{Error, Result};
 use soyeht_platform::log;
 use soyeht_process::Limits;
+use soyeht_protocol::avatar_build;
 use std::{path::Path, process::Command, time::Duration};
 
 /// The most the program may print: its answer, and the lines of a build's progress.
@@ -27,13 +28,13 @@ pub fn run(
     let path = soyeht_platform::process::sibling_executable(PROGRAM).map_err(|error| {
         Error::AvatarProgram {
             message: format!("this program's own path is not known: {error}"),
-            kind: Some("build_program_missing".into()),
+            kind: Some(avatar_build::FAILURE_BUILD_PROGRAM_MISSING.into()),
         }
     })?;
     if !path.is_file() {
         return Err(Error::AvatarProgram {
             message: format!("{PROGRAM} is not installed next to soyeht"),
-            kind: Some("build_program_missing".into()),
+            kind: Some(avatar_build::FAILURE_BUILD_PROGRAM_MISSING.into()),
         });
     }
     let mut process = Command::new(path);
@@ -45,7 +46,9 @@ pub fn run(
     let output =
         soyeht_process::run(process, Limits::new(deadline, OUTPUT_BYTES)).map_err(|error| {
             Error::AvatarProgram {
-                kind: error.timed_out().then(|| "timed_out".to_owned()),
+                kind: error
+                    .timed_out()
+                    .then(|| avatar_build::FAILURE_TIMED_OUT.to_owned()),
                 message: format!("{PROGRAM} did not finish: {error}"),
             }
         })?;
@@ -69,7 +72,7 @@ pub fn run(
         }
         return Err(Error::AvatarProgram {
             message: "the avatar program ended with no word on why".to_owned(),
-            kind: Some("build_failed".to_owned()),
+            kind: Some(avatar_build::FAILURE_BUILD_FAILED.to_owned()),
         });
     }
     pass_on(&stderr);

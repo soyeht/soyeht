@@ -7,7 +7,7 @@ use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step};
 use serde_json::Value;
 use soyeht_platform::{fs::read_regular_under, log};
 use soyeht_process::Limits;
-use soyeht_protocol::{AvatarPackageFile, limits};
+use soyeht_protocol::{AvatarPackageFile, avatar_build, limits};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -81,7 +81,7 @@ fn failure_kind(stderr: &[u8]) -> &'static str {
         .rev()
         .flat_map(serde_json::from_str::<Value>)
         .find_map(|value| value["kind"].as_str().map(kind_named))
-        .unwrap_or("build_failed")
+        .unwrap_or(avatar_build::FAILURE_BUILD_FAILED)
 }
 
 fn report_of(stdout: &[u8]) -> Option<BuildReport> {
@@ -138,7 +138,7 @@ impl AvatarBuilder for CliBuilder {
             .program
             .clone()
             .or_else(program)
-            .ok_or("build_program_missing")?;
+            .ok_or(avatar_build::FAILURE_BUILD_PROGRAM_MISSING)?;
         let mut command = Command::new(program);
         command.args(soyeht_avatar::build_arguments(
             &job.data,
@@ -164,13 +164,13 @@ impl AvatarBuilder for CliBuilder {
         match ran {
             Ok(output) if output.success() => report_of(&output.stdout).ok_or_else(|| {
                 log::event("engine.avatar_build_report_unreadable", &[]);
-                "build_failed"
+                avatar_build::FAILURE_BUILD_FAILED
             }),
             Ok(output) => Err(failure_kind(&output.stderr)),
-            Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
+            Err(soyeht_process::Error::TimedOut { .. }) => Err(avatar_build::FAILURE_TIMED_OUT),
             Err(error) => {
                 log::failure("engine.avatar_build_program_failed", &error);
-                Err("build_failed")
+                Err(avatar_build::FAILURE_BUILD_FAILED)
             }
         }
     }

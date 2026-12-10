@@ -368,6 +368,7 @@ def avatar_build_names(schema):
         return f"    /// {doc}\n    pub const {name}: [&str; {len(names)}] = [{items}];"
 
     rows = [f'    pub const STATE_{n.upper()}: &str = "{n}";' for n in states]
+    rows += [f'    pub const FAILURE_{n.upper()}: &str = "{n}";' for n in program + engine]
     rows += [
         array("STATES", "The states of a build, in the order the contract lists them.", states),
         array("PROGRAM_FAILURES", "The kinds the program that builds reports.", program),

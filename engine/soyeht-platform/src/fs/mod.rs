@@ -171,7 +171,9 @@ pub fn read_regular_range_under(
     let mut bytes = Vec::new();
     if offset < size {
         file.seek(SeekFrom::Start(offset))?;
-        (&file).take(length).read_to_end(&mut bytes)?;
+        (&file)
+            .take(length.min(size - offset))
+            .read_to_end(&mut bytes)?;
     }
     Ok((size, bytes))
 }

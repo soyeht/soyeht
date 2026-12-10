@@ -14,9 +14,9 @@ soyeht-avatar = { path = "../soyeht-avatar" }
 soyeht-image = { path = "../soyeht-image" }
 soyeht-onnx-runtime = { path = "../soyeht-onnx-runtime" }
 soyeht-platform = { path = "../soyeht-platform" }
+soyeht-protocol = { path = "../soyeht-protocol" }
 
 [dev-dependencies]
-soyeht-protocol = { path = "../soyeht-protocol" }
 soyeht-platform = { path = "../soyeht-platform", features = ["test-support"] }
 
 [lints]

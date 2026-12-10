@@ -9841,6 +9841,26 @@ pub mod avatar_build {
     pub const STATE_BUILDING: &str = "building";
     pub const STATE_READY: &str = "ready";
     pub const STATE_FAILED: &str = "failed";
+    pub const FAILURE_MISSING_FRAME: &str = "missing_frame";
+    pub const FAILURE_FRAME_SIZE: &str = "frame_size";
+    pub const FAILURE_NO_FACE: &str = "no_face";
+    pub const FAILURE_FACE_TOO_SMALL: &str = "face_too_small";
+    pub const FAILURE_FACE_TOO_LARGE: &str = "face_too_large";
+    pub const FAILURE_LIPS_OUTSIDE: &str = "lips_outside";
+    pub const FAILURE_FACE_NEAR_EDGE: &str = "face_near_edge";
+    pub const FAILURE_OUT_NOT_EMPTY: &str = "out_not_empty";
+    pub const FAILURE_MODEL_MISSING: &str = "model_missing";
+    pub const FAILURE_MODEL_CHECKSUM: &str = "model_checksum";
+    pub const FAILURE_MODEL_DOWNLOAD: &str = "model_download";
+    pub const FAILURE_PACKAGE: &str = "package";
+    pub const FAILURE_PICTURE: &str = "picture";
+    pub const FAILURE_RUNTIME: &str = "runtime";
+    pub const FAILURE_UNSUPPORTED: &str = "unsupported";
+    pub const FAILURE_IO: &str = "io";
+    pub const FAILURE_BUILD_PROGRAM_MISSING: &str = "build_program_missing";
+    pub const FAILURE_BUILD_FAILED: &str = "build_failed";
+    pub const FAILURE_TIMED_OUT: &str = "timed_out";
+    pub const FAILURE_INTERRUPTED: &str = "interrupted";
     /// The states of a build, in the order the contract lists them.
     pub const STATES: [&str; 4] = ["none", "building", "ready", "failed"];
     /// The kinds the program that builds reports.

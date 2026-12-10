@@ -27,6 +27,7 @@ use crate::{
     errors::{self, Result},
     immutable_file::hex_digest,
     model,
+    offload::Offload,
 };
 use serde_json::Value;
 use soyeht_platform::fs::{read_regular_range_under, read_regular_under};
@@ -39,6 +40,7 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -49,6 +51,8 @@ const BUILDING: &str = "package.building";
 const PROGRESS_PREFIX: &str = "build-progress-";
 /// The most a file of a package may be: the loader's own limit.
 const MAX_FILE_BYTES: u64 = soyeht_avatar::MAX_FILE_BYTES;
+/// How long the read of one range of a package file may take before the request fails.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The kind of the contract's list that a program's word names, or `build_failed` for any other
 /// (`x-avatarBuild` of `protocol.json`: the program reports its own, the engine finds the rest).
@@ -57,7 +61,7 @@ pub(crate) fn kind_named(word: &str) -> &'static str {
         .iter()
         .find(|kind| **kind == word)
         .copied()
-        .unwrap_or("build_failed")
+        .unwrap_or(avatar_build::FAILURE_BUILD_FAILED)
 }
 
 mod cli;
@@ -166,7 +170,7 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
     // a word, and the state would say `building` for ever.
     if !core.background.accepts(&key) {
         soyeht_platform::log::event("engine.avatar_build_not_started", &[("kind", "held_back")]);
-        record(core, &id, failed("build_failed"));
+        record(core, &id, failed(avatar_build::FAILURE_BUILD_FAILED));
         return;
     }
     core.background.run_alone(&key);
@@ -184,7 +188,7 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
                 Ok(Err(kind)) => failed(kind),
                 Err(error) => {
                     soyeht_platform::log::failure("engine.avatar_build_job_failed", &error);
-                    failed("build_failed")
+                    failed(avatar_build::FAILURE_BUILD_FAILED)
                 }
             };
             // Recorded or logged, never an error of the job: a job that failed to apply would hold
@@ -195,7 +199,7 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
     );
     if let Err(error) = started {
         soyeht_platform::log::failure("engine.avatar_build_not_started", &error);
-        record(core, &id, failed("build_failed"));
+        record(core, &id, failed(avatar_build::FAILURE_BUILD_FAILED));
     }
 }
 
@@ -252,13 +256,13 @@ fn run(
     if let Err(reason) = verify(&job.out, &report) {
         soyeht_platform::log::event("engine.avatar_package_refused", &[("kind", reason)]);
         remove(&job.out);
-        return Err("package");
+        return Err(avatar_build::FAILURE_PACKAGE);
     }
     let package = directory.join(PACKAGE);
     if let Err(error) = fs::rename(&job.out, &package) {
         soyeht_platform::log::failure("engine.avatar_package_not_placed", &error);
         remove(&job.out);
-        return Err("build_failed");
+        return Err(avatar_build::FAILURE_BUILD_FAILED);
     }
     Ok(report)
 }
@@ -373,7 +377,11 @@ pub(crate) fn interrupt_builds(core: &mut Core) {
         }
     };
     for avatar in stuck {
-        record(core, &avatar.avatar_id, failed("interrupted"));
+        record(
+            core,
+            &avatar.avatar_id,
+            failed(avatar_build::FAILURE_INTERRUPTED),
+        );
         let directory = avatar_directory(core, &avatar.avatar_id);
         sweep(&directory);
         remove(&directory.join(PACKAGE));
@@ -410,48 +418,50 @@ pub(crate) fn package_read(core: &Core, params: &Value) -> Result<Outcome> {
         )));
     }
     let package = avatar_directory(core, &request.avatar_id).join(PACKAGE);
-    // Only the range is read (at most one attachment payload), from the file opened without following
-    // a link; the state and the hash were checked above. This one bounded read is still under the lock.
-    let (size, bytes) = read_regular_range_under(
-        &package,
-        Path::new(&file.path),
-        offset,
-        length,
-        MAX_FILE_BYTES,
-    )
-    .map_err(errors::io)?;
-    if offset >= size {
-        return Err(errors::invalid(
-            "The read starts at or past the end of the file",
-        ));
-    }
-    let reference = AttachmentRef {
-        attachment_id: Uuid::new_v4().to_string(),
-        mime_type: if file.path.ends_with(".png") {
-            "image/png"
-        } else {
-            "application/json"
-        }
-        .to_owned(),
-        name: file
-            .path
-            .rsplit('/')
-            .next()
-            .unwrap_or(&file.path)
-            .to_owned(),
-        bytes: bytes.len().to_string(),
-    };
-    let result = model::to_value(&AvatarPackageReadResult {
-        avatar_id: request.avatar_id,
-        package_hash: request.package_hash,
-        path: request.path,
-        offset: offset.to_string(),
-        size: size.to_string(),
-        data: reference.clone(),
-    })?;
-    Ok(Outcome::Attachment {
-        result,
-        reference,
-        bytes,
-    })
+    let path = file.path.clone();
+    // The read of the range is off the lock: the state and the hash were checked above, and the
+    // file is opened without following a link.
+    Ok(Outcome::Offload(Offload::new(
+        "The read of the package timed out",
+        READ_TIMEOUT,
+        {
+            let path = path.clone();
+            move || {
+                read_regular_range_under(&package, Path::new(&path), offset, length, MAX_FILE_BYTES)
+                    .map_err(errors::io)
+            }
+        },
+        move |_core, read| {
+            let (size, bytes) = read?;
+            if offset >= size {
+                return Err(errors::invalid(
+                    "The read starts at or past the end of the file",
+                ));
+            }
+            let reference = AttachmentRef {
+                attachment_id: Uuid::new_v4().to_string(),
+                mime_type: if path.ends_with(".png") {
+                    "image/png"
+                } else {
+                    "application/json"
+                }
+                .to_owned(),
+                name: path.rsplit('/').next().unwrap_or(&path).to_owned(),
+                bytes: bytes.len().to_string(),
+            };
+            let result = model::to_value(&AvatarPackageReadResult {
+                avatar_id: request.avatar_id,
+                package_hash: request.package_hash,
+                path,
+                offset: offset.to_string(),
+                size: size.to_string(),
+                data: reference.clone(),
+            })?;
+            Ok(Outcome::Attachment {
+                result,
+                reference,
+                bytes,
+            })
+        },
+    )))
 }
