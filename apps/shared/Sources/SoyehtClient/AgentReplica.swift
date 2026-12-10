@@ -253,7 +253,9 @@ extension EngineClient {
         try await loadAgentPane(paneId, replacing: true)
       } catch {
         if absorbMissingPane(paneId, error) { continue }
-        if connected && connectionRevision == revision { problem = error.localizedDescription }
+        if connected && connectionRevision == revision {
+          settleUnrequested(error, kind: "pane_hydration", key: paneId)
+        }
       }
     }
   }
@@ -524,8 +526,9 @@ extension EngineClient {
     else { return }
     partials.flush()
     agentPanes.update(paneId) { $0.mergeTranscriptPage(result, replacing: replacing) }
-    agentPanes.finishRead(paneId)
     try await loadAgentQueue(paneId)
+    // The pane is read when its queue is too: a failed queue read leaves it for the next one.
+    agentPanes.finishRead(paneId)
     if connected && connectionRevision == revision { agentTranscriptRevisions[paneId] = revision }
   }
 
