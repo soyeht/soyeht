@@ -4,16 +4,17 @@
 //! `voice_choices` makes it; this knows no provider by name.
 
 use super::{
-    avatar_settings::{Drawing, caption_in, group, small},
+    avatar_settings::{Drawing, action_button, caption_in, group, small},
     menus,
     option_row::{Detail, detail_rows},
     prelude::*,
 };
 use crate::{
     avatar_settings_ui::{self as ui_state, Choice},
+    avatar_voice_test::{self, TestState},
     theme::{Palette, desktop, pane_interior, space, type_scale},
 };
-use soyeht_client::avatar_settings::{Choices, ProviderRow, Sheet};
+use soyeht_client::avatar_settings::{Choices, ProviderRow, Sheet, language_name};
 
 /// Under each list of choices: the lists show what works now.
 const MORE_CHOICES: &str = "Only what works on this device is listed. Install a model in Preferences, under Voice, for more.";
@@ -62,7 +63,10 @@ pub(super) fn hearing_section(drawing: &Drawing, cx: &mut Context<Workbench>) ->
         first: Some(AUTOMATIC),
         entries: languages
             .into_iter()
-            .map(|tag| (tag.clone(), tag))
+            .map(|tag| {
+                let name = language_name(&tag);
+                (tag, name)
+            })
             .collect(),
         set: |sheet, tag| tag.clone_into(&mut sheet.draft.hearing_language),
     };
@@ -106,7 +110,34 @@ pub(super) fn voice_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> D
             .collect(),
         set: |sheet, id| id.clone_into(&mut sheet.draft.voice_id),
     };
-    detail_rows(section, drawing, voice, cx)
+    let section = detail_rows(section, drawing, voice, cx);
+    section.child(test_row(drawing, cx))
+}
+
+/// "Test voice": speaks the sample line, and says why when it could not.
+fn test_row(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
+    let palette = drawing.palette;
+    let state = &drawing.ui.voice_test.state;
+    let label = if *state == TestState::Speaking {
+        "Stop"
+    } else {
+        "Test voice"
+    };
+    let button = action_button(
+        palette,
+        "avatar-voice-test",
+        (label, false, true),
+        cx,
+        avatar_voice_test::toggle,
+    );
+    let failure = match state {
+        TestState::Failed(reason) => Some(caption_in(reason, palette.danger())),
+        _ => None,
+    };
+    row()
+        .gap(px(space::X10))
+        .child(button)
+        .child(div().flex_1().min_w_0().children(failure))
 }
 
 /// A titled list of providers, with the sentence that says what it lists.

@@ -12,6 +12,7 @@ mod attach;
 pub mod avatar;
 mod avatar_actions;
 mod avatar_settings_ui;
+mod avatar_voice_test;
 mod build_info;
 mod composer_field;
 mod destination;
