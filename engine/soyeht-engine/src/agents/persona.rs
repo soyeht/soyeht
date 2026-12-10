@@ -25,6 +25,7 @@ use super::state::State;
 use crate::{
     errors::{self, Result},
     ports::StorePort,
+    tasks::roles::LEAD_PROMPT,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::limits::PROMPT_BYTES;
@@ -41,8 +42,10 @@ const BLOCK_END: &str = "(End of the standing instructions.)";
 const ESCAPED_END: &str = "(End of the standing instructions)";
 
 fn compose(persona: &Persona) -> String {
+    // The avatar's pane is its workspace's chief from its first session, and a chief is told how
+    // to lead (a prompt would cost the avatar a turn and answer in its voice).
     let identity = format!(
-        "You are {}, the avatar agent of this project.",
+        "You are {}, the avatar agent of this project.\n\n{LEAD_PROMPT}",
         persona.name
     );
     if persona.text.trim().is_empty() {

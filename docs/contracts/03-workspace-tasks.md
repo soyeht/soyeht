@@ -36,9 +36,10 @@ from facts, accepts dragging, and never stays stuck when its executing pane dies
 
 ### Subitem (rule adopted by Caio)
 `{id: WS-5-T01, text, agent, instructions, state: open|done}`.
-The agent claiming a task creates subitems BEFORE executing and marks each
-one when finished. If the task has subitems, it enters “in review” only when
-all are done; without subitems, it enters directly.
+The agent claiming a task may add subitems where a step helps the person
+follow the work (the first prompt offers it; the engine never required it) and
+marks each one when finished. If the task has subitems, it enters “in review”
+only when all are done; without subitems, it enters directly.
 
 ### Comment
 `{author: you|agent|system, text, date}`. The agent reports progress through
@@ -117,9 +118,10 @@ an already owned task is refused with a reason.
   `waiting for your permission` > `no signal for X` > `CI failed, fixing` >
   `review requested changes` > `working · last commit X ago` >
   `available to claim` > `blocked: <reason>` > `completed`.
-- Agent comments = report. The first prompt requests: “create subitems
-  before starting; comment at each milestone; request review when done;
-  if blocked, state the type”.
+- Agent comments = report. The first prompt says that subitems are shown on the
+  task board (add them where they help, close each one you add before
+  requesting review), and requests: “comment at each milestone; request
+  review when done; if blocked, state the type”.
 - Typed blocking: `dependency` (waiting for another task; returns to
   `todo` automatically when the other closes), `missing_information`
   (waiting for you; enters the attention inbox), `external_error` (network,

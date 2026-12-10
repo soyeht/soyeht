@@ -398,7 +398,7 @@ const COMMENT_BYTES: usize = limits::PROMPT_BYTES / 32;
 /// Kept free after the comments for the line that counts the ones left out.
 const OMISSION_RESERVE: usize = 64;
 const TRUNCATED: &str = "... [truncated]";
-const INSTRUCTIONS: &str = "Create subitems before starting. Comment at each milestone. Request review when done. If blocked, state the blocking kind.";
+const INSTRUCTIONS: &str = "Subitems are shown on the task board: add them where they help the person follow the work, and close each one you add before requesting review. Comment at each milestone. Request review when done. If blocked, state the blocking kind.";
 
 /// The first prompt of a dispatched task, never longer than `limits::PROMPT_BYTES`. The frame
 /// (title, must-not-change, how to verify, worktree, instructions) comes first and whole; the
@@ -552,6 +552,12 @@ mod tests {
     }
 
     #[test]
+    fn the_instructions_offer_subitems_and_require_none_before_starting() {
+        assert!(INSTRUCTIONS.contains("add them where they help"));
+        assert!(!INSTRUCTIONS.contains("before starting"));
+    }
+
+    #[test]
     fn a_small_task_keeps_every_section_and_every_comment() {
         let task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
         let text = prompt_for(
@@ -591,7 +597,7 @@ mod tests {
             210,
             "every comment is either listed or counted"
         );
-        assert!(text.contains("## Worktree\n/work/ws-1\n\nCreate subitems"));
+        assert!(text.contains("## Worktree\n/work/ws-1\n\nSubitems are shown"));
     }
 
     #[test]

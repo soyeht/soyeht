@@ -165,13 +165,16 @@ the preset pack, which is what produces `kind: preset`; the screens (slices 10 a
 
 `avatar.assign` starts the pane as an agent pane of the binding's harness, model and effort, named for
 the avatar, in the workspace's folder, and **as the workspace's `chief`** (contract 08 section 2) from
-its first session. The lead prompt that `pane.role.set` queues for a chief is not queued: what the
-avatar is for is its persona. The pane's agent state carries that it is the avatar's, so a restart, a
+its first session. The lead prompt that `pane.role.set` queues for a chief is not queued, because it
+would cost the avatar a turn: the same text (how a chief leads: when handing work to an executor pays
+off, and what a task has to carry) is part of the persona block below, so the avatar's chief is told
+what any chief is, and the persona says what the avatar is for. The pane's agent state carries that it is the avatar's, so a restart, a
 recovery and a harness switch keep it.
 
-**The persona** is plain text: `You are <name>, the avatar agent of this project.`, then the persona of
-the binding. Soyeht adds no other text and no rule; what the avatar does in a project is its own job
-from plain instructions. It reaches the harness by the channel that harness honours, measured per
+**The persona** is plain text: `You are <name>, the avatar agent of this project.`, then the lead text of
+a chief (the one `pane.role.set` queues, `LEAD_PROMPT`), then the persona of the binding, so the
+person's own text comes last and can say otherwise. Soyeht adds no other text and no rule; what the
+avatar does in a project is its own job from plain instructions. It reaches the harness by the channel that harness honours, measured per
 harness in `docs/research/avatar-persona-delivery.md`:
 
 1. an adapter that advertises the ACP `systemPrompt` session capability (an unstable field of the
