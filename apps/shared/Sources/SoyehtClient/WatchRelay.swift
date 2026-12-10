@@ -75,7 +75,12 @@ import SoyehtWatchRelay
     // Another watch became the active one, or this one's session ended: what was queued for the
     // old one is gone with it.
     transport.onDeactivate = { [weak self] in self?.transfers = [] }
+    // The system's list of transfers is empty until its session is activated.
     transfers = transport.outstandingFaceIds
+    transport.onActivate = { [weak self] in
+      guard let self else { return }
+      self.transfers = self.transport.outstandingFaceIds
+    }
     // A watch app installed later is a watch to serve: the list is published to it then.
     transport.onWatchStateChange = { [weak self] in Task { await self?.publishList() } }
     if host != nil { refresh() }

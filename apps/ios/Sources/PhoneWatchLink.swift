@@ -14,6 +14,7 @@ final class PhoneWatchLink: WatchSessionBridge, WatchTransport {
   private var background = UIBackgroundTaskIdentifier.invalid
   var onTransferFinished: (@MainActor (URL) -> Void)?
   var onDeactivate: (@MainActor () -> Void)?
+  var onActivate: (@MainActor () -> Void)?
   var onWatchStateChange: (@MainActor () -> Void)?
 
   var hasWatchApp: Bool {
@@ -62,6 +63,8 @@ final class PhoneWatchLink: WatchSessionBridge, WatchTransport {
     UIApplication.shared.endBackgroundTask(background)
     background = .invalid
   }
+
+  override func sessionActivated() { onActivate?() }
 
   override func sessionDeactivated() { onDeactivate?() }
 

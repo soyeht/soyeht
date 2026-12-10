@@ -313,9 +313,9 @@ stage.
   person stopped is not.
 - **The person.** The system's text input hands the app the person's words; what does not get through (the computer is
   not reachable, the phone does not answer, or no workspace is shown yet) stays on the screen with a button to send it
-  again, and a repeat of the same text keeps its key; it does not follow the person to another workspace. When a list
+  again, and a repeat of the same text keeps its key; it does not follow the person to another workspace, and it stays through a list that is empty (a phone in a pocket) and the one that follows. When a list
   arrives and none is shown, the watch shows the workspace it showed last (kept on the watch) or else the first, and
-  sends `select`. Stop is shown while the avatar speaks or the agent works. A question's buttons are shown only
+  sends `select` (told again on the next beat when the phone did not answer). Stop is shown while the avatar speaks or the agent works. A question's buttons are shown only
   when `ask` is present. The workspaces are a list to pick from.
 - **The face package.** The watch asks for the face of the shown workspace when it does not hold it, checks that the
   SHA-256 of what arrives is the id it asked for, reads the bundle with the limits of section 8 and writes each file only
