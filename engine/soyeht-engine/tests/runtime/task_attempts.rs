@@ -340,19 +340,7 @@ fn undeclared_contract_drift_returns_the_same_attempt_with_a_review_prompt() {
 fn a_reviewer_that_writes_a_sentence_before_its_findings_still_approves() {
     let mut lifecycle = TaskLifecycleRig::new();
     let task = lifecycle.create_and_reserve("narrate before findings", "reserve-narration");
-    let review = lifecycle.executor_request(
-        "task.request_review",
-        &task,
-        json!({"reason":"Ready"}),
-        "request-narrated-review",
-    );
-    let review_task: Task = serde_json::from_value(review["result"]["task"].clone()).unwrap();
-    lifecycle.executor_request(
-        "task.complete",
-        &review_task,
-        json!({"summary":"Narrated","contractChanges":[],"outOfScopeEdits":[]}),
-        "propose-narrated-completion",
-    );
+    lifecycle.request_review_and_complete(&task, "Narrated", "narrated");
 
     let shown = lifecycle.wait_task_state(&task.task_id, "completed");
     assert_eq!(shown["task"]["summary"], "Narrated");
@@ -372,20 +360,7 @@ fn a_diff_larger_than_the_reviewer_prompt_is_cut_and_the_review_still_runs() {
         format!("pub fn calculate(value: u32) -> u32 {{\n{padding}    value + 2\n}}\n"),
     )
     .unwrap();
-    let review = lifecycle.executor_request(
-        "task.request_review",
-        &task,
-        json!({"reason":"Ready"}),
-        "request-large-review",
-    );
-    let review_task: Task = serde_json::from_value(review["result"]["task"].clone()).unwrap();
-    assert_eq!(review_task.state, soyeht_protocol::TaskState::InReview);
-    lifecycle.executor_request(
-        "task.complete",
-        &review_task,
-        json!({"summary":"Large","contractChanges":[],"outOfScopeEdits":[]}),
-        "propose-large-completion",
-    );
+    lifecycle.request_review_and_complete(&task, "Large", "large");
 
     let shown = lifecycle.wait_task_state(&task.task_id, "completed");
     assert_eq!(shown["task"]["summary"], "Large");

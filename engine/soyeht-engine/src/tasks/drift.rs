@@ -397,32 +397,34 @@ mod tests {
         "+x\n".repeat(bytes / 3)
     }
 
-    fn surface_with_patch(name: &str, patch: String) -> ChangedSurface {
-        ChangedSurface {
-            patch,
-            ..surface("engine/src/api.rs", name)
-        }
+    /// The reviewer prompt for one surface per patch, named `function_<n>`.
+    fn prompt_with_patches(task: &Task, patches: Vec<String>) -> Result<String> {
+        let surfaces = patches
+            .into_iter()
+            .enumerate()
+            .map(|(number, patch)| ChangedSurface {
+                patch,
+                ..surface("engine/src/api.rs", &format!("function_{number}"))
+            })
+            .collect();
+        reviewer_prompt(task, &snapshot(surfaces, vec!["engine/src/api.rs"]))
     }
 
     #[test]
     fn a_diff_over_the_prompt_limit_is_cut_to_fit_and_says_where() {
         let task = task_fixture(TaskState::InReview);
-        let revision = snapshot(
-            vec![
-                surface_with_patch("small", "+small body\n".into()),
-                surface_with_patch("large", patch_of(3 * limits::PROMPT_BYTES)),
-            ],
-            vec!["engine/src/api.rs"],
-        );
-
-        let prompt = reviewer_prompt(&task, &revision).unwrap();
+        let prompt = prompt_with_patches(
+            &task,
+            vec!["+small body\n".into(), patch_of(3 * limits::PROMPT_BYTES)],
+        )
+        .unwrap();
 
         assert!(prompt.len() <= limits::PROMPT_BYTES);
         assert!(
             prompt.contains("+small body\n"),
             "a patch that fits is kept whole"
         );
-        assert!(prompt.contains("engine/src/api.rs::large [public_function]"));
+        assert!(prompt.contains("engine/src/api.rs::function_1 [public_function]"));
         assert!(
             prompt.contains(&format!("{TRUNCATED}\n")),
             "the cut patch says it was cut"
@@ -439,28 +441,19 @@ mod tests {
         let mut task = task_fixture(TaskState::InReview);
         task.description = "d".repeat(2 * limits::PROMPT_BYTES);
         task.must_not_change = "m".repeat(2 * limits::PROMPT_BYTES);
-        let revision = snapshot(
-            vec![surface_with_patch("large", patch_of(limits::PROMPT_BYTES))],
-            vec!["engine/src/api.rs"],
-        );
-
-        let prompt = reviewer_prompt(&task, &revision).unwrap();
+        let prompt = prompt_with_patches(&task, vec![patch_of(limits::PROMPT_BYTES)]).unwrap();
 
         assert!(prompt.len() <= limits::PROMPT_BYTES);
-        assert!(prompt.contains("engine/src/api.rs::large [public_function]"));
+        assert!(prompt.contains("engine/src/api.rs::function_0 [public_function]"));
     }
 
     #[test]
     fn more_surfaces_than_a_prompt_can_name_fail_with_that_cause() {
         let task = task_fixture(TaskState::InReview);
-        let surfaces = (0..limits::PROMPT_BYTES / 40)
-            .map(|number| surface_with_patch(&format!("function_{number}"), patch_of(2048)))
-            .collect::<Vec<_>>();
-        let revision = snapshot(surfaces, vec!["engine/src/api.rs"]);
+        let patches = vec![patch_of(2048); limits::PROMPT_BYTES / 40];
 
-        let error = reviewer_prompt(&task, &revision).unwrap_err();
+        let message = prompt_with_patches(&task, patches).unwrap_err().to_string();
 
-        let message = error.to_string();
         assert!(message.contains("changed surfaces"), "{message}");
         assert!(message.contains("split the work"), "{message}");
         assert!(!message.contains("Prompt must contain"), "{message}");
