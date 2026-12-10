@@ -10,6 +10,12 @@ declaring the iPad family or its four orientations:
 bash scripts/check_ios.sh
 ```
 
+The iPhone app embeds the watch app (contract 21), so building it needs the watchOS platform of the Xcode's
+own version (Xcode > Settings > Components, or `xcodebuild -downloadPlatform watchOS`, about 4 GB); without it Xcode
+refuses the scheme with "watchOS must be installed". The script also checks that the watch app is inside the phone's
+app and a companion of it, and `scripts/check_watchos.sh` builds the watch app itself for the watch simulator and both
+device slices and checks that its icon was compiled.
+
 To run in Simulator with Keychain access, use local signing:
 
 ```sh

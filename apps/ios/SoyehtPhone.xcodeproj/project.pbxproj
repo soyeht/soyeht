@@ -534,7 +534,6 @@
 				"CURRENT_PROJECT_VERSION" = "100000";
 				"DEBUG_INFORMATION_FORMAT" = "dwarf";
 				"ENABLE_USER_SCRIPT_SANDBOXING" = "NO";
-				"EXCLUDED_SOURCE_FILE_NAMES[sdk=watchsimulator*]" = "Assets.xcassets";
 				"GENERATE_INFOPLIST_FILE" = "NO";
 				"INFOPLIST_FILE" = "WatchInfo.plist";
 				"LD_RUNPATH_SEARCH_PATHS" = ( "$(inherited)", "@executable_path/Frameworks", );
@@ -564,7 +563,6 @@
 				"CURRENT_PROJECT_VERSION" = "100000";
 				"DEBUG_INFORMATION_FORMAT" = "dwarf";
 				"ENABLE_USER_SCRIPT_SANDBOXING" = "NO";
-				"EXCLUDED_SOURCE_FILE_NAMES[sdk=watchsimulator*]" = "Assets.xcassets";
 				"GENERATE_INFOPLIST_FILE" = "NO";
 				"INFOPLIST_FILE" = "WatchInfo.plist";
 				"LD_RUNPATH_SEARCH_PATHS" = ( "$(inherited)", "@executable_path/Frameworks", );
@@ -615,16 +613,21 @@
 			"target" = "E10000000000000000000100";
 			"targetProxy" = "E10000000000000000000108";
 		};
+		"E1000000000000000000010B" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E10000000000000000000101";
+			"settings" = {
+				"ATTRIBUTES" = ( "RemoveHeadersOnCopy", );
+			};
+		};
 		"E1000000000000000000010A" = {
-			"isa" = "PBXShellScriptBuildPhase";
+			"isa" = "PBXCopyFilesBuildPhase";
 			"buildActionMask" = "2147483647";
-			"files" = ();
-			"inputPaths" = ();
-			"name" = "Embed watch app";
-			"outputPaths" = ();
+			"dstPath" = "$(CONTENTS_FOLDER_PATH)/Watch";
+			"dstSubfolderSpec" = "16";
+			"files" = ( "E1000000000000000000010B", );
+			"name" = "Embed Watch Content";
 			"runOnlyForDeploymentPostprocessing" = "0";
-			"shellPath" = "/bin/sh";
-			"shellScript" = "set -eu\n# The watch app is embedded only when asked (SOYEHT_EMBED_WATCH=YES: the archive of a release, which\n# is built on a host that has the watchOS platform). Xcode refuses to build a scheme that embeds a\n# watch app on a host without it, and a build of the phone's app does not need the watch inside.\n[ \"${SOYEHT_EMBED_WATCH:-NO}\" = YES ] || exit 0\ncase \"$PLATFORM_NAME\" in iphoneos) watch=watchos ;; iphonesimulator) watch=watchsimulator ;; *) exit 0 ;; esac\nsource=\"$BUILD_DIR/$CONFIGURATION-$watch/$PRODUCT_NAME.app\"\ntest -d \"$source\" || { echo \"the watch app is not built: $source\" >&2; exit 1; }\ndestination=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Watch\"\nmkdir -p \"$destination\"\nrsync -a --delete \"$source/\" \"$destination/$PRODUCT_NAME.app/\"\n";
 		};
 		"0A3E27B8CA818264D75C8D81" = {
 			"isa" = "PBXGroup";

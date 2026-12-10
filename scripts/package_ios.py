@@ -145,8 +145,7 @@ def archive_path():
 
 def xcode_settings(made):
     """The shared production settings (`app_build_settings`): an iPhone has one architecture to name."""
-    # The release embeds the watch app (the project does so only when asked: `SOYEHT_EMBED_WATCH`).
-    return {**app_build_settings(made, APP_ID, PRODUCT_NAME), "SOYEHT_EMBED_WATCH": "YES"}
+    return app_build_settings(made, APP_ID, PRODUCT_NAME)
 
 
 def archive_app(made, signing, environment):

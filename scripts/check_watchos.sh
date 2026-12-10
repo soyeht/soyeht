@@ -36,10 +36,9 @@ done
 # watch simulator, unsigned. A target build with `-sdk` is used for the reason above: a destination
 # needs a platform component that a SDK on disk does not make true. The build must leave a binary of
 # the slice it was asked for: a project whose target holds no phase builds nothing and still succeeds.
-# The asset catalog (the app's icon) is left out of these builds: the watch's asset compiler wants a
-# simulator runtime of the SDK's own version, which a host that has the SDK may not have (the project
-# leaves it out of the simulator's build for the same reason), and the iPhone app's archive, which
-# the release builds on a host that has it, compiles it.
+# The asset catalog, with the app's icon, is compiled in these builds: the watch's asset compiler wants a
+# simulator runtime of the SDK's own version (Xcode > Settings > Components, or
+# `xcodebuild -downloadPlatform watchOS`), which the check below proves by finding the icon in the app.
 packages="$repo_root/.cache/apple-packages"
 for slice in "watchos arm64" "watchos arm64_32" "watchsimulator arm64"; do
     read -r sdk_name arch <<<"$slice"
@@ -48,9 +47,10 @@ for slice in "watchos arm64" "watchos arm64_32" "watchsimulator arm64"; do
     xcodebuild -project "$repo_root/apps/ios/SoyehtPhone.xcodeproj" -target SoyehtWatch -sdk "$sdk_name" \
         -configuration Release -skipPackagePluginValidation -clonedSourcePackagesDirPath "$packages" \
         SYMROOT="$work/Products" OBJROOT="$work/Intermediates" ARCHS="$arch" ONLY_ACTIVE_ARCH=NO \
-        CODE_SIGNING_ALLOWED=NO EXCLUDED_SOURCE_FILE_NAMES=Assets.xcassets build
+        CODE_SIGNING_ALLOWED=NO build
     app="$(find "$work/Products" -maxdepth 2 -name '*.app' -type d | head -1)"
     binary="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+    [[ -f "$app/Assets.car" ]] || { echo "check_watchos: the watch app has no compiled asset catalog (its icon) for $slice" >&2; exit 1; }
     [[ -f "$binary" ]] || { echo "check_watchos: the watch app has no binary for $slice" >&2; exit 1; }
     [[ "$(lipo -archs "$binary")" == "$arch" ]] || {
         echo "check_watchos: the watch app is not built for $arch (it is $(lipo -archs "$binary"))" >&2

@@ -23,22 +23,6 @@ xcodebuild -project apps/ios/SoyehtPhone.xcodeproj -scheme SoyehtPhone \
     -skipPackagePluginValidation \
     "SOYEHT_PACKAGES=$PACKAGES" "${SIGNING[@]}" build
 
-# The app of a release carries the watch app (contract 21): the build that embeds it, which the
-# project does only when asked, must leave it inside the phone's app, as a companion of it.
-if [[ "$DESTINATION" == 'generic/platform=iOS Simulator' ]]; then
-    xcodebuild -project apps/ios/SoyehtPhone.xcodeproj -scheme SoyehtPhone \
-        -configuration Debug -destination "$DESTINATION" \
-        -derivedDataPath "$DERIVED" -clonedSourcePackagesDirPath "$PACKAGES" \
-        -skipPackagePluginValidation \
-        "SOYEHT_PACKAGES=$PACKAGES" SOYEHT_EMBED_WATCH=YES "${SIGNING[@]}" build
-    WATCH="$DERIVED/Build/Products/Debug-iphonesimulator/Soyeht Dev.app/Watch/Soyeht Dev.app"
-    [[ "$(plutil -extract WKCompanionAppBundleIdentifier raw -o - "$WATCH/Info.plist")" == \
-        "$(plutil -extract CFBundleIdentifier raw -o - "$WATCH/../../Info.plist")" ]] || {
-        echo 'check_ios: the app must carry the watch app, a companion of it' >&2
-        exit 1
-    }
-fi
-
 # The generic destination builds the one binary iPhone and iPad share. Fail if the built
 # app stops declaring the iPad family or the iPad orientations that multitasking needs.
 PLATFORM=iphonesimulator
@@ -52,6 +36,16 @@ INFO="$DERIVED/Build/Products/Debug-$PLATFORM/Soyeht Dev.app/Info.plist"
     echo 'check_ios: iPad must support all four orientations' >&2
     exit 1
 }
+
+# The phone's app carries the watch app (contract 21), a companion of it.
+if [[ "$PLATFORM" == iphonesimulator ]]; then
+    WATCH="$(dirname "$INFO")/Watch/Soyeht Dev.app"
+    [[ "$(plutil -extract WKCompanionAppBundleIdentifier raw -o - "$WATCH/Info.plist")" == \
+        "$(plutil -extract CFBundleIdentifier raw -o - "$INFO")" ]] || {
+        echo 'check_ios: the app must carry the watch app, a companion of it' >&2
+        exit 1
+    }
+fi
 
 # The store needs the privacy manifest in the app and the export-compliance answer in Info.plist.
 APP=$(dirname "$INFO")

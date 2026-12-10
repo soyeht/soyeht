@@ -68,7 +68,6 @@ class BuildTests(unittest.TestCase):
         # which `test_package_mac.py` holds; what the iPhone owns is its own identifier.
         settings = package_ios.xcode_settings(package_ios.release.current())
         self.assertEqual(settings["SOYEHT_APP_BUNDLE_ID"], PROFILES["prod"]["appIds"]["ios"])
-        self.assertEqual(settings["SOYEHT_EMBED_WATCH"], "YES", "the release carries the watch app")
 
     def test_the_dev_identifier_of_the_project_is_the_one_of_the_profile(self):
         project = (package_ios.ROOT / "apps/ios/SoyehtPhone.xcodeproj/project.pbxproj").read_text()
