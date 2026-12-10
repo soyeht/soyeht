@@ -51,6 +51,7 @@ icons! {
     Plus => "plus",
     Mic => "mic",
     Volume => "volume-2",
+    Sliders => "sliders-horizontal",
     VolumeOff => "volume-x",
     ArrowUp => "arrow-up",
     ChevronDown => "chevron-down",

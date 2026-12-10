@@ -16,8 +16,20 @@ final class PhoneModel {
   /// A pane a tapped notification asked to show; cleared once it is on screen.
   var requestedPaneId: String?
   @ObservationIgnored let push = PhonePush()
+  /// The phone's side of the watch relay (contract 21); it serves whichever client is current.
+  @ObservationIgnored let watch = WatchRelay(transport: PhoneWatchLink())
   @ObservationIgnored private var pairTask: Task<Void, Never>?
   @ObservationIgnored private var loaded = false
+
+  init() {
+    // A message of a watch may start the app with no screen (or find it in the background): the
+    // engine client is resumed for it, and let go again when the last watch is gone and the app
+    // is still in the background (contract 21 section 11).
+    watch.wake = { [weak self] in self?.resume() }
+    watch.onIdle = { [weak self] in
+      if UIApplication.shared.applicationState == .background { self?.client?.stop() }
+    }
+  }
 
   func resume() {
     if !loaded {
@@ -25,6 +37,7 @@ final class PhoneModel {
         if let saved = try CredentialVault.load() {
           credential = saved
           client = EngineClient(credential: saved)
+          watch.attach(client)
         }
         loaded = true
       } catch { problem = error.localizedDescription }
@@ -68,6 +81,7 @@ final class PhoneModel {
         client?.stop()
         credential = paired
         client = EngineClient(credential: paired)
+        watch.attach(client)
         self.pairing = nil
         client?.start()
       } catch is CancellationError { self.pairing = nil } catch {
@@ -107,6 +121,7 @@ final class PhoneModel {
         }
       }
       client = nil
+      watch.attach(nil)
     } catch { problem = error.localizedDescription }
   }
 }

@@ -1,6 +1,8 @@
 import Foundation
 import SoyehtAvatar
 import SoyehtProtocol
+import SoyehtVoice
+import SoyehtWatchRelay
 
 /// What an avatar pane needs to talk: the catalogues of the voice loop and where the faces are.
 /// The app installs the catalogues once at launch, as it does the dictation engines (the ones
@@ -51,15 +53,26 @@ import SoyehtProtocol
     options.language =
       binding?.hearing?.language ?? engine.languageTag(for: recognizers.language.id)
     options.vocabulary = engine.usesVocabulary ? recognizers.vocabulary.phrases : []
-    options.voice = SpeechSynthesisOptions(
-      voice: voice?.voiceId, language: binding?.hearing?.language)
+    let (synthesizer, voiceOptions) = speech(binding: binding, voice: voice)
+    options.voice = voiceOptions
+    return VoiceLoopController(
+      audio: VoiceAudioSession(), recognizer: { engine.make() }, synthesizer: synthesizer,
+      activity: Self.best(of: activity) ?? EnergyVoiceActivity(),
+      endOfTurn: Self.best(of: endOfTurn) ?? SilenceEndOfTurn(), options: options)
+  }
+
+  /// The voice an avatar speaks with, and what an utterance needs besides its text: the provider
+  /// the voice names when this device has it, else the entry that needs nothing installed.
+  func speech(binding: AvatarBinding?, voice: AvatarVoice?) -> (
+    any SpeechSynthesizing, SpeechSynthesisOptions
+  ) {
     let provider = voice.flatMap { speechProvider(id: $0.providerId) } ?? synthesis.fallback
     // The voice's model is held in memory only from the first loop that uses it.
     models.store(.voice, provider.id)?.loadIfInstalled()
-    return VoiceLoopController(
-      audio: VoiceAudioSession(), recognizer: { engine.make() }, synthesizer: provider.make(),
-      activity: Self.best(of: activity) ?? EnergyVoiceActivity(),
-      endOfTurn: Self.best(of: endOfTurn) ?? SilenceEndOfTurn(), options: options)
+    return (
+      provider.make(),
+      SpeechSynthesisOptions(voice: voice?.voiceId, language: binding?.hearing?.language)
+    )
   }
 
   private func recognizer(named id: String?) -> DictationEngine {
@@ -102,4 +115,8 @@ public struct AvatarFaces: Sendable {
         FileManager.default.fileExists(atPath: $0.appending(path: AvatarPackageFetch.document).path)
       }
   }
+}
+
+extension AvatarFaces: WatchFaceSource {
+  public func faceFolder(for avatarId: String) -> URL? { folder(for: avatarId) }
 }

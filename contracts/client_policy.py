@@ -81,6 +81,7 @@ SCALAR_GROUPS = (
     "packageFetch",
     "editor",
     "voice",
+    "watch",
 )
 
 

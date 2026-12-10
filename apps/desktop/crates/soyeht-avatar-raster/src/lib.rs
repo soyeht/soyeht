@@ -9,7 +9,8 @@
 //!
 //! - `art`: a package folder, validated and decoded into an `Avatar`;
 //! - `raster`: a frame, composed at the size of the picture and read through the pose;
-//! - `pace`: how often to draw and at what size, from what the last frames cost.
+//! - `pace`: how often to draw and at what size, from what the last frames cost;
+//! - `redraw`: whether a frame the runtime stepped is drawn at all.
 //!
 //! The mouth is never a choice between pictures: the rasteriser draws the mesh at the geometry
 //! the morph weights blend, so exactly one mouth is on screen in every frame.
@@ -19,6 +20,7 @@ mod art;
 mod pace;
 mod pixmap;
 mod raster;
+mod redraw;
 mod resample;
 #[cfg(test)]
 mod tests;
@@ -28,3 +30,4 @@ pub use art::{Avatar, LoadError, load_folder};
 pub use pace::{NARROWEST, Pace, Pacer, WIDEST};
 pub use pixmap::Pixmap;
 pub use raster::{Picture, Rasteriser};
+pub use redraw::Redraw;

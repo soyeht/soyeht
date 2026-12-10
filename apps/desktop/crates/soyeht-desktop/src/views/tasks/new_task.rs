@@ -7,10 +7,11 @@ use crate::{
     tasks_ui::NewChoice,
     theme::{Palette, desktop, layout, pane_interior, space, type_scale},
     views::{
+        form_fields::{editor, label, single_line},
         menus,
         prelude::*,
         sheet,
-        ui::{close_button, field_well, option_pill, switch},
+        ui::{close_button, option_pill, switch},
     },
 };
 use gpui::Entity;
@@ -25,32 +26,6 @@ const WHO_WILL_RUN: &str = "WHO WILL RUN";
 const USE_DEFAULT: &str = "Use workspace default";
 const CREATE_IN_LIST: &str = "Create in list";
 const CREATE_AND_DISPATCH: &str = "Create and dispatch";
-
-fn label(palette: &Palette, text: &str) -> gpui::Div {
-    chrome_text(FontWeight::BOLD, type_scale::SMALL)
-        .text_color(rgb(palette.muted))
-        .child(SharedString::from(text.to_owned()))
-}
-
-/// A text area in a well, over its label.
-fn editor(
-    palette: &Palette,
-    title: &str,
-    field: &Entity<crate::composer_field::ComposerField>,
-    height: f32,
-) -> gpui::Div {
-    column()
-        .gap(px(space::X8))
-        .child(label(palette, title))
-        .child(
-            field_well(palette, field, height)
-                .px(px(space::X10))
-                .py(px(space::X8))
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(type_scale::CAPTION))
-                .child(field.clone()),
-        )
-}
 
 impl Workbench {
     pub(super) fn new_task_sheet(
@@ -375,15 +350,7 @@ fn fields_section(
             column()
                 .gap(px(space::X8))
                 .child(label(palette, "TITLE \u{b7} REQUIRED"))
-                .child(
-                    field_well(palette, &fields.0, layout::TASK_FIELD_HEIGHT)
-                        .px(px(space::X14))
-                        .flex()
-                        .items_center()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(type_scale::LABEL))
-                        .child(fields.0.clone()),
-                ),
+                .child(single_line(palette, &fields.0)),
         )
         .child(editor(
             palette,

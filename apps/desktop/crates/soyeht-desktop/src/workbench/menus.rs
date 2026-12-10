@@ -10,6 +10,7 @@ impl Workbench {
         if self.menus.toggle(menu.clone(), Instant::now()) {
             // The popup of another control is measured again.
             crate::views::menus::control_forgotten(cx);
+            self.forget_cloud_forms_when_prefs_closed();
             if self.menus.is_open(&menu) {
                 match &menu {
                     Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
@@ -23,7 +24,16 @@ impl Workbench {
 
     pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.menus.close() {
+            self.forget_cloud_forms_when_prefs_closed();
             cx.notify();
+        }
+    }
+
+    /// Preferences are not open: what the cloud provider forms hold (a typed key and its undo history,
+    /// a button armed for a second press) goes with them.
+    fn forget_cloud_forms_when_prefs_closed(&mut self) {
+        if !self.prefs_open() {
+            self.prefs.cloud = crate::cloud_form::CloudUi::default();
         }
     }
 
@@ -35,6 +45,7 @@ impl Workbench {
             return;
         }
         if self.menus.dismiss(Instant::now()) {
+            self.forget_cloud_forms_when_prefs_closed();
             cx.notify();
         }
     }

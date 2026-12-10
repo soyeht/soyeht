@@ -178,6 +178,23 @@ fn with_conversation(
     cx.notify();
 }
 
+/// The settings button of the strip: the avatar screen of the pane's workspace.
+pub(crate) fn open_avatar_settings_of(
+    wb: &mut Workbench,
+    pane_id: &str,
+    cx: &mut Context<Workbench>,
+) {
+    let workspace = wb
+        .state
+        .panes()
+        .iter()
+        .find(|pane| pane.pane_id == pane_id)
+        .map(|pane| pane.workspace_id.clone());
+    if let Some(workspace_id) = workspace {
+        crate::avatar_settings_ui::open(wb, &workspace_id, cx);
+    }
+}
+
 /// The microphone button.
 pub(crate) fn toggle_avatar_voice(wb: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
     with_conversation(wb, pane_id, cx, Conversation::toggle_voice);

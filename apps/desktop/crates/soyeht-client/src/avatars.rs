@@ -68,25 +68,51 @@ impl Avatars {
             return;
         }
         if let Some(avatar) = event.avatar {
-            match self
-                .avatars
-                .iter_mut()
-                .find(|known| known.avatar_id == avatar.avatar_id)
-            {
-                Some(known) => *known = avatar,
-                None => self.avatars.push(avatar),
-            }
+            self.record_avatar(avatar);
         }
-        // A binding replaces the one held only when its revision is higher: an event replayed
-        // late must not undo what the client has read since.
-        if let Some(binding) = event.binding
-            && self
-                .bindings
-                .get(&binding.workspace_id)
-                .is_none_or(|held| revision_exceeds(&binding.revision, &held.revision))
+        if let Some(binding) = event.binding {
+            self.record_binding(binding);
+        }
+    }
+
+    /// An avatar the engine answered a call with, or announced: it replaces the one held.
+    pub fn record_avatar(&mut self, avatar: Avatar) {
+        match self
+            .avatars
+            .iter_mut()
+            .find(|known| known.avatar_id == avatar.avatar_id)
+        {
+            Some(known) => *known = avatar,
+            None => self.avatars.push(avatar),
+        }
+    }
+
+    /// A binding replaces the one held only when its revision is higher: an event replayed late
+    /// must not undo what the client has read since.
+    pub fn record_binding(&mut self, binding: AvatarBinding) {
+        if self
+            .bindings
+            .get(&binding.workspace_id)
+            .is_none_or(|held| revision_exceeds(&binding.revision, &held.revision))
         {
             self.bindings.insert(binding.workspace_id.clone(), binding);
         }
+    }
+
+    /// Every avatar of the library, oldest first.
+    pub fn library(&self) -> &[Avatar] {
+        &self.avatars
+    }
+
+    pub fn avatar(&self, avatar_id: &str) -> Option<&Avatar> {
+        self.avatars
+            .iter()
+            .find(|avatar| avatar.avatar_id == avatar_id)
+    }
+
+    /// The binding of `workspace_id`, whatever pane shows it.
+    pub fn binding_for(&self, workspace_id: &str) -> Option<&AvatarBinding> {
+        self.bindings.get(workspace_id)
     }
 
     /// What a voice session of the avatar behind `pane` is made from: the speech-to-text provider
@@ -178,19 +204,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn avatar(id: &str, name: &str) -> Avatar {
-        serde_json::from_value(json!({"avatarId": id, "name": name, "kind": "uploaded",
-            "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z"}))
-        .unwrap()
-    }
-
-    fn binding(revision: &str, persona: &str) -> AvatarBinding {
-        serde_json::from_value(
-            json!({"workspaceId": "w", "avatarId": "a1", "harness": "claude",
-            "persona": persona, "revision": revision}),
-        )
-        .unwrap()
-    }
+    use crate::testing::{avatar, binding};
 
     fn event(
         id: &str,
