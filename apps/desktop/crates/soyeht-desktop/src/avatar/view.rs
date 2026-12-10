@@ -5,7 +5,9 @@
 //! picture drawn **on the background executor**; the finished picture is assigned, and painted, on
 //! the main thread. The pace is that of `Pacer`: 30 pictures a second, 60 while the avatar
 //! speaks, and a picture that is narrower for a while after a frame that cost too much of the
-//! drawing thread's processor time. The stage draws only while it is painted: a window that is
+//! drawing thread's processor time. The runtime is stepped at that pace, but a picture is drawn
+//! only for a step that changes something a person can see (`Redraw`): the sway of the head
+//! and the breath are drawn 15 times a second, a blink, a glance or a word at the step it begins. The stage draws only while it is painted: a window that is
 //! hidden or minimised stops asking for frames, and the timer that wakes the stage ends with it.
 
 use crate::{
@@ -17,7 +19,7 @@ use gpui::{
     div, point, px, rgb, size,
 };
 use soyeht_avatar::{Audio, Frame, Runtime, State, Tune};
-use soyeht_avatar_raster::{Avatar, Pace, Pacer, Rasteriser};
+use soyeht_avatar_raster::{Avatar, Pace, Pacer, Rasteriser, Redraw};
 use soyeht_platform::cpu::thread_time;
 use std::{
     sync::Arc,
@@ -64,6 +66,9 @@ struct Finished {
     height: u32,
     bgra: Vec<u8>,
     pace: Pace,
+    /// The steps of the runtime this picture stands for: its own and the ones before it that were
+    /// not drawn.
+    steps: u32,
     /// The processor time of the drawing thread, or the time on the clock where the system does
     /// not give it.
     cost: Duration,
@@ -77,6 +82,10 @@ pub struct AvatarStage {
     runtime: Runtime,
     driver: Box<dyn Driver>,
     pacer: Pacer,
+    /// Which of the stepped frames are drawn: a step that changes nothing a person can see is not.
+    redraw: Redraw,
+    /// The steps since the last picture was started that were not drawn.
+    skipped: u32,
     /// When the last step of the runtime was.
     last_step: Option<Instant>,
     /// When the next picture is to be started.
@@ -108,6 +117,8 @@ impl AvatarStage {
             avatar,
             driver: Box::new(driver),
             pacer: Pacer::default(),
+            redraw: Redraw::default(),
+            skipped: 0,
             last_step: None,
             due: Instant::now(),
             painted: None,
@@ -118,8 +129,9 @@ impl AvatarStage {
         }
     }
 
-    /// Steps the runtime by the time since the last step and asks the driver what it does.
-    fn next_frame(&mut self, now: Instant) -> (Frame, bool) {
+    /// Steps the runtime by the time since the last step and asks the driver what it does. The
+    /// last number is the step, in seconds.
+    fn next_frame(&mut self, now: Instant) -> (Frame, bool, f64) {
         let step = self.last_step.replace(now).map_or(FIRST_STEP, |last| {
             now.duration_since(last)
                 .as_secs_f64()
@@ -127,7 +139,7 @@ impl AvatarStage {
         });
         let Drive { state, audio } = self.driver.drive(step);
         let speaking = state == State::Speaking || audio.is_some();
-        (self.runtime.step(step, state, audio), speaking)
+        (self.runtime.step(step, state, audio), speaking, step)
     }
 
     /// Starts the next picture if it is due and none is being drawn, or sets a timer for when it
@@ -142,10 +154,21 @@ impl AvatarStage {
             self.wake_at(self.due - now, cx);
             return;
         }
-        let (frame, speaking) = self.next_frame(now);
+        let (frame, speaking, step) = self.next_frame(now);
         let across = (f32::from(shown.size.width) * scale).ceil() as u32;
         let pace = self.pacer.next(across, speaking);
         self.due = now + pace.interval;
+        if !self.redraw.needs_picture(&frame, step) {
+            // Nothing a person can see changed: the runtime was stepped, no picture is drawn.
+            // The stage is still notified when the timer ends, so the window paints the picture it
+            // has again and `painted` stays fresh: what a skipped step saves here is the drawing
+            // and the upload of a picture, not the repaint.
+            self.skipped += 1;
+            self.wake_at(pace.interval, cx);
+            return;
+        }
+        let steps = self.skipped + 1;
+        self.skipped = 0;
         let Some(mut raster) = self.raster.take() else {
             return;
         };
@@ -162,6 +185,7 @@ impl AvatarStage {
                 height,
                 bgra,
                 pace,
+                steps,
                 cost,
             };
             (raster, finished)
@@ -170,7 +194,9 @@ impl AvatarStage {
             let (raster, finished) = drawing.await;
             let landed = this.update(cx, |stage, cx| {
                 stage.raster = Some(raster);
-                stage.pacer.record(finished.pace, finished.cost);
+                stage
+                    .pacer
+                    .record(finished.pace, finished.cost, finished.steps);
                 stage.finished = Some(finished);
                 cx.notify();
             });

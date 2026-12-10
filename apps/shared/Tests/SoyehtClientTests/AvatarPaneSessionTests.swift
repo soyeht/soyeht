@@ -6,7 +6,7 @@ import Testing
 @testable import SoyehtClient
 @testable import SoyehtVoice
 
-@MainActor @Observable private final class FakeHost: AvatarPaneHost {
+@MainActor @Observable final class AvatarPaneFakeHost: AvatarPaneHost {
   var messages: [TranscriptMessage] = []
   var active: String?
   var epoch = AvatarReadEpoch()
@@ -17,6 +17,11 @@ import Testing
   /// Whether a read of the pane lands.
   @ObservationIgnored var refreshLands = true
   @ObservationIgnored var refusal: (any Error)?
+  // What the watch relay asks of it besides (`WatchRelayTests`).
+  var online = true
+  var permission: PermissionRequest?
+  @ObservationIgnored var answers: [String] = []
+  @ObservationIgnored var avatarSession: AvatarPaneSession?
 
   func transcript(of paneId: String) -> [TranscriptMessage] { messages }
   func activePrompt(of paneId: String) -> String? { active }
@@ -48,7 +53,7 @@ private struct Refused: LocalizedError {
 }
 
 @MainActor private final class Bench {
-  let host = FakeHost()
+  let host = AvatarPaneFakeHost()
   let audio = FakeAudio()
   let recognizer = LoopFakeRecognizer()
   let voice = FakeVoice()
