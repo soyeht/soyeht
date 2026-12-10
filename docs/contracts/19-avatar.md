@@ -212,7 +212,7 @@ result with the avatar.
 `failed` when it is another. A `failed` build has `failure`, a stable kind and never a message: the program's own `missing_frame`,
 `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`,
 `out_not_empty`, `model_missing`, `model_checksum`,
-`model_download`, `package`, `picture`, `runtime`, `unsupported` (no ONNX Runtime is pinned for the system) and `io` (`soyeht_avatar_build::Error::KINDS`), and the
+`model_download`, `package`, `picture`, `runtime`, `unsupported` (no ONNX Runtime is pinned for the system) and `io` (`programFailures` of `x-avatarBuild`), and the
 engine's `build_program_missing`, `build_failed` (anything else the program says), `timed_out` and
 `interrupted`. A package whose read-back or hash does not check out is `package`. A `ready` build has `packageHash` and `files`.
 
