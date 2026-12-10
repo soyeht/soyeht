@@ -204,10 +204,11 @@ impl ListLock {
             soyeht_platform::log::event("voice.cloud_providers_not_locked", &[("kind", kind)]);
             NotLocked::Failed
         };
-        let failed_with = |kind: &'static str, error: &std::io::Error| {
+        // `failure_with` adds the io kind as `kind`, so the step is a field of its own.
+        let failed_with = |step: &'static str, error: &std::io::Error| {
             soyeht_platform::log::failure_with(
                 "voice.cloud_providers_not_locked",
-                &[("kind", kind)],
+                &[("step", step)],
                 error,
             );
             NotLocked::Failed

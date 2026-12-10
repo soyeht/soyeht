@@ -200,7 +200,7 @@ pub enum FileLock {
 }
 
 /// Tries once, with no waiting, to take the exclusive lock of `file`. The one place that tells a file
-/// system with no locks from a failure: `ErrorKind::Unsupported`, and on Unix `ENOLCK` too (Linux `flock`
+/// system with no locks from a failure: `ErrorKind::Unsupported`, and on Unix `ENOLCK` and `ENOTSUP` too (Linux `flock`
 /// on a network file system with no lock manager says that, which Rust reads as an uncategorized error).
 pub fn try_lock_file(file: &File) -> io::Result<FileLock> {
     match system::try_lock(file) {
@@ -212,8 +212,13 @@ pub fn try_lock_file(file: &File) -> io::Result<FileLock> {
 }
 
 fn has_no_locks(error: &io::Error) -> bool {
+    // Unix says "no locks" with ENOLCK (Linux `flock` on a network share with no lock manager) or, on macOS,
+    // ENOTSUP; Rust files them under no kind of their own.
     #[cfg(unix)]
-    if error.raw_os_error() == Some(libc::ENOLCK) {
+    if matches!(
+        error.raw_os_error(),
+        Some(code) if code == libc::ENOLCK || code == libc::ENOTSUP || code == libc::EOPNOTSUPP
+    ) {
         return true;
     }
     error.kind() == io::ErrorKind::Unsupported
@@ -402,13 +407,16 @@ mod tests {
         assert_eq!(try_lock_file(&second).unwrap(), FileLock::Held);
         drop(first);
         assert_eq!(try_lock_file(&second).unwrap(), FileLock::Taken);
-        // What says "no locks": the kind, and on Unix ENOLCK, which Rust files under no kind of its own.
+        // What says "no locks": the kind, and on Unix ENOLCK and ENOTSUP, which Rust files under no kind of its own.
         assert!(has_no_locks(&io::Error::from(io::ErrorKind::Unsupported)));
         #[cfg(unix)]
         {
             let enolck = io::Error::from_raw_os_error(libc::ENOLCK);
             assert_ne!(enolck.kind(), io::ErrorKind::Unsupported);
             assert!(has_no_locks(&enolck));
+            for code in [libc::ENOTSUP, libc::EOPNOTSUPP] {
+                assert!(has_no_locks(&io::Error::from_raw_os_error(code)));
+            }
         }
         assert!(!has_no_locks(&io::Error::from(
             io::ErrorKind::PermissionDenied
