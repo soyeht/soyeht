@@ -107,12 +107,13 @@ pub fn read_regular_held_under(
     read_regular(root, relative, limit, system::open_regular_held)
 }
 
-fn read_regular(
+/// The regular file at the plain relative path `relative` under `root`, opened with `open` after
+/// no component of the path was found to be a link.
+fn open_regular_under(
     root: &Path,
     relative: &Path,
-    limit: u64,
     open: fn(&Path) -> io::Result<File>,
-) -> io::Result<(File, Vec<u8>)> {
+) -> io::Result<File> {
     use std::path::Component;
     let refuse = |kind| Err(io::Error::from(kind));
     let mut path = root.to_path_buf();
@@ -133,12 +134,46 @@ fn read_regular(
     if !file.metadata()?.is_file() {
         return refuse(io::ErrorKind::InvalidData);
     }
+    Ok(file)
+}
+
+fn read_regular(
+    root: &Path,
+    relative: &Path,
+    limit: u64,
+    open: fn(&Path) -> io::Result<File>,
+) -> io::Result<(File, Vec<u8>)> {
+    let file = open_regular_under(root, relative, open)?;
     let mut bytes = Vec::new();
     (&file).take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return refuse(io::ErrorKind::InvalidData);
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
     Ok((file, bytes))
+}
+
+/// At most `length` bytes of a regular file from `offset`, and the size of the file: the checks of
+/// [`read_regular_under`], without reading the rest of the file. A file larger than `limit` is
+/// [`io::ErrorKind::InvalidData`]; an `offset` at or past the end gives no bytes.
+pub fn read_regular_range_under(
+    root: &Path,
+    relative: &Path,
+    offset: u64,
+    length: u64,
+    limit: u64,
+) -> io::Result<(u64, Vec<u8>)> {
+    use std::io::{Seek as _, SeekFrom};
+    let mut file = open_regular_under(root, relative, system::open_regular)?;
+    let size = file.metadata()?.len();
+    if size > limit {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+    let mut bytes = Vec::new();
+    if offset < size {
+        file.seek(SeekFrom::Start(offset))?;
+        (&file).take(length).read_to_end(&mut bytes)?;
+    }
+    Ok((size, bytes))
 }
 
 /// The canonical form of `path`, as [`std::fs::canonicalize`] gives it, written the way a

@@ -16,6 +16,7 @@ soyeht-onnx-runtime = { path = "../soyeht-onnx-runtime" }
 soyeht-platform = { path = "../soyeht-platform" }
 
 [dev-dependencies]
+soyeht-protocol = { path = "../soyeht-protocol" }
 soyeht-platform = { path = "../soyeht-platform", features = ["test-support"] }
 
 [lints]

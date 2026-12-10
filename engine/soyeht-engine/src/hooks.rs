@@ -57,8 +57,8 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// The program that builds an avatar's package, in place of the `soyeht` command line the engine
-    /// starts. A test uses one that makes a package of a few bytes, or fails on demand.
+    /// The program that builds an avatar's package, in place of `soyeht-avatar-build`, which the
+    /// engine starts. A test uses one that makes a package of a few bytes, or fails on demand.
     fn avatar_builder(&self) -> Option<Arc<dyn crate::avatar_builder::AvatarBuilder>> {
         None
     }

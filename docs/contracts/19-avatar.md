@@ -231,8 +231,9 @@ avatar when it is deleted.
   folder and a person starts the engine's build). `framesFolder` is an absolute path that is a folder, or
   `invalid_params`; an unknown avatar is `not_found`; a build while any build is running (the engine builds one avatar at a time) is
   `pane_busy`, as is `avatar.delete` of the avatar being built. The build runs as a background job of its own, never under the Core lock, in the
-  `soyeht` program that is next to the engine (a program that is not there fails the build with
-  `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds.
+  `soyeht-avatar-build` program that is next to the engine (a program that is not there fails the build with
+  `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds. There is no
+  cancel: a build that hangs keeps the slot, and blocks deleting its avatar, until that deadline.
   The result and the end of the build are `avatar.changed` events; a build can be started again whatever
   its state but `building`, and a build that starts removes the package of the one before, so a build that fails leaves
   none.
