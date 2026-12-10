@@ -26,6 +26,7 @@ mod chunker;
 mod config;
 mod conversation;
 mod front_end;
+mod guidance;
 mod heard;
 mod held_back;
 mod interruption;
@@ -47,6 +48,7 @@ pub use front_end::{
     SAMPLE_RATE, SilenceEndOfTurn, TURN_WINDOW_SAMPLES, VoiceActivity, checked_probability,
     pad_turn_window, rms, speech_level,
 };
+pub use guidance::{Help, Remedy, System};
 pub use heard::{WordTiming, heard_text};
 pub use machine::{
     VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase, VoiceTurnState,
@@ -56,7 +58,7 @@ pub use reply_feed::{ReplyFeed, ReplyUpdate};
 pub use speech_text::speakable;
 pub use voice_loop::{
     AudioError, Authorization, CancelToken, LoopSession, LoopStatus, MicSink, Microphone,
-    PlaybackDone, RecognitionSink, RefusedSession, Speaker, SpeechError, SpeechEvent,
+    PlaybackDone, RecognitionSink, RefusedSession, SetupFailure, Speaker, SpeechError, SpeechEvent,
     SpeechRecognizer, SpeechRecognizing, SpeechSession, SpeechSynthesizing, SynthesizedSpeech,
     VoiceHooks, VoiceLoop, VoiceLoopError, VoiceLoopOptions, VoicePorts, VoiceTurn,
 };
