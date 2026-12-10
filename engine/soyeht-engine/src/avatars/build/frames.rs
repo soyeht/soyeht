@@ -4,9 +4,8 @@
 //! which talks to the provider (a local ComfyUI, or a cloud service with the key kept on this
 //! computer) through the bounded runner; the engine only orders the edits and counts them.
 
-use super::cli::{CliBuilder, run_program};
+use super::cli::{CliBuilder, program, run_program, within};
 use crate::{
-    agents::mcp::sibling_executable,
     avatar_builder::{Framed, FramesJob, Installed, Step},
     immutable_file::hex_digest,
 };
@@ -25,14 +24,29 @@ const OUTPUT_BYTES: usize = 256 * 1024;
 /// continuous mouth (`docs/avatar-build.md`).
 const NOT_READ_GROUP: &str = "resting";
 
-/// The ids of the frames the package reads, from `soyeht avatar frames`, in its order.
+/// Whether `id` is safe to name a file in the frames folder: the program's word is joined into a
+/// path, so it holds nothing but letters, digits, `_` and `-`.
+fn plain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The ids of the frames the package reads, from `soyeht avatar frames`, in its order; a list with an
+/// id that is not plain is not the frames.
 fn frame_ids(stdout: &[u8]) -> Option<Vec<String>> {
     let value: Value = serde_json::from_slice(stdout).ok()?;
     let ids: Vec<String> = value["frames"]
         .as_array()?
         .iter()
         .filter(|frame| frame["group"] != NOT_READ_GROUP)
-        .map(|frame| frame["id"].as_str().map(str::to_owned))
+        .map(|frame| {
+            frame["id"]
+                .as_str()
+                .filter(|id| plain_id(id))
+                .map(str::to_owned)
+        })
         .collect::<Option<_>>()?;
     (!ids.is_empty()).then_some(ids)
 }
@@ -59,34 +73,24 @@ pub(super) fn seed_of(key: &str, frame: &str, attempt: u32) -> u64 {
     u64::from_str_radix(&digest[..8], 16).unwrap_or(1)
 }
 
-/// The `soyeht` program: next to the engine.
-fn program() -> Option<PathBuf> {
-    match sibling_executable("soyeht") {
-        Ok(path) if path.is_file() => Some(path),
-        Ok(_) => None,
-        Err(error) => {
-            log::failure("engine.avatar_frame_program_unknown", &error);
-            None
-        }
-    }
-}
-
 impl CliBuilder {
     fn frame_program(&self) -> std::result::Result<PathBuf, &'static str> {
         self.frames_program
             .clone()
-            .or_else(program)
+            .or_else(|| program("soyeht"))
             .ok_or("build_program_missing")
     }
 
-    /// `soyeht --data-dir DIR avatar WORDS`, which runs for `limits` and says what `read` makes of it.
+    /// `soyeht --data-dir DIR avatar WORDS`, which runs for `deadline` (less when the job's own time
+    /// is nearly over) and says what `read` makes of it.
     fn ask<T>(
         &self,
         job: &FramesJob,
         words: &[&str],
-        limits: Limits,
+        deadline: Duration,
         read: impl FnOnce(&[u8]) -> Option<T>,
     ) -> std::result::Result<T, &'static str> {
+        let limits = Limits::new(within(deadline, job.ends_at)?, OUTPUT_BYTES);
         let mut command = Command::new(self.frame_program()?);
         command.arg("--data-dir").arg(&job.data).arg("avatar");
         command.args(words);
@@ -96,8 +100,7 @@ impl CliBuilder {
     /// One edit of the source picture for `frame`, written to `<out>/<frame>.png`, with the seed
     /// that `attempt` gets when the provider takes one.
     fn edit(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
-        let limits = |deadline| Limits::new(deadline, OUTPUT_BYTES);
-        let seeded = self.ask(job, &["providers"], limits(LIST_DEADLINE), |stdout| {
+        let seeded = self.ask(job, &["providers"], LIST_DEADLINE, |stdout| {
             takes_seed(stdout, &job.provider)
         })?;
         let (source, out) = (
@@ -125,18 +128,13 @@ impl CliBuilder {
         if seeded {
             words.extend(["--seed", &seed]);
         }
-        self.ask(job, &words, limits(self.frame_deadline), |_| Some(()))
+        self.ask(job, &words, self.frame_deadline, |_| Some(()))
     }
 
     /// Makes every frame into `job.out`, calling `step` after each; the first that fails ends it with
     /// its stable kind (`soyeht_image::Error::kind`, which the program prints on standard error).
     pub(super) fn frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Framed {
-        let ids = self.ask(
-            job,
-            &["frames"],
-            Limits::new(LIST_DEADLINE, OUTPUT_BYTES),
-            frame_ids,
-        )?;
+        let ids = self.ask(job, &["frames"], LIST_DEADLINE, frame_ids)?;
         // The folder is the engine's own, in the avatar's folder.
         if let Err(error) = std::fs::create_dir_all(&job.out) {
             log::failure("engine.avatar_frames_folder_failed", &error);
@@ -164,7 +162,7 @@ impl CliBuilder {
 mod tests {
     use super::*;
     use crate::avatar_builder::AvatarBuilder;
-    use std::{os::unix::fs::PermissionsExt, path::Path, sync::Mutex};
+    use std::{os::unix::fs::PermissionsExt, path::Path, sync::Mutex, time::Instant};
 
     /// A program that plays `soyeht --data-dir DIR avatar ...`: `frames` lists three frames, the
     /// third a resting mouth, and `frame` writes the file named by `--out` (`${12}`) and records its
@@ -201,6 +199,7 @@ mod tests {
             provider: "qwen-image-2.1-comfyui".into(),
             endpoint: Some("http://127.0.0.1:8188".into()),
             model: None,
+            ends_at: Instant::now() + Duration::from_secs(600),
         }
     }
 
@@ -318,5 +317,38 @@ mod tests {
             CliBuilder::default().make_frames(&job(&folder), &|_| ()),
             Err("build_program_missing")
         );
+    }
+    #[test]
+    fn an_id_that_is_not_plain_is_not_joined_into_a_path() {
+        let list =
+            |id: &str| format!(r#"{{"frames":[{{"id":"{id}","group":"mouth"}}]}}"#).into_bytes();
+        assert_eq!(frame_ids(&list("A")), Some(vec!["A".to_owned()]));
+        assert_eq!(
+            frame_ids(&list("mouth_wide-2")).map(|ids| ids.len()),
+            Some(1)
+        );
+        for odd in ["../A", "a/b", "", "A.png", "A B", "\\A", "/etc/passwd"] {
+            assert_eq!(frame_ids(&list(odd)), None, "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_runs_no_longer_than_the_time_the_job_has_left() {
+        let folder = scratch();
+        let log = folder.join("calls.txt");
+        let body = format!("echo \"$@\" >> '{}'\nsleep 30\n", log.display());
+        let builder = program(&folder, &body);
+        // Nothing is left: nothing is run.
+        let mut over = job(&folder);
+        over.ends_at = Instant::now();
+        assert_eq!(builder.make_frames(&over, &|_| ()), Err("timed_out"));
+        assert!(!log.exists(), "the program was started");
+        // A little is left, and the program would take longer: it is ended there, though its own
+        // deadline is a minute and the listing's too.
+        let mut short = job(&folder);
+        short.ends_at = Instant::now() + Duration::from_secs(1);
+        let began = Instant::now();
+        assert_eq!(builder.make_frames(&short, &|_| ()), Err("timed_out"));
+        assert!(began.elapsed() < Duration::from_secs(20));
     }
 }

@@ -17,7 +17,7 @@ use std::{
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long a build may run before it is ended; it takes seconds, so this is a stuck one.
@@ -56,16 +56,29 @@ impl Default for CliBuilder {
     }
 }
 
-/// The program's file: `soyeht-avatar-build` in the folder of the engine's own executable.
-fn program() -> Option<PathBuf> {
-    match sibling_executable("soyeht-avatar-build") {
+/// The file of the program `name`, which the engine ships next to itself: `None` when it is not there.
+pub(super) fn program(name: &str) -> Option<PathBuf> {
+    match sibling_executable(name) {
         Ok(path) if path.is_file() => Some(path),
         Ok(_) => None,
         Err(error) => {
-            log::failure("engine.avatar_build_program_unknown", &error);
+            log::failure("engine.avatar_program_unknown", &error);
             None
         }
     }
+}
+
+/// How long a program may run: `deadline`, or what is left of the job's own time when that is less.
+/// A job whose time is over runs nothing and is `timed_out`.
+pub(super) fn within(
+    deadline: Duration,
+    ends_at: Instant,
+) -> std::result::Result<Duration, &'static str> {
+    let left = ends_at.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err("timed_out");
+    }
+    Ok(deadline.min(left))
 }
 
 /// The step the progress file holds, when it holds one: the program writes it whole, in one rename.
@@ -219,7 +232,7 @@ impl AvatarBuilder for CliBuilder {
             .arg(&job.out)
             .arg("--progress-file")
             .arg(&job.progress_file);
-        let limits = Limits::new(self.deadline, REPORT_BYTES);
+        let limits = Limits::new(within(self.deadline, job.ends_at)?, REPORT_BYTES);
         let watched = Some((job.progress_file.as_path(), step));
         run_program(command, limits, watched, "build", report_of)
     }
@@ -270,7 +283,7 @@ impl CliBuilder {
     fn program_file(&self) -> std::result::Result<PathBuf, &'static str> {
         self.program
             .clone()
-            .or_else(program)
+            .or_else(|| program("soyeht-avatar-build"))
             .ok_or("build_program_missing")
     }
 }
@@ -307,6 +320,7 @@ mod tests {
             frames: folder.to_owned(),
             out: folder.join("out"),
             progress_file: folder.join("progress.json"),
+            ends_at: Instant::now() + Duration::from_secs(60),
         }
     }
 

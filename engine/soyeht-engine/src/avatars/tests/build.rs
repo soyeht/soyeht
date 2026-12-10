@@ -84,6 +84,10 @@ pub(super) struct StandIn {
     /// The frames made again, with the attempt.
     pub(super) remade: Mutex<Vec<(String, u32)>>,
     pub(super) framed: Mutex<Vec<Asked>>,
+    /// What the program says is installed: all of it, unless a test says otherwise.
+    pub(super) models: std::result::Result<Vec<ModelState>, &'static str>,
+    /// The frames the program makes before it fails with `frames_fail`.
+    pub(super) frames_before_failing: usize,
 }
 
 impl StandIn {
@@ -98,6 +102,15 @@ impl StandIn {
             refusals: Mutex::default(),
             remade: Mutex::default(),
             framed: Mutex::default(),
+            models: Ok(["onnxruntime", "face-detector", "face-landmarker"]
+                .map(|id| ModelState {
+                    id: id.to_owned(),
+                    bytes: Some(1),
+                    installed: true,
+                    reason: None,
+                })
+                .to_vec()),
+            frames_before_failing: 0,
         }
     }
 }
@@ -189,12 +202,14 @@ impl AvatarBuilder for StandIn {
             job.endpoint.clone(),
             job.model.clone(),
         ));
-        if let Some(kind) = self.frames_fail {
-            return Err(kind);
-        }
         std::fs::create_dir_all(&job.out).unwrap();
         let total = u32::try_from(self.frame_ids.len()).unwrap();
         for (index, id) in self.frame_ids.iter().enumerate() {
+            if let Some(kind) = self.frames_fail
+                && index >= self.frames_before_failing
+            {
+                return Err(kind);
+            }
             std::fs::copy(&job.source, job.out.join(format!("{id}.png"))).unwrap();
             step(Step {
                 stage: "generate".into(),
@@ -206,7 +221,7 @@ impl AvatarBuilder for StandIn {
     }
 
     fn models(&self, _: &Path) -> std::result::Result<Vec<ModelState>, &'static str> {
-        Err("build_failed")
+        self.models.clone()
     }
 
     fn install_models(
@@ -503,6 +518,7 @@ fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_s
     for name in [
         "package.building-one",
         ".package.building-one.building-4242",
+        "frames.building-one",
         "package",
     ] {
         std::fs::create_dir_all(folder.join(name)).unwrap();

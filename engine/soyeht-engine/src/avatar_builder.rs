@@ -2,7 +2,10 @@
 //! the shipped engine, and a stand-in in a test (`Hooks::avatar_builder`).
 
 use soyeht_protocol::AvatarPackageFile;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 /// What a build is run on: the avatar's source picture, the folder of frames and where the package
 /// is made, with the file the build writes its steps to.
@@ -12,6 +15,9 @@ pub struct BuildJob {
     pub frames: PathBuf,
     pub out: PathBuf,
     pub progress_file: PathBuf,
+    /// When the whole job has to be over (`retry::JOB_DEADLINE` after it started): a program that
+    /// would run past it is ended there.
+    pub ends_at: Instant,
 }
 
 /// What the frames of an avatar are made from: its source picture, the image provider that edits it
@@ -27,6 +33,8 @@ pub struct FramesJob {
     pub provider: String,
     pub endpoint: Option<String>,
     pub model: Option<String>,
+    /// When the whole job has to be over, as `BuildJob::ends_at`.
+    pub ends_at: Instant,
 }
 
 /// One step of a build.

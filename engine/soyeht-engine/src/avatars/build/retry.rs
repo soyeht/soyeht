@@ -8,9 +8,21 @@
 //! and at most `MAX_REMAKES` made again in one job, after which the build fails with its kind. Each
 //! remake is a progress step (`remake:<frame>`, the attempt of `MAX_ATTEMPTS`), and its seed is made
 //! from the request's key, the frame and the attempt, so a rerun makes the same pictures.
+//!
+//! The job also checks, before the first picture is paid for, that the build can run here (the
+//! models are installed), and it has one deadline for all of it, `JOB_DEADLINE`.
 
+use super::kind_named;
 use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, FramesJob, Step};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+/// How long a whole job may take: the pictures, the pictures made again and the builds together.
+/// Each program has a deadline of its own (twenty minutes for a picture), and none runs past this.
+pub(crate) const JOB_DEADLINE: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// The most pictures of one frame a job makes, the first included.
 pub(crate) const MAX_ATTEMPTS: u32 = 3;
@@ -21,9 +33,31 @@ const FIXABLE: [&str; 3] = ["frame_size", "no_face", "lips_outside"];
 /// How a remake names its stage: the frame follows.
 pub(crate) const REMAKE_STAGE: &str = "remake:";
 
+/// Whether the build can run on this computer, which is asked before the first picture so that a
+/// person is not made to wait for sixteen pictures and then told the models are not there: the
+/// failure is the kind of what is missing (`model_missing`) or the reason it cannot be installed here
+/// (`unsupported`).
+fn can_build(builder: &dyn AvatarBuilder, data: &Path) -> std::result::Result<(), &'static str> {
+    let models = builder.models(data)?;
+    match models.iter().find(|model| !model.installed) {
+        None => Ok(()),
+        Some(missing) => Err(kind_named(
+            missing.reason.as_deref().unwrap_or("model_missing"),
+        )),
+    }
+}
+
+/// `Err(timed_out)` when the job's own time is over.
+fn in_time(ends_at: Instant) -> std::result::Result<(), &'static str> {
+    if Instant::now() >= ends_at {
+        return Err("timed_out");
+    }
+    Ok(())
+}
+
 /// The frames are made first when the job asked for them, and the package is built from them,
 /// again after a remake. A job with no frames to make builds once.
-pub(super) fn produce(
+pub(in crate::avatars) fn produce(
     builder: &dyn AvatarBuilder,
     job: &BuildJob,
     made: Option<&FramesJob>,
@@ -32,10 +66,13 @@ pub(super) fn produce(
     let Some(frames) = made else {
         return builder.build(job, step).map_err(|error| error.kind);
     };
+    can_build(builder, &frames.data)?;
+    in_time(frames.ends_at)?;
     let ids = builder.make_frames(frames, step)?;
     let mut attempts: BTreeMap<String, u32> = BTreeMap::new();
     let mut remakes = 0;
     loop {
+        in_time(job.ends_at)?;
         let error = match builder.build(job, step) {
             Ok(report) => return Ok(report),
             Err(error) => error,
@@ -59,6 +96,7 @@ pub(super) fn produce(
             done: *attempt,
             total: MAX_ATTEMPTS,
         });
+        in_time(frames.ends_at)?;
         builder.remake_frame(frames, frame, *attempt)?;
     }
 }

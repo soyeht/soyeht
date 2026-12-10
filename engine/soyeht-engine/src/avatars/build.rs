@@ -40,6 +40,7 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 use uuid::Uuid;
 
@@ -58,7 +59,7 @@ const READY: &str = "ready";
 const FAILED: &str = "failed";
 
 /// The kinds a failure may have, which the contract lists. The build's program reports the first
-/// fifteen (`soyeht_avatar_build::Error::KINDS`) and the frame program the provider's and the
+/// sixteen (`soyeht_avatar_build::Error::KINDS`) and the frame program the provider's and the
 /// picture's (`soyeht_image::Error::kind`); the engine itself finds the rest.
 pub(crate) const FAILURE_KINDS: [&str; 26] = [
     "missing_frame",
@@ -246,6 +247,7 @@ fn job_key(avatar_id: &str) -> String {
 /// Starts the job that builds. A job that cannot start fails the build at once.
 fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
     let directory = avatar_directory(core, avatar_id);
+    let ends_at = Instant::now() + retry::JOB_DEADLINE;
     let (frames, made) = match frames {
         Frames::Folder(folder) => (folder, None),
         Frames::Made {
@@ -256,6 +258,7 @@ fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
         } => {
             let out = directory.join(format!("{FRAMES}-{}", Uuid::new_v4()));
             let job = FramesJob {
+                ends_at,
                 seed_key,
                 data: core.directory.clone(),
                 source: directory.join(super::SOURCE_FILE),
@@ -268,6 +271,7 @@ fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
         }
     };
     let job = BuildJob {
+        ends_at,
         data: core.directory.clone(),
         source: directory.join(super::SOURCE_FILE),
         frames,

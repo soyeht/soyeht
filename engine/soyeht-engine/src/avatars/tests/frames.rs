@@ -4,6 +4,7 @@
 use super::*;
 
 use super::build::{Builds, StandIn};
+use crate::avatar_builder::ModelState;
 use std::sync::Arc;
 
 impl Rig {
@@ -71,8 +72,10 @@ fn a_provider_that_fails_ends_the_build_with_its_kind_and_leaves_no_frames() {
         "picture_size",
         "timed_out",
     ] {
+        // The provider made the first picture and failed on the second: a partial run.
         let mut stand_in = StandIn::new(None, vec![5; 10]);
         stand_in.frames_fail = Some(kind);
+        stand_in.frames_before_failing = 1;
         rig.generates_with(Arc::new(stand_in));
         rig.generate(&avatar).unwrap();
         rig.assert_failed(&avatar, kind);
@@ -189,6 +192,7 @@ fn a_frame_the_build_refuses_is_made_again_and_the_build_goes_on_until_the_bound
     rig.generate(&avatar).unwrap();
     rig.assert_failed(&avatar, "lips_outside");
     assert_eq!(remade(&thrice), [("A".to_owned(), 2), ("A".to_owned(), 3)]);
+    assert!(leftovers(&rig, &avatar).is_empty());
     // Each frame has its own attempts, and the job has six remakes in all.
     let ids = ["a", "b", "c", "d", "e", "f", "g"];
     let every = refusing(&ids, &ids.map(|id| ("no_face", Some(id))));
@@ -244,4 +248,97 @@ async fn a_remake_is_announced_as_a_step_of_its_frame_and_its_attempt() {
             json!(["frame", 2, 3]),
         ]
     );
+}
+
+#[test]
+fn the_frames_are_removed_when_the_build_fails_after_they_were_made() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    // The build refuses with a kind a new picture does not fix: the frames made are not kept.
+    rig.generates_with(Arc::new(StandIn::new(Some("package"), vec![5; 10])));
+    rig.generate(&avatar).unwrap();
+    rig.assert_failed(&avatar, "package");
+    assert!(leftovers(&rig, &avatar).is_empty());
+}
+
+#[test]
+fn a_folder_of_frames_an_earlier_run_left_is_swept_when_the_next_one_starts() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    let folder = rig.directory.join("avatars").join(&avatar);
+    for name in ["frames.building-one", ".frames.building-two"] {
+        std::fs::create_dir_all(folder.join(name)).unwrap();
+        std::fs::write(folder.join(name).join("A.png"), b"left").unwrap();
+    }
+    assert_eq!(leftovers(&rig, &avatar).len(), 2);
+    rig.generates_with(Arc::new(StandIn::new(None, vec![5; 10])));
+    rig.generate(&avatar).unwrap();
+    assert_eq!(rig.build_of(&avatar)["state"], "ready");
+    assert!(leftovers(&rig, &avatar).is_empty());
+}
+
+fn missing(id: &str, reason: Option<&str>) -> ModelState {
+    ModelState {
+        id: id.to_owned(),
+        bytes: Some(1),
+        installed: false,
+        reason: reason.map(str::to_owned),
+    }
+}
+
+/// The build is checked before the first picture: a computer that cannot build is told at once, and
+/// the provider is never asked.
+#[test]
+fn a_build_that_cannot_run_here_fails_before_the_first_picture() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    for (models, kind) in [
+        (Ok(vec![missing("face-detector", None)]), "model_missing"),
+        (
+            Ok(vec![missing("onnxruntime", Some("unsupported"))]),
+            "unsupported",
+        ),
+        (Err("build_program_missing"), "build_program_missing"),
+    ] {
+        let mut stand_in = StandIn::new(None, vec![5; 10]);
+        stand_in.models = models;
+        let stand_in = Arc::new(stand_in);
+        rig.generates_with(Arc::clone(&stand_in));
+        rig.generate(&avatar).unwrap();
+        rig.assert_failed(&avatar, kind);
+        assert!(stand_in.framed.lock().unwrap().is_empty(), "{kind}");
+        assert!(leftovers(&rig, &avatar).is_empty(), "{kind}");
+    }
+}
+
+/// A job whose time is over makes no more pictures and builds nothing.
+#[test]
+fn a_job_whose_time_is_over_runs_nothing_more() {
+    let folder = crate::test_paths::scratch_folder("job-time");
+    std::fs::write(folder.join("source.png"), png(1)).unwrap();
+    let stand_in = StandIn::new(Some("package"), vec![5; 10]);
+    let (job, frames) = (
+        crate::avatar_builder::BuildJob {
+            data: folder.to_path_buf(),
+            source: folder.join("source.png"),
+            frames: folder.join("frames"),
+            out: folder.join("out"),
+            progress_file: folder.join("progress.json"),
+            ends_at: std::time::Instant::now(),
+        },
+        crate::avatar_builder::FramesJob {
+            seed_key: "key".into(),
+            data: folder.to_path_buf(),
+            source: folder.join("source.png"),
+            out: folder.join("frames"),
+            provider: "qwen-image-2.1-comfyui".into(),
+            endpoint: None,
+            model: None,
+            ends_at: std::time::Instant::now(),
+        },
+    );
+    let made = super::super::build::retry::produce(&stand_in, &job, Some(&frames), &|_| ());
+    // The build would have failed with `package`, and the provider would have been asked.
+    assert_eq!(made.err(), Some("timed_out"));
+    assert!(stand_in.framed.lock().unwrap().is_empty());
 }
