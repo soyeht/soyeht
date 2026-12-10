@@ -304,6 +304,7 @@ step gate_scripts both post-merge-waiver:unit uv run python -m unittest discover
 step gate_scripts both post-merge-prerequisites:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_prerequisites.py'
 step gate_scripts both post-merge-control:unit uv run python -m unittest discover -s scripts -p 'test_post_merge_control.py'
 step gate_scripts both e2e-swift-client:unit uv run python -m unittest discover -s scripts -p 'test_e2e_swift_client.py'
+step gate_scripts both e2e-package-fetch:unit uv run python -m unittest discover -s scripts -p 'test_e2e_package_fetch.py'
 step gate_scripts both e2e-real-harnesses:unit uv run python -m unittest discover -s scripts -p 'test_e2e_real_harnesses.py'
 step gate_scripts both main-watch:unit uv run python -m unittest discover -s scripts -p 'test_main_watch.py'
 step always both require-one-rust-test:unit uv run python -m unittest discover -s scripts -p 'test_require_one_rust_test.py'
@@ -444,6 +445,13 @@ step desktop both desktop:clippy-all-features in_dir apps/desktop cargo clippy -
 # The whole test run, `tests/` directories included: they drive the client against a scripted
 # engine in seconds and start no sibling binary.
 step desktop both desktop:test in_dir apps/desktop cargo test --locked --workspace --all-features
+# The client's fetch of an avatar package from the real test engine: its test does nothing without the
+# programs, so the run above passes it without having run it. This one builds the programs and runs it,
+# and passes only when it printed that it fetched the package.
+package_fetch_e2e() {
+    build_engine_programs && uv run python scripts/e2e_package_fetch.py
+}
+step desktop both desktop:e2e-package-fetch package_fetch_e2e
 
 step always both tcc-guard:unit uv run python -m unittest discover -s scripts -p 'test_tcc_guard.py'
 # The engine programs that the suites start must be the shipped build, and every `cargo test` of

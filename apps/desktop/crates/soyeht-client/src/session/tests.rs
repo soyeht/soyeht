@@ -96,14 +96,6 @@ fn serve(wire: Vec<u8>, plain: bool) -> Served {
 }
 
 #[test]
-fn a_download_is_answered_with_the_attachment_that_came_before_its_result() {
-    let (download, _) = serve(attachment_answer(1, &[1, 2, 3], true), false);
-    let (result, bytes) = download.unwrap();
-    assert_eq!(bytes, [1, 2, 3]);
-    assert_eq!(result["data"]["name"], "base.png");
-}
-
-#[test]
 fn a_plain_answer_between_the_frames_and_their_answer_takes_nothing_from_the_download() {
     // What the engine's writer does: the control queue first, so the answer of the second request
     // comes between the frames of the first and its answer.

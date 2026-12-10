@@ -5,8 +5,8 @@
 //!
 //! It needs the engine programs (`soyeht-ptyd` and the test engine, built with the `test-hooks`
 //! feature) in `SOYEHT_TEST_BIN_DIR`: without it the test does nothing and says nothing, and
-//! `scripts/e2e_swift_client.py` runs it with the programs and passes only when it printed that it
-//! fetched the package (`FETCHED`).
+//! `scripts/e2e_package_fetch.py` (the `desktop:e2e-package-fetch` step) runs it with the programs and
+//! passes only when it printed that it fetched the package (`FETCHED`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use soyeht_client::{

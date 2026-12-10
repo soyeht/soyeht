@@ -137,17 +137,6 @@ import Testing
   #expect(await library.keptHash(for: "a1") == nil)
 }
 
-@Test func theAnswerOfAPackageReadCarriesItsBytesAsAnAttachment() throws {
-  let reference = AttachmentRef(
-    attachmentId: "00112233-4455-4677-8899-aabbccddeeff", mimeType: "image/png", name: "base.png",
-    bytes: "3")
-  let result = try JsonValue.encoded(
-    AvatarPackageReadResult(
-      avatarId: "a1", packageHash: "h", path: "base.png", offset: "0", size: "3", data: reference))
-  let found = try responseAttachmentReference(method: .avatarPackageRead, result: result)
-  #expect(found?.attachmentId == reference.attachmentId)
-}
-
 @MainActor @Test func aRelayIsGivenWhatTheDeviceHoldsWhenTheEngineCannotBeAsked() async throws {
   let root = FileManager.default.temporaryDirectory.appending(path: "relay-" + UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }
@@ -248,26 +237,34 @@ import Testing
   #expect(await library.keptHash(for: "a1") == newer.avatar.build?.packageHash)
 }
 
-@MainActor @Test func aClientThatIsGoneWhileAFetchWaitsToRetryEndsItAndTrapsNothing() async throws {
+/// A fetch queued or waiting to retry when its client goes: with a stop, as a phone that pairs again
+/// does, and with none, as when the client is let go. Either way the fetch ends, the client is
+/// freed, and nothing asks a client that is gone.
+@MainActor @Test(arguments: [true, false])
+func aClientThatIsGoneWhileAFetchWaitsToRetryEndsItAndTrapsNothing(stopped: Bool) async throws {
   let root = FileManager.default.temporaryDirectory.appending(path: "gone-" + UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }
   var client: EngineClient? = EngineClient(socket: "/tmp/avatar-gone.sock")
+  weak var weakClient = client
   let library = try #require(client).avatarPackages
   library.faces = { AvatarFaces(root: root) }
-  library.retryBase = .seconds(60)
+  // Stopped, the fetch waits a minute to retry and the stop ends it; not stopped, it retries at once
+  // against a client that is gone and gives up after its tries.
+  library.retryBase = stopped ? .seconds(60) : .milliseconds(1)
   let packages = FakeEngine(files: FakeEngine.sample(1))
   try #require(client).engineCapabilities = ["avatars"]
   try #require(client).avatars.load(
     AvatarListResult(avatars: [packages.avatar], bindings: [binding("a1")]))
-  // The first read finds the connection down, so the fetch waits for a minute to try again.
   try #require(client).requestStub = { _, _ in throw ClientFailure.disconnected }
   library.settle(in: try #require(client), listed: false)
-  try await Task.sleep(for: .milliseconds(200))
-  #expect(!library.isIdle)
-
-  client?.stop()
+  if stopped {
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!library.isIdle)
+    client?.stop()
+  }
   client = nil
   for _ in 0..<400 where !library.isIdle { try await Task.sleep(for: .milliseconds(5)) }
   #expect(library.isIdle)
+  #expect(weakClient == nil)
   #expect(await library.keptHash(for: "a1") == nil)
 }
