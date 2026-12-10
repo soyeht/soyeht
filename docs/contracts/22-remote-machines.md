@@ -151,12 +151,13 @@ standard input and output until either side closes.
   | 0 | the connection ended, on either side, after the greeting |
   | 1 | a failure the bridge names only by the kind on its log line, the only line of that run (a data directory that is not the app's has the kind `data_directory`); a `soyeht` from before this command answers this way too |
   | 3 | no engine answered, and `--start` was not given |
-  | 4 | the endpoint is there and refused this program (the permissions of the socket, or the Windows proof) |
+  | 4 | the endpoint is there and refused this program (the permissions of the socket, a socket another account bound, or the Windows proof) |
   | 5 | `--start`: the login services are not registered on this machine |
   | 6 | `--start`: the service manager refused, or no engine answered within `bridgeStartMs` |
 
   A status other than 0 comes before any greeting. The bridge writes its failure to standard error
-  as one structured log line with a kind, never to standard output.
+  as a structured log line with a kind, never to standard output; for status 1 that is the only line,
+  and a refused start (status 6) first says the kind of the service failure on a line of its own.
 
 ### 4.2 The target
 

@@ -110,7 +110,7 @@ fn start_with_no_services_registered_exits_with_five_and_starts_nothing() {
     let root = scratch_dir("next-5");
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let data = root.join("data-next");
+    let data = root.join("d-next");
     // Every command of the service manager says no: no job is loaded, no unit is enabled.
     let tools = tools(&root, "*) exit 1;;");
     let output = start_in(&home, &tools, &data, &["connect", "--start"]);
@@ -123,12 +123,12 @@ fn start_with_no_services_registered_exits_with_five_and_starts_nothing() {
 
 #[cfg(unix)]
 #[test]
-fn start_the_service_manager_refuses_exits_with_six_and_says_its_kind_once() {
+fn start_the_service_manager_refuses_exits_with_six_and_says_its_kinds() {
     use std::os::unix::fs::PermissionsExt;
     let root = scratch_dir("next-6");
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let data = root.join("data-next");
+    let data = root.join("d-next");
     let programs = root.join("programs-next");
     std::fs::create_dir_all(&programs).unwrap();
     for name in ["soyeht-engine", "soyeht-ptyd"] {
