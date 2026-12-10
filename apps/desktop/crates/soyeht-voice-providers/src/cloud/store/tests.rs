@@ -360,7 +360,7 @@ impl ProviderKeyVault for Pausing {
 }
 
 #[test]
-fn a_store_opened_between_the_key_and_the_list_of_an_add_waits_and_forgets_nothing() {
+fn a_store_opened_between_the_key_and_the_list_of_an_add_does_not_wait_and_forgets_nothing() {
     let scratch = Scratch::new("race");
     let (saved, saw) = std::sync::mpsc::channel();
     let (let_go, go) = std::sync::mpsc::channel();
@@ -375,26 +375,139 @@ fn a_store_opened_between_the_key_and_the_list_of_an_add_waits_and_forgets_nothi
         std::thread::spawn(move || CloudProviderStore::open(&list, slow).add(&form()))
     };
     // The key is on disk and the list is not: this is when another program opens the store.
-    saw.recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap();
-    let opening = {
-        let (list, vault) = (list.clone(), scratch.vault());
-        std::thread::spawn(move || CloudProviderStore::open(&list, vault).configurations())
-    };
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    saw.recv_timeout(Duration::from_secs(10)).unwrap();
+    let held = scratch.vault().providers().unwrap();
+    assert_eq!(held.len(), 1);
+    // Opening tries the lock once (it runs on the window's thread): it does not wait for the change in
+    // progress, and sweeps nothing, so the new key stays.
+    let started = Instant::now();
+    let opened = CloudProviderStore::open(&list, scratch.vault());
     assert!(
-        !opening.is_finished(),
-        "the second store waits for the change in progress"
+        started.elapsed() < Duration::from_secs(1),
+        "it did not wait"
+    );
+    assert!(opened.configurations().is_empty());
+    assert_eq!(
+        scratch.vault().providers().unwrap(),
+        held,
+        "the new key was not swept"
     );
     let_go.send(()).unwrap();
     let id = adding.join().unwrap().unwrap();
-    let seen = opening.join().unwrap();
+    // Once the change is done, the next open sees the provider with its key.
+    let seen = CloudProviderStore::open(&list, scratch.vault()).configurations();
     assert_eq!(
         seen.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
         [id.as_str()]
     );
     assert!(
         key_of(&scratch.vault(), &id).is_some(),
-        "the new key was not swept"
+        "the key is still there"
     );
+}
+
+/// The lock file of a list, held by "another program" (a handle of its own) until the guard is dropped.
+fn held_by_another(scratch: &Scratch) -> File {
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let other = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(scratch.list().with_extension("lock"))
+        .unwrap();
+    other.lock().unwrap();
+    other
+}
+
+#[test]
+fn a_change_waits_a_bounded_time_for_the_lock_and_then_says_the_list_was_not_saved() {
+    let scratch = Scratch::new("bounded");
+    let (vault, mut store) = scratch.store();
+    store.wait = Duration::from_millis(150);
+    let other = held_by_another(&scratch);
+    let started = Instant::now();
+    assert_eq!(store.add(&form()), Err(NOT_SAVED.to_owned()));
+    assert_eq!(
+        store.set_key("cloud.any-000001", "sk-test-2"),
+        Err(NOT_SAVED.to_owned())
+    );
+    assert_eq!(store.remove("cloud.any-000001"), Err(NOT_SAVED.to_owned()));
+    let waited = started.elapsed();
+    // It waited for the lock (three tries of 150 ms) and not for ever, and wrote nothing.
+    assert!(
+        waited >= Duration::from_millis(450) && waited < Duration::from_secs(5),
+        "{waited:?}"
+    );
+    assert!(vault.providers().unwrap().is_empty() && !scratch.list().exists());
+    // The other program ends its change: the same store now works.
+    drop(other);
+    assert!(store.add(&form()).is_ok());
+}
+
+#[test]
+fn opening_the_list_tries_the_lock_once_and_sweeps_nothing_while_it_is_held() {
+    let scratch = Scratch::new("once");
+    let vault = scratch.vault();
+    vault.save("cloud.orphan-000001", "sk-orphan").unwrap();
+    let other = held_by_another(&scratch);
+    let started = Instant::now();
+    let store = CloudProviderStore::open(&scratch.list(), vault.clone());
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "it did not wait"
+    );
+    assert!(store.configurations().is_empty());
+    assert_eq!(
+        vault.providers().unwrap(),
+        ["cloud.orphan-000001"],
+        "nothing was swept"
+    );
+    drop(other);
+    CloudProviderStore::open(&scratch.list(), vault.clone());
+    assert!(
+        vault.providers().unwrap().is_empty(),
+        "the next open sweeps it"
+    );
+}
+
+fn no_locks_here(_: &File) -> Result<(), TryLockError> {
+    Err(TryLockError::Error(std::io::Error::from(
+        std::io::ErrorKind::Unsupported,
+    )))
+}
+
+#[test]
+fn a_file_system_with_no_locks_goes_on_without_one() {
+    let scratch = Scratch::new("unsupported");
+    let vault = scratch.vault();
+    vault.save("cloud.orphan-000001", "sk-orphan").unwrap();
+    let mut store = CloudProviderStore::open_with(
+        &scratch.list(),
+        vault.clone(),
+        Duration::from_millis(50),
+        no_locks_here,
+    );
+    // Opening swept the orphan, and a change works and is not told it failed.
+    assert!(vault.providers().unwrap().is_empty());
+    let id = store.add(&form()).unwrap();
+    store.set_key(&id, "sk-test-2").unwrap();
+    store.remove(&id).unwrap();
+    assert!(store.configurations().is_empty());
+}
+
+#[test]
+fn a_person_who_never_used_the_voice_gets_no_folder_and_no_lock_file_at_launch() {
+    let scratch = Scratch::new("nothing");
+    let list = scratch.0.join("voice").join("cloud-providers.json");
+    let store = CloudProviderStore::open(
+        &list,
+        Arc::new(FileKeyVault::new(scratch.0.join("voice/keys"))),
+    );
+    assert!(store.configurations().is_empty() && store.failure().is_none());
+    assert!(!scratch.0.join("voice").exists(), "launch made nothing");
+    // The first change makes the folder, the list and the lock file, owner-only.
+    let mut store = store;
+    store.add(&form()).unwrap();
+    let lock = File::open(list.with_extension("lock")).unwrap();
+    assert!(soyeht_platform::fs::file_is_owner_only(&lock).unwrap());
 }
