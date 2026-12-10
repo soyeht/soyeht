@@ -351,20 +351,23 @@ not know as no kind.
 control characters or characters that hide text, and a client drops them again before it shows
 either: a remote engine is not the client's own.
 
-**`keepsRunningAfterLogout`, by system and by how the engine was started:**
+**`keepsRunningAfterLogout`, by system and by where the engine runs:**
 
-| System | The engine was started by | Answer |
+| System | The engine runs | Answer |
 |---|---|---|
-| Linux | its login service, a systemd user unit | `true` when the account lingers, `false` when it does not |
-| Linux | a login session, by hand | none: what becomes of it at the logout is a setting this does not read |
+| Linux | under the account's systemd user manager (its login service is a user unit) | `true` when the account lingers, `false` when it does not |
+| Linux | in a login session's own scope (SSH, console) | none: what becomes of it at the logout is a setting this does not read |
 | Linux without systemd | anything | none |
 | macOS, Windows | anything | none in this version |
 
-The engine finds the answer out of the Core lock (ADR 0079) and never blocks `engine.status` on it:
-it reads it when it starts and every minute after (`soyeht_platform::session`), because an
-administrator can change it while the engine runs. It reads its machine once, before it accepts a
-connection, so the first `welcome` names it; a system whose user database does not answer within two
-seconds leaves the machine unnamed for that run.
+The engine finds the answer out of the Core lock (ADR 0079) and never blocks `engine.status` on it.
+Before it accepts a connection it reads its machine and the first answer, so the first `welcome`
+names the machine and the first `engine.status` carries the answer. It asks the user database, which
+may be a directory service, once and for two seconds at most: one that does not answer costs
+`machine.user` and the answer for that run, never `machine.name`. After that it reads the answer
+again every minute (`soyeht_platform::session`), because an administrator can change it while the
+engine runs; that read looks for one local file, and an engine with no answer to read (the last
+three rows) reads nothing.
 A client asks `engine.status` after each connection to a remote engine and when the person opens the
 machine's details. When the answer is `false` it shows `machineLingerWarning` with the command
 `machineLingerCommand`, and a "Check again" action that asks once more; it does not poll.

@@ -5,53 +5,61 @@
 //! the engine, and every terminal and agent it holds, with it. Whether that happens is a setting of
 //! the system, not of Soyeht, and only the system can say.
 
-/// Whether this process and what it started keep running after the account's last session ends.
-/// `None` when the system gives no answer.
+use std::path::PathBuf;
+
+/// Where the system keeps the answer for this process: found once, when the process starts, and
+/// asked again for as long as it runs, because an administrator can change the answer.
 ///
 /// On Linux a process that a systemd user manager started (a user unit, as the login service of
 /// the engine is) is stopped with that manager, which ends with the account's last session unless
-/// the account lingers (`loginctl enable-linger`). So: `Some(true)` under a user manager of a
-/// lingering account, `Some(false)` under a user manager of one that does not linger, and `None`
-/// for a process no user manager started (what becomes of it depends on settings this does not
-/// read) and when the account has no name. macOS and Windows give no answer.
-///
-/// It reads two small files and the user database: a caller under a lock asks before it.
-pub fn keeps_running_after_logout() -> Option<bool> {
-    system::keeps_running_after_logout()
+/// the account lingers (`loginctl enable-linger`). So there is an answer only for a process under
+/// a user manager, and it is whether the account lingers. A process no user manager started has
+/// none (what becomes of it depends on settings this does not read), and neither have macOS and
+/// Windows.
+#[derive(Debug)]
+pub struct Lingering {
+    /// The file that is there while the account lingers.
+    file: PathBuf,
 }
 
-/// Whether this system ever answers [`keeps_running_after_logout`]. Where it does not, a caller
-/// that would ask again later has nothing to ask.
-pub fn can_answer() -> bool {
-    system::CAN_ANSWER
+impl Lingering {
+    /// The answer's place for this process, run by the account named `account`, or `None` when
+    /// the system has no answer for it and never will. It reads one small file of the process.
+    pub fn of(account: &str) -> Option<Self> {
+        system::lingering(account)
+    }
+
+    /// Whether this process and what it started keep running after the account's last session
+    /// ends, now. `None` when the system does not say. It looks for one local file.
+    pub fn keeps_running_after_logout(&self) -> Option<bool> {
+        // ignored: a directory that cannot be read is no answer
+        self.file.try_exists().ok()
+    }
 }
 
 #[cfg(target_os = "linux")]
 mod system {
+    use super::Lingering;
     use std::path::Path;
-
-    pub(super) const CAN_ANSWER: bool = true;
 
     /// Where systemd's login manager keeps one empty file per lingering account.
     const LINGER: &str = "/var/lib/systemd/linger";
     const OWN_CGROUP: &str = "/proc/self/cgroup";
 
-    pub(super) fn keeps_running_after_logout() -> Option<bool> {
+    pub(super) fn lingering(account: &str) -> Option<Lingering> {
         // ignored: a system that does not show the file gives no answer, which is what `None` says
         let cgroup = std::fs::read_to_string(OWN_CGROUP).ok()?;
-        // ignored: a user database that cannot be read is no answer, and nothing is decided on it
-        let name = crate::user::name().ok().flatten()?;
-        answer(&cgroup, &name, Path::new(LINGER))
+        place(&cgroup, account, Path::new(LINGER))
     }
 
-    /// The answer for a process whose `/proc/self/cgroup` is `cgroup`, run by the account `name`,
-    /// where `linger` is the directory of the lingering accounts.
-    pub(super) fn answer(cgroup: &str, name: &str, linger: &Path) -> Option<bool> {
-        if !under_user_manager(cgroup) || name.is_empty() || name.contains(['/', '\0']) {
-            return None;
-        }
-        // ignored: a directory that cannot be read is no answer
-        linger.join(name).try_exists().ok()
+    /// The answer's place for a process whose `/proc/self/cgroup` is `cgroup`, run by the account
+    /// `name`, where `linger` is the directory of the lingering accounts. A name that is not the
+    /// name of a file in that directory has no place.
+    pub(super) fn place(cgroup: &str, name: &str, linger: &Path) -> Option<Lingering> {
+        let names_a_file = !matches!(name, "" | "." | "..") && !name.contains(['/', '\0']);
+        (under_user_manager(cgroup) && names_a_file).then(|| Lingering {
+            file: linger.join(name),
+        })
     }
 
     /// Whether a control group path of the process lies under a systemd user manager's own unit,
@@ -74,9 +82,7 @@ mod system {
 
 #[cfg(not(target_os = "linux"))]
 mod system {
-    pub(super) const CAN_ANSWER: bool = false;
-
-    pub(super) fn keeps_running_after_logout() -> Option<bool> {
+    pub(super) fn lingering(_account: &str) -> Option<super::Lingering> {
         None
     }
 }
@@ -84,15 +90,15 @@ mod system {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_system_that_never_answers_gives_no_answer() {
-        // Whatever the answer, asking is safe on every system the crate builds for.
-        let answer = super::keeps_running_after_logout();
-        assert!(super::can_answer() || answer.is_none());
+    fn only_linux_has_a_place_for_the_answer() {
+        // Asking is safe on every system the crate builds for, whatever it finds.
+        let place = super::Lingering::of("ana");
+        assert!(cfg!(target_os = "linux") || place.is_none());
     }
 
     #[cfg(target_os = "linux")]
     mod linux {
-        use super::super::system::{answer, under_user_manager};
+        use super::super::system::{place, under_user_manager};
         use crate::testing::scratch_dir;
         use std::fs;
 
@@ -121,20 +127,23 @@ mod tests {
         #[test]
         fn a_user_unit_keeps_running_only_when_its_account_lingers() {
             let linger = scratch_dir("linger");
-            assert_eq!(answer(UNIT, "ana", &linger), Some(false));
+            let ana = place(UNIT, "ana", &linger).unwrap();
+            assert_eq!(ana.keeps_running_after_logout(), Some(false));
+            // The place is found once and the answer follows the file.
             fs::write(linger.join("ana"), "").unwrap();
-            assert_eq!(answer(UNIT, "ana", &linger), Some(true));
-            assert_eq!(answer(UNIT, "bia", &linger), Some(false));
+            assert_eq!(ana.keeps_running_after_logout(), Some(true));
+            let bia = place(UNIT, "bia", &linger).unwrap();
+            assert_eq!(bia.keeps_running_after_logout(), Some(false));
             fs::remove_dir_all(linger).unwrap();
         }
 
         #[test]
-        fn a_process_no_user_manager_started_and_a_name_that_is_no_file_name_get_no_answer() {
+        fn a_process_no_user_manager_started_and_a_name_that_is_no_file_name_have_no_place() {
             let linger = scratch_dir("linger-none");
             fs::write(linger.join("ana"), "").unwrap();
-            assert_eq!(answer(SESSION, "ana", &linger), None);
-            for name in ["", "../ana", "a/b"] {
-                assert_eq!(answer(UNIT, name, &linger), None, "{name:?}");
+            assert!(place(SESSION, "ana", &linger).is_none());
+            for name in ["", ".", "..", "../ana", "a/b"] {
+                assert!(place(UNIT, name, &linger).is_none(), "{name:?}");
             }
             fs::remove_dir_all(linger).unwrap();
         }
