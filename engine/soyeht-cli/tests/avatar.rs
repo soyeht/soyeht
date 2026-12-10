@@ -451,6 +451,25 @@ fn a_usage_error_of_the_build_program_has_no_kind() {
     assert!(said.get("kind").is_none(), "{stderr}");
 }
 
+/// Runs a program this test wrote a moment ago. On Linux the start fails with "text file busy"
+/// (`ETXTBSY`) while another test thread has forked and its child still holds the write descriptor of
+/// the copy: the child lets it go when it execs, so the start is tried again, and only on that error
+/// and only until the deadline.
+fn output_when_not_busy(command: &mut Command) -> std::process::Output {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match command.output() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            other => return other.unwrap(),
+        }
+    }
+}
+
 /// `soyeht` runs the program that finds faces from beside itself: with no such program next to it,
 /// a build says so with the kind the engine reads, and `check` still answers.
 #[test]
@@ -461,27 +480,13 @@ fn soyeht_without_its_sibling_program_says_so_with_a_kind() {
     let alone = bin.join(Path::new(env!("CARGO_BIN_EXE_soyeht")).file_name().unwrap());
     fs::copy(env!("CARGO_BIN_EXE_soyeht"), &alone).unwrap();
     let run = |args: &[&str]| {
-        // A program that was copied a moment ago can be "busy" on Linux while another test thread's
-        // fork still holds the copy's write descriptor (ETXTBSY): that ends when that child execs, so
-        // the start is tried again a bounded number of times.
-        let mut tries = 0;
-        loop {
-            let started = Command::new(&alone)
+        output_when_not_busy(
+            Command::new(&alone)
                 .arg("--data-dir")
                 .arg(&data.0)
                 .arg("avatar")
-                .args(args)
-                .output();
-            match started {
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 50 =>
-                {
-                    tries += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-                other => break other.unwrap(),
-            }
-        }
+                .args(args),
+        )
     };
     let built = run(&["models", "status"]);
     assert!(!built.status.success());
