@@ -77,6 +77,8 @@ public final class WatchCompanion {
   @ObservationIgnored private var keepAlive: Task<Void, Never>?
   @ObservationIgnored private var ticking: Task<Void, Never>?
   @ObservationIgnored private var unsentKey: String?
+  /// The workspace the watch picked on its own was not yet told to the phone.
+  @ObservationIgnored private var pickUnconfirmed = false
   /// The workspace the unsent text was typed for; nil when there was none to type it for.
   @ObservationIgnored private var unsentWorkspace: String?
   @ObservationIgnored private var sentenceTimings: [Int: [WatchTiming]] = [:]
@@ -269,6 +271,7 @@ public final class WatchCompanion {
     // A ping that no one answers marks the phone away; the next one (or the person's next action)
     // tries again, with no loop of retries.
     if await command(.ping) == nil { connection = .phoneUnreachable }
+    await confirmPick()
   }
 
   // MARK: What the phone says
@@ -345,11 +348,20 @@ public final class WatchCompanion {
   private func pickWhenNoneSelected() {
     guard selected == nil, let workspaceId = remembered(in: workspaces) else { return }
     select(locally: workspaceId)
-    Task {
-      if case .state(let state)? = await command(.select(WatchSelect(workspaceId: workspaceId))) {
-        apply(state: state)
-      }
-    }
+    pickUnconfirmed = true
+    Task { await confirmPick() }
+  }
+
+  /// Tells the phone which workspace the pick chose, unless the person has chosen another since.
+  /// When the phone does not answer it is told again on the next beat.
+  private func confirmPick() async {
+    guard pickUnconfirmed, let workspaceId = selected else { return }
+    guard case .state(let state)? = await command(.select(WatchSelect(workspaceId: workspaceId)))
+    else { return }
+    // A person's own choice meanwhile has told the phone already.
+    guard selected == workspaceId else { return }
+    pickUnconfirmed = false
+    apply(state: state)
   }
 
   private func apply(state: WatchState) {
@@ -365,8 +377,9 @@ public final class WatchCompanion {
     selected = workspaceId
     // The last choice survives an empty list: only a workspace is remembered.
     if let workspaceId { memory.workspaceId = workspaceId }
-    // What was typed for another workspace does not follow the one shown now.
-    if let unsentWorkspace, unsentWorkspace != workspaceId { clearUnsent() }
+    // What was typed for another workspace does not follow the one shown now. An empty list
+    // shows none, and keeps it: the phone in a pocket is when a person most needs it kept.
+    if let unsentWorkspace, let workspaceId, unsentWorkspace != workspaceId { clearUnsent() }
     working = false
     ask = nil
     notice = nil
@@ -380,6 +393,7 @@ public final class WatchCompanion {
 
   /// The person picks a workspace.
   public func choose(_ workspaceId: String) async {
+    pickUnconfirmed = false
     select(locally: workspaceId)
     if case .state(let state)? = await command(.select(WatchSelect(workspaceId: workspaceId))) {
       apply(state: state)
@@ -391,21 +405,27 @@ public final class WatchCompanion {
   public func send(_ text: String) async {
     let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !words.isEmpty else { return }
-    if unsent != words { unsentKey = UUID().uuidString }
+    if unsent != words {
+      unsentKey = UUID().uuidString
+      unsentWorkspace = nil
+    }
     unsent = words
-    unsentWorkspace = selected
     // With no workspace shown there is nothing to send it to: it is kept, and goes when the
     // person sends it again once the list is there.
     guard let workspaceId = selected else { return }
-    let prompt = WatchPrompt(
-      workspaceId: workspaceId, key: unsentKey ?? UUID().uuidString, text: words)
+    unsentWorkspace = workspaceId
+    let key = unsentKey ?? UUID().uuidString
+    unsentKey = key
+    let prompt = WatchPrompt(workspaceId: workspaceId, key: key, text: words)
     guard case .ack(let ack)? = await command(.prompt(prompt)) else {
       // The phone did not answer: the same prompt is sent again with its key, and taken once.
       connection = .phoneUnreachable
       return
     }
     if ack.ok {
-      if unsentWorkspace == workspaceId { clearUnsent() }
+      // The answer is to this prompt: a second one, typed while it was in flight, has its own key
+      // and stays.
+      if unsentKey == key { clearUnsent() }
       notice = nil
     } else if ack.code == WatchAck.Code.engineOffline {
       engine = .offline

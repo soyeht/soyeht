@@ -19,12 +19,15 @@ import Testing
   var sequence = 0
   /// What the phone answers to each message of the watch.
   var answer: (WatchMessage) -> WatchMessage? = { _ in .ack(.accepted) }
+  /// Waited for before a prompt is answered, when set: what the phone takes to answer.
+  var beforeAnswering: ((WatchMessage) async -> Void)?
 
   func send(_ envelope: WatchEnvelope) async throws -> WatchEnvelope? {
     guard isReachable else { throw WatchLinkError.unreachable }
     session = envelope.session
     let message = try WatchMessage(envelope: envelope, versions: 1...Int.max)
     sent.append(message)
+    await beforeAnswering?(message)
     return try answer(message).map { try $0.envelope(session: envelope.session) }
   }
 
@@ -66,7 +69,10 @@ private let welcomeList = [
 
   init(
     state: WatchState? = nil, engine: WatchEngineStatus = .online,
-    list: [WatchWorkspace] = welcomeList, memory: WatchTransientSelection = .init()
+    list: [WatchWorkspace] = welcomeList, memory: WatchTransientSelection = .init(),
+    sleep: @escaping @Sendable (Int) async throws -> Void = { _ in
+      try await Task.sleep(for: .seconds(3600))
+    }
   ) {
     let phone = phone
     phone.answer = { message in
@@ -83,8 +89,7 @@ private let welcomeList = [
     }
     model = WatchCompanion(
       link: phone, player: speaker, installer: WatchFaceInstaller(directory: folder),
-      watchId: "watch-1", memory: memory, now: { 1_000 },
-      sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
+      watchId: "watch-1", memory: memory, now: { 1_000 }, sleep: sleep)
   }
 
   func eventually(_ condition: @MainActor () -> Bool) async throws {
@@ -409,4 +414,122 @@ private func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
   #expect(watch.model.mood == .listening)
   watch.model.becameActive()
   #expect(!watch.model.inputOpen)
+}
+
+/// What a beat of the keep-alive waits for: the test says when it comes.
+private actor Beats {
+  private var waiting: CheckedContinuation<Void, Never>?
+  func wait() async { await withCheckedContinuation { waiting = $0 } }
+  func fire() {
+    waiting?.resume()
+    waiting = nil
+  }
+}
+
+private func isPrompt(_ message: WatchMessage) -> Bool {
+  if case .prompt = message { true } else { false }
+}
+
+@MainActor @Test func whatWasTypedStaysWhenThePhoneLosesItsListAndComesBack() async throws {
+  // The engine is offline for the prompt, then the phone's list goes empty (a phone in a pocket)
+  // and comes back: the text is still there, for the same workspace, and goes with its key.
+  let watch = Companion()
+  try await watch.start()
+  watch.phone.answer = { message in
+    isPrompt(message) ? .ack(.refused(WatchAck.Code.engineOffline)) : .ack(.accepted)
+  }
+  await watch.model.send("Read chapter two")
+  #expect(watch.model.unsent == "Read chapter two")
+  try await watch.phone.say(.workspaces(WatchWorkspaceList(engine: .offline, workspaces: [])))
+  #expect(watch.model.selected == nil && watch.model.unsent == "Read chapter two")
+  try await watch.phone.say(
+    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
+  try await watch.eventually { watch.model.selected == "w1" }
+  #expect(watch.model.unsent == "Read chapter two")
+  watch.phone.answer = { _ in .ack(.accepted) }
+  await watch.model.resend()
+  #expect(watch.model.unsent == nil)
+  let keys = watch.phone.sent.compactMap { message -> String? in
+    if case .prompt(let value) = message { value.key } else { nil }
+  }
+  #expect(keys.count == 2 && keys[0] == keys[1])
+}
+
+@MainActor @Test func aSessionThePhoneLostAndAnEmptyWelcomeDoNotTakeWhatWasTypedAway() async throws
+{
+  let watch = Companion()
+  try await watch.start()
+  var prompts = 0
+  watch.phone.answer = { message in
+    switch message {
+    case .prompt:
+      prompts += 1
+      return prompts == 1
+        ? .ack(.refused(WatchAck.Code.helloNeeded)) : .ack(.refused(WatchAck.Code.engineOffline))
+    case .hello:
+      return .welcome(
+        WatchWelcome(
+          version: 1, codec: "wav", engine: .offline, workspaces: [], selected: nil, state: nil))
+    default: return .ack(.accepted)
+    }
+  }
+  await watch.model.send("Read chapter two")
+  #expect(watch.model.selected == nil && watch.model.unsent == "Read chapter two")
+  try await watch.phone.say(
+    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
+  try await watch.eventually { watch.model.selected == "w1" }
+  #expect(watch.model.unsent == "Read chapter two")
+}
+
+@MainActor @Test func aWorkspaceRememberedThatIsNoLongerListedGivesWayToTheFirst() async throws {
+  let memory = WatchTransientSelection(workspaceId: "gone")
+  let watch = Companion(list: [], memory: memory)
+  try await watch.start()
+  try await watch.phone.say(
+    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
+  try await watch.eventually { watch.model.selected == "w1" }
+  #expect(memory.workspaceId == "w1")
+}
+
+@MainActor @Test func theAnswerToAnEarlierPromptDoesNotTakeAwayALaterOneOfTheSameWorkspace()
+  async throws
+{
+  let watch = Companion()
+  try await watch.start()
+  var held: CheckedContinuation<Void, Never>?
+  var prompts = 0
+  watch.phone.beforeAnswering = { message in
+    guard isPrompt(message) else { return }
+    prompts += 1
+    // The first prompt waits for the phone; the second is refused at once.
+    if prompts == 1 { await withCheckedContinuation { held = $0 } }
+  }
+  watch.phone.answer = { message in
+    guard isPrompt(message) else { return .ack(.accepted) }
+    return prompts == 1 ? .ack(.accepted) : .ack(.refused(WatchAck.Code.engineOffline))
+  }
+  let first = Task { await watch.model.send("First") }
+  try await watch.eventually { held != nil }
+  prompts = 2
+  await watch.model.send("Second")
+  #expect(watch.model.unsent == "Second")
+  prompts = 1
+  held?.resume()
+  await first.value
+  #expect(watch.model.unsent == "Second")
+}
+
+@MainActor @Test func aPickThePhoneDidNotHearIsToldAgainOnTheNextBeat() async throws {
+  let beats = Beats()
+  let watch = Companion(list: [], sleep: { _ in await beats.wait() })
+  try await watch.start()
+  watch.phone.isReachable = false
+  try await watch.phone.say(
+    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
+  try await watch.eventually { watch.model.selected == "w1" }
+  watch.phone.isReachable = true
+  await beats.fire()
+  try await watch.eventually {
+    watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w1")))
+  }
 }

@@ -15,6 +15,9 @@ import SoyehtWatchRelay
   var hasWatchApp: Bool { get }
   /// The system says the watch's app became reachable or stopped being so.
   var onReachabilityChange: (@MainActor () -> Void)? { get set }
+  /// The system's session was activated: what it holds from earlier runs (`outstandingFaceIds`)
+  /// can be read from now on.
+  var onActivate: (@MainActor () -> Void)? { get set }
   /// The system's session ended, because another watch became the active one: what was queued is
   /// gone.
   var onDeactivate: (@MainActor () -> Void)? { get set }

@@ -15,6 +15,7 @@ import Testing
   var onReachabilityChange: (@MainActor () -> Void)?
   var onTransferFinished: (@MainActor (URL) -> Void)?
   var onDeactivate: (@MainActor () -> Void)?
+  var onActivate: (@MainActor () -> Void)?
   var onWatchStateChange: (@MainActor () -> Void)?
   var receive: (@MainActor (WatchEnvelope) async -> WatchEnvelope?)?
   var sent: [WatchMessage] = []
@@ -358,6 +359,26 @@ private let twoSentences = "The first sentence is long enough. The second senten
   bench.link.onTransferFinished?(folder.appending(path: "\(faceId).bundle"))
   #expect(try await bench.ask(.faceRequest(WatchFaceRequest(faceId: faceId))) == .ack(.accepted))
   #expect(bench.link.transferred.count == 1)
+}
+
+@MainActor @Test func aTransferTheSystemShowsOnlyOnceItsSessionIsActiveIsNotQueuedAgain()
+  async throws
+{
+  let folder = FileManager.default.temporaryDirectory.appending(
+    path: "relay-active-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  try Data("{}".utf8).write(to: folder.appending(path: "avatar.json"))
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let packed = try WatchFaceBundle.pack([WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8))]
+  )
+  let faceId = WatchFaceBundle.id(of: packed)
+  // Before the session is active the system lists nothing; afterwards it lists the earlier run's.
+  let bench = Bench(folder: folder)
+  _ = try await bench.hello()
+  bench.link.outstandingFaceIds = [faceId]
+  bench.link.onActivate?()
+  #expect(try await bench.ask(.faceRequest(WatchFaceRequest(faceId: faceId))) == .ack(.accepted))
+  #expect(bench.link.transferred.isEmpty)
 }
 
 @MainActor @Test func aWatchThatIsSilentIsForgottenAndTheLinkNoLongerHeld() async throws {

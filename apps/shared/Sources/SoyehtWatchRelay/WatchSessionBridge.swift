@@ -51,7 +51,10 @@
       _ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
       error: Error?
     ) {
-      Task { @MainActor in self.onReachabilityChange?() }
+      Task { @MainActor in
+        self.sessionActivated()
+        self.onReachabilityChange?()
+      }
     }
 
     public nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
@@ -88,6 +91,10 @@
         session.activate()
       }
     #endif
+
+    /// What the phone does when its session is activated: the system's state (the transfers it
+    /// still holds) is readable from here on, and not before.
+    open func sessionActivated() {}
 
     /// What the phone does when its session is deactivated (another watch became the active one).
     open func sessionDeactivated() {}
