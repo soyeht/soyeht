@@ -355,16 +355,7 @@ fn record_switch(core: &mut Core, workspace_id: &str, choice: Choice) -> Result<
     binding.effort = choice.effort;
     binding.revision = (revision + 1).to_string();
     let event = binding_event(&binding)?;
-    let mutation = soyeht_store::database::Store::mutate(
-        &mut core.store,
-        "engine",
-        &Uuid::new_v4().to_string(),
-        method::AVATAR_ASSIGN,
-        |tx| {
-            library::bind_in(tx, &binding)?;
-            Ok((json!({}), vec![event]))
-        },
-    )
-    .map_err(errors::storage)?;
-    core.publish(&mutation.events)
+    engine_change(core, method::AVATAR_ASSIGN, event, |tx| {
+        library::bind_in(tx, &binding)
+    })
 }

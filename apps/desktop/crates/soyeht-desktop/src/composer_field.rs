@@ -62,6 +62,8 @@ pub struct ComposerField {
     /// A list of completions is open over the line: it takes the arrows, Return and Tab.
     completing: bool,
     prose: Option<Prose>,
+    /// The line holds a secret (an API key): it is drawn as stars and never copied out.
+    secret: bool,
 }
 
 impl EventEmitter<ComposerEvent> for ComposerField {}
@@ -123,6 +125,7 @@ impl ComposerField {
             dragging: false,
             completing: false,
             prose: None,
+            secret: false,
         }
     }
 
@@ -261,13 +264,18 @@ impl ComposerField {
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
+        if self.secret {
+            return;
+        }
         if let Some(text) = self.draft.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
         }
     }
 
     fn cut(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.draft.cut() {
+        if let Some(text) = self.draft.cut()
+            && !self.secret
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
@@ -422,6 +430,7 @@ impl Render for ComposerField {
                     focused && self.prose.is_none(),
                     self.palette,
                     &looks,
+                    self.secret,
                 );
                 (line, layout.map(Laid::Whole))
             }
@@ -468,6 +477,7 @@ fn line(
     block_caret: bool,
     palette: &Palette,
     looks: &[(Range<usize>, HighlightStyle)],
+    secret: bool,
 ) -> (Div, Option<TextLayout>) {
     let block = HighlightStyle {
         background_color: Some(rgb(palette.ink).into()),
@@ -493,7 +503,12 @@ fn line(
         return (empty, None);
     }
     let caret = draft.caret();
-    let mut shown = text.to_owned();
+    // A secret is drawn as one star for each byte, so that every offset is the same as in the text.
+    let mut shown = if secret {
+        "*".repeat(text.len())
+    } else {
+        text.to_owned()
+    };
     let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     if let Some(marked) = draft.marked_bytes() {
         highlights.push((marked, composing_style(palette)));
@@ -673,14 +688,25 @@ fn chord_of(keystroke: &Keystroke) -> Chord<'_> {
     }
 }
 
-/// A new field entity for a form: Tab and Shift+Tab move the keyboard between the fields of a
-/// form, in the order they are drawn.
-pub fn new_form_field(palette: &'static Palette, cx: &mut gpui::App) -> Entity<ComposerField> {
+/// A field that takes Tab as a form's: Tab and Shift+Tab move the keyboard between the fields of a
+/// form, in the order they are drawn. A secret is drawn as stars and never copied out.
+fn form_field(palette: &'static Palette, secret: bool, cx: &mut App) -> Entity<ComposerField> {
     cx.new(|cx| {
         let mut field = ComposerField::new(palette, cx);
         field.focus = field.focus.clone().tab_stop(true);
+        field.secret = secret;
         field
     })
+}
+
+/// A new field entity for a form.
+pub fn new_form_field(palette: &'static Palette, cx: &mut App) -> Entity<ComposerField> {
+    form_field(palette, false, cx)
+}
+
+/// A new field entity for a secret (an API key) in a form.
+pub fn new_secret_field(palette: &'static Palette, cx: &mut App) -> Entity<ComposerField> {
+    form_field(palette, true, cx)
 }
 
 /// A new field entity.

@@ -20,13 +20,13 @@ pub mod wav;
 
 pub use catalogue::{ProviderError, VoiceCatalogue};
 pub use cloud::{
-    Body, CloudRequests, CloudSpeechConfiguration, CloudSpeechError, CurlTransport, FormFile,
-    MAXIMUM_RECORDING_SECONDS, Post, Reply, Transport, clamp_speed, deadline, default_languages,
-    primary_language, prompt,
+    Body, CloudProviderStore, CloudRequests, CloudSpeechConfiguration, CloudSpeechError,
+    CloudSpeechForm, CurlTransport, FormFile, MAXIMUM_RECORDING_SECONDS, Post, Reply, Transport,
+    clamp_speed, deadline, default_languages, primary_language, prompt, slug,
 };
 pub use descriptor::{
     Availability, CloudPayload, CloudProviderInfo, ProviderInfo, ProviderLicense,
-    RecognizerProvider, SpeechVoice, SynthesizerProvider, research_label,
+    RecognizerProvider, SpeechVoice, SynthesizerProvider, cloud_disclosure, research_label,
 };
 pub use ports::BufferedRecognizing;
 pub use vault::{FileKeyVault, KeyFailure, ProviderKeyVault};

@@ -1,8 +1,8 @@
 # Contract 19 · The workspace's avatar
 
-Status: v1, slices 1 and 2 of ADR 0166 (the library, the binding, the project folder and the avatar pane;
-the build, the package, the animation and the voice loop are later slices). Code: `soyeht_engine::avatars`,
-`soyeht_store::avatars`. Limits: `avatar*` of `x-limits` in `contracts/protocol.json`.
+Status: v1, slices 1, 2 and 9b of ADR 0166 (the library, the binding, the project folder and the avatar pane,
+and the build of the package and its read, section 7; the animation and the voice loop are other slices). Code: `soyeht_engine::avatars`,
+`soyeht_store::avatars`, `soyeht_avatar_build` (the program the build runs). Limits: `avatar*` of `x-limits` in `contracts/protocol.json`.
 
 A workspace is a project, and it has one avatar agent: a person-shaped face the person talks to by voice
 or by text, thinking with the harness the person chose. This contract is what the engine stores and
@@ -32,11 +32,10 @@ when the avatar is made. The folder is removed, off the Core lock, when the avat
 the library does not know (a creation that did not commit, a removal that did not finish) is removed when
 the engine starts.
 
-**Provisional (ADR 0166 section 6).** The build state of an avatar, its package and the files of the
-package folder are not part of this contract. The package format stays unstable (0.x) until the renderers
-and the builder have all consumed it, so nothing here says what a package holds, what its hash covers or
-how its files are listed, and an avatar is not final once built: it can be built again. The slice that
-builds avatars adds those fields, its calls and its events together with what produces them.
+**The build** of an avatar, its package and its files are section 7. The package format stays unstable
+(0.x, ADR 0166 section 6) until the engine's side of a build and the phone's fetch have both consumed it,
+so nothing here promises that an avatar built today loads in a later version, and an avatar is not final
+once built: it can be built again.
 
 **Binding** (one per open workspace, `AvatarBinding`):
 
@@ -138,9 +137,8 @@ any other durable one).
   the folder and removes nothing from it, closing the workspace included. Only a person calls it (an
   `agent` or a `chief` gets `forbidden_role`).
 
-Not in this version, and why: building an avatar, its progress and reading its package come with the slice
-that has something to produce a build and a package (slice 9), each with its owner and its expiry. Taking
-an avatar off a workspace without giving it another is not part of this version either: a workspace that
+Building an avatar and reading its package are `avatar.build` and `avatar.package.read` (section 7).
+Taking an avatar off a workspace without giving it another is not part of this version: a workspace that
 has one keeps one until it is closed.
 
 ## 3. Events
@@ -154,13 +152,14 @@ the event when the `revision` is higher.
 ## 4. Persistence
 
 Migration `038-avatars.sql` (schema 38) adds `avatars` and `workspace_avatars`. An engine that is upgraded
-starts with an empty library and no binding. Closing a workspace deletes its binding in the same change.
+starts with an empty library and no binding. Migration `040-avatar-builds.sql` (schema 40) adds the build
+state, the failure kind, the package hash and the file list to `avatars`; every avatar starts as `none`. Closing a workspace deletes its binding in the same change.
 
 ## 5. Outside this version
 
 The package format, the runtime and the animation (slices 3 to 5); speech providers and the voice loop
-(slices 6 to 8); the builder, its calls, the `soyeht avatar` commands and the `avatar-builder` skill
-(slices 9a and 9b); the preset pack, which is what produces `kind: preset`; the screens (slices 10 and 12). The avatar pane on the Apple clients (slice 11) is `docs/contracts/20-voice-loop.md` section 6.
+(slices 6 to 8); the frame tooling, the `soyeht avatar` commands and the `avatar-builder` skill (slice 9a);
+the preset pack, which is what produces `kind: preset`; the screens (slices 10 and 12). The avatar pane on the Apple clients (slice 11) is `docs/contracts/20-voice-loop.md` section 6.
 
 ## 6. The avatar pane (slice 2)
 
@@ -201,3 +200,53 @@ candidate session), so the persona the person saved last is the one the next del
 limits (`avatarPersonaChars`, `avatarNameChars`) the block is within `promptBytes`. No file is written
 in the project folder: a workspace can be a folder the person already has. The persona is never part of
 a log line.
+
+## 7. The build and the package (slice 9b)
+
+The frames of an avatar (`soyeht avatar frame`, ADR 0166 section 4) become its package with
+`soyeht avatar build` (`docs/avatar-build.md`). The engine runs that program for a person and keeps the
+result with the avatar.
+
+**`Avatar.build`** (`AvatarBuild`, in every `Avatar` and `avatar.changed` of an engine that builds):
+`state` is `none` (never built), `building`, `ready` or `failed`, an open string that a client reads as
+`failed` when it is another. A `failed` build has `failure`, a stable kind and never a message: the program's own `missing_frame`,
+`frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`,
+`out_not_empty`, `model_missing`, `model_checksum`,
+`model_download`, `package`, `picture`, `runtime`, `unsupported` (no ONNX Runtime is pinned for the system) and `io` (`soyeht_avatar_build::Error::KINDS`), and the
+engine's `build_program_missing`, `build_failed` (anything else the program says), `timed_out` and
+`interrupted`. A package whose read-back or hash does not check out is `package`. A `ready` build has `packageHash` and `files`.
+
+**The package hash** is the SHA-256 of the lines `path` then the SHA-256 of the file, of every file of the
+package (`avatar.json` among them) in the order of their paths. It names one package for ever: a build that
+makes another gives another. `files` lists `{path, bytes, sha256}` for each: at most the 64 pictures the format allows (`soyeht_avatar::MAX_FILES`) and the document.
+The engine reads every file back and checks its size and SHA-256 against what the program reported before
+it publishes the package, and a package replaces the one before only then: a client reads a whole package
+or none. The files are in `<data>/avatars/<avatarId>/package/`, next to `source.png`, and go with the
+avatar when it is deleted.
+
+- `avatar.build {avatarId, framesFolder, idempotencyKey}` -> `{avatar}` (its `build.state` is `building`):
+  starts the build from a folder of the engine's computer that holds one PNG named `<id>.png` for each
+  frame of `soyeht avatar frames` that the package uses. For `human_local` and `human_device`; an `agent` or
+  a `chief` gets `forbidden_role` (the agent that makes the frames runs `soyeht avatar build` on its own
+  folder and a person starts the engine's build). `framesFolder` is an absolute path that is a folder, or
+  `invalid_params`; an unknown avatar is `not_found`; a build while any build is running (the engine builds one avatar at a time) is
+  `pane_busy`, as is `avatar.delete` of the avatar being built. The build runs as a background job of its own, never under the Core lock, in the
+  `soyeht` program that is next to the engine (a program that is not there fails the build with
+  `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds.
+  The result and the end of the build are `avatar.changed` events; a build can be started again whatever
+  its state but `building`, and a build that starts removes the package of the one before, so a build that fails leaves
+  none.
+- **Expiry.** `building` is only ever a build that is running. An engine that stops while one runs fails it
+  with the kind `interrupted` when it starts again (`avatar.changed`), and removes what it had made.
+- `avatar.build.progress {avatarId, stage, done, total}` (not durable): one for each step the program
+  reports while it runs (`source`, `frame`, `landmarks`, `mesh`, `package`; `total` is the number of steps
+  of the build, 28 today), so a screen can draw a bar. A client that connects late sees none: it reads
+  `build.state` and, when `building`, waits for the next event or `avatar.changed`.
+- `avatar.package.read {avatarId, packageHash, path, offset, length}` -> `{avatarId, packageHash, path,
+  offset, size, data}` (`human_local` and `human_device`): `length` bytes (1 to `attachmentPayloadBytes`)
+  of one of the `files` from `offset`, as attachment frames before the response (`data`), at most to the end
+  of the file. A `packageHash` that is not the avatar's now is `stale_version`, so a caller never reads half
+  of one package and half of another; an avatar with no `ready` build or a path that is not one of the files
+  is `not_found`; an `offset` at or past the end of the file, or a `length` out of range, is
+  `invalid_params`. The caller knows it has the file when it has `size` bytes, and checks it against the
+  file's `sha256`.

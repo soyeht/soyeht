@@ -139,6 +139,7 @@ actor AvatarStageEngine {
   /// The pictures at full size, kept to draw the avatar again at another size.
   private let loaded: AvatarLoadedPackage
   private var pacer: AvatarFramePacer
+  private var redraw = AvatarRedraw()
   private let logger: Logger
   private let clock = ContinuousClock()
   private let started: ContinuousClock.Instant
@@ -168,13 +169,16 @@ actor AvatarStageEngine {
     Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9
   }
 
-  /// Step by `dt` and draw. `allowed` is the time the frame has, in seconds: frames that keep
-  /// costing more shrink the picture, and frames that cost little for long make it larger again.
+  /// Step by `dt` and draw, when the frame is one that is drawn (`AvatarRedraw`: a step that
+  /// changes nothing a person can see gives `nil`, and the stage keeps the picture it has).
+  /// `allowed` is the time the frame has, in seconds: frames that keep costing more shrink the
+  /// picture, and frames that cost little for long make it larger again.
   func frame(
     dt: Double, state: AvatarState, audio: AvatarAudio? = nil, allowed: Double
   ) -> AvatarStagePicture? {
     let before = Self.cpuSeconds()
     let frame = runtime.step(dt: dt, state: state, audio: audio)
+    guard redraw.needsPicture(frame, dt: dt) else { return nil }
     let picture = draw(frame)
     let cost = Self.cpuSeconds() - before
     let elapsed = clock.now - started

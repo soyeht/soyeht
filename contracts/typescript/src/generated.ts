@@ -117,6 +117,7 @@ export interface Device {
   "name": string;
   "fingerprint": string;
   "revoked": boolean;
+  "kind"?: DeviceKind;
   "addedAt"?: string;
   "node"?: string;
 }
@@ -156,6 +157,16 @@ export interface Welcome {
   "capabilities": Array<string>;
   "dbId": Id;
   "engineProof"?: ByteString;
+  "machine"?: EngineMachine;
+}
+
+export type MachineSystem = "macos" | "linux" | "windows" | (string & {});
+
+export interface EngineMachine {
+  "name": string;
+  "system": MachineSystem;
+  "architecture"?: string;
+  "user"?: string;
 }
 
 export interface Empty {
@@ -494,7 +505,10 @@ export interface PairBeginParams {
   "deviceName": string;
   "devicePublicKey": ByteString;
   "idempotencyKey": Id;
+  "deviceKind"?: string;
 }
+
+export type DeviceKind = "phone" | "tablet" | "computer" | (string & {});
 
 export interface PairBeginResult {
   "requestId": Id;
@@ -530,6 +544,7 @@ export interface EngineStatusResult {
   "ptyd": PtydStatus;
   "db": DbStatus;
   "reachability"?: EngineReachability;
+  "keepsRunningAfterLogout"?: boolean;
 }
 
 export type ReadinessSystem = "macos" | "debian" | "fedora" | "windows" | "other" | (string & {});
@@ -677,6 +692,7 @@ export interface DevicePairRequestedEvent {
   "requestId": Id;
   "deviceName": string;
   "fingerprint": string;
+  "deviceKind"?: DeviceKind;
 }
 
 export interface DevicePairedEvent {
@@ -792,6 +808,7 @@ export interface DevicePairPending {
   "requestId": Id;
   "deviceName": string;
   "fingerprint": string;
+  "deviceKind"?: DeviceKind;
   "expiresAt": string;
 }
 
@@ -3682,6 +3699,20 @@ export interface Avatar {
   "imageModel"?: string;
   "voice"?: AvatarVoice;
   "createdAt": string;
+  "build"?: AvatarBuild;
+}
+
+export interface AvatarBuild {
+  "state": string;
+  "failure"?: string;
+  "packageHash"?: string;
+  "files"?: Array<AvatarPackageFile>;
+}
+
+export interface AvatarPackageFile {
+  "path": string;
+  "bytes": Decimal;
+  "sha256": string;
 }
 
 export interface AvatarBinding {
@@ -3767,6 +3798,40 @@ export interface AvatarChangedEvent {
   "workspaceId"?: Id;
   "binding"?: AvatarBinding;
   "removed"?: boolean;
+}
+
+export interface AvatarBuildParams {
+  "avatarId": Id;
+  "framesFolder": string;
+  "idempotencyKey": Id;
+}
+
+export interface AvatarBuildResult {
+  "avatar": Avatar;
+}
+
+export interface AvatarPackageReadParams {
+  "avatarId": Id;
+  "packageHash": string;
+  "path": string;
+  "offset": Decimal;
+  "length": Decimal;
+}
+
+export interface AvatarPackageReadResult {
+  "avatarId": Id;
+  "packageHash": string;
+  "path": string;
+  "offset": Decimal;
+  "size": Decimal;
+  "data": AttachmentRef;
+}
+
+export interface AvatarBuildProgressEvent {
+  "avatarId": Id;
+  "stage": string;
+  "done": number;
+  "total": number;
 }
 
 export interface Methods {
@@ -3928,6 +3993,8 @@ export interface Methods {
   "avatar.rename": { params: AvatarRenameParams; result: AvatarRenameResult };
   "avatar.delete": { params: AvatarDeleteParams; result: AvatarDeleteResult };
   "avatar.assign": { params: AvatarAssignParams; result: AvatarAssignResult };
+  "avatar.build": { params: AvatarBuildParams; result: AvatarBuildResult };
+  "avatar.package.read": { params: AvatarPackageReadParams; result: AvatarPackageReadResult };
 }
 
 export interface Events {
@@ -4009,6 +4076,7 @@ export interface Events {
   "web.agent_driving": WebAgentDrivingEvent;
   "writing.changed": WritingChangedEvent;
   "avatar.changed": AvatarChangedEvent;
+  "avatar.build.progress": AvatarBuildProgressEvent;
 }
 export type EventName = keyof Events;
 export interface EventDescriptor {
@@ -4094,4 +4162,5 @@ export const eventRegistry = {
   "web.agent_driving": { paramsType: "WebAgentDrivingEvent", durable: false },
   "writing.changed": { paramsType: "WritingChangedEvent", durable: true },
   "avatar.changed": { paramsType: "AvatarChangedEvent", durable: true },
+  "avatar.build.progress": { paramsType: "AvatarBuildProgressEvent", durable: false },
 } as const satisfies Record<EventName, EventDescriptor>;

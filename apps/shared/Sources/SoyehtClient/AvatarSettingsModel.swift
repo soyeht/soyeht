@@ -217,7 +217,7 @@ import SoyehtVoice
     guard let provider = kit.speechProvider(id: draft.voiceProvider),
       usable(voiceRow: provider.id)
     else {
-      voiceTest.fail("Choose a voice that is ready first.")
+      voiceTest.fail(AvatarSettingsText.voiceTestNotReady)
       return
     }
     voiceTest.toggle(
