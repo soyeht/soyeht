@@ -63,6 +63,46 @@ package enum AvatarRasterizer {
     return top * (1 - fy) + bottom * fy
   }
 
+  /// The bilinear sample of `sample`, for the warp, as the four bytes of a pixel and in whole
+  /// numbers: the position is cut to 1/256 of a pixel, and each of the three mixes (along the top
+  /// row, along the bottom row, between them) is made on two channels at a time in the 16-bit halves
+  /// of a word, rounded to the nearest. It differs from `sample` by at most one level of a channel,
+  /// and reads a pixel's own centre exactly. The warp reads every pixel of a frame, so this is
+  /// where the frame's time goes.
+  @inline(__always)
+  package static func samplePacked(
+    _ texture: UnsafePointer<UInt8>, width: Int, height: Int, u: Float, v: Float
+  ) -> UInt32 {
+    let x = Float.minimum(Float.maximum(u - 0.5, 0), Float(width - 1))
+    let y = Float.minimum(Float.maximum(v - 0.5, 0), Float(height - 1))
+    let x0 = Int(x)
+    let y0 = Int(y)
+    let fx = UInt32((x - Float(x0)) * 256)
+    let fy = UInt32((y - Float(y0)) * 256)
+    let at = y0 * width + x0
+    let right = x0 + 1 < width ? 1 : 0
+    let below = y0 + 1 < height ? width : 0
+    let raw = UnsafeRawPointer(texture)
+    func pixel(_ index: Int) -> UInt32 {
+      raw.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)
+    }
+    let top = mixPacked(pixel(at), pixel(at + right), fx)
+    let bottom = mixPacked(pixel(at + below), pixel(at + below + right), fx)
+    return mixPacked(top, bottom, fy)
+  }
+
+  /// `a * (256 - t) + b * t`, over 256, rounded, in each of the four bytes of two pixels' words
+  /// (`t` is 0 to 255): the red and blue bytes, then the green and alpha ones, each pair in the
+  /// 16-bit halves of a word, where a byte times 256 still fits.
+  @inline(__always)
+  private static func mixPacked(_ a: UInt32, _ b: UInt32, _ t: UInt32) -> UInt32 {
+    let pair: UInt32 = 0x00FF_00FF
+    let half: UInt32 = 0x0080_0080
+    let redBlue = ((a & pair) &* (256 &- t) &+ (b & pair) &* t &+ half) >> 8 & pair
+    let greenAlpha = (((a >> 8) & pair) &* (256 &- t) &+ ((b >> 8) & pair) &* t &+ half) & ~pair
+    return redBlue | greenAlpha
+  }
+
   /// Whether an edge is a top or left edge of a triangle wound so that the interior is on the
   /// positive side: a pixel centre exactly on such an edge belongs to the triangle, and on any
   /// other edge to its neighbour, so two triangles that share an edge never draw a pixel twice.
@@ -230,6 +270,11 @@ package enum AvatarRasterizer {
   /// across the cell of the grid it is in. `gridX` and `gridY` hold, for the vertex at every
   /// `grid.cell` output pixels (`grid.columns` by `grid.rows`), the position in the picture's
   /// pixels the vertex reads.
+  ///
+  /// A cell whose four vertices read the places they are at (the picture is the output's size, and
+  /// the pose moves nothing there: the corners of the canvas, the sides of the head) is copied row
+  /// by row. The bilinear read of a pixel centre that is a pixel's own centre is that pixel, so the
+  /// copy is the same picture, byte for byte, at a fraction of the cost.
   package static func warp(
     picture: UnsafePointer<UInt8>, pictureSize: (width: Int, height: Int),
     output: UnsafeMutablePointer<UInt8>, outputSize: (width: Int, height: Int),
@@ -238,10 +283,22 @@ package enum AvatarRasterizer {
   ) {
     let cell = grid.cell
     let cellSize = Double(cell)
+    let sameSize = pictureSize == outputSize
     for cj in 0..<(grid.rows - 1) {
       for ci in 0..<(grid.columns - 1) {
         let (a, b) = (cj * grid.columns + ci, (cj + 1) * grid.columns + ci)
-        for py in (cj * cell)..<min((cj + 1) * cell, outputSize.height) {
+        let columns = (ci * cell)..<min((ci + 1) * cell, outputSize.width)
+        let rows = (cj * cell)..<min((cj + 1) * cell, outputSize.height)
+        if sameSize
+          && staysPut(gridX, gridY, a, b, columns: grid.columns, cell: cell)
+        {
+          for py in rows {
+            let start = (py * outputSize.width + columns.lowerBound) * 4
+            (output + start).update(from: picture + start, count: columns.count * 4)
+          }
+          continue
+        }
+        for py in rows {
           let ty = (Double(py) + 0.5 - Double(cj * cell)) / cellSize
           let leftX = gridX[a] + (gridX[b] - gridX[a]) * ty
           let leftY = gridY[a] + (gridY[b] - gridY[a]) * ty
@@ -251,16 +308,31 @@ package enum AvatarRasterizer {
           var u = Float(leftX + stepX * 0.5)
           var v = Float(leftY + stepY * 0.5)
           let (du, dv) = (Float(stepX), Float(stepY))
-          for px in (ci * cell)..<min((ci + 1) * cell, outputSize.width) {
-            store(
-              sample(
+          for px in columns {
+            UnsafeMutableRawPointer(output).storeBytes(
+              of: samplePacked(
                 picture, width: pictureSize.width, height: pictureSize.height, u: u, v: v),
-              output, py * outputSize.width + px)
+              toByteOffset: (py * outputSize.width + px) * 4, as: UInt32.self)
             u += du
             v += dv
           }
         }
       }
     }
+  }
+
+  /// Whether the four vertices of the cell whose top left one is `a` (and `b` is the one below it)
+  /// read the places they are at, to the precision of the positions the warp samples with (a
+  /// `Float`).
+  @inline(__always)
+  private static func staysPut(
+    _ gridX: UnsafePointer<Double>, _ gridY: UnsafePointer<Double>, _ a: Int, _ b: Int,
+    columns: Int, cell: Int
+  ) -> Bool {
+    @inline(__always) func there(_ vertex: Int) -> Bool {
+      Float(gridX[vertex]) == Float((vertex % columns) * cell)
+        && Float(gridY[vertex]) == Float((vertex / columns) * cell)
+    }
+    return there(a) && there(a + 1) && there(b) && there(b + 1)
   }
 }

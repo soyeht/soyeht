@@ -300,3 +300,47 @@ private func changeAtTheThreshold(inner: AvatarFixture.Inner) throws -> Int {
   // The same package with its mouth left alone loads.
   _ = try AvatarPackage.load(json: made.json, assets: assets)
 }
+
+@Test func aCellThatMovesNothingIsCopiedAndEveryOtherCellIsRead() {
+  // A picture of 24 by 16 pixels, a grid of 8-pixel cells, and a vertex read a third of a pixel to
+  // the right: the cells that touch it are read, and every other cell reads the places it is at.
+  let (width, height, cell, columns, rows) = (24, 16, 8, 4, 3)
+  let picture = AvatarFixture.bitmap(width, height) { x, y in
+    [UInt8(x * 10), UInt8(y * 15), UInt8((x * 7 + y * 3) % 256), UInt8(255 - x)]
+  }
+  var gridX = (0..<columns * rows).map { Double(($0 % columns) * cell) }
+  let gridY = (0..<columns * rows).map { Double(($0 / columns) * cell) }
+  gridX[1 * columns + 1] += 1.0 / 3
+  var out = [UInt8](repeating: 0, count: width * height * 4)
+  picture.pixels.withUnsafeBufferPointer { from in
+    out.withUnsafeMutableBufferPointer { to in
+      gridX.withUnsafeBufferPointer { gx in
+        gridY.withUnsafeBufferPointer { gy in
+          AvatarRasterizer.warp(
+            picture: from.baseAddress!, pictureSize: (width, height), output: to.baseAddress!,
+            outputSize: (width, height), gridX: gx.baseAddress!, gridY: gy.baseAddress!,
+            grid: (columns: columns, rows: rows, cell: cell))
+        }
+      }
+    }
+  }
+  var read = 0
+  for y in 0..<height {
+    for x in 0..<width {
+      let a = (y * width + x) * 4
+      // The cells that have the moved vertex (cell columns 0 and 1, cell rows 0 and 1) are read.
+      let touched = x < 2 * cell && y < 2 * cell
+      if touched {
+        read += 1
+      } else {
+        #expect(Array(out[a..<a + 4]) == Array(picture.pixels[a..<a + 4]), "\(x),\(y)")
+      }
+    }
+  }
+  // The pixel (8, 7) is in the cell right of the vertex's column and above its row: it reads
+  // the picture a third of a pixel, weighted by its place in the cell, to the right.
+  let a = (7 * width + 8) * 4
+  let shift = (1.0 / 3) * (7.5 / 8) * (1 - 0.5 / 8)
+  let expected = Double(picture.pixels[a]) * (1 - shift) + Double(picture.pixels[a + 4]) * shift
+  #expect(abs(Double(out[a]) - expected) <= 1 && read == 4 * cell * cell)
+}
