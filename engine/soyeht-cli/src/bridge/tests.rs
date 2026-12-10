@@ -153,3 +153,22 @@ fn a_start_brings_the_engine_up_and_another_program_holding_the_lock_is_waited_f
     drop(held);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn a_listener_that_does_not_answer_yet_is_no_engine_to_a_bridge_that_waits_for_one() {
+    use std::io::{Error, ErrorKind};
+    for kind in [ErrorKind::TimedOut, ErrorKind::WouldBlock] {
+        let slow = Error::from(kind);
+        assert!(matches!(classify(&slow, true), Ok(None)));
+        assert!(matches!(classify(&slow, false), Err(End::Failed)));
+    }
+    for (kind, end) in [
+        (ErrorKind::PermissionDenied, End::Refused),
+        (ErrorKind::InvalidData, End::Refused),
+    ] {
+        assert_eq!(classify(&Error::from(kind), true).err(), Some(end));
+    }
+    for kind in [ErrorKind::NotFound, ErrorKind::ConnectionRefused] {
+        assert!(matches!(classify(&Error::from(kind), false), Ok(None)));
+    }
+}

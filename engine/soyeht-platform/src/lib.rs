@@ -55,6 +55,7 @@ pub mod secret;
 pub mod session;
 #[cfg(feature = "tokio")]
 pub mod shutdown;
+pub mod stdio;
 pub mod tailscale;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

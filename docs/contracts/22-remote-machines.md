@@ -124,6 +124,10 @@ standard input and output until either side closes.
 
 - **It names no profile.** `soyeht` reaches the engine of the profile it was built for, which is the
   production profile in a released package. The client's own profile is not sent.
+- **It checks who is on the other end.** Where the system can say it (a Unix socket), the bridge
+  checks that the engine's socket was bound by the same account before it sends a byte, and ends
+  with status 4 when it was not. It reads one terminal frame at most at a time and writes each read
+  in one call, so a frame is not cut in two on the way out.
 - **It adds nothing and keeps nothing.** It parses no frame and holds no data beyond the read it is
   copying: when one side stops reading, it stops reading the other, and when either side ends, it
   ends. The engine's `auth.challenge` is the first frame the client sees.
@@ -145,7 +149,7 @@ standard input and output until either side closes.
   | Status | When |
   |---|---|
   | 0 | the connection ended, on either side, after the greeting |
-  | 1 | a failure the bridge names only by the kind on its log line; a `soyeht` from before this command answers this way too |
+  | 1 | a failure the bridge names only by the kind on its log line, the only line of that run (a data directory that is not the app's has the kind `data_directory`); a `soyeht` from before this command answers this way too |
   | 3 | no engine answered, and `--start` was not given |
   | 4 | the endpoint is there and refused this program (the permissions of the socket, or the Windows proof) |
   | 5 | `--start`: the login services are not registered on this machine |
