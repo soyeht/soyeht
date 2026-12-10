@@ -94,7 +94,8 @@ It also timed the other route, a paired device on the engine's WebSocket, on the
 accepts from the network, so the echo, the second small frame, waits for the peer to acknowledge the
 first, which a Linux peer does after 40 ms. With the accepted connection set to no-delay (tried in the
 spike's copy of the engine only) the echo came in 2.6 to 2.8 ms, as on the local socket. That change
-is the engine's, in slice F2 (contract 22, section 8), and it serves the phones as well.
+is the engine's own, made apart from these slices (contract 22, section 8), and it serves the phones
+as well.
 
 ## Consequences
 

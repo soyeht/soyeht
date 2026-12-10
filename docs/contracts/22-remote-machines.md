@@ -182,14 +182,15 @@ the window and not the number of panes on the machine.
 
 A key gets two small frames back, its answer and its echo. On the `paired` route the engine must send
 each at once: a connection it accepts from the network is set to no-delay, as the local loopback
-endpoint already is. It is not yet (the measurements of ADR 0179), and slice F2 changes it.
+endpoint already is. It was not when this contract was written (the measurements of ADR 0179); the
+change that sets it is the engine's own, apart from these slices.
 
 ## 9. Slices
 
 | # | Slice | Proves |
 |---|---|---|
 | F1 | this contract, the three decisions, the wire fields of section 6 and their vectors | an older client and a newer engine, and the reverse, still agree |
-| F2 | `soyeht connect`, a package of the engine programs for a server without a screen, the lingering answer and its warning, the engine's `machine`, no-delay on the connections the engine accepts | a clean Linux server goes from nothing to an engine that survives the logout, with no screen |
+| F2 | `soyeht connect`, a package of the engine programs for a server without a screen, the lingering answer and its warning, the engine's `machine` | a clean Linux server goes from nothing to an engine that survives the logout, with no screen |
 | F3 | the Rust client: routes, saved machines and one engine handle per machine | two engines in one session, with separate reconnects and no id of one sent to the other |
 | F4 | the Windows and Linux window: adding a machine, machines in the workspace list, the remote folder tree | one window with local and remote workspaces |
 | F5 | the shared Swift client and the Mac app: the same, and the Mac as a paired device | the Mac shows a Linux server and another Mac beside its own workspaces |
