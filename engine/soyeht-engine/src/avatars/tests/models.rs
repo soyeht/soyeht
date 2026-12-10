@@ -265,3 +265,25 @@ fn a_status_read_while_an_install_started_is_read_again_instead_of_answered() {
     assert!(matches!(applies(&mut rig.core), Ok(Outcome::Offload(_))));
     release.send(()).unwrap();
 }
+
+/// An install that started and ended while the status was read leaves `installing` as the read saw
+/// it, and the clients were told twice: the status is read again.
+#[test]
+fn a_status_read_while_an_install_started_and_ended_is_read_again() {
+    let mut rig = Rig::new();
+    rig.installs_with(StandIn::new(None));
+    let Ok(Outcome::Offload(offload)) = crate::avatars::models::avatar_models_status(&mut rig.core)
+    else {
+        panic!("the status is read off the lock");
+    };
+    let (_, work, _) = offload.into_parts();
+    let applies = work();
+    // The rig runs a job as it starts it: this install starts and ends before the read is applied.
+    rig.call("avatar.models.install", json!({})).unwrap();
+    assert!(
+        !rig.core
+            .background
+            .is_active(crate::avatars::models::JOB_KEY)
+    );
+    assert!(matches!(applies(&mut rig.core), Ok(Outcome::Offload(_))));
+}

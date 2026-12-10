@@ -305,11 +305,18 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
 - **Checked before the first picture.** The engine reads the face models (section 9, off the Core lock, in the job)
   before it asks the provider for anything, so that a person is not made to wait for sixteen pictures and then told the
   build cannot run: a model that is not installed fails the job at once with `model_missing`, one that cannot be
-  installed here with its reason (`unsupported`), and a status that cannot be read with the kind of why.
-- **One deadline for the whole job: two hours.** The pictures, the pictures made again and the builds together may take
-  two hours from the start of the job. Each program also has its own deadline (twenty minutes for a picture, ten for a
-  build), and none runs past the end of the job: a program that would is ended there, and a job whose time is over
-  starts none. It fails with `timed_out`, like an edit that took too long.
+  installed here with its reason (`unsupported`), and a status that cannot be read with the kind of why. The package of
+  an earlier build is not touched until this check has passed: a job that is refused leaves it.
+- **One deadline for the whole job, made of the deadlines of its parts.** A picture has twenty minutes (the slowest
+  provider of the catalogue takes fifteen, and a catalogue entry may not take longer), a build ten, and the job has
+  `(F + 6) x 20 + (1 + 6) x 10` minutes, with `F` the most frames a frame spec may list (24; a list with more is not
+  the frames): a picture of each frame, the six that may be made again, and a build after the first and after each
+  remake. That is the time a job in which every part is within its own deadline can take, so a slow provider that works
+  does not fail the job; a part that hangs is ended by its own deadline. None runs past the end of the job: a program
+  that would is ended there, and a job whose time is over starts none. It fails with `timed_out`, like an edit that took
+  too long.
+- **A frame id** is at most `avatarBuildStageChars` less the seven characters of `remake:` long, so that the stage of a
+  remake is within the event's limit; the providers are read once for a job, not before every picture.
 - **Progress** is `avatar.build.progress` (section 7): first `generate`, with `done` pictures of `total` (the number of
   frames, 16 today), then the build's own steps (`source` to `package`, 28). A screen shows the two as two phases.
 - **A frame made again.** A model that redraws a face sometimes draws a mouth the build cannot use. When the build
@@ -330,7 +337,7 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
   does not take), `provider_key` (the key is not stored, is for another address, or was refused), `provider_unreachable`,
   `provider_failed` (it answered with an error, asked to slow down, or sent something unreadable) and `picture_size` (the
   provider needs a picture whose sides are a multiple of a size the source is not). `timed_out` is an edit that took too
-  long or a job that took longer than its two hours, `build_program_missing` the `soyeht` program that is not next to
+  long or a job that took longer than its deadline, `build_program_missing` the `soyeht` program that is not next to
   the engine, and the build's own kinds are the build's. The words are `soyeht_image::Error::kind`, which `soyeht avatar frame` prints on standard error as `kind`,
   and a kind that is not in the list is `build_failed`: a failure is a kind and never a message.
 - **Not done here.** The engine does not look at the frames it made: the build does (`no_face`, `lips_outside`,

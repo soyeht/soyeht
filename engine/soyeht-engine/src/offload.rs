@@ -206,6 +206,8 @@ pub struct Background {
     failures: BTreeMap<String, Streak>,
     /// The kind the last job of a key ended with, for a screen that asks (`last_failure`).
     outcomes: BTreeMap<String, &'static str>,
+    /// How many times each key began or stopped being active: a job that starts and ends is two.
+    turned: BTreeMap<String, u64>,
     /// Keys whose next job runs on a thread of its own (see `run_alone`).
     alone: BTreeSet<String>,
     /// The signal of each job running alone, so a request can wait for it off the lock.
@@ -302,7 +304,17 @@ impl Background {
     /// Marks `key` as running, for a test that needs a job on its way without one.
     #[cfg(test)]
     pub(crate) fn busy(&mut self, key: &str) {
+        self.activate(key);
+    }
+
+    fn activate(&mut self, key: &str) {
         self.active.insert(key.to_owned());
+        *self.turned.entry(key.to_owned()).or_default() += 1;
+    }
+
+    fn deactivate(&mut self, key: &str) {
+        self.active.remove(key);
+        *self.turned.entry(key.to_owned()).or_default() += 1;
     }
 
     pub(crate) fn is_active(&self, key: &str) -> bool {
@@ -315,6 +327,12 @@ impl Background {
             Some(kind) => self.outcomes.insert(key.to_owned(), kind),
             None => self.outcomes.remove(key),
         };
+    }
+
+    /// A number that changes whenever a job of `key` starts or ends, so
+    /// that a read made off the lock can tell a job came and went while it ran.
+    pub(crate) fn turns(&self, key: &str) -> u64 {
+        self.turned.get(key).copied().unwrap_or(0)
     }
 
     /// The kind the last job of `key` failed with, when it did.
@@ -386,7 +404,7 @@ impl Background {
     }
 
     fn settle(&mut self, key: &str, result: &Result<()>, now: Instant) {
-        self.active.remove(key);
+        self.deactivate(key);
         self.done.remove(key);
         if result.is_ok() {
             self.retry_after.remove(key);
@@ -491,12 +509,12 @@ impl Core {
         if !self.background.accepts(&key) {
             return Ok(());
         }
-        self.background.active.insert(key.clone());
+        self.background.activate(&key);
         #[cfg(test)]
         if self.background.inline {
             let result = run_caught(work);
             let applied = apply(self, result);
-            self.background.active.remove(&key);
+            self.background.deactivate(&key);
             return applied;
         }
         let finished = Arc::clone(&self.background.finished);

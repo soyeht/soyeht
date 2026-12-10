@@ -4,7 +4,10 @@
 //! which talks to the provider (a local ComfyUI, or a cloud service with the key kept on this
 //! computer) through the bounded runner; the engine only orders the edits and counts them.
 
-use super::cli::{CliBuilder, program, run_program, within};
+use super::{
+    cli::{CliBuilder, program, run_program, within},
+    retry,
+};
 use crate::{
     avatar_builder::{Framed, FramesJob, Installed, Step},
     immutable_file::hex_digest,
@@ -12,6 +15,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_platform::log;
 use soyeht_process::Limits;
+use soyeht_protocol::limits;
 use std::{path::PathBuf, process::Command, time::Duration};
 
 /// How long one edit may take: the slowest provider of the catalogue takes fifteen minutes.
@@ -27,14 +31,16 @@ const NOT_READ_GROUP: &str = "resting";
 /// Whether `id` is safe to name a file in the frames folder: the program's word is joined into a
 /// path, so it holds nothing but letters, digits, `_` and `-`.
 fn plain_id(id: &str) -> bool {
+    // A remake names its stage `remake:<id>`, which a progress event holds to `avatarBuildStageChars`.
     !id.is_empty()
+        && id.len() <= limits::AVATAR_BUILD_STAGE_CHARS - retry::REMAKE_STAGE.len()
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// The ids of the frames the package reads, from `soyeht avatar frames`, in its order; a list with an
-/// id that is not plain is not the frames.
+/// id that is not plain, or more frames than `FRAMES_CEILING`, is not the frames.
 fn frame_ids(stdout: &[u8]) -> Option<Vec<String>> {
     let value: Value = serde_json::from_slice(stdout).ok()?;
     let ids: Vec<String> = value["frames"]
@@ -48,7 +54,7 @@ fn frame_ids(stdout: &[u8]) -> Option<Vec<String>> {
                 .map(str::to_owned)
         })
         .collect::<Option<_>>()?;
-    (!ids.is_empty()).then_some(ids)
+    (!ids.is_empty() && ids.len() <= retry::FRAMES_CEILING).then_some(ids)
 }
 
 /// Whether the provider takes a seed, from `soyeht avatar providers`: a provider that does not
@@ -100,9 +106,15 @@ impl CliBuilder {
     /// One edit of the source picture for `frame`, written to `<out>/<frame>.png`, with the seed
     /// that `attempt` gets when the provider takes one.
     fn edit(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
-        let seeded = self.ask(job, &["providers"], LIST_DEADLINE, |stdout| {
-            takes_seed(stdout, &job.provider)
-        })?;
+        let seeded = match job.takes_seed.get() {
+            Some(seeded) => *seeded,
+            None => {
+                let read = self.ask(job, &["providers"], LIST_DEADLINE, |stdout| {
+                    takes_seed(stdout, &job.provider)
+                })?;
+                *job.takes_seed.get_or_init(|| read)
+            }
+        };
         let (source, out) = (
             job.source.to_string_lossy(),
             job.out.join(format!("{frame}.png")),
@@ -180,7 +192,7 @@ mod tests {
         let listing = r#"echo '{"frames":[{"id":"A","group":"mouth"},{"id":"blink","group":"blink"},{"id":"smile","group":"resting"}]}'"#;
         let script = format!(
             "#!/bin/sh\nif [ \"$4\" = frames ]; then {listing}; exit 0; fi\n\
-             if [ \"$4\" = providers ]; then {providers}; exit 0; fi\n{body}"
+             if [ \"$4\" = providers ]; then echo read >> \"$0.providers\"; {providers}; exit 0; fi\n{body}"
         );
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -200,6 +212,7 @@ mod tests {
             endpoint: Some("http://127.0.0.1:8188".into()),
             model: None,
             ends_at: Instant::now() + Duration::from_secs(600),
+            takes_seed: Default::default(),
         }
     }
 
@@ -330,6 +343,45 @@ mod tests {
         for odd in ["../A", "a/b", "", "A.png", "A B", "\\A", "/etc/passwd"] {
             assert_eq!(frame_ids(&list(odd)), None, "{odd:?}");
         }
+        // `remake:<id>` is a stage of a progress event, which holds to `avatarBuildStageChars`.
+        let longest = "f".repeat(limits::AVATAR_BUILD_STAGE_CHARS - retry::REMAKE_STAGE.len());
+        assert_eq!(frame_ids(&list(&longest)).map(|ids| ids.len()), Some(1));
+        assert_eq!(frame_ids(&list(&format!("{longest}f"))), None);
+        // A list longer than the job's deadline was made for is not the frames.
+        let many = |count: usize| {
+            let frames: Vec<String> = (0..count)
+                .map(|n| format!(r#"{{"id":"f{n}","group":"mouth"}}"#))
+                .collect();
+            format!(r#"{{"frames":[{}]}}"#, frames.join(",")).into_bytes()
+        };
+        assert!(frame_ids(&many(retry::FRAMES_CEILING)).is_some());
+        assert!(frame_ids(&many(retry::FRAMES_CEILING + 1)).is_none());
+    }
+
+    #[test]
+    fn the_whole_job_has_the_time_of_the_real_frames_at_the_slowest_provider() {
+        let frames = soyeht_image::spec().unwrap().frames.len();
+        assert!(frames <= retry::FRAMES_CEILING, "{frames} frames");
+        let slowest = soyeht_image::registry()
+            .unwrap()
+            .iter()
+            .map(|provider| provider.timeout_seconds)
+            .max()
+            .unwrap();
+        assert!(Duration::from_secs(slowest) <= FRAME_DEADLINE);
+        let wanted = (frames as u32 + retry::MAX_REMAKES) * Duration::from_secs(slowest);
+        assert!(retry::JOB_DEADLINE >= wanted + super::super::cli::BUILD_DEADLINE);
+    }
+
+    #[test]
+    fn the_providers_are_read_once_for_a_job_not_before_every_picture() {
+        let folder = scratch();
+        let builder = program(&folder, "echo made > \"${12}\"\necho '{\"frame\":\"x\"}'\n");
+        let job = job(&folder);
+        builder.make_frames(&job, &|_| ()).unwrap();
+        builder.remake_frame(&job, "A", 2).unwrap();
+        let reads = std::fs::read_to_string(folder.join("soyeht-stand-in.providers")).unwrap();
+        assert_eq!(reads.lines().count(), 1);
     }
 
     #[test]

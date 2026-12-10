@@ -296,6 +296,11 @@ fn missing(id: &str, reason: Option<&str>) -> ModelState {
 fn a_build_that_cannot_run_here_fails_before_the_first_picture() {
     let mut rig = Rig::new();
     let avatar = rig.avatar("Sabio").avatar_id;
+    // The avatar has a package from an earlier build, which a refused job leaves alone.
+    rig.generates_with(Arc::new(StandIn::new(None, vec![5; 10])));
+    rig.generate(&avatar).unwrap();
+    let package = rig.folder_of(&avatar).join("package");
+    assert!(package.is_dir());
     for (models, kind) in [
         (Ok(vec![missing("face-detector", None)]), "model_missing"),
         (
@@ -312,6 +317,7 @@ fn a_build_that_cannot_run_here_fails_before_the_first_picture() {
         rig.assert_failed(&avatar, kind);
         assert!(stand_in.framed.lock().unwrap().is_empty(), "{kind}");
         assert!(leftovers(&rig, &avatar).is_empty(), "{kind}");
+        assert!(package.is_dir(), "{kind}: the earlier package is kept");
     }
 }
 
@@ -339,9 +345,10 @@ fn a_job_whose_time_is_over_runs_nothing_more() {
             endpoint: None,
             model: None,
             ends_at: std::time::Instant::now(),
+            takes_seed: Default::default(),
         },
     );
-    let made = super::super::build::retry::produce(&stand_in, &job, Some(&frames), &|_| ());
+    let made = super::super::build::retry::produce(&stand_in, &job, Some(&frames), &|_| (), &|| ());
     // The build would have failed with `package`, and the provider would have been asked.
     assert_eq!(made.err(), Some("timed_out"));
     assert!(stand_in.framed.lock().unwrap().is_empty());

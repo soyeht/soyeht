@@ -21,7 +21,7 @@ use std::{
 };
 
 /// How long a build may run before it is ended; it takes seconds, so this is a stuck one.
-const DEADLINE: Duration = Duration::from_secs(600);
+pub(super) const BUILD_DEADLINE: Duration = Duration::from_secs(600);
 /// How often the progress file is read while the program runs.
 const POLL: Duration = Duration::from_millis(100);
 /// How long an install of the runtime and the models may run before it is ended: three downloads.
@@ -48,7 +48,7 @@ impl Default for CliBuilder {
     fn default() -> Self {
         Self {
             program: None,
-            deadline: DEADLINE,
+            deadline: BUILD_DEADLINE,
             install_deadline: INSTALL_DEADLINE,
             frames_program: None,
             frame_deadline: super::frames::FRAME_DEADLINE,
@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(failed_with(&none, &folder), Some("build_program_missing"));
         let broken = CliBuilder {
             program: Some(folder.join("not-there")),
-            deadline: DEADLINE,
+            deadline: BUILD_DEADLINE,
             install_deadline: INSTALL_DEADLINE,
             frames_program: None,
             frame_deadline: crate::avatars::build::frames::FRAME_DEADLINE,

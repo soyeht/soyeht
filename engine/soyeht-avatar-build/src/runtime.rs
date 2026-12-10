@@ -61,18 +61,21 @@ fn load_error(error: LoadError) -> Error {
 
 /// Fetches the runtime if it is not installed; `step` is told, with its size, before the fetch.
 pub(crate) fn install(data: &Path, step: &mut impl FnMut(&str, u64)) -> Result<()> {
-    // What is installed is not fetched, so there is no step to tell: a screen counting the runtime
-    // as the first of three would show a download that does not happen.
-    if installed(data) {
-        return Ok(());
-    }
-    let wheel = download_bytes()?;
-    soyeht_onnx_runtime::install(&root(data), &mut |share| {
-        if share == 0.0 {
-            step(ID, wheel);
-        }
+    fetch_unless(installed(data), || {
+        let wheel = download_bytes()?;
+        soyeht_onnx_runtime::install(&root(data), &mut |share| {
+            if share == 0.0 {
+                step(ID, wheel);
+            }
+        })
+        .map_err(install_error)
     })
-    .map_err(install_error)
+}
+
+/// What is installed is not fetched, so there is no step to tell: a screen counting the runtime as
+/// the first of three would show a download that does not happen.
+fn fetch_unless(installed: bool, fetch: impl FnOnce() -> Result<()>) -> Result<()> {
+    if installed { Ok(()) } else { fetch() }
 }
 
 /// The runtime loaded into this process: the library is checked against its pin, opened by its full
@@ -80,4 +83,29 @@ pub(crate) fn install(data: &Path, step: &mut impl FnMut(&str, u64)) -> Result<(
 /// load is an error with a kind, and is tried again at the next call.
 pub(crate) fn load(data: &Path) -> Result<Arc<Environment>> {
     soyeht_onnx_runtime::environment(&root(data)).map_err(load_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_installed_runtime_is_not_fetched_and_a_missing_one_is() {
+        let mut fetched = 0;
+        fetch_unless(true, || {
+            fetched += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            fetched, 0,
+            "nothing is fetched or announced for what is installed"
+        );
+        fetch_unless(false, || {
+            fetched += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(fetched, 1);
+    }
 }
