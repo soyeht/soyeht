@@ -25,6 +25,7 @@ fn pending(expires: i64) -> Pending {
         expires,
         node: None,
         node_name: None,
+        kind: None,
     }
 }
 
