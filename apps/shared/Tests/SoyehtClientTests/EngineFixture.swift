@@ -12,6 +12,10 @@
     private let output: FileHandle
     private var supervisor: Process?
     var engine: Process?
+    /// The engine program to start, and what it is told through the environment: the test engine and
+    /// a hook, for a test that needs the engine to misbehave or to stand in for something.
+    var engineProgram = "soyeht-engine"
+    var engineEnvironment: [String: String] = [:]
 
     var socketPath: String { directory.appendingPathComponent("engine.sock").path }
     /// Everything the programs wrote to their standard output and error: the engine's log lines.
@@ -52,9 +56,12 @@
       let process = Process()
       process.executableURL = binaries.appendingPathComponent(name)
       process.arguments = ["--data-dir", directory.path]
-      if name == "soyeht-engine" { process.arguments! += ["--listen", "127.0.0.1:0"] }
+      if name == "soyeht-engine" || name == "soyeht-engine-test" {
+        process.arguments! += ["--listen", "127.0.0.1:0"]
+      }
       process.environment = ProcessInfo.processInfo.environment
       process.environment?["ZDOTDIR"] = directory.path
+      if name == engineProgram { process.environment?.merge(engineEnvironment) { _, new in new } }
       process.standardOutput = output
       process.standardError = output
       try process.run()
@@ -68,7 +75,7 @@
         FileManager.default.fileExists(
           atPath: self.directory.appendingPathComponent("ptyd.sock").path)
       }
-      engine = try launch("soyeht-engine")
+      engine = try launch(engineProgram)
     }
 
     /// Closes the clients' panes with the command line, stops the clients and the programs, and

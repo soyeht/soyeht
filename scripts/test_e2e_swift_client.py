@@ -38,6 +38,7 @@ class CommandTests(unittest.TestCase):
 
     def test_each_test_runs_in_its_own_swift_run_and_a_failure_does_not_hide_the_next(self):
         with mock.patch.object(client, "run_test", side_effect=[1] + [0] * (len(client.TEST_NAMES) - 1)) as run, \
+                mock.patch.object(client, "run_rust_test", return_value=0), \
                 mock.patch.object(client.e2e, "stage_programs", return_value="/staged"), \
                 mock.patch.object(client.e2e, "require_binaries"), \
                 mock.patch("sys.argv", ["e2e_swift_client.py"]):
@@ -49,6 +50,7 @@ class CommandTests(unittest.TestCase):
         for codes in ([-9, 0], [0, -9], [0, 0, -9]):
             with self.subTest(codes=codes), \
                     mock.patch.object(client, "run_test", side_effect=codes), \
+                    mock.patch.object(client, "run_rust_test", return_value=0), \
                     mock.patch.object(client, "TEST_NAMES", tuple(f"test{n}" for n in range(len(codes)))), \
                     mock.patch.object(client.e2e, "stage_programs", return_value="/staged"), \
                     mock.patch.object(client.e2e, "require_binaries"), \
@@ -57,6 +59,7 @@ class CommandTests(unittest.TestCase):
 
     def test_every_test_passing_passes_the_step(self):
         with mock.patch.object(client, "run_test", return_value=0), \
+                mock.patch.object(client, "run_rust_test", return_value=0), \
                 mock.patch.object(client.e2e, "stage_programs", return_value="/staged"), \
                 mock.patch.object(client.e2e, "require_binaries"), \
                 mock.patch("sys.argv", ["e2e_swift_client.py"]):
@@ -67,6 +70,7 @@ class CommandTests(unittest.TestCase):
                 mock.patch.object(client.e2e, "require_binaries") as require, \
                 mock.patch.object(client.e2e, "MACOS", True), \
                 mock.patch.object(client, "run_test", return_value=0), \
+                mock.patch.object(client, "run_rust_test", return_value=0), \
                 mock.patch("sys.argv", ["e2e_swift_client.py"]):
             self.assertEqual(client.main(), 0)
         wanted = {client.e2e.executable(name) for name in ("soyeht-engine-test", "soyeht-fake-acp", "soyeht-mcp")}
@@ -78,6 +82,7 @@ class CommandTests(unittest.TestCase):
                 mock.patch.object(client.e2e, "require_binaries"), \
                 mock.patch.object(client.e2e, "MACOS", True), \
                 mock.patch.object(client, "TEST_NAMES", (NAME,)), \
+                mock.patch.object(client, "run_rust_test", return_value=0), \
                 mock.patch.object(client.subprocess, "Popen") as popen, \
                 mock.patch("sys.argv", ["e2e_swift_client.py"]):
             process = popen.return_value.__enter__.return_value
@@ -87,6 +92,19 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(client.main(), 0)
         stage.assert_called_once()
         self.assertEqual(popen.call_args.kwargs["env"][client.BIN_DIR_ENV], "/staged")
+
+
+class RustTestTests(unittest.TestCase):
+    def test_the_rust_test_passes_only_when_it_ran_once_and_passed(self):
+        ok = f"test {client.RUST_TEST} ... ok\n"
+        self.assertTrue(client.rust_passed_once(ok))
+        self.assertFalse(client.rust_passed_once(""))
+        self.assertFalse(client.rust_passed_once(ok + ok))
+        self.assertFalse(client.rust_passed_once(ok + "test result: FAILED\n"))
+
+    def test_it_runs_the_ignored_test_of_the_desktop_client(self):
+        self.assertIn("--ignored", client.RUST_COMMAND)
+        self.assertIn("avatar_package_engine", client.RUST_COMMAND)
 
 
 if __name__ == "__main__":

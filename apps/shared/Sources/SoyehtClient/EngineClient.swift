@@ -189,6 +189,7 @@ public final class EngineClient {
     }
   }
   public func stop() {
+    avatarPackages.stop()
     lifecycle?.cancel()
     lifecycle = nil
     disconnect()
