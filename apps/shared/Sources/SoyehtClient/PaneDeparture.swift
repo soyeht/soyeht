@@ -92,26 +92,47 @@ extension EngineClient {
 
   /// Settles the failure of a load nobody asked for. A failure that says the connection failed (a
   /// request whose deadline passed, a connection that was lost: `ClientFailure.canRetry`) is
-  /// logged, once for each `kind` and `key` in a run, and never shown: a modal over the window
-  /// takes the keys of the person typing (the Return that was to send a prompt dismisses it),
-  /// `connectionText` already shows the connection and the app reconnects, and the next event
-  /// or connection loads it again. Any other failure is shown, as it was.
-  func settleUnrequested(_ error: any Error, kind: String, key: String) {
+  /// logged, once for each `kind`, `key` and kind of failure in a run, and never shown: a modal
+  /// over the window takes the keys of the person typing (the Return that was to send a prompt
+  /// dismisses it), `connectionText` already shows the connection and the app reconnects, and the
+  /// next event or connection loads it again. Any other failure is shown, as it was.
+  ///
+  /// Nothing retries a load that failed this way while the connection stays up, so a pane whose
+  /// read it was (`rereading`) is marked stale: the next view of it, or its next event, reads it
+  /// again.
+  func settleUnrequested(
+    _ error: any Error, kind: String, key: String, rereading paneId: String? = nil
+  ) {
     guard let failure = error as? ClientFailure, failure.canRetry else {
       problem = error.localizedDescription
       return
     }
-    ClientDiagnostics.reportOnce("unrequested_\(kind)_failed", key: key, error: failure)
+    ClientDiagnostics.reportOnce(
+      "unrequested_\(kind)_failed", key: key + "\u{0}" + failure.kindName, error: failure)
     quietFailures += 1
+    if let paneId { agentPanes.markStale(paneId) }
+  }
+
+  /// Runs a load that an engine event started, without waiting for it: a failure settles as above.
+  func performUnrequested(
+    kind: String, key: String, _ action: @escaping @MainActor () async throws -> Void
+  ) {
+    Task {
+      do { try await action() } catch { settleUnrequested(error, kind: kind, key: key) }
+    }
   }
 
   /// Runs a refresh of a pane that nobody asked for, without waiting for it: a failure settles as
   /// above, and the engine not holding the pane drops it quietly (as `perform(onPane:)` does).
-  func refresh(onPane paneId: String, _ action: @escaping @MainActor () async throws -> Void) {
+  func refresh(
+    onPane paneId: String, kind: String = "pane_refresh", rereading: Bool = false,
+    _ action: @escaping @MainActor () async throws -> Void
+  ) {
     Task {
       do { try await action() } catch {
         if !absorbMissingPane(paneId, error) {
-          settleUnrequested(error, kind: "pane_refresh", key: paneId)
+          settleUnrequested(
+            error, kind: kind, key: paneId, rereading: rereading ? paneId : nil)
         }
       }
     }
