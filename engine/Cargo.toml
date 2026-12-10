@@ -1,5 +1,5 @@
 [workspace]
-members = ["soyeht-protocol", "soyeht-ptyd", "soyeht-acp", "soyeht-store", "soyeht-engine", "soyeht-cli", "soyeht-mcp", "soyeht-usage", "soyeht-editor", "soyeht-lsp", "soyeht-vcs", "soyeht-process", "soyeht-web", "soyeht-writing", "soyeht-pane-state", "soyeht-skills", "soyeht-platform", "soyeht-service", "soyeht-ink", "soyeht-avatar", "soyeht-image"]
+members = ["soyeht-protocol", "soyeht-ptyd", "soyeht-acp", "soyeht-store", "soyeht-engine", "soyeht-cli", "soyeht-mcp", "soyeht-usage", "soyeht-editor", "soyeht-lsp", "soyeht-vcs", "soyeht-process", "soyeht-web", "soyeht-writing", "soyeht-pane-state", "soyeht-skills", "soyeht-platform", "soyeht-service", "soyeht-ink", "soyeht-avatar", "soyeht-image", "soyeht-onnx-runtime", "soyeht-avatar-build"]
 resolver = "3"
 
 [workspace.package]
@@ -41,6 +41,12 @@ webpki-roots = "1"
 windows-sys = "0.61"
 zeroize = "1"
 png = "0.18"
+# The ONNX Runtime, loaded at run time from the person's own file (`soyeht-onnx-runtime`).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17"] }
+# Reads one file out of the ONNX Runtime wheel (a zip, deflated).
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+# The deflate backend `zip` needs and does not choose for itself (the pure Rust one).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [patch.crates-io]
 # The parser does not panic on any output, which it does in 0.16.2 (ADR 0144). The fork is upstream's
@@ -62,6 +68,24 @@ debug = 0
 # The engine hashes its whole executable to name its build. Unoptimized, that takes tens of
 # seconds on a loaded host and the engine cannot listen until it ends.
 [profile.dev.package.sha2]
+opt-level = 3
+
+# The avatar build lines up, blurs and mixes whole pictures, a pixel at a time, and reads and
+# writes about twenty PNGs: unoptimized, one build of the tests' small face takes seconds instead
+# of a fraction of one.
+[profile.dev.package.soyeht-avatar-build]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.simd-adler32]
 opt-level = 3
 
 [profile.test]

@@ -2,6 +2,7 @@
 
 mod args;
 mod avatar_commands;
+mod avatar_program;
 mod commands;
 mod crash_commands;
 mod diagnostics_commands;
@@ -122,7 +123,7 @@ fn main() {
     match printed {
         Ok(output) => println!("{output}"),
         Err(error) => {
-            eprintln!("{}", json!({"error":error.to_string()}));
+            eprintln!("{}", error.report());
             std::process::exit(1);
         }
     }

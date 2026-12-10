@@ -9,6 +9,8 @@ let package = Package(
     // The two targets a watch app links without `SoyehtClient` (no terminal, no speech framework).
     .library(name: "SoyehtAvatar", targets: ["SoyehtAvatar"]),
     .library(name: "SoyehtVoice", targets: ["SoyehtVoice"]),
+    // The watch relay's rules (contract 21): the phone and the watch link both.
+    .library(name: "SoyehtWatchRelay", targets: ["SoyehtWatchRelay"]),
   ],
   dependencies: [
     .package(path: "../../contracts/swift"),
@@ -33,10 +35,18 @@ let package = Package(
       ]
     ),
     .target(
+      name: "SoyehtWatchRelay",
+      dependencies: [
+        "SoyehtVoice",
+        .product(name: "SoyehtProtocol", package: "swift"),
+      ]
+    ),
+    .target(
       name: "SoyehtClient",
       dependencies: [
         "SoyehtAvatar",
         "SoyehtVoice",
+        "SoyehtWatchRelay",
         .product(name: "SoyehtProtocol", package: "swift"),
         .product(name: "SwiftTerm", package: "SwiftTerm"),
       ],
@@ -45,7 +55,9 @@ let package = Package(
     .executableTarget(name: "SoyehtIconGenerator", dependencies: ["SoyehtClient"]),
     .testTarget(
       name: "SoyehtClientTests",
-      dependencies: ["SoyehtClient", "SoyehtAvatar", "SoyehtAvatarRaster", "SoyehtVoice"]
+      dependencies: [
+        "SoyehtClient", "SoyehtAvatar", "SoyehtAvatarRaster", "SoyehtVoice", "SoyehtWatchRelay",
+      ]
     ),
   ]
 )

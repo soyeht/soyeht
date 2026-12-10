@@ -31,7 +31,7 @@ def fake_app(root):
     (app / "Contents/Info.plist").write_bytes(
         plistlib.dumps({"CFBundleExecutable": "Soyeht Next", "CFBundleIdentifier": package_mac.APP_ID})
     )
-    for name in ("Soyeht Next", "soyeht-engine", "soyeht-ptyd", "soyeht", "soyeht-mcp"):
+    for name in ("Soyeht Next", "soyeht-engine", "soyeht-ptyd", "soyeht", "soyeht-mcp", "soyeht-avatar-build"):
         (macos / name).write_bytes(MACHO)
     framework = app / "Contents/Frameworks/Inner.framework/Versions/A"
     framework.mkdir(parents=True)

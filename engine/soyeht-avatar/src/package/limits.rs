@@ -9,7 +9,7 @@
 pub const MAX_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
 /// The largest side of the canvas and of any listed picture (pixels). A face picture a renderer
 /// draws on a screen is not larger than a screen.
-pub(crate) const MAX_SIDE: u32 = 2048;
+pub const MAX_SIDE: u32 = 2048;
 /// Listed pictures: a base, an atlas, eight eye frames and a few more.
 pub const MAX_FILES: usize = 64;
 /// One picture file, and all of them together (bytes).
