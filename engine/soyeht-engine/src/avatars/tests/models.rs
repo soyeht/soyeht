@@ -4,7 +4,7 @@
 use super::*;
 
 use crate::avatar_builder::{
-    AvatarBuilder, BuildJob, Built, FramesJob, Installed, ModelState, Step,
+    AvatarBuilder, BuildJob, Built, Framed, FramesJob, Installed, ModelState, Step,
 };
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -28,10 +28,14 @@ impl StandIn {
 
 impl AvatarBuilder for StandIn {
     fn build(&self, _: &BuildJob, _: &(dyn Fn(Step) + Sync)) -> Built {
+        Err("build_failed".into())
+    }
+
+    fn make_frames(&self, _: &FramesJob, _: &(dyn Fn(Step) + Sync)) -> Framed {
         Err("build_failed")
     }
 
-    fn make_frames(&self, _: &FramesJob, _: &(dyn Fn(Step) + Sync)) -> Installed {
+    fn remake_frame(&self, _: &FramesJob, _: &str, _: u32) -> Installed {
         Err("build_failed")
     }
 

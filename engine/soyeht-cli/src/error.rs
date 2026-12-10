@@ -53,10 +53,17 @@ impl Error {
     /// What a failed command prints on standard error: its message and, for a build, the stable
     /// kind the engine that started it reads.
     pub fn report(&self) -> serde_json::Value {
-        match self.avatar_build_kind() {
-            Some(kind) => serde_json::json!({"error": self.to_string(), "kind": kind}),
-            None => serde_json::json!({"error": self.to_string()}),
+        let mut report = serde_json::json!({"error": self.to_string()});
+        if let Some(kind) = self.avatar_build_kind() {
+            report["kind"] = kind.into();
         }
+        // The frame a build refused, which the engine may make again.
+        if let Self::AvatarBuild(error) = self
+            && let Some(frame) = error.frame()
+        {
+            report["frame"] = frame.into();
+        }
+        report
     }
 
     pub fn io_kind(&self) -> Option<io::ErrorKind> {
@@ -157,3 +164,27 @@ impl From<serde_json::Error> for Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_frame_is_named_in_the_report_the_engine_reads() {
+        let refused = Error::AvatarBuild(soyeht_avatar_build::Error::LipsOutside("A".into()));
+        let report = refused.report();
+        assert_eq!(
+            (report["kind"].as_str(), report["frame"].as_str()),
+            (Some("lips_outside"), Some("A"))
+        );
+        // A failure that is not about one frame names none.
+        let small = Error::AvatarBuild(soyeht_avatar_build::Error::FaceTooSmall).report();
+        assert!(small.get("frame").is_none());
+        assert!(
+            Error::Io(io::Error::from(io::ErrorKind::NotFound))
+                .report()
+                .get("kind")
+                .is_none()
+        );
+    }
+}

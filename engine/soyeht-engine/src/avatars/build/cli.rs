@@ -4,7 +4,8 @@
 use super::kind_named;
 use crate::agents::mcp::sibling_executable;
 use crate::avatar_builder::{
-    AvatarBuilder, BuildJob, BuildReport, Built, FramesJob, Installed, ModelState, ModelsRead, Step,
+    AvatarBuilder, BuildError, BuildJob, BuildReport, Built, Framed, FramesJob, Installed,
+    ModelState, ModelsRead, Step,
 };
 use serde_json::Value;
 use soyeht_platform::log;
@@ -85,14 +86,21 @@ fn step_of(file: &Path) -> Option<Step> {
         })
 }
 
-/// The kind in the last line of standard error that says one (`{"error": ..., "kind": ...}`).
-fn failure_kind(stderr: &[u8]) -> &'static str {
-    String::from_utf8_lossy(stderr)
+/// The kind, and the frame it is about, in the last line of standard error that says one
+/// (`{"error": ..., "kind": ..., "frame": ...}`).
+fn failure_of(stderr: &[u8]) -> BuildError {
+    let line = String::from_utf8_lossy(stderr)
         .lines()
         .rev()
         .flat_map(serde_json::from_str::<Value>)
-        .find_map(|value| value["kind"].as_str().map(kind_named))
-        .unwrap_or("build_failed")
+        .find(|value| value["kind"].is_string());
+    let Some(line) = line else {
+        return "build_failed".into();
+    };
+    BuildError {
+        kind: kind_named(line["kind"].as_str().unwrap_or_default()),
+        frame: line["frame"].as_str().map(str::to_owned),
+    }
 }
 
 fn report_of(stdout: &[u8]) -> Option<BuildReport> {
@@ -163,14 +171,14 @@ fn watch(file: &Path, stop: &AtomicBool, step: &(dyn Fn(Step) + Sync)) {
 
 /// Runs the program on this thread, which is the one the bounded runner checks, with a thread beside
 /// it that reads the steps from `progress_file` (when there is one), and turns how it ended into
-/// what `read` makes of its output or the stable kind of the failure. `what` names the job in the log.
+/// what `read` makes of its output or why it failed. `what` names the job in the log.
 pub(super) fn run_program<T>(
     command: Command,
     limits: Limits,
     watched: Option<(&Path, &(dyn Fn(Step) + Sync))>,
     what: &str,
     read: impl FnOnce(&[u8]) -> Option<T>,
-) -> std::result::Result<T, &'static str> {
+) -> std::result::Result<T, BuildError> {
     let stop = AtomicBool::new(false);
     let ran = thread::scope(|scope| {
         let watcher = watched.map(|(file, step)| scope.spawn(|| watch(file, &stop, step)));
@@ -186,13 +194,13 @@ pub(super) fn run_program<T>(
     match ran {
         Ok(output) if output.success() => read(&output.stdout).ok_or_else(|| {
             log::event("engine.avatar_report_unreadable", &[("job", what)]);
-            "build_failed"
+            "build_failed".into()
         }),
-        Ok(output) => Err(failure_kind(&output.stderr)),
-        Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
+        Ok(output) => Err(failure_of(&output.stderr)),
+        Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out".into()),
         Err(error) => {
             log::failure("engine.avatar_program_failed", &error);
-            Err("build_failed")
+            Err("build_failed".into())
         }
     }
 }
@@ -223,11 +231,15 @@ impl AvatarBuilder for CliBuilder {
             .arg(data)
             .args(["models", "status"]);
         let limits = Limits::new(STATUS_DEADLINE, REPORT_BYTES);
-        run_program(command, limits, None, "models", models_of)
+        run_program(command, limits, None, "models", models_of).map_err(|error| error.kind)
     }
 
-    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Installed {
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Framed {
         self.frames(job, step)
+    }
+
+    fn remake_frame(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
+        self.remake(job, frame, attempt)
     }
 
     fn install_models(
@@ -246,6 +258,7 @@ impl AvatarBuilder for CliBuilder {
         run_program(command, limits, Some((progress, step)), "install", |_| {
             Some(())
         })
+        .map_err(|error| error.kind)
     }
 }
 
@@ -294,7 +307,10 @@ mod tests {
     }
 
     fn failed_with(builder: &CliBuilder, folder: &Path) -> Option<&'static str> {
-        builder.build(&job(folder), &|_| ()).err()
+        builder
+            .build(&job(folder), &|_| ())
+            .err()
+            .map(|error| error.kind)
     }
 
     #[test]
@@ -460,5 +476,23 @@ mod tests {
             slow.install_models(&folder, &progress, &|_| ()),
             Err("timed_out")
         );
+    }
+
+    #[test]
+    fn the_kind_and_the_frame_come_from_the_last_line_of_errors_that_says_a_kind() {
+        let said = |text: &str| failure_of(text.as_bytes());
+        let both = said("noise\n{\"error\":\"x\",\"kind\":\"lips_outside\",\"frame\":\"A\"}\n");
+        assert_eq!(
+            (both.kind, both.frame.as_deref()),
+            ("lips_outside", Some("A"))
+        );
+        let only_kind = said("{\"error\":\"x\",\"kind\":\"face_too_small\"}\nmore noise\n");
+        assert_eq!((only_kind.kind, only_kind.frame), ("face_too_small", None));
+        // A word that is not a kind is the generic one, and no line at all is too.
+        assert_eq!(
+            said("{\"kind\":\"nope\",\"frame\":\"A\"}").kind,
+            "build_failed"
+        );
+        assert_eq!(said("no json here").kind, "build_failed");
     }
 }

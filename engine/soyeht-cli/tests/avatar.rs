@@ -460,7 +460,10 @@ fn contract_failure_kinds() -> std::collections::BTreeSet<String> {
 fn every_kind_a_failed_build_can_have_is_one_the_contract_lists() {
     let listed = contract_failure_kinds();
     assert_eq!(listed.len(), 26, "{listed:?}");
-    for kind in soyeht_avatar_build::KINDS.iter().chain(&soyeht_image::KINDS) {
+    for kind in soyeht_avatar_build::KINDS
+        .iter()
+        .chain(&soyeht_image::KINDS)
+    {
         assert!(listed.contains(*kind), "{kind}");
     }
 }

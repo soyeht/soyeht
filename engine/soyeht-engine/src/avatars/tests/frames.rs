@@ -153,3 +153,99 @@ async fn the_pictures_are_announced_one_by_one_before_the_steps_of_the_build() {
         ]
     );
 }
+
+/// A stand-in whose next builds refuse `refusals`, one each, and that makes the frames `ids`.
+fn refusing(
+    ids: &[&'static str],
+    refusals: &[(&'static str, Option<&'static str>)],
+) -> Arc<StandIn> {
+    let mut stand_in = StandIn::new(None, vec![5; 10]);
+    stand_in.frame_ids = ids.to_vec();
+    stand_in.refusals = std::sync::Mutex::new(refusals.iter().copied().collect());
+    Arc::new(stand_in)
+}
+
+fn remade(stand_in: &StandIn) -> Vec<(String, u32)> {
+    stand_in.remade.lock().unwrap().clone()
+}
+
+#[test]
+fn a_frame_the_build_refuses_is_made_again_and_the_build_goes_on_until_the_bounds() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    // Refused once, then accepted: the second picture of the frame is the one built.
+    let once = refusing(&["A", "blink"], &[("lips_outside", Some("A"))]);
+    rig.generates_with(Arc::clone(&once));
+    rig.generate(&avatar).unwrap();
+    assert_eq!(rig.build_of(&avatar)["state"], "ready");
+    assert_eq!(remade(&once), [("A".to_owned(), 2)]);
+    // Refused three times: the third picture was the last, and the build fails with its kind.
+    let thrice = refusing(&["A", "blink"], &[("lips_outside", Some("A")); 3]);
+    rig.generates_with(Arc::clone(&thrice));
+    rig.generate(&avatar).unwrap();
+    rig.assert_failed(&avatar, "lips_outside");
+    assert_eq!(remade(&thrice), [("A".to_owned(), 2), ("A".to_owned(), 3)]);
+    // Each frame has its own attempts, and the job has six remakes in all.
+    let ids = ["a", "b", "c", "d", "e", "f", "g"];
+    let every = refusing(&ids, &ids.map(|id| ("no_face", Some(id))));
+    rig.generates_with(Arc::clone(&every));
+    rig.generate(&avatar).unwrap();
+    rig.assert_failed(&avatar, "no_face");
+    assert_eq!(remade(&every).len(), 6);
+    assert_eq!(remade(&every)[5], ("f".to_owned(), 2));
+}
+
+#[test]
+fn only_a_frame_this_job_made_and_a_new_picture_can_fix_is_made_again() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    for (kind, frame) in [
+        // About the face or the photo, not about one frame.
+        ("face_too_small", None),
+        ("no_face", None),
+        // A kind a new picture does not fix, though it names a frame.
+        ("package", Some("A")),
+        ("missing_frame", Some("A")),
+        // A frame this job did not make.
+        ("lips_outside", Some("zzz")),
+    ] {
+        let stand_in = refusing(&["A", "blink"], &[(kind, frame)]);
+        rig.generates_with(Arc::clone(&stand_in));
+        rig.generate(&avatar).unwrap();
+        rig.assert_failed(&avatar, kind);
+        assert!(remade(&stand_in).is_empty(), "{kind} {frame:?}");
+    }
+}
+
+/// On a thread of its own: the remake is a step the person sees, between the pictures made and the
+/// steps of the build that goes on.
+#[tokio::test]
+async fn a_remake_is_announced_as_a_step_of_its_frame_and_its_attempt() {
+    let mut rig = Rig::new();
+    rig.core.background = crate::offload::Background::default();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    let mut receiver = super::build::watching(&mut rig);
+    rig.generates_with(refusing(&["A", "blink"], &[("lips_outside", Some("A"))]));
+    rig.generate(&avatar).unwrap();
+    let all = super::build::heard_until(&mut rig, &mut receiver, |rig, _| {
+        rig.build_of(&avatar)["state"] == "ready"
+    })
+    .await;
+    let steps: Vec<Value> = all
+        .into_iter()
+        .filter(|(method, _)| method == "avatar.build.progress")
+        .map(|(_, params)| json!([params["stage"], params["done"], params["total"]]))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            json!(["generate", 1, 2]),
+            json!(["generate", 2, 2]),
+            json!(["frame", 1, 3]),
+            json!(["frame", 2, 3]),
+            json!(["remake:A", 2, 3]),
+            json!(["frame", 1, 3]),
+            json!(["frame", 2, 3]),
+        ]
+    );
+}

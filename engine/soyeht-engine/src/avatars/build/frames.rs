@@ -7,7 +7,8 @@
 use super::cli::{CliBuilder, run_program};
 use crate::{
     agents::mcp::sibling_executable,
-    avatar_builder::{FramesJob, Installed, Step},
+    avatar_builder::{Framed, FramesJob, Installed, Step},
+    immutable_file::hex_digest,
 };
 use serde_json::Value;
 use soyeht_platform::log;
@@ -36,6 +37,28 @@ fn frame_ids(stdout: &[u8]) -> Option<Vec<String>> {
     (!ids.is_empty()).then_some(ids)
 }
 
+/// Whether the provider takes a seed, from `soyeht avatar providers`: a provider that does not
+/// refuses one, so none is given to it. One the catalogue does not list takes none, and the first
+/// edit says it is unknown.
+fn takes_seed(stdout: &[u8], provider: &str) -> Option<bool> {
+    let value: Value = serde_json::from_slice(stdout).ok()?;
+    let listed = value["providers"].as_array()?;
+    Some(
+        listed
+            .iter()
+            .find(|entry| entry["id"] == provider)
+            .is_some_and(|entry| entry["takesSeed"] == true),
+    )
+}
+
+/// The seed of one attempt at one frame: made from the request's key, the frame and the attempt, so
+/// that a rerun of the request makes the same pictures and another attempt makes another.
+pub(super) fn seed_of(key: &str, frame: &str, attempt: u32) -> u64 {
+    let digest = hex_digest(format!("{key}\n{frame}\n{attempt}").as_bytes());
+    // Four bytes: a seed every provider accepts.
+    u64::from_str_radix(&digest[..8], 16).unwrap_or(1)
+}
+
 /// The `soyeht` program: next to the engine.
 fn program() -> Option<PathBuf> {
     match sibling_executable("soyeht") {
@@ -49,25 +72,69 @@ fn program() -> Option<PathBuf> {
 }
 
 impl CliBuilder {
-    /// Makes every frame into `job.out`, calling `step` after each; the first that fails ends it with
-    /// its stable kind (`soyeht_image::Error::kind`, which the program prints on standard error).
-    pub(super) fn frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Installed {
-        let program = self
-            .frames_program
+    fn frame_program(&self) -> std::result::Result<PathBuf, &'static str> {
+        self.frames_program
             .clone()
             .or_else(program)
-            .ok_or("build_program_missing")?;
-        let command = |words: &[&str]| {
-            let mut command = Command::new(&program);
-            command.arg("--data-dir").arg(&job.data).arg("avatar");
-            command.args(words);
-            command
-        };
-        let ids = run_program(
-            command(&["frames"]),
+            .ok_or("build_program_missing")
+    }
+
+    /// `soyeht --data-dir DIR avatar WORDS`, which runs for `limits` and says what `read` makes of it.
+    fn ask<T>(
+        &self,
+        job: &FramesJob,
+        words: &[&str],
+        limits: Limits,
+        read: impl FnOnce(&[u8]) -> Option<T>,
+    ) -> std::result::Result<T, &'static str> {
+        let mut command = Command::new(self.frame_program()?);
+        command.arg("--data-dir").arg(&job.data).arg("avatar");
+        command.args(words);
+        run_program(command, limits, None, "frames", read).map_err(|error| error.kind)
+    }
+
+    /// One edit of the source picture for `frame`, written to `<out>/<frame>.png`, with the seed
+    /// that `attempt` gets when the provider takes one.
+    fn edit(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
+        let limits = |deadline| Limits::new(deadline, OUTPUT_BYTES);
+        let seeded = self.ask(job, &["providers"], limits(LIST_DEADLINE), |stdout| {
+            takes_seed(stdout, &job.provider)
+        })?;
+        let (source, out) = (
+            job.source.to_string_lossy(),
+            job.out.join(format!("{frame}.png")),
+        );
+        let out = out.to_string_lossy();
+        let seed = seed_of(&job.seed_key, frame, attempt).to_string();
+        let mut words = vec![
+            "frame",
+            "--provider",
+            &job.provider,
+            "--frame",
+            frame,
+            "--source",
+            &source,
+            "--out",
+            &out,
+        ];
+        for (flag, value) in [("--endpoint", &job.endpoint), ("--model", &job.model)] {
+            if let Some(value) = value {
+                words.extend([flag, value]);
+            }
+        }
+        if seeded {
+            words.extend(["--seed", &seed]);
+        }
+        self.ask(job, &words, limits(self.frame_deadline), |_| Some(()))
+    }
+
+    /// Makes every frame into `job.out`, calling `step` after each; the first that fails ends it with
+    /// its stable kind (`soyeht_image::Error::kind`, which the program prints on standard error).
+    pub(super) fn frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Framed {
+        let ids = self.ask(
+            job,
+            &["frames"],
             Limits::new(LIST_DEADLINE, OUTPUT_BYTES),
-            None,
-            "frames",
             frame_ids,
         )?;
         // The folder is the engine's own, in the avatar's folder.
@@ -77,25 +144,19 @@ impl CliBuilder {
         }
         let total = u32::try_from(ids.len()).unwrap_or(u32::MAX);
         for (index, id) in ids.iter().enumerate() {
-            let mut edit = command(&["frame", "--provider", &job.provider, "--frame", id]);
-            edit.arg("--source")
-                .arg(&job.source)
-                .arg("--out")
-                .arg(job.out.join(format!("{id}.png")));
-            for (flag, value) in [("--endpoint", &job.endpoint), ("--model", &job.model)] {
-                if let Some(value) = value {
-                    edit.arg(flag).arg(value);
-                }
-            }
-            let limits = Limits::new(self.frame_deadline, OUTPUT_BYTES);
-            run_program(edit, limits, None, "frame", |_| Some(()))?;
+            self.edit(job, id, 1)?;
             step(Step {
                 stage: "generate".to_owned(),
                 done: u32::try_from(index + 1).unwrap_or(u32::MAX),
                 total,
             });
         }
-        Ok(())
+        Ok(ids)
+    }
+
+    /// The picture of `frame` made again for attempt `attempt`, over the one the build refused.
+    pub(super) fn remake(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
+        self.edit(job, frame, attempt)
     }
 }
 
@@ -109,10 +170,20 @@ mod tests {
     /// third a resting mouth, and `frame` writes the file named by `--out` (`${12}`) and records its
     /// arguments, unless `body` says otherwise.
     fn program(folder: &Path, body: &str) -> CliBuilder {
+        program_with_seed(folder, body, true)
+    }
+
+    /// As `program`, the catalogue saying whether the provider takes a seed.
+    fn program_with_seed(folder: &Path, body: &str, takes_seed: bool) -> CliBuilder {
         let path = folder.join("soyeht-stand-in");
+        let providers = format!(
+            r#"echo '{{"providers":[{{"id":"other","takesSeed":true}},{{"id":"qwen-image-2.1-comfyui","takesSeed":{takes_seed}}}]}}'"#
+        );
         let listing = r#"echo '{"frames":[{"id":"A","group":"mouth"},{"id":"blink","group":"blink"},{"id":"smile","group":"resting"}]}'"#;
-        let script =
-            format!("#!/bin/sh\nif [ \"$4\" = frames ]; then {listing}; exit 0; fi\n{body}");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$4\" = frames ]; then {listing}; exit 0; fi\n\
+             if [ \"$4\" = providers ]; then {providers}; exit 0; fi\n{body}"
+        );
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut builder = CliBuilder::default();
@@ -123,6 +194,7 @@ mod tests {
 
     fn job(folder: &Path) -> FramesJob {
         FramesJob {
+            seed_key: "key-1".into(),
             data: folder.to_owned(),
             source: folder.join("source.png"),
             out: folder.join("frames"),
@@ -151,7 +223,7 @@ mod tests {
                 .unwrap()
                 .push((step.stage, step.done, step.total));
         });
-        assert_eq!(made, Ok(()));
+        assert_eq!(made, Ok(vec!["A".to_owned(), "blink".to_owned()]));
         // The resting mouth is not read by the package, so it is not made.
         assert_eq!(
             *seen.lock().unwrap(),
@@ -165,6 +237,52 @@ mod tests {
         assert!(first.contains("avatar frame --provider qwen-image-2.1-comfyui --frame A"));
         assert!(first.contains("--endpoint http://127.0.0.1:8188"));
         assert!(!first.contains("--model"), "no model was given");
+        // The seed of each picture is made from the key, the frame and the attempt.
+        let seed = |frame: &str, attempt| seed_of("key-1", frame, attempt);
+        assert!(
+            first.ends_with(&format!("--seed {}", seed("A", 1))),
+            "{first}"
+        );
+        let second = calls.lines().nth(1).unwrap();
+        assert!(
+            second.contains("--frame blink")
+                && second.ends_with(&format!("--seed {}", seed("blink", 1)))
+        );
+    }
+
+    #[test]
+    fn a_picture_is_made_again_with_the_seed_of_its_attempt_and_a_provider_without_seeds_is_given_none()
+     {
+        let folder = scratch();
+        let log = folder.join("calls.txt");
+        let body = format!(
+            "echo \"$@\" >> '{}'\necho made > \"${{12}}\"\n",
+            log.display()
+        );
+        std::fs::create_dir_all(folder.join("frames")).unwrap();
+        let builder = program(&folder, &body);
+        builder.remake_frame(&job(&folder), "A", 2).unwrap();
+        builder.remake_frame(&job(&folder), "A", 3).unwrap();
+        builder.remake_frame(&job(&folder), "A", 2).unwrap();
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let seeds: Vec<&str> = calls
+            .lines()
+            .map(|line| line.rsplit(' ').next().unwrap())
+            .collect();
+        assert_eq!(seeds[0], seed_of("key-1", "A", 2).to_string());
+        assert_ne!(seeds[0], seeds[1], "another attempt, another picture");
+        assert_eq!(
+            seeds[0], seeds[2],
+            "the same attempt of a rerun, the same picture"
+        );
+        assert_ne!(seed_of("key-1", "A", 2), seed_of("key-2", "A", 2));
+        assert_ne!(seed_of("key-1", "A", 2), seed_of("key-1", "E", 2));
+        assert!(seed_of("key-1", "A", 2) <= u64::from(u32::MAX));
+        // A provider that takes no seed refuses one, so none is given.
+        let plain = program_with_seed(&folder, &body, false);
+        std::fs::remove_file(&log).unwrap();
+        plain.remake_frame(&job(&folder), "A", 2).unwrap();
+        assert!(!std::fs::read_to_string(&log).unwrap().contains("--seed"));
     }
 
     #[test]

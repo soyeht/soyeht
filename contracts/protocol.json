@@ -13789,7 +13789,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 32,
-          "description": "What the job is doing: `generate` (one picture of the frames made, `avatar.frames.generate`), then `source`, `frame`, `landmarks`, `mesh` or `package` (the build)."
+          "description": "What the job is doing: `generate` (one picture of the frames made, `avatar.frames.generate`), `remake:` and a frame id (that frame made again after the build refused it: `done` is the attempt, `total` the most attempts), then `source`, `frame`, `landmarks`, `mesh` or `package` (the build)."
         },
         "done": {
           "type": "integer",

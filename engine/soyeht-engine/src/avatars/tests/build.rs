@@ -4,7 +4,8 @@
 use super::*;
 
 use crate::avatar_builder::{
-    AvatarBuilder, BuildJob, BuildReport, Built, FramesJob, Installed, ModelState, Step,
+    AvatarBuilder, BuildError, BuildJob, BuildReport, Built, Framed, FramesJob, Installed,
+    ModelState, Step,
 };
 use soyeht_protocol::AvatarPackageFile;
 use std::sync::{Arc, Mutex, mpsc};
@@ -76,6 +77,12 @@ pub(super) struct StandIn {
     gate: Option<Mutex<mpsc::Receiver<()>>>,
     /// Making the frames fails with this kind.
     pub(super) frames_fail: Option<&'static str>,
+    /// The frames it makes, by id.
+    pub(super) frame_ids: Vec<&'static str>,
+    /// What the next builds refuse, one each: a kind and the frame it is about, when it is about one.
+    pub(super) refusals: Mutex<std::collections::VecDeque<(&'static str, Option<&'static str>)>>,
+    /// The frames made again, with the attempt.
+    pub(super) remade: Mutex<Vec<(String, u32)>>,
     pub(super) framed: Mutex<Vec<Asked>>,
 }
 
@@ -87,6 +94,9 @@ impl StandIn {
             defect: None,
             gate: None,
             frames_fail: None,
+            frame_ids: vec!["A", "blink"],
+            refusals: Mutex::default(),
+            remade: Mutex::default(),
             framed: Mutex::default(),
         }
     }
@@ -106,7 +116,13 @@ impl AvatarBuilder for StandIn {
         step(at(2));
         assert!(job.frames.is_dir() && job.source.is_file());
         if let Some(kind) = self.fails {
-            return Err(kind);
+            return Err(kind.into());
+        }
+        if let Some((kind, frame)) = self.refusals.lock().unwrap().pop_front() {
+            return Err(BuildError {
+                kind,
+                frame: frame.map(str::to_owned),
+            });
         }
         let document = br#"{"format":"soyeht-avatar"}"#.to_vec();
         std::fs::create_dir_all(job.out.join("eyes")).unwrap();
@@ -158,7 +174,16 @@ impl AvatarBuilder for StandIn {
         Ok(BuildReport { hash, files })
     }
 
-    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Installed {
+    fn remake_frame(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
+        self.remade
+            .lock()
+            .unwrap()
+            .push((frame.to_owned(), attempt));
+        std::fs::copy(&job.source, job.out.join(format!("{frame}.png"))).unwrap();
+        Ok(())
+    }
+
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Framed {
         self.framed.lock().unwrap().push((
             job.provider.clone(),
             job.endpoint.clone(),
@@ -168,15 +193,16 @@ impl AvatarBuilder for StandIn {
             return Err(kind);
         }
         std::fs::create_dir_all(&job.out).unwrap();
-        for (index, id) in ["A", "blink"].into_iter().enumerate() {
+        let total = u32::try_from(self.frame_ids.len()).unwrap();
+        for (index, id) in self.frame_ids.iter().enumerate() {
             std::fs::copy(&job.source, job.out.join(format!("{id}.png"))).unwrap();
             step(Step {
                 stage: "generate".into(),
                 done: u32::try_from(index + 1).unwrap(),
-                total: 2,
+                total,
             });
         }
-        Ok(())
+        Ok(self.frame_ids.iter().map(|id| (*id).to_owned()).collect())
     }
 
     fn models(&self, _: &Path) -> std::result::Result<Vec<ModelState>, &'static str> {
