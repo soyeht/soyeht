@@ -216,6 +216,32 @@ pub struct Background {
     kick: Arc<tokio::sync::Notify>,
 }
 
+/// What a background job holds to have something done under the Core lock while it still runs (a
+/// progress event): the work is applied on the tick like the job's own result. Every post is a
+/// job of its own with a key of its own, so none ends the key of the job that posts it.
+#[derive(Clone)]
+pub(crate) struct Posts {
+    finished: Arc<Mutex<Vec<(String, ApplyJob)>>>,
+    wake: Arc<tokio::sync::Notify>,
+    kick: Arc<tokio::sync::Notify>,
+}
+
+impl Posts {
+    pub(crate) fn post(
+        &self,
+        key: String,
+        job: impl FnOnce(&mut Core) -> Result<()> + Send + 'static,
+    ) {
+        // The list only gains and loses whole jobs, so a poisoned lock still holds a valid one.
+        self.finished
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((key, Box::new(job)));
+        self.wake.notify_one();
+        self.kick.notify_one();
+    }
+}
+
 /// Set when a job on a thread of its own has ended and its result waits to be applied.
 pub(crate) struct Done {
     ended: Mutex<bool>,
@@ -495,6 +521,16 @@ impl Core {
         submitted
     }
 
+    /// A handle for a job that is about to start, through which it has work applied under the lock
+    /// while it runs (see `Posts`).
+    pub(crate) fn posts(&self) -> Posts {
+        Posts {
+            finished: Arc::clone(&self.background.finished),
+            wake: Arc::clone(&self.background.wake),
+            kick: Arc::clone(&self.background.kick),
+        }
+    }
+
     /// Applies every finished background job. A failure is logged for its
     /// job alone and never stops the others or the tick.
     pub(crate) fn apply_background(&mut self) {
@@ -638,5 +674,60 @@ mod tests {
         assert!(late(&mut core).is_err());
         drop(core);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn work_posted_by_a_running_job_is_applied_in_order_and_does_not_end_the_jobs_key() {
+        let (mut core, directory) = core();
+        let (release, gate) = mpsc::channel::<()>();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let posts = core.posts();
+        let (posted, ended) = (Arc::clone(&order), Arc::clone(&order));
+        core.spawn_background(
+            "test.posting:1".into(),
+            move || {
+                for number in 0..3 {
+                    let seen = Arc::clone(&posted);
+                    posts.post(format!("test.post:{number}"), move |_| {
+                        seen.lock().unwrap().push(format!("post {number}"));
+                        Ok(())
+                    });
+                }
+                gate.recv_timeout(Duration::from_secs(30)).ok();
+                Ok(())
+            },
+            move |_, result| {
+                result.unwrap();
+                ended.lock().unwrap().push("result".to_owned());
+                Ok(())
+            },
+        )
+        .unwrap();
+        // The posts are applied while the job still runs, and its key is still its own.
+        for _ in 0..500 {
+            core.apply_background();
+            if order.lock().unwrap().len() == 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*order.lock().unwrap(), ["post 0", "post 1", "post 2"]);
+        assert!(core.background.is_active("test.posting:1"));
+        assert!(!core.background.is_active("test.post:0"));
+        release.send(()).unwrap();
+        for _ in 0..500 {
+            core.apply_background();
+            if order.lock().unwrap().len() == 4 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            order.lock().unwrap().last().map(String::as_str),
+            Some("result")
+        );
+        assert!(!core.background.is_active("test.posting:1"));
+        drop(core);
+        std::fs::remove_dir_all(directory).ok();
     }
 }

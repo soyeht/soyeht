@@ -62,14 +62,16 @@ impl Pacer {
         }
     }
 
-    /// Takes in what a frame drawn at `pace` cost the drawing thread.
-    pub fn record(&mut self, pace: Pace, cost: Duration) {
+    /// Takes in what a frame drawn at `pace` cost the drawing thread. `steps` is how many steps of
+    /// the runtime the picture stands for, the ones that were not drawn and its own (an idle face
+    /// is drawn every other step): the quiet time counts steps, not pictures.
+    pub fn record(&mut self, pace: Pace, cost: Duration, steps: u32) {
         let share = cost.as_secs_f64() / pace.interval.as_secs_f64();
         if share > OVERRUN {
             self.cap = (pace.width * 3 / 4).max(NARROWEST);
             self.calm = Duration::ZERO;
         } else if share < QUIET {
-            self.calm += pace.interval;
+            self.calm += pace.interval * steps.max(1);
             if self.calm >= GROW_AFTER {
                 self.cap = (self.cap * 4 / 3).min(WIDEST);
                 self.calm = Duration::ZERO;
@@ -110,7 +112,7 @@ mod tests {
             let pace = pacer.next(WIDEST, true);
             assert!(pace.width <= width);
             width = pace.width;
-            pacer.record(pace, SLOW);
+            pacer.record(pace, SLOW, 1);
         }
         assert_eq!(width, NARROWEST);
         assert_eq!(pacer.next(WIDEST, true).width, NARROWEST);
@@ -119,36 +121,53 @@ mod tests {
     #[test]
     fn it_grows_back_after_a_quiet_period_and_not_before() {
         let mut pacer = Pacer::default();
-        pacer.record(pacer.next(WIDEST, false), SLOW);
+        pacer.record(pacer.next(WIDEST, false), SLOW, 1);
         let narrow = pacer.next(WIDEST, false).width;
         assert!(narrow < WIDEST);
         // Two seconds of quiet frames at 30 a second: still as narrow.
         for _ in 0..60 {
-            pacer.record(pacer.next(WIDEST, false), FAST);
+            pacer.record(pacer.next(WIDEST, false), FAST, 1);
         }
         assert_eq!(pacer.next(WIDEST, false).width, narrow);
         // Past three seconds it grows, by a third each quiet period, never past the widest.
         for _ in 0..40 {
-            pacer.record(pacer.next(WIDEST, false), FAST);
+            pacer.record(pacer.next(WIDEST, false), FAST, 1);
         }
         assert!(pacer.next(WIDEST, false).width > narrow);
         for _ in 0..2000 {
-            pacer.record(pacer.next(WIDEST, false), FAST);
+            pacer.record(pacer.next(WIDEST, false), FAST, 1);
         }
         assert_eq!(pacer.next(WIDEST, false).width, WIDEST);
     }
 
     #[test]
+    fn a_picture_that_stands_for_two_steps_counts_two_steps_of_quiet() {
+        let mut pacer = Pacer::default();
+        pacer.record(pacer.next(WIDEST, false), SLOW, 1);
+        let narrow = pacer.next(WIDEST, false).width;
+        // An idle face is drawn every other step: 40 pictures are 80 steps, 2.7 s at 30 a second.
+        for _ in 0..40 {
+            pacer.record(pacer.next(WIDEST, false), FAST, 2);
+        }
+        assert_eq!(pacer.next(WIDEST, false).width, narrow);
+        // 3 s of steps are 45 pictures: it grows after the same three seconds as with every step.
+        for _ in 0..10 {
+            pacer.record(pacer.next(WIDEST, false), FAST, 2);
+        }
+        assert!(pacer.next(WIDEST, false).width > narrow);
+    }
+
+    #[test]
     fn a_frame_in_between_restarts_the_quiet_period() {
         let mut pacer = Pacer::default();
-        pacer.record(pacer.next(WIDEST, false), SLOW);
+        pacer.record(pacer.next(WIDEST, false), SLOW, 1);
         let narrow = pacer.next(WIDEST, false).width;
         for round in 0..3 {
             for _ in 0..80 {
-                pacer.record(pacer.next(WIDEST, false), FAST);
+                pacer.record(pacer.next(WIDEST, false), FAST, 1);
             }
             // Half the interval: neither quiet nor an overrun.
-            pacer.record(pacer.next(WIDEST, false), Duration::from_millis(15));
+            pacer.record(pacer.next(WIDEST, false), Duration::from_millis(15), 1);
             assert_eq!(pacer.next(WIDEST, false).width, narrow, "round {round}");
         }
     }

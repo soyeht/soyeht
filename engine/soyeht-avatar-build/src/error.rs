@@ -44,6 +44,27 @@ pub enum Error {
     Package(soyeht_avatar::PackageError),
 }
 
+/// Every kind an error can have, which the engine that starts a build reads (contract 19 section
+/// 7); a test keeps them equal to the labels of `Error::kind`.
+pub const KINDS: [&str; 16] = [
+    "io",
+    "picture",
+    "missing_frame",
+    "frame_size",
+    "no_face",
+    "face_too_small",
+    "face_too_large",
+    "lips_outside",
+    "out_not_empty",
+    "face_near_edge",
+    "model_missing",
+    "model_checksum",
+    "model_download",
+    "runtime",
+    "unsupported",
+    "package",
+];
+
 impl Error {
     /// A stable label, the same in every language and with no value in it.
     pub fn kind(&self) -> &'static str {
@@ -125,3 +146,38 @@ impl From<io::Error> for Error {
 impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kinds_are_the_labels_of_every_variant_once() {
+        let every = [
+            Error::Io(io::ErrorKind::NotFound),
+            Error::Picture("x"),
+            Error::MissingFrame(String::new()),
+            Error::FrameSize(String::new()),
+            Error::NoFace(String::new()),
+            Error::FaceTooSmall,
+            Error::FaceTooLarge,
+            Error::LipsOutside(String::new()),
+            Error::OutNotEmpty,
+            Error::FrameUnreadable(String::new()),
+            Error::FaceNearEdge,
+            Error::ModelMissing("x"),
+            Error::ModelChecksum("x"),
+            Error::ModelDownload("x"),
+            Error::Runtime("x"),
+            Error::Unsupported("x"),
+            Error::Package(soyeht_avatar::PackageError {
+                kind: soyeht_avatar::ErrorKind::Atlas,
+                at: String::new(),
+            }),
+        ];
+        let labels: std::collections::BTreeSet<&str> = every.iter().map(Error::kind).collect();
+        let kinds: std::collections::BTreeSet<&str> = KINDS.into_iter().collect();
+        assert_eq!(labels, kinds);
+        assert_eq!(kinds.len(), KINDS.len(), "a kind listed twice");
+    }
+}

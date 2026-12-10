@@ -156,6 +156,8 @@ public enum ProtocolLimits {
     public static let avatarCatalogueIdChars = 128
     /// The longest `Avatar.kind` (in characters).
     public static let avatarKindChars = 32
+    /// The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.
+    public static let avatarBuildStageChars = 32
     /// The longest project name (in characters) of `project.folder.create`.
     public static let projectNameChars = 128
     /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
