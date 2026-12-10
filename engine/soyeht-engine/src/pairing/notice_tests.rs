@@ -312,11 +312,7 @@ async fn the_kind_a_device_gives_is_shown_with_its_request_and_kept_with_the_dev
         json!({"code":window,"deviceName":name,"deviceKind":kind,
             "devicePublicKey":STANDARD.encode(public)})
     };
-    // A kind the contract does not name is refused like any value the engine reads.
     let computer = rig.connect(false, false);
-    let unknown = rig.call(&computer, "pair.begin", begin("toaster"));
-    assert_eq!(kind(&unknown), ErrorKind::InvalidParams);
-
     let begun = rig
         .call(&computer, "pair.begin", begin("computer"))
         .unwrap();
@@ -353,6 +349,35 @@ async fn a_device_that_gives_no_kind_has_none_anywhere() {
     assert!(pending[0].get("deviceKind").is_none(), "{pending}");
     decide(&mut rig, &app, &device.request, Some(&code_of(&device))).unwrap();
     let listed = rig.call(&app, "device.list", json!({})).unwrap();
+    assert!(listed["items"][0].get("kind").is_none(), "{listed}");
+}
+
+#[tokio::test]
+async fn a_kind_the_engine_does_not_know_pairs_with_no_kind() {
+    // A later device may name a kind this engine has not heard of: the pairing goes on and
+    // nothing of the text is kept.
+    let mut rig = Rig::new(Approval::PersonsCode);
+    let app = rig.connect(true, false);
+    let window = rig.open_window(&app);
+    let public = STANDARD.encode(key(53).verifying_key().to_bytes());
+    let begin = |kind: &str| {
+        json!({"code":window,"deviceName":"Test device","deviceKind":kind,
+            "devicePublicKey":public})
+    };
+    let device = rig.connect(false, false);
+    // The text has a bound, like every text the engine reads: beyond it the request is malformed.
+    let too_long = rig.call(&device, "pair.begin", begin(&"k".repeat(33)));
+    assert_eq!(kind(&too_long), ErrorKind::InvalidParams);
+
+    let begun = rig.call(&device, "pair.begin", begin("glasses")).unwrap();
+    let proved = prove_params(&window, 53, "Test device", &begun);
+    let proved = rig.call(&device, "pair.prove", proved).unwrap();
+    let requested = &written(&mut rig, "device.pair_requested")[0];
+    assert!(requested.get("deviceKind").is_none(), "{requested}");
+    let request = begun["requestId"].as_str().unwrap();
+    decide(&mut rig, &app, request, proved["approvalCode"].as_str()).unwrap();
+    let listed = rig.call(&app, "device.list", json!({})).unwrap();
+    assert_eq!(listed["items"][0]["name"], "Test device");
     assert!(listed["items"][0].get("kind").is_none(), "{listed}");
 }
 

@@ -5,7 +5,7 @@ use crate::{
     errors::{self, Result},
     model,
     network::TailnetUpdate,
-    pairing_approval::{Approval, Verdict, check_device_name},
+    pairing_approval::{Approval, Verdict, check_device_name, known_kind},
     pairing_gate,
     pairing_peers::{Admitted, Refusal},
     ports::{Clock, StorePort},
@@ -256,7 +256,7 @@ impl Core {
             expires,
             node: admitted.map(|admitted| admitted.node.id.clone()),
             node_name: admitted.and_then(|admitted| admitted.node.name.clone()),
-            kind,
+            kind: known_kind(kind.as_deref()),
         };
         let now = self.now_unix();
         // Signed here and kept in the receipt: a replay answers with the same proof.
