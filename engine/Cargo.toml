@@ -97,11 +97,51 @@ debug = 0
 # panicked task ends only itself, so `panic = "abort"` would turn each of those into the death of
 # the whole process before the exit code and the log line are written. The symbols
 # are stripped from the binary: a release is smaller and the engine hashes its whole executable at
-# start. `docs/platforms.md` describes the profile. Thin LTO stays: fat is 4% smaller here and
-# 1% slower on the editor (open and search), and the window, which gains from fat, is built apart.
+# start. `docs/platforms.md` describes the profile. The programs are built for size, with fat LTO,
+# and the crates that do work in bulk are built for speed: the editor and what it scans and parses
+# with, the terminal's escape sequence parser and the hash of the engine's own executable
+# (`docs/platforms.md` has the sizes and the editor's numbers).
 [profile.release]
-opt-level = 3
-lto = "thin"
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 panic = "unwind"
 strip = "symbols"
+
+[profile.release.package.soyeht-editor]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.regex]
+opt-level = 3
+[profile.release.package.regex-automata]
+opt-level = 3
+[profile.release.package.regex-syntax]
+opt-level = 3
+[profile.release.package.aho-corasick]
+opt-level = 3
+[profile.release.package.tree-sitter]
+opt-level = 3
+[profile.release.package.vt100]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.serde_json]
+opt-level = 3
+# The avatar build lines up, blurs and mixes whole pictures a pixel at a time, as in the dev profile.
+[profile.release.package.soyeht-avatar-build]
+opt-level = 3
+[profile.release.package.soyeht-avatar]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.flate2]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.simd-adler32]
+opt-level = 3

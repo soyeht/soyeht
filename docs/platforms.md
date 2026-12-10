@@ -149,9 +149,15 @@ same number, and the fourth from the revision. The script does not tag, push, bu
 A release made by `package_mac.py`, `package_linux.py` or `package_windows.py` is built with `--remap-path-prefix` for the builder's source, home, cargo and rustup folders (`package_common.release_environment`), so no path of the build machine ends up in a program (the C libraries get `-ffile-prefix-map` too, and a Windows release compiles its C with clang, so LLVM is needed for x64 as well as Arm).
 
 Both cargo workspaces (`engine/` and `apps/desktop/`) have a `[profile.release]` with
-`opt-level = 3`, `codegen-units = 1` and `strip = "symbols"`; the window's has `lto = "fat"` and
-the engine's `lto = "thin"` (fat LTO made the window 7% smaller and 4% faster on the terminal
-reflow, and the engine 4% smaller but 1% slower on the editor, which is not worth the size). `panic` stays
+`codegen-units = 1` and `strip = "symbols"`, and both have `lto = "fat"`. The window's has
+`opt-level = 3` (fat LTO made it 7% smaller and 4% faster on the terminal reflow). The engine's programs have
+`opt-level = "s"`, so they are a fifth smaller (`soyeht-engine` 27.1 MB to 22 MB on macOS arm64, which is
+1.2 MB less in the disk image), and the crates that do work in bulk are `opt-level = 3` in
+`[profile.release.package.*]`: the editor and what it scans and parses with (`memchr`, the `regex` family,
+`aho-corasick`, `tree-sitter`), the terminal's parser (`vt100`), the hash of the executable (`sha2`), JSON
+(`serde_json`) and the avatar build's pictures (`soyeht-avatar-build`, `soyeht-avatar` and the PNG crates).
+The editor benchmark (`check_editor_performance.py --rust`) measured 38 and 59 ms (open 100k lines, search 1 GB) before and
+39 and 59 ms after. `panic` stays
 `"unwind"`, written out so nobody changes it by accident: the engine recovers a poisoned small lock
 (a poisoned Core lock is logged and ends the engine with exit code 70, so the service manager starts a
 new one, ADR 0159), joins a panicked thread and reports a panicked task as a failure of that task, and `abort` would
