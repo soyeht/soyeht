@@ -354,6 +354,56 @@ fn a_chief_whose_adapter_cannot_load_a_session_it_never_wrote_gets_a_new_one() {
 }
 
 #[test]
+fn a_lost_session_continues_in_the_new_one_from_the_latest_messages() {
+    // The adapter no longer has the session, so the pane's restart cannot load it. The new
+    // session starts from the continuation package (contract 04 section 6), before the prompts
+    // that were queued.
+    let rig = Rig::new();
+    let (mut human, pane) = rig.agent_with(&["--load", "missing"]);
+    human.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"remember the orchid","idempotencyKey":"before-the-loss"}),
+    );
+    human.wait_state(&pane, "idle");
+    let first = human.pane(&pane)["agent"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    human.call(
+        "pane.role.set",
+        json!({"paneId":pane,"role":"chief","idempotencyKey":"chief-after-loss"}),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let current = human.pane(&pane);
+        let session = current["agent"]["sessionId"].as_str().unwrap_or_default();
+        let transcript = human.call("pane.transcript", json!({"paneId":pane,"limit":50}));
+        if current["state"] == "idle"
+            && session != first
+            && !session.is_empty()
+            && transcript_contains(&transcript, "[last messages]")
+        {
+            assert!(
+                transcript_contains(&transcript, "continuing with the latest messages"),
+                "{transcript}"
+            );
+            assert!(
+                transcript_contains(&transcript, "remember the orchid"),
+                "{transcript}"
+            );
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the new session got no package: {current} {transcript}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn pane_loop_stops_after_three_empty_task_results_and_explicit_off() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
