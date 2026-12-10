@@ -15,6 +15,7 @@
 //! - [`descriptors`]: the most files a program may hold open, which a supervisor of hundreds of
 //!   terminals raises when it starts and a started program gets back to what it was.
 //! - [`user`]: who is running the process.
+//! - [`session`]: whether what the account started goes on when its last session ends.
 //! - [`hold_cost`]: what a hold of the engine's lock spent its time on (statements, segment
 //!   files, the file port), for the slow-hold log line.
 //! - [`log`]: one structured, escaped log line on standard error.
@@ -51,6 +52,7 @@ pub mod net;
 pub mod process;
 pub mod program;
 pub mod secret;
+pub mod session;
 #[cfg(feature = "tokio")]
 pub mod shutdown;
 pub mod tailscale;

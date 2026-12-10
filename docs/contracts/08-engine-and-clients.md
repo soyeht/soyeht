@@ -163,7 +163,7 @@ An engine in `PersonsCode` mode lists `pairing-code` in its `capabilities`, and:
 - each pairing window is bound in memory to the local connection that opened it (at most four live
   per connection; the fifth closes the oldest): only that connection decides the requests that
   come in on it and sees them in its snapshot. `pair.begin` and `pair.prove` are refused on a
-  local connection, and the device name may hold no control or bidirectional-control character.
+  local connection. The device name is cleaned, never refused: what is dropped, what is kept and the name `Device` for a name with nothing to read are ADR 0164's.
 - a client sends `approvalCode` only when the capability is offered; in `SignedApp` mode the field
   is ignored.
 

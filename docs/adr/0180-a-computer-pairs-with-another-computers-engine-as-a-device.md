@@ -78,6 +78,7 @@ side cannot tell what kind of thing asks, and a device is written as having one 
 - A device's kind is a claim of the device, shown to the person beside the comparison code, and
   nothing is granted or refused by it. A program that pairs as a "phone" from a computer gains nothing:
   the role is the same.
-- The store gains the kind of a device, with a migration; a device paired before it has none.
+- The kind is kept in the record of the device and of the pending request, which are stored whole,
+  so the store's schema does not change; a device paired before it has none.
 - Whether a paired computer may register as the web host of a remote engine (contract 11) is not
   decided here: a remote engine's web panes are not offered in this version (contract 22, section 7).

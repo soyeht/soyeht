@@ -67,6 +67,8 @@ public final class EngineClient {
   public private(set) var credentialRejected = false
   public internal(set) var connectionText = ActiveProfile.values.connectingText
   public var problem: String?
+  /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
+  @ObservationIgnored var quietFailures = 0
   var backgroundLoads: [BackgroundLoad: BackgroundLoadRecord] = [:]
   public internal(set) var selectedPaneId: String?
   @ObservationIgnored lazy var terminalPresenters = TerminalPresenters(control: self)
@@ -472,7 +474,7 @@ public final class EngineClient {
     guard upsertPane(pane) else { return }
     #if os(macOS)
       if pane.mode == .terminal, connected, !terminalStreams.contains(pane.paneId) {
-        perform(onPane: pane.paneId) { try await self.subscribe(pane.paneId) }
+        refresh(onPane: pane.paneId) { try await self.subscribe(pane.paneId) }
       }
     #endif
     if pane.mode == .agent {

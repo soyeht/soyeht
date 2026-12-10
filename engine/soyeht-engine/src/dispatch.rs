@@ -272,8 +272,7 @@ impl Core {
             capabilities: self.capabilities(),
             db_id: self.store.db_id.clone(),
             engine_proof,
-            // Named from the slice that gives the engine its machine (contract 22, section 6).
-            machine: None,
+            machine: self.host.machine(),
         })
         .map_err(|_| errors::internal("Welcome response serialization failed"))
     }
@@ -500,7 +499,7 @@ impl Core {
                 return self.stream_request(connection, request_id, method, params);
             }
             method::ENGINE_STATUS => {
-                json!({"version":env!("CARGO_PKG_VERSION"),"generation":self.generation,"ptyd":{"connected":self.ptyd.is_some(),"version":soyeht_ptyd::wire::VERSION,"generation":self.ptyd.as_ref().map_or(0,|p|p.supervisor_generation())},"db":{"id":self.store.db_id,"schemaVersion":soyeht_store::database::SCHEMA_VERSION},"reachability":self.reachability})
+                self.host.in_status(json!({"version":env!("CARGO_PKG_VERSION"),"generation":self.generation,"ptyd":{"connected":self.ptyd.is_some(),"version":soyeht_ptyd::wire::VERSION,"generation":self.ptyd.as_ref().map_or(0,|p|p.supervisor_generation())},"db":{"id":self.store.db_id,"schemaVersion":soyeht_store::database::SCHEMA_VERSION},"reachability":self.host.reachability()}))
             }
             method::SETTINGS_GET => self.setting_get(params)?,
             method::SETTINGS_SET => self.setting_set(connection, params)?,
