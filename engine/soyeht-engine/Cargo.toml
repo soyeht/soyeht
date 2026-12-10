@@ -29,6 +29,7 @@ bench = false
 
 [dependencies]
 soyeht-acp = { path = "../soyeht-acp" }
+soyeht-avatar = { path = "../soyeht-avatar" }
 soyeht-editor = { path = "../soyeht-editor" }
 soyeht-ink = { path = "../soyeht-ink" }
 soyeht-lsp = { path = "../soyeht-lsp" }

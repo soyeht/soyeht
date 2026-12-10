@@ -2,7 +2,9 @@
 
 mod support;
 
-use soyeht_protocol::{Avatar, AvatarBinding, AvatarHearing, AvatarVoice, Workspace};
+use soyeht_protocol::{
+    Avatar, AvatarBinding, AvatarBuild, AvatarHearing, AvatarPackageFile, AvatarVoice, Workspace,
+};
 use soyeht_store::{avatars, database::Error, database::Store};
 use support::{Profile, commit};
 
@@ -28,6 +30,16 @@ fn avatar(id: &str, name: &str) -> Avatar {
             voice_id: "default".into(),
         }),
         created_at: "2026-11-15T10:00:00Z".into(),
+        build: Some(never_built()),
+    }
+}
+
+fn never_built() -> AvatarBuild {
+    AvatarBuild {
+        state: "none".into(),
+        failure: None,
+        package_hash: None,
+        files: None,
     }
 }
 
@@ -276,4 +288,62 @@ fn the_persona_of_a_workspace_is_its_avatars_name_and_the_bindings_text() {
     // A workspace with no avatar has none.
     open_workspace(&mut store, "w2");
     assert_eq!(avatars::persona(&store, "w2").unwrap(), None);
+}
+
+#[test]
+fn the_build_of_an_avatar_is_kept_with_its_files_and_a_state_that_is_running() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    commit(&mut store, "insert", |change| {
+        avatars::insert_in(change, &avatar("a", "One"))?;
+        avatars::insert_in(change, &avatar("b", "Two"))
+    });
+    let ready = AvatarBuild {
+        state: "ready".into(),
+        failure: None,
+        package_hash: Some("c".repeat(64)),
+        files: Some(vec![AvatarPackageFile {
+            path: "eyes/half.png".into(),
+            bytes: "120".into(),
+            sha256: "d".repeat(64),
+        }]),
+    };
+    let running = AvatarBuild {
+        state: "building".into(),
+        ..never_built()
+    };
+    commit(&mut store, "builds", |change| {
+        assert!(avatars::set_build_in(change, "a", &ready)?);
+        assert!(avatars::set_build_in(change, "b", &running)?);
+        assert!(!avatars::set_build_in(change, "nobody", &running)?);
+        Ok(())
+    });
+    assert_eq!(
+        avatars::get(&store, "a").unwrap().unwrap().build,
+        Some(ready)
+    );
+    assert_eq!(
+        avatars::get(&store, "b").unwrap().unwrap().build,
+        Some(running)
+    );
+}
+
+#[test]
+fn an_avatar_of_a_database_of_schema_39_reads_back_as_never_built() {
+    let profile = Profile::new();
+    drop(profile.store());
+    // The table as migration 038 made it: none of the build's columns.
+    profile
+        .connection()
+        .execute_batch(
+            "ALTER TABLE avatars DROP COLUMN build_state; ALTER TABLE avatars DROP COLUMN build_failure;
+             ALTER TABLE avatars DROP COLUMN package_hash; ALTER TABLE avatars DROP COLUMN package_files;
+             INSERT INTO avatars(id,name,kind,source_hash,created_at,created_seq)
+               VALUES ('old','Old','uploaded','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','2026-11-15T10:00:00Z',1);
+             PRAGMA user_version = 39;",
+        )
+        .unwrap();
+    let store = profile.store();
+    let old = avatars::get(&store, "old").unwrap().unwrap();
+    assert_eq!(old.build, Some(never_built()));
 }

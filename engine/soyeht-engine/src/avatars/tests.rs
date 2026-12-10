@@ -678,6 +678,18 @@ fn an_agent_and_a_chief_have_none_of_the_avatar_methods() {
         ),
     ];
     assert_eq!(calls.len(), 5);
+    let package = json!({"avatarId": avatar.avatar_id, "packageHash": "a".repeat(64),
+                         "path": "avatar.json", "offset": "0", "length": "10"});
+    let calls: Vec<_> = calls
+        .into_iter()
+        .chain([
+            (
+                "avatar.build",
+                json!({"avatarId": avatar.avatar_id, "framesFolder": "/"}),
+            ),
+            ("avatar.package.read", package),
+        ])
+        .collect();
     for role in [Role::Agent, Role::Chief] {
         let connection = rig.connect(role, None);
         for (method, params) in &calls {
@@ -734,4 +746,5 @@ fn the_engine_offers_the_avatars_capability() {
     assert!(rig.core.capabilities().contains(&avatars));
 }
 
+mod build;
 mod project_pane;
