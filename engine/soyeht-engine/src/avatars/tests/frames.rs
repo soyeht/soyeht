@@ -108,20 +108,24 @@ fn a_request_without_a_provider_or_for_an_avatar_that_is_not_there_is_refused_an
     assert_eq!(rig.build_of(&avatar)["state"], "none");
 }
 
-/// On a thread of its own, as the engine runs it: the pictures are announced one by one, then the
-/// build's own steps follow, then the end.
-#[tokio::test]
-async fn the_pictures_are_announced_one_by_one_before_the_steps_of_the_build() {
+/// A generation on a thread of its own, as the engine runs it, up to its end: what the watcher heard.
+async fn generated_on_a_thread(stand_in: Arc<StandIn>) -> Vec<(String, Value)> {
     let mut rig = Rig::new();
     rig.core.background = crate::offload::Background::default();
     let avatar = rig.avatar("Sabio").avatar_id;
     let mut receiver = super::build::watching(&mut rig);
-    rig.generates_with(Arc::new(StandIn::new(None, vec![5; 10])));
+    rig.generates_with(stand_in);
     rig.generate(&avatar).unwrap();
-    let all = super::build::heard_until(&mut rig, &mut receiver, |rig, _| {
+    super::build::heard_until(&mut rig, &mut receiver, |rig, _| {
         rig.build_of(&avatar)["state"] == "ready"
     })
-    .await;
+    .await
+}
+
+/// The pictures are announced one by one, then the build's own steps follow, then the end.
+#[tokio::test]
+async fn the_pictures_are_announced_one_by_one_before_the_steps_of_the_build() {
+    let all = generated_on_a_thread(Arc::new(StandIn::new(None, vec![5; 10]))).await;
     let seen: Vec<(String, Value)> = all
         .into_iter()
         .filter(|(method, _)| method.starts_with("avatar."))
@@ -217,20 +221,12 @@ fn only_a_frame_this_job_made_and_a_new_picture_can_fix_is_made_again() {
     }
 }
 
-/// On a thread of its own: the remake is a step the person sees, between the pictures made and the
-/// steps of the build that goes on.
+/// The remake is a step the person sees, between the pictures made and the steps of the build that
+/// goes on.
 #[tokio::test]
 async fn a_remake_is_announced_as_a_step_of_its_frame_and_its_attempt() {
-    let mut rig = Rig::new();
-    rig.core.background = crate::offload::Background::default();
-    let avatar = rig.avatar("Sabio").avatar_id;
-    let mut receiver = super::build::watching(&mut rig);
-    rig.generates_with(refusing(&["A", "blink"], &[("lips_outside", Some("A"))]));
-    rig.generate(&avatar).unwrap();
-    let all = super::build::heard_until(&mut rig, &mut receiver, |rig, _| {
-        rig.build_of(&avatar)["state"] == "ready"
-    })
-    .await;
+    let refused = refusing(&["A", "blink"], &[("lips_outside", Some("A"))]);
+    let all = generated_on_a_thread(refused).await;
     let steps: Vec<Value> = all
         .into_iter()
         .filter(|(method, _)| method == "avatar.build.progress")
