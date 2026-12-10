@@ -19,12 +19,7 @@
     let client = EngineClient(socket: fixture.socketPath)
     let faces = fixture.directory.appendingPathComponent("faces")
     defer { fixture.tearDown(client) }
-    try await fixture.start()
-    client.start()
-    do { try await until { client.connected } } catch {
-      Issue.record("Client connection: \(client.connectionText) \(fixture.logText.suffix(600))")
-      throw error
-    }
+    try await fixture.startAndConnect(client)
     client.avatarPackages.faces = { AvatarFaces(root: faces) }
 
     let picture = try AvatarPicture.prepare(from: encodedImage(width: 8, height: 8))

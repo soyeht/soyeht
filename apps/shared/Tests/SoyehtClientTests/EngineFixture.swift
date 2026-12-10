@@ -78,6 +78,17 @@
       engine = try launch(engineProgram)
     }
 
+    /// Starts the programs and the client, and waits for the client to be connected; a refusal says
+    /// what the client was told and what the engine wrote.
+    func startAndConnect(_ client: EngineClient) async throws {
+      try await start()
+      client.start()
+      do { try await until { client.connected } } catch {
+        Issue.record("Client connection: \(client.connectionText) \(logText.suffix(600))")
+        throw error
+      }
+    }
+
     /// Closes the clients' panes with the command line, stops the clients and the programs, and
     /// removes the directory.
     func tearDown(_ clients: EngineClient...) {
