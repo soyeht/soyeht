@@ -25,13 +25,11 @@ extension WatchMessage {
     case .welcome(let value):
       try Self.check(value.workspaces)
       try value.state.map(Self.check)
+      try value.reply.map(Self.check)
       try Self.require(WatchCodec.supported.contains(value.codec), "codec")
     case .workspaces(let value): try Self.check(value.workspaces)
     case .state(let value): try Self.check(value)
-    case .reply(let value):
-      try Self.id(value.workspaceId, "workspaceId")
-      try Self.id(value.replyId, "replyId")
-      try Self.require(WatchText.length(value.text) <= ClientPolicy.watchReplyChars, "reply text")
+    case .reply(let value): try Self.check(value)
     case .sentence(let value): try Self.check(value)
     case .speechChunk(let value):
       try Self.require(value.n >= 1 && value.index >= 0, "chunk place")
@@ -81,6 +79,12 @@ extension WatchMessage {
         workspace.faceBytes.map { (1...ClientPolicy.watchFaceBytes).contains($0) } ?? true,
         "faceBytes")
     }
+  }
+
+  private static func check(_ reply: WatchReply) throws {
+    try id(reply.workspaceId, "workspaceId")
+    try id(reply.replyId, "replyId")
+    try require(WatchText.length(reply.text) <= ClientPolicy.watchReplyChars, "reply text")
   }
 
   private static func check(_ state: WatchState) throws {
