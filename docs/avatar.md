@@ -14,13 +14,14 @@ no screen yet.
 
 | | Mac, iPhone and iPad | Windows and Linux |
 | --- | --- | --- |
-| The avatar screen: add a picture, give a workspace an avatar, choose its agent, hearing, voice and persona, test the voice | Yes | Yes, except Test voice (the sliders button of the avatar pane, or "Avatar of This Workspace" in the "Open a pane" menu of the top bar) |
+| The avatar screen: add a picture, give a workspace an avatar, choose its agent, hearing, voice and persona, test the voice | Yes | Yes (the sliders button of the avatar pane, or "Avatar of This Workspace" in the "Open a pane" menu of the top bar) |
 | The avatar pane of a workspace that has an avatar: stage, microphone and read-aloud buttons, then the agent's conversation | Yes | Yes |
 | Talking to the avatar (the voice conversation) | Yes | Yes (half duplex) |
 | Reading replies aloud | Yes | Yes |
 | An Install button for the hearing and voice models of that screen (Nemotron, Kokoro) | Yes | Not on that screen: Preferences, Voice installs Whisper, Kokoro, Silero VAD and Smart Turn, and the screen says so beside a model that is not ready |
 | An install screen for the turn-taking models (Silero VAD, Smart Turn) | Not yet | Yes (Preferences, Voice) |
 | A screen to add a cloud speech provider or to enter its key | Not yet | Yes (Preferences, Voice, Cloud providers) |
+| A line under the stage that says what to do when the voice cannot start (microphone refused or missing, a missing system library, a failed download), with a button to open the page of settings where Windows has one | Yes, for the microphone | Yes, with no terminal |
 | Drawing the avatar's speaking face from its picture | Not yet | Not yet |
 
 Giving an avatar to a workspace works, and the pane then opens with the voice and the conversation.
