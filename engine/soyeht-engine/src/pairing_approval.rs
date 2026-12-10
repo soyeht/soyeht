@@ -407,6 +407,14 @@ pub(crate) fn device_name(name: &str) -> String {
     readable_name(name).unwrap_or_else(|| UNNAMED_DEVICE.to_owned())
 }
 
+/// The kind a device named in `pair.begin`, when it is one this engine knows. Any other text is no
+/// kind and never a refusal, so a later device with a kind this engine has not heard of still pairs
+/// (contract 22, section 6).
+pub(crate) fn known_kind(kind: Option<&str>) -> Option<soyeht_protocol::DeviceKind> {
+    // ignored: a text that is not a kind of this engine is no kind, which is the rule
+    serde_json::from_value(serde_json::Value::String(kind?.to_owned())).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
