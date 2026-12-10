@@ -118,15 +118,10 @@ async fn the_pictures_are_announced_one_by_one_before_the_steps_of_the_build() {
     let mut receiver = super::build::watching(&mut rig);
     rig.generates_with(Arc::new(StandIn::new(None, vec![5; 10])));
     rig.generate(&avatar).unwrap();
-    let mut all = Vec::new();
-    for _ in 0..500 {
-        rig.core.apply_background();
-        all.extend(super::build::heard(&mut receiver).await);
-        if rig.build_of(&avatar)["state"] == "ready" {
-            break;
-        }
-    }
-    all.extend(super::build::heard(&mut receiver).await);
+    let all = super::build::heard_until(&mut rig, &mut receiver, |rig, _| {
+        rig.build_of(&avatar)["state"] == "ready"
+    })
+    .await;
     let seen: Vec<(String, Value)> = all
         .into_iter()
         .filter(|(method, _)| method.starts_with("avatar."))

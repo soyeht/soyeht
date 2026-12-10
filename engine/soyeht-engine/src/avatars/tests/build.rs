@@ -29,6 +29,25 @@ pub(super) fn wait_at(gate: &Mutex<mpsc::Receiver<()>>) {
         .unwrap();
 }
 
+/// Applies the engine's background work and collects what the watcher hears, until `done` (told what
+/// was heard so far) says the job went far enough, then the rest that is still to be heard.
+pub(super) async fn heard_until(
+    rig: &mut Rig,
+    receiver: &mut outbox::Receiver,
+    mut done: impl FnMut(&mut Rig, &[(String, Value)]) -> bool,
+) -> Vec<(String, Value)> {
+    let mut all = Vec::new();
+    for _ in 0..500 {
+        rig.core.apply_background();
+        all.extend(heard(receiver).await);
+        if done(rig, &all) {
+            break;
+        }
+    }
+    all.extend(heard(receiver).await);
+    all
+}
+
 /// A client that hears the events the engine publishes, as a watcher does.
 pub(super) fn watching(rig: &mut Rig) -> outbox::Receiver {
     let (outbox, receiver) = outbox::channel();

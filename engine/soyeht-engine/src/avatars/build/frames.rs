@@ -133,9 +133,7 @@ mod tests {
     }
 
     fn scratch() -> crate::test_paths::Folder {
-        let path = std::env::temp_dir().join(format!("soyeht-frames-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap();
-        crate::test_paths::Folder::new(path)
+        crate::test_paths::scratch_folder("frames")
     }
 
     #[test]

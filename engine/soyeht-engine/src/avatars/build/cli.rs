@@ -279,12 +279,8 @@ mod tests {
         }
     }
 
-    /// A folder of its own, removed when the test ends.
     fn scratch() -> crate::test_paths::Folder {
-        let path =
-            std::env::temp_dir().join(format!("soyeht-cli-builder-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap();
-        crate::test_paths::Folder::new(path)
+        crate::test_paths::scratch_folder("cli-builder")
     }
 
     fn job(folder: &Path) -> BuildJob {

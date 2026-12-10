@@ -116,6 +116,16 @@ store it with `soyeht avatar key set PROVIDER --endpoint ADDRESS`",
     }
 }
 
+impl std::error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
 /// The words `Error::kind` gives, which contract 19 section 10 lists as failure kinds.
 pub const KINDS: [&str; 9] = [
     "provider_unknown",
@@ -148,25 +158,14 @@ impl Error {
             Self::SourceSize { .. } => "picture_size",
             Self::Picture(_) => "picture",
             Self::Unreachable => "provider_unreachable",
-            Self::RateLimited
-            | Self::Provider { .. }
-            | Self::BadResponse(_)
-            | Self::JobFailed => "provider_failed",
+            Self::RateLimited | Self::Provider { .. } | Self::BadResponse(_) | Self::JobFailed => {
+                "provider_failed"
+            }
             Self::TimedOut => "timed_out",
             Self::UnknownFrame(_) | Self::Data(_) | Self::Io(_) => "io",
         }
     }
 }
-
-impl std::error::Error for Error {}
-
-impl From<io::Error> for Error {
-    fn from(error: io::Error) -> Self {
-        Self::Io(error.kind())
-    }
-}
-
-pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(test)]
 mod tests {
