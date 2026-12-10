@@ -1,9 +1,13 @@
 import Foundation
 import SoyehtProtocol
 
-/// How a pane leaves this client's replica. A pane the engine closed, or says it does not hold,
-/// simply drops out: nothing is raised to the person, and a late event or answer about it never
-/// brings it back or asks the engine about it again.
+/// How a pane leaves this client's replica, and what a failed load of it raises. A pane the engine
+/// closed, or says it does not hold, simply drops out: nothing is raised to the person, and a late
+/// event or answer about it never brings it back or asks the engine about it again. A load nobody
+/// asked for (a pane's replica read again after one of its events, the beat of a draft, the
+/// hydration of the panes a window shows after a connection, the sources of the composer's "/"
+/// list, the subscription of a terminal that arrives) settles its failure in `settleUnrequested`;
+/// a person's own action (`perform`) keeps its alert.
 extension EngineClient {
   /// Whether the engine answered that what a request named does not exist.
   static func isNotFound(_ error: Error) -> Bool {
@@ -84,5 +88,78 @@ extension EngineClient {
     discardWebPane(paneId)
     guard selectedPaneId == paneId else { return }
     select((panes.first { $0.workspaceId == workspaceId } ?? panes.first)?.paneId)
+  }
+
+  /// Settles the failure of a load nobody asked for. A failure that says the connection failed (a
+  /// request whose deadline passed, a connection that was lost: `ClientFailure.canRetry`) is
+  /// logged, once for each `kind`, `key` and kind of failure in a run, and never shown: a modal
+  /// over the window takes the keys of the person typing (the Return that was to send a prompt
+  /// dismisses it), `connectionText` already shows the connection and the app reconnects, and the
+  /// next event or connection loads it again. Any other failure is shown, as it was.
+  ///
+  /// Nothing retries a load that failed this way while the connection stays up, so a pane whose
+  /// read it was (`rereading`) is marked stale: the next view of it, or its next event, reads it
+  /// again.
+  func settleUnrequested(
+    _ error: any Error, kind: String, key: String, rereading paneId: String? = nil
+  ) {
+    guard let failure = error as? ClientFailure, failure.canRetry else {
+      problem = error.localizedDescription
+      return
+    }
+    ClientDiagnostics.reportOnce(
+      "unrequested_\(kind)_failed", key: key + "\u{0}" + failure.kindName, error: failure)
+    quietFailures += 1
+    if let paneId { agentPanes.markStale(paneId) }
+  }
+
+  /// Runs a load that an engine event started, without waiting for it: a failure settles as above.
+  func performUnrequested(
+    kind: String, key: String, _ action: @escaping @MainActor () async throws -> Void
+  ) {
+    Task {
+      do { try await action() } catch { settleUnrequested(error, kind: kind, key: key) }
+    }
+  }
+
+  /// Runs a refresh of a pane that nobody asked for, without waiting for it: a failure settles as
+  /// above, and the engine not holding the pane drops it quietly (as `perform(onPane:)` does).
+  func refresh(
+    onPane paneId: String, kind: String = "pane_refresh", rereading: Bool = false,
+    _ action: @escaping @MainActor () async throws -> Void
+  ) {
+    Task {
+      do { try await action() } catch {
+        if !absorbMissingPane(paneId, error) {
+          settleUnrequested(
+            error, kind: kind, key: paneId, rereading: rereading ? paneId : nil)
+        }
+      }
+    }
+  }
+
+  /// The transcript of an agent pane read again after an event of it.
+  func refreshAgent(_ paneId: String, replacing: Bool = false) {
+    refresh(onPane: paneId, rereading: true) {
+      try await self.loadAgentPane(paneId, replacing: replacing)
+    }
+  }
+
+  func refreshAgentQueue(_ paneId: String) {
+    refresh(onPane: paneId, kind: "queue_refresh", rereading: true) {
+      try await self.loadAgentQueue(paneId)
+    }
+  }
+
+  /// The beat that says the person is typing in this pane (the engine holds an agent's queue while
+  /// it is). It repeats while they type, so a beat that fails is not shown: the next one says it
+  /// again.
+  public func setDraft(_ paneId: String, active: Bool) {
+    refresh(onPane: paneId) {
+      _ = try await self.mutation(
+        .paneDraft,
+        PaneDraftParams(
+          paneId: paneId, active: active, idempotencyKey: UUID().uuidString))
+    }
   }
 }

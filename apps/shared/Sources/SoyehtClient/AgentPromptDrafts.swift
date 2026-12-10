@@ -75,7 +75,9 @@ public final class AgentPromptDrafts {
         return
       }
       do { try await client.loadAgentPane(paneId, replacing: false) } catch {
-        client.problem = error.localizedDescription
+        // The prompt was delivered: only the reading of what it brought failed. A modal here
+        // takes the Return of the next prompt.
+        client.settleUnrequested(error, kind: "prompt_transcript", key: paneId, rereading: paneId)
       }
     }
     return true

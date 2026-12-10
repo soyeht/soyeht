@@ -131,6 +131,9 @@ export const limits = {
   "avatarKindChars": 32,
   "avatarBuildStageChars": 32,
   "avatarFailureKindChars": 64,
+  "avatarImageTextChars": 1024,
+  "avatarImageEndpointChars": 2048,
+  "avatarImageKeyChars": 1000,
   "projectNameChars": 128,
   "projectFolderNameChars": 48
 } as const;
