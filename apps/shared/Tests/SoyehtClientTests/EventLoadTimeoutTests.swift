@@ -31,14 +31,18 @@ private let at = "2026-12-10T00:00:00Z"
   #expect(client.problem == nil)
 }
 
-@MainActor @Test func theSkillsListReadAfterASkillsChangedEventRaisesNoAlertOnATimeout() async throws {
+@MainActor @Test func theSkillsListReadAfterASkillsChangedEventRaisesNoAlertOnATimeout()
+  async throws
+{
   let client = timingOut()
   client.slashSources.skills[""] = SkillsListResult(items: [], userDirectory: "/skills")
   try client.applySlashEvent(.skillsChanged, .encoded(SkillsChangedEvent(scope: .user)))
   await expectQuiet(client)
 }
 
-@MainActor @Test func theCommandsReadAfterACommandsChangedEventRaisesNoAlertOnATimeout() async throws {
+@MainActor @Test func theCommandsReadAfterACommandsChangedEventRaisesNoAlertOnATimeout()
+  async throws
+{
   let client = timingOut()
   client.slashSources.commands["a"] = []
   try client.applySlashEvent(
@@ -55,7 +59,8 @@ private let at = "2026-12-10T00:00:00Z"
         to: .in_progress, reason: "r"))
   case .taskClaimed:
     try .encoded(
-      TaskClaimedEvent(eventId: "1", at: at, workspaceId: "w", taskId: "t", paneId: "a", attempt: 1))
+      TaskClaimedEvent(eventId: "1", at: at, workspaceId: "w", taskId: "t", paneId: "a", attempt: 1)
+    )
   case .taskReleased:
     try .encoded(
       TaskReleasedEvent(
@@ -74,7 +79,8 @@ private let at = "2026-12-10T00:00:00Z"
   }
 }
 
-@MainActor @Test(
+@MainActor
+@Test(
   arguments: [
     EventName.taskMoved, .taskClaimed, .taskReleased, .taskBlocked, .taskUnblocked, .taskUpdated,
   ])

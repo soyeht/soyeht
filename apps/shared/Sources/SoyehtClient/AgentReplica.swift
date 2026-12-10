@@ -571,11 +571,15 @@ extension EngineClient {
   }
 
   func refreshAgent(_ paneId: String, replacing: Bool = false) {
-    refresh(onPane: paneId, rereading: true) { try await self.loadAgentPane(paneId, replacing: replacing) }
+    refresh(onPane: paneId, rereading: true) {
+      try await self.loadAgentPane(paneId, replacing: replacing)
+    }
   }
 
   func refreshAgentQueue(_ paneId: String) {
-    refresh(onPane: paneId, kind: "queue_refresh", rereading: true) { try await self.loadAgentQueue(paneId) }
+    refresh(onPane: paneId, kind: "queue_refresh", rereading: true) {
+      try await self.loadAgentQueue(paneId)
+    }
   }
 
   private func loadHarnesses(rescan: Bool) async throws {
