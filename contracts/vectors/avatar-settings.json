@@ -1,0 +1,178 @@
+{
+  "_comment": "Cases of contract 20 section 10 (the avatar screen of a workspace) that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarSettingsVectorTests, soyeht-client avatar_settings tests, soyeht-voice-providers descriptor tests): what stops Save, the words the screen says, and what a cloud provider or a restricted licence shows before it is chosen. The name of a hearing language is the language in its own words, as Apple's Locale(identifier:) says it for its own tag; a tag the table lacks stays as it is. The refusal of the voice test says why it did not speak.",
+  "blockers": [
+    {
+      "blocker": "noAvatar",
+      "text": "Choose an avatar, or upload a picture."
+    },
+    {
+      "blocker": "noAgent",
+      "text": "Choose the agent the avatar thinks with."
+    },
+    {
+      "blocker": "agentNotReady",
+      "text": "This agent is not ready. Choose another or check it again."
+    },
+    {
+      "blocker": "nameBlank",
+      "text": "Give the avatar a name."
+    },
+    {
+      "blocker": "nameTooLong",
+      "text": "A name takes at most 80 characters."
+    },
+    {
+      "blocker": "personaTooLong",
+      "text": "The persona takes at most 16000 characters."
+    },
+    {
+      "blocker": "hearingNotReady",
+      "text": "The chosen hearing is not ready. Install it or choose another."
+    },
+    {
+      "blocker": "voiceNotReady",
+      "text": "The chosen voice is not ready. Install it or choose another."
+    }
+  ],
+  "persona": "Speak the way a person talks in a conversation: one to three short sentences, no Markdown and no lists. When something is easier to see than to hear, open a pane in this project to show it.",
+  "samples": [
+    {
+      "name": "",
+      "text": "Hello. This is how I sound."
+    },
+    {
+      "name": "Ada",
+      "text": "Hello, I am Ada. This is how I sound."
+    }
+  ],
+  "disclosures": [
+    {
+      "name": "voice to an https host",
+      "host": "api.example.com",
+      "sends": [
+        "audio"
+      ],
+      "sentUnencrypted": false,
+      "text": "Sends your voice to api.example.com."
+    },
+    {
+      "name": "everything, in the order of the list",
+      "host": "speech.example.com",
+      "sends": [
+        "text",
+        "vocabulary",
+        "audio"
+      ],
+      "sentUnencrypted": false,
+      "text": "Sends your voice, your vocabulary, the words it speaks or hears to speech.example.com."
+    },
+    {
+      "name": "plain http says so",
+      "host": "192.168.0.4",
+      "sends": [
+        "text"
+      ],
+      "sentUnencrypted": true,
+      "text": "Sends the words it speaks or hears to 192.168.0.4. It is sent over plain HTTP: others can read it."
+    }
+  ],
+  "licenseLabels": [
+    {
+      "name": "commercial terms say nothing",
+      "licenses": [
+        {
+          "name": "MIT",
+          "commercialUse": true
+        }
+      ],
+      "label": null
+    },
+    {
+      "name": "unknown terms say nothing",
+      "licenses": [
+        {
+          "name": "The provider's terms",
+          "commercialUse": null
+        }
+      ],
+      "label": null
+    },
+    {
+      "name": "research terms are named",
+      "licenses": [
+        {
+          "name": "CC-BY-NC",
+          "commercialUse": false
+        }
+      ],
+      "label": "Research use only (CC-BY-NC)"
+    },
+    {
+      "name": "the first restricted one is named",
+      "licenses": [
+        {
+          "name": "MIT",
+          "commercialUse": true
+        },
+        {
+          "name": "CC-BY-NC",
+          "commercialUse": false
+        },
+        {
+          "name": "Other",
+          "commercialUse": false
+        }
+      ],
+      "label": "Research use only (CC-BY-NC)"
+    }
+  ],
+  "elsewhere": {
+    "id": "cloud.other",
+    "name": "Set up on another device",
+    "summary": "This workspace uses a provider that this device does not have. It keeps working where it was set up. Choose another here to change it.",
+    "reason": "Not set up on this device."
+  },
+  "voiceTestNotReady": "Choose a voice that is ready first.",
+  "languageNames": [
+    {
+      "tag": "en-US",
+      "name": "English (United States)"
+    },
+    {
+      "tag": "pt-BR",
+      "name": "Português (Brasil)"
+    },
+    {
+      "tag": "es-ES",
+      "name": "Español (España)"
+    },
+    {
+      "tag": "fr-FR",
+      "name": "Français (France)"
+    },
+    {
+      "tag": "de-DE",
+      "name": "Deutsch (Deutschland)"
+    },
+    {
+      "tag": "it-IT",
+      "name": "Italiano (Italia)"
+    },
+    {
+      "tag": "ja-JP",
+      "name": "日本語（日本）"
+    },
+    {
+      "tag": "ko-KR",
+      "name": "한국어(대한민국)"
+    },
+    {
+      "tag": "zh-CN",
+      "name": "中文（中国大陆）"
+    }
+  ],
+  "languageNameOfAnUnknownTag": {
+    "tag": "xx-YY",
+    "name": "xx-YY"
+  }
+}

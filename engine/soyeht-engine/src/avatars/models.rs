@@ -36,7 +36,7 @@ use std::{
 };
 
 /// The key of the job that installs; one install runs at a time.
-const JOB_KEY: &str = "avatar-models-install";
+pub(crate) const JOB_KEY: &str = "avatar-models-install";
 /// The file the program writes its steps to, in the data directory.
 const PROGRESS_FILE: &str = "avatar-models-progress.json";
 /// How long the reading of what is installed may take before the request is answered with an error.
@@ -57,7 +57,10 @@ fn wire(model: ModelState) -> AvatarModel {
             .collect(),
         bytes: model.bytes.map(|bytes| bytes.to_string()),
         installed: model.installed,
-        reason: model.reason,
+        // A stable word: one that is not is not said.
+        reason: model
+            .reason
+            .filter(|reason| reason.chars().count() <= limits::AVATAR_FAILURE_KIND_CHARS),
     }
 }
 
@@ -91,16 +94,22 @@ fn tell(core: &Core, status: &AvatarModelsStatus) {
     }
 }
 
-/// `avatar.models.status`: what is installed, read by the program off the lock.
+/// `avatar.models.status`: what is installed, read by the program off the lock. An install that
+/// started or ended while it was read made the answer older than what the clients were told, so it
+/// is read again.
 pub(crate) fn avatar_models_status(core: &mut Core) -> Result<Outcome> {
     let (builder, data) = (builder_of(core), core.directory.clone());
+    let installing_then = core.background.is_active(JOB_KEY);
     Ok(Outcome::Offload(
         Offload::new(
             "Reading the face models took too long",
             READ_TIMEOUT,
             move || Ok(builder.models(&data)),
-            |core, listed| {
+            move |core, listed| {
                 let installing = core.background.is_active(JOB_KEY);
+                if installing != installing_then {
+                    return avatar_models_status(core);
+                }
                 let status = status_of(core, installing, listed?);
                 Ok(Outcome::Reply(model::to_value(&status)?))
             },
@@ -127,8 +136,9 @@ pub(crate) fn avatar_models_install(core: &mut Core) -> Result<Outcome> {
             if core.background.is_active(JOB_KEY) {
                 return Err(errors::pane_busy("The face models are being installed"));
             }
+            let listed = listed?;
             core.background.remember_outcome(JOB_KEY, None);
-            let status = status_of(core, true, listed?);
+            let status = status_of(core, true, listed);
             tell(core, &status);
             let reply = model::to_value(&status)?;
             start(core, builder, data);
@@ -206,7 +216,11 @@ fn run(
     };
     let installed = builder.install_models(data, progress, &post);
     remove(progress);
-    (installed, builder.models(data))
+    // The program prints what is installed when it ends: that is read once, not asked for again.
+    match installed {
+        Ok(listed) => (Ok(()), Ok(listed)),
+        Err(kind) => (Err(kind), builder.models(data)),
+    }
 }
 
 fn remove(file: &Path) {

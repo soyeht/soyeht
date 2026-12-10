@@ -13,6 +13,9 @@ it has been confirmed to work”. Evidence of today's behavior is in
    encryption is provided by Tailscale. The new iOS app carries the same ATS
    exception (`NSAllowsArbitraryLoads`) with the same explanatory comment.
    Optional evolution without changing the rest: HTTPS/WSS through `tailscale serve`.
+   The engine sets every connection it accepts from the network to no-delay, so each
+   frame leaves at once: the echo of a key does not wait for the device to acknowledge
+   the answer to its request.
 3. **Pairing**: QR (or URI) with address + single-use code; the app opens the
    connection and answers an HMAC challenge; the Mac requests owner consent;
    refusals include a reason (expired, already used, invalid challenge, denied,
@@ -41,6 +44,9 @@ it has been confirmed to work”. Evidence of today's behavior is in
    the same powers. At regular width (iPad full screen or a wide Split View or
    Stage Manager window) it shows workspaces and panes in a sidebar next to the
    selected pane; at compact width it keeps the list that pushes a pane.
+9. **Computers**: a computer may be a paired device too, of another computer's
+   engine, with the same pairing, role and network as the phone. It keeps a
+   credential for each machine it pairs with (ADR 0180; contract 22, section 5).
 
 ## 2. Outside v1
 Cloud relay; connections without Tailscale; a custom mesh (10.44/16) for

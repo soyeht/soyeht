@@ -3,3 +3,5 @@
 // library keeps importing `SoyehtClient` only.
 @_exported import SoyehtAvatar
 @_exported import SoyehtVoice
+// The phone and the watch speak the watch relay's rules (contract 21) from the same target.
+@_exported import SoyehtWatchRelay

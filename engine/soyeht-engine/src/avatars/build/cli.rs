@@ -247,7 +247,7 @@ impl AvatarBuilder for CliBuilder {
         data: &Path,
         progress: &Path,
         step: &(dyn Fn(Step) + Sync),
-    ) -> Installed {
+    ) -> ModelsRead {
         let mut command = Command::new(self.program_file()?);
         command
             .arg("--data-dir")
@@ -255,9 +255,13 @@ impl AvatarBuilder for CliBuilder {
             .args(["models", "install", "--progress-file"])
             .arg(progress);
         let limits = Limits::new(self.install_deadline, REPORT_BYTES);
-        run_program(command, limits, Some((progress, step)), "install", |_| {
-            Some(())
-        })
+        run_program(
+            command,
+            limits,
+            Some((progress, step)),
+            "install",
+            models_of,
+        )
         .map_err(|error| error.kind)
     }
 }
@@ -334,7 +338,7 @@ mod tests {
         let go = folder.to_owned();
         let report = builder
             .build(&job(&folder), &|step| {
-                std::fs::write(go.join(format!("go{}", step.done)), b"").unwrap();
+                go_on(&go, &step);
                 seen.lock().unwrap().push((step.stage, step.done));
             })
             .unwrap();
@@ -440,6 +444,14 @@ mod tests {
         );
     }
 
+    /// Tells the stand-in program that `step` was seen, so it goes on to its next one.
+    fn go_on(folder: &Path, step: &Step) {
+        std::fs::write(folder.join(format!("go{}", step.done)), b"").unwrap();
+    }
+
+    /// What the program prints when an install ends: what is installed.
+    const LISTING: &str = "echo '{\"models\":[{\"id\":\"onnxruntime\",\"installed\":true}]}'\n";
+
     #[test]
     fn an_install_shows_each_step_of_the_progress_file_once_and_a_failure_gives_its_kind() {
         let folder = scratch();
@@ -451,13 +463,18 @@ mod tests {
         let progress = folder.join("progress.json");
         let seen = Mutex::new(Vec::new());
         let go = folder.to_owned();
-        let installed = program(&folder, waiting).install_models(&folder, &progress, &|step| {
-            std::fs::write(go.join(format!("go{}", step.done)), b"").unwrap();
-            seen.lock()
-                .unwrap()
-                .push((step.stage, step.done, step.total));
-        });
-        assert_eq!(installed, Ok(()));
+        let installed = program(&folder, &format!("{waiting}{LISTING}")).install_models(
+            &folder,
+            &progress,
+            &|step| {
+                go_on(&go, &step);
+                seen.lock()
+                    .unwrap()
+                    .push((step.stage, step.done, step.total));
+            },
+        );
+        // What the program prints when it ends is what is installed, read once.
+        assert_eq!(installed.unwrap().len(), 1);
         assert_eq!(
             *seen.lock().unwrap(),
             [

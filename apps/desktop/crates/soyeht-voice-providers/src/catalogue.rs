@@ -96,7 +96,8 @@ pub struct VoiceCatalogue {
     transport: Arc<dyn Transport>,
     recognizers: Vec<RecognizerProvider>,
     synthesizers: Vec<SynthesizerProvider>,
-    loaded: Mutex<Loaded>,
+    /// Shared with the catalogue `with_cloud` makes, so a change of the cloud list keeps what is loaded.
+    loaded: Arc<Mutex<Loaded>>,
 }
 
 impl VoiceCatalogue {
@@ -115,6 +116,28 @@ impl VoiceCatalogue {
         store: Arc<VoiceModelStore>,
         vault: Arc<dyn ProviderKeyVault>,
         transport: Arc<dyn Transport>,
+        cloud: &[CloudSpeechConfiguration],
+    ) -> Self {
+        Self::assemble(store, vault, transport, Arc::default(), cloud)
+    }
+
+    /// This catalogue with another list of cloud providers: the local models it has loaded stay loaded in
+    /// both.
+    pub fn with_cloud(&self, cloud: &[CloudSpeechConfiguration]) -> Self {
+        Self::assemble(
+            Arc::clone(&self.store),
+            Arc::clone(&self.vault),
+            Arc::clone(&self.transport),
+            Arc::clone(&self.loaded),
+            cloud,
+        )
+    }
+
+    fn assemble(
+        store: Arc<VoiceModelStore>,
+        vault: Arc<dyn ProviderKeyVault>,
+        transport: Arc<dyn Transport>,
+        loaded: Arc<Mutex<Loaded>>,
         cloud: &[CloudSpeechConfiguration],
     ) -> Self {
         let mut recognizers = vec![RecognizerProvider::whisper(&WHISPER_SMALL)];
@@ -147,7 +170,7 @@ impl VoiceCatalogue {
             transport,
             recognizers,
             synthesizers,
-            loaded: Mutex::new(Loaded::default()),
+            loaded,
         }
     }
 
@@ -395,6 +418,18 @@ mod tests {
 
     fn ids<'a, T>(providers: &'a [T], id: impl Fn(&'a T) -> &'a str) -> Vec<&'a str> {
         providers.iter().map(id).collect()
+    }
+
+    #[test]
+    fn a_catalogue_with_another_cloud_list_keeps_what_the_first_one_loaded() {
+        let (before, _) = catalogue_over(Fake::answering(200, b"{}"), &[], None);
+        let after = before.with_cloud(&[cloud("https://speech.example.com/v1", true)]);
+        assert!(Arc::ptr_eq(&before.loaded, &after.loaded));
+        assert_eq!(
+            (before.recognizers().len(), after.recognizers().len()),
+            (1, 2)
+        );
+        assert_eq!(after.with_cloud(&[]).synthesizers().len(), 1);
     }
 
     #[test]

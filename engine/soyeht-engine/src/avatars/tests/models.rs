@@ -59,7 +59,7 @@ impl AvatarBuilder for StandIn {
         _: &Path,
         _: &Path,
         step: &(dyn Fn(Step) + Sync),
-    ) -> std::result::Result<(), &'static str> {
+    ) -> std::result::Result<Vec<ModelState>, &'static str> {
         let at = |stage: &str, done| Step {
             stage: stage.into(),
             done,
@@ -74,7 +74,7 @@ impl AvatarBuilder for StandIn {
             return Err(kind);
         }
         *self.installed.lock().unwrap() = true;
-        Ok(())
+        self.models(Path::new(""))
     }
 }
 
@@ -234,4 +234,34 @@ async fn an_install_runs_on_its_own_thread_one_at_a_time_and_its_steps_arrive_be
             .iter()
             .all(|event| !event.method.starts_with("avatar.models."))
     );
+}
+
+/// A status read off the lock while an install started was read before what the clients were told:
+/// it is not the answer, and the status is read again.
+#[test]
+fn a_status_read_while_an_install_started_is_read_again_instead_of_answered() {
+    let mut rig = Rig::new();
+    rig.core.background = crate::offload::Background::default();
+    rig.installs_with(StandIn::new(None));
+    let Ok(Outcome::Offload(offload)) = crate::avatars::models::avatar_models_status(&mut rig.core)
+    else {
+        panic!("the status is read off the lock");
+    };
+    let (_, work, _) = offload.into_parts();
+    let applies = work();
+    // An install starts while the status was being read.
+    let (release, gate) = mpsc::channel::<()>();
+    rig.core
+        .spawn_background(
+            crate::avatars::models::JOB_KEY.to_owned(),
+            move || {
+                Ok(gate
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .is_ok())
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap();
+    assert!(matches!(applies(&mut rig.core), Ok(Outcome::Offload(_))));
+    release.send(()).unwrap();
 }

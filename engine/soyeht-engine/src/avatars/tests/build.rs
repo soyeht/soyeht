@@ -214,7 +214,7 @@ impl AvatarBuilder for StandIn {
         _: &Path,
         _: &Path,
         _: &(dyn Fn(Step) + Sync),
-    ) -> std::result::Result<(), &'static str> {
+    ) -> std::result::Result<Vec<ModelState>, &'static str> {
         Err("build_failed")
     }
 }

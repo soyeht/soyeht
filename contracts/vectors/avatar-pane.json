@@ -764,7 +764,7 @@
       ]
     },
     {
-      "name": "a cancelled turn stays cancelled across a read of the pane",
+      "name": "a cancelled turn stays cancelled across a read of the pane and across a voice that begins before the agent has left it",
       "history": [
         {
           "id": "m1",
@@ -815,6 +815,35 @@
         },
         {
           "op": "reread",
+          "messages": [
+            {
+              "id": "m1",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Before.",
+              "complete": true,
+              "seq": "1"
+            },
+            {
+              "id": "m2",
+              "role": "assistant",
+              "kind": "message",
+              "text": "First sentence.",
+              "complete": false,
+              "seq": "2"
+            },
+            {
+              "id": "m3",
+              "role": "assistant",
+              "kind": "message",
+              "text": "Said while away.",
+              "complete": true,
+              "seq": "3"
+            }
+          ]
+        },
+        {
+          "op": "begin",
           "messages": [
             {
               "id": "m1",

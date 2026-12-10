@@ -49,6 +49,15 @@ public struct CloudSpeechConfiguration: Codable, Equatable, Identifiable, Sendab
   public var transcribes: Bool { !(transcriptionModel ?? "").isEmpty }
   public var speaks: Bool { !(speechModel ?? "").isEmpty }
 
+  /// What a screen says the provider does: "Hears and speaks", "Hears" or "Speaks".
+  public var offers: String {
+    switch (transcribes, speaks) {
+    case (true, true): "Hears and speaks"
+    case (true, false): "Hears"
+    default: "Speaks"
+    }
+  }
+
   static let addressProblem = "The address must be a full URL such as https://api.example.com/v1."
 
   static let userInfoProblem =

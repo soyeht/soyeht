@@ -54,13 +54,14 @@ pub trait AvatarBuilder: Send + Sync {
     fn models(&self, data: &Path) -> ModelsRead;
 
     /// Installs what is not installed in `data`, writing its steps to `progress_file` and calling
-    /// `step` for each, as `build` does; fails with a stable kind.
+    /// `step` for each, as `build` does; answers with what is installed when it ends, or fails with a
+    /// stable kind.
     fn install_models(
         &self,
         data: &Path,
         progress_file: &Path,
         step: &(dyn Fn(Step) + Sync),
-    ) -> Installed;
+    ) -> ModelsRead;
 }
 
 /// What the models are, or the stable kind of why they could not be read.

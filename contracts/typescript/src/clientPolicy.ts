@@ -11,7 +11,9 @@ export const clientPolicy = {
     "applyBudgetMs": 4,
     "diagnosticsMs": 30000,
     "copiedFeedbackMs": 1500,
-    "serviceCommandMs": 60000
+    "serviceCommandMs": 60000,
+    "bridgeStartMs": 20000,
+    "bridgeGreetingMs": 45000
   },
   "webRead": {
     "settlePollMs": 80,
@@ -40,7 +42,8 @@ export const clientPolicy = {
     "incomingQueueBytes": 33554432,
     "requestWindows": 2,
     "requestsInFlight": 2,
-    "serviceReportBytes": 65536
+    "serviceReportBytes": 65536,
+    "bridgePreambleBytes": 65536
   },
   "pageSize": {
     "queue": 64,
@@ -128,6 +131,38 @@ export const clientPolicy = {
     "addressOpeners": "([{<\"'",
     "repliesRemembered": 64
   },
+  "watch": {
+    "version": 1,
+    "minVersion": 1,
+    "idChars": 128,
+    "sessionChars": 64,
+    "codecsMax": 8,
+    "codecChars": 16,
+    "messageBytes": 49152,
+    "speechChunkBytes": 32768,
+    "speechBytes": 786432,
+    "speechSampleRate": 16000,
+    "speechChunkWaitMs": 5000,
+    "sentencesAhead": 2,
+    "timingsMax": 64,
+    "replyChars": 600,
+    "replyIntervalMs": 250,
+    "promptChars": 2000,
+    "nameChars": 64,
+    "workspacesMax": 64,
+    "noticeChars": 160,
+    "askTitleChars": 120,
+    "askDetailChars": 300,
+    "askOptionsMax": 4,
+    "askOptionChars": 40,
+    "keepAliveMs": 10000,
+    "idleMs": 30000,
+    "peersMax": 4,
+    "promptsRemembered": 16,
+    "faceFilesMax": 65,
+    "faceBytes": 9437184,
+    "facePathBytes": 96
+  },
   "clientName": {
     "mac": "mac",
     "macDev": "mac-dev",
@@ -137,6 +172,13 @@ export const clientPolicy = {
     "desktopDev": "desktop-dev",
     "android": "android",
     "androidDev": "android-dev"
+  },
+  "remote": {
+    "sshConnectSeconds": 10,
+    "sshAliveSeconds": 15,
+    "sshAliveMisses": 4,
+    "bridgeGreeting": "soyeht-connect 1",
+    "bridgeCommand": "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
   },
   "texts": {
     "harnessSwitchTitle": "Switch agent",
@@ -209,7 +251,30 @@ export const clientPolicy = {
     "pairingCodeTitle": "Type this code on your computer",
     "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
     "pairingCodeMismatch": "If it shows another one, or none, tap Cancel.",
-    "pairingCodeRefused": "The code was not accepted. Start again on the computer."
+    "pairingCodeRefused": "The code was not accepted. Start again on the computer.",
+    "machineNeedsLogin": "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.",
+    "machineHostKey": "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.",
+    "machineNotInstalled": "Soyeht is not installed on this machine.",
+    "machineNotRegistered": "Soyeht is installed on this machine but not set up to start. Run this there once:",
+    "machineNotRegisteredCommand": "soyeht service install",
+    "machineNotStarted": "Soyeht's engine did not start on this machine.",
+    "machineRefused": "Soyeht's engine on this machine refused the connection.",
+    "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
+    "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
+    "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
+    "machineEngineChanged": "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.",
+    "machineEngineChangedConfirm": "Use this machine",
+    "machineSameEngine": "This is the same Soyeht as another machine in your list.",
+    "machineLingerWarning": "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:",
+    "machineLingerCommand": "sudo loginctl enable-linger \"$USER\"",
+    "machineRevoked": "This computer's access to this machine was revoked there. Pair again to use it.",
+    "machineNotPairedEngine": "The engine that answered is not the one this computer paired with. Soyeht keeps trying.",
+    "machineNoTailnet": "Tailscale is not connected on this computer.",
+    "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
+    "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
+    "machineLocalAddress": "This address is on that machine, not on this computer.",
+    "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+    "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours."
   },
   "inlineImageTypes": [
     "image/png",
