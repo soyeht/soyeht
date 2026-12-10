@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import e2e
+import e2e_swift_client
 
 PROGRAMS = ("soyeht-ptyd", e2e.TEST_ENGINE)
 BIN_DIR_ENV = "SOYEHT_TEST_BIN_DIR"
@@ -36,10 +37,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, default=e2e.ROOT / "engine/target/debug")
     args = parser.parse_args()
-    binaries = args.bin_dir.resolve()
-    e2e.require_binaries(binaries, PROGRAMS, "build the engine programs (the workspace and the test engine) before this test")
-    staged = tuple(map(e2e.executable, PROGRAMS))
-    programs = e2e.stage_programs(binaries, staged) if e2e.MACOS else binaries
+    programs = e2e.staged_programs(args.bin_dir, PROGRAMS, e2e_swift_client.BUILD_HINT)
     run = subprocess.run(COMMAND, env={**os.environ, BIN_DIR_ENV: str(programs)}, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     sys.stdout.write(run.stdout)
