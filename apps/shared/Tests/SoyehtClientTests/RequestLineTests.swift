@@ -23,13 +23,13 @@ private let never: @Sendable (RequestMethod, Double) async throws -> Void = { _,
 }
 
 @MainActor private func requests(
-  _ count: Int, on channel: RequestChannel, _ wire: Wire
+  _ count: Int, on channel: RequestChannel, _ wire: Wire, lane: RequestLane = .normal
 ) -> [Task<Void, Never>] {
   (0..<count).map { _ in
     Task { @MainActor in
       do {
         _ = try await channel.response(
-          .paneQueueList, .object([:]), timeoutSeconds: 12,
+          .paneQueueList, .object([:]), timeoutSeconds: 12, lane: lane,
           transmit: { id, _ in wire.send(id) },
           waitForTimeout: { method, seconds in
             wire.arm()
@@ -80,4 +80,18 @@ private let never: @Sendable (RequestMethod, Double) async throws -> Void = { _,
   channel.pending.failAll(ClientFailure.disconnected)
   for task in tasks { await task.value }
   #expect(wire.errors.count == limit + 1)
+}
+
+@MainActor @Test func aRequestOfTheSessionInThePriorityLaneIsSentWhileTheLineIsFull() async {
+  let channel = RequestChannel()
+  let wire = Wire()
+  let limit = ClientPolicy.capsRequestsInFlight + ClientPolicy.capsRequestsQueued
+  var tasks = requests(limit, on: channel, wire)
+  await wait { wire.ids.count == ClientPolicy.capsRequestsInFlight }
+  tasks += requests(1, on: channel, wire, lane: .priority)
+  await wait { wire.ids.count == ClientPolicy.capsRequestsInFlight + 1 }
+  #expect(wire.ids.count == ClientPolicy.capsRequestsInFlight + 1, "it skips the line")
+  #expect(wire.errors.isEmpty, "and a full line does not fail it")
+  channel.pending.failAll(ClientFailure.disconnected)
+  for task in tasks { await task.value }
 }

@@ -61,6 +61,18 @@ private let refused: @MainActor (RequestMethod) throws -> JsonValue = { _ in
   #expect(client.problem == nil)
 }
 
+@MainActor @Test func aReadTheFullLineRefusesRaisesNoAlertAndIsReadAgainWhenTheNextViewComes()
+  async
+{
+  let client = engine(Asked()) { _ in throw ClientFailure.requestLineFull("pane.queue.list") }
+  client.refreshAgentQueue("a")
+  client.refreshAgent("a")
+  await settle { client.quietFailures == 2 }
+  #expect(client.quietFailures == 2)
+  #expect(client.problem == nil, "a line that is full is the client's own, never a dialog")
+  #expect(client.agentPanes.isStale("a"), "the read that was refused is made again")
+}
+
 @MainActor @Test func aRefreshThatFindsTheConnectionLostRaisesNoAlert() async {
   let client = engine(Asked()) { _ in throw ClientFailure.disconnected }
   client.refreshAgentQueue("a")

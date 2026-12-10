@@ -487,6 +487,10 @@
         "revoked": {
           "type": "boolean"
         },
+        "kind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` the device sent when it paired (contract 22). A device that sent none has none."
+        },
         "addedAt": {
           "type": "string",
           "description": "When the device was paired (RFC 3339, whole seconds). Written only by an engine that asks for the person's code (`pairing-code`; ADR 0164): a pairing with a Mac records none, and neither does a device paired before this field existed."
@@ -636,6 +640,10 @@
         },
         "engineProof": {
           "$ref": "#/$defs/ByteString"
+        },
+        "machine": {
+          "$ref": "#/$defs/EngineMachine",
+          "description": "The machine this engine runs on, for a client that shows several engines (contract 22). An engine from before this field sends none, and the client then names the engine by the way it reached it."
         }
       },
       "required": [
@@ -645,6 +653,39 @@
         "role",
         "capabilities",
         "dbId"
+      ],
+      "additionalProperties": true
+    },
+    "MachineSystem": {
+      "type": "string",
+      "enum": [
+        "macos",
+        "linux",
+        "windows"
+      ]
+    },
+    "EngineMachine": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The machine's host name without its domain, as the system reports it, held to `deviceNameBytes`."
+        },
+        "system": {
+          "$ref": "#/$defs/MachineSystem"
+        },
+        "architecture": {
+          "type": "string",
+          "description": "The processor architecture the engine was built for, as Rust names it: `aarch64` or `x86_64`."
+        },
+        "user": {
+          "type": "string",
+          "description": "The name of the account the engine runs as, held to `deviceNameBytes`."
+        }
+      },
+      "required": [
+        "name",
+        "system"
       ],
       "additionalProperties": true
     },
@@ -1753,6 +1794,11 @@
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
+        },
+        "deviceKind": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "What kind of device asks to pair, as a value of `DeviceKind`, so that the approval and the list of devices can say it (contract 22). It is text and not the enum on purpose: the engine keeps a value it knows and keeps no kind for any other, so a newer device with a kind an older engine does not know still pairs. A device that sends none is shown by its name alone."
         }
       },
       "required": [
@@ -1762,6 +1808,14 @@
         "idempotencyKey"
       ],
       "additionalProperties": true
+    },
+    "DeviceKind": {
+      "type": "string",
+      "enum": [
+        "phone",
+        "tablet",
+        "computer"
+      ]
     },
     "PairBeginResult": {
       "type": "object",
@@ -1868,6 +1922,10 @@
         },
         "reachability": {
           "$ref": "#/$defs/EngineReachability"
+        },
+        "keepsRunningAfterLogout": {
+          "type": "boolean",
+          "description": "Whether the engine and the programs it holds keep running when the last session of its account on this machine ends (contract 22). On Linux it is the lingering of the account: `false` means the service manager stops them at the last logout. Absent while the engine has not found out, and on a system it has no answer for."
         }
       },
       "required": [
@@ -2362,6 +2420,10 @@
         },
         "fingerprint": {
           "type": "string"
+        },
+        "deviceKind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` of the request's `pair.begin`, when it sent one (contract 22)."
         }
       },
       "required": [
@@ -2751,6 +2813,10 @@
         },
         "fingerprint": {
           "type": "string"
+        },
+        "deviceKind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` of the request's `pair.begin`, when it sent one (contract 22)."
         },
         "expiresAt": {
           "type": "string"
@@ -13402,6 +13468,9 @@
         "createdAt": {
           "type": "string",
           "description": "When the avatar was made (RFC 3339, whole seconds)."
+        },
+        "build": {
+          "$ref": "#/$defs/AvatarBuild"
         }
       },
       "required": [
@@ -13410,6 +13479,66 @@
         "kind",
         "sourceHash",
         "createdAt"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarBuild": {
+      "type": "object",
+      "description": "The build of an avatar's package (ADR 0166 slice 9b, contract 19 section 7). Absent from an engine that cannot build.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "`none` (never built), `building`, `ready` or `failed`. An open string: a client that reads another value shows it as `failed`."
+        },
+        "failure": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`, `out_not_empty`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `unsupported`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`. Present only in the state `failed`."
+        },
+        "packageHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "description": "The hash of the ready package: the SHA-256 of the lines `path`, then the SHA-256 of the file, of every file in the order of their paths. It names one package for ever: a build that makes another gives another. Present only in the state `ready`."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvatarPackageFile"
+          },
+          "description": "The files of the ready package, the document `avatar.json` among them: at most the 64 pictures the format allows and the document. Present only in the state `ready`."
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarPackageFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "A relative path with `/` separators, inside the package."
+        },
+        "bytes": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
       ],
       "additionalProperties": true
     },
@@ -13715,6 +13844,142 @@
         "avatarId"
       ],
       "additionalProperties": true
+    },
+    "AvatarBuildParams": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "framesFolder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The absolute path, on the engine's computer, of the folder that holds the frames: one PNG named `<id>.png` for each frame `soyeht avatar frames` lists that the package uses."
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "avatarId",
+        "framesFolder",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarBuildResult": {
+      "type": "object",
+      "properties": {
+        "avatar": {
+          "$ref": "#/$defs/Avatar"
+        }
+      },
+      "required": [
+        "avatar"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarPackageReadParams": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "packageHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "description": "The `packageHash` the caller read: another is `stale_version`, so a caller never reads half of one package and half of another."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "One of the `files` of the build."
+        },
+        "offset": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "length": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "required": [
+        "avatarId",
+        "packageHash",
+        "path",
+        "offset",
+        "length"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarPackageReadResult": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "packageHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "offset": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "size": {
+          "$ref": "#/$defs/Decimal",
+          "description": "The size of the whole file, so the caller knows when it has all of it."
+        },
+        "data": {
+          "$ref": "#/$defs/AttachmentRef",
+          "description": "The bytes from `offset`, at most `length` and at most `attachmentPayloadBytes`, as attachment frames before this response: fewer than asked at the end of the file, and always at least one byte, since a read at or past the end is `invalid_params`."
+        }
+      },
+      "required": [
+        "avatarId",
+        "packageHash",
+        "path",
+        "offset",
+        "size",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarBuildProgressEvent": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "What the build is doing: `source`, `frame`, `landmarks`, `mesh` or `package`."
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "avatarId",
+        "stage",
+        "done",
+        "total"
+      ],
+      "additionalProperties": true
     }
   },
   "x-protocolVersion": {
@@ -13724,12 +13989,14 @@
   "x-openEnums": [
     "AgentLoginPhase",
     "AgentMessageKind",
+    "DeviceKind",
     "EngineReachabilityReason",
     "ErrorKind",
     "HarnessEnvironmentIssue",
     "HarnessSetupReason",
     "HarnessSetupState",
     "LspState",
+    "MachineSystem",
     "PermissionOptionKind",
     "PermissionRequestKind",
     "PromptStatus",
@@ -15198,6 +15465,24 @@
         "$ref": "#/$defs/AvatarAssignResult"
       },
       "mutation": true
+    },
+    "avatar.build": {
+      "params": {
+        "$ref": "#/$defs/AvatarBuildParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarBuildResult"
+      },
+      "mutation": true
+    },
+    "avatar.package.read": {
+      "params": {
+        "$ref": "#/$defs/AvatarPackageReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarPackageReadResult"
+      },
+      "mutation": false
     }
   },
   "x-events": {
@@ -15668,6 +15953,12 @@
         "$ref": "#/$defs/AvatarChangedEvent"
       },
       "durable": true
+    },
+    "avatar.build.progress": {
+      "params": {
+        "$ref": "#/$defs/AvatarBuildProgressEvent"
+      },
+      "durable": false
     }
   },
   "x-framing": {
@@ -15736,6 +16027,7 @@
     "avatarSettingChars": "The longest model or effort name (in characters) of a binding.",
     "avatarCatalogueIdChars": "The longest image provider or image model catalogue id (in characters) of an avatar.",
     "avatarKindChars": "The longest `Avatar.kind` (in characters).",
+    "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.",
     "projectNameChars": "The longest project name (in characters) of `project.folder.create`.",
     "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it."
   },
@@ -15869,6 +16161,7 @@
     "avatarSettingChars": 128,
     "avatarCatalogueIdChars": 128,
     "avatarKindChars": 32,
+    "avatarBuildStageChars": 32,
     "projectNameChars": 128,
     "projectFolderNameChars": 48
   },
@@ -15982,7 +16275,9 @@
       "applyBudgetMs": 4,
       "diagnosticsMs": 30000,
       "copiedFeedbackMs": 1500,
-      "serviceCommandMs": 60000
+      "serviceCommandMs": 60000,
+      "bridgeStartMs": 20000,
+      "bridgeGreetingMs": 45000
     },
     "webRead": {
       "settlePollMs": 80,
@@ -16012,7 +16307,8 @@
       "requestWindows": 2,
       "requestsInFlight": 2,
       "requestsQueued": 128,
-      "serviceReportBytes": 65536
+      "serviceReportBytes": 65536,
+      "bridgePreambleBytes": 65536
     },
     "pageSize": {
       "queue": "maximum",
@@ -16142,6 +16438,13 @@
       "android": "android",
       "androidDev": "android-dev"
     },
+    "remote": {
+      "sshConnectSeconds": 10,
+      "sshAliveSeconds": 15,
+      "sshAliveMisses": 4,
+      "bridgeGreeting": "soyeht-connect 1",
+      "bridgeCommand": "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+    },
     "texts": {
       "harnessSwitchTitle": "Switch agent",
       "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
@@ -16213,7 +16516,30 @@
       "pairingCodeTitle": "Type this code on your computer",
       "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
       "pairingCodeMismatch": "If it shows another one, or none, tap Cancel.",
-      "pairingCodeRefused": "The code was not accepted. Start again on the computer."
+      "pairingCodeRefused": "The code was not accepted. Start again on the computer.",
+      "machineNeedsLogin": "SSH could not sign in to this machine without asking you something. Sign in once in a terminal with the command below, then try again.",
+      "machineHostKey": "SSH does not know this machine's key, or the key has changed. Connect once in a terminal with the command below and check it, then try again.",
+      "machineNotInstalled": "Soyeht is not installed on this machine.",
+      "machineNotRegistered": "Soyeht is installed on this machine but not set up to start. Run this there once:",
+      "machineNotRegisteredCommand": "soyeht service install",
+      "machineNotStarted": "Soyeht's engine did not start on this machine.",
+      "machineRefused": "Soyeht's engine on this machine refused the connection.",
+      "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
+      "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
+      "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
+      "machineEngineChanged": "The Soyeht on this machine is not the one this app knew: it was set up again, or another machine answered. Nothing kept for the old one is used until you confirm.",
+      "machineEngineChangedConfirm": "Use this machine",
+      "machineSameEngine": "This is the same Soyeht as another machine in your list.",
+      "machineLingerWarning": "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:",
+      "machineLingerCommand": "sudo loginctl enable-linger \"$USER\"",
+      "machineRevoked": "This computer's access to this machine was revoked there. Pair again to use it.",
+      "machineNotPairedEngine": "The engine that answered is not the one this computer paired with. Soyeht keeps trying.",
+      "machineNoTailnet": "Tailscale is not connected on this computer.",
+      "machineSignedAppOnly": "On a Mac this is done in its own Soyeht app. Do it there, or pair this computer with that Mac.",
+      "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
+      "machineLocalAddress": "This address is on that machine, not on this computer.",
+      "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
+      "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours."
     },
     "inlineImageTypes": [
       "image/png",

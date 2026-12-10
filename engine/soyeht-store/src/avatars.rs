@@ -8,16 +8,30 @@
 //! error. Whether a client has voice on is that client's own preference and is not kept.
 use crate::database::{Change, Error, Result, Store};
 use rusqlite::{OptionalExtension, Row, params};
-use soyeht_protocol::{Avatar, AvatarBinding, AvatarHearing, AvatarVoice};
+use soyeht_protocol::{
+    Avatar, AvatarBinding, AvatarBuild, AvatarHearing, AvatarPackageFile, AvatarVoice,
+};
 
-const AVATAR_COLUMNS: &str =
-    "id,name,kind,source_hash,image_provider,image_model,voice_provider,voice_id,created_at";
+const AVATAR_COLUMNS: &str = "id,name,kind,source_hash,image_provider,image_model,voice_provider,voice_id,created_at,build_state,build_failure,package_hash,package_files";
 const BINDING_COLUMNS: &str = "workspace_id,avatar_id,harness,model,effort,hearing_provider,hearing_language,voice_provider,voice_id,persona,revision";
 
 fn voice_of(provider: Option<String>, voice: Option<String>) -> Option<AvatarVoice> {
     Some(AvatarVoice {
         provider_id: provider?,
         voice_id: voice?,
+    })
+}
+
+/// The build of an avatar as its row keeps it. The file list is JSON; one that does not read (a
+/// row nobody wrote) is no list, and the avatar is shown as it is.
+fn build_of(row: &Row<'_>) -> rusqlite::Result<AvatarBuild> {
+    let files: Option<String> = row.get(12)?;
+    let files = files.and_then(|text| serde_json::from_str::<Vec<AvatarPackageFile>>(&text).ok());
+    Ok(AvatarBuild {
+        state: row.get(9)?,
+        failure: row.get(10)?,
+        package_hash: row.get(11)?,
+        files,
     })
 }
 
@@ -31,6 +45,7 @@ fn avatar_row(row: &Row<'_>) -> rusqlite::Result<Avatar> {
         image_model: row.get(5)?,
         voice: voice_of(row.get(6)?, row.get(7)?),
         created_at: row.get(8)?,
+        build: Some(build_of(row)?),
     })
 }
 
@@ -113,6 +128,22 @@ pub fn insert_in(change: &Change<'_>, avatar: &Avatar) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+/// Records the build of an avatar: its state, the kind of the failure when it failed, and the hash
+/// and the files of the package when it is ready. False when the library has no such avatar.
+pub fn set_build_in(change: &Change<'_>, avatar_id: &str, build: &AvatarBuild) -> Result<bool> {
+    let files = build
+        .files
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| Error::InvalidAvatar)?;
+    let updated = change.connection().execute(
+        "UPDATE avatars SET build_state=?1, build_failure=?2, package_hash=?3, package_files=?4 WHERE id=?5",
+        params![build.state, build.failure, build.package_hash, files, avatar_id],
+    )?;
+    Ok(updated == 1)
 }
 
 /// Renames the avatar. False when the library has none with that id.

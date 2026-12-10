@@ -544,7 +544,7 @@ extension EngineClient {
           self.editorFiles[fileId].map {
             self.noteMissingWorkspaceFolder(error, workspaceId: $0.file.workspaceId)
           } ?? false
-        if !folderGone { self.problem = error.localizedDescription }
+        if !folderGone { self.settleUnrequested(error, kind: "editor_reload", key: fileId) }
       }
       if self.editorRefreshGeneration[fileId] == generation {
         self.editorRefreshTasks[fileId] = nil

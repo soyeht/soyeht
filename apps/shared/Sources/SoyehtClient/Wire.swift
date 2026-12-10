@@ -26,6 +26,17 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     if case .requestLineFull = self { return true }
     return canRetry
   }
+  /// The name of the failure without what it carries, for a log key: a deadline that passed and
+  /// a connection that was lost are two failures a run of them tells apart.
+  var kindName: String {
+    switch self {
+    case .disconnected: "disconnected"
+    case .timeout: "timeout"
+    case .requestTimeout: "request_timeout"
+    case .requestLineFull: "request_line_full"
+    default: "other"
+    }
+  }
   public var errorDescription: String? {
     switch self {
     case .disconnected: "Connection interrupted. Reconnecting…"

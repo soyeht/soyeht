@@ -459,6 +459,12 @@ pub(crate) fn avatar(avatar_id: &str, name: &str) -> soyeht_protocol::Avatar {
         image_model: None,
         voice: None,
         created_at: "2026-11-15T10:00:00Z".into(),
+        build: Some(soyeht_protocol::AvatarBuild {
+            state: "none".into(),
+            failure: None,
+            package_hash: None,
+            files: None,
+        }),
     }
 }
 

@@ -14,6 +14,8 @@ mod avatar_actions;
 mod avatar_settings_ui;
 mod avatar_voice_test;
 mod build_info;
+mod cloud_form;
+mod cloud_providers;
 mod composer_field;
 mod destination;
 mod diagnostics_copy;

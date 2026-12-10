@@ -89,3 +89,44 @@ fn every_pane_state_is_presented_as_the_vector_says() {
             .len()
     );
 }
+
+/// The cases of `contracts/vectors/ssh-route.json`, which every client that opens the `ssh`
+/// route passes (contract 22, section 4), hold the generated policy: a client that builds the
+/// route from these constants gives `ssh` the arguments the cases expect.
+#[test]
+fn the_ssh_route_cases_hold_the_generated_policy() {
+    use soyeht_protocol::client_policy as policy;
+    let vector = vector_named("ssh-route");
+    assert_eq!(vector["greeting"], policy::REMOTE_BRIDGE_GREETING);
+    assert_eq!(vector["command"], policy::REMOTE_BRIDGE_COMMAND);
+    let options = vector["options"].as_array().unwrap();
+    for expected in [
+        format!("ConnectTimeout={}", policy::REMOTE_SSH_CONNECT_SECONDS),
+        format!("ServerAliveInterval={}", policy::REMOTE_SSH_ALIVE_SECONDS),
+        format!("ServerAliveCountMax={}", policy::REMOTE_SSH_ALIVE_MISSES),
+    ] {
+        assert!(
+            options.contains(&Value::from(expected.as_str())),
+            "{expected}"
+        );
+    }
+    let targets = vector["targets"].as_array().unwrap();
+    assert!(!targets.is_empty());
+    for target in targets {
+        let arguments = target["arguments"].as_array().unwrap();
+        let text = target["text"].as_str().unwrap();
+        assert!(arguments.starts_with(options), "{text}");
+        assert_eq!(arguments.last().unwrap(), policy::REMOTE_BRIDGE_COMMAND);
+    }
+    for case in vector["greetings"].as_array().unwrap() {
+        let Some(repeated) = case["repeats"].as_str() else {
+            continue;
+        };
+        let times = usize::try_from(case["times"].as_u64().unwrap()).unwrap();
+        assert!(
+            repeated.len() * times > policy::CAPS_BRIDGE_PREAMBLE_BYTES,
+            "{}",
+            case["why"]
+        );
+    }
+}

@@ -69,7 +69,10 @@ request whose answer had to come back through the same turns before the next key
   waits for a place has not been given to the engine, so it is never timed out as the engine's fault (a
   deadline that passes while the engine answers others meanwhile is extended, below). The line is bounded by
   `ClientPolicy.capsRequestsQueued`: a request that would join a full line fails at once, unsent, with
-  `ClientFailure.requestLineFull`, which a load nobody asked for logs and never shows. A burst of reads of
+  `ClientFailure.requestLineFull`, which a load nobody asked for logs and never shows (and a pane's read that
+  it refuses is marked stale, to be read again when the pane is next seen). The requests of the session itself
+  (`hello`, the snapshot, `events.subscribe` and the terminal stream subscribes, one at a time) go in the
+  priority lane, so a full line cannot fail the connection. A burst of reads of
   one pane (the transcript or the queue after each event) is one read in flight and one waiting for it
   (`ReadFlights`), not one for each event: on VM1 with 24 streaming agents, 600 to 2000 queue reads a run
   stood in the line, 140 to 240 of their deadlines passed before the request was sent, and the line's wait,
