@@ -7,11 +7,12 @@
 use crate::voice_models::VoiceModels;
 use soyeht_voice::{
     Authorization, LoopSession, RecognitionSink, RefusedSession, SessionConfig, SessionFactory,
-    SpeechError, SpeechRecognizer, SpeechRecognizing, SpeechSession, VoiceLoopOptions, VoicePorts,
-    VoiceSession, Wake,
+    SetupFailure, SpeechError, SpeechRecognizer, SpeechRecognizing, SpeechSession,
+    VoiceLoopOptions, VoicePorts, VoiceSession, Wake,
 };
 use soyeht_voice_audio::{CpalMicrophone, CpalSpeaker};
 use soyeht_voice_models::load_installed_models;
+use soyeht_voice_providers::ProviderError;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -45,13 +46,13 @@ pub(crate) fn session_factory(models: Arc<VoiceModels>) -> SessionFactory {
 /// What the loop runs on, built on the loop's thread: the devices, the two models of the loop (or the
 /// floor of each, with the count logged), the voice the avatar chose, and its recognizer, which is
 /// only made when the person first talks.
-fn ports_of(shared: &Arc<VoiceModels>, config: &SessionConfig) -> Result<VoicePorts, String> {
+fn ports_of(shared: &Arc<VoiceModels>, config: &SessionConfig) -> Result<VoicePorts, SetupFailure> {
     // The voice is needed to start at all: the loop reads the agent's replies aloud whether or not
     // the person talks.
     let voice_provider = config
         .voice_provider
         .as_deref()
-        .ok_or("This avatar has no voice chosen.")?;
+        .ok_or_else(|| SetupFailure::from("This avatar has no voice chosen.".to_owned()))?;
     let synthesizer = shared
         .catalogue()
         .synthesizing(
@@ -60,7 +61,7 @@ fn ports_of(shared: &Arc<VoiceModels>, config: &SessionConfig) -> Result<VoicePo
             config.language.as_deref(),
             NORMAL_PACE,
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(setup_failure)?;
     let models = load_installed_models(&shared.store);
     if !models.notes.is_empty() {
         // The sentences are for the person; the log keeps how many models fell back to the floor.
@@ -82,6 +83,14 @@ fn ports_of(shared: &Arc<VoiceModels>, config: &SessionConfig) -> Result<VoicePo
     })
 }
 
+/// Why a recognizer or a voice could not be made, with what the person can do about it.
+fn setup_failure(error: ProviderError) -> SetupFailure {
+    SetupFailure {
+        text: error.to_string(),
+        help: error.help(),
+    }
+}
+
 /// The recognizer of the avatar's binding, made at the first `authorize` (which the loop asks on its
 /// own thread when the person first talks), so a session that only reads aloud never loads the
 /// recognizer's model. One that cannot be made is a refusal with its reason, tried again at the next
@@ -101,22 +110,21 @@ impl Hearing {
         }
     }
 
-    fn recognizing(&mut self) -> Result<&mut Box<dyn SpeechRecognizing>, String> {
+    fn recognizing(&mut self) -> Result<&mut Box<dyn SpeechRecognizing>, SetupFailure> {
         if self.made.is_none() {
-            let id = self
-                .provider
-                .as_deref()
-                .ok_or("This avatar has no way of hearing you chosen.")?;
+            let id = self.provider.as_deref().ok_or_else(|| {
+                SetupFailure::from("This avatar has no way of hearing you chosen.".to_owned())
+            })?;
             let made = self
                 .shared
                 .catalogue()
                 .recognizing(id)
-                .map_err(|error| error.to_string())?;
+                .map_err(setup_failure)?;
             self.made = Some(made);
         }
         self.made
             .as_mut()
-            .ok_or_else(|| "The recognizer is not there.".to_owned())
+            .ok_or_else(|| SetupFailure::from("The recognizer is not there.".to_owned()))
     }
 }
 
@@ -124,7 +132,10 @@ impl SpeechRecognizing for Hearing {
     fn authorize(&mut self) -> Authorization {
         match self.recognizing() {
             Ok(recognizing) => recognizing.authorize(),
-            Err(reason) => Authorization::Unavailable(reason),
+            Err(SetupFailure {
+                help: Some(help), ..
+            }) => Authorization::Fixable(help),
+            Err(reason) => Authorization::Unavailable(reason.text),
         }
     }
 
@@ -134,7 +145,7 @@ impl SpeechRecognizing for Hearing {
         events: RecognitionSink,
     ) -> Result<Box<dyn SpeechRecognizer>, SpeechError> {
         self.recognizing()
-            .map_err(SpeechError)?
+            .map_err(|failure| SpeechError(failure.text))?
             .start(session, events)
     }
 }

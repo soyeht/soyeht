@@ -171,6 +171,10 @@ class InstallerScriptTests(unittest.TestCase):
         given = {argument[2:].split("=", 1)[0] for argument in self.arguments() if argument.startswith("/D")}
         self.assertEqual(used, given)
 
+    def test_the_wizard_shows_what_the_voice_does_with_the_microphone_and_the_folder_carries_it(self):
+        self.assertIn(r"InfoBeforeFile={#Stage}\PRIVACY-VOICE.txt", self.script)
+        self.assertIn("PRIVACY-VOICE.txt", package.PRIVACY_DOCUMENTS)
+
     def test_the_values_come_from_the_contracts(self):
         values = dict(argument[2:].split("=", 1) for argument in self.arguments() if argument.startswith("/D"))
         self.assertEqual(values["Version"], "0.1.0.2")
@@ -315,7 +319,8 @@ class BuildTests(unittest.TestCase):
             plan = make_plan(programs)
             staging = package.stage(plan, Path(folder) / "out")
             names = sorted(path.name for path in staging.iterdir())
-            self.assertEqual(names, sorted([f"{name}.exe" for name in programs] + list(package.LICENSE_FILES)))
+            shipped = [*package.LICENSE_FILES, *package.PRIVACY_DOCUMENTS]
+            self.assertEqual(names, sorted([f"{name}.exe" for name in programs] + shipped))
             self.assertIn("THIRD-PARTY-NOTICES.txt", names)
             self.assertEqual((staging / "THIRD-PARTY-NOTICES.txt").read_bytes(), (package.ROOT / "THIRD-PARTY-NOTICES.txt").read_bytes())
 
