@@ -94,7 +94,15 @@ impl Rig {
     }
 
     fn outcome(&mut self, connection: &str, method: &str, mut params: Value) -> Answer {
-        if params.get("idempotencyKey").is_none() && method != "avatar.list" {
+        // The reads and the key calls take none: a receipt of a key would keep a fingerprint of it.
+        let takes_key = !matches!(
+            method,
+            "avatar.list"
+                | "avatar.providers"
+                | "avatar.provider.key.set"
+                | "avatar.provider.key.clear"
+        );
+        if params.get("idempotencyKey").is_none() && takes_key {
             params["idempotencyKey"] = json!(Uuid::new_v4().to_string());
         }
         let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
@@ -748,3 +756,4 @@ fn the_engine_offers_the_avatars_capability() {
 
 mod build;
 mod project_pane;
+mod providers;
