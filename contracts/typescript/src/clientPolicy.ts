@@ -11,7 +11,9 @@ export const clientPolicy = {
     "applyBudgetMs": 4,
     "diagnosticsMs": 30000,
     "copiedFeedbackMs": 1500,
-    "serviceCommandMs": 60000
+    "serviceCommandMs": 60000,
+    "sshConnectMs": 10000,
+    "sshAliveMs": 15000
   },
   "webRead": {
     "settlePollMs": 80,
@@ -40,7 +42,8 @@ export const clientPolicy = {
     "incomingQueueBytes": 33554432,
     "requestWindows": 2,
     "requestsInFlight": 2,
-    "serviceReportBytes": 65536
+    "serviceReportBytes": 65536,
+    "sshAliveMisses": 4
   },
   "pageSize": {
     "queue": 64,

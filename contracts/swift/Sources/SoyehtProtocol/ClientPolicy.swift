@@ -24,6 +24,10 @@ public enum ClientPolicy {
     public static let copiedFeedbackSeconds: Double = 1.5
     public static let serviceCommandMs = 60000
     public static let serviceCommandSeconds: Double = 60.0
+    public static let sshConnectMs = 10000
+    public static let sshConnectSeconds: Double = 10.0
+    public static let sshAliveMs = 15000
+    public static let sshAliveSeconds: Double = 15.0
     public static let webReadSettlePollMs = 80
     public static let webReadSettlePollSeconds: Double = 0.08
     public static let webReadDeadlineShare: Double = 0.8
@@ -51,6 +55,7 @@ public enum ClientPolicy {
     public static let capsRequestWindows = 2
     public static let capsRequestsInFlight = 2
     public static let capsServiceReportBytes = 65536
+    public static let capsSshAliveMisses = 4
     public static let pageSizeQueue: UInt32 = 64
     public static let pageSizeHarnesses: UInt32 = 64
     public static let pageSizeModels: UInt32 = 64

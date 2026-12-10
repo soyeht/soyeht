@@ -46,6 +46,9 @@ it has been confirmed to work”. Evidence of today's behavior is in
 Cloud relay; connections without Tailscale; a custom mesh (10.44/16) for
 paired devices.
 
+A computer may be a paired device too, of another computer's engine, with the same pairing, role
+and network as the phone (ADR 0180; contract 22, section 5).
+
 ## Review applied (2026-09-10, finding R10)
 The QR → challenge → consent → `deviceToken` path is defined in contract 08 §2.2; push and Live Activity in 08 §2.3; revocation invalidates the token, connections and push.
 

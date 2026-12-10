@@ -24,7 +24,8 @@ preferences of the Mac (open external links in Soyeht) are not engine settings: 
 device, because the system browser they choose between is the device's own.
 
 `x-clientPolicy` holds what the clients agree on without sending it over the wire: the request,
-greeting, reconnect (first wait and ceiling) and draft-beat timings, the page size of each list
+greeting, reconnect (first wait and ceiling) and draft-beat timings, the connect and keep-alive
+options the clients give `ssh` on the route to a remote machine (contract 22), the page size of each list
 request (`maximum` takes the request's own limit), the caps the clients stop at (`caps`: the
 waiting messages read for a queue, the links found in one text, the pages of a model catalogue and
 the tool calls the header ticker lists), the `client` name each client sends in `hello` (a release

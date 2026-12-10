@@ -117,6 +117,7 @@ export interface Device {
   "name": string;
   "fingerprint": string;
   "revoked": boolean;
+  "kind"?: DeviceKind;
   "addedAt"?: string;
   "node"?: string;
 }
@@ -156,6 +157,16 @@ export interface Welcome {
   "capabilities": Array<string>;
   "dbId": Id;
   "engineProof"?: ByteString;
+  "machine"?: EngineMachine;
+}
+
+export type MachineSystem = "macos" | "linux" | "windows" | (string & {});
+
+export interface EngineMachine {
+  "name": string;
+  "system": MachineSystem;
+  "architecture"?: string;
+  "user"?: string;
 }
 
 export interface Empty {
@@ -494,7 +505,10 @@ export interface PairBeginParams {
   "deviceName": string;
   "devicePublicKey": ByteString;
   "idempotencyKey": Id;
+  "deviceKind"?: DeviceKind;
 }
+
+export type DeviceKind = "phone" | "tablet" | "computer" | (string & {});
 
 export interface PairBeginResult {
   "requestId": Id;
@@ -530,6 +544,7 @@ export interface EngineStatusResult {
   "ptyd": PtydStatus;
   "db": DbStatus;
   "reachability"?: EngineReachability;
+  "keepsRunningAfterLogout"?: boolean;
 }
 
 export type ReadinessSystem = "macos" | "debian" | "fedora" | "windows" | "other" | (string & {});
@@ -677,6 +692,7 @@ export interface DevicePairRequestedEvent {
   "requestId": Id;
   "deviceName": string;
   "fingerprint": string;
+  "deviceKind"?: DeviceKind;
 }
 
 export interface DevicePairedEvent {
@@ -792,6 +808,7 @@ export interface DevicePairPending {
   "requestId": Id;
   "deviceName": string;
   "fingerprint": string;
+  "deviceKind"?: DeviceKind;
   "expiresAt": string;
 }
 

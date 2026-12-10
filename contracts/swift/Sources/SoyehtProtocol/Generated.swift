@@ -439,13 +439,15 @@ public struct Device: Codable, Sendable {
     public var `name`: String
     public var `fingerprint`: String
     public var `revoked`: Bool
+    public var `kind`: DeviceKind?
     public var `addedAt`: String?
     public var `node`: String?
-    public init(`deviceId`: Id, `name`: String, `fingerprint`: String, `revoked`: Bool, `addedAt`: String? = nil, `node`: String? = nil) {
+    public init(`deviceId`: Id, `name`: String, `fingerprint`: String, `revoked`: Bool, `kind`: DeviceKind? = nil, `addedAt`: String? = nil, `node`: String? = nil) {
         self.`deviceId` = `deviceId`
         self.`name` = `name`
         self.`fingerprint` = `fingerprint`
         self.`revoked` = `revoked`
+        self.`kind` = `kind`
         self.`addedAt` = `addedAt`
         self.`node` = `node`
     }
@@ -523,7 +525,8 @@ public struct Welcome: Codable, Sendable {
     public var `capabilities`: [String]
     public var `dbId`: Id
     public var `engineProof`: ByteString?
-    public init(`engineVersion`: String, `protocolVersion`: UInt32, `connectionId`: Id, `role`: Role, `capabilities`: [String], `dbId`: Id, `engineProof`: ByteString? = nil) {
+    public var `machine`: EngineMachine?
+    public init(`engineVersion`: String, `protocolVersion`: UInt32, `connectionId`: Id, `role`: Role, `capabilities`: [String], `dbId`: Id, `engineProof`: ByteString? = nil, `machine`: EngineMachine? = nil) {
         self.`engineVersion` = `engineVersion`
         self.`protocolVersion` = `protocolVersion`
         self.`connectionId` = `connectionId`
@@ -531,6 +534,54 @@ public struct Welcome: Codable, Sendable {
         self.`capabilities` = `capabilities`
         self.`dbId` = `dbId`
         self.`engineProof` = `engineProof`
+        self.`machine` = `machine`
+    }
+}
+
+public enum MachineSystem: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `macos`
+    case `linux`
+    case `windows`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [MachineSystem] = [.`macos`, .`linux`, .`windows`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "macos": self = .`macos`
+        case "linux": self = .`linux`
+        case "windows": self = .`windows`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`macos`: "macos"
+        case .`linux`: "linux"
+        case .`windows`: "windows"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = MachineSystem(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct EngineMachine: Codable, Sendable {
+    public var `name`: String
+    public var `system`: MachineSystem
+    public var `architecture`: String?
+    public var `user`: String?
+    public init(`name`: String, `system`: MachineSystem, `architecture`: String? = nil, `user`: String? = nil) {
+        self.`name` = `name`
+        self.`system` = `system`
+        self.`architecture` = `architecture`
+        self.`user` = `user`
     }
 }
 
@@ -1142,11 +1193,47 @@ public struct PairBeginParams: Codable, Sendable {
     public var `deviceName`: String
     public var `devicePublicKey`: ByteString
     public var `idempotencyKey`: Id
-    public init(`code`: String, `deviceName`: String, `devicePublicKey`: ByteString, `idempotencyKey`: Id) {
+    public var `deviceKind`: DeviceKind?
+    public init(`code`: String, `deviceName`: String, `devicePublicKey`: ByteString, `idempotencyKey`: Id, `deviceKind`: DeviceKind? = nil) {
         self.`code` = `code`
         self.`deviceName` = `deviceName`
         self.`devicePublicKey` = `devicePublicKey`
         self.`idempotencyKey` = `idempotencyKey`
+        self.`deviceKind` = `deviceKind`
+    }
+}
+
+public enum DeviceKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `phone`
+    case `tablet`
+    case `computer`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [DeviceKind] = [.`phone`, .`tablet`, .`computer`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "phone": self = .`phone`
+        case "tablet": self = .`tablet`
+        case "computer": self = .`computer`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`phone`: "phone"
+        case .`tablet`: "tablet"
+        case .`computer`: "computer"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = DeviceKind(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 
@@ -1243,12 +1330,14 @@ public struct EngineStatusResult: Codable, Sendable {
     public var `ptyd`: PtydStatus
     public var `db`: DbStatus
     public var `reachability`: EngineReachability?
-    public init(`version`: String, `generation`: UInt32, `ptyd`: PtydStatus, `db`: DbStatus, `reachability`: EngineReachability? = nil) {
+    public var `keepsRunningAfterLogout`: Bool?
+    public init(`version`: String, `generation`: UInt32, `ptyd`: PtydStatus, `db`: DbStatus, `reachability`: EngineReachability? = nil, `keepsRunningAfterLogout`: Bool? = nil) {
         self.`version` = `version`
         self.`generation` = `generation`
         self.`ptyd` = `ptyd`
         self.`db` = `db`
         self.`reachability` = `reachability`
+        self.`keepsRunningAfterLogout` = `keepsRunningAfterLogout`
     }
 }
 
@@ -1552,13 +1641,15 @@ public struct DevicePairRequestedEvent: Codable, Sendable {
     public var `requestId`: Id
     public var `deviceName`: String
     public var `fingerprint`: String
-    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `requestId`: Id, `deviceName`: String, `fingerprint`: String) {
+    public var `deviceKind`: DeviceKind?
+    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `requestId`: Id, `deviceName`: String, `fingerprint`: String, `deviceKind`: DeviceKind? = nil) {
         self.`eventId` = `eventId`
         self.`at` = `at`
         self.`actor` = `actor`
         self.`requestId` = `requestId`
         self.`deviceName` = `deviceName`
         self.`fingerprint` = `fingerprint`
+        self.`deviceKind` = `deviceKind`
     }
 }
 
@@ -1780,12 +1871,14 @@ public struct DevicePairPending: Codable, Sendable {
     public var `requestId`: Id
     public var `deviceName`: String
     public var `fingerprint`: String
+    public var `deviceKind`: DeviceKind?
     public var `expiresAt`: String
-    public init(`kind`: String, `requestId`: Id, `deviceName`: String, `fingerprint`: String, `expiresAt`: String) {
+    public init(`kind`: String, `requestId`: Id, `deviceName`: String, `fingerprint`: String, `deviceKind`: DeviceKind? = nil, `expiresAt`: String) {
         self.`kind` = `kind`
         self.`requestId` = `requestId`
         self.`deviceName` = `deviceName`
         self.`fingerprint` = `fingerprint`
+        self.`deviceKind` = `deviceKind`
         self.`expiresAt` = `expiresAt`
     }
 }

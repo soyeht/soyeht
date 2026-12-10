@@ -272,6 +272,8 @@ impl Core {
             capabilities: self.capabilities(),
             db_id: self.store.db_id.clone(),
             engine_proof,
+            // Named from the slice that gives the engine its machine (contract 22, section 6).
+            machine: None,
         })
         .map_err(|_| errors::internal("Welcome response serialization failed"))
     }

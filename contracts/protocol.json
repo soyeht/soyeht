@@ -487,6 +487,10 @@
         "revoked": {
           "type": "boolean"
         },
+        "kind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` the device sent when it paired (contract 22). A device that sent none has none."
+        },
         "addedAt": {
           "type": "string",
           "description": "When the device was paired (RFC 3339, whole seconds). Written only by an engine that asks for the person's code (`pairing-code`; ADR 0164): a pairing with a Mac records none, and neither does a device paired before this field existed."
@@ -636,6 +640,10 @@
         },
         "engineProof": {
           "$ref": "#/$defs/ByteString"
+        },
+        "machine": {
+          "$ref": "#/$defs/EngineMachine",
+          "description": "The machine this engine runs on, for a client that shows several engines (contract 22). An engine from before this field sends none, and the client then names the engine by the way it reached it."
         }
       },
       "required": [
@@ -645,6 +653,39 @@
         "role",
         "capabilities",
         "dbId"
+      ],
+      "additionalProperties": true
+    },
+    "MachineSystem": {
+      "type": "string",
+      "enum": [
+        "macos",
+        "linux",
+        "windows"
+      ]
+    },
+    "EngineMachine": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The machine's host name without its domain, as the system reports it, held to `deviceNameBytes`."
+        },
+        "system": {
+          "$ref": "#/$defs/MachineSystem"
+        },
+        "architecture": {
+          "type": "string",
+          "description": "The processor architecture the engine was built for, as Rust names it: `aarch64` or `x86_64`."
+        },
+        "user": {
+          "type": "string",
+          "description": "The name of the account the engine runs as, held to `deviceNameBytes`."
+        }
+      },
+      "required": [
+        "name",
+        "system"
       ],
       "additionalProperties": true
     },
@@ -1753,6 +1794,10 @@
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
+        },
+        "deviceKind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "What kind of device asks to pair, so that the approval and the list of devices can say it (contract 22). A device that sends none is shown by its name alone."
         }
       },
       "required": [
@@ -1762,6 +1807,14 @@
         "idempotencyKey"
       ],
       "additionalProperties": true
+    },
+    "DeviceKind": {
+      "type": "string",
+      "enum": [
+        "phone",
+        "tablet",
+        "computer"
+      ]
     },
     "PairBeginResult": {
       "type": "object",
@@ -1868,6 +1921,10 @@
         },
         "reachability": {
           "$ref": "#/$defs/EngineReachability"
+        },
+        "keepsRunningAfterLogout": {
+          "type": "boolean",
+          "description": "Whether the engine and the programs it holds keep running when the last session of its account on this machine ends (contract 22). On Linux it is the lingering of the account: `false` means the service manager stops them at the last logout. Absent while the engine has not found out, and on a system it has no answer for."
         }
       },
       "required": [
@@ -2362,6 +2419,10 @@
         },
         "fingerprint": {
           "type": "string"
+        },
+        "deviceKind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` of the request's `pair.begin`, when it sent one (contract 22)."
         }
       },
       "required": [
@@ -2751,6 +2812,10 @@
         },
         "fingerprint": {
           "type": "string"
+        },
+        "deviceKind": {
+          "$ref": "#/$defs/DeviceKind",
+          "description": "The `deviceKind` of the request's `pair.begin`, when it sent one (contract 22)."
         },
         "expiresAt": {
           "type": "string"
@@ -13617,12 +13682,14 @@
   "x-openEnums": [
     "AgentLoginPhase",
     "AgentMessageKind",
+    "DeviceKind",
     "EngineReachabilityReason",
     "ErrorKind",
     "HarnessEnvironmentIssue",
     "HarnessSetupReason",
     "HarnessSetupState",
     "LspState",
+    "MachineSystem",
     "PermissionOptionKind",
     "PermissionRequestKind",
     "PromptStatus",
@@ -15594,6 +15661,7 @@
     }
   },
   "x-limitNotes": {
+    "bridgePreambleBytes": "The most bytes a client reads from the bridge of contract 22 while it looks for the greeting line: what a login prints before the bridge starts. More than this without a greeting is not a bridge.",
     "pairingCodeChars": "The characters of a pairing code, and of an engine's public key, in a pairing link: 32 bytes as URL-safe base64 without padding.",
     "pairingWindowSeconds": "How long a pairing code stays valid, and the longest a device waits for the person to allow access.",
     "agentNameChars": "The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.",
@@ -15755,7 +15823,8 @@
     "avatarCatalogueIdChars": 128,
     "avatarKindChars": 32,
     "projectNameChars": 128,
-    "projectFolderNameChars": 48
+    "projectFolderNameChars": 48,
+    "bridgePreambleBytes": 65536
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -15864,7 +15933,9 @@
       "applyBudgetMs": 4,
       "diagnosticsMs": 30000,
       "copiedFeedbackMs": 1500,
-      "serviceCommandMs": 60000
+      "serviceCommandMs": 60000,
+      "sshConnectMs": 10000,
+      "sshAliveMs": 15000
     },
     "webRead": {
       "settlePollMs": 80,
@@ -15893,7 +15964,8 @@
       "incomingQueueBytes": 33554432,
       "requestWindows": 2,
       "requestsInFlight": 2,
-      "serviceReportBytes": 65536
+      "serviceReportBytes": 65536,
+      "sshAliveMisses": 4
     },
     "pageSize": {
       "queue": "maximum",
