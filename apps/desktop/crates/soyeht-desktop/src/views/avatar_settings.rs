@@ -288,7 +288,7 @@ fn tile_frame(
 }
 
 /// A button of the sheet's footers that does nothing, dimmed, while `enabled` is false.
-fn action_button(
+pub(super) fn action_button(
     palette: &'static Palette,
     key: &'static str,
     (text, primary, enabled): (&'static str, bool, bool),

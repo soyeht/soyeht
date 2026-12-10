@@ -157,6 +157,8 @@ pub const AVATAR_SETTING_CHARS: usize = 128;
 pub const AVATAR_CATALOGUE_ID_CHARS: usize = 128;
 /// The longest `Avatar.kind` (in characters).
 pub const AVATAR_KIND_CHARS: usize = 32;
+/// The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.
+pub const AVATAR_BUILD_STAGE_CHARS: usize = 32;
 /// The longest project name (in characters) of `project.folder.create`.
 pub const PROJECT_NAME_CHARS: usize = 128;
 /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
