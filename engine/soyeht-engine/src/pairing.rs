@@ -5,7 +5,7 @@ use crate::{
     errors::{self, Result},
     model,
     network::TailnetUpdate,
-    pairing_approval::{Approval, Verdict, check_device_name, known_kind},
+    pairing_approval::{Approval, Verdict, device_name, known_kind},
     pairing_gate,
     pairing_peers::{Admitted, Refusal},
     ports::{Clock, StorePort},
@@ -32,6 +32,8 @@ pub(crate) struct Pending {
     pub(crate) id: String,
     /// The code of the window the request came in on, not the person's approval code.
     pub(crate) code: String,
+    /// What the device sent as its name, which its proof is made over; it is shown as
+    /// [`Pending::shown_name`].
     name: String,
     key: String,
     challenge: [u8; 32],
@@ -51,6 +53,13 @@ pub(crate) struct Pending {
     /// engine from before the field has none.
     #[serde(default)]
     kind: Option<DeviceKind>,
+}
+
+impl Pending {
+    /// The name the person is shown for the device: its own word, cleaned, never refused.
+    pub(crate) fn shown_name(&self) -> String {
+        device_name(&self.name)
+    }
 }
 
 /// The calls `device_request` serves: who may control this computer, and what a person is told of
@@ -145,8 +154,8 @@ impl Core {
                     .to_rfc3339();
                 requests.push(DevicePairPending {
                     kind: "device_pair".into(),
+                    device_name: pending.shown_name(),
                     request_id: pending.id,
-                    device_name: pending.name,
                     fingerprint: auth::fingerprint(&public),
                     device_kind: pending.kind,
                     expires_at,
@@ -212,6 +221,13 @@ impl Core {
             idempotency_key: idem,
             device_kind: kind,
         } = begin;
+        // The size the contract allows, which every client keeps to: a longer name is parsed again
+        // each time the requests are listed, under the Core lock.
+        if name.len() > limits::DEVICE_NAME_BYTES {
+            return Err(errors::invalid(
+                "The device name is longer than the contract allows",
+            ));
+        }
         let public = auth::public_key(&key).map_err(|error| errors::invalid(error.to_string()))?;
         let scope = format!("pair:{}", auth::fingerprint(&public));
         let receipt =
@@ -232,7 +248,6 @@ impl Core {
             return Ok(result);
         }
         if self.approval().asks_for_code() {
-            check_device_name(&name)?;
             // A window nobody holds (its connection ended, or the engine restarted) has no one
             // to decide for it.
             if !self.pairing.windows.is_bound(&code) {
@@ -321,7 +336,7 @@ impl Core {
         } else {
             vec![model::pending(&DevicePairRequestedDraft {
                 request_id: id.clone(),
-                device_name: pending.name.clone(),
+                device_name: pending.shown_name(),
                 fingerprint: auth::fingerprint(&public),
                 device_kind: pending.kind.clone(),
             })?]
@@ -609,7 +624,7 @@ impl Core {
                 Some(auth::token().map_err(|error| errors::internal(error.to_string()))?);
             pending.device = Some(Device {
                 device_id: Uuid::new_v4().to_string(),
-                name: pending.name.clone(),
+                name: pending.shown_name(),
                 fingerprint: auth::fingerprint(&public),
                 revoked: false,
                 kind: pending.kind.clone(),
