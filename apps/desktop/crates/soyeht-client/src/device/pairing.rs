@@ -106,6 +106,8 @@ pub fn pair(
         device_name: name.to_owned(),
         device_public_key: STANDARD.encode(public.as_bytes()),
         idempotency_key: Uuid::new_v4().to_string(),
+        // The caller names its kind from the slice that pairs a computer (contract 22).
+        device_kind: None,
     };
     let mut pairing = Pairing {
         link: &link,
