@@ -3,24 +3,40 @@ import SoyehtProtocol
 import os
 
 public struct AgentPaneView: Sendable {
-  public var messages: [TranscriptMessage] = []
+  public var messages: [TranscriptMessage] = [] {
+    didSet {
+      if streamingText { streamStamp = Self.nextStamp() } else { structureStamp = Self.nextStamp() }
+    }
+  }
   /// The revision each message was last written at. A transcript row is redrawn only when its
   /// message's revision moved, so an update costs the changed message, not the transcript. The
   /// counter lives outside the view, so a revision is never reused: not after a replaced page,
   /// and not when a disconnect drops the view and a new one is made for the same pane.
   public internal(set) var revisions: [String: UInt64] = [:]
   private static let revisionClock = OSAllocatedUnfairLock(initialState: UInt64(0))
-  public var permission: PermissionRequest?
-  public var elicitation: ElicitationRequest?
-  public var queue: [PromptItem] = []
-  public var queuePaused = false
-  public internal(set) var nextTranscriptCursor: String?
+  /// What changed, said apart so a view follows only what it shows (`AgentPaneModel`). Each
+  /// stamp is drawn from the same clock as the revisions, so a stamp is never reused: a view
+  /// replaced whole differs from the one it replaces.
+  /// A message came, went or changed other than by more text.
+  public private(set) var structureStamp: UInt64 = 0
+  /// The text of the reply that is still arriving grew, and nothing else changed.
+  public private(set) var streamStamp: UInt64 = 0
+  /// Anything but the transcript: the requests, the queue, the notice, the sign-in, the harness.
+  public private(set) var chromeStamp: UInt64 = 0
+  private var streamingText = false
+  public var permission: PermissionRequest? { didSet { chromeStamp = Self.nextStamp() } }
+  public var elicitation: ElicitationRequest? { didSet { chromeStamp = Self.nextStamp() } }
+  public var queue: [PromptItem] = [] { didSet { chromeStamp = Self.nextStamp() } }
+  public var queuePaused = false { didSet { chromeStamp = Self.nextStamp() } }
+  public internal(set) var nextTranscriptCursor: String? {
+    didSet { chromeStamp = Self.nextStamp() }
+  }
   public var hasOlderMessages: Bool { nextTranscriptCursor != nil }
-  public var notice: String?
-  public var authMethods: [AuthMethod] = []
+  public var notice: String? { didSet { chromeStamp = Self.nextStamp() } }
+  public var authMethods: [AuthMethod] = [] { didSet { chromeStamp = Self.nextStamp() } }
   /// Why the last sign-in did not finish; cleared when the next one starts or succeeds.
-  public var signInFailure: String?
-  public var harnessSwitch: AgentHarnessSwitchView?
+  public var signInFailure: String? { didSet { chromeStamp = Self.nextStamp() } }
+  public var harnessSwitch: AgentHarnessSwitchView? { didSet { chromeStamp = Self.nextStamp() } }
   /// Where the transcript was left; a reference, so scrolling does not redraw every pane.
   public let scroll = AgentTranscriptScroll()
 
@@ -42,18 +58,28 @@ public struct AgentPaneView: Sendable {
   /// transcript assigned whole falls back to a search that learns the missing ones.
   private var tracksEveryMessage: Bool { revisions.count == messages.count }
 
-  private mutating func stamp(_ localId: String) {
-    revisions[localId] = Self.revisionClock.withLock { clock in
+  private static func nextStamp() -> UInt64 {
+    revisionClock.withLock { clock in
       clock &+= 1
       return clock
     }
+  }
+
+  private mutating func stamp(_ localId: String) { revisions[localId] = Self.nextStamp() }
+
+  /// A reply that is still arriving: its text is all that a new update of it changes.
+  private static func isStreamingText(_ message: TranscriptMessage) -> Bool {
+    !message.complete && (message.kind == .message || message.kind == .thought)
+      && message.subagent == nil && message.subagentId == nil
   }
 
   @discardableResult mutating func merge(_ incoming: TranscriptMessage) -> MergeCost {
     let message = incoming.light
     if tracksEveryMessage, let last = messages.last {
       if last.localId == message.localId, Self.order(last) == Self.order(message) {
+        streamingText = Self.isStreamingText(last) && Self.isStreamingText(message)
         messages[messages.count - 1] = message
+        streamingText = false
         stamp(message.localId)
         return .replacedLast
       }

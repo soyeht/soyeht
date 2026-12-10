@@ -186,3 +186,45 @@ private func chunk(_ paneId: String, _ text: String) throws -> JsonValue {
   await Task.yield()
   #expect(reads == 2, "what the read brought is not read again")
 }
+
+/// A pane's views follow what they show of it: the newest row the text still arriving, the rest of
+/// the transcript and the composer's reading of it the messages that came or changed, and the
+/// conversation's chrome (requests, queue, notice) neither.
+@MainActor @Test func aChunkOfTheReplyStillArrivingMovesOnlyTheNewestRow() {
+  let client = twoPanes()
+  streamAChunk(client, to: "a")  // the reply begins: a message came
+  let model = client.agentPanes.model("a")
+  let reads: [(String, Bool, @MainActor () -> Void)] = [
+    ("the chrome", false, { _ = client.agentPanes.chrome("a") }),
+    ("the shape of the transcript", false, { _ = client.agentPanes.shape("a") }),
+    ("the grouped rows before the newest", false, { _ = model?.shapeEntries }),
+    ("the newest row", true, { _ = model?.transcript }),
+    ("the newest row's entries", true, { _ = model?.entries }),
+    ("the whole pane", true, { _ = client.agentPanes["a"] }),
+  ]
+  for (name, moves, read) in reads {
+    let reached = fires(watching: read, whenChanging: { streamAChunk(client, to: "a") })
+    #expect(reached == moves, "a chunk \(moves ? "missed" : "reached") \(name)")
+  }
+}
+
+@MainActor @Test func aMessageThatCameMovesTheShapeAndARequestMovesTheChromeAlone() {
+  let client = twoPanes()
+  streamAChunk(client, to: "a")
+  let came = fires(
+    watching: { _ = client.agentPanes.shape("a") },
+    whenChanging: {
+      client.agentPanes["a", default: AgentPaneView()].merge(
+        TranscriptMessage(
+          localId: "next", generation: 1, seq: "901", role: .assistant, kind: .message,
+          text: "next", complete: true))
+    })
+  #expect(came)
+  let chromeMoved = fires(
+    watching: { _ = client.agentPanes.chrome("a") },
+    whenChanging: { client.agentPanes["a", default: AgentPaneView()].notice = "n" })
+  let transcriptMoved = fires(
+    watching: { _ = client.agentPanes.model("a")?.transcript },
+    whenChanging: { client.agentPanes["a", default: AgentPaneView()].notice = "m" })
+  #expect(chromeMoved && !transcriptMoved)
+}

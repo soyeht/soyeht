@@ -21,12 +21,20 @@ struct AgentPaneAttention: Equatable, Sendable {
 }
 
 /// One agent pane's state, observed on its own: a chunk for this pane redraws the views that read
-/// this model and no others. The grouped transcript is made when it is read after the messages
-/// changed, so a pane nobody is looking at never pays for it, and a view body does not repeat it.
+/// this model and no others. What a view follows is also split by what it shows: the text of the
+/// reply that is still arriving (`view`, the newest row), the transcript without that text (`shape`:
+/// the rows that came, went or changed, what the ticker and the composer read), and everything but
+/// the transcript (`chrome`: requests, queue, notice, sign-in, harness). A chunk of text moves only
+/// the first. The grouped transcript is made when it is read after the messages changed, so a pane
+/// nobody is looking at never pays for it, and a view body does not repeat it.
 @MainActor @Observable
 public final class AgentPaneModel {
-  public var view: AgentPaneView { didSet { viewChanged() } }
+  @ObservationIgnored private var stored: AgentPaneView
   private(set) var attention: AgentPaneAttention
+  private var chromeTick = 0
+  private var structureTick = 0
+  private var streamTick = 0
+  @ObservationIgnored private var seen: (chrome: UInt64, structure: UInt64, stream: UInt64)
   @ObservationIgnored private var grouped: [AgentTranscriptEntry]?
   @ObservationIgnored private let group: ([TranscriptMessage]) -> [AgentTranscriptEntry]
   /// Told when the pane's requests change, which is when the attention summary can change.
@@ -37,23 +45,88 @@ public final class AgentPaneModel {
     group: @escaping ([TranscriptMessage]) -> [AgentTranscriptEntry] =
       AgentTranscriptGrouping.entries
   ) {
-    self.view = view
+    stored = view
+    seen = (view.chromeStamp, view.structureStamp, view.streamStamp)
     self.group = group
     attention = AgentPaneAttention(view)
   }
 
+  /// All of the pane, the text still arriving included. A change is made in place.
+  public var view: AgentPaneView {
+    get {
+      access(keyPath: \.chromeTick)
+      access(keyPath: \.structureTick)
+      access(keyPath: \.streamTick)
+      return stored
+    }
+    _modify {
+      yield &stored
+      viewChanged()
+    }
+    set {
+      stored = newValue
+      viewChanged()
+    }
+  }
+
+  /// The pane without its transcript: reading it follows the requests, the queue, the notice, the
+  /// sign-in and the harness, and not a message. Its `messages` are not followed.
+  public var chrome: AgentPaneView {
+    access(keyPath: \.chromeTick)
+    return stored
+  }
+
+  /// The pane as it is but for the text of the reply still arriving: reading it follows what
+  /// `chrome` does and every message that came, went or changed, and not a chunk of text.
+  public var shape: AgentPaneView {
+    access(keyPath: \.chromeTick)
+    access(keyPath: \.structureTick)
+    return stored
+  }
+
+  /// The pane as the newest row shows it: every message and the text still arriving, and nothing
+  /// of the requests or the queue.
+  var transcript: AgentPaneView {
+    access(keyPath: \.structureTick)
+    access(keyPath: \.streamTick)
+    return stored
+  }
+
   /// The transcript with each subagent's activity under its row.
   public var entries: [AgentTranscriptEntry] {
-    access(keyPath: \.view)
+    access(keyPath: \.structureTick)
+    access(keyPath: \.streamTick)
+    return groupedEntries
+  }
+
+  /// The same entries, followed without the text still arriving.
+  var shapeEntries: [AgentTranscriptEntry] {
+    access(keyPath: \.structureTick)
+    return groupedEntries
+  }
+
+  private var groupedEntries: [AgentTranscriptEntry] {
     if let grouped { return grouped }
-    let entries = group(view.messages)
+    let entries = group(stored.messages)
     grouped = entries
     return entries
   }
 
   private func viewChanged() {
     grouped = nil
-    let next = AgentPaneAttention(view)
+    if stored.chromeStamp != seen.chrome {
+      seen.chrome = stored.chromeStamp
+      chromeTick &+= 1
+    }
+    if stored.structureStamp != seen.structure {
+      seen.structure = stored.structureStamp
+      structureTick &+= 1
+    }
+    if stored.streamStamp != seen.stream {
+      seen.stream = stored.streamStamp
+      streamTick &+= 1
+    }
+    let next = AgentPaneAttention(stored)
     if next != attention {
       attention = next
       attentionChanged?()
@@ -167,6 +240,12 @@ public final class AgentPaneStore {
     attentionChanged?()
     return model
   }
+
+  /// The pane without its transcript (`AgentPaneModel.chrome`).
+  public func chrome(_ paneId: String) -> AgentPaneView? { models[paneId]?.chrome }
+
+  /// The pane but for the text still arriving (`AgentPaneModel.shape`).
+  public func shape(_ paneId: String) -> AgentPaneView? { models[paneId]?.shape }
 
   public subscript(_ paneId: String) -> AgentPaneView? {
     get { models[paneId]?.view }

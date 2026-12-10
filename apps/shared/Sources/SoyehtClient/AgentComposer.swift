@@ -42,10 +42,10 @@ struct AgentComposer<HarnessControl: View>: View {
 
   private var controls: AgentComposerControls {
     let agent = pane?.agent
-    let usage = client.agentPanes[paneId]?.messages.reversed().lazy.compactMap(\.usage).first
+    let usage = client.agentPanes.shape(paneId)?.messages.reversed().lazy.compactMap(\.usage).first
     let name = agent.map {
       HarnessSwitchModel.control(
-        current: $0.harness, switchState: client.agentPanes[paneId]?.harnessSwitch,
+        current: $0.harness, switchState: client.agentPanes.chrome(paneId)?.harnessSwitch,
         harnesses: client.harnesses, paneName: pane?.name
       ).title
     }

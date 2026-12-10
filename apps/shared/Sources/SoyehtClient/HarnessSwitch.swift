@@ -133,7 +133,7 @@ extension EngineClient {
   public func canSwitchAgentHarness(_ paneId: String) -> Bool {
     HarnessSwitchModel.canSwitch(
       connected: connected, agent: pane(paneId)?.agent,
-      switchState: agentPanes[paneId]?.harnessSwitch)
+      switchState: agentPanes.chrome(paneId)?.harnessSwitch)
   }
 
   /// Restarts the pane on `target` and hands the conversation over. `nil` model or

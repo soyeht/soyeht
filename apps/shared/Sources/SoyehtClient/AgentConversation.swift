@@ -45,32 +45,78 @@ struct TranscriptRowKey: Equatable {
   let revision: UInt64
 }
 
-/// The rows of a transcript that are settled, all but the newest. Equal while none of them
-/// changed, so SwiftUI does not evaluate them again for a chunk that streams into the newest one.
+/// The rows of a transcript that are settled, all but the newest, in blocks of rows. Equal while
+/// none of them changed, so SwiftUI does not evaluate them again for a chunk that streams into the
+/// newest one; a row that comes redraws the last block and not every row before it.
 struct AgentSettledRows: View, Equatable {
-  let entries: [AgentTranscriptEntry]
+  /// How many rows a block holds.
+  static let blockSize = 16
+
+  struct Block: Identifiable {
+    let id: Int
+    let entries: [AgentTranscriptEntry]
+    let keys: [[TranscriptRowKey]]
+  }
+
+  let blocks: [Block]
   let workspaceId: String
   let style: AgentConversationStyle
   let row: (AgentTranscriptEntry) -> AnyView
-  private let keys: [[TranscriptRowKey]]
 
   init(
     entries: [AgentTranscriptEntry], snapshot: TranscriptSnapshot, style: AgentConversationStyle,
     row: @escaping (AgentTranscriptEntry) -> AnyView
   ) {
-    self.entries = entries
+    blocks = stride(from: 0, to: entries.count, by: Self.blockSize).map { start in
+      let held = Array(entries[start..<min(start + Self.blockSize, entries.count)])
+      return Block(id: start, entries: held, keys: held.map(snapshot.key))
+    }
     workspaceId = snapshot.workspaceId
     self.style = style
     self.row = row
-    keys = entries.map(snapshot.key)
   }
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.style == rhs.style && lhs.workspaceId == rhs.workspaceId && lhs.keys == rhs.keys
+    lhs.style == rhs.style && lhs.workspaceId == rhs.workspaceId
+      && lhs.blocks.map(\.keys) == rhs.blocks.map(\.keys)
   }
 
   var body: some View {
-    ForEach(entries) { entry in row(entry).id(entry.id) }
+    ForEach(blocks) { block in
+      AgentSettledBlock(block: block, workspaceId: workspaceId, style: style, row: row)
+    }
+  }
+}
+
+/// One block of the settled rows: the same view while its rows are.
+struct AgentSettledBlock: View, Equatable {
+  let block: AgentSettledRows.Block
+  let workspaceId: String
+  let style: AgentConversationStyle
+  let row: (AgentTranscriptEntry) -> AnyView
+
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.style == rhs.style && lhs.workspaceId == rhs.workspaceId
+      && lhs.block.id == rhs.block.id && lhs.block.keys == rhs.block.keys
+  }
+
+  var body: some View {
+    ForEach(block.entries) { entry in row(entry).id(entry.id) }
+  }
+}
+
+/// The newest row of a transcript, which follows the text still arriving: a chunk evaluates this
+/// view and not the conversation, nor the rows before it.
+struct AgentNewestRow: View {
+  let client: EngineClient
+  let paneId: String
+  let workspaceId: String
+  let row: (AgentTranscriptEntry, TranscriptSnapshot) -> AnyView
+
+  var body: some View {
+    if let model = client.agentPanes.model(paneId), let newest = model.entries.last {
+      row(newest, TranscriptSnapshot(view: model.transcript, workspaceId: workspaceId))
+    }
   }
 }
 
@@ -185,14 +231,18 @@ extension AgentConversationView where HarnessControl == EmptyView {
     AgentPromptDrafts.shared.attachments(for: paneId, linkHostFiles: !client.pairedDevice)
   }
   private var promptBinding: Binding<String> { Binding(get: { prompt }, set: { prompt = $0 }) }
-  private var view: AgentPaneView { client.agentPanes[paneId] ?? AgentPaneView() }
-  /// The transcript grouped once per change of the pane, not once per evaluation of this view.
+  /// Everything but the transcript: followed, a chunk of text does not run this view.
+  private var chrome: AgentPaneView { client.agentPanes.chrome(paneId) ?? AgentPaneView() }
+  /// The pane but for the text still arriving.
+  private var shape: AgentPaneView { client.agentPanes.shape(paneId) ?? AgentPaneView() }
+  /// The transcript grouped once per change of the pane, not once per evaluation of this view,
+  /// followed without the text still arriving (the newest row follows that).
   private var groupedEntries: [AgentTranscriptEntry] {
-    client.agentPanes.model(paneId)?.entries ?? []
+    client.agentPanes.model(paneId)?.shapeEntries ?? []
   }
   private var signIn: AgentSignInState {
     AgentSignInState(
-      agent: pane?.agent, authMethods: view.authMethods, failure: view.signInFailure)
+      agent: pane?.agent, authMethods: chrome.authMethods, failure: chrome.signInFailure)
   }
   private var inset: CGFloat {
     style.canonicalLayout ? PaneInteriorMetrics.cardPadding : PaneInteriorMetrics.phoneInset
@@ -208,16 +258,16 @@ extension AgentConversationView where HarnessControl == EmptyView {
         AgentSignInCard(
           client: client, paneId: paneId, state: signIn, style: style, inset: inset)
       }
-      if let permission = view.permission {
+      if let permission = chrome.permission {
         AgentPermissionCard(client: client, request: permission, style: style)
           .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
       }
-      if let elicitation = view.elicitation {
+      if let elicitation = chrome.elicitation {
         AgentElicitationCard(client: client, request: elicitation, style: style)
           .id(elicitation.requestId)
           .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
       }
-      if AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused) { queue }
+      if AgentQueuePresentation.isShown(items: chrome.queue, paused: chrome.queuePaused) { queue }
       if let draft = client.agentWebDrafts[paneId] {
         AgentWebElementAttachmentCard(
           draft: draft, style: style,
@@ -276,11 +326,11 @@ extension AgentConversationView where HarnessControl == EmptyView {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(spacing: PaneInteriorMetrics.stackSpacing) {
-          if view.hasOlderMessages {
+          if chrome.hasOlderMessages {
             Button(AgentTranscriptLabels.loadEarlier) { client.loadOlderAgentMessages(paneId) }
               .buttonStyle(PanePillButtonStyle(.secondary, style: style))
           }
-          if let notice = view.notice {
+          if let notice = chrome.notice {
             Label(notice, systemImage: "exclamationmark.triangle")
               .font(style.captionFont).foregroundStyle(style.warning)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -288,27 +338,32 @@ extension AgentConversationView where HarnessControl == EmptyView {
           let entries = groupedEntries
           // Read here, once, and handed to the rows: a read inside the row closure makes every
           // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
-          let snapshot = TranscriptSnapshot(view: view, workspaceId: pane?.workspaceId ?? "")
+          let snapshot = TranscriptSnapshot(view: shape, workspaceId: pane?.workspaceId ?? "")
           // The rows before the newest are drawn by a view that is the same while none of them
           // changed, so a streamed chunk evaluates the newest row and not the whole transcript.
           AgentSettledRows(
             entries: Array(entries.dropLast()), snapshot: snapshot, style: style,
             row: { transcriptEntry($0, in: snapshot) })
-          if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
+          if let newest = entries.last {
+            AgentNewestRow(
+              client: client, paneId: paneId, workspaceId: snapshot.workspaceId,
+              row: { transcriptEntry($0, in: $1) }
+            ).id(newest.id)
+          }
           AgentSubagentWaitingStatus(entries: entries, style: style)
           Color.clear.frame(height: 1).id(AgentConversationFollow.bottomAnchor)
         }.scrollTargetLayout()
           .padding(.horizontal, inset)
           .padding(.vertical, PaneInteriorMetrics.cardVerticalPadding)
       }
-      .defaultScrollAnchor(view.scroll.place == .bottom ? .bottom : nil)
+      .defaultScrollAnchor(chrome.scroll.place == .bottom ? .bottom : nil)
       .scrollPosition(id: $bottomVisibleId, anchor: .bottom)
       .onChange(of: bottomVisibleId) { _, id in
-        if !view.scroll.isRestoring { view.scroll.record(bottomVisibleId: id) }
+        if !chrome.scroll.isRestoring { chrome.scroll.record(bottomVisibleId: id) }
       }
       .task { await restoreScroll(proxy) }
-      .onDisappear { view.scroll.isRestoring = true }
-      .onChange(of: view.messages.count) { _, _ in
+      .onDisappear { chrome.scroll.isRestoring = true }
+      .onChange(of: shape.messages.count) { _, _ in
         guard follow.messagesChanged(isVisible: isVisible) else { return }
         withAnimation(.easeOut(duration: 0.18)) {
           proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
@@ -329,19 +384,19 @@ extension AgentConversationView where HarnessControl == EmptyView {
   /// Rows not laid out yet have estimated heights, so one jump only gets near a row; the
   /// next ones, once rows have been laid out, land closer.
   private func restoreScroll(_ proxy: ScrollViewProxy) async {
-    view.scroll.isRestoring = true
+    chrome.scroll.isRestoring = true
     for _ in 0..<AgentTranscriptScroll.restorePasses {
       // Sleep throws only when the view goes away, which ends the restore.
       do { try await Task.sleep(for: .milliseconds(AgentTranscriptScroll.restorePassMs)) } catch {
         return
       }
       let rows = groupedEntries.map(\.id)
-      switch view.scroll.restoration(rowIds: rows) {
+      switch chrome.scroll.restoration(rowIds: rows) {
       case .bottom: proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       case .row(let id): proxy.scrollTo(id, anchor: .bottom)
       }
     }
-    view.scroll.isRestoring = false
+    chrome.scroll.isRestoring = false
   }
 
   /// Type-erased so subagent rows can hold nested subagent rows. It reads no observable state:
@@ -366,20 +421,20 @@ extension AgentConversationView where HarnessControl == EmptyView {
 
   private var revealKey: AgentConversationFollow.RevealKey {
     AgentConversationFollow.RevealKey(
-      isVisible: isVisible, permissionId: view.permission?.requestId,
-      elicitationId: view.elicitation?.requestId)
+      isVisible: isVisible, permissionId: chrome.permission?.requestId,
+      elicitationId: chrome.elicitation?.requestId)
   }
 
   private var queue: some View {
-    let presentation = AgentQueuePresentation(items: view.queue, paused: view.queuePaused)
+    let presentation = AgentQueuePresentation(items: chrome.queue, paused: chrome.queuePaused)
     return VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
       HStack {
         Label(
           presentation.summary,
-          systemImage: view.queuePaused
+          systemImage: chrome.queuePaused
             ? "pause.circle" : "text.line.last.and.arrowtriangle.forward")
         Spacer()
-        if view.queuePaused {
+        if chrome.queuePaused {
           Button(AgentQueuePresentation.resumeTitle) { client.resumeAgentQueue(paneId) }
             .buttonStyle(PanePillButtonStyle(.primary, style: style))
         }

@@ -70,3 +70,14 @@ private func runRow(_ seq: Int, _ status: SubagentStatus) -> TranscriptMessage {
   view.merge(runRow(2, .completed))
   #expect(settled(view) != before)
 }
+
+@MainActor @Test func aRowThatArrivesChangesTheLastBlockAndNoneBefore() {
+  var view = transcript((1...40).map { reply($0, "row \($0)") })
+  let before = settled(view)
+  view.merge(reply(41, "one more"))
+  let after = settled(view)
+  #expect(before.blocks.count == 3 && after.blocks.count == 3)
+  #expect(before.blocks[0].keys == after.blocks[0].keys)
+  #expect(before.blocks[1].keys == after.blocks[1].keys)
+  #expect(before.blocks[2].keys != after.blocks[2].keys)
+}

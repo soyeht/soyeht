@@ -13,7 +13,7 @@ struct PaneHarnessControl: View {
 
   private var control: HarnessSwitchControl {
     HarnessSwitchModel.control(
-      current: agent.harness, switchState: client.agentPanes[pane.paneId]?.harnessSwitch,
+      current: agent.harness, switchState: client.agentPanes.chrome(pane.paneId)?.harnessSwitch,
       harnesses: client.harnesses, paneName: pane.name)
   }
 
