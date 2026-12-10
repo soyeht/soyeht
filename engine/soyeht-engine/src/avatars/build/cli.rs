@@ -314,7 +314,7 @@ mod tests {
         let go = folder.to_owned();
         let report = builder
             .build(&job(&folder), &|step| {
-                std::fs::write(go.join(format!("go{}", step.done)), b"").unwrap();
+                go_on(&go, &step);
                 seen.lock().unwrap().push((step.stage, step.done));
             })
             .unwrap();
@@ -418,6 +418,11 @@ mod tests {
         );
     }
 
+    /// Tells the stand-in program that `step` was seen, so it goes on to its next one.
+    fn go_on(folder: &Path, step: &Step) {
+        std::fs::write(folder.join(format!("go{}", step.done)), b"").unwrap();
+    }
+
     /// What the program prints when an install ends: what is installed.
     const LISTING: &str = "echo '{\"models\":[{\"id\":\"onnxruntime\",\"installed\":true}]}'\n";
 
@@ -436,7 +441,7 @@ mod tests {
             &folder,
             &progress,
             &|step| {
-                std::fs::write(go.join(format!("go{}", step.done)), b"").unwrap();
+                go_on(&go, &step);
                 seen.lock()
                     .unwrap()
                     .push((step.stage, step.done, step.total));
