@@ -96,14 +96,15 @@ class CommandTests(unittest.TestCase):
 
 class RustTestTests(unittest.TestCase):
     def test_the_rust_test_passes_only_when_it_ran_once_and_passed(self):
-        ok = f"test {client.RUST_TEST} ... ok\n"
+        ok = f"FETCHED\ntest {client.RUST_TEST} ... ok\n"
         self.assertTrue(client.rust_passed_once(ok))
+        self.assertFalse(client.rust_passed_once(f"test {client.RUST_TEST} ... ok\n"), "it did nothing")
         self.assertFalse(client.rust_passed_once(""))
         self.assertFalse(client.rust_passed_once(ok + ok))
         self.assertFalse(client.rust_passed_once(ok + "test result: FAILED\n"))
 
-    def test_it_runs_the_ignored_test_of_the_desktop_client(self):
-        self.assertIn("--ignored", client.RUST_COMMAND)
+    def test_it_runs_the_test_of_the_desktop_client_with_its_output(self):
+        self.assertIn("--nocapture", client.RUST_COMMAND)
         self.assertIn("avatar_package_engine", client.RUST_COMMAND)
 
 

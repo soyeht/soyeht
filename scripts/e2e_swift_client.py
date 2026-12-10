@@ -39,12 +39,12 @@ TEST_NAMES = (
     "theClientKeepsItsConnectionAndItsKeysMovingWhileTheMainActorIsBusy",
     "aPackageTheEngineBuiltIsFetchedWhilePlainRequestsAreInFlight",
 )
-# The Rust client's own test of the same fetch against the test engine: it is ignored in a plain
-# `cargo test` because it needs the programs, and runs here with them.
+# The Rust client's own test of the same fetch against the test engine: it does nothing in a plain
+# `cargo test` because it needs the programs, and runs here with them (`SOYEHT_TEST_BIN_DIR`).
 RUST_TEST = "a_package_the_engine_built_is_fetched_while_plain_requests_are_in_flight"
 RUST_COMMAND = [
     "cargo", "test", "--locked", "--manifest-path", str(e2e.ROOT / "apps/desktop/Cargo.toml"),
-    "-p", "soyeht-client", "--test", "avatar_package_engine", "--", "--ignored",
+    "-p", "soyeht-client", "--test", "avatar_package_engine", "--", "--nocapture",
 ]
 # What the tests start: the product programs, the engine with the test hooks and the fake agent
 # (`PhoneConnectionTests` starts both).
@@ -83,7 +83,8 @@ def run_test(name: str, environment: dict[str, str]) -> int:
 
 def rust_passed_once(output: str) -> bool:
     """Whether the Rust test ran, once, and passed."""
-    return len(re.findall(rf"(?m)^test {RUST_TEST} \.\.\. ok$", output)) == 1 and "FAILED" not in output
+    ran = len(re.findall(rf"(?m)^test {RUST_TEST} \.\.\. ok$", output)) == 1
+    return ran and len(re.findall(r"(?m)^FETCHED$", output)) == 1 and "FAILED" not in output
 
 
 def run_rust_test(environment: dict[str, str]) -> int:

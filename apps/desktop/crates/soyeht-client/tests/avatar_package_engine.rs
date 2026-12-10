@@ -4,8 +4,9 @@
 //! come between the frames and the answer that names them.
 //!
 //! It needs the engine programs (`soyeht-ptyd` and the test engine, built with the `test-hooks`
-//! feature) in `SOYEHT_TEST_BIN_DIR`, so it is ignored in a plain `cargo test`;
-//! `scripts/e2e_swift_client.py` builds them and runs this test with `--ignored`.
+//! feature) in `SOYEHT_TEST_BIN_DIR`: without it the test does nothing and says nothing, and
+//! `scripts/e2e_swift_client.py` runs it with the programs and passes only when it printed that it
+//! fetched the package (`FETCHED`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use soyeht_client::{
@@ -19,7 +20,7 @@ use soyeht_protocol::{
     AvatarListResult, EngineStatusParams, Request,
 };
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -44,11 +45,8 @@ impl Drop for Engine {
     }
 }
 
-fn programs() -> PathBuf {
-    std::env::var_os("SOYEHT_TEST_BIN_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../engine/target/debug"),
-        PathBuf::from,
-    )
+fn programs() -> Option<PathBuf> {
+    std::env::var_os("SOYEHT_TEST_BIN_DIR").map(PathBuf::from)
 }
 
 fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
@@ -63,7 +61,7 @@ fn start() -> Engine {
     let directory = std::env::temp_dir().join(format!("sn-rs-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let launch = |name: &str| {
-        Command::new(programs().join(name))
+        Command::new(programs().unwrap_or_default().join(name))
             .args(["--data-dir"])
             .arg(&directory)
             .args(if name == "soyeht-engine-test" {
@@ -98,8 +96,10 @@ fn picture() -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs the engine programs: scripts/e2e_swift_client.py runs it"]
 fn a_package_the_engine_built_is_fetched_while_plain_requests_are_in_flight() {
+    if programs().is_none() {
+        return;
+    }
     let engine = start();
     let (events, _inbox) = async_channel::unbounded();
     // The socket file is there a moment before the engine accepts on it.
@@ -207,4 +207,5 @@ fn a_package_the_engine_built_is_fetched_while_plain_requests_are_in_flight() {
     // The connection is still the one that was opened.
     rpc.call(&Request::EngineStatus(EngineStatusParams {}))
         .unwrap();
+    println!("FETCHED");
 }
