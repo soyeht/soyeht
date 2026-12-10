@@ -3,22 +3,72 @@
 //! library and the bindings are `crate::avatars`.
 
 use super::{Effect, State};
-use crate::{avatars::AvatarVoiceChoice, commands::Command};
+use crate::avatar_build::BuildStep;
+use crate::{
+    avatars::AvatarVoiceChoice,
+    commands::Command,
+    event::{PackageOutcome, PackageReport},
+};
 use serde_json::Value;
-use soyeht_protocol::{AvatarBinding, AvatarChangedEvent, AvatarListResult, Pane};
+use soyeht_protocol::{
+    AvatarBinding, AvatarBuildProgressEvent, AvatarChangedEvent, AvatarListResult, Pane,
+};
 
 impl State {
     /// The engine's answer to `avatar.list`.
     pub(super) fn adopt_avatar_list(&mut self, list: AvatarListResult) -> Vec<Effect> {
         self.avatars.adopt(list);
-        Vec::new()
+        // The whole library has been read: the packages of avatars that are gone are forgotten.
+        let mut effects = vec![Effect::KeepAvatarPackages(self.avatars.library_ids())];
+        effects.extend(self.avatar_package_effects());
+        effects
+    }
+
+    /// The packages this window has to have and has not asked for.
+    fn avatar_package_effects(&mut self) -> Vec<Effect> {
+        self.avatars
+            .wanted_packages()
+            .into_iter()
+            .map(|avatar| Effect::FetchAvatarPackage(Box::new(avatar)))
+            .collect()
     }
 
     /// The engine changed an avatar, or the avatar a workspace has.
     pub(super) fn avatar_changed(&mut self, params: Value) -> serde_json::Result<Vec<Effect>> {
-        self.avatars
-            .changed(serde_json::from_value::<AvatarChangedEvent>(params)?);
+        let event = serde_json::from_value::<AvatarChangedEvent>(params)?;
+        let gone = (event.removed == Some(true)).then(|| event.avatar_id.clone());
+        self.avatars.changed(event);
+        let mut effects: Vec<Effect> = gone.into_iter().map(Effect::ForgetAvatarPackage).collect();
+        effects.extend(self.avatar_package_effects());
+        Ok(effects)
+    }
+
+    /// The engine says how far it is in making an avatar's face (`avatar.build.progress`, not durable).
+    pub(super) fn avatar_build_progress(
+        &mut self,
+        params: Value,
+    ) -> serde_json::Result<Vec<Effect>> {
+        let event = serde_json::from_value::<AvatarBuildProgressEvent>(params)?;
+        let step = BuildStep {
+            stage: event.stage,
+            done: event.done,
+            total: event.total,
+        };
+        self.avatars.progress(&event.avatar_id, step);
         Ok(Vec::new())
+    }
+
+    /// What a pane says in place of the face of `avatar_id`, which this device does not have.
+    pub fn avatar_face_caption(&self, avatar_id: &str) -> String {
+        self.avatars.face_caption(avatar_id)
+    }
+
+    /// A package was brought, or was not: a failed one is asked for again at the next change.
+    pub(super) fn package_arrived(&mut self, report: &PackageReport) -> Vec<Effect> {
+        if report.outcome == PackageOutcome::Failed {
+            self.avatars.package_failed(&report.avatar_id);
+        }
+        Vec::new()
     }
 
     /// Something besides a screen starts or stops following the conversation of `pane_id` (an

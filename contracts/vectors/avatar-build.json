@@ -1,0 +1,261 @@
+{
+  "_comment": "Cases of contract 19 section 10 (the face of an avatar, made from a photo) that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarBuildVectorTests, soyeht-client avatar_build tests): what each failure kind of a build says, how a step of the build reads, and what an avatar pane says in place of a face. A failure kind this client does not know says what `build_failed` says. A step with no total says no count, and a stage this client does not know is \"Making the face\".",
+  "failures": [
+    {
+      "kind": "missing_frame",
+      "text": "One of the face's pictures is missing. Make the face again."
+    },
+    {
+      "kind": "frame_size",
+      "text": "A picture of the face is not the size of the photo. Make the face again."
+    },
+    {
+      "kind": "no_face",
+      "text": "No face was found in the photo. Choose a photo with one face that looks at the camera."
+    },
+    {
+      "kind": "face_too_small",
+      "text": "The face in the photo is too small. Choose a closer photo."
+    },
+    {
+      "kind": "face_too_large",
+      "text": "The face fills too much of the photo. Choose a photo with more room around it."
+    },
+    {
+      "kind": "lips_outside",
+      "text": "The mouth opens wider than the face can show. Make the face again."
+    },
+    {
+      "kind": "face_near_edge",
+      "text": "The face is too close to the edge of the photo. Choose a photo with more room around it."
+    },
+    {
+      "kind": "out_not_empty",
+      "text": "The place for the face was not empty. Try again."
+    },
+    {
+      "kind": "model_missing",
+      "text": "The face models are not installed. Install them, then try again."
+    },
+    {
+      "kind": "model_checksum",
+      "text": "A face model on the engine's computer is not the one expected. Install the face models again."
+    },
+    {
+      "kind": "model_download",
+      "text": "The face models could not be downloaded. Check the connection and try again."
+    },
+    {
+      "kind": "package",
+      "text": "The face that was made did not check out. Try again."
+    },
+    {
+      "kind": "picture",
+      "text": "This photo cannot be used. Choose another."
+    },
+    {
+      "kind": "runtime",
+      "text": "The face models could not start on the engine's computer."
+    },
+    {
+      "kind": "unsupported",
+      "text": "Making a face is not available on the engine's system yet."
+    },
+    {
+      "kind": "io",
+      "text": "The face could not be saved on the engine's computer. Check the free space and try again."
+    },
+    {
+      "kind": "build_program_missing",
+      "text": "The program that makes the face is not installed with the engine."
+    },
+    {
+      "kind": "build_failed",
+      "text": "The face could not be made. Try again."
+    },
+    {
+      "kind": "timed_out",
+      "text": "Making the face took too long. Try again."
+    },
+    {
+      "kind": "interrupted",
+      "text": "The engine stopped while the face was being made. Try again."
+    },
+    {
+      "kind": "provider_unknown",
+      "text": "That image service is not one of the engine's. Choose another."
+    },
+    {
+      "kind": "provider_settings",
+      "text": "The image service's address or model is not usable. Check it and try again."
+    },
+    {
+      "kind": "provider_key",
+      "text": "The image service needs a key that is not stored on the engine's computer, or it refused the key."
+    },
+    {
+      "kind": "provider_unreachable",
+      "text": "The image service could not be reached. Check that it is running and try again."
+    },
+    {
+      "kind": "provider_failed",
+      "text": "The image service did not make the pictures. Try again."
+    },
+    {
+      "kind": "picture_size",
+      "text": "The image service needs a photo whose sides are a multiple of 16 pixels. Choose another photo."
+    }
+  ],
+  "unknownFailure": {
+    "kind": "a kind of a later engine",
+    "text": "The face could not be made. Try again."
+  },
+  "stages": [
+    {
+      "stage": "generate",
+      "label": "Making the pictures"
+    },
+    {
+      "stage": "source",
+      "label": "Reading the photo"
+    },
+    {
+      "stage": "frame",
+      "label": "Reading the pictures"
+    },
+    {
+      "stage": "landmarks",
+      "label": "Finding the face"
+    },
+    {
+      "stage": "mesh",
+      "label": "Shaping the mouth"
+    },
+    {
+      "stage": "package",
+      "label": "Putting the face together"
+    }
+  ],
+  "progress": [
+    {
+      "stage": "generate",
+      "done": 3,
+      "total": 16,
+      "text": "Making the pictures (3 of 16)"
+    },
+    {
+      "stage": "frame",
+      "done": 4,
+      "total": 28,
+      "text": "Reading the pictures (4 of 28)"
+    },
+    {
+      "stage": "package",
+      "done": 28,
+      "total": 28,
+      "text": "Putting the face together (28 of 28)"
+    },
+    {
+      "stage": "a stage of a later engine",
+      "done": 1,
+      "total": 2,
+      "text": "Making the face (1 of 2)"
+    },
+    {
+      "stage": "mesh",
+      "done": 9,
+      "total": 0,
+      "text": "Shaping the mouth"
+    }
+  ],
+  "captions": [
+    {
+      "name": "an engine that does not build",
+      "build": null,
+      "text": "This avatar has no picture on this device yet"
+    },
+    {
+      "name": "never built",
+      "build": {
+        "state": "none"
+      },
+      "text": "This avatar has no face yet."
+    },
+    {
+      "name": "building, no step heard yet",
+      "build": {
+        "state": "building"
+      },
+      "text": "Making the face"
+    },
+    {
+      "name": "making the pictures",
+      "build": {
+        "state": "building"
+      },
+      "step": {
+        "stage": "generate",
+        "done": 3,
+        "total": 16
+      },
+      "text": "Making the pictures (3 of 16)"
+    },
+    {
+      "name": "building the package",
+      "build": {
+        "state": "building"
+      },
+      "step": {
+        "stage": "mesh",
+        "done": 19,
+        "total": 28
+      },
+      "text": "Shaping the mouth (19 of 28)"
+    },
+    {
+      "name": "ready but not on this device yet",
+      "build": {
+        "state": "ready"
+      },
+      "text": "The face is on its way to this device."
+    },
+    {
+      "name": "failed with a kind",
+      "build": {
+        "state": "failed",
+        "failure": "lips_outside"
+      },
+      "text": "The mouth opens wider than the face can show. Make the face again."
+    },
+    {
+      "name": "failed with a kind of the image service",
+      "build": {
+        "state": "failed",
+        "failure": "provider_unreachable"
+      },
+      "text": "The image service could not be reached. Check that it is running and try again."
+    },
+    {
+      "name": "failed with no kind",
+      "build": {
+        "state": "failed"
+      },
+      "text": "The face could not be made. Try again."
+    },
+    {
+      "name": "failed with a kind this client does not know",
+      "build": {
+        "state": "failed",
+        "failure": "a kind of a later engine"
+      },
+      "text": "The face could not be made. Try again."
+    },
+    {
+      "name": "a state this client does not know is a failure",
+      "build": {
+        "state": "paused"
+      },
+      "text": "The face could not be made. Try again."
+    }
+  ]
+}

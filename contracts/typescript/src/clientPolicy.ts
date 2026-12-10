@@ -72,6 +72,15 @@ export const clientPolicy = {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
   },
+  "responseAttachments": {
+    "transfers": 4,
+    "bytes": 4194304,
+    "ageMs": 30000
+  },
+  "packageFetch": {
+    "attempts": 4,
+    "retryBaseMs": 2000
+  },
   "editor": {
     "prefetchLines": 160,
     "pageLeadDivisor": 4,

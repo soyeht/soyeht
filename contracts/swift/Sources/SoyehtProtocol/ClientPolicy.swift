@@ -173,6 +173,13 @@ public enum ClientPolicy {
     public static let usageWindowWeeklyKeyword = "week"
     public static let crashReportsFolder = "crashes"
     public static let crashReportsIncomingPrefix = "incoming-"
+    public static let responseAttachmentsTransfers = 4
+    public static let responseAttachmentsBytes = 4194304
+    public static let responseAttachmentsAgeMs = 30000
+    public static let responseAttachmentsAgeSeconds: Double = 30.0
+    public static let packageFetchAttempts = 4
+    public static let packageFetchRetryBaseMs = 2000
+    public static let packageFetchRetryBaseSeconds: Double = 2.0
     public static let editorPrefetchLines = 160
     public static let editorPageLeadDivisor = 4
     public static let editorTabWidth = 4

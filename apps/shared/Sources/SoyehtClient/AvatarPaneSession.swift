@@ -29,6 +29,13 @@ struct AvatarReadEpoch: Equatable {
   /// Asks for the pane's growing replies to be delivered while `viewer` shows it: a pane nobody
   /// shows brings its text with the reload that follows the turn.
   func follow(_ paneId: String, viewer: AgentPaneViewer, _ following: Bool)
+  /// What the pane says in place of the face of `avatarId` while this device has no package for it
+  /// (contract 19 section 10): how the face is being made, or why it was not.
+  func faceCaption(of avatarId: String) -> String
+}
+
+extension AvatarPaneHost {
+  func faceCaption(of avatarId: String) -> String { AvatarBuildText.noPicture }
 }
 
 /// The conversation with a workspace's avatar: the pane, the face, the voice. It wires what exists
@@ -49,7 +56,7 @@ struct AvatarReadEpoch: Equatable {
   /// The avatar this session was made for.
   let avatarId: String
   /// The face and its state; nil when the device has no package for this avatar.
-  public let stage: AvatarStageModel?
+  public private(set) var stage: AvatarStageModel?
   /// The person asked for a conversation by voice (and it has not ended).
   public private(set) var voiceOn = false
   /// Why the voice is not running, in words for the person, until the next attempt.
@@ -122,9 +129,22 @@ struct AvatarReadEpoch: Equatable {
     reconcile()
   }
 
+  /// The package on the device changed: the pane draws the new face. The voice that moves the
+  /// mouth follows the stage it is given.
+  func replaceStage(_ new: AvatarStageModel?) {
+    guard !closed else { return }
+    new?.voice = { [weak self] in self?.heardVoice() }
+    new?.state = state
+    stage = new
+  }
+
   // MARK: What the person does
 
   /// The microphone button: a conversation by voice starts, or ends.
+  /// What the pane says in place of a face this device does not have: how it is being made, or why
+  /// it was not.
+  public var faceCaption: String { host.faceCaption(of: avatarId) }
+
   public func toggleVoice() {
     guard !closed else { return }
     voiceOn.toggle()

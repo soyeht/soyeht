@@ -370,6 +370,7 @@ impl State {
                 Vec::new()
             }
             Event::Avatars(list) => self.adopt_avatar_list(list),
+            Event::AvatarPackage(report) => self.package_arrived(&report),
             Event::Harnesses(items) => {
                 self.harnesses = items;
                 self.harnesses_loaded = true;
@@ -573,6 +574,7 @@ impl State {
                 Vec::new()
             }
             EventName::AvatarChanged => self.avatar_changed(params)?,
+            EventName::AvatarBuildProgress => self.avatar_build_progress(params)?,
             EventName::ProjectTrustChanged => {
                 let changed = serde_json::from_value::<ProjectTrustChangedEvent>(params)?;
                 self.trust.changed(changed.workspace_ids, changed.trust);

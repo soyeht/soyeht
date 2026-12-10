@@ -6,16 +6,13 @@ use super::{AvatarStage, Drive, Driver, load_folder};
 use crate::{theme::Palette, workbench::Workbench};
 use gpui::{AppContext, Context, Entity, Task};
 use soyeht_avatar::{Audio, State};
-use soyeht_client::profile;
+use soyeht_client::{
+    avatar_package::{FACES, FIXTURE},
+    profile,
+};
 use soyeht_voice::{Conversation, Face, StageVoice};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
-/// The folder of the packages of the avatars, in the profile's data directory: one folder per
-/// avatar, `<avatarId>/avatar.json` (ADR 0166, section 6).
-const FACES: &str = "avatar-faces";
-/// The package a device draws for an avatar it has none for. It is how a face is tried before the
-/// builder (slice 9b) and the library (slice 12) put real ones in `FACES`.
-const FIXTURE: &str = "fixture";
 /// Below the floor of the mouth's energy tier: a voice with no sound in it.
 const SILENCE_DB: f64 = -120.0;
 
@@ -95,7 +92,7 @@ fn folder_for(root: &std::path::Path, avatar_id: &str) -> Option<PathBuf> {
     [avatar_id, FIXTURE]
         .into_iter()
         .map(|name| root.join(name))
-        .find(|folder| folder.join("avatar.json").is_file())
+        .find(|folder| folder.join(soyeht_avatar::DOCUMENT).is_file())
 }
 
 /// Looks for the face of the avatar pane `pane_id` once, and reads it off the main thread.

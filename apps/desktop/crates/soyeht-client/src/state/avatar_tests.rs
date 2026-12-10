@@ -328,3 +328,107 @@ fn a_read_asked_before_a_session_replay_and_landing_after_its_read_leaves_the_pa
     state.apply(page_at(before));
     assert!(state.agent("c1").unwrap().is_current());
 }
+
+fn ready(hash: &str) -> Value {
+    json!({"eventId": "4", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+        "avatar": {"avatarId": "a1", "name": "Ada", "kind": "uploaded",
+            "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z",
+            "build": {"state": "ready", "packageHash": hash, "files": []}}})
+}
+
+fn fetched(effects: &[Effect]) -> usize {
+    effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::FetchAvatarPackage(_)))
+        .count()
+}
+
+#[test]
+fn the_package_of_the_avatar_a_workspace_has_is_asked_for_once_for_each_build_and_again_after_a_failure()
+ {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    let change = |state: &mut State, hash: &str| {
+        state.apply(Event::Notification {
+            name: EventName::AvatarChanged,
+            params: ready(hash),
+        })
+    };
+    assert_eq!(fetched(&change(&mut state, &"a".repeat(64))), 1);
+    // The same package told again, as a replayed event does, is not asked for again.
+    assert_eq!(fetched(&change(&mut state, &"a".repeat(64))), 0);
+    assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
+    state.apply(Event::AvatarPackage(crate::event::PackageReport {
+        avatar_id: "a1".into(),
+        outcome: crate::event::PackageOutcome::Failed,
+    }));
+    assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
+    // An avatar that was deleted takes its package away.
+    let gone = json!({"eventId": "5", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+        "removed": true});
+    let effects = state.apply(Event::Notification {
+        name: EventName::AvatarChanged,
+        params: gone,
+    });
+    assert!(effects.contains(&Effect::ForgetAvatarPackage("a1".into())));
+}
+
+/// `avatar.changed` for `a1` with the build `build`.
+fn build_changed(state: &mut State, build: Value) {
+    state.apply(Event::Notification {
+        name: EventName::AvatarChanged,
+        params: json!({"eventId": "2", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+            "avatar": {"avatarId": "a1", "name": "Ada", "kind": "uploaded",
+                "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z", "build": build}}),
+    });
+}
+
+fn heard_step(state: &mut State, stage: &str, done: u32, total: u32) {
+    state.apply(Event::Notification {
+        name: EventName::AvatarBuildProgress,
+        params: json!({"avatarId": "a1", "stage": stage, "done": done, "total": total}),
+    });
+}
+
+#[test]
+fn a_pane_says_how_the_avatars_face_is_being_made_and_why_it_was_not() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    // An engine that says nothing of a build: the line a pane has always had.
+    assert_eq!(
+        state.avatar_face_caption("a1"),
+        "This avatar has no picture on this device yet"
+    );
+    build_changed(&mut state, json!({"state": "none"}));
+    assert_eq!(
+        state.avatar_face_caption("a1"),
+        "This avatar has no face yet."
+    );
+    // A step heard before the engine said the build runs is not kept.
+    heard_step(&mut state, "generate", 1, 16);
+    build_changed(&mut state, json!({"state": "building"}));
+    assert_eq!(state.avatar_face_caption("a1"), "Making the face");
+    heard_step(&mut state, "generate", 3, 16);
+    assert_eq!(
+        state.avatar_face_caption("a1"),
+        "Making the pictures (3 of 16)"
+    );
+    heard_step(&mut state, "mesh", 19, 28);
+    assert_eq!(
+        state.avatar_face_caption("a1"),
+        "Shaping the mouth (19 of 28)"
+    );
+    // The end of the build forgets the step, and a failure says why.
+    build_changed(&mut state, json!({"state": "failed", "failure": "no_face"}));
+    assert!(
+        state
+            .avatar_face_caption("a1")
+            .starts_with("No face was found in the photo.")
+    );
+    build_changed(&mut state, json!({"state": "building"}));
+    assert_eq!(state.avatar_face_caption("a1"), "Making the face");
+    // A step of another avatar, or of one the engine deleted, changes nothing.
+    state.apply(Event::Notification {
+        name: EventName::AvatarBuildProgress,
+        params: json!({"avatarId": "other", "stage": "frame", "done": 1, "total": 28}),
+    });
+    assert_eq!(state.avatar_face_caption("a1"), "Making the face");
+}
