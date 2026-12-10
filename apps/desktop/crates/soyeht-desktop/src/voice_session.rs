@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// The pace of a voice that the person has not changed.
-const NORMAL_PACE: f64 = 1.0;
+pub(crate) const NORMAL_PACE: f64 = 1.0;
 
 /// The factory of the window's voice sessions, over the models of this device (which the Voice panel of
 /// Preferences installs and removes, and which keep the catalogue of what they have loaded).

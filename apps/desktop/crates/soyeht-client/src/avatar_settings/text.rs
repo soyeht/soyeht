@@ -16,6 +16,32 @@ pub fn sample_line(name: &str) -> String {
     }
 }
 
+/// What the voice test says when the chosen voice is not ready.
+pub const VOICE_TEST_NOT_READY: &str = "Choose a voice that is ready first.";
+
+/// The languages a recognizer is offered in (`x-clientPolicy.voice.cloudDefaultLanguages`), each in its
+/// own words. This app has no system locale to ask, as the Mac's `Locale` does, so it names a
+/// language as the Mac names it in its own tag.
+const LANGUAGE_NAMES: [(&str, &str); 9] = [
+    ("en-US", "English (United States)"),
+    ("pt-BR", "Português (Brasil)"),
+    ("es-ES", "Español (España)"),
+    ("fr-FR", "Français (France)"),
+    ("de-DE", "Deutsch (Deutschland)"),
+    ("it-IT", "Italiano (Italia)"),
+    ("ja-JP", "日本語（日本）"),
+    ("ko-KR", "한국어(대한민국)"),
+    ("zh-CN", "中文（中国大陆）"),
+];
+
+/// The name of a hearing language, or the tag itself when it is not one this app names.
+pub fn language_name(tag: &str) -> String {
+    LANGUAGE_NAMES
+        .iter()
+        .find(|(known, _)| *known == tag)
+        .map_or_else(|| tag.to_owned(), |(_, name)| (*name).to_owned())
+}
+
 /// Why the Save button is off. One rule for every client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Blocker {
