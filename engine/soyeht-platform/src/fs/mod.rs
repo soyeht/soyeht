@@ -222,6 +222,43 @@ pub fn lock_singleton(directory: &Path, name: &str) -> Result<File, LockError> {
     }
 }
 
+/// What one try at the exclusive lock of a file came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileLock {
+    /// The lock is held now, until the file is closed (the system drops it if the process ends).
+    Taken,
+    /// Another holder has it.
+    Held,
+    /// The file system has no locks (a network share without a lock manager, a system with none): a
+    /// caller that only wants to serialise cooperating programs goes on without one.
+    Unsupported,
+}
+
+/// Tries once, with no waiting, to take the exclusive lock of `file`. The one place that tells a file
+/// system with no locks from a failure: `ErrorKind::Unsupported`, and on Unix `ENOLCK` and `ENOTSUP` too (Linux `flock`
+/// on a network file system with no lock manager says that, which Rust reads as an uncategorized error).
+pub fn try_lock_file(file: &File) -> io::Result<FileLock> {
+    match system::try_lock(file) {
+        Ok(true) => Ok(FileLock::Taken),
+        Ok(false) => Ok(FileLock::Held),
+        Err(error) if has_no_locks(&error) => Ok(FileLock::Unsupported),
+        Err(error) => Err(error),
+    }
+}
+
+fn has_no_locks(error: &io::Error) -> bool {
+    // Unix says "no locks" with ENOLCK (Linux `flock` on a network share with no lock manager) or, on macOS,
+    // ENOTSUP; Rust files them under no kind of their own.
+    #[cfg(unix)]
+    if matches!(
+        error.raw_os_error(),
+        Some(code) if code == libc::ENOLCK || code == libc::ENOTSUP || code == libc::EOPNOTSUPP
+    ) {
+        return true;
+    }
+    error.kind() == io::ErrorKind::Unsupported
+}
+
 /// Writes the id of this process over the contents of a lock it holds, so that whoever must end
 /// the program (an uninstall) can find it from the lock alone ([`singleton_process`]).
 fn record_process(mut lock: &File) -> io::Result<()> {
@@ -386,6 +423,41 @@ mod tests {
     use super::*;
 
     use crate::testing::scratch_dir as scratch;
+
+    #[test]
+    fn a_file_is_locked_once_a_second_handle_finds_it_held_and_a_file_system_with_no_locks_is_told_apart()
+     {
+        let directory = scratch("try-lock");
+        std::fs::create_dir_all(&directory).unwrap();
+        let open = || {
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(directory.join("lock"))
+                .unwrap()
+        };
+        let (first, second) = (open(), open());
+        assert_eq!(try_lock_file(&first).unwrap(), FileLock::Taken);
+        assert_eq!(try_lock_file(&second).unwrap(), FileLock::Held);
+        drop(first);
+        assert_eq!(try_lock_file(&second).unwrap(), FileLock::Taken);
+        // What says "no locks": the kind, and on Unix ENOLCK and ENOTSUP, which Rust files under no kind of its own.
+        assert!(has_no_locks(&io::Error::from(io::ErrorKind::Unsupported)));
+        #[cfg(unix)]
+        {
+            let enolck = io::Error::from_raw_os_error(libc::ENOLCK);
+            assert_ne!(enolck.kind(), io::ErrorKind::Unsupported);
+            assert!(has_no_locks(&enolck));
+            for code in [libc::ENOTSUP, libc::EOPNOTSUPP] {
+                assert!(has_no_locks(&io::Error::from_raw_os_error(code)));
+            }
+        }
+        assert!(!has_no_locks(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
 
     #[test]
     fn private_directories_are_created_and_files_open_without_following_links() {

@@ -4,9 +4,9 @@ Status: v1, specified. Decisions: ADR 0178 (a window shows several engines), ADR
 reached through the person's SSH), ADR 0180 (a computer pairs with another computer's engine as a
 device). What is built: the wire fields of section 6, their generated types and their vectors, the
 values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
-`contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, and the engine's side of
-the wire fields (it names its machine, answers about the logout, and keeps the kind of a device).
-Nothing else of this contract is built yet; each section says which slice builds it, and section 9
+`contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
+the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
+and the bridge of section 4.1, `soyeht connect`. Nothing else of this contract is built yet; each section says which slice builds it, and section 9
 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
@@ -103,11 +103,14 @@ Which route a machine takes:
 - **Two saved machines are never one engine.** When a machine answers with the id of the local engine
   or of another saved machine, the client closes that connection and shows `machineSameEngine`. It is
   refused, not merged: two routes into one engine carry two roles, and state kept for one would be
-  sent on the other. The person removes one of the two.
+  sent on the other. The person removes one of the two. When one of the two connections is by
+  `ssh`, that is always the one closed, whichever came first: the local engine is the client's own
+  and a paired engine proved itself, while an `ssh` route only claims its id. Of two `ssh` routes
+  the later is closed.
 
 ## 4. The `ssh` route
 
-Built in slice F2 (the command) and slices F3 and F5 (the clients). Every client passes
+The command is built (`soyeht_cli::bridge`); the clients are slices F3 and F5. Every client passes
 `contracts/vectors/ssh-route.json`, which holds the cases of this section: targets and the texts
 that are none, the arguments for each target, where the greeting is, and what each end of a route
 means. The values are `x-clientPolicy.remote`.
@@ -130,19 +133,23 @@ standard input and output until either side closes.
   unfinished.
 - **`--start`.** When no engine answers at the endpoint, the command runs what `soyeht service start`
   runs (contract 13), once, holding the start lock of ADR 0102 so that a window on that machine and a
-  bridge do not both start it, and waits for the endpoint for `bridgeStartMs`. It starts nothing
-  itself: the service manager starts the programs, so they inherit none of the bridge's streams.
-  Without `--start` it starts nothing.
+  bridge do not both start it. `bridgeStartMs` bounds all of it: the lock, the service manager's
+  command and the wait for the endpoint together, counted from when the engine did not answer. A
+  bridge that finds the lock held asks the service manager nothing and waits for what the holder
+  starts. It starts nothing itself: the service manager starts the programs, so they inherit none
+  of the bridge's streams. The services are asked to start only when both are registered: a machine
+  with one registered and the other not is not registered (status 5), and nothing is started on
+  it. Without `--start` it starts nothing.
 - **Its exit status** says why it ended:
 
   | Status | When |
   |---|---|
   | 0 | the connection ended, on either side, after the greeting |
-  | 1 | a failure the bridge does not name; a `soyeht` from before this command answers this way |
+  | 1 | a failure the bridge names only by the kind on its log line; a `soyeht` from before this command answers this way too |
   | 3 | no engine answered, and `--start` was not given |
   | 4 | the endpoint is there and refused this program (the permissions of the socket, or the Windows proof) |
   | 5 | `--start`: the login services are not registered on this machine |
-  | 6 | `--start`: the services were started and no engine answered within `bridgeStartMs` |
+  | 6 | `--start`: the service manager refused, or no engine answered within `bridgeStartMs` |
 
   A status other than 0 comes before any greeting. The bridge writes its failure to standard error
   as one structured log line with a kind, never to standard output.
@@ -176,7 +183,10 @@ configuration, keys, agent, jump hosts and host keys are the ones they already u
 
   ```
   -T -e none
-  -o BatchMode=yes -o RemoteCommand=none -o ControlPath=none -o ClearAllForwardings=yes
+  -o IgnoreUnknown=SessionType,StdinNull,ForkAfterAuthentication
+  -o BatchMode=yes -o RemoteCommand=none
+  -o SessionType=default -o StdinNull=no -o ForkAfterAuthentication=no
+  -o ControlPath=none -o ClearAllForwardings=yes
   -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no -o LogLevel=ERROR
   -o ConnectTimeout=<sshConnectSeconds>
   -o ServerAliveInterval=<sshAliveSeconds> -o ServerAliveCountMax=<sshAliveMisses>
@@ -196,6 +206,8 @@ configuration, keys, agent, jump hosts and host keys are the ones they already u
   | `-T`, `-e none` | a terminal on the remote side, or an escape character, would change bytes of a frame |
   | `BatchMode=yes` | `ssh` would wait for an answer nobody can give |
   | `RemoteCommand=none` | a `RemoteCommand` of the configuration would run in place of the bridge |
+  | `SessionType=default`, `StdinNull=no`, `ForkAfterAuthentication=no` | a configuration could ask for no command at all, close the route's input, or put `ssh` in the background: a route with no greeting, or one that ends at once and is dialled again for ever |
+  | `IgnoreUnknown=…`, first | an `ssh` from before those three options would end on them; told first to skip what it does not know, it skips them and no configuration of that `ssh` can set them either |
   | `ControlPath=none` | the route would ride a shared connection that another `ssh` opened with its own terminal and forwardings, and that outlives the client |
   | `ClearAllForwardings=yes` | forwardings of the configuration would open ports for the life of the route, and one that fails would end it |
   | `ForwardAgent=no`, `ForwardX11=no` | the machine would hold the person's agent or display for the life of the route; the bridge needs neither |
@@ -206,10 +218,9 @@ configuration, keys, agent, jump hosts and host keys are the ones they already u
 - **What stays the person's.** `HostName`, `User`, `Port`, `IdentityFile`, the agent, certificates,
   `ProxyJump` and `ProxyCommand`, `HostKeyAlias`, `StrictHostKeyChecking` and the known hosts files,
   `Compression`: they are how the person reaches and trusts the machine, which is the reason to use
-  their `ssh`. Two settings can still break the route and are not overridden, because the options
-  that would do it exist only since OpenSSH 8.7 and an older `ssh` ends on an option it does not
-  know: `SessionType none` and `ForkAfterAuthentication yes` for the host. Such a route ends with no
-  greeting and is shown as `machineNotSoyeht`. The route needs OpenSSH 7.6 or later on the client.
+  their `ssh`. The route needs OpenSSH 7.6 or later on the client, for `RemoteCommand`. The
+  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked by the
+  slice that starts it there (F4).
 - **The remote command** is the one text `bridgeCommand`:
 
   ```
@@ -229,31 +240,49 @@ a carriage return just before it is not part of the line.
 - A line that is `soyeht-connect ` and a number other than 1 is a bridge of a later version: the
   client ends the route with the reason `version` (`machineVersion`).
 - Every other line is what a login printed, and is dropped.
-- More than `bridgePreambleBytes` (`caps`) with no greeting is not a bridge: `not_soyeht`.
+- The preamble is what comes before the greeting line: the lines dropped, each with its line feed,
+  and a line still unfinished once it is longer than the greeting can be. A preamble of more than
+  `bridgePreambleBytes` (`caps`) is not a bridge: `not_soyeht`. One of exactly that many bytes is
+  still a preamble.
 - No greeting within `bridgeGreetingMs` of starting `ssh` ends the route as `unreachable`. That time
   holds the connection, the sign-in and the wait of `--start`.
 
 ### 4.5 How a route ends, and what the client does
 
 One reason for every end, from when it ended, the exit status of `ssh` (which is the remote
-command's when `ssh` itself worked) and what `ssh` wrote to standard error:
+command's when `ssh` itself worked) and what `ssh` wrote to standard error. The rows are tried
+from the top and the first that matches wins:
 
 | When | Status | Standard error holds | Reason | Shown as |
 |---|---|---|---|---|
+| `ssh` is missing or could not start | | | `ssh_unusable` | `machineSshUnusable` |
 | after the greeting | any, or the client ended it | | `ended` | the machine as not reachable |
 | before | 127, 126 | | `not_installed` | `machineNotInstalled` |
 | before | 5 | | `not_registered` | `machineNotRegistered`, `machineNotRegisteredCommand` |
 | before | 6, 3 | | `not_started` | `machineNotStarted` |
 | before | 4 | | `refused` | `machineRefused` |
-| before | 1 | | `version` | `machineVersion` |
-| before | 255 | `Permission denied`, or `Too many authentication failures` | `needs_login` | `machineNeedsLogin`, and the command `ssh <target>` |
-| before | 255 | `Host key verification failed`, or `REMOTE HOST IDENTIFICATION HAS CHANGED` | `host_key` | `machineHostKey`, and the command `ssh <target>` |
+| before | 1 | | `failed` | `machineFailed`, and the kind of the bridge's log line when it wrote one |
+| before | 255 | `Bad configuration option`, or `Bad owner or permissions` | `ssh_unusable` | `machineSshUnusable` |
+| before | 255 | `Host key verification failed`, or `REMOTE HOST IDENTIFICATION HAS CHANGED` | `host_key` | `machineHostKey`, and the command of the target |
+| before | 255 | `Permission denied`, or `Too many authentication failures` | `needs_login` | `machineNeedsLogin`, and the command of the target |
 | before | 255, or the client ended it | anything else | `unreachable` | `machineUnreachable` |
 | before | any other | | `not_soyeht` | `machineNotSoyeht` |
 
-After the greeting, `hello` may still be refused with `protocol_version_unsupported`: that is the
-reason `version` too. The texts on standard error are OpenSSH's own; slices F3 and F5 check them
-against the `ssh` of each system, and a text that differs there is added to the vector.
+A changed host key comes before a refused sign-in on purpose: `ssh` turns password sign-in off when
+a host key has changed, so both lines are there and the key is the cause.
+
+**The command of the target** is what the person runs once in a terminal: `ssh`, then `-p` and the
+port when the target has one, then the user and `@` when it has one, then the host. The port is an
+option there too: `ssh ana@gpu-box:2222` would name a host that does not exist.
+
+**Standard error is read for the whole life of the route**, so that an `ssh` with much to say
+never stops on a full pipe. Before the greeting the client keeps the first `bridgeStderrBytes`
+(`caps`) of it for the table above and drops the rest; after the greeting it keeps none.
+
+A bridge that is a later version is told apart by its greeting (section 4.4), and after the
+greeting `hello` may still be refused with `protocol_version_unsupported`: both are the reason
+`version` (`machineVersion`). The texts on standard error are OpenSSH's own; slices F3 and F5 check
+them against the `ssh` of each system, and a text that differs there is added to the vector.
 
 - **Only `unreachable` and `ended` are tried again by a timer**, with the client's reconnect waits
   (`reconnectDelayMs` doubling to `reconnectCeilingMs`). Every other reason waits for the person:
@@ -369,8 +398,19 @@ again every minute (`soyeht_platform::session`), because an administrator can ch
 engine runs; that read looks for one local file, and an engine with no answer to read (the last
 three rows) reads nothing.
 A client asks `engine.status` after each connection to a remote engine and when the person opens the
-machine's details. When the answer is `false` it shows `machineLingerWarning` with the command
-`machineLingerCommand`, and a "Check again" action that asks once more; it does not poll.
+machine's details. When the answer is `false` it shows `machineLingerWarning` with a command, and a
+"Check again" action that asks once more; it does not poll.
+
+The command names the engine's account when the client can name it safely. The account whose
+programs must keep running is the engine's, which is not the account of the person at the client,
+nor the one a shell on the machine would name when an administrator runs the command. So when
+`machine.user` is a user of the target grammar (section 4.2), the command is the text
+`machineLingerCommandFor`, a blank, and that user. The client checks the grammar itself, on the text
+it received: the person pastes the command into a shell that runs it as root, and the rule that
+makes `machine.user` readable does not make it safe there. For an engine that names no user, or one
+outside the grammar, the command is the fixed text `machineLingerCommand`, which names the account
+of whoever runs it and so is right when the engine's account does. The `lingerCommands` cases of
+`contracts/vectors/ssh-route.json` give the command for each kind of user.
 
 ## 7. What a client must not assume of a remote engine, and what a remote engine may not make it do
 
@@ -418,6 +458,11 @@ word alone the client does none of these:
 6. **Choose a credential.** Which token or key the client presents is decided by the saved machine
    (section 3), never by an id or a name the other side sends.
 
+**A known limit.** A client on the `ssh` route is the local human of that account, so the engine
+keeps what it keeps per local client (the focused workspace and pane) in the scope it gives every
+local client of that account and `client` name. A window open on the machine itself and a client
+of the same kind that reached it by `ssh` therefore share focus: one moving it moves the other's.
+
 ## 8. Latency and reconnection
 
 The route adds the round trip of the network to every key. There is no local echo in this version.
@@ -432,17 +477,22 @@ panes on the machine.
 doubling to `reconnectCeilingMs`). A network that goes away without a word is noticed by `ssh` after
 `sshAliveSeconds` times `sshAliveMisses`, a minute, and a wait may be half a minute long, so the
 waits alone do not bring a machine back quickly. The rule that does (`wake` in
-`contracts/vectors/reconnect.json`): **when the client's system wakes, or says that its network
-path changed, the client ends every route to a remote engine, dials each at once and starts the
-waits over.** A route that looked alive across a sleep is not trusted.
+`contracts/vectors/reconnect.json`) applies **when the client's system wakes, or says that its
+network path changed**:
+
+- **a route that is waiting** to be dialled is dialled at once, and its waits start over;
+- **a route that is live** is asked one cheap request (`engine.status`) and given `machineProbeMs`
+  to answer. An answer leaves it alone: a path change that did not break the route costs it
+  nothing, and a pane keeps its stream. No answer ends the route and dials it at once.
 
 The targets, measured by slice F7 on a wired network, the tailnet with a direct path and the tailnet
 through a relay:
 
 - the 95th percentile from a key to its echo is at most the same percentile on the machine itself,
   plus one round trip, plus 5 ms;
-- after a wake or a path change the client starts to dial within 1 s, and the machine is back in
-  the time its route takes to open (the greeting, or the WebSocket's handshake);
+- after a wake or a path change a waiting route starts to dial within 1 s and a dead one within
+  `machineProbeMs` plus 1 s, and the machine is back in the time its route takes to open (the
+  greeting, or the WebSocket's handshake);
 - a network that fails with no event is noticed within `sshAliveSeconds` times `sshAliveMisses` on
   the `ssh` route.
 
