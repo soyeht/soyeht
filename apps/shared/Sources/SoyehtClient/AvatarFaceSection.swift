@@ -36,7 +36,8 @@ struct AvatarFaceSection: View {
 }
 
 /// The image service that edits the picture: a menu of the engine's catalogue, what it receives, the
-/// key it needs, and the address and model it starts with.
+/// key it needs, and the address and model it starts with. Its fields sit on the face, as the
+/// name's does: a field is a well, and a well on a card of the same canvas cannot be seen.
 struct AvatarFaceProviderCard: View {
   let model: AvatarFaceModel
   let style: AgentConversationStyle
@@ -53,22 +54,17 @@ struct AvatarFaceProviderCard: View {
       }
       if let provider = model.provider {
         Text(provider.summary).font(style.captionFont).foregroundStyle(style.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
       if let disclosure = model.disclosure {
         Text(disclosure).font(style.captionFont).foregroundStyle(style.muted)
+          .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("avatar-face-disclosure")
       }
       if model.needsKey { AvatarFaceKeyRow(model: model, style: style) }
-      DisclosureGroup(
-        "Advanced",
-        isExpanded: Binding(get: { model.advancedOpen }, set: { model.advancedOpen = $0 })
-      ) {
-        AvatarFaceAdvanced(model: model, style: style)
-      }
-      .font(style.controlFont).foregroundStyle(style.secondary)
-      .accessibilityIdentifier("avatar-face-advanced")
+      AvatarFaceAdvancedToggle(model: model, style: style)
+      if model.advancedOpen { AvatarFaceAdvanced(model: model, style: style) }
     }
-    .settingsCard(style: style)
   }
 }
 
@@ -121,5 +117,26 @@ struct AvatarFaceAdvanced: View {
       }
     }
     .padding(.top, PaneInteriorMetrics.tightSpacing)
+  }
+}
+
+/// "Advanced": opens the address and the model of the service.
+struct AvatarFaceAdvancedToggle: View {
+  let model: AvatarFaceModel
+  let style: AgentConversationStyle
+
+  var body: some View {
+    Button {
+      model.advancedOpen.toggle()
+    } label: {
+      HStack(spacing: PaneInteriorMetrics.tightSpacing) {
+        Image(systemName: model.advancedOpen ? "chevron.down" : "chevron.right")
+        Text("Advanced")
+      }
+      .font(style.controlFont).foregroundStyle(style.secondary)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(model.advancedOpen ? .isSelected : [])
+    .accessibilityIdentifier("avatar-face-advanced")
   }
 }

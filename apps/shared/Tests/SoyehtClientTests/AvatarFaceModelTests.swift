@@ -155,9 +155,9 @@ private func avatar(build: AvatarBuild? = nil) -> Avatar {
 
 @MainActor @Test func theDisclosureSaysWhatTheProviderReceivesAndItsTerms() async {
   let (client, model, _) = await bench()
-  #expect(model.disclosure == "Nothing leaves your computers. Terms: Terms of local")
+  #expect(model.disclosure == "Nothing leaves your computers. Terms: Terms of local.")
   model.choose(client.avatarFace.providers[1])
   #expect(
     model.disclosure
-      == "This service receives the picture and the instructions. Terms: Terms of cloud")
+      == "This service receives the picture and the instructions. Terms: Terms of cloud.")
 }

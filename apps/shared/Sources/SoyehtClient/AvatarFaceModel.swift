@@ -96,7 +96,7 @@ import SoyehtProtocol
         provider.sends.contains("picture") ? "the picture and the instructions" : "the instructions"
       parts.append("This service receives \(what).")
     }
-    parts.append("Terms: \(provider.license.name)")
+    parts.append("Terms: \(provider.license.name).")
     if provider.license.commercialUse == false { parts.append("Research use only.") }
     return parts.joined(separator: " ")
   }

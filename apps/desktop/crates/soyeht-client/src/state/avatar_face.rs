@@ -114,7 +114,7 @@ impl State {
         } else {
             "This service receives the instructions.".to_owned()
         });
-        parts.push(format!("Terms: {}", provider.license.name));
+        parts.push(format!("Terms: {}.", provider.license.name));
         if provider.license.commercial_use == Some(false) {
             parts.push("Research use only.".to_owned());
         }

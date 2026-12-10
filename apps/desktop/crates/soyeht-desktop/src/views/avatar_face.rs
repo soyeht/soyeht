@@ -4,14 +4,15 @@
 //! says is `soyeht_client::avatar_settings::FaceState`, which the Mac's and the phone's screen pass
 //! the same cases for; the window draws it flat, with palette roles only.
 
-use super::avatar_settings::{Drawing, action_button, caption_in, group, link, small};
+use super::avatar_settings::{Drawing, action_button, caption_in, group, small};
 use super::{
     form_fields::single_line,
     option_row::{Detail, detail_rows},
     prelude::*,
+    ui::disclosure_chevron,
 };
 use crate::avatar_settings_ui::{self as ui_state, Choice};
-use crate::theme::{Palette, pane_interior, space};
+use crate::theme::{Palette, pane_interior, space, type_scale};
 use gpui::relative;
 
 const KEY_STORED: &str = "Your key is stored on the engine's computer.";
@@ -135,11 +136,16 @@ fn advanced_toggle(
     open: bool,
     cx: &mut Context<Workbench>,
 ) -> gpui::Stateful<Div> {
-    let text = if open { "Advanced (open)" } else { "Advanced" };
-    link(
-        cx,
-        palette,
-        ("avatar-face-advanced", text),
-        ui_state::face_toggle_advanced,
-    )
+    row()
+        .id("avatar-face-advanced")
+        .cursor_pointer()
+        .gap(px(space::X4))
+        .text_size(px(type_scale::CAPTION))
+        .text_color(rgb(palette.secondary))
+        .child(disclosure_chevron(open, palette.secondary))
+        .child("Advanced")
+        .own_press()
+        .on_click(
+            cx.listener(|this, _: &ClickEvent, _, cx| ui_state::face_toggle_advanced(this, cx)),
+        )
 }
