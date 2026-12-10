@@ -19,9 +19,7 @@
       agents keep running when you close the window.
     </p>
     <p>
-      The voice of an avatar is optional. It uses the microphone only while you talk by voice.
-      Models on this computer send nothing; only a cloud provider you add yourself receives your
-      speech or the text it reads. PRIVACY-VOICE.txt in the documentation folder says exactly what.
+      What the voice of an avatar does with the microphone is in PRIVACY-VOICE.txt, in the documentation folder.
     </p>
   </description>
   <developer id="com.soyeht">

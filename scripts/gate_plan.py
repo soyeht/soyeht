@@ -106,6 +106,9 @@ CROSS_READS = (
     ("apps/mac/SoyehtAvatarBuild.entitlements", ("gate_scripts",), ()),
     # The pinned ONNX Runtime of every system, which the avatar build and the voice models of the
     # desktop install and load through `soyeht-onnx-runtime`: `include_str!` in that crate.
+    # The privacy policy, which a test of the Voice panel reads to tie the hosts it names to the hosts
+    # the models are fetched from: `include_str!` in `voice_models.rs`.
+    ("PRIVACY.md", ("desktop",), ()),
     (
         "scripts/third_party/onnxruntime.json",
         ("engine", "desktop"),

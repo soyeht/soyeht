@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 /// from the app (Settings > Privacy & security > Microphone): `E_ACCESSDENIED` as the number of the
 /// "(os error ...)" that ends the message. cpal gives that failure the kind `BackendError`, as it does
 /// any other, so the number is what tells it from a device that would not open.
-const WINDOWS_ACCESS_DENIED: &str = "os error -2147024891";
+const WINDOWS_ACCESS_DENIED: &str = "os error -2147024891)";
 
 /// Whether the system refused the app the device, as opposed to the device being unable to open.
 fn access_denied(error: &cpal::Error) -> bool {

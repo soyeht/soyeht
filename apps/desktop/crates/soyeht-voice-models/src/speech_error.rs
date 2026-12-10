@@ -1,7 +1,7 @@
 //! Why a speech model did not listen or speak. The texts are fixed and the kinds are what a log line
 //! carries: neither holds a path, a word the person said or a message of the runtime.
 
-use soyeht_voice::{System, missing_runtime_library};
+use soyeht_voice::{Help, System};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,14 @@ pub enum SpeechModelError {
 }
 
 impl SpeechModelError {
+    /// What the person can do about it, when there is something.
+    pub fn help(self) -> Option<Help> {
+        match self {
+            Self::RuntimeLibrary => Some(Help::RuntimeLibrary),
+            _ => None,
+        }
+    }
+
     pub fn kind(self) -> &'static str {
         match self {
             Self::Files => "files",
@@ -42,12 +50,15 @@ impl SpeechModelError {
 
 impl fmt::Display for SpeechModelError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(help) = self.help() {
+            return formatter.write_str(&help.text(System::current()));
+        }
         formatter.write_str(match self {
             Self::Files => {
                 "The files of the speech model are missing or are not the ones expected."
             }
             Self::Runtime => "The ONNX Runtime is not installed, or cannot be loaded.",
-            Self::RuntimeLibrary => missing_runtime_library(System::current()),
+            Self::RuntimeLibrary => "",
             Self::Load => "The speech model could not be loaded.",
             Self::Run => "The speech model did not run.",
             Self::Cancelled => "The speech model was told to stop.",
@@ -70,14 +81,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_system_library_has_its_own_kind_and_the_sentence_of_the_guidance() {
+    fn a_missing_system_library_has_its_own_kind_and_the_help_of_the_guidance() {
         let error = SpeechModelError::RuntimeLibrary;
         assert_eq!(error.kind(), "runtime_library");
+        assert_eq!(error.help(), Some(Help::RuntimeLibrary));
         assert_eq!(
             error.to_string(),
-            missing_runtime_library(System::current()),
+            Help::RuntimeLibrary.text(System::current()),
             "the sentence and the button that goes with it come from one place"
         );
         assert_ne!(error.to_string(), SpeechModelError::Runtime.to_string());
+        assert_eq!(SpeechModelError::Runtime.help(), None);
     }
 }

@@ -38,8 +38,9 @@ fn check_microphone() -> bool {
     if let Err(error) = microphone.start(sink) {
         println!("microphone: cannot start: {error} ({})", error.kind());
         // The button the window shows beside that line, where the system has a page for it.
-        if let Some(remedy) =
-            soyeht_voice::remedy_for(&error.to_string(), soyeht_voice::System::current())
+        if let Some(remedy) = error
+            .help()
+            .and_then(|help| help.remedy(soyeht_voice::System::current()))
         {
             println!("button: \"{}\" opens {}", remedy.label, remedy.address);
         }

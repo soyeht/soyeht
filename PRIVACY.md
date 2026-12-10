@@ -231,27 +231,30 @@ is turned into words on this computer by the Whisper model you installed, or by 
 added (below). Only the words go on: they are sent to your computer's engine as your next message to the
 avatar's agent, as if you had typed them, and from there to that agent's provider as in "The agents you
 run". With the models on this computer Soyeht keeps no recording and writes none to disk. "Read replies
-aloud" never opens the microphone, and no permission is asked for it.
+aloud" never opens the microphone, and no permission is asked for it. Whether a workspace reads replies
+aloud is kept in the app's own settings on this computer; the microphone switch is not kept at all.
 
 **Models that run on this computer send nothing.** Whisper (hearing), Kokoro (voice, English only),
 Silero VAD and Smart Turn run on the ONNX Runtime, on this computer. Using them sends nothing
 anywhere. Each is downloaded only after you press Install in Preferences, Voice, and the first one also
-downloads the runtime: the models come from the Hugging Face model hub (`huggingface.co`) at a fixed
-revision and the runtime from the Python Package Index (`files.pythonhosted.org`), by the system's `curl`
-over HTTPS. Every file is checked against its size and checksum before it is kept. The downloads show
-your IP address to those hosts and nothing else about you. A computer without the Microsoft Visual C++
-Redistributable cannot load the runtime: the app says so and links Microsoft's own download; Soyeht
-does not install it.
+downloads the runtime. The files come, by the system's `curl` over HTTPS, from three hosts: the models
+from the Hugging Face model hub (`huggingface.co`), Silero VAD and the word lists of the Kokoro voice
+from GitHub (`raw.githubusercontent.com`), and the runtime from the Python Package Index
+(`files.pythonhosted.org`). A download follows up to five redirects, so a file may come from another
+address of the same service. Every file is checked against its size and checksum before it is kept. The
+downloads show your IP address to those hosts and nothing else about you. A computer without a recent
+Microsoft Visual C++ Redistributable cannot load the runtime: the app says so and links Microsoft's own
+download; Soyeht does not install it.
 
 **A cloud provider you add (optional).** A provider that hears you receives each recording of your speech,
 as a WAV file: it is written for a moment to a file that only your account can read, in the app's own
 folder, and removed as soon as it is sent. A provider that speaks receives the text of each sentence it
 reads. Nothing is sent to any provider until you add one and choose it for an avatar. Its key is kept in a
 file that only your account can read, on the computer that talks to the provider; it is sent only to that
-provider's own address, over HTTPS (a server on the same computer, or one that takes no key, may use plain
-HTTP, and then no key is sent), and is never sent to your engine or to us, never logged and never shown
-again once saved. A redirect is not followed. The provider's own terms and privacy policy govern what it
-does next.
+provider's own address, and only over HTTPS or to a server on the same computer (a server that takes no
+key may use plain HTTP: then no key is sent, but the recording or the text is readable on the way). The
+key is never sent to your engine or to us, never logged and never shown again once saved. A cloud request
+follows no redirect. The provider's own terms and privacy policy govern what it does next.
 
 ### Model downloads (optional)
 

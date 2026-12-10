@@ -174,9 +174,9 @@ there, the stage shows the "no picture" line above.
     switches (Microphone access, Let desktop apps access your microphone), and a button opens that page.
   - **No microphone:** it says to plug one in or turn it on (Windows: Settings > System > Sound > Input, with a
     button; Linux: Input in your sound settings).
-  - **Linux cannot open the microphone:** it says to check that your account is in the audio group and that PipeWire
-    or PulseAudio is running.
-  - **Windows has no Visual C++ runtime:** the models cannot load, and it names the Microsoft Visual C++
+  - **Linux cannot open the microphone:** it says to check that PipeWire or PulseAudio is running and that your
+    session may use audio (on a system with no login session, that your account may need to be in the audio group).
+  - **Windows may lack a recent Visual C++ runtime:** the models cannot load, and it names the Microsoft Visual C++
     Redistributable, with Microsoft's own address and a button to open it.
   - **A download that fails** says whether the computer is offline, the server refused or the disk is full, and the
     model's card offers Retry.

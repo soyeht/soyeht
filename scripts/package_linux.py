@@ -88,9 +88,7 @@ DESCRIPTION = (
     " The command line, soyeht, registers them to start at login (soyeht service install)\n"
     " and removes them again (soyeht uninstall).\n"
     " .\n"
-    " The voice of an avatar is optional and uses the microphone only while you talk by voice.\n"
-    " What it does with the microphone, with models on this computer and with a cloud provider\n"
-    " you add is in /usr/share/doc/soyeht/PRIVACY-VOICE.txt."
+    " What the voice of an avatar does with the microphone is in /usr/share/doc/soyeht/PRIVACY-VOICE.txt."
 )
 
 # The libraries a program is linked against, by name, and the Debian package that holds each. A

@@ -85,15 +85,19 @@ fi
 # so, so this says it, with the package to install, before the program is asked to start.
 missing_sound_library() {
     command -v ldd >/dev/null 2>&1 || return 1
-    ldd "$programs/soyeht-desktop" 2>/dev/null | grep -q 'libasound\.so\.2 => not found'
+    LC_ALL=C ldd "$programs/soyeht-desktop" 2>/dev/null | grep -q 'libasound\.so\.2 => not found'
 }
 
+# The file that says which distribution this is, read for its `ID` and `ID_LIKE` lines (not run: a file
+# in that format is data, and its quoting is undone here).
+os_release=/etc/os-release
+
 # The command that installs the sound library on the distribution the machine says it is (or is
-# like), in the file os-release; any other gets the name of the library.
+# like); any other gets the name of the library.
 sound_library_hint() {
     ids=
-    if [ -r "$1" ]; then
-        ids=$(. "$1" && echo "${ID:-} ${ID_LIKE:-}") || ids=
+    if [ -r "$os_release" ]; then
+        ids=$(sed -n -e 's/^ID=//p' -e 's/^ID_LIKE=//p' "$os_release" 2>/dev/null | tr -d "\"'" | tr '\n' ' ')
     fi
     case " $ids " in
         *" debian "* | *" ubuntu "*)
@@ -121,7 +125,7 @@ say_and_stop() {
 }
 
 if missing_sound_library; then
-    say_and_stop "Soyeht needs the system's sound library, which this computer does not have. To install it: $(sound_library_hint "${SOYEHT_OS_RELEASE:-/etc/os-release}")"
+    say_and_stop "Soyeht needs the system's sound library, which this computer does not have. To install it: $(sound_library_hint)"
 fi
 
 exec "$programs/soyeht-desktop" "$@"

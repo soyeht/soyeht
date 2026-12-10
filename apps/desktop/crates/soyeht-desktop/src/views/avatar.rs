@@ -36,7 +36,7 @@ fn remedy_button(
         remedy.label,
         palette,
     )
-    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(address)))
+    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(&address)))
     .into_any_element()
 }
 

@@ -1,5 +1,4 @@
 use super::*;
-use crate::guidance::microphone_denied;
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
@@ -13,6 +12,7 @@ struct Probe {
     interrupts: usize,
     phase: Option<VoiceTurnPhase>,
     failure: Option<String>,
+    help: Option<Help>,
     refuse: Option<String>,
     outputs: Vec<LoopOutput>,
     made: usize,
@@ -64,6 +64,9 @@ impl VoiceSession for FakeLoop {
     }
     fn failure(&self) -> Option<String> {
         self.0.borrow().failure.clone()
+    }
+    fn help(&self) -> Option<Help> {
+        self.0.borrow().help
     }
     fn heard(&self) -> Option<StageVoice> {
         None
@@ -307,29 +310,41 @@ fn the_face_listens_only_while_the_microphone_is_open_and_thinks_while_the_agent
 }
 
 #[test]
-fn a_refusal_the_person_can_fix_in_the_systems_settings_comes_with_its_button() {
-    let (mut conversation, probe) = talking();
-    // The sentence the audio gives for a microphone the system keeps from the app, on this system.
-    let denied = microphone_denied(System::current());
-    probe.borrow_mut().refuse = Some(denied.into());
-    conversation.toggle_voice();
+fn a_failure_the_person_can_fix_in_the_systems_settings_comes_with_its_button() {
+    let (mut conversation, probe) = talking_started();
+    {
+        let mut probe = probe.borrow_mut();
+        probe.phase = None;
+        probe.failure = Some(Help::MicrophoneDenied.text(System::current()));
+        probe.help = Some(Help::MicrophoneDenied);
+    }
     conversation.observe(look(&[], None));
-    assert_eq!(conversation.notice(), Some(denied));
     assert_eq!(
-        conversation.remedy(),
-        remedy_for(denied, System::current()),
-        "the button is the one of the sentence"
+        conversation.notice(),
+        Some(Help::MicrophoneDenied.text(System::current()).as_str())
     );
-    assert_eq!(
-        conversation.remedy().is_some(),
-        cfg!(windows),
-        "Windows has a page to open, Linux has none"
-    );
-    // Another notice has no button, and the next start clears the refusal with it.
-    probe.borrow_mut().refuse = Some("The audio device stopped.".into());
-    conversation.toggle_voice();
+    // The button is the one of the kind of failure, on each system.
+    let windows = conversation.remedy_on(System::Windows).unwrap();
+    assert_eq!(windows.label, "Open microphone settings");
+    assert_eq!(windows.address, "ms-settings:privacy-microphone");
+    assert_eq!(conversation.remedy_on(System::Linux), None);
+    assert_eq!(conversation.remedy().is_some(), cfg!(windows));
+    // The same words with no kind behind them have no button, and the next start clears the help.
+    {
+        let mut probe = probe.borrow_mut();
+        probe.failure = None;
+        probe.help = None;
+    }
+    started(&mut conversation, &[]);
+    assert_eq!(conversation.remedy_on(System::Windows), None);
+    {
+        let mut probe = probe.borrow_mut();
+        probe.phase = None;
+        probe.failure = Some(Help::MicrophoneDenied.text(System::Windows));
+        probe.help = None;
+    }
     conversation.observe(look(&[], None));
-    assert_eq!(conversation.remedy(), None);
+    assert_eq!(conversation.remedy_on(System::Windows), None);
 }
 
 #[test]

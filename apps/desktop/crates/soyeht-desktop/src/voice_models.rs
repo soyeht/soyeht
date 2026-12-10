@@ -409,6 +409,39 @@ mod tests {
     }
 
     #[test]
+    fn the_privacy_texts_name_every_host_a_model_is_fetched_from_and_the_runtimes_and_the_redirects()
+     {
+        let texts = [
+            (
+                "PRIVACY-VOICE.txt",
+                include_str!("../../../packaging/PRIVACY-VOICE.txt"),
+            ),
+            ("PRIVACY.md", include_str!("../../../../../PRIVACY.md")),
+        ];
+        let mut hosts: Vec<String> = ENTRIES
+            .iter()
+            .flat_map(|entry| {
+                hosts_of(entry.model)
+                    .split(" and ")
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        // The ONNX Runtime comes from the Python Package Index, with the first model (its pins are
+        // `soyeht-onnx-runtime`'s, which does not say its host to a caller).
+        hosts.push("files.pythonhosted.org".to_owned());
+        for (name, text) in texts {
+            for host in &hosts {
+                assert!(text.contains(host.as_str()), "{name} does not name {host}");
+            }
+            assert!(
+                text.contains("redirects"),
+                "{name} does not say a download follows redirects"
+            );
+        }
+    }
+
+    #[test]
     fn the_offer_says_the_size_and_where_it_comes_from_before_the_person_agrees() {
         assert_eq!(
             offer_line(&SMART_TURN),
