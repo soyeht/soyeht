@@ -143,7 +143,7 @@ fn what_a_stopped_microphone_had_queued_is_not_heard_by_the_next_start() {
 
 /// The status of a loop whose thread ended in building its ports, once the pane was told.
 fn status_of_a_loop_that_ended(
-    ports: impl FnOnce() -> Result<VoicePorts, String> + Send + 'static,
+    ports: impl FnOnce() -> Result<VoicePorts, SetupFailure> + Send + 'static,
 ) -> LoopStatus {
     let (changed, told) = mpsc::channel();
     let handle = VoiceLoop::spawn(
@@ -164,7 +164,8 @@ fn status_of_a_loop_that_ended(
 
 #[test]
 fn ports_that_cannot_be_built_are_the_failure_and_the_loop_stays_off() {
-    let status = status_of_a_loop_that_ended(|| Err("Install the voice model first.".to_owned()));
+    let status =
+        status_of_a_loop_that_ended(|| Err("Install the voice model first.".to_owned().into()));
     assert_eq!(status.phase, VoiceTurnPhase::Off);
     assert_eq!(
         status.failure.as_deref(),
@@ -184,7 +185,7 @@ fn a_hook_that_panics_on_a_thread_that_is_dying_does_not_abort_the_process() {
     // The loop's thread dies in its first call of the pane's hook, which panics again when the guard
     // calls it: caught, so the process lives and the status says the loop is gone.
     let handle = VoiceLoop::spawn(
-        || Err("Install the voice model first.".to_owned()),
+        || Err("Install the voice model first.".to_owned().into()),
         VoiceLoopOptions::half_duplex(),
         hooks_that_notice(|| panic!("the pane's hook failed")),
     )
