@@ -24,8 +24,8 @@ fn at_16_khz(audio: &[f32]) -> Vec<f32> {
 #[test]
 #[ignore = "needs the models and the ONNX Runtime installed (SOYEHT_VOICE_STORE)"]
 fn kokoro_speaks_in_each_accent_with_the_real_model() {
-    let (store, library) = installed();
-    let kokoro = Kokoro::load_from_library(&library, &store).unwrap();
+    let store = installed();
+    let kokoro = Kokoro::load_installed(&store).unwrap();
     let text = "Please open the settings panel.";
     let american = kokoro.synthesize(text, "af_heart", 1.0, &|| false).unwrap();
     let british = kokoro
@@ -46,9 +46,9 @@ fn kokoro_speaks_in_each_accent_with_the_real_model() {
 #[test]
 #[ignore = "needs the models and the ONNX Runtime installed (SOYEHT_VOICE_STORE)"]
 fn whisper_reads_what_kokoro_says_and_keeps_a_quiet_room_short_with_the_real_model() {
-    let (store, library) = installed();
-    let kokoro = Kokoro::load_from_library(&library, &store).unwrap();
-    let whisper = Whisper::load_from_library(&library, &store).unwrap();
+    let store = installed();
+    let kokoro = Kokoro::load_installed(&store).unwrap();
+    let whisper = Whisper::load_installed(&store).unwrap();
     let speech = kokoro
         .synthesize("Please open the settings panel.", "af_heart", 1.0, &|| {
             false

@@ -77,6 +77,20 @@ pub(super) fn avatar_strip(
                             ))
                             .children(caption.map(|(text, _)| text)),
                     )
+                    .child(
+                        round_frame(
+                            &format!("avatar-settings:{pane_id}"),
+                            Icon::Sliders,
+                            false,
+                            palette,
+                        )
+                        .tooltip(hint("Avatar settings", palette))
+                        .on_click(acting::<ClickEvent>(
+                            cx,
+                            pane_id,
+                            avatar_actions::open_avatar_settings_of,
+                        )),
+                    )
                     .when(can_talk, |controls| {
                         controls
                             .child(

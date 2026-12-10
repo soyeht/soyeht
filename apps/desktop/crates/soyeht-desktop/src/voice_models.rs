@@ -8,6 +8,8 @@
 //! progress and of cancelling: the file in flight finishes, and the files already kept are not
 //! fetched again by the next install).
 
+use crate::voice_choices::choices_of;
+use soyeht_client::avatar_settings::Choices;
 use soyeht_voice::Wake;
 use soyeht_voice_models::VoiceModelStore;
 use soyeht_voice_models::catalogue::{PinnedModel, SILERO_VAD, SMART_TURN};
@@ -115,20 +117,24 @@ pub(crate) struct VoiceModels {
     /// The models that were on disk at the last look, by id.
     installed: Mutex<HashSet<&'static str>>,
     jobs: Mutex<HashMap<&'static str, Job>>,
+    /// What the avatar screen offers, as the last look left it (`choices`).
+    choices: Mutex<Arc<Choices>>,
     removal_failures: Mutex<HashMap<&'static str, String>>,
 }
 
 impl VoiceModels {
-    /// The models kept under `folder` (`models`) with the keys beside them (`keys`). `wake` asks the
-    /// window to look again when an install or a removal moves.
-    pub(crate) fn over(folder: &Path, wake: Wake) -> Arc<Self> {
+    /// The models of the data folder `data`: they are kept in its `models` folder, which also holds
+    /// the ONNX Runtime and the avatar build's models (one runtime for both), and the keys in
+    /// `voice/keys`. `wake` asks the window to look again when an install or a removal moves.
+    pub(crate) fn over(data: &Path, wake: Wake) -> Arc<Self> {
         Arc::new(Self {
-            folder: folder.to_path_buf(),
-            store: Arc::new(VoiceModelStore::new(folder.join("models"))),
+            folder: data.join("voice"),
+            store: Arc::new(VoiceModelStore::new(data.join("models"))),
             catalogue: OnceLock::new(),
             wake,
             installed: Mutex::default(),
             jobs: Mutex::default(),
+            choices: Mutex::default(),
             removal_failures: Mutex::default(),
         })
     }
@@ -177,6 +183,12 @@ impl VoiceModels {
             .collect()
     }
 
+    /// The lists of the avatar screen as the last look left them: empty until the first look. It
+    /// reads no disk.
+    pub(crate) fn choices(&self) -> Arc<Choices> {
+        Arc::clone(&lock(&self.choices))
+    }
+
     /// Looks at the disk again, on a thread of its own, and wakes the window. Called when the panel
     /// opens and after every change.
     pub(crate) fn refresh(self: &Arc<Self>) {
@@ -192,6 +204,7 @@ impl VoiceModels {
             .filter(|model| catalogue.is_installed(model))
             .map(|model| model.id)
             .collect();
+        *lock(&self.choices) = Arc::new(choices_of(catalogue, &now));
         *lock(&self.installed) = now;
         (self.wake)();
     }

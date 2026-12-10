@@ -170,6 +170,11 @@ pub(super) fn open_regular(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// [`open_regular`]; the open file is the inode that is read, whatever happens to its name.
+pub(super) fn open_regular_held(path: &Path) -> io::Result<File> {
+    open_regular(path)
+}
+
 pub(super) fn open_no_follow(options: &OpenOptions, path: &Path) -> io::Result<File> {
     options.clone().custom_flags(libc::O_NOFOLLOW).open(path)
 }

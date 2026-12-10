@@ -41,13 +41,14 @@
       ]
     },
     {
-      "name": "ONNX Runtime (microsoft/onnxruntime, the onnxruntime wheel of the Python Package Index)",
+      "name": "ONNX Runtime 1.32.0 (the onnxruntime wheel of the Python Package Index)",
       "version": "1.32.0",
       "license": "MIT",
-      "url": "https://onnxruntime.ai",
+      "url": "https://pypi.org/project/onnxruntime/1.32.0/",
       "notes": [
-        "the runtime that runs the two voice models on the Windows and Linux app, loaded at run time by `ort` from a library the person installs with the models; fetched as the project's own wheel for the system (Windows and Linux, x86-64 and Arm64), checked against its size and SHA-256, and only the library, its LICENSE and its ThirdPartyNotices.txt are taken out of it and kept together",
-        "license: the LICENSE file of the wheel, the MIT license of Microsoft (read on 2026-12-05); the wheel's ThirdPartyNotices.txt lists the licenses of what the library contains and is kept beside it"
+        "the one runtime of the avatar build's face models and of the voice models of the Windows and Linux app, downloaded after the person asks (`soyeht avatar models install`, or Install of a voice model) and never bundled or linked: the wheel of this system (macOS arm64, Linux x86_64 and aarch64 manylinux_2_28, Windows x64 and arm64) is fetched from files.pythonhosted.org, checked against its pinned size and SHA-256, and only the library, LICENSE and ThirdPartyNotices.txt are taken out of it and checked again; the library is checked again immediately before every load; both read the one install folder (`<models>/onnxruntime-1.32.0`) through `soyeht-onnx-runtime`, whose pins are scripts/third_party/onnxruntime.json",
+        "distributor: Microsoft Corporation, as the onnxruntime package on the Python Package Index (the PyPI metadata says license MIT License, author Microsoft Corporation); license: the LICENSE file of the wheel, the MIT license of Microsoft Corporation (read on 2026-12-07 from the wheel of each system); the binary's third-party components are named in the ThirdPartyNotices.txt of the same wheel (334795 bytes on macOS and Linux, 341120 on Windows), which the install keeps next to the library",
+        "the `ort` crate (MIT OR Apache-2.0) loads the library by its full path (`load-dynamic`); nothing of the runtime is linked into any program of ours, and on a Mac only `soyeht-avatar-build` loads it (ADR 0120)"
       ]
     },
     {
@@ -118,6 +119,16 @@
       "notes": [
         "adapted in ChinesePhonemizer.swift of the KokoroTTS target of speech-swift, which is linked but offers no language but English",
         "license: as stated by the comment of ChinesePhonemizer.swift in the pinned revision; the upstream license file was not read"
+      ]
+    },
+    {
+      "name": "MediaPipe Face Landmarker as ONNX (t9749/mediapipe-face-landmarker-onnx): BlazeFace short-range face detector and the 478-point face mesh",
+      "version": "5c3cc92b90fee044d05504404ed52983b3fd8eab",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/t9749/mediapipe-face-landmarker-onnx",
+      "notes": [
+        "the two face networks that `soyeht avatar build` and `soyeht avatar check` read, downloaded after the person runs `soyeht avatar models install` and never bundled; fetched at this commit and checked against the SHA-256 and the size of each file (soyeht-avatar-build, models.rs)",
+        "license: the model card metadata (license: apache-2.0), which says the files are tf2onnx conversions of the models inside Google's face_landmarker.task (float16, Apache-2.0), read on 2026-12-05; the repository is one person's, a mirror under the project's control is a follow-up for the owner"
       ]
     }
   ]
