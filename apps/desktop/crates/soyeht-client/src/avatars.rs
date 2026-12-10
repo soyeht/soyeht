@@ -3,6 +3,7 @@
 //! `avatar.changed` after); this replica only holds it. A workspace's avatar pane is its chief
 //! agent pane, when the workspace has an avatar.
 
+use crate::avatar_build::{BuildStep, face_caption};
 use soyeht_protocol::{
     AgentPaneRole, Avatar, AvatarBinding, AvatarChangedEvent, AvatarListResult, EngineCapability,
     Pane, PaneMode,
@@ -29,6 +30,9 @@ pub struct Avatars {
     /// The package hash that was asked for, by avatar, on this connection: a package is asked for
     /// once, and again when the engine builds another or the request failed.
     requested: HashMap<String, String>,
+    /// The last step the engine reported for each avatar being built: it is forgotten when the avatar
+    /// is not being built any more.
+    steps: HashMap<String, BuildStep>,
 }
 
 impl Avatars {
@@ -48,6 +52,11 @@ impl Avatars {
     pub fn adopt(&mut self, list: AvatarListResult) {
         self.requested.clear();
         self.avatars = list.avatars;
+        let building: Vec<String> = (self.avatars.iter())
+            .filter(|avatar| self.is_building(&avatar.avatar_id))
+            .map(|avatar| avatar.avatar_id.clone())
+            .collect();
+        self.steps.retain(|id, _| building.contains(id));
         let mut held = std::mem::take(&mut self.bindings);
         self.bindings = list
             .bindings
@@ -61,13 +70,48 @@ impl Avatars {
             .collect();
     }
 
+    /// `avatar.build.progress`: what the engine is doing for `avatar_id` and how far. Heard late, after
+    /// the avatar's build ended, it is no step of a build that runs.
+    pub fn progress(&mut self, avatar_id: &str, step: BuildStep) {
+        if self.is_building(avatar_id) {
+            self.steps.insert(avatar_id.to_owned(), step);
+        }
+    }
+
+    fn avatar(&self, avatar_id: &str) -> Option<&Avatar> {
+        self.avatars
+            .iter()
+            .find(|avatar| avatar.avatar_id == avatar_id)
+    }
+
+    fn is_building(&self, avatar_id: &str) -> bool {
+        self.avatar(avatar_id)
+            .and_then(|avatar| avatar.build.as_ref())
+            .is_some_and(|build| build.state == "building")
+    }
+
+    /// What a pane says in place of the face of `avatar_id`, which this device does not have.
+    pub fn face_caption(&self, avatar_id: &str) -> String {
+        let avatar = self.avatar(avatar_id);
+        let build = avatar.and_then(|avatar| avatar.build.as_ref());
+        face_caption(build, self.steps.get(avatar_id))
+    }
+
     pub fn changed(&mut self, event: AvatarChangedEvent) {
         if event.removed == Some(true) {
             self.avatars
                 .retain(|avatar| avatar.avatar_id != event.avatar_id);
+            self.steps.remove(&event.avatar_id);
             return;
         }
         if let Some(avatar) = event.avatar {
+            if avatar
+                .build
+                .as_ref()
+                .is_none_or(|build| build.state != "building")
+            {
+                self.steps.remove(&avatar.avatar_id);
+            }
             match self
                 .avatars
                 .iter_mut()

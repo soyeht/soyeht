@@ -3,13 +3,16 @@
 //! library and the bindings are `crate::avatars`.
 
 use super::{Effect, State};
+use crate::avatar_build::BuildStep;
 use crate::{
     avatars::AvatarVoiceChoice,
     commands::Command,
     event::{PackageOutcome, PackageReport},
 };
 use serde_json::Value;
-use soyeht_protocol::{AvatarBinding, AvatarChangedEvent, AvatarListResult, Pane};
+use soyeht_protocol::{
+    AvatarBinding, AvatarBuildProgressEvent, AvatarChangedEvent, AvatarListResult, Pane,
+};
 
 impl State {
     /// The engine's answer to `avatar.list`.
@@ -38,6 +41,26 @@ impl State {
         let mut effects: Vec<Effect> = gone.into_iter().map(Effect::ForgetAvatarPackage).collect();
         effects.extend(self.avatar_package_effects());
         Ok(effects)
+    }
+
+    /// The engine says how far it is in making an avatar's face (`avatar.build.progress`, not durable).
+    pub(super) fn avatar_build_progress(
+        &mut self,
+        params: Value,
+    ) -> serde_json::Result<Vec<Effect>> {
+        let event = serde_json::from_value::<AvatarBuildProgressEvent>(params)?;
+        let step = BuildStep {
+            stage: event.stage,
+            done: event.done,
+            total: event.total,
+        };
+        self.avatars.progress(&event.avatar_id, step);
+        Ok(Vec::new())
+    }
+
+    /// What a pane says in place of the face of `avatar_id`, which this device does not have.
+    pub fn avatar_face_caption(&self, avatar_id: &str) -> String {
+        self.avatars.face_caption(avatar_id)
     }
 
     /// A package was brought, or was not: a failed one is asked for again at the next change.
