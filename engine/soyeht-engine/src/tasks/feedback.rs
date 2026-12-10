@@ -202,7 +202,7 @@ impl Core {
                 request_id: None,
                 message: bounded_owned(
                     &format!("{}: {}", decision.task.task_id, decision.task.phrase),
-                    1024,
+                    soyeht_protocol::limits::ATTENTION_MESSAGE_BYTES,
                 ),
                 created_at: prior
                     .as_ref()

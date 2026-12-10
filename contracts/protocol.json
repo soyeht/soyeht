@@ -15941,7 +15941,8 @@
     "avatarKindChars": "The longest `Avatar.kind` (in characters).",
     "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.",
     "projectNameChars": "The longest project name (in characters) of `project.folder.create`.",
-    "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it."
+    "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.",
+    "attentionMessageBytes": "The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -16075,7 +16076,8 @@
     "avatarKindChars": 32,
     "avatarBuildStageChars": 32,
     "projectNameChars": 128,
-    "projectFolderNameChars": 48
+    "projectFolderNameChars": 48,
+    "attentionMessageBytes": 1024
   },
   "x-settings": {
     "terminal.defaultCols": {

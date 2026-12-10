@@ -596,7 +596,19 @@ fn a_chief_hears_that_a_task_it_created_is_blocked_without_listing_tasks() {
     chief_is_told(
         &mut run.human,
         &run.chief,
-        "is blocked (missing_information): Need a decision",
+        "is blocked (missing_information)",
+    );
+    // The executor's own words are not in what the chief is told: it reads them with task_show.
+    let transcript = run
+        .human
+        .call("pane.transcript", json!({"paneId":run.chief,"limit":50}));
+    assert!(
+        !transcript_contains(&transcript, "Need a decision"),
+        "{transcript}"
+    );
+    assert!(
+        transcript_contains(&transcript, "task_show"),
+        "{transcript}"
     );
 }
 

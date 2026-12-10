@@ -162,6 +162,8 @@ public enum ProtocolLimits {
     public static let projectNameChars = 128
     /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
     public static let projectFolderNameChars = 48
+    /// The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.
+    public static let attentionMessageBytes = 1024
 }
 
 public enum ProtocolVersion {

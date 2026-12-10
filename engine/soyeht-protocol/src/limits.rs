@@ -163,6 +163,8 @@ pub const AVATAR_BUILD_STAGE_CHARS: usize = 32;
 pub const PROJECT_NAME_CHARS: usize = 128;
 /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
 pub const PROJECT_FOLDER_NAME_CHARS: usize = 48;
+/// The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.
+pub const ATTENTION_MESSAGE_BYTES: usize = 1024;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

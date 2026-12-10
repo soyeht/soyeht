@@ -134,7 +134,10 @@ an already owned task is refused with a reason.
 - What a chief is told. The workspace's chief panes get one prompt from the engine ("Update from the
   workspace: ...") when a task that an agent created is completed or cancelled, goes back to the list
   (its executor released it, or lost the pane) or is blocked, so a chief that dispatched work hears the
-  result instead of listing tasks. A task a person made is the person's to follow. When the turn of a
+  result instead of listing tasks. The prompt holds only what the engine knows: the task id, its state,
+  the kind of a block, the limit a turn reached. What the executor wrote (the title, the summary, the
+  reason of a block) is text from another agent, and the chief reads it with `task_show`. A chief is
+  not told of what it did itself. A task a person made is the person's to follow. When the turn of a
   task's executor ends for a limit or a refusal (`max_tokens`, `max_turn_requests`, `refusal`) the task
   gets a `system` comment that says which, and the chief hears of it too; the task does not move.
   `agent.report_problem` (contract 08) is how an agent, a chief included, says that something is broken

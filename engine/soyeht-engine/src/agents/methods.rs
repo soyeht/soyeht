@@ -54,7 +54,7 @@ pub(crate) fn queued(
     )
 }
 
-fn message_retry_after(times: &[i64], now_ms: i64) -> Option<u32> {
+pub(super) fn message_retry_after(times: &[i64], now_ms: i64) -> Option<u32> {
     if times.len() < limits::AGENT_MESSAGES_PER_WINDOW {
         return None;
     }

@@ -4,6 +4,7 @@
 //! per chief and, for a stopped turn, a comment on the task.
 
 use super::events;
+use crate::streak::Streak;
 use crate::{
     agents::Changes,
     core::Core,
@@ -12,9 +13,10 @@ use crate::{
     ports::StorePort,
 };
 use serde_json::json;
+use soyeht_platform::log;
 use soyeht_protocol::{
-    Comment, PaneMode, PaneTurnEndedEvent, PromptOrigin, Role, Task, TaskBlockedEvent,
-    TaskMovedEvent, TaskState, TurnStopReason, event, limits,
+    Comment, PaneMode, PaneTurnEndedEvent, PromptOrigin, Role, TaskBlockedEvent, TaskMovedEvent,
+    TaskState, TurnStopReason, event,
 };
 use soyeht_store::database::Event;
 use std::sync::{Mutex, PoisonError};
@@ -22,8 +24,6 @@ use uuid::Uuid;
 
 /// The author of the comment the engine writes on a task.
 const SYSTEM: &str = "system";
-/// How much of a summary or a reason a chief's prompt repeats, in characters.
-const SHOWN_CHARS: usize = limits::PROMPT_BYTES / 16;
 
 /// An event a chief may need to hear of.
 enum Notice {
@@ -32,16 +32,28 @@ enum Notice {
     TurnEnded(PaneTurnEndedEvent),
 }
 
-/// The notices between the publication of their events and the next tick.
-#[derive(Default)]
-pub(crate) struct TaskNotices(Mutex<Vec<Notice>>);
+/// The notices between the publication of their events and the next tick, and the streak of
+/// the failures to deliver them.
+pub(crate) struct TaskNotices {
+    held: Mutex<Vec<Notice>>,
+    failures: Mutex<Streak>,
+}
+
+impl Default for TaskNotices {
+    fn default() -> Self {
+        Self {
+            held: Mutex::default(),
+            failures: Mutex::new(Streak::once()),
+        }
+    }
+}
 
 impl TaskNotices {
     /// Keeps the events of `events` that a chief hears of.
     pub(crate) fn note(&self, events: &[Event]) {
         let wanted = events.iter().filter_map(notice).collect::<Vec<_>>();
         if !wanted.is_empty() {
-            self.0
+            self.held
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .extend(wanted);
@@ -49,29 +61,51 @@ impl TaskNotices {
     }
 
     fn take(&self) -> Vec<Notice> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        std::mem::take(&mut *self.held.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Logs a failure to deliver a notice at its first and at each change of kind, and the
+    /// recovery once.
+    fn settle(&self, result: Result<()>) {
+        let mut failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+        match result {
+            Ok(()) => {
+                if let Some(attempts) = failures.succeed() {
+                    log::event(
+                        "engine.task_notice_recovered",
+                        &[("failures", &attempts.to_string())],
+                    );
+                }
+            }
+            Err(error) => {
+                if failures.fail(&errors::wire_name(&errors::kind(&error))) {
+                    log::failure("engine.task_notice_failed", &error);
+                }
+            }
+        }
     }
 }
 
 /// The notice an event is, when a chief hears of it. An event that does not read as its own type
 /// is not noted: the contract checks every event the engine publishes.
 fn notice(event: &Event) -> Option<Notice> {
-    let params = event.params.clone();
     match event.method.as_str() {
-        event::TASK_MOVED => match serde_json::from_value::<TaskMovedEvent>(params) {
+        event::TASK_MOVED => match serde_json::from_value::<TaskMovedEvent>(event.params.clone()) {
             Ok(moved) if ends_or_returns(&moved) => Some(Notice::Moved(moved)),
             _ => None,
         },
-        event::TASK_BLOCKED => match serde_json::from_value(params) {
+        event::TASK_BLOCKED => match serde_json::from_value(event.params.clone()) {
             Ok(blocked) => Some(Notice::Blocked(blocked)),
             _ => None,
         },
-        event::PANE_TURN_ENDED => match serde_json::from_value::<PaneTurnEndedEvent>(params) {
-            Ok(ended) if limit_reached(&ended.stop_reason).is_some() => {
-                Some(Notice::TurnEnded(ended))
+        event::PANE_TURN_ENDED => {
+            match serde_json::from_value::<PaneTurnEndedEvent>(event.params.clone()) {
+                Ok(ended) if limit_reached(&ended.stop_reason).is_some() => {
+                    Some(Notice::TurnEnded(ended))
+                }
+                _ => None,
             }
-            _ => None,
-        },
+        }
         _ => None,
     }
 }
@@ -96,65 +130,62 @@ fn limit_reached(reason: &TurnStopReason) -> Option<&'static str> {
     }
 }
 
-fn shown(text: &str) -> String {
-    let mut kept = text.chars().take(SHOWN_CHARS).collect::<String>();
-    if kept.len() < text.len() {
-        kept.push_str("...");
-    }
-    kept
-}
-
-/// Tells the chiefs what the notices noted since the last tick say.
+/// Tells the chiefs what the notices noted since the last tick say. A notice carries facts the
+/// engine knows (the task, its state, the kind of a block, the limit a turn reached) and none of
+/// the words an executor wrote: a chief reads those with `task_show`, as what they are, text
+/// from another agent.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     for notice in core.task_notices().take() {
         let result = match notice {
-            Notice::Moved(moved) => task_changed(
-                core,
-                &moved.workspace_id,
-                &moved.task_id,
-                |task| match moved.to {
-                    TaskState::Completed => format!(
-                        "{} is completed. Summary: {}",
-                        name(task),
-                        shown(task.summary.as_deref().unwrap_or("none given"))
-                    ),
-                    TaskState::Cancelled => {
-                        format!("{} was cancelled ({})", name(task), shown(&moved.reason))
-                    }
-                    _ => format!(
-                        "{} went back to the workspace list ({}): nobody holds it now",
-                        name(task),
-                        shown(&moved.reason)
-                    ),
-                },
-            ),
+            Notice::Moved(moved) => {
+                let text = match moved.to {
+                    TaskState::Completed => "is completed".to_owned(),
+                    TaskState::Cancelled => "was cancelled".to_owned(),
+                    _ => "went back to the workspace list, and nobody holds it now".to_owned(),
+                };
+                task_changed(
+                    core,
+                    &moved.workspace_id,
+                    &moved.task_id,
+                    &text,
+                    Doer::Name(&moved.actor),
+                )
+            }
             Notice::Blocked(blocked) => {
-                task_changed(core, &blocked.workspace_id, &blocked.task_id, |task| {
-                    format!(
-                        "{} is blocked ({}): {}",
-                        name(task),
-                        errors::wire_name(&blocked.kind),
-                        shown(&blocked.reason)
-                    )
-                })
+                let text = format!("is blocked ({})", errors::wire_name(&blocked.kind));
+                let doer = blocked
+                    .actor
+                    .as_ref()
+                    .and_then(|actor| actor.pane_id.as_deref());
+                task_changed(
+                    core,
+                    &blocked.workspace_id,
+                    &blocked.task_id,
+                    &text,
+                    Doer::Pane(doer),
+                )
             }
             Notice::TurnEnded(ended) => stopped_turn(core, &ended),
         };
-        errors::log_if_failed("engine.task_notice_failed", result);
+        core.task_notices().settle(result);
     }
     Ok(())
 }
 
-fn name(task: &Task) -> String {
-    format!("Task {} \"{}\"", task.task_id, shown(&task.title))
+/// Who did what a notice tells, so a chief is not told of its own action.
+enum Doer<'a> {
+    /// The name the pane carries (the actor of a move).
+    Name(&'a str),
+    Pane(Option<&'a str>),
 }
 
-/// Tells the chiefs of a task an agent created what happened to it, in the words of `text`.
+/// Tells the chiefs of a task an agent created what happened to it.
 fn task_changed(
     core: &mut Core,
     workspace: &str,
     task: &str,
-    text: impl FnOnce(&Task) -> String,
+    what: &str,
+    doer: Doer<'_>,
 ) -> Result<()> {
     // A task a person made and dispatched by hand is the person's to follow.
     let Some(task) = core
@@ -165,7 +196,15 @@ fn task_changed(
     else {
         return Ok(());
     };
-    tell_chiefs(core, workspace, &text(&task))
+    let text = format!(
+        "Task {} {what} (state {}). Read the task with task_show for what its executor wrote.",
+        task.task_id,
+        errors::wire_name(&task.state)
+    );
+    tell_chiefs(core, workspace, &text, |id, name| match doer {
+        Doer::Name(actor) => name == actor,
+        Doer::Pane(pane) => pane == Some(id),
+    })
 }
 
 /// The turn of a pane ended for a limit: its task gets a comment and its chiefs hear of it.
@@ -205,13 +244,20 @@ fn stopped_turn(core: &mut Core, ended: &PaneTurnEndedEvent) -> Result<()> {
     .map_err(errors::storage)?;
     core.publish(&mutation.events)?;
     if task.created_by != "you" {
-        tell_chiefs(core, &workspace, &format!("{}: {text}", name(&task)))?;
+        let line = format!("Task {}: {text}", task.task_id);
+        tell_chiefs(core, &workspace, &line, |id, _| id == ended.pane_id)?;
     }
     Ok(())
 }
 
-/// One prompt, from the engine, in each open chief pane of the workspace.
-fn tell_chiefs(core: &mut Core, workspace: &str, text: &str) -> Result<()> {
+/// One prompt, from the engine, in each open chief pane of the workspace that `skip` (given the
+/// pane's id and name) does not name.
+fn tell_chiefs(
+    core: &mut Core,
+    workspace: &str,
+    text: &str,
+    skip: impl Fn(&str, &str) -> bool,
+) -> Result<()> {
     let chiefs = core
         .panes
         .iter()
@@ -220,6 +266,7 @@ fn tell_chiefs(core: &mut Core, workspace: &str, text: &str) -> Result<()> {
             !stored.closed
                 && stored.pane.workspace_id == workspace
                 && stored.pane.mode == PaneMode::Agent
+                && !skip(id, &stored.pane.name)
                 && core
                     .agents
                     .get(id.as_str())
@@ -319,13 +366,5 @@ mod tests {
             assert!(!noted(event::PANE_TURN_ENDED, ended(reason)), "{reason}");
         }
         assert!(!noted(event::TASK_COMMENTED, json!({})));
-    }
-
-    #[test]
-    fn a_long_reason_is_cut_and_a_short_one_is_whole() {
-        assert_eq!(shown("short"), "short");
-        let cut = shown(&"é".repeat(2 * SHOWN_CHARS));
-        assert_eq!(cut.chars().count(), SHOWN_CHARS + 3);
-        assert!(cut.ends_with("..."));
     }
 }
