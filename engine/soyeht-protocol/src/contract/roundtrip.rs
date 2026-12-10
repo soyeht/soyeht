@@ -646,6 +646,7 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "AvatarModelsStatus" => decode_encode::<AvatarModelsStatus>(name, value),
         "AvatarModelsStatusParams" => decode_encode::<AvatarModelsStatusParams>(name, value),
         "AvatarModelsInstallParams" => decode_encode::<AvatarModelsInstallParams>(name, value),
+        "AvatarFramesGenerateParams" => decode_encode::<AvatarFramesGenerateParams>(name, value),
         "AvatarModelsProgressEvent" => decode_encode::<AvatarModelsProgressEvent>(name, value),
         _ => Err(Mismatch::Unknown(name.to_owned())),
     }

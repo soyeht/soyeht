@@ -116,6 +116,48 @@ store it with `soyeht avatar key set PROVIDER --endpoint ADDRESS`",
     }
 }
 
+/// The words `Error::kind` gives, which contract 19 section 10 lists as failure kinds.
+pub const KINDS: [&str; 9] = [
+    "provider_unknown",
+    "provider_settings",
+    "provider_key",
+    "picture_size",
+    "picture",
+    "provider_unreachable",
+    "provider_failed",
+    "timed_out",
+    "io",
+];
+
+impl Error {
+    /// The stable word for what a screen or the engine tells the person (contract 19 section 10): the
+    /// provider is not one, its address or model or the picture's size is wrong, its key is missing or
+    /// refused, it cannot be reached, it answered badly or took too long, or a file could not be used.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::UnknownProvider(_) => "provider_unknown",
+            Self::NeedsEndpoint
+            | Self::NeedsModel
+            | Self::NotUsed(_)
+            | Self::InvalidEndpoint(_)
+            | Self::InvalidRequest(_) => "provider_settings",
+            Self::MissingKey
+            | Self::KeyForAnotherAddress
+            | Self::InvalidKey(_)
+            | Self::Unauthorized => "provider_key",
+            Self::SourceSize { .. } => "picture_size",
+            Self::Picture(_) => "picture",
+            Self::Unreachable => "provider_unreachable",
+            Self::RateLimited
+            | Self::Provider { .. }
+            | Self::BadResponse(_)
+            | Self::JobFailed => "provider_failed",
+            Self::TimedOut => "timed_out",
+            Self::UnknownFrame(_) | Self::Data(_) | Self::Io(_) => "io",
+        }
+    }
+}
+
 impl std::error::Error for Error {}
 
 impl From<io::Error> for Error {
@@ -125,3 +167,45 @@ impl From<io::Error> for Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_error_says_a_kind_of_the_list_and_every_kind_of_the_list_is_said() {
+        let every = [
+            Error::UnknownProvider(String::new()),
+            Error::UnknownFrame(String::new()),
+            Error::NeedsEndpoint,
+            Error::NeedsModel,
+            Error::NotUsed("seed"),
+            Error::InvalidEndpoint("x"),
+            Error::MissingKey,
+            Error::KeyForAnotherAddress,
+            Error::InvalidKey("x"),
+            Error::Picture("x"),
+            Error::SourceSize {
+                width: 1,
+                height: 1,
+                multiple: 16,
+            },
+            Error::Unauthorized,
+            Error::RateLimited,
+            Error::Provider {
+                status: 500,
+                reason: None,
+            },
+            Error::Unreachable,
+            Error::BadResponse("x"),
+            Error::TimedOut,
+            Error::JobFailed,
+            Error::InvalidRequest("x"),
+            Error::Data("x"),
+            Error::Io(io::ErrorKind::NotFound),
+        ];
+        let said: std::collections::BTreeSet<&str> = every.iter().map(Error::kind).collect();
+        let listed: std::collections::BTreeSet<&str> = KINDS.into_iter().collect();
+        assert_eq!(said, listed);
+    }
+}

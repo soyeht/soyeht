@@ -61,6 +61,7 @@ pub(crate) fn handles(method: &str) -> bool {
             | method::AVATAR_ASSIGN
             | method::AVATAR_BUILD
             | method::AVATAR_PACKAGE_READ
+            | method::AVATAR_FRAMES_GENERATE
             | method::AVATAR_MODELS_STATUS
             | method::AVATAR_MODELS_INSTALL
     )
@@ -154,6 +155,7 @@ pub(crate) fn avatar_request(
         method::AVATAR_DELETE => avatar_delete(core, connection, params)?,
         method::AVATAR_ASSIGN => return avatar_assign(core, connection, params),
         method::AVATAR_BUILD => build::avatar_build(core, connection, params)?,
+        method::AVATAR_FRAMES_GENERATE => build::avatar_frames_generate(core, connection, params)?,
         method::AVATAR_PACKAGE_READ => return build::package_read(core, params),
         method::AVATAR_MODELS_STATUS => return models::avatar_models_status(core),
         method::AVATAR_MODELS_INSTALL => return models::avatar_models_install(core),

@@ -3,7 +3,9 @@
 
 use super::*;
 
-use crate::avatar_builder::{AvatarBuilder, BuildJob, Built, ModelState, Step};
+use crate::avatar_builder::{
+    AvatarBuilder, BuildJob, Built, FramesJob, Installed, ModelState, Step,
+};
 use std::sync::{Arc, Mutex, mpsc};
 
 /// A program that lists the runtime and the two face models, installs them, or fails with a kind.
@@ -26,6 +28,10 @@ impl StandIn {
 
 impl AvatarBuilder for StandIn {
     fn build(&self, _: &BuildJob, _: &(dyn Fn(Step) + Sync)) -> Built {
+        Err("build_failed")
+    }
+
+    fn make_frames(&self, _: &FramesJob, _: &(dyn Fn(Step) + Sync)) -> Installed {
         Err("build_failed")
     }
 

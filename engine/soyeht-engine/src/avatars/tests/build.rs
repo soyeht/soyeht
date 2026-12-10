@@ -3,7 +3,9 @@
 
 use super::*;
 
-use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, ModelState, Step};
+use crate::avatar_builder::{
+    AvatarBuilder, BuildJob, BuildReport, Built, FramesJob, Installed, ModelState, Step,
+};
 use soyeht_protocol::AvatarPackageFile;
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -42,23 +44,31 @@ pub(super) fn watching(rig: &mut Rig) -> outbox::Receiver {
     receiver
 }
 
+/// What the frames were asked of: the provider, the address and the model.
+pub(super) type Asked = (String, Option<String>, Option<String>);
+
 /// A program that makes a package of two files, or fails with a kind, and reports steps.
-struct StandIn {
+pub(super) struct StandIn {
     fails: Option<&'static str>,
     /// What the package holds, so two builds make two packages.
     payload: Vec<u8>,
     defect: Option<Defect>,
     /// The build waits for a message here after its first step.
     gate: Option<Mutex<mpsc::Receiver<()>>>,
+    /// Making the frames fails with this kind.
+    pub(super) frames_fail: Option<&'static str>,
+    pub(super) framed: Mutex<Vec<Asked>>,
 }
 
 impl StandIn {
-    fn new(fails: Option<&'static str>, payload: Vec<u8>) -> Self {
+    pub(super) fn new(fails: Option<&'static str>, payload: Vec<u8>) -> Self {
         Self {
             fails,
             payload,
             defect: None,
             gate: None,
+            frames_fail: None,
+            framed: Mutex::default(),
         }
     }
 }
@@ -129,6 +139,27 @@ impl AvatarBuilder for StandIn {
         Ok(BuildReport { hash, files })
     }
 
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Installed {
+        self.framed.lock().unwrap().push((
+            job.provider.clone(),
+            job.endpoint.clone(),
+            job.model.clone(),
+        ));
+        if let Some(kind) = self.frames_fail {
+            return Err(kind);
+        }
+        std::fs::create_dir_all(&job.out).unwrap();
+        for (index, id) in ["A", "blink"].into_iter().enumerate() {
+            std::fs::copy(&job.source, job.out.join(format!("{id}.png"))).unwrap();
+            step(Step {
+                stage: "generate".into(),
+                done: u32::try_from(index + 1).unwrap(),
+                total: 2,
+            });
+        }
+        Ok(())
+    }
+
     fn models(&self, _: &Path) -> std::result::Result<Vec<ModelState>, &'static str> {
         Err("build_failed")
     }
@@ -143,7 +174,7 @@ impl AvatarBuilder for StandIn {
     }
 }
 
-struct Builds(Arc<StandIn>);
+pub(super) struct Builds(pub(super) Arc<StandIn>);
 
 impl crate::hooks::Hooks for Builds {
     fn avatar_builder(&self) -> Option<Arc<dyn AvatarBuilder>> {
@@ -203,14 +234,14 @@ impl Rig {
     }
 
     /// The build of `avatar` has failed with `kind` and holds no package.
-    fn assert_failed(&mut self, avatar: &str, kind: &str) {
+    pub(super) fn assert_failed(&mut self, avatar: &str, kind: &str) {
         let build = self.build_of(avatar);
         assert_eq!(build["state"], "failed");
         assert_eq!(build["failure"], kind);
         assert!(build.get("packageHash").is_none() && build.get("files").is_none());
     }
 
-    fn build_of(&mut self, avatar: &str) -> Value {
+    pub(super) fn build_of(&mut self, avatar: &str) -> Value {
         let listed = self.call("avatar.list", json!({})).unwrap();
         let found = listed["avatars"]
             .as_array()

@@ -4,7 +4,7 @@
 use super::kind_named;
 use crate::agents::mcp::sibling_executable;
 use crate::avatar_builder::{
-    AvatarBuilder, BuildJob, BuildReport, Built, Installed, ModelState, ModelsRead, Step,
+    AvatarBuilder, BuildJob, BuildReport, Built, FramesJob, Installed, ModelState, ModelsRead, Step,
 };
 use serde_json::Value;
 use soyeht_platform::log;
@@ -37,6 +37,10 @@ pub(crate) struct CliBuilder {
     deadline: Duration,
     /// How long an install of the runtime and the models may run.
     install_deadline: Duration,
+    /// Where `soyeht` is when it is not next to the engine (a test), which makes the frames.
+    pub(super) frames_program: Option<PathBuf>,
+    /// How long one edit of the image provider may take.
+    pub(super) frame_deadline: Duration,
 }
 
 impl Default for CliBuilder {
@@ -45,6 +49,8 @@ impl Default for CliBuilder {
             program: None,
             deadline: DEADLINE,
             install_deadline: INSTALL_DEADLINE,
+            frames_program: None,
+            frame_deadline: super::frames::FRAME_DEADLINE,
         }
     }
 }
@@ -158,7 +164,7 @@ fn watch(file: &Path, stop: &AtomicBool, step: &(dyn Fn(Step) + Sync)) {
 /// Runs the program on this thread, which is the one the bounded runner checks, with a thread beside
 /// it that reads the steps from `progress_file` (when there is one), and turns how it ended into
 /// what `read` makes of its output or the stable kind of the failure. `what` names the job in the log.
-fn run_program<T>(
+pub(super) fn run_program<T>(
     command: Command,
     limits: Limits,
     watched: Option<(&Path, &(dyn Fn(Step) + Sync))>,
@@ -220,6 +226,10 @@ impl AvatarBuilder for CliBuilder {
         run_program(command, limits, None, "models", models_of)
     }
 
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Installed {
+        self.frames(job, step)
+    }
+
     fn install_models(
         &self,
         data: &Path,
@@ -264,6 +274,8 @@ mod tests {
             program: Some(path),
             deadline: Duration::from_secs(60),
             install_deadline: Duration::from_secs(60),
+            frames_program: None,
+            frame_deadline: Duration::from_secs(60),
         }
     }
 
@@ -367,6 +379,8 @@ mod tests {
             program: Some(folder.join("not-there")),
             deadline: DEADLINE,
             install_deadline: INSTALL_DEADLINE,
+            frames_program: None,
+            frame_deadline: crate::avatars::build::frames::FRAME_DEADLINE,
         };
         assert_eq!(failed_with(&broken, &folder), Some("build_failed"));
     }

@@ -282,3 +282,37 @@ forgets it and starts with nothing running. When the program cannot say what is 
 
 A `build_failed` word the program says that is not in the list of section 7 is `build_failed`: a failure is a
 kind and never a message.
+
+## 10. The frames, made by the engine (slice 9a and 9b)
+
+The build of section 7 starts from a folder of frames that an agent made with `soyeht avatar frame`. A client has no
+agent and no terminal, so the engine makes them: from the avatar's source picture, with an image provider of the
+catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from them.
+
+- `avatar.frames.generate {avatarId, providerId, endpoint?, model?, idempotencyKey}` -> `{avatar}` (its `build.state` is
+  `building`), like `avatar.build`: for `human_local` and `human_device`, an `agent` or a `chief` gets `forbidden_role`,
+  an unknown avatar is `not_found`, and a build running (this one or the other) is `pane_busy`. `providerId` is an id of
+  the catalogue (`soyeht avatar providers`); `endpoint` and `model` are the person's own, given when the catalogue's are
+  not the ones to use. A provider that needs a key uses the one stored **on the engine's computer** for that
+  address (`soyeht avatar key set`): the engine never receives a key from a client.
+- The job runs as the build's does, one at a time, as a background job of its own and never under the Core lock. It
+  makes one picture for each frame of `soyeht avatar frames` that the package reads (the two resting mouths are not
+  read), in the order of that list, by running `soyeht avatar frame` through the bounded runner (a deadline of twenty
+  minutes for each edit), into `<avatar>/frames.building-<id>/`. Then it builds exactly as section 7 says from that
+  folder, and removes the folder when the build ends, whether it worked or not: the frames are only what the package was
+  built from, and a package is the whole or nothing.
+- **Progress** is `avatar.build.progress` (section 7): first `generate`, with `done` pictures of `total` (the number of
+  frames, 16 today), then the build's own steps (`source` to `package`, 28). A screen shows the two as two phases.
+- **Failure.** The state is `failed` with a kind of section 7's list, now with the provider's and the picture's:
+  `provider_unknown` (the catalogue has no such id), `provider_settings` (an address, a model or a request the provider
+  does not take), `provider_key` (the key is not stored, is for another address, or was refused), `provider_unreachable`,
+  `provider_failed` (it answered with an error, asked to slow down, or sent something unreadable) and `picture_size` (the
+  provider needs a picture whose sides are a multiple of a size the source is not). `timed_out` is an edit that took too
+  long, `build_program_missing` the `soyeht` program that is not next to the engine, and the build's own kinds are the
+  build's. The words are `soyeht_image::Error::kind`, which `soyeht avatar frame` prints on standard error as `kind`,
+  and a kind that is not in the list is `build_failed`: a failure is a kind and never a message.
+- **Not done here.** The engine does not look at the frames it made: the build does (`no_face`, `lips_outside`,
+  `frame_size`, ...), and a picture that is bad is the build's failure, which a client offers to try again. Choosing among
+  several tries of one frame (`soyeht avatar check`) is left until the thresholds of `check` have been tuned on real
+  outputs (`docs/avatar-image-catalogue.md`). The picture is sent to the provider: a screen says what the provider
+  receives before the first use, as the catalogue's `sends` and `license` say.

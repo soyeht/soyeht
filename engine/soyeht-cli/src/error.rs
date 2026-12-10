@@ -40,10 +40,11 @@ impl Error {
         }
     }
 
-    /// The stable kind of a failed avatar build, which an engine that started the build reads.
+    /// The stable kind of a failed avatar build or frame edit, which an engine that started it reads.
     pub fn avatar_build_kind(&self) -> Option<&str> {
         match self {
             Self::AvatarBuild(error) => Some(error.kind()),
+            Self::Image(error) => Some(error.kind()),
             Self::AvatarProgram { kind, .. } => kind.as_deref(),
             _ => None,
         }

@@ -266,6 +266,10 @@ fn frame_refuses_what_it_cannot_do_before_it_calls_anything() {
         let (ok, _, stderr) = avatar(&data.0, &all, "");
         assert!(!ok);
         assert!(stderr.contains(expect), "{expect}: {stderr}");
+        // The engine that started the edit reads the kind from the last line of errors.
+        let reported: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+        let kind = reported["kind"].as_str().unwrap();
+        assert!(soyeht_image::KINDS.contains(&kind), "{expect}: {kind}");
     }
     let (ok, _, stderr) = avatar(
         &data.0,
@@ -455,9 +459,9 @@ fn contract_failure_kinds() -> std::collections::BTreeSet<String> {
 #[test]
 fn every_kind_a_failed_build_can_have_is_one_the_contract_lists() {
     let listed = contract_failure_kinds();
-    assert_eq!(listed.len(), 20, "{listed:?}");
-    for kind in soyeht_avatar_build::KINDS {
-        assert!(listed.contains(kind), "{kind}");
+    assert_eq!(listed.len(), 26, "{listed:?}");
+    for kind in soyeht_avatar_build::KINDS.iter().chain(&soyeht_image::KINDS) {
+        assert!(listed.contains(*kind), "{kind}");
     }
 }
 

@@ -425,6 +425,8 @@ class SchemaTests(unittest.TestCase):
                 ("Avatar", "imageModel"),
                 ("AvatarCreateParams", "imageProvider"),
                 ("AvatarCreateParams", "imageModel"),
+                ("AvatarFramesGenerateParams", "providerId"),
+                ("AvatarFramesGenerateParams", "model"),
             ],
             "avatarPersonaChars": [("AvatarBinding", "persona"), ("AvatarAssignParams", "persona")],
             "avatarProviderIdChars": [("AvatarVoice", "providerId"), ("AvatarHearing", "providerId")],

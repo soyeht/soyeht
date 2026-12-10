@@ -6968,6 +6968,19 @@ pub struct AvatarModelsStatusParams {}
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AvatarModelsInstallParams {}
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarFramesGenerateParams {
+    #[serde(rename = "avatarId")]
+    pub avatar_id: Id,
+    #[serde(rename = "providerId")]
+    pub provider_id: String,
+    #[serde(rename = "endpoint", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AvatarModelsProgressEvent {
     #[serde(rename = "stage")]
     pub stage: String,
@@ -7303,6 +7316,8 @@ pub enum Request {
     AvatarModelsStatus(AvatarModelsStatusParams),
     #[serde(rename = "avatar.models.install")]
     AvatarModelsInstall(AvatarModelsInstallParams),
+    #[serde(rename = "avatar.frames.generate")]
+    AvatarFramesGenerate(AvatarFramesGenerateParams),
 }
 pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("hello", "HelloParams", "Welcome", false),
@@ -8006,6 +8021,12 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "AvatarModelsInstallParams",
         "AvatarModelsStatus",
         false,
+    ),
+    (
+        "avatar.frames.generate",
+        "AvatarFramesGenerateParams",
+        "AvatarBuildResult",
+        true,
     ),
 ];
 pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
@@ -9718,6 +9739,7 @@ pub mod method {
     pub const AVATAR_PACKAGE_READ: &str = "avatar.package.read";
     pub const AVATAR_MODELS_STATUS: &str = "avatar.models.status";
     pub const AVATAR_MODELS_INSTALL: &str = "avatar.models.install";
+    pub const AVATAR_FRAMES_GENERATE: &str = "avatar.frames.generate";
 }
 pub mod method_family {
     pub const PAIR: &[&str] = &[super::method::PAIR_BEGIN, super::method::PAIR_PROVE];

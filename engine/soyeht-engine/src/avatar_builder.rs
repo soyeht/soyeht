@@ -14,6 +14,18 @@ pub struct BuildJob {
     pub progress_file: PathBuf,
 }
 
+/// What the frames of an avatar are made from: its source picture, the image provider that edits it
+/// (and the address and the model the person gave, if any) and the folder they are written to, one PNG
+/// named `<id>.png` for each frame of the package.
+pub struct FramesJob {
+    pub data: PathBuf,
+    pub source: PathBuf,
+    pub out: PathBuf,
+    pub provider: String,
+    pub endpoint: Option<String>,
+    pub model: Option<String>,
+}
+
 /// One step of a build.
 pub struct Step {
     pub stage: String,
@@ -26,6 +38,10 @@ pub struct Step {
 /// the job and never under the Core lock.
 pub trait AvatarBuilder: Send + Sync {
     fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built;
+
+    /// Makes the frames in `job.out`, one edit of the source picture for each, calling `step` for each
+    /// picture made (`stage` `generate`, `done` of `total`); fails with a stable kind.
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Installed;
 
     /// The ONNX Runtime and the face models, with whether each is installed in `data`.
     fn models(&self, data: &Path) -> ModelsRead;
