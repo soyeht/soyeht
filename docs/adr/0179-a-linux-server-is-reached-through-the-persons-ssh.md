@@ -54,7 +54,20 @@ the local endpoint accepts every program of its account (contract 08, section 2)
 - **The client starts `ssh`**, with options that ask nothing of the person (`BatchMode=yes`) and keep
   the line alive, and reads frames from its standard output after the greeting. The Windows and Linux
   app starts it through `soyeht_platform::process`; the Mac app starts it from the shared Swift client.
-  The iPhone and iPad app starts no program and does not take this route.
+  The iPhone and iPad app starts no program and does not take this route: its build holds none of
+  this code.
+- **The invocation is exact, and it is data.** The person's configuration decides how the machine is
+  reached and trusted, and nothing else: the client fixes the options that would let a configuration
+  run another command, ride a shared connection, open forwardings or change the bytes, puts `--`
+  before a target that it has checked against a grammar, and sends one remote command, the same
+  text for every machine. The target, the arguments, the greeting and the reason of every end are
+  cases of `contracts/vectors/ssh-route.json`, which both clients pass (contract 22, section 4).
+- **`--start` starts the login services and nothing else**, once, under the lock a window takes to
+  start them (ADR 0102). A machine where they are not registered says so with a status of its own,
+  and the client asks the person to register them instead of asking again at every wait.
+- **Only a lost line is retried.** A route that could not be reached, or that ended, is dialled
+  again by the client's waits, and at once when the client's system wakes or its network changes.
+  A route that needs the person (a sign-in, a host key, an install, another version) waits for them.
 - **The role is the account's.** The engine sees a local connection of its own user and gives it
   `human_local`. Nothing in the engine knows the connection came from far away, and nothing needs to.
 - **A server needs the engine programs and nothing else.** A package of `soyeht-engine`,

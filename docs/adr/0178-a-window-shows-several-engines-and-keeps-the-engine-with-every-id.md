@@ -52,10 +52,16 @@ connection.
   created once where the app creates its other environment objects (`SoyehtMacApp.swift`,
   `check_mac_environment.py`), and the views of a workspace read the client of that workspace's engine
   from their environment, so a view written for one engine does not learn that there are several.
-- **The engine goes with the id.** Every id a client keeps (a selected pane, a draft, a scroll
-  position, a notification's target, a saved window layout) is kept with the `engineId` it came from.
-  A request is sent on the connection of the engine that made its ids and on no other. The wire does
-  not change: an engine never sees another engine's id.
+- **The machine goes with the id.** Every id a client keeps (a selected pane, a draft, a scroll
+  position, a notification's target, a saved window layout) is kept with the saved machine it came
+  from, which is the client's own record and not the `engineId` the other side sends. A request is
+  sent on the connection of the machine that made its ids and on no other. The wire does not change:
+  an engine never sees another engine's id.
+- **An engine id is checked, not trusted.** It is recorded at the first connection of a saved
+  machine. A later connection that answers with another id shows the machine as changed and reuses
+  nothing until the person confirms; one that answers with the id of the local engine or of another
+  saved machine is refused, because two routes into one engine would carry two roles into one view
+  (contract 22, section 3).
 - **The machines a client shows are the client's own.** The list of remote machines, with the route to
   each and, for a paired one, its credential, is kept on the device: a file only the account can read
   on Windows and Linux, the Keychain on Apple systems. It is not an engine setting, because it is the
@@ -67,8 +73,13 @@ connection.
   What is shown for one machine at a time: usage, readiness, settings, skills, devices, the task list
   of a workspace.
 - **A machine that is away** keeps its place, with its workspaces as the client last knew them, marked
-  as not reachable. Nothing is sent to it, nothing typed for it is kept, and it is retried with the
-  client's reconnect waits. The others do not wait for it.
+  as not reachable. Nothing is sent to it; what the person had typed for one of its panes is kept as
+  a draft is, and it is retried with the client's reconnect waits. The others do not wait for it.
+  After the app starts again an unreachable machine is its saved name alone: the client keeps no
+  copy of another machine's state on disk.
+- **A remote engine is shown, not obeyed.** It may be another person's machine. The client draws no
+  web view, opens no address, file or program and reads no file of its own computer on a remote
+  engine's word, and it offers itself as web host to its local engine only (contract 22, section 7).
 - **Order of connection.** The local engine connects first and the window opens on it; the remote
   machines connect after, each on its own, and none of them delays the first frame.
 

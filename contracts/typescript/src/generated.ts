@@ -505,7 +505,7 @@ export interface PairBeginParams {
   "deviceName": string;
   "devicePublicKey": ByteString;
   "idempotencyKey": Id;
-  "deviceKind"?: DeviceKind;
+  "deviceKind"?: string;
 }
 
 export type DeviceKind = "phone" | "tablet" | "computer" | (string & {});

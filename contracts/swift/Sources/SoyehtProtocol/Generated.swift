@@ -1193,8 +1193,8 @@ public struct PairBeginParams: Codable, Sendable {
     public var `deviceName`: String
     public var `devicePublicKey`: ByteString
     public var `idempotencyKey`: Id
-    public var `deviceKind`: DeviceKind?
-    public init(`code`: String, `deviceName`: String, `devicePublicKey`: ByteString, `idempotencyKey`: Id, `deviceKind`: DeviceKind? = nil) {
+    public var `deviceKind`: String?
+    public init(`code`: String, `deviceName`: String, `devicePublicKey`: ByteString, `idempotencyKey`: Id, `deviceKind`: String? = nil) {
         self.`code` = `code`
         self.`deviceName` = `deviceName`
         self.`devicePublicKey` = `devicePublicKey`

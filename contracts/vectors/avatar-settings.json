@@ -1,5 +1,5 @@
 {
-  "_comment": "Cases of contract 20 section 10 (the avatar screen of a workspace) that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarSettingsVectorTests, soyeht-client avatar_settings tests, soyeht-voice-providers descriptor tests): what stops Save, the words the screen says, and what a cloud provider or a restricted licence shows before it is chosen.",
+  "_comment": "Cases of contract 20 section 10 (the avatar screen of a workspace) that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarSettingsVectorTests, soyeht-client avatar_settings tests, soyeht-voice-providers descriptor tests): what stops Save, the words the screen says, and what a cloud provider or a restricted licence shows before it is chosen. The name of a hearing language is the language in its own words, as Apple's Locale(identifier:) says it for its own tag; a tag the table lacks stays as it is. The refusal of the voice test says why it did not speak.",
   "blockers": [
     {
       "blocker": "noAvatar",
@@ -131,5 +131,48 @@
     "name": "Set up on another device",
     "summary": "This workspace uses a provider that this device does not have. It keeps working where it was set up. Choose another here to change it.",
     "reason": "Not set up on this device."
+  },
+  "voiceTestNotReady": "Choose a voice that is ready first.",
+  "languageNames": [
+    {
+      "tag": "en-US",
+      "name": "English (United States)"
+    },
+    {
+      "tag": "pt-BR",
+      "name": "Português (Brasil)"
+    },
+    {
+      "tag": "es-ES",
+      "name": "Español (España)"
+    },
+    {
+      "tag": "fr-FR",
+      "name": "Français (France)"
+    },
+    {
+      "tag": "de-DE",
+      "name": "Deutsch (Deutschland)"
+    },
+    {
+      "tag": "it-IT",
+      "name": "Italiano (Italia)"
+    },
+    {
+      "tag": "ja-JP",
+      "name": "日本語（日本）"
+    },
+    {
+      "tag": "ko-KR",
+      "name": "한국어(대한민국)"
+    },
+    {
+      "tag": "zh-CN",
+      "name": "中文（中国大陆）"
+    }
+  ],
+  "languageNameOfAnUnknownTag": {
+    "tag": "xx-YY",
+    "name": "xx-YY"
   }
 }

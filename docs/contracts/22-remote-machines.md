@@ -2,10 +2,12 @@
 
 Status: v1, specified. Decisions: ADR 0178 (a window shows several engines), ADR 0179 (a Linux server is
 reached through the person's SSH), ADR 0180 (a computer pairs with another computer's engine as a
-device). What is built: the wire fields of section 6, their generated types and their vectors, and
-the engine's side of them (it names its machine, answers about the logout, and keeps the kind of a
-device). Nothing else of this contract is built yet; each section says which slice builds it, and
-section 9 lists the slices.
+device). What is built: the wire fields of section 6, their generated types and their vectors, the
+values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
+`contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, and the engine's side of
+the wire fields (it names its machine, answers about the logout, and keeps the kind of a device).
+Nothing else of this contract is built yet; each section says which slice builds it, and section 9
+lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -19,6 +21,9 @@ reaches an engine that is not on its own computer, what it shows of it, and what
   (section 3).
 - The **local engine** is the one on the client's own computer, reached by the `local` route. Every
   other engine is a **remote engine**.
+- A **saved machine** is the client's own record of a remote machine: an id the client makes when the
+  person adds it, the route, what the route needs (the target of `ssh`, or the paired credential), the
+  name the person sees, and the engine id it answered with the first time (section 3).
 
 ## 2. Rules that do not change
 
@@ -29,19 +34,23 @@ reaches an engine that is not on its own computer, what it shows of it, and what
    three connections, each with its own handshake, snapshot, event cursor, replicas and reconnect. A
    remote engine is spoken to with the same methods and events as the local one: there is no "remote"
    method.
-3. **An id belongs to its engine.** `workspaceId`, `paneId`, `streamId` and every other id are unique
-   inside one engine and nowhere else. A client keeps the engine's id (`engineId` of `auth.challenge`)
-   beside every id it holds, and never sends an id to an engine other than the one that made it.
-   Nothing on the wire changes for this.
-4. **A machine that cannot be reached stops nothing else.** Its workspaces stay in the window, marked
-   as not reachable, and take no input; the other machines and the local engine go on. The client
-   retries the route with the reconnect waits it already has (`reconnectDelayMs` to
-   `reconnectCeilingMs` of `x-clientPolicy`).
+3. **An id belongs to the machine it came from.** `workspaceId`, `paneId`, `streamId` and every other
+   id are unique inside one engine and nowhere else. A client keeps the saved machine (its own
+   record, never an id the other side claims) beside every id it holds, and sends an id only on the
+   connection of the machine that made it. Nothing on the wire changes for this.
+4. **A machine that cannot be reached stops nothing else.** Its workspaces stay in the window as the
+   client last knew them, marked as not reachable, and take no input; the other machines and the
+   local engine go on. What the person had typed and not sent for one of its panes is kept, as a
+   draft is kept for a local pane, and is sent only by the person when the machine is back. After
+   the app starts again, a machine that cannot be reached is shown by its saved name with no
+   workspaces: the client keeps no copy of another machine's state on disk.
 5. **No new role and no new permission.** A client that arrives by the `ssh` route is the local human
    of that account (`human_local`); one that arrives by the `paired` route is a paired device
    (`human_device`). The role matrix of contract 08, section 2.4, is unchanged.
 6. **The protocol only grows** (ADR 0161). An engine from before this contract is a valid remote engine
    and a client from before it is a valid client of a newer engine.
+7. **A remote engine is another machine's program.** What it sends is shown; it is never obeyed on the
+   client's own computer (section 7).
 
 ## 3. The routes
 
@@ -49,87 +58,276 @@ reaches an engine that is not on its own computer, what it shows of it, and what
 |---|---|---|---|---|
 | `local` | every client on the engine's own computer | the local endpoint of contract 08, section 2 | the same account | `human_local` |
 | `ssh` | the Mac app and the Windows and Linux app | the system's `ssh`, which runs `soyeht connect` on the machine (section 4); the bytes are the frames of the local endpoint, unchanged | SSH's own: the person's key or agent, and the host key | `human_local` |
-| `paired` | the Mac app and the Windows and Linux app, for another Mac; the phones and tablets, as today | the engine's WebSocket on the tailnet (contract 06) | the device token and the signed `hello` of contract 08, section 2.1, after the pairing of section 2.2 | `human_device` |
+| `paired` | the Mac app and the Windows and Linux app, for another Mac or a Linux computer with a screen; the phones and tablets, as today | the engine's WebSocket on the tailnet (contract 06) | the device token and the signed `hello` of contract 08, section 2.1, after the pairing of section 2.2 | `human_device` |
 
 Which route a machine takes:
 
 - **A Linux server** takes `ssh`. It has an SSH server, it often has no screen on which a pairing could
   be approved, and it needs no Tailscale for this route.
-- **Another Mac** takes `paired`. On a Mac the engine tells the signed Soyeht app from every other
-  program, and a client that arrived through `soyeht connect` is not the signed app: it could not trust
-  a folder (`project.trust.set`, contract 18) nor decide a pairing. A paired device can trust a folder.
-- **A Windows computer as the remote machine** is not part of this version: it pairs nothing
-  (ADR 0162), and the `ssh` route to it is not checked.
-- **A phone or a tablet** reaches a machine by `paired` only: it starts no `ssh`.
+- **Another Mac** takes `paired`, and the app offers that route first for a Mac. On a Mac the engine
+  tells the signed Soyeht app from every other program, and a client that arrived through
+  `soyeht connect` is not the signed app.
+- **A Mac reached by `ssh`** works, as the unsigned local program it is there: the engine refuses it
+  what only the signed app may do (trusting a folder, `project.trust.set` of contract 18; opening or
+  deciding a pairing; `pane.experiment.*`). The client shows such a refusal with `machineSignedAppOnly`
+  and does not ask again.
+- **A Linux computer with a screen** takes either: `ssh`, or `paired` when the person approves at that
+  computer with the code (ADR 0164).
+- **A Windows computer as the remote machine** is not part of this version. It pairs nothing
+  (ADR 0162), and the `ssh` route to it is not offered: the remote command of section 4 is a POSIX
+  shell's. `soyeht connect` exists there like every command of `soyeht`, and nothing dials it.
+- **A phone or a tablet** reaches a machine by `paired` only. The iPhone and iPad app holds no code
+  that starts a program: the code of the `ssh` route is compiled for macOS, Windows and Linux only.
+- **A pairing is not offered over `ssh`.** A client on the `ssh` route is the local human of a Linux
+  engine, which lets the local human open a pairing window and approve with the person's code. The
+  code of ADR 0164 is meant to be typed at the machine, so in this version the client shows no pairing
+  sheet for a machine it reached by `ssh`; whether a window on another computer may stand for the
+  machine's own is a later decision (section 9).
+
+### The identity of a remote engine
+
+- **A saved machine is keyed by the client's own record.** Everything the client keeps for a machine
+  (the credential of a paired route, drafts, selections, the layout of a window, replicas) is kept
+  under the id of the saved machine. The `engineId` of `auth.challenge` is what the other side says;
+  it is never the key of anything, and a paired credential is looked up by the saved machine and
+  never by a claimed id.
+- **On the `paired` route the engine proves itself** (`engineProof`, contract 08 section 2.1) with the
+  key the pairing link named. **On the `ssh` route the engine id is a claim**: what is proved is the
+  host, by SSH's host key, and the account.
+- **The id is recorded at the first connection and checked at every later one.** When a saved machine
+  answers with another id (Soyeht was set up again there, its data was removed, or another machine
+  answers at that address), the client shows the machine as changed (`machineEngineChanged`), sends
+  nothing but the handshake, and reuses nothing it kept for the old id, until the person confirms
+  (`machineEngineChangedConfirm`). Confirming records the new id and drops what was kept for the old
+  one. On the `paired` route a changed engine fails its proof first (section 5).
+- **Two saved machines are never one engine.** When a machine answers with the id of the local engine
+  or of another saved machine, the client closes that connection and shows `machineSameEngine`. It is
+  refused, not merged: two routes into one engine carry two roles, and state kept for one would be
+  sent on the other. The person removes one of the two.
 
 ## 4. The `ssh` route
 
-Built in slice F2 (the command) and slices F3 and F5 (the clients).
+Built in slice F2 (the command) and slices F3 and F5 (the clients). Every client passes
+`contracts/vectors/ssh-route.json`, which holds the cases of this section: targets and the texts
+that are none, the arguments for each target, where the greeting is, and what each end of a route
+means. The values are `x-clientPolicy.remote`.
 
-**The command.** `soyeht connect [--start]` is a command of the `soyeht` command line. It connects to
-the engine's local endpoint of its own account and data directory (the Unix socket, or on Windows the
-loopback endpoint and its proof, contract 08 section 2.5), then copies bytes both ways between that
-connection and its standard input and output until either side closes. It adds nothing to the bytes
-and reads none of them: the engine's `auth.challenge` is the first frame the client sees.
+### 4.1 The bridge
 
-- Before the first byte of the connection it writes one line, the **greeting**: `soyeht-connect 1`
-  and a line feed. A login may print text before a command runs, so the client reads and drops every
-  line until the greeting, and gives up after `bridgePreambleBytes` (`x-limits`) with no greeting:
-  what answered is not a bridge. After the greeting line every byte is a frame.
-- With `--start`, when no engine answers at the endpoint, the command starts the supervisor and the
-  engine the way the login service would (contract 13) and waits for the endpoint, within
-  `serviceCommandMs`. Without it, or when the start fails, it exits with status 3 before any greeting.
-- Its exit status is 0 when the connection ended, 3 when no engine answered, and 4 when the endpoint
-  refused it (the Windows proof failed). It writes its failures to standard error as one structured
-  log line with a kind, never to standard output.
+`soyeht connect [--start]` is a command of the `soyeht` command line. It connects to the engine's
+local endpoint of its own account (the Unix socket, or on Windows the loopback endpoint and its
+proof, contract 08 section 2.5), then copies bytes both ways between that connection and its
+standard input and output until either side closes.
 
-**The client.** The client starts the `ssh` program of its system, never a library, so the person's
-SSH configuration, keys, agent, jump hosts and host keys are the ones they already use. The target is
-what the person would type after `ssh`: a `Host` of their configuration, or `user@host`, with an
-optional port.
+- **It names no profile.** `soyeht` reaches the engine of the profile it was built for, which is the
+  production profile in a released package. The client's own profile is not sent.
+- **It adds nothing and keeps nothing.** It parses no frame and holds no data beyond the read it is
+  copying: when one side stops reading, it stops reading the other, and when either side ends, it
+  ends. The engine's `auth.challenge` is the first frame the client sees.
+- **The greeting.** Before the first byte of the connection it writes a line feed, the text
+  `bridgeGreeting` (`soyeht-connect 1`) and a line feed, and nothing else, ever, on standard output.
+  The line feed before it puts the greeting on a line of its own even after a login that left a line
+  unfinished.
+- **`--start`.** When no engine answers at the endpoint, the command runs what `soyeht service start`
+  runs (contract 13), once, holding the start lock of ADR 0102 so that a window on that machine and a
+  bridge do not both start it, and waits for the endpoint for `bridgeStartMs`. It starts nothing
+  itself: the service manager starts the programs, so they inherit none of the bridge's streams.
+  Without `--start` it starts nothing.
+- **Its exit status** says why it ended:
 
-- The options are fixed: no terminal (`-T`), no question asked (`BatchMode=yes`), `ConnectTimeout` of
-  `sshConnectMs`, `ServerAliveInterval` of `sshAliveMs` and `ServerAliveCountMax` of `sshAliveMisses`
-  (`x-clientPolicy`). The remote command is `soyeht connect --start`, found on the search path of a
-  login that is not interactive, else at `~/.local/bin/soyeht`.
-- A target that needs a password, a code or an answer to a host-key question is not connected in
-  this version. The client says so and shows the `ssh` command the person runs once in a terminal.
-- What the client tells the person when a machine does not connect is one of: it needs a login; its
-  host key is not known or has changed; Soyeht is not installed there; the engine there did not
-  start; the engine there is of a version this app cannot speak to (`protocol_version_unsupported`);
-  it cannot be reached. The words are `x-clientPolicy` texts added with the first client slice.
-- On a Mac, an `ssh` that the app starts toward an address of the local network may make macOS ask
-  once whether Soyeht may reach devices on the local network. Slice F5 finds out when it does and
-  says so in the guide.
+  | Status | When |
+  |---|---|
+  | 0 | the connection ended, on either side, after the greeting |
+  | 1 | a failure the bridge does not name; a `soyeht` from before this command answers this way |
+  | 3 | no engine answered, and `--start` was not given |
+  | 4 | the endpoint is there and refused this program (the permissions of the socket, or the Windows proof) |
+  | 5 | `--start`: the login services are not registered on this machine |
+  | 6 | `--start`: the services were started and no engine answered within `bridgeStartMs` |
 
-**Trust.** SSH is the login, the host check and the encryption. The route adds no secret and no
-listener: the engine still accepts on its local endpoint only connections of its own account, and the
-program that connects is `soyeht connect`, run by that account. Whoever can open a shell on the account
-could already speak to the endpoint (the limitation recorded in contract 08, section 2, and ADR 0165);
-the route makes that no wider.
+  A status other than 0 comes before any greeting. The bridge writes its failure to standard error
+  as one structured log line with a kind, never to standard output.
+
+### 4.2 The target
+
+The target is the text the person types to add a machine, and what the saved machine holds:
+
+```
+target = [ user "@" ] host [ ":" port ]
+user   = 1 to 64 of letters, digits, "." "_" "-", not starting with "-"
+host   = a name: 1 to 253 of letters, digits, "." "-" "_", starting with a letter or a digit
+       | "[" an IPv6 address, with an optional "%" and zone "]"
+port   = 1 to 65535, in digits
+```
+
+A host may be a `Host` of the person's SSH configuration. A text with a blank, a control character,
+a character that hides text, or anything else outside the grammar is not a target and never reaches
+`ssh`. The `ssh://` form is not taken in this version.
+
+### 4.3 The arguments
+
+The client starts the `ssh` program of its system, never a library, so the person's SSH
+configuration, keys, agent, jump hosts and host keys are the ones they already use.
+
+- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `OpenSSH\ssh.exe` in the system directory the
+  system reports. On Linux the first `ssh` that is an executable file in a directory of the search
+  path, taking only directories with an absolute path, so never the current directory. The program
+  is started directly, with an argument list, and no shell on the client reads the target.
+- **The arguments**, in this order, with nothing else:
+
+  ```
+  -T -e none
+  -o BatchMode=yes -o RemoteCommand=none -o ControlPath=none -o ClearAllForwardings=yes
+  -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no -o LogLevel=ERROR
+  -o ConnectTimeout=<sshConnectSeconds>
+  -o ServerAliveInterval=<sshAliveSeconds> -o ServerAliveCountMax=<sshAliveMisses>
+  [-p <port>]
+  -- [<user>@]<host>
+  <bridgeCommand>
+  ```
+
+  The host of a bracketed address goes without its brackets. `--` ends the options, so the target is
+  never read as one. The timings are whole seconds in the policy because `ssh` takes whole seconds.
+
+- **Why each option is fixed.** The route is a byte stream that asks nothing, so nothing in the
+  person's configuration may change what runs or what the stream carries:
+
+  | Option | Without it |
+  |---|---|
+  | `-T`, `-e none` | a terminal on the remote side, or an escape character, would change bytes of a frame |
+  | `BatchMode=yes` | `ssh` would wait for an answer nobody can give |
+  | `RemoteCommand=none` | a `RemoteCommand` of the configuration would run in place of the bridge |
+  | `ControlPath=none` | the route would ride a shared connection that another `ssh` opened with its own terminal and forwardings, and that outlives the client |
+  | `ClearAllForwardings=yes` | forwardings of the configuration would open ports for the life of the route, and one that fails would end it |
+  | `ForwardAgent=no`, `ForwardX11=no` | the machine would hold the person's agent or display for the life of the route; the bridge needs neither |
+  | `PermitLocalCommand=no` | a `LocalCommand` of the configuration would run on the client at every connection |
+  | `LogLevel=ERROR` | notices on standard error would be read as the reason of an end (section 4.5) |
+  | `ConnectTimeout`, `ServerAlive…` | a machine that does not answer would hold the route open without end |
+
+- **What stays the person's.** `HostName`, `User`, `Port`, `IdentityFile`, the agent, certificates,
+  `ProxyJump` and `ProxyCommand`, `HostKeyAlias`, `StrictHostKeyChecking` and the known hosts files,
+  `Compression`: they are how the person reaches and trusts the machine, which is the reason to use
+  their `ssh`. Two settings can still break the route and are not overridden, because the options
+  that would do it exist only since OpenSSH 8.7 and an older `ssh` ends on an option it does not
+  know: `SessionType none` and `ForkAfterAuthentication yes` for the host. Such a route ends with no
+  greeting and is shown as `machineNotSoyeht`. The route needs OpenSSH 7.6 or later on the client.
+- **The remote command** is the one text `bridgeCommand`:
+
+  ```
+  exec sh -c 'PATH="$PATH:$HOME/.local/bin" exec soyeht connect --start'
+  ```
+
+  `exec sh -c` makes it one command for every login shell that knows `exec` and single quotes. It
+  finds `soyeht` on the search path of a login that is not interactive, else in `~/.local/bin`,
+  where the package for a server puts it.
+
+### 4.4 Reading the greeting
+
+The client reads standard output in lines until the greeting. A line is the bytes up to a line feed;
+a carriage return just before it is not part of the line.
+
+- A line equal to `bridgeGreeting` is the greeting: every byte after its line feed is a frame.
+- A line that is `soyeht-connect ` and a number other than 1 is a bridge of a later version: the
+  client ends the route with the reason `version` (`machineVersion`).
+- Every other line is what a login printed, and is dropped.
+- More than `bridgePreambleBytes` (`caps`) with no greeting is not a bridge: `not_soyeht`.
+- No greeting within `bridgeGreetingMs` of starting `ssh` ends the route as `unreachable`. That time
+  holds the connection, the sign-in and the wait of `--start`.
+
+### 4.5 How a route ends, and what the client does
+
+One reason for every end, from when it ended, the exit status of `ssh` (which is the remote
+command's when `ssh` itself worked) and what `ssh` wrote to standard error:
+
+| When | Status | Standard error holds | Reason | Shown as |
+|---|---|---|---|---|
+| after the greeting | any, or the client ended it | | `ended` | the machine as not reachable |
+| before | 127, 126 | | `not_installed` | `machineNotInstalled` |
+| before | 5 | | `not_registered` | `machineNotRegistered`, `machineNotRegisteredCommand` |
+| before | 6, 3 | | `not_started` | `machineNotStarted` |
+| before | 4 | | `refused` | `machineRefused` |
+| before | 1 | | `version` | `machineVersion` |
+| before | 255 | `Permission denied`, or `Too many authentication failures` | `needs_login` | `machineNeedsLogin`, and the command `ssh <target>` |
+| before | 255 | `Host key verification failed`, or `REMOTE HOST IDENTIFICATION HAS CHANGED` | `host_key` | `machineHostKey`, and the command `ssh <target>` |
+| before | 255, or the client ended it | anything else | `unreachable` | `machineUnreachable` |
+| before | any other | | `not_soyeht` | `machineNotSoyeht` |
+
+After the greeting, `hello` may still be refused with `protocol_version_unsupported`: that is the
+reason `version` too. The texts on standard error are OpenSSH's own; slices F3 and F5 check them
+against the `ssh` of each system, and a text that differs there is added to the vector.
+
+- **Only `unreachable` and `ended` are tried again by a timer**, with the client's reconnect waits
+  (`reconnectDelayMs` doubling to `reconnectCeilingMs`). Every other reason waits for the person:
+  the machine shows the reason and a "Try again" action, and nothing dials until they use it. So a
+  machine whose services are not registered is asked to start them once, not at every wait.
+- A target that needs a password, a code or an answer about a host key is not connected in this
+  version: the reason says so, and the command the person runs once in a terminal is beside it.
+- The programs the client starts are ended with the route: closing a machine, or the app, ends its
+  `ssh`, and the bridge ends when its standard input does.
+
+### 4.6 Trust
+
+SSH is the login, the host check and the encryption. The route adds no secret and no listener: the
+engine still accepts on its local endpoint only connections of its own account, and the program
+that connects is `soyeht connect`, run by that account. Whoever can open a shell on the account
+could already speak to the endpoint (the limitation recorded in contract 08, section 2, and ADR
+0165); the route makes that no wider. What it does add is on the client's side, and section 7 is
+the rule for it.
 
 ## 5. The `paired` route for a computer
 
 Built in slices F3 to F5. The engine already keeps the kind a device sends.
 
-A computer pairs with a remote engine exactly as a phone does (contract 08, section 2.2): the remote
-Mac opens the pairing window in its signed app and shows the link, the computer takes the link as
-text, both show the comparison code, and the remote Mac allows it. The computer then holds one
-credential per engine (the device key, the token and the engine's public key), in the place its system
-keeps secrets, and signs every `hello` to that engine.
+A computer pairs with a remote engine as a phone does (contract 08, section 2.2): the remote
+computer opens the pairing window and shows the link, the computer takes the link as text, both show
+the comparison code, and the remote computer allows it (in its signed app on a Mac; with the
+person's code on Linux, ADR 0164).
 
-- The computer sends `deviceKind` in `pair.begin` (section 6). The engine keeps it with the device and
-  repeats it in the pending request, in `device.pair_requested` and in the device (`kind`), so that
-  the approval and the list of devices say "computer", "phone" or "tablet" beside the name. A device
-  that sends none is shown by its name alone, as before.
-- A paired computer is a full remote control, like a paired phone (contract 06). Two computers paired
-  in both directions each control the other; the approval says that the device will be able to do
-  everything the person can do at this computer.
-- A client may hold credentials of several engines. Pairing with one more does not forget the others:
-  the rule that a pairing replaces the computer a device controls (ADR 0129, rule 4) is the phone
-  app's own, until the phones show several machines too (section 9).
-- The engine's rules for who may open and approve a pairing are unchanged: the signed app on macOS,
-  the person's code on Linux, nothing on Windows (ADR 0162, 0163, 0164).
+- **The link is pasted.** A computer takes the link as text in its "Add machine" sheet. If the app
+  also registers the link's scheme, a link that another program opens asks before it pairs, as a
+  tapped link does on a phone (ADR 0129, rule 4).
+- **The computer says what it is.** It sends `deviceKind` in `pair.begin` (section 6). The engine
+  keeps it with the device and repeats it in the pending request, in `device.pair_requested` and in
+  the device (`kind`), so that the approval and the list of devices say "computer", "phone" or
+  "tablet" beside the name. Nothing is granted or refused by it.
+- **One credential per saved machine.** The device key, the token and the engine's public key are
+  kept under the saved machine: in the Keychain on Apple systems, and on Windows and Linux in a file
+  that only the account can read (`soyeht_platform::fs`). A client may hold several; pairing with
+  one more forgets none. The rule that a pairing replaces the computer a device controls (ADR 0129,
+  rule 4) stays the phone app's own until the phones show several machines too (section 9).
+- **A paired computer is a full remote control**, like a paired phone (contract 06). Two computers
+  paired in both directions each control the other; the approval says that the device will be able
+  to do everything the person can do at this computer.
+
+**What the person sees of a paired machine:**
+
+| State | When | Words | Tried again |
+|---|---|---|---|
+| connected | `welcome`, with the engine's proof | the machine and its workspaces | |
+| not reachable | no answer at the address the pairing named | `machineUnreachable` | by the timer |
+| no tailnet | this computer has no tailnet address | `machineNoTailnet` | when the address comes back |
+| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
+| revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
+| version | `protocol_version_unsupported` | `machineVersion` | no |
+
+A pairing that is refused shows the reason the engine gave (`expired`, `consumed`, `bad_proof`,
+`denied`, `revoked`, or the refusal in words of an engine that asks for the person's code).
+
+**Removing a paired machine.** The client asks the engine to revoke its own device (`device.revoke`
+with its own id, which a device may do), then deletes the credential and the saved machine. When
+the machine cannot be reached, it deletes both all the same and says that this computer stays in
+that machine's list of devices until it is revoked there (`machineRemoveStillListed`).
+
+**On an engine that asks for the person's code** (Linux, ADR 0164), two rules of that decision reach
+a computer, and the client says them where they bite:
+
+- **One node, one device.** `pair.begin` is refused from a tailnet node that is already a paired
+  device's. A computer is one node, so it is one device of that engine: a second Soyeht on the same
+  computer (another profile, another account) cannot pair until the first is revoked.
+- **A day after a revocation.** The node of a revoked device is refused for 24 hours. A computer
+  that is removed from such a machine, or revoked there, cannot pair with it again that day. The
+  client says so before it removes (`machineRemoveWaitsADay`) when the engine offers `pairing-code`.
+
+A Mac engine applies neither: it records no node.
 
 ## 6. What the wire gains
 
@@ -138,79 +336,136 @@ All optional, all in `contracts/protocol.json`, with vectors in `contracts/vecto
 | Field | Type | Meaning |
 |---|---|---|
 | `machine` of the `welcome` | `EngineMachine`: `name`, `system` (`macos`, `linux`, `windows`; open), and optionally `architecture` and `user` | the machine the engine runs on. An engine that sends none is named by the route the client used. `name` and `user` are held to `deviceNameBytes` |
-| `engine.status.keepsRunningAfterLogout` | boolean | whether the engine and what it holds go on when the last session of its account ends. On Linux it is the lingering of the account. Absent while the engine has not found out, and where it has no answer |
-| `pair.begin.deviceKind` | `DeviceKind`: `phone`, `tablet`, `computer` (open) | what kind of device asks to pair |
-| `deviceKind` of a pending pairing request and of `device.pair_requested`, `kind` of a device | `DeviceKind` | the kind the device sent, repeated to the clients that approve and list devices |
+| `engine.status.keepsRunningAfterLogout` | boolean | whether the engine and what it holds go on when the last session of its account ends |
+| `pair.begin.deviceKind` | text of at most 32 characters, a value of `DeviceKind` (`phone`, `tablet`, `computer`) | what kind of device asks to pair |
+| `deviceKind` of a pending pairing request and of `device.pair_requested`, `kind` of a device | `DeviceKind` (open) | the kind the engine kept, repeated to the clients that approve and list devices |
 
-`DeviceKind` is read by the engine in `pair.begin`, and the engine refuses a value it does not know,
-like every value it reads. The three values are the whole list of protocol version 1, so a client
-sends only these.
+**A kind the engine does not know does not fail the pairing.** `pair.begin.deviceKind` is text, not
+the enum: the engine keeps a value it knows and keeps no kind for any other, so a later device with
+a kind an older engine has never heard of pairs and is shown by its name alone. The clients read
+the kind they are given as an open enum and show a value they do not know as no kind.
 
-A client reads `keepsRunningAfterLogout` after it connects to a remote engine and when the machine is
-added. When it is `false` the client says that the programs on that machine stop when the person logs
-out of it, with the command that changes it there. The engine finds the answer out of the Core lock
-(ADR 0079) and never blocks `engine.status` on it: it reads it when it starts and every minute after,
-because an administrator can change it while the engine runs.
+**The names are shown, never trusted.** The engine sends `machine.name` and `machine.user` without
+control characters or characters that hide text, and a client drops them again before it shows
+either: a remote engine is not the client's own.
 
-On Linux the engine answers only when a systemd user manager started it, as its login service does
-(`soyeht_platform::session`): `true` when the account lingers, `false` when it does not. An engine
-that a login session started by hand gives no answer, because what becomes of it at the logout is a
-setting of that system this does not read. The engine reads its machine once, before it accepts a
-connection, so the first `welcome` names it; a system whose user database does not answer within
-two seconds leaves the machine unnamed for that run.
+**`keepsRunningAfterLogout`, by system and by how the engine was started:**
 
-## 7. What a client must not assume of a remote engine
+| System | The engine was started by | Answer |
+|---|---|---|
+| Linux | its login service, a systemd user unit | `true` when the account lingers, `false` when it does not |
+| Linux | a login session, by hand | none: what becomes of it at the logout is a setting this does not read |
+| Linux without systemd | anything | none |
+| macOS, Windows | anything | none in this version |
+
+The engine finds the answer out of the Core lock (ADR 0079) and never blocks `engine.status` on it:
+it reads it when it starts and every minute after (`soyeht_platform::session`), because an
+administrator can change it while the engine runs. It reads its machine once, before it accepts a
+connection, so the first `welcome` names it; a system whose user database does not answer within two
+seconds leaves the machine unnamed for that run.
+A client asks `engine.status` after each connection to a remote engine and when the person opens the
+machine's details. When the answer is `false` it shows `machineLingerWarning` with the command
+`machineLingerCommand`, and a "Check again" action that asks once more; it does not poll.
+
+## 7. What a client must not assume of a remote engine, and what a remote engine may not make it do
 
 Built in slice F6, with a refusal in words wherever a feature cannot work.
+
+**Not assumed:**
 
 1. **A path is a path on the engine's machine.** A folder for a new workspace is chosen in the tree the
    engine lists (`project.tree.list`), never in the file dialog of the client's system. A file link
    opens the engine's file in an editor pane, never the client's file manager.
 2. **A file of the client reaches the engine as bytes.** A dropped or pasted file is sent as an
    attachment (contract 08, section 8), as a phone sends it; its path on the client is never sent.
-3. **A web pane is drawn by the app on the engine's machine** (contract 11). A client asks a remote
-   engine for no web pane in this version and says why.
+3. **A web pane is drawn by the app on the engine's machine** (contract 11). A client declares the
+   `web_host` capability in `hello` on the `local` route only. On the `ssh` route the engine would
+   accept it, because the connection is a local human's, so the rule is the client's: it never
+   sends it there. A client asks a remote engine for no web pane in this version and says why
+   (`machineNoWebPane`).
 4. **The sign-in of a harness happens on the engine's machine.** A remote server may have no browser;
    the client shows the address or the code the harness gives, and does not open the client's browser
    as if it were the server's.
-5. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
-6. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
+5. **An address of the machine's own is not the client's.** A link to `localhost` or a loopback
+   address in a remote terminal or a remote agent's reply points at that machine. The client does
+   not open it on its own computer; it says where the address is (`machineLocalAddress`).
+6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
+7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
-7. **Two engines may differ in version.** A client reads each engine's `welcome` and offers on each
+8. **Two engines may differ in version.** A client reads each engine's `welcome` and offers on each
    machine what that engine offers (`capabilities`).
+9. **A question names its machine.** The trust prompt of a folder (contract 18), a permission
+   request and a notification of a remote engine say which machine they are about.
 
-## 8. Latency
+**Not obeyed.** A remote engine may be another person's, or a machine that was taken over. On its
+word alone the client does none of these:
+
+1. **Draw or drive a web view.** `web.command` is answered only on the connection of the local
+   engine; from any other it is refused with an error and nothing is drawn.
+2. **Open an address, a file or a program** of the client's computer. A link from a remote machine
+   opens only when the person chooses it, by the rules above.
+3. **Read or write a file of the client's computer.** What goes to the engine is what the person
+   attached, and what comes from it is saved only where the person says.
+4. **Run the client's own command line.** What the app does through its bundled `soyeht` (the login
+   service, the diagnostics report, crash reports, the uninstall) is about the client's computer and
+   is offered for the local engine only.
+5. **Start, change or update the client.** The update of the app is the app's own (contract 15).
+6. **Choose a credential.** Which token or key the client presents is decided by the saved machine
+   (section 3), never by an id or a name the other side sends.
+
+## 8. Latency and reconnection
 
 The route adds the round trip of the network to every key. There is no local echo in this version.
-The target, measured by slice F7 on a wired network, the tailnet with a direct path and the tailnet
-through a relay: the 95th percentile from a key to its echo is at most the same percentile on the
-machine itself, plus one round trip, plus 5 ms; a client reconnects within 3 s of the network coming
-back. A client subscribes only to the streams of the panes it shows (ADR 0172), so the traffic follows
-the window and not the number of panes on the machine.
-
 A key gets two small frames back, its answer and its echo. On the `paired` route the engine must send
 each at once: a connection it accepts from the network is set to no-delay, as the local loopback
 endpoint already is. It was not when this contract was written (the measurements of ADR 0179); the
-change that sets it is the engine's own, apart from these slices.
+change that sets it is the engine's own, apart from these slices. A client subscribes only to the
+streams of the panes it shows (ADR 0172), so the traffic follows the window and not the number of
+panes on the machine.
+
+**Reconnection.** A route that ends is dialled again after the client's waits (`reconnectDelayMs`
+doubling to `reconnectCeilingMs`). A network that goes away without a word is noticed by `ssh` after
+`sshAliveSeconds` times `sshAliveMisses`, a minute, and a wait may be half a minute long, so the
+waits alone do not bring a machine back quickly. The rule that does (`wake` in
+`contracts/vectors/reconnect.json`): **when the client's system wakes, or says that its network
+path changed, the client ends every route to a remote engine, dials each at once and starts the
+waits over.** A route that looked alive across a sleep is not trusted.
+
+The targets, measured by slice F7 on a wired network, the tailnet with a direct path and the tailnet
+through a relay:
+
+- the 95th percentile from a key to its echo is at most the same percentile on the machine itself,
+  plus one round trip, plus 5 ms;
+- after a wake or a path change the client starts to dial within 1 s, and the machine is back in
+  the time its route takes to open (the greeting, or the WebSocket's handshake);
+- a network that fails with no event is noticed within `sshAliveSeconds` times `sshAliveMisses` on
+  the `ssh` route.
 
 ## 9. Slices
 
 | # | Slice | Proves |
 |---|---|---|
-| F1 | this contract, the three decisions, the wire fields of section 6 and their vectors | an older client and a newer engine, and the reverse, still agree |
-| F2 | `soyeht connect`, a package of the engine programs for a server without a screen, the lingering answer and its warning, the engine's `machine` | a clean Linux server goes from nothing to an engine that survives the logout, with no screen |
-| F3 | the Rust client: routes, saved machines and one engine handle per machine | two engines in one session, with separate reconnects and no id of one sent to the other |
+| F1 | this contract, the three decisions, the wire fields of section 6, the policy of the route and their vectors | an older client and a newer engine, and the reverse, still agree |
+| F2 | `soyeht connect`, a package of the engine programs for a server without a screen, the engine's `machine`, the logout answer and the kind of a device; `SECURITY.md` says what the `ssh` route gives | a clean Linux server goes from nothing to an engine that survives the logout, with no screen; the bridge passes the statuses and the greeting of `ssh-route.json` |
+| F3 | the Rust client: routes, saved machines and one engine handle per machine | two engines in one session, with separate reconnects and no id of one sent to the other; `ssh-route.json` and `wake`; `web_host` is sent on the local route only and `web.command` from another engine is refused; a changed engine id reuses nothing; a second route to one engine is refused |
 | F4 | the Windows and Linux window: adding a machine, machines in the workspace list, the remote folder tree | one window with local and remote workspaces |
-| F5 | the shared Swift client and the Mac app: the same, and the Mac as a paired device | the Mac shows a Linux server and another Mac beside its own workspaces |
+| F5 | the shared Swift client and the Mac app: the same, and the Mac as a paired device | the Mac shows a Linux server and another Mac beside its own workspaces; the same tests as F3; the iPhone and iPad build holds no code that starts a program |
 | F6 | section 7, feature by feature | an acceptance list run from a Mac to Linux and from Linux to a Mac |
 | F7 | the measurements of section 8, sleep and wake, a lost network, an engine restart, two versions | the numbers, in a dated report |
 
-After these: approving a pairing on a Linux server without a screen (`soyeht` at the terminal, under
-the rule of ADR 0164); copying the server package from the client; the phones and tablets with several
-machines; `agent.message` and helper agents across engines.
+Also for F7 to measure and report: how long a bridge whose client vanished without closing stays on
+the machine (it ends when the SSH server notices, which is that server's setting); and whether the
+class of service `ssh` gives a session without a terminal (`IPQoS`) costs latency on a wireless
+network.
+
+After these: approving a pairing on a Linux server without a screen, at the terminal or through a
+client on the `ssh` route (a decision under ADR 0164); copying the server package from the client;
+the phones and tablets with several machines; `agent.message` and helper agents across engines; an
+id of the installation, apart from the engine's, if a machine must be known across a reset of its
+data.
 
 ## 10. Outside this version
 
 A relay for machines that share no network with the client; a password or a code typed into the app
 for SSH; moving a running pane from one machine to another; local echo; a Windows computer as the
-remote machine.
+remote machine; the `ssh://` form of a target.

@@ -40,7 +40,7 @@ The avatar screen is offered only when the engine you are connected to supports 
 - **On Windows and Linux:** open the workspace and choose "Avatar of This Workspace…" in the View menu, or
   press the settings button (the sliders) of an avatar pane. The hearing and the voice it lists are the
   ones installed under Preferences, Voice; the sheet has the same sections, without the models and the
-  cloud providers (they are in Preferences) and without "Test voice".
+  cloud providers (they are in Preferences). Its hearing languages are named in their own words.
 
 The sheet has these sections, in this order. Nothing is sent until you choose "Save", and "Cancel"
 closes it with nothing changed.

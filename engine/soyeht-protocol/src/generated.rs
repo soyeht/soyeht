@@ -975,7 +975,7 @@ pub struct PairBeginParams {
     #[serde(rename = "idempotencyKey")]
     pub idempotency_key: Id,
     #[serde(rename = "deviceKind", skip_serializing_if = "Option::is_none")]
-    pub device_kind: Option<DeviceKind>,
+    pub device_kind: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum DeviceKind {

@@ -24,8 +24,9 @@ preferences of the Mac (open external links in Soyeht) are not engine settings: 
 device, because the system browser they choose between is the device's own.
 
 `x-clientPolicy` holds what the clients agree on without sending it over the wire: the request,
-greeting, reconnect (first wait and ceiling) and draft-beat timings, the connect and keep-alive
-options the clients give `ssh` on the route to a remote machine (contract 22), the page size of each list
+greeting, reconnect (first wait and ceiling) and draft-beat timings, the values of the `ssh` route to
+a remote machine (`remote`: the connect and keep-alive seconds, the bridge's greeting and the one
+remote command, contract 22), the page size of each list
 request (`maximum` takes the request's own limit), the caps the clients stop at (`caps`: the
 waiting messages read for a queue, the links found in one text, the pages of a model catalogue and
 the tool calls the header ticker lists), the `client` name each client sends in `hello` (a release
@@ -123,6 +124,12 @@ arriving (`"streaming": true`). The Swift client (`MarkdownTests`) and the deskt
 (`tests/markdown_vectors.rs`) both pass the whole file. `vectors/web-links.json` fixes which
 bare web addresses in a reply become links (ADR 0087): a text and the addresses found in it,
 passed by `WebLinkRoutingTests` and `tests/web_link_vectors.rs`.
+
+`vectors/ssh-route.json` is the `ssh` route to a remote machine (contract 22, section 4): which texts
+are a target, the exact arguments a client gives `ssh` for each, where the bridge's greeting is in
+what the client reads, and the reason of every way the route can end. It is written by
+`contracts/ssh_route_vectors.py` from `x-clientPolicy.remote` (`--check` fails when it is stale), and
+the Rust and Swift clients pass it from the slices that start `ssh`.
 
 `vectors/agent-cards.json`, `attachments.json`, `loop-panel.json` and `tasks.json` fix what
 the clients compute for the person rather than what travels: the wording of the transcript's

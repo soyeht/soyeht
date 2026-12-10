@@ -160,8 +160,6 @@ public enum ProtocolLimits {
     public static let projectNameChars = 128
     /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
     public static let projectFolderNameChars = 48
-    /// The most bytes a client reads from the bridge of contract 22 while it looks for the greeting line: what a login prints before the bridge starts. More than this without a greeting is not a bridge.
-    public static let bridgePreambleBytes = 65536
 }
 
 public enum ProtocolVersion {

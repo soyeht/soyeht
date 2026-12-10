@@ -161,8 +161,6 @@ pub const AVATAR_KIND_CHARS: usize = 32;
 pub const PROJECT_NAME_CHARS: usize = 128;
 /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
 pub const PROJECT_FOLDER_NAME_CHARS: usize = 48;
-/// The most bytes a client reads from the bridge of contract 22 while it looks for the greeting line: what a login prints before the bridge starts. More than this without a greeting is not a bridge.
-pub const BRIDGE_PREAMBLE_BYTES: usize = 65536;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;
