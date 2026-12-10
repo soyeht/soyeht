@@ -3,27 +3,34 @@ import SwiftUI
 /// What the line under the avatar's stage says: why the voice is not running, or what the avatar
 /// is doing. Nothing while it is idle: the conversation below is the place for words.
 public enum AvatarPaneCaption {
-  public static func text(state: AvatarState, notice: String?) -> String? {
-    if let notice { return notice }
+  /// The line and whether it is a notice (a failure) rather than the avatar's state.
+  public static func line(state: AvatarState, notice: String?) -> (text: String, isNotice: Bool)? {
+    if let notice { return (notice, true) }
     switch state {
     case .idle: return nil
-    case .listening: return "Listening"
-    case .thinking: return "Thinking"
-    case .speaking: return "Speaking"
+    case .listening: return ("Listening", false)
+    case .thinking: return ("Thinking", false)
+    case .speaking: return ("Speaking", false)
     }
   }
 }
 
 /// The line under the avatar's stage: what the avatar is doing, and the two buttons of the pane,
-/// one for reading the replies aloud and one for talking by voice. The composer below it is the
-/// agent's own; the two paths meet in the same conversation.
+/// one for reading the replies aloud and one for talking by voice, and the one that opens the
+/// avatar's settings. The composer below it is the agent's own; the two paths meet in the same
+/// conversation.
 public struct AvatarPaneControls: View {
   let session: AvatarPaneSession
   let style: AgentConversationStyle
+  let openSettings: () -> Void
 
-  public init(session: AvatarPaneSession, style: AgentConversationStyle) {
+  public init(
+    session: AvatarPaneSession, style: AgentConversationStyle,
+    openSettings: @escaping () -> Void
+  ) {
     self.session = session
     self.style = style
+    self.openSettings = openSettings
   }
 
   private var inset: CGFloat {
@@ -32,14 +39,17 @@ public struct AvatarPaneControls: View {
 
   public var body: some View {
     HStack(spacing: PaneInteriorMetrics.compactSpacing) {
-      if let caption = AvatarPaneCaption.text(state: session.state, notice: session.notice) {
-        Text(caption)
+      if let line = AvatarPaneCaption.line(state: session.state, notice: session.notice) {
+        Text(line.text)
           .font(style.captionFont)
-          .foregroundStyle(session.notice == nil ? style.secondary : style.warning)
+          .foregroundStyle(line.isNotice ? style.warning : style.secondary)
           .lineLimit(2)
           .accessibilityIdentifier("avatar-caption")
       }
       Spacer(minLength: 0)
+      AgentComposerIconButton(systemImage: "slider.horizontal.3", style: style) { openSettings() }
+        .accessibilityLabel("Avatar settings")
+        .accessibilityIdentifier("avatar-settings-open")
       AgentComposerIconButton(
         systemImage: session.speakReplies ? "speaker.wave.2.fill" : "speaker.slash", style: style,
         active: session.speakReplies

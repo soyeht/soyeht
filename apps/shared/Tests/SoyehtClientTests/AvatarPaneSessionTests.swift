@@ -6,18 +6,34 @@ import Testing
 @testable import SoyehtClient
 @testable import SoyehtVoice
 
-@MainActor @Observable private final class FakeHost: AvatarPaneHost {
+@MainActor @Observable final class AvatarPaneFakeHost: AvatarPaneHost {
   var messages: [TranscriptMessage] = []
   var active: String?
+  var epoch = AvatarReadEpoch()
   @ObservationIgnored var submitted: [String] = []
   @ObservationIgnored var cancels = 0
   @ObservationIgnored var following = false
   @ObservationIgnored var refreshes = 0
+  /// Whether a read of the pane lands.
+  @ObservationIgnored var refreshLands = true
   @ObservationIgnored var refusal: (any Error)?
+  // What the watch relay asks of it besides (`WatchRelayTests`).
+  var online = true
+  var permission: PermissionRequest?
+  @ObservationIgnored var answers: [String] = []
+  @ObservationIgnored var avatarSession: AvatarPaneSession?
 
   func transcript(of paneId: String) -> [TranscriptMessage] { messages }
   func activePrompt(of paneId: String) -> String? { active }
-  func refresh(_ paneId: String) async { refreshes += 1 }
+  func readEpoch(of paneId: String) -> AvatarReadEpoch { epoch }
+  func refresh(_ paneId: String) async -> Bool {
+    refreshes += 1
+    if holdRefreshes { await withCheckedContinuation { held.append($0) } }
+    return refreshLands
+  }
+  /// Reads that wait to be released one by one, to land in the order a test chooses.
+  @ObservationIgnored var holdRefreshes = false
+  @ObservationIgnored var held: [CheckedContinuation<Void, Never>] = []
   func submit(_ text: String, to paneId: String) async throws {
     if let refusal { throw refusal }
     submitted.append(text)
@@ -37,7 +53,7 @@ private struct Refused: LocalizedError {
 }
 
 @MainActor private final class Bench {
-  let host = FakeHost()
+  let host = AvatarPaneFakeHost()
   let audio = FakeAudio()
   let recognizer = LoopFakeRecognizer()
   let voice = FakeVoice()
@@ -50,14 +66,12 @@ private struct Refused: LocalizedError {
   var replies: [AvatarReplyUpdate] = []
 
   init(speakReplies: Bool = false, history: [TranscriptMessage] = []) {
-    let suite = "avatar-pane-\(UUID().uuidString)"
-    defaults = UserDefaults(suiteName: suite) ?? .standard
-    defaults.removePersistentDomain(forName: suite)
+    defaults = scratchDefaults("avatar-pane")
     defaults.set(speakReplies, forKey: "soyeht.avatar.speak.w")
     host.messages = history
     let (audio, recognizer, voice, activity, box) = (audio, recognizer, voice, activity, box)
     session = AvatarPaneSession(
-      paneId: "p", workspaceId: "w", host: host, stage: nil, preferences: defaults,
+      paneId: "p", workspaceId: "w", avatarId: "a1", host: host, stage: nil, preferences: defaults,
       makeLoop: {
         let made = VoiceLoopController(
           audio: audio, recognizer: { recognizer }, synthesizer: voice, activity: activity)
@@ -111,7 +125,7 @@ private struct Refused: LocalizedError {
   bench.session.speakReplies = true
   bench.session.setStageShown(true)
   try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
-  bench.say("A new reply to read.", id: "new")
+  bench.say("A new reply to read.", id: "m1")
   try await bench.eventually { bench.audio.played.count == 1 }
   #expect(await bench.voice.spoken == ["A new reply to read."])
   #expect(bench.defaults.bool(forKey: "soyeht.avatar.speak.w"))
@@ -136,12 +150,7 @@ private struct Refused: LocalizedError {
 }
 
 @MainActor @Test func aReplyThatIsCancelledCancelsTheTurnAndNoLateWordOfItIsSpoken() async throws {
-  let bench = Bench()
-  bench.session.toggleVoice()
-  try await bench.eventually { bench.audio.startCount == 1 }
-  bench.host.active = "p1"
-  bench.say("The first words are these. And a", complete: false)
-  try await bench.eventually { bench.audio.played.count == 1 }
+  let bench = try await Bench.talkingInATurn()
 
   bench.loop?.onCancelReply?()
   #expect(bench.host.cancels == 1)
@@ -177,9 +186,7 @@ private struct Refused: LocalizedError {
 }
 
 @MainActor @Test func aTypedTurnThatEndsWithNothingToSayEndsTheFaceThinking() async throws {
-  let bench = Bench(speakReplies: true)
-  bench.session.setStageShown(true)
-  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  let bench = try await Bench.reading()
   #expect(bench.session.state == .idle)
   bench.host.active = "p1"
   try await bench.eventually { bench.session.state == .thinking }
@@ -207,4 +214,355 @@ private struct Refused: LocalizedError {
   #expect(await voice.spoken == ["Hello there, friend.", "How are you?"])
   loop.stop()
   #expect(!audio.started)
+}
+
+@MainActor @Test func whatTheAgentSaidWhileTheConnectionWasAwayIsHistoryAndNotSpoken() async throws
+{
+  let bench = try await Bench.reading()
+  bench.say("Said before the connection was lost.", id: "m1")
+  try await bench.eventually { bench.audio.played.count == 1 }
+  bench.audio.finishPlayback()
+
+  // The connection is lost and comes back: the read brings a reply that finished meanwhile.
+  bench.host.messages.append(transcriptMessage("m2", "Finished while away."))
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.refreshes >= 2 }
+  try await Task.sleep(for: .milliseconds(150))
+  #expect(bench.audio.played.count == 1)
+
+  bench.say("Said now, with the connection back.", id: "m3")
+  try await bench.eventually { bench.audio.played.count == 2 }
+  #expect(await bench.voice.spoken.last == "Said now, with the connection back.")
+}
+
+@MainActor @Test func aClosedSessionStaysClosedWhenItsStageDisappearsAfterwards() async throws {
+  let bench = try await Bench.reading()
+  bench.session.close()
+  try await bench.eventually { !bench.audio.started }
+  // The phone's stage goes away after the pane's session was closed: nothing starts again.
+  bench.session.setStageShown(false)
+  bench.session.setStageShown(true)
+  bench.session.toggleVoice()
+  try await Task.sleep(for: .milliseconds(150))
+  #expect(!bench.session.voiceOn)
+  #expect(!bench.audio.started)
+  #expect(bench.audio.playbackOnlyCount == 1 && bench.audio.startCount == 0)
+  #expect(!bench.host.following)
+}
+
+@MainActor @Test func aSessionDoesNotOutliveTheAvatarOrTheChiefPaneItWasMadeFor() throws {
+  let client = EngineClient(socket: "/tmp/sn-avatar-panes/engine.sock")
+  func pane(role: AgentPaneRole) -> Pane {
+    Pane(
+      paneId: "p", workspaceId: "w", name: "Ada", cwd: "/tmp", mode: .agent, state: .idle,
+      source: .protocol, confidence: 1, phrase: "", generation: 1, cols: 80, rows: 24,
+      record: true,
+      agent: AgentSession(
+        harness: "claude", version: "1", fingerprint: "f", options: [], authMethods: [],
+        queue: [], draft: false, role: role))
+  }
+  func bind(_ avatarId: String, revision: String) {
+    client.avatars.load(
+      AvatarListResult(
+        avatars: [],
+        bindings: [
+          AvatarBinding(
+            workspaceId: "w", avatarId: avatarId, harness: "claude", persona: "", revision: revision
+          )
+        ]))
+  }
+  let chief = pane(role: .chief)
+  client.panes = [chief]
+  bind("a1", revision: "1")
+  let first = try #require(client.avatarPanes.session(for: chief, in: client))
+  #expect(client.avatarPanes.session(for: chief, in: client) === first)
+
+  // Another avatar: the old session is closed and a new one is made.
+  bind("a2", revision: "2")
+  client.avatarPanes.settle(in: client)
+  let second = try #require(client.avatarPanes.session(for: chief, in: client))
+  #expect(second !== first && second.avatarId == "a2")
+
+  // A pane that is no longer the chief is no avatar pane: nothing is kept for it.
+  client.panes = [pane(role: .worker)]
+  client.avatarPanes.settle(in: client)
+  #expect(client.avatarPanes.session(for: pane(role: .worker), in: client) == nil)
+}
+
+extension Bench {
+  /// Reading the replies aloud with the stage shown: the loop that only speaks has started.
+  fileprivate static func reading() async throws -> Bench {
+    let bench = Bench(speakReplies: true)
+    bench.session.setStageShown(true)
+    try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+    return bench
+  }
+
+  /// The person talks, the agent is in a turn, and its reply has begun to be spoken.
+  fileprivate static func talkingInATurn(reading: Bool = false) async throws -> Bench {
+    let bench = Bench(speakReplies: reading)
+    bench.session.setStageShown(reading)
+    bench.session.toggleVoice()
+    try await bench.eventually { bench.audio.startCount == 1 }
+    bench.host.active = "p1"
+    bench.say("The first words are these. And a", complete: false)
+    try await bench.eventually { bench.audio.played.count == 1 }
+    return bench
+  }
+
+  /// Lets every sentence that plays end, until nothing more starts for a while.
+  fileprivate func playEverything() async throws {
+    for _ in 0..<60 {
+      audio.finishPlayback()
+      try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+}
+
+@MainActor @Test func aReplyBeingSpokenWhenTheConnectionDroppedGoesOnAndOneThatBeganAwayIsHistory()
+  async throws
+{
+  let bench = try await Bench.reading()
+  bench.say("The first words are these. And a", complete: false)
+  try await bench.eventually { bench.audio.played.count == 1 }
+  // The connection drops and begins again while the voice is in the reply: the read brings the
+  // rest of it, and another reply that began and ended while nobody was connected.
+  bench.say("The first words are these. And a late sentence. Then the end.", complete: true)
+  bench.host.messages.append(transcriptMessage("m2", "Finished while away."))
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.refreshes >= 2 }
+  try await bench.playEverything()
+  let spoken = await bench.voice.spoken
+  #expect(spoken.first == "The first words are these.")
+  #expect(spoken.contains { $0.contains("late sentence") })
+  #expect(!spoken.contains { $0.contains("Finished while away") })
+  // The relay is told of it all the same: the voice is not the only one that wants the replies.
+  #expect(bench.replies.map(\.markdown).contains("Finished while away."))
+}
+
+@MainActor @Test func aTurnCancelledBeforeTheConnectionDroppedStaysCancelled() async throws {
+  let bench = try await Bench.talkingInATurn()
+  bench.loop?.onCancelReply?()
+  bench.audio.finishPlayback()
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.refreshes >= 2 }
+  try await bench.theCancelledTurnGoesOnAndTheNextIsSpoken()
+}
+
+extension Bench {
+  /// The agent goes on with the turn that was cancelled: nothing of it is spoken, and the turn
+  /// that follows it is.
+  fileprivate func theCancelledTurnGoesOnAndTheNextIsSpoken() async throws {
+    say("Another message of the cancelled turn.", id: "m2")
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(await voice.spoken == ["The first words are these."])
+    host.active = "p2"
+    say("The next turn.", id: "m3")
+    try await eventually { audio.played.count == 2 }
+  }
+}
+
+@MainActor @Test func aReadThatDoesNotLandIsAskedForAgainWhenThePaneHasNewsAndNotWithoutEnd()
+  async throws
+{
+  let bench = Bench(speakReplies: true)
+  bench.host.refreshLands = false
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  // The pane has news: the read is asked for again, a few times and not without end.
+  for turn in 0..<8 {
+    bench.host.active = turn.isMultiple(of: 2) ? "p1" : nil
+    try await Task.sleep(for: .milliseconds(30))
+  }
+  let asked = bench.host.refreshes
+  #expect(asked <= ClientPolicy.capsFollowedReadTries + 1, "the relay and the voice each ask first")
+  for turn in 0..<4 {
+    bench.host.active = turn.isMultiple(of: 2) ? "p3" : nil
+    try await Task.sleep(for: .milliseconds(30))
+  }
+  #expect(bench.host.refreshes == asked, "and no more")
+  // The connection begins again: the read is asked for, and this one lands.
+  bench.host.refreshLands = true
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.refreshes > asked }
+  bench.say("Now.", id: "m1")
+  try await bench.eventually { bench.audio.played.count == 1 }
+}
+
+@MainActor @Test
+func aSessionTheEngineLoadsAgainChangesTheEpochOfItsPaneAloneAndAConnectionThatOfEveryPane() throws
+{
+  let client = EngineClient(socket: "/tmp/sn-avatar-epoch/engine.sock")
+  let started = try JSONDecoder().decode(
+    JsonValue.self,
+    from: Data(
+      """
+      {"eventId": "9", "at": "2026-12-05T10:00:00Z", "paneId": "p", "harness": "claude",
+       "version": "1", "sessionId": "s2", "generation": 2, "options": []}
+      """.utf8))
+  let before = (client.agentReadEpoch(of: "p"), client.agentReadEpoch(of: "q"))
+  try client.applyAgentEvent(.paneSessionStarted, started)
+  #expect(client.agentReadEpoch(of: "p").replays != before.0.replays)
+  #expect(client.agentReadEpoch(of: "q") == before.1)
+  // A connection that begins changes the epoch of every pane, and no pane's replays.
+  let loaded = client.agentReadEpoch(of: "p")
+  client.connectionRevision &+= 1
+  #expect(client.agentReadEpoch(of: "p").connection != loaded.connection)
+  #expect(client.agentReadEpoch(of: "p").replays == loaded.replays)
+  #expect(client.agentReadEpoch(of: "q").connection != before.1.connection)
+}
+
+/// A reply was said, the pane is read for a connection that began (A) and, before it lands, its
+/// session is loaded again (B). The reads land in the order `order` gives, and the replay is
+/// stored by the time the read B lands.
+@MainActor private func replayBetweenTwoReads(landing order: [Int]) async throws {
+  let bench = try await Bench.reading()
+  bench.say("Said before.", id: "m1")
+  try await bench.eventually { bench.audio.played.count == 1 }
+  bench.audio.finishPlayback()
+  bench.host.holdRefreshes = true
+  let before = bench.host.refreshes
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.held.count == 1 }
+  bench.host.epoch.replays += 1
+  try await bench.eventually { bench.host.held.count == 2 }
+  #expect(bench.host.refreshes == before + 2)
+  let replay = [
+    transcriptMessage("m10", "Said before."), transcriptMessage("m11", "Said before too."),
+  ]
+  for index in order {
+    if index == 1 { bench.host.messages = replay }
+    bench.host.held[index].resume()
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  try await bench.playEverything()
+  #expect(await bench.voice.spoken == ["Said before."])
+  #expect(bench.replies.map(\.markdown) == ["Said before."])
+  bench.say("Now.", id: "m12")
+  try await bench.eventually { bench.audio.played.count == 2 }
+}
+
+@MainActor @Test func aReadAskedBeforeASessionReplayAndLandingAfterItIsNotTheReadOfTheReplay()
+  async throws
+{
+  try await replayBetweenTwoReads(landing: [0, 1])
+}
+
+@MainActor @Test func aReadAskedBeforeASessionReplayAndLandingAfterItsReadChangesNothing()
+  async throws
+{
+  try await replayBetweenTwoReads(landing: [1, 0])
+}
+
+@MainActor @Test func aVoiceThatBeganWhileItsReadWasLostMakesWhatThePaneHeldHistoryWhenAReadLands()
+  async throws
+{
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  // A reply is under way before the voice begins.
+  bench.say("First part.", complete: false)
+  bench.host.holdRefreshes = true
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.host.held.count == 1 }
+  // The pane is read again before that read lands: it is dropped, and the voice starts all the same.
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.held.count == 2 }
+  bench.host.held[0].resume()
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  // The reply goes on while the read that lands is on its way: it is still history for the voice.
+  bench.say("First part. Second part.", complete: true)
+  bench.host.held[1].resume()
+  try await bench.playEverything()
+  #expect(await bench.voice.spoken.isEmpty, "what the pane held when the voice began is not for it")
+}
+
+@MainActor @Test func aVoiceThatBeganOnACurrentPaneWhoseReadFailedTakesWhatItHeldAsHistory()
+  async throws
+{
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  bench.say("First part.", complete: false)
+  bench.host.refreshLands = false
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  bench.say("First part. Second part.", complete: true)
+  try await bench.playEverything()
+  #expect(await bench.voice.spoken.isEmpty, "a reply under way when the voice began is not for it")
+}
+
+@MainActor @Test func aRetryOfTheReadOfAVoiceThatBeganDoesNotCutAReplyThatIsForIt() async throws {
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  bench.host.holdRefreshes = true
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.host.held.count == 1 }
+  // The read of the voice that began fails, and the retry waits to land.
+  bench.host.refreshLands = false
+  bench.host.held[0].resume()
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  bench.host.active = "p1"
+  try await bench.eventually { bench.host.held.count == 2 }
+  // A reply begins after the voice did, and the retry lands in the middle of it.
+  bench.say("The first sentence here. And", complete: false)
+  try await bench.eventually { bench.audio.played.count == 1 }
+  bench.host.refreshLands = true
+  bench.host.held[1].resume()
+  try await Task.sleep(for: .milliseconds(50))
+  bench.say("The first sentence here. And the end.", complete: true)
+  try await bench.playEverything()
+  let spoken = await bench.voice.spoken
+  #expect(
+    spoken.contains { $0.contains("the end") }, "the voice goes on with a reply that is for it")
+}
+
+@MainActor @Test func aVoiceThatEndsBeforeItsReadIsAskedForAsksNothingAndLeavesNothingPending()
+  async throws
+{
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  let reads = bench.host.refreshes
+  // On, then off, before the work that begins the voice runs.
+  bench.session.setStageShown(true)
+  bench.session.setStageShown(false)
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(bench.host.refreshes == reads && !bench.session.voiceStartPending)
+  #expect(bench.audio.playbackOnlyCount == 0)
+}
+
+@MainActor @Test func aSessionClosedWhileItsVoiceWaitsForItsReadLeavesNothingPending() async throws
+{
+  let bench = Bench(speakReplies: true)
+  try await bench.eventually { bench.host.refreshes >= 1 }
+  bench.host.holdRefreshes = true
+  bench.host.epoch.connection += 1
+  try await bench.eventually { bench.host.held.count == 1 }
+  bench.session.setStageShown(true)
+  try await bench.eventually { bench.host.held.count == 2 }
+  #expect(bench.session.voiceStartPending)
+  bench.session.close()
+  #expect(!bench.session.voiceStartPending)
+}
+
+@MainActor @Test func aCancelledTurnStaysCancelledWhenTheMicOffBeginsAVoiceInTheSameTurn()
+  async throws
+{
+  let bench = try await Bench.talkingInATurn(reading: true)
+  bench.loop?.onCancelReply?()
+  bench.audio.finishPlayback()
+  // The microphone goes off while p1 is still active: the voice that only reads begins.
+  bench.session.toggleVoice()
+  try await bench.eventually { bench.audio.playbackOnlyCount == 1 }
+  try await bench.theCancelledTurnGoesOnAndTheNextIsSpoken()
+}
+
+@MainActor @Test func aVoiceTurnedOnOffAndOnBeforeItsFirstReadReturnsStartsOneLoop() async throws {
+  let bench = Bench()
+  bench.host.holdRefreshes = true
+  for _ in 0..<3 { bench.session.toggleVoice() }
+  try await bench.eventually { !bench.host.held.isEmpty }
+  try await Task.sleep(for: .milliseconds(50))
+  for read in bench.host.held { read.resume() }
+  try await bench.eventually { bench.audio.startCount >= 1 }
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(bench.audio.startCount == 1, "the loop the voice replaced does not start")
 }

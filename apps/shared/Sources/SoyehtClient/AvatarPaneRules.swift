@@ -27,6 +27,13 @@ public enum AvatarPaneRule {
     }
   }
 
+  /// Which of the voice loop's modes the pane wants: the microphone open (a conversation by
+  /// voice), the speaker alone (replies read aloud while the person types), or none. Voice
+  /// outranks reading aloud, and a stage that is not shown is muted.
+  public static func mode(voiceOn: Bool, speakReplies: Bool, stageShown: Bool) -> AvatarPaneMode {
+    voiceOn ? .listening : (speakReplies && stageShown ? .speaking : .off)
+  }
+
   /// The words that go to the agent for a turn the person spoke. When the person talked over a
   /// reply, the agent is told how much of it was heard, as the ADR asks: what was said after
   /// that was not.
@@ -38,6 +45,10 @@ public enum AvatarPaneRule {
       : "(I spoke over your last reply. I heard only: \"\(heard)\")"
     return note + "\n" + turn.text
   }
+}
+
+public enum AvatarPaneMode: String, Sendable {
+  case off, speaking, listening
 }
 
 /// One message of the avatar as it grows: the shape a pane gives a voice loop, and a relay that
@@ -58,7 +69,8 @@ public struct AvatarReplyUpdate: Equatable, Sendable {
 /// The replies of the agent in a pane's transcript, as the updates that came since the last look.
 /// A message is a reply when the agent wrote it to the person: not a thought, a tool call, another
 /// agent's message or a subagent's. What the transcript held when the diff was made is history and
-/// is not reported again.
+/// is not reported again, and neither is a reply first seen from before the newest message the diff
+/// had seen: an earlier page merged in front ("Load earlier") is older than what is happening now.
 public struct AvatarReplyDiff: Sendable {
   private struct Seen: Equatable {
     let bytes: Int
@@ -66,16 +78,34 @@ public struct AvatarReplyDiff: Sendable {
   }
 
   private var seen: [String: Seen] = [:]
+  /// The highest `seq` of any message seen so far; nil until one has been (the engine's first
+  /// `seq` is 0, so a number cannot stand for "nothing").
+  private var newest: UInt64?
 
   public init(history: [TranscriptMessage] = []) {
-    for message in history where Self.isReply(message) {
-      seen[message.localId] = Seen(bytes: message.text.utf8.count, final: message.complete)
+    for message in history {
+      newest = Self.higher(newest, Self.seq(of: message))
+      if Self.isReply(message) {
+        seen[message.localId] = Seen(bytes: message.text.utf8.count, final: message.complete)
+      }
     }
   }
 
   static func isReply(_ message: TranscriptMessage) -> Bool {
     message.role == .assistant && message.kind == .message && message.subagentId == nil
   }
+
+  private static func seq(of message: TranscriptMessage) -> UInt64? { UInt64(message.seq) }
+
+  private static func higher(_ one: UInt64?, _ other: UInt64?) -> UInt64? {
+    switch (one, other) {
+    case (let one?, let other?): max(one, other)
+    default: one ?? other
+    }
+  }
+
+  /// Whether the reply `id` was seen before: a pane read again holds replies it had not.
+  func knows(_ id: String) -> Bool { seen[id] != nil }
 
   /// The ids of the replies in `messages`.
   static func replyIds(in messages: [TranscriptMessage]) -> [String] {
@@ -85,10 +115,17 @@ public struct AvatarReplyDiff: Sendable {
   /// The replies that grew or finished since the last call, oldest first.
   public mutating func updates(from messages: [TranscriptMessage]) -> [AvatarReplyUpdate] {
     var changed: [AvatarReplyUpdate] = []
-    for message in messages where Self.isReply(message) {
+    let before = newest
+    for message in messages {
+      let seq = Self.seq(of: message)
+      newest = Self.higher(newest, seq)
+      guard Self.isReply(message) else { continue }
       let now = Seen(bytes: message.text.utf8.count, final: message.complete)
-      guard seen[message.localId] != now else { continue }
+      let known = seen[message.localId]
+      guard known != now else { continue }
       seen[message.localId] = now
+      // First seen, but older than what was already there: history, not news.
+      if known == nil, let seq, let before, seq <= before { continue }
       guard now.bytes > 0 else { continue }
       changed.append(
         AvatarReplyUpdate(id: message.localId, markdown: message.text, final: message.complete))
@@ -107,10 +144,17 @@ public struct AvatarSpeechGate: Sendable {
 
   public init() {}
 
-  /// The voice begins: what the transcript holds is not said.
+  /// The voice begins: what the transcript holds is not said. A cancelled turn stays cancelled
+  /// until the agent has left it, a voice that began in between included (`admits` forgets it).
   public mutating func begin(over messages: [TranscriptMessage]) {
     skipped.formUnion(AvatarReplyDiff.replyIds(in: messages))
-    cancelledPrompt = nil
+  }
+
+  /// The pane was read again (a connection began, a session started): the replies it holds that
+  /// `diff` had not seen are history, whatever they say, and are not spoken. A reply the voice was
+  /// speaking stays in, and so does a cancellation: the voice goes on with what it knew.
+  mutating func skipUnknown(in messages: [TranscriptMessage], to diff: AvatarReplyDiff) {
+    skipped.formUnion(AvatarReplyDiff.replyIds(in: messages).filter { !diff.knows($0) })
   }
 
   /// The reply was cancelled while the agent ran `activePrompt` (nil when it had finished).

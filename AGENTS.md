@@ -23,7 +23,8 @@ Each layer depends only on the layers listed above it.
    Soyeht dependencies and no IO or async runtime.
    `engine/soyeht-platform` sits at the same level: the operating-system seams
    (the local endpoint, owner-only files, process launch and termination, the user's
-   identity, the native data directory, the structured log line, the limit of open files). It has no Soyeht dependencies, and these system
+   identity, whether what the account started outlives its last session, the native data directory,
+   the structured log line, the limit of open files). It has no Soyeht dependencies, and these system
    calls live there (ADR 0086). It also holds `hold_cost`, an accounting facility like `log`
    and not an operating-system seam: the time a hold of the engine's Core lock spent on
    statements, segment files and the file port (ADR 0147). A crate above it may keep a `cfg` module for a concern
@@ -65,25 +66,48 @@ Each layer depends only on the layers listed above it.
      (kept in an owner-only file per provider and address, never on a command line), the frame spec and the
      deterministic check of an edited frame. It depends on `soyeht-platform` and
      `soyeht-process`; `soyeht-cli` (`soyeht avatar frame` and `check`) uses it.
+   - `soyeht-onnx-runtime`: the ONNX Runtime as the person's own file, in one place (ADR 0166,
+     section 8): the pins of each system (`scripts/third_party/onnxruntime.json`: Microsoft's wheel on
+     the Python Package Index, and the library, license and notices taken out of it, each with its
+     size and SHA-256), the opt-in install, and the load (the library is checked against its pin once
+     for the process, immediately before it is first loaded, in a folder that holds only the pinned
+     files, loaded through the file that was hashed with its system needs opened first, through
+     `soyeht_platform::library`, and handed to `ort` with `load-dynamic`; a refusal says its cause). It depends on the foundation
+     only; `soyeht-avatar-build` and the desktop's `soyeht-voice-models` use it, so the runtime sits
+     in one folder (`<models>/onnxruntime-<version>`) that both read, and no other crate pins,
+     downloads or loads it.
+   - `soyeht-avatar-build`: the avatar build (ADR 0166, slice 9b, `docs/avatar-build.md`): the
+     face landmarks through the ONNX runtime (`soyeht-onnx-runtime`; the two models are
+     installed on request, pinned by commit and SHA-256), the places of this face derived from
+     them, the frames composited over the source, the mouth mesh and the package writer, which
+     loads what it wrote with the loader of `soyeht-avatar`. It depends on the foundation, on
+     `soyeht-avatar` (the one block that depends on another, since it writes that crate's format),
+     on `soyeht-image` (its PNG decoder) and on `soyeht-onnx-runtime`;
+     only `soyeht-cli`'s second program, `soyeht-avatar-build`, uses it: it is the one program that
+     loads the ONNX Runtime (a library the person installs) and, on a Mac, the one that carries the
+     `disable-library-validation` entitlement (ADR 0120); `soyeht` runs it as a sibling, as does the
+     engine, so neither links or loads the runtime.
    - `soyeht-service`: the service seam (ADR 0114), which renders and registers the launchd
      agent, systemd user unit or Task Scheduler task that starts the engine and the supervisor
      at login. Only the command line uses it; the engine does not register itself, and the Mac app
      registers the services by running the `soyeht` command line it carries in its bundle (ADR 0120).
 4. `engine/soyeht-engine`: assembles the crates above behind one local socket
-   and WebSocket API. The `soyeht-cli` binary uses protocol, platform, service and image
-   (its tests also use ptyd, store and avatar); the `soyeht-mcp` binary uses protocol, platform
+   and WebSocket API. The `soyeht-cli` crate has two programs: `soyeht` uses protocol, platform, process, service and
+   image, and `soyeht-avatar-build` uses avatar-build (its tests also use ptyd, store and avatar); the `soyeht-mcp` binary uses protocol, platform
    and skills. Neither depends on the engine crate.
 5. `apps/shared` (`SoyehtClient`): the shared Swift client. It holds the engine
    client, replicas, presentation policies, layout math and the theme. Put logic
    here so `swift test --package-path apps/shared` covers it. The package has a second, small
    target, `SoyehtAvatarRaster`: the avatar's per-pixel code (`docs/avatar-runtime.md`), compiled
    optimised in a debug build too, which the targets above it use by `package` access and which has
-   no Soyeht dependency. Two more targets sit below `SoyehtClient` so that a watch app can link
+   no Soyeht dependency. Three more targets sit below `SoyehtClient` so that a watch app can link
    them without it: `SoyehtAvatar` (the avatar runtime, renderer and stage, over
-   `SoyehtAvatarRaster`) and `SoyehtVoice` (the voice loop's rules, the speech protocols and the
-   Markdown reply parser, over `SoyehtProtocol`). Neither depends on SwiftTerm, the speech
-   framework or a view of the client, `SoyehtClient` re-exports both, and `scripts/check_watchos.sh`
-   (step `swift:watchos-build`) builds them for the watchOS SDK in `arm64` and `arm64_32`.
+   `SoyehtAvatarRaster`), `SoyehtVoice` (the voice loop's rules, the speech protocols and the
+   Markdown reply parser, over `SoyehtProtocol`) and `SoyehtWatchRelay` (the rules of what the
+   phone and the watch say to each other, `docs/contracts/21-watch-relay.md`, over `SoyehtProtocol`
+   and `SoyehtVoice`). None depends on SwiftTerm, the speech framework or a view of the client,
+   `SoyehtClient` re-exports them, and `scripts/check_watchos.sh` (step `swift:watchos-build`)
+   builds them for the watchOS SDK in `arm64` and `arm64_32`.
    `apps/dictation` (`SoyehtDictation`) is a second package on top of it: the
    dictation engines and the text-to-speech providers that need third-party
    dependencies (Nemotron, Kokoro), and the catalogues of both
@@ -105,10 +129,24 @@ Each layer depends only on the layers listed above it.
    Android core uses; and the web host the engine's agents
    read a web pane through), `soyeht-webview` the system web view (WebKitGTK on Linux, loaded at
    run time, ADR 0110; WebView2 on Windows, ADR 0124; no Soyeht dependency), `soyeht-voice` the
-   pure rules of the voice loop (ADR 0166, contract 20: the turn machine, the speech text, the
-   sentence chunker, the reply feed and the heard part, no audio, no clock and no model; the
-   speech text reads the shared Markdown parser, which is `soyeht-client`'s, so the crate sits
-   on it), `soyeht-desktop` the views, and its `theme` module holds the palettes and tokens generated from
+   voice loop (ADR 0166, contract 20): the pure rules (the turn machine, the speech text, the
+   sentence chunker, the reply feed, the heard part, the avatar pane's rules and its `Conversation` over
+   the `VoiceSession` seam: the face, the mode, the replies of a transcript, which are spoken; and the
+   front end that frames the microphone for the models; the speech text reads the shared Markdown parser,
+   which is `soyeht-client`'s, so the crate sits on it, and `soyeht-desktop` depends on it for the avatar
+   pane) and the loop that drives them, which reaches the microphone, the
+   speaker, the recognizer and the voice only through its own traits, with no audio, no model
+   and no device of its own. `soyeht-voice-audio` implements the microphone and the speaker with
+   cpal (the one crate that talks to the system's audio); `soyeht-voice-models` implements the
+   voice-activity and end-of-turn models, Whisper and Kokoro on the ONNX Runtime, which is
+   `soyeht-onnx-runtime`'s (loaded at run time from a file the person installs with the models; its
+   folder is the one the avatar build reads), and the pinned, checked, opt-in download of those
+   files (through `soyeht-process`'s `curl` and into the folder the caller names);
+   `soyeht-voice-providers` is the catalogue of what listens and what speaks (those two models and the
+   cloud adapters over the OpenAI-compatible audio endpoints, with the person's own key kept in an
+   owner-only file) behind the loop's recognizer and voice traits. `soyeht-desktop` the views (and, in its
+   `voice_session`, the one place that makes the voice loop's session from those crates: the devices, the models
+   and the providers of an avatar's binding, built on the loop's own thread), and its `theme` module holds the palettes and tokens generated from
    `contracts/design-tokens.json`, the same source the Swift side is generated from. Two small
    crates of ours stand in for dependencies of GPUI whose licenses a product may not ship
    (ADR 0149): `crates/ztracing` for Zed's GPL-3.0 crate of that name, and
@@ -188,7 +226,9 @@ ADR when you change a boundary.
   tests of `soyeht-protocol`, the desktop, Android core and TypeScript tests, and the library tests
   of an engine crate that reads it; the other engine integration tests run after the merge.
 - The rules the Mac, iOS and desktop clients share are `x-clientPolicy` in `protocol.json`:
-  request, greeting and reconnect timings, the Mac client's apply slice, the web read's settle poll
+  request, greeting and reconnect timings, the values of the `ssh` route to a remote machine
+  (`remote`, contract 22; `contracts/vectors/ssh-route.json` holds its cases), the Mac client's apply
+  slice, the web read's settle poll
   and deadline share, the terminal input chunk, the `caps` (waiting messages read, links found in one
   text, pages of a model catalogue, tool calls the ticker lists, the bytes the client's backlog of
   unapplied frames may hold, the requests it lets wait for the engine at once and the deadline windows
@@ -434,8 +474,8 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   from the changed paths (the plan is the top of the log), format, lint, a build and the
   tests: `cargo test --lib --bins` of the engine crates changed and the crates that depend on
   them, the whole `cargo test` of the desktop (its `tests/` directories included),
-  `swift format lint` and `swift build` of `apps/shared`, the watchOS build of its avatar and
-  voice targets (`swift:watchos-build`), the Swift tests that read
+  `swift format lint` and `swift build` of `apps/shared`, the watchOS build of its avatar,
+  voice and watch relay targets (`swift:watchos-build`), the Swift tests that read
   `contracts/vectors/` and the `protocol-vectors` program (`swift:test-shared-changed`, area
   `swift_vectors`: a vector file or `apps/shared` or `contracts/swift` selects it), the
   integration tests of `soyeht-protocol` that read a vector (`engine:test-fast`), and TypeScript. The e2e suites

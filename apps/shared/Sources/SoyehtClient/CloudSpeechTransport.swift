@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 
 /// How the cloud speech providers talk to the network, so a test can answer in place of a
 /// provider.
@@ -14,14 +15,14 @@ public protocol SpeechHTTPTransport: Sendable {
 /// It owns one session for its life and closes it when it goes away.
 public final class URLSessionSpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
   /// A speech answer is a few megabytes; a transcript is a few kilobytes.
-  static let maximumResponseBytes = 16 << 20
+  static let maximumResponseBytes = ClientPolicy.voiceCloudMaxResponseBytes
   /// The deadline of a request, its upload and its answer, from start to end, is `baseSeconds`
   /// plus one second for every `uploadBytesPerSecond` of the body (an uplink of 64 KiB/s, about
   /// half a megabit, is assumed at the least), and never more than `ceilingSeconds`. A ten-minute
   /// recording is about 19 MB and so gets about seven minutes; a text, two.
-  static let baseSeconds: TimeInterval = 120
-  static let uploadBytesPerSecond = 64 << 10
-  static let ceilingSeconds: TimeInterval = 3_600
+  static let baseSeconds = TimeInterval(ClientPolicy.voiceCloudDeadlineBaseSeconds)
+  static let uploadBytesPerSecond = ClientPolicy.voiceCloudUploadBytesPerSecond
+  static let ceilingSeconds = TimeInterval(ClientPolicy.voiceCloudDeadlineCeilingSeconds)
 
   static func deadline(
     forBodyBytes bytes: Int, baseSeconds: TimeInterval = URLSessionSpeechTransport.baseSeconds
@@ -29,7 +30,7 @@ public final class URLSessionSpeechTransport: SpeechHTTPTransport, @unchecked Se
     min(ceilingSeconds, baseSeconds + Double(bytes) / Double(uploadBytesPerSecond))
   }
   /// How long the connection may be silent.
-  static let idleSeconds: TimeInterval = 60
+  static let idleSeconds = TimeInterval(ClientPolicy.voiceCloudIdleSeconds)
 
   private let session: URLSession
   private let maximumResponseBytes: Int

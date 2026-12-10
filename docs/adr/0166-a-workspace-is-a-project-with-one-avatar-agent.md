@@ -1,7 +1,7 @@
 # ADR 0166: A workspace is a project with one avatar agent
 
 - Status: proposed, and being built by slices (slices 1, 3, 6 and 13 are merged, slice 2 is in review,
-  the others are not started). The owner decided on 2026-11-14 that it is required for 0.1.0
+  slice 9b part 1, the build in Rust, is in review, the others are not started). The owner decided on 2026-11-14 that it is required for 0.1.0
 - Date: 2026-11-14; revised 2026-11-15 with the owner's decisions on the image model (see "Owner
   decisions") and the lab's measurements; slice 2 (this change) added `project.folder.create`, which the
   folder flow needs and the text below did not name, and chose the persona channel by measurement; slice 1 (PR #265) moved the build call, the package read, the
@@ -466,14 +466,14 @@ unverified.
 | Qwen-Image-Edit and Qwen-Image-Edit-2509 | Apache-2.0 (model cards read 2026-11-14) | A catalogue entry. The weights are never bundled; they run on the person's or their provider's machine. |
 | **Qwen-Image 2.1 (what the lab used, `qwen_image_2.1_int8_convrot`)** | Qwen Research License Agreement, release 2026-09-20 (model card and `LICENSE` read 2026-11-14): grants use, copying and modification "for non-commercial purposes only", defined as research or evaluation; commercial use needs a separate license from the vendor; recipients get a copy of the agreement and a notice; the agreement is under Chinese law | **A known point, decided by the owner on 2026-11-15**: the project's own presets, tests and build path use it (see "Owner decisions" for his reasons). Its catalogue descriptor carries the license name and flag like every other entry. The weights are never bundled. |
 | Image providers (cloud) | Their terms | Each catalogue entry shows its license name and flag; the person who builds with a cloud provider uses their own key and its terms. |
-| MediaPipe Face Landmarker and selfie multiclass models | MediaPipe code Apache-2.0 (`LICENSE` read 2026-11-14); the model files' license is from the lab notes, not re-read | Ship (the build tool, as ONNX or the original format, conversion to be confirmed). |
+| MediaPipe Face Landmarker (the BlazeFace detector and the 478-point face mesh, as ONNX files of `t9749/mediapipe-face-landmarker-onnx`, commit `5c3cc92b`) and the selfie multiclass model | MediaPipe code Apache-2.0 (`LICENSE` read 2026-11-14); the ONNX files' model card says `license: apache-2.0` and that they are tf2onnx conversions of the models inside Google's `face_landmarker.task` (read 2026-12-05); the selfie model is not used | Ship the two face networks as a download after the person's request, pinned by commit and checked by SHA-256 (`scripts/third_party/models.json`, slice 9b). The selfie model is not in the plan. |
 | NVIDIA Audio2Face-3D | SDK MIT; weights NVIDIA Open Model License (commercial allowed, to be read); NVIDIA GPU only | Not in the plan. |
 | HeadAudio, HeadTTS, three.js, three-vrm | MIT | Not in the plan. |
 | TalkingHead avatars (`brunette`, `avaturn`, `avatarsdk`) | CC BY-NC or other non-commercial | **Never ship.** `mpfb` is CC0. |
 | Live2D Cubism, OVRLipSync, Wav2Lip | Live2D's free tier excludes products that load user-made models; the others are non-commercial | Do not use. |
 | See-through (layer decomposition) | code Apache-2.0, **weights license not stated** | Not a dependency (avatar B, later). |
 | MuseTalk, LatentSync and other neural talking heads | not examined | Not tried; out of scope. |
-| `ort` (onnxruntime), `cpal`, whisper-rs | `ort` is MIT (`LICENSE-MIT` read 2026-11-14, dual-licensed); `cpal` and whisper-rs not read, to be confirmed by the notices check when added | Allowed class. |
+| `ort` (onnxruntime), `cpal`, whisper-rs | `ort` is MIT or Apache-2.0 (`LICENSE-MIT` read 2026-11-14, dual-licensed), and the ONNX Runtime it loads is MIT (slice 9b loads it at run time from the wheel the person installs, pinned and checked, never linked: Microsoft's `onnxruntime` 1.32.0 on the Python Package Index; its `LICENSE` and `ThirdPartyNotices.txt` were read on 2026-12-07); `cpal` and whisper-rs not read, to be confirmed by the notices check when added | Allowed class. |
 
 ## Risks
 
@@ -520,7 +520,7 @@ of each slice is included. A slice names its tests.
 | 5 | GPUI rasteriser and avatar stage on the desktop, frame budget on Windows | L | 5 | 3 |
 | 6 | Voice provider catalogue (Swift): `SpeechSynthesizing`, Apple TTS, OpenAI-compatible cloud STT and TTS, Kokoro CoreML (English), key vault, install flow in ADR 0083's style | L | 4 | none |
 | 7 | Voice loop (Swift): audio session with echo cancellation, Silero and Smart Turn as CoreML models (no onnxruntime), turn machine, barge-in, sentence chunker, speech text, reply feed, vectors `voice-turns.json` and `speech-text.json`, the timings and limits in `x-clientPolicy.voice`; Mac and iOS (built: `docs/contracts/20-voice-loop.md`) | L | 6 | 6 |
-| 8a | Desktop audio I/O (cpal), Silero and Smart Turn through `ort` (the ONNX files of the same versions, their own pinned commit and checksums), turn machine in Rust that passes the vectors of slice 7 and reads `x-clientPolicy.voice`, half-duplex, AEC attempt (WebRTC audio processing or speexdsp) | L | 5 | 7 vectors |
+| 8a | Desktop audio I/O (cpal), Silero and Smart Turn through `ort` (the ONNX files of the same versions, their own pinned commit and checksums), turn machine in Rust that passes the vectors of slice 7 and reads `x-clientPolicy.voice`, half-duplex, no echo cancellation (ADR 0174: the AEC attempt is not made; headphones recommended) | L | 5 | 7 vectors |
 | 8b | Desktop providers: local Whisper-class STT, Kokoro (English) TTS, cloud adapters, model install and notices | L | 5 | 8a |
 | 9a | The image catalogue (descriptor, registry, local and cloud entries, the person's own key for a cloud one, no model hard-wired), the adapters, frame spec, `soyeht avatar frame` and `check`, the `avatar-builder` skill, preset pack generation with Qwen-Image 2.1 | M | 3 | 0 |
 | 9b | `soyeht avatar build` in Rust, and the engine's side of a build (the call that starts it, the build state and failure kind, the package hash, the progress event, the ranged read of a ready package, each with its owner and its expiry, and their migration): landmarks through `ort`, the per-face regions derived from them (mouth box, ellipses, eye regions, warp regions), mouth mesh, diff rectangles, atlas, package carrying the warp regions; reproduces the lab's avatar A from its frames and builds the spike's three faces | L | 6 | 3, 9a |
@@ -573,7 +573,7 @@ ComfyUI server and on a real cloud service, are owed when the GPU host is back.
 
 Not built, and not measured: the preset pack (the GPU host was not available), the thresholds of
 the check (they are data in `frames.json` and are set from the first real outputs), and the cost
-per image of a cloud entry. `check` has no landmark test; it arrives with the build of slice 9b.
+per image of a cloud entry. `check` has no landmark test; it arrives with the build of slice 9b (now built: `check` says whether a face is found).
 Delivering the skill to the build pane is the build job's (slices 1 and 2).
 
 ## Questions for the owner
@@ -608,3 +608,99 @@ Still open. Each one is **assumed until the owner answers**, with the recommenda
   `soyeht-protocol`), a Swift runtime, a CLI command group and a skill.
 - Two implementations of the mouth and turn logic exist and are tied by vectors, the repository's rule.
 - Windows and Linux get their first audio code; the cost is the largest single unknown after the animation.
+
+## Slice 9b, part 1: what was built
+
+`soyeht avatar build`, `models` and the landmark test of `check`, in the crate `soyeht-avatar-build`
+(`docs/avatar-build.md`); the engine's side of a build (the call that starts it, its state and failure kind,
+the package hash, the progress event, the ranged read of a ready package) is part 2.
+
+- Landmarks come from two ONNX networks of the MediaPipe Face Landmarker through `ort`, which
+  loads the ONNX Runtime at run time from the file the person installs (pinned and checked, never
+  linked); the models are installed on request, pinned by commit and SHA-256. The detector, the
+  region of interest and the projection are our own code (about 250 lines). The program that loads
+  the runtime is `soyeht-avatar-build`, a second program of `soyeht-cli` beside `soyeht`, which
+  runs it as a sibling (as does the engine): on a Mac the hardened runtime refuses a library
+  another team signed unless the loading program has `disable-library-validation`, and that
+  exception (ADR 0120) is on this one program only. The runtime has one owner: the crate
+  `soyeht-onnx-runtime` holds its pins (`scripts/third_party/onnxruntime.json`), its opt-in install and
+  its verified load, and both this build and the voice models of the Windows and Linux app
+  (`soyeht-voice-models`, slice 8a) use it, so there is one install folder, one licence row in
+  `scripts/third_party/models.json` and one place that checks the library against its pin before it
+  loads.
+- The lab's hand-set constants became shares of the lips' width, the eye-to-mouth distance and the
+  height of the oval, and the avatar A comes back from its landmarks to within a few pixels
+  (`tests/lab_avatar.rs`). The mouth model has the lab's topology (221 vertices, 160, 120 and 60
+  triangles).
+- The build composites each frame over the source (the lab's method, ported: line up, match the tone,
+  take only what differs inside the region, feather), so the frames an image model redraws can be used
+  as they come. The first package of a real face showed a defect of the desktop rasteriser (a triangle
+  walked clockwise read the texels of the wrong corners, PR #304).
+- The two resting mouths are not read by the build: format 0.1 has them as parameters, not pictures.
+- Measured on avatar A and the spike's three faces: see "How good is it" in `docs/avatar-build.md`. The
+  owner's look test of the photo-like faces has not been done.
+- The format stays 0.x: the Swift and the desktop renderers and the build have now all consumed it, but
+  the engine's side of a build (part 2) and the phone's fetch have not.
+
+The converted models are one person's repository on the model host, pinned by commit; a mirror under
+the project's control is a follow-up for the owner (as for the voice models of slice 7).
+
+## Slice 9b, part 2: what was built
+
+The engine's side of a build, as the slice text lists it, each with its owner and its expiry
+(`docs/contracts/19-avatar.md` section 7): `avatar.build` (the call that starts it, for a person; an agent
+runs the program on its own folder), `Avatar.build` (the state `none`, `building`, `ready` or `failed`, the
+failure kind and the package hash and files), `avatar.build.progress` (one event for each step of the program,
+not durable), `avatar.package.read` (a range of one file of a ready package as an attachment, under the hash
+the caller read) and migration 040. A build that was running when the engine stopped is failed as
+`interrupted` when it starts again. The engine starts the `soyeht` program rather than linking the ONNX
+runtime, so a crash of the runtime is a failed build and the engine's size and test time do not grow.
+Not built: the screens that use it (slice 10), the phone's fetch of a package (slice 12) and a client that
+reads the new fields (the generated Swift and TypeScript types carry them, nothing reads them yet).
+
+## Slice 10, part 1: what was built
+
+Built: the avatar screen of a workspace on the Mac (a sheet) and on the phone and the iPad (a sheet), one
+`AvatarSettingsScreen` in `apps/shared` that both draw, over `AvatarSettingsModel`, which holds the rules
+and makes the calls. The person picks an avatar from the library (`avatar.list`, with the faces this
+device keeps), adds a picture to the library with `avatar.create` and the PNG attachment (the picture is
+scaled down to the engine's limits on the device when it exceeds them), names it (`avatar.rename`), chooses the agent, model and effort,
+how it hears (the dictation catalogue) and speaks (the voice catalogue, with a "Test voice" button that
+only plays on the speaker), and writes the persona, which starts from the suggested text of section 1.
+Save renames the avatar when its name changed and gives the workspace everything with `avatar.assign`,
+naming the revision the client holds (`stale_version` shows the engine's settings again). The Mac opens it
+from the View menu ("Avatar of This Workspace…") and from the avatar pane; the phone from the workspace's menu in the sidebar and
+from the avatar pane. Nothing is sent before Save, and the screen is offered only when the engine offers
+`avatars`.
+
+Not built: generating a face from an image model and the progress of a build (slice 9b adds the build call; the picture section is where that step sits), the desktop screen (GPUI), and the export and
+import of the library (slice 12). Not measured: the screen on a real device and with a real second voice
+provider; the iPhone layout is checked on the simulator only.
+
+## Slice 10, part 2: models and cloud providers on the screen
+
+Built, in `apps/shared`, drawn by the same screen on the Mac and the phone:
+
+- **On-device models.** A list generated from the catalogues (the dictation engines, the voices,
+  `VoiceModelCatalogue.activity` and `.endOfTurn`) of every model this device can run: Nemotron, Kokoro,
+  Silero VAD and Smart Turn. It reuses the install step of the dictation Preferences
+  (`DictationModelStatus` over `DictationModelStore`): size and license before anything happens, an
+  Install button that is the only thing that starts a download, progress, Cancel, failure with Retry, and
+  Remove. Cancel keeps the files already fetched, so Install goes on from there. The stores of the three
+  voice catalogues are one `VoiceModelStores` in the kit, and the app loads the installed ones at launch
+  (no network), so a model installed in an earlier session is found by the next avatar loop.
+- **Cloud providers.** A person adds a provider on this device: name, address, the model that hears, the
+  model that speaks, the voices, and a key (`CloudSpeechStore`). The key goes to the keychain
+  (`ProviderKeyVault`) and nowhere else: not to the engine, not to the preferences that keep the rest of the
+  configuration, not to a log. The provider joins the hearing and voice lists of the avatar screen and the
+  loop of an avatar, and not the dictation engines of the composer, so a recording never leaves the device
+  by the mic shortcut. Its test asks the provider for one answer of each thing it offers (a second of
+  silence to transcribe, one word to speak) through the transport that holds the network rules: a key only
+  over HTTPS or to this computer, no redirect followed, no provider text in an error.
+- **The pickers offer what works.** The hearing and voice lists show a provider only when it can be used
+  now: an installed and loaded model, a cloud provider with its key, Apple's speech and voices. The one
+  already chosen stays listed with what it needs, so Save says why it is blocked. A model that is missing
+  or not loaded is installed from the models list; a provider this device cannot run is not offered.
+
+Not built: editing a cloud provider (remove it and add it again), a native adapter for a provider that does
+not follow the common audio endpoints, and the same screens on Windows and Linux.

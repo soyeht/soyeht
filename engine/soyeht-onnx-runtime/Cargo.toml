@@ -1,0 +1,29 @@
+[package]
+name = "soyeht-onnx-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The runtime is loaded at run time from the file the person installs, never linked.
+ort = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+soyeht-platform = { path = "../soyeht-platform" }
+soyeht-process = { path = "../soyeht-process" }
+# Reads the runtime's library out of its wheel.
+zip.workspace = true
+# `zip` names no deflate backend; this picks the pure Rust one so the crate builds on its own.
+flate2.workspace = true
+
+[package.metadata.cargo-machete]
+ignored = ["flate2"]
+
+[dev-dependencies]
+soyeht-platform = { path = "../soyeht-platform", features = ["test-support"] }
+
+[lints]
+workspace = true

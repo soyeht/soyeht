@@ -6,6 +6,7 @@
 
 mod agent;
 mod attachments;
+mod avatar;
 mod cards;
 mod composer;
 mod copy_button;
@@ -17,12 +18,16 @@ mod editor_find;
 mod editor_preview;
 mod editor_tabs;
 mod editor_tree;
+mod form_fields;
 mod harness_menu;
 mod login_start;
 mod loop_panel;
 mod markdown;
 pub(crate) use markdown::Replies;
+mod avatar_settings;
+mod avatar_voice_sections;
 pub(crate) mod menus;
+mod option_row;
 pub(crate) mod overlay;
 mod pairing;
 mod pane;
@@ -33,6 +38,8 @@ mod preferences;
 mod prefs_harnesses;
 mod prefs_skills;
 mod prefs_usage;
+mod prefs_voice;
+mod prefs_voice_cloud;
 mod prelude;
 mod presentation;
 mod rail;
@@ -63,6 +70,7 @@ mod writing;
 
 use crate::{
     assets::Icon,
+    avatar_settings_ui::{self, OpenAvatarSettings},
     theme::{desktop, fonts, glyph, pane_layout, space, type_scale},
     workbench::Workbench,
 };
@@ -82,6 +90,7 @@ impl Render for Workbench {
         self.window.height = f32::from(window.viewport_size().height);
         self.window.width = f32::from(window.viewport_size().width);
         self.web_shown.clear();
+        crate::avatar_actions::settle_avatars(self, cx);
         menus::window_measured(self.window.height, cx);
         overlay::begin_frame(cx);
         let palette = self.theme.palette();
@@ -96,6 +105,11 @@ impl Render for Workbench {
             .on_mouse_up_out(MouseButton::Left, pane_drag::ended(cx))
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::open_folder_action))
+            .on_action(
+                cx.listener(|this, action: &OpenAvatarSettings, window, cx| {
+                    avatar_settings_ui::open_action(this, action, window, cx);
+                }),
+            )
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::create_task_key))
@@ -137,6 +151,7 @@ impl Render for Workbench {
             )
             .children(self.trust_prompt_sheet(cx, palette))
             .children(pairing::pairing_sheet(self, cx, palette))
+            .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))
             .child(crate::workbench::input_surface(&self.focus, cx));
         // A page that is a window of its own stays where it was until it is told to go.

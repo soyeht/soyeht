@@ -20,15 +20,17 @@ pub enum Section {
     Harnesses,
     Usage,
     Skills,
+    Voice,
 }
 
 impl Section {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Setup,
         Self::Appearance,
         Self::Harnesses,
         Self::Usage,
         Self::Skills,
+        Self::Voice,
     ];
 
     pub fn title(self) -> &'static str {
@@ -38,6 +40,7 @@ impl Section {
             Self::Harnesses => "Harnesses",
             Self::Usage => "Usage",
             Self::Skills => "Skills",
+            Self::Voice => "Voice",
         }
     }
 }
@@ -65,6 +68,8 @@ pub struct Prefs {
     pub skill_form: Option<SkillForm>,
     /// The skill whose deletion waits for a second press.
     pub skill_to_delete: Option<String>,
+    /// The cloud provider forms of the Voice panel.
+    pub(crate) cloud: crate::cloud_form::CloudUi,
 }
 
 /// How wide the sheet of Preferences is in a window of `window` points: as wide as the Mac's,
@@ -111,7 +116,16 @@ impl Prefs {
 impl Workbench {
     /// Preferences have just opened: the panels read what the engine holds, as the Mac's do when
     /// they appear.
+    /// The Voice panel opens, or a model changed: the models are looked at again, on a thread of their
+    /// own.
+    pub(crate) fn look_at_voice_models(&self) {
+        if let Some(models) = &self.voice_models {
+            models.refresh();
+        }
+    }
+
     pub(crate) fn begin_prefs(&mut self, cx: &mut Context<Self>) {
+        self.prefs.cloud = crate::cloud_form::CloudUi::default();
         self.send(Command::LoadHarnesses { rescan: false });
         let harnesses: Vec<String> = self
             .state
@@ -133,14 +147,22 @@ impl Workbench {
         self.send(Command::LoadUsage);
         self.send(Command::LoadSkills { workspace_id: None });
         self.send(Command::LoadReadiness);
+        self.look_at_voice_models();
         cx.notify();
     }
 
     pub(crate) fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        // Choosing the panel that is open keeps what is half typed in it.
+        if self.prefs.section != Some(section) {
+            self.prefs.cloud = crate::cloud_form::CloudUi::default();
+        }
         self.prefs.section = Some(section);
         self.prefs.status_open = None;
         self.prefs.mode_menu = None;
         self.prefs.skill_to_delete = None;
+        if section == Section::Voice {
+            self.look_at_voice_models();
+        }
         cx.notify();
     }
 

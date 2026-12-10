@@ -28,7 +28,9 @@ public struct VoiceTurnConfig: Equatable, Sendable {
   /// How long the person must talk over the avatar, or over the wait for its reply, before it is
   /// worth hearing what they say.
   public var bargeInMs = ClientPolicy.voiceBargeInMs
-  /// A listen for an interruption that decided nothing in this time is dropped.
+  /// A listen for an interruption that has said something and decided nothing in this time is
+  /// dropped; one that has said nothing is asked for its words at this time (a recognizer that reads
+  /// the whole talk at its end says nothing before).
   public var probeTimeoutMs = ClientPolicy.voiceProbeTimeoutMs
   /// The microphone is not heard while the avatar speaks; only an explicit interrupt stops it.
   public var halfDuplex = false
@@ -145,6 +147,10 @@ public struct VoiceTurnMachine: Sendable {
   private var needsQuiet = false
   private var probeStart = 0
   private var probeFinishing = false
+  /// When the probe's recognizer was asked for its words.
+  private var probeFinishStart = 0
+  /// The probe's recognizer has said something (a listener's noise, an echo, a doubt).
+  private var probeText = false
   /// The tokens of the last two sentences played: what an echo of the speaker would repeat.
   private var spoken: [[String]] = []
 
@@ -220,10 +226,9 @@ public struct VoiceTurnMachine: Sendable {
       guard voiced, !needsQuiet, run >= config.bargeInMs else { return [] }
       return startProbe(.probing, at: at)
     case .probing, .probingWait:
-      if at - probeStart >= config.probeTimeoutMs { return dropProbe(stillVoiced: voiced) }
+      if at - probeStart >= config.probeTimeoutMs { return probeAtLimit(at) }
       guard !inSpeech, silence >= config.silenceMs, !probeFinishing else { return [] }
-      probeFinishing = true
-      return [.finishProbe]
+      return finishProbe(at)
     }
   }
 
@@ -234,6 +239,9 @@ public struct VoiceTurnMachine: Sendable {
   }
 
   private mutating func beginTurn() {
+    // A probe that was told to finish and was dropped (a listener's noise) says nothing about the
+    // recognizer of the turn that begins now.
+    probeFinishing = false
     partial = ""
     finalText = nil
     carried = ""
@@ -259,8 +267,30 @@ public struct VoiceTurnMachine: Sendable {
     phase = to
     probeStart = at
     probeFinishing = false
+    probeText = false
     beginTurn()
     return [.probeInterruption(fromMs: restart(at))]
+  }
+
+  /// The probe's recognizer is asked for its words.
+  private mutating func finishProbe(_ at: Int) -> [VoiceTurnAction] {
+    probeFinishing = true
+    probeFinishStart = at
+    return [.finishProbe]
+  }
+
+  /// The probe has lasted as long as it may. A recognizer that has said nothing is asked for its
+  /// words now, not given up on: one that reads the whole turn at its end (a buffered recognizer)
+  /// gives no text before then, so a talk-over longer than the limit would be lost with the words
+  /// unread. The answer is waited for as long as a turn's final text is; a probe that has been
+  /// heard to say something (an echo, a listener's noise) or does not answer is dropped.
+  private mutating func probeAtLimit(_ at: Int) -> [VoiceTurnAction] {
+    if probeFinishing {
+      if at - probeFinishStart < config.finalizeTimeoutMs { return [] }
+    } else if !probeText {
+      return finishProbe(at)
+    }
+    return dropProbe(stillVoiced: voiced)
   }
 
   private mutating func dropProbe(stillVoiced: Bool) -> [VoiceTurnAction] {
@@ -310,6 +340,7 @@ public struct VoiceTurnMachine: Sendable {
       return final ? complete(text) : []
     case .probing, .probingWait:
       let tokens = VoiceText.tokens(text)
+      probeText = probeText || !tokens.isEmpty
       let heard = tokens.isEmpty || isContinuer(tokens) ? Echo.yes : echo(of: tokens)
       switch heard {
       case .yes: return final ? dropProbe(stillVoiced: voiced) : []
@@ -328,9 +359,14 @@ public struct VoiceTurnMachine: Sendable {
 
   /// The recognizer of the turn ended with `text`. When the person is still talking, a recognizer
   /// starts at once for the rest; otherwise one starts if they speak again before the turn ends.
+  ///
+  /// The recognizer heard the audio only until it was asked to finish (a probe that was told to
+  /// finish at the pause or at the limit), and the audio spoken while it worked is for the next one:
+  /// `endedAt` is that moment, not the time the final text came.
   private mutating func ended(with text: String, at: Int) -> [VoiceTurnAction] {
     finalText = text
-    endedAt = at
+    endedAt = probeFinishing ? probeFinishStart : at
+    probeFinishing = false
     return phase == .hearing && wasInSpeech ? resume(at) : []
   }
 

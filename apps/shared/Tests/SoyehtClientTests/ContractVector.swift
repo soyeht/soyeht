@@ -14,6 +14,22 @@ enum ContractVector {
     return try JSONDecoder().decode(JsonValue.self, from: data)
   }
 
+  /// Fails when a case has a key the test does not read.
+  static func expectKeys(_ value: JsonValue, _ keys: Set<String>, _ what: String) throws {
+    guard case .object(let fields) = value else {
+      throw ContractVectorError(description: "\(what) is not an object")
+    }
+    let unknown = Set(fields.keys).subtracting(keys)
+    guard unknown.isEmpty else {
+      throw ContractVectorError(description: "\(what) has keys nothing reads: \(unknown.sorted())")
+    }
+  }
+
+  /// The strings of an array.
+  static func strings(_ value: JsonValue, _ what: String) throws -> [String] {
+    try need(value.array, what).map { try need($0.string, what) }
+  }
+
   /// The cases under `key`. A missing or empty section fails the test, so a misspelled key
   /// cannot make a vector pass without checking anything.
   static func cases(

@@ -2,6 +2,7 @@
 
 use crate::{
     assets::Assets,
+    avatar_settings_ui::OpenAvatarSettings,
     folder::OpenFolder,
     fonts, graphics, logging, notices, shortcuts,
     tasks_ui::{CreateAndDispatchTask, CreateTask},
@@ -161,6 +162,10 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
             Menu::new("File").items([MenuItem::action("Open Folder\u{2026}", OpenFolder)]),
+            Menu::new("View").items([MenuItem::action(
+                "Avatar of This Workspace\u{2026}",
+                OpenAvatarSettings,
+            )]),
             Menu::new("Terminal").items([
                 MenuItem::action("New Terminal", NewTerminal),
                 MenuItem::action("Copy", CopySelection),
@@ -227,6 +232,13 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         let workbench = cx.new(|cx| {
             let mut workbench = Workbench::new(setup.engine, setup.inbox, cx);
             workbench.theme = setup.theme;
+            workbench.voice_models = setup.preferences.as_deref().map(|folder| {
+                crate::voice_models::VoiceModels::over(folder, workbench.avatar_wake())
+            });
+            workbench.voice = workbench
+                .voice_models
+                .clone()
+                .map(crate::voice_session::session_factory);
             workbench.preferences = setup.preferences;
             workbench.start_update_checks(cx);
             workbench.check_crash_reports(cx);

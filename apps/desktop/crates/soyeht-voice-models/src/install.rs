@@ -1,0 +1,228 @@
+//! The files of the voice models on disk, and the person's choice to have them. Nothing is
+//! downloaded before the person asks: `install` is the only thing that fetches, and every file it
+//! keeps has the size and the SHA-256 that `catalogue` pins. An installed model loads from disk with
+//! no network. The ONNX Runtime they run on is `soyeht-onnx-runtime`'s, kept in a folder of the
+//! store's root (the models folder of the data directory), where the avatar build finds it too.
+
+use crate::catalogue::{PinnedFile, PinnedModel};
+pub use soyeht_onnx_runtime::InstallError;
+use soyeht_onnx_runtime::{Curl, Fetch, download};
+use soyeht_platform::fs::{WriteMode, write_atomic};
+use std::path::PathBuf;
+
+/// The voice models of one person, kept under `root`.
+pub struct VoiceModelStore {
+    root: PathBuf,
+}
+
+impl VoiceModelStore {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// The folder for what the providers send out and must not leave behind: the recordings. It is
+    /// the app's own, beside the models, and not a temporary folder another user could prepare.
+    pub fn upload_folder(&self) -> PathBuf {
+        self.root.join("uploads")
+    }
+
+    /// The file the runtime loads: the first of the model's files.
+    pub fn model_path(&self, model: &PinnedModel) -> PathBuf {
+        self.file_path(model, 0)
+    }
+
+    /// Where the install keeps the `index`th file of the model: its pinned name in the model's
+    /// folder. An index past the files is the folder itself.
+    pub fn file_path(&self, model: &PinnedModel, index: usize) -> PathBuf {
+        let folder = self.root.join(model.directory);
+        model
+            .files
+            .get(index)
+            .map_or(folder.clone(), |file| folder.join(file.name))
+    }
+
+    /// Every file of the model is on disk with the size that is pinned (each one's checksum was
+    /// checked when it was fetched).
+    pub fn is_installed(&self, model: &PinnedModel) -> bool {
+        model
+            .files
+            .iter()
+            .enumerate()
+            .all(|(index, file)| has_size(&self.file_path(model, index), file.size))
+    }
+
+    /// The store's root: the models folder, which also holds the ONNX Runtime.
+    pub(crate) fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    /// The runtime's library, which the loader opens, when it is installed.
+    pub fn runtime_library(&self) -> Option<PathBuf> {
+        soyeht_onnx_runtime::installed_library(&self.root)
+    }
+
+    /// Fetches the model's files and keeps each only if it is the pinned one. `report` gets the share
+    /// of the bytes done, before the first file and after each.
+    pub fn install(
+        &self,
+        model: &PinnedModel,
+        report: &mut dyn FnMut(f64),
+    ) -> Result<(), InstallError> {
+        self.install_from(&Curl, model, report)
+    }
+
+    pub(crate) fn install_from(
+        &self,
+        fetch: &dyn Fetch,
+        model: &PinnedModel,
+        report: &mut dyn FnMut(f64),
+    ) -> Result<(), InstallError> {
+        report(0.0);
+        let total: u64 = model.files.iter().map(|file| file.size).sum();
+        let mut done = 0;
+        for (index, file) in model.files.iter().enumerate() {
+            let path = self.file_path(model, index);
+            if !has_size(&path, file.size) {
+                write(&path, &download_file(fetch, file)?)?;
+            }
+            done += file.size;
+            report(done as f64 / total.max(1) as f64);
+        }
+        Ok(())
+    }
+
+    /// Fetches the ONNX Runtime wheel of this system, checks it, and keeps the library, its license
+    /// and its notices out of it.
+    pub fn install_runtime(&self, report: &mut dyn FnMut(f64)) -> Result<(), InstallError> {
+        soyeht_onnx_runtime::install(&self.root, report)
+    }
+
+    /// Takes the model off the disk.
+    pub fn remove(&self, model: &PinnedModel) -> std::io::Result<()> {
+        remove_folder(&self.root.join(model.directory))
+    }
+}
+
+fn has_size(path: &std::path::Path, size: u64) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == size)
+}
+
+fn remove_folder(folder: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn download_file(fetch: &dyn Fetch, file: &PinnedFile) -> Result<Vec<u8>, InstallError> {
+    download(fetch, file.url, file.size, file.sha256)
+}
+
+fn write(path: &std::path::Path, bytes: &[u8]) -> Result<(), InstallError> {
+    let folder = path.parent().ok_or(InstallError::Write)?;
+    std::fs::create_dir_all(folder).map_err(|_| InstallError::Write)?;
+    write_atomic(path, bytes, WriteMode::KeepPermissions).map_err(|_| InstallError::Write)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// "abc", whose SHA-256 is the one every test of a hash starts from.
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    fn model() -> PinnedModel {
+        PinnedModel {
+            id: "t",
+            name: "Test",
+            directory: "test-1",
+            license: "MIT",
+            license_url: "https://example.test/license",
+            commercial_use: true,
+            size_description: "tiny",
+            files: &[PinnedFile {
+                name: "m.onnx",
+                url: "https://example.test/m.onnx",
+                size: 3,
+                sha256: ABC,
+            }],
+        }
+    }
+
+    /// Serves one answer and counts the requests.
+    struct Server {
+        answer: Result<Vec<u8>, InstallError>,
+        requests: RefCell<Vec<(String, usize)>>,
+    }
+
+    impl Server {
+        fn serving(bytes: &[u8]) -> Self {
+            Self {
+                answer: Ok(bytes.to_vec()),
+                requests: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Fetch for Server {
+        fn get(&self, url: &str, limit: usize) -> Result<Vec<u8>, InstallError> {
+            self.requests.borrow_mut().push((url.to_owned(), limit));
+            self.answer.clone()
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("soyeht-voice-models-{name}-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&path));
+        path
+    }
+
+    #[test]
+    fn the_pinned_file_is_kept_and_a_second_install_fetches_nothing() {
+        let store = VoiceModelStore::new(scratch("keep"));
+        let server = Server::serving(b"abc");
+        let mut shares = Vec::new();
+        assert!(!store.is_installed(&model()));
+        store
+            .install_from(&server, &model(), &mut |share| shares.push(share))
+            .unwrap();
+        assert!(store.is_installed(&model()));
+        assert_eq!(std::fs::read(store.model_path(&model())).unwrap(), b"abc");
+        assert_eq!(shares, [0.0, 1.0]);
+        // The limit is the pinned size and a byte: a file that is too long is not kept in memory.
+        assert_eq!(server.requests.borrow()[0].1, 3 + 1);
+        store.install_from(&server, &model(), &mut |_| {}).unwrap();
+        assert_eq!(server.requests.borrow().len(), 1);
+        store.remove(&model()).unwrap();
+        assert!(!store.is_installed(&model()));
+        store.remove(&model()).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_not_the_pinned_one_is_not_kept() {
+        let store = VoiceModelStore::new(scratch("mismatch"));
+        // The right size and another content, and the right content with a byte more.
+        for served in [&b"abd"[..], &b"abcd"[..], &b""[..]] {
+            let server = Server::serving(served);
+            assert_eq!(
+                store.install_from(&server, &model(), &mut |_| {}),
+                Err(InstallError::Mismatch)
+            );
+            assert!(!store.is_installed(&model()));
+        }
+    }
+
+    #[test]
+    fn a_model_is_removed_on_its_own_the_runtime_stays_and_what_is_not_there_is_no_error() {
+        let store = VoiceModelStore::new(scratch("remove"));
+        let server = Server::serving(b"abc");
+        store.install_from(&server, &model(), &mut |_| {}).unwrap();
+        let runtime = soyeht_onnx_runtime::folder(&store.root);
+        std::fs::create_dir_all(&runtime).unwrap();
+        store.remove(&model()).unwrap();
+        assert!(!store.is_installed(&model()) && runtime.exists());
+        store.remove(&model()).unwrap();
+    }
+}

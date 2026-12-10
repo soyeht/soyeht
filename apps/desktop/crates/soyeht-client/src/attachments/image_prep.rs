@@ -96,7 +96,7 @@ pub(super) fn prepare(data: &[u8], mime_type: &str) -> Option<Prepared> {
 
 /// The picture in `data` as the person sees it (turned as its metadata says), or `None` when the
 /// bytes are not one: the caller says the file could not be read.
-fn decode(data: &[u8]) -> Option<DynamicImage> {
+pub(crate) fn decode(data: &[u8]) -> Option<DynamicImage> {
     let Ok(reader) = ImageReader::new(Cursor::new(data)).with_guessed_format() else {
         return None;
     };
@@ -148,7 +148,7 @@ fn thumbnail(image: &DynamicImage) -> Option<Vec<u8>> {
 }
 
 /// The image scaled so that its longest side is at most `pixels`; a smaller one is not enlarged.
-fn scaled(image: &DynamicImage, pixels: u32, filter: FilterType) -> DynamicImage {
+pub(crate) fn scaled(image: &DynamicImage, pixels: u32, filter: FilterType) -> DynamicImage {
     if image.width().max(image.height()) <= pixels {
         image.clone()
     } else {
@@ -156,7 +156,7 @@ fn scaled(image: &DynamicImage, pixels: u32, filter: FilterType) -> DynamicImage
     }
 }
 
-fn encode_png(image: &DynamicImage) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(image: &DynamicImage) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     match image.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png) {
         Ok(()) => Some(bytes),

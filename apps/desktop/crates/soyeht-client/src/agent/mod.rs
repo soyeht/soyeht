@@ -67,6 +67,9 @@ pub struct AgentView {
     edits: u64,
     /// Whether the conversation is on screen, which sets how much of it is held.
     shown: bool,
+    /// Something other than a screen follows the conversation (an avatar that reads it aloud, or
+    /// relays it): it is kept as if shown, so its growing replies are not skipped.
+    followed: bool,
     /// The message the person is looking at while they read back; none at the newest.
     viewing: Option<String>,
     /// Whether the newest page was read again since the pane was shown.
@@ -75,6 +78,13 @@ pub struct AgentView {
     stale: bool,
     /// The page that covers it was asked for.
     reading: bool,
+    /// A number that changes each time the pane is read again for a reason of its own (a
+    /// connection began, its session was loaded again, something began to follow it): what a
+    /// follower looks at tells a read that landed between two looks from none.
+    read_epoch: u64,
+    /// How many times the page that covers it was asked for since the pane was marked: a read that
+    /// does not land is asked again, a few times (`AgentView::retry_read`).
+    read_tries: usize,
     /// How long the running turn has been going.
     pub turn: TurnClock,
     /// The request the agent is waiting on, if any.

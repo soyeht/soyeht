@@ -1,0 +1,391 @@
+import Foundation
+import SoyehtProtocol
+import SoyehtVoice
+import Testing
+
+@testable import SoyehtClient
+
+// MARK: - Fixtures
+
+private struct Echo: SpeechSynthesizing {
+  func synthesize(_ text: String, options: SpeechSynthesisOptions) async throws
+    -> SynthesizedSpeech
+  {
+    SynthesizedSpeech(samples: [0.1, 0.2], sampleRate: 8_000)
+  }
+}
+
+private func provider(
+  _ id: String, installed: Bool? = nil, cloud: CloudProviderInfo? = nil,
+  commercialUse: Bool = true, availability: DictationAvailability = .available
+) -> SpeechSynthesisProvider {
+  SpeechSynthesisProvider(
+    id: id, name: "Voice \(id)", summary: "Speaks as \(id)",
+    platforms: Set(DictationPlatform.allCases),
+    license: ProviderLicense(name: "Terms of \(id)", commercialUse: commercialUse),
+    voices: {
+      [
+        SpeechVoice(id: "\(id)-1", name: "One", language: "en-US"),
+        SpeechVoice(id: "\(id)-2", name: "Two", language: "pt-BR"),
+      ]
+    },
+    model: installed.map { flag in
+      DictationModelInfo(
+        sizeDescription: "about 9 MB", licenseName: "Terms of \(id)", install: { _ in },
+        isInstalled: { flag }, remove: {})
+    },
+    cloud: cloud, availability: { availability }, make: { Echo() })
+}
+
+private func harness(_ id: String, available: Bool = true) -> HarnessInfo {
+  HarnessInfo(
+    id: id, name: id.capitalized, available: available, capabilities: [], options: [],
+    authMethods: [], setupState: available ? .ready : .not_installed)
+}
+
+private func avatar(_ id: String, _ name: String, voice: AvatarVoice? = nil) -> Avatar {
+  Avatar(
+    avatarId: id, name: name, kind: "uploaded", sourceHash: String(repeating: "a", count: 64),
+    voice: voice, createdAt: "2026-12-01T10:00:00Z")
+}
+
+private func binding(
+  _ workspace: String = "w", avatar id: String = "a1", revision: String = "1",
+  harness: String = "claude", persona: String = "Be brief."
+) -> AvatarBinding {
+  AvatarBinding(
+    workspaceId: workspace, avatarId: id, harness: harness,
+    hearing: AvatarHearing(providerId: "apple", language: "pt-BR"),
+    voice: AvatarVoice(providerId: "local", voiceId: "local-2"), persona: persona,
+    revision: revision)
+}
+
+/// What the engine was asked, in order.
+@MainActor private final class Calls {
+  var methods: [RequestMethod] = []
+  var params: [RequestMethod: JsonValue] = [:]
+  var refuseAssign: ClientFailure?
+}
+
+@MainActor private struct Bench {
+  let client = EngineClient(socket: "/tmp/avatar-settings.sock")
+  let calls = Calls()
+  let audio = FakeAudio()
+  let model: AvatarSettingsModel
+  let directory = FileManager.default.temporaryDirectory.appending(
+    path: "bench-\(UUID().uuidString)")
+
+  init(
+    bound: AvatarBinding? = nil, avatars: [Avatar] = [avatar("a1", "Maya"), avatar("a2", "Noor")],
+    voices: SpeechSynthesisRegistry = SpeechSynthesisRegistry(
+      fallback: provider("local"),
+      others: [
+        provider("later", installed: false),
+        provider(
+          "cloud",
+          cloud: CloudProviderInfo(
+            host: "speech.example.com", sends: [.text], sentUnencrypted: true),
+          commercialUse: false),
+      ])
+  ) {
+    client.connected = true
+    client.harnesses = [harness("claude"), harness("codex"), harness("gone", available: false)]
+    client.agentCatalogues["claude"] = AgentCatalogue()
+    client.agentCatalogues["codex"] = AgentCatalogue()
+    client.avatars.load(
+      AvatarListResult(avatars: avatars, bindings: bound.map { [$0] } ?? []))
+    var kit = AvatarVoiceKit()
+    kit.synthesis = voices
+    kit.recognizers = DictationEngineStore(
+      registry: .appleOnly, defaults: scratchDefaults("bench"))
+    let (calls, audio, client) = (calls, audio, client)
+    client.requestStub = { method, params in
+      calls.methods.append(method)
+      calls.params[method] = params
+      switch method {
+      case .avatarCreate:
+        return try .encoded(
+          AvatarCreateResult(avatar: avatar("new", params["name"].string ?? "")))
+      case .avatarRename:
+        return try .encoded(
+          AvatarRenameResult(
+            avatar: avatar(params["avatarId"].string ?? "", params["name"].string ?? "")))
+      case .avatarAssign:
+        if let refusal = calls.refuseAssign { throw refusal }
+        let held = Int(params["baseRevision"].string ?? "0") ?? 0
+        return try .encoded(
+          AvatarAssignResult(
+            binding: AvatarBinding(
+              workspaceId: params["workspaceId"].string ?? "",
+              avatarId: params["avatarId"].string ?? "", harness: params["harness"].string ?? "",
+              model: params["model"].string, effort: params["effort"].string,
+              hearing: params["hearing"]["providerId"].string.map {
+                AvatarHearing(providerId: $0, language: params["hearing"]["language"].string)
+              },
+              voice: params["voice"]["providerId"].string.map {
+                AvatarVoice(
+                  providerId: $0, voiceId: params["voice"]["voiceId"].string ?? "")
+              },
+              persona: params["persona"].string ?? "", revision: String(held + 1))))
+      default:
+        throw ClientFailure.invalidFrame
+      }
+    }
+    model = AvatarSettingsModel(
+      client: client, workspaceId: "w", kit: kit, makeAudio: { audio },
+      cache: AvatarPictureCache(root: directory))
+  }
+}
+
+// MARK: - The draft
+
+@Test func theDraftBecomesTheCallAndWhatWasNotChosenIsLeftOut() {
+  var draft = AvatarSettingsDraft()
+  draft.avatarId = "a1"
+  draft.harness = "claude"
+  draft.persona = "Be brief."
+  let bare = draft.assignment(workspaceId: "w", languageTag: nil)
+  #expect(bare.model == nil && bare.effort == nil && bare.hearing == nil && bare.voice == nil)
+  draft.model = "opus"
+  draft.hearingProvider = "apple"
+  draft.voiceProvider = "local"
+  draft.voiceId = "local-1"
+  let full = draft.assignment(workspaceId: "w", languageTag: "pt-BR")
+  #expect(full.model == "opus")
+  #expect(full.hearing?.providerId == "apple" && full.hearing?.language == "pt-BR")
+  #expect(full.voice?.providerId == "local" && full.voice?.voiceId == "local-1")
+  draft.voiceId = ""
+  #expect(draft.assignment(workspaceId: "w", languageTag: nil).voice == nil)
+}
+
+@Test func anotherHarnessDropsTheModelAndEffortOfTheLastOne() {
+  var draft = AvatarSettingsDraft()
+  draft.harness = "claude"
+  draft.model = "opus"
+  draft.effort = "high"
+  draft.chooseHarness("claude")
+  #expect(draft.model == "opus")
+  draft.chooseHarness("codex")
+  #expect(draft.model.isEmpty && draft.effort.isEmpty)
+}
+
+// MARK: - The screen
+
+@MainActor @Test func aWorkspaceWithNoAvatarStartsFromTheDefaultsAndNeedsOnlyAnAvatar() {
+  let bench = Bench()
+  let model = bench.model
+  #expect(!model.hasBinding)
+  #expect(model.harnessId == "claude" || model.harnessId == "codex")
+  #expect(model.hearingId == "apple")
+  #expect(model.voiceProviderId == "local" && model.voiceId == "local-1")
+  #expect(model.personaIsSuggestion)
+  #expect(model.blocker == .noAvatar && !model.canSave)
+
+  model.select(model.avatars[0])
+  #expect(model.name == "Maya")
+  #expect(model.blocker == nil && model.canSave)
+}
+
+@MainActor @Test func savingGivesTheWorkspaceTheAvatarWithAZeroRevisionAndRecordsTheAnswer() async {
+  let bench = Bench()
+  let model = bench.model
+  model.select(model.avatars[1])
+  model.chooseHarness("codex")
+  model.persona = "Speak Portuguese."
+
+  let saved = await model.save()
+
+  #expect(saved)
+  #expect(bench.calls.methods == [.avatarAssign])
+  let sent = bench.calls.params[.avatarAssign]
+  #expect(sent?["avatarId"].string == "a2" && sent?["harness"].string == "codex")
+  #expect(sent?["baseRevision"].string == "0")
+  #expect(sent?["persona"].string == "Speak Portuguese.")
+  #expect(sent?["voice"]["voiceId"].string == "local-1")
+  #expect(bench.client.avatars.binding(for: "w")?.revision == "1")
+  #expect(model.hasBinding && !model.hasChanges && !model.canSave)
+}
+
+@MainActor @Test func aRenamedAvatarIsRenamedBeforeItIsAssignedAndTheNextSaveNamesTheNewRevision()
+  async
+{
+  let bench = Bench(bound: binding())
+  let model = bench.model
+  #expect(model.persona == "Be brief." && model.hearingLanguage.id == "pt-BR")
+  #expect(!model.hasChanges)
+
+  model.name = "  Maya Rose "
+  model.persona = "Be brief and warm."
+  #expect(await model.save())
+
+  #expect(bench.calls.methods == [.avatarRename, .avatarAssign])
+  #expect(bench.calls.params[.avatarRename]?["name"].string == "Maya Rose")
+  #expect(bench.calls.params[.avatarAssign]?["baseRevision"].string == "1")
+  #expect(bench.client.avatars.avatar("a1")?.name == "Maya Rose")
+
+  model.persona = "Be warm."
+  #expect(await model.save())
+  #expect(bench.calls.params[.avatarAssign]?["baseRevision"].string == "2")
+}
+
+@MainActor @Test func aNameTypedBackToTheOldOneIsNotAChange() {
+  let bench = Bench(bound: binding())
+  bench.model.name = "Maya!"
+  #expect(bench.model.hasChanges)
+  bench.model.name = "Maya"
+  #expect(!bench.model.hasChanges)
+}
+
+@MainActor @Test func aSaveAnotherDeviceOutdatedShowsTheNewSettingsAndSaysSo() async {
+  let bench = Bench(bound: binding())
+  let model = bench.model
+  model.persona = "Mine."
+  bench.calls.refuseAssign = .remote(ErrorKind.stale_version.rawValue, "stale")
+  // The other device's binding arrives by event while the call is refused.
+  bench.client.avatars.record(binding(revision: "2", persona: "Theirs."))
+
+  #expect(!(await model.save()))
+
+  #expect(model.persona == "Theirs." && !model.hasChanges)
+  #expect(model.failure?.contains("changed elsewhere") == true)
+}
+
+@MainActor @Test func anotherFailureKeepsTheDraftAndSaysWhy() async {
+  let bench = Bench(bound: binding())
+  bench.model.persona = "Mine."
+  bench.calls.refuseAssign = .remote(ErrorKind.harness_unavailable.rawValue, "No such agent")
+
+  #expect(!(await bench.model.save()))
+
+  #expect(bench.model.persona == "Mine." && bench.model.hasChanges)
+  #expect(bench.model.statusText == "No such agent")
+}
+
+@MainActor @Test func theLimitsAndTheAgentStopTheSaveWithAReasonForEach() {
+  let bench = Bench(bound: binding())
+  let model = bench.model
+  model.name = "   "
+  #expect(model.blocker == .nameBlank)
+  model.name = String(repeating: "n", count: ProtocolLimits.avatarNameChars + 1)
+  #expect(model.blocker == .nameTooLong)
+  model.name = "Maya"
+  model.persona = String(repeating: "p", count: ProtocolLimits.avatarPersonaChars + 1)
+  #expect(model.blocker == .personaTooLong)
+  model.persona = "ok"
+  model.chooseHarness("gone")
+  #expect(model.blocker == .agentNotReady)
+  #expect(!model.harnesses.map(\.id).contains("gone"))
+  bench.client.connected = false
+  #expect(model.statusText == "Reconnecting to the engine…" && !model.canSave)
+  for blocker in [AvatarSettingsBlocker.noAvatar, .noAgent, .hearingNotReady, .voiceNotReady] {
+    #expect(!blocker.explanation.isEmpty)
+  }
+}
+
+@MainActor @Test func aProviderThatIsNotReadyCannotBeChosenAndTheRowSaysWhatItNeeds() {
+  let bench = Bench()
+  let model = bench.model
+  let rows = Dictionary(uniqueKeysWithValues: model.voiceRows.map { ($0.id, $0) })
+  #expect(rows["local"]?.isUsable == true)
+  #expect(rows["later"]?.needsModel == true && rows["later"]?.isUsable == false)
+  #expect(
+    rows["cloud"]?.disclosure
+      == "Sends the words it speaks or hears to speech.example.com. It is sent over plain HTTP: others can read it."
+  )
+  #expect(rows["cloud"]?.licenseLabel == "Research use only (Terms of cloud)")
+  #expect(rows["local"]?.licenseLabel == nil)
+
+  model.chooseVoiceProvider("later")
+  #expect(model.voiceProviderId == "local")
+  model.chooseVoiceProvider("cloud")
+  #expect(model.voiceProviderId == "cloud" && model.voiceId == "cloud-1")
+}
+
+@MainActor @Test func anAvatarThatHasAVoiceBringsItToAWorkspaceThatChoseNone() {
+  let voiced = avatar("v", "Vee", voice: AvatarVoice(providerId: "cloud", voiceId: "cloud-2"))
+  let bench = Bench(avatars: [voiced])
+  bench.model.select(voiced)
+  #expect(bench.model.voiceProviderId == "cloud" && bench.model.voiceId == "cloud-2")
+}
+
+// MARK: - A picture, and the voice test
+
+@MainActor @Test func aChosenPictureIsNamedFromItsFileAddedAndChosenForTheWorkspace() async throws {
+  let bench = Bench()
+  let model = bench.model
+  await model.intake.choose(data: encodedImage(width: 90, height: 60), suggestedName: "Portrait")
+  #expect(model.intake.name == "Portrait" && model.intake.face != nil && model.intake.canAdd)
+
+  model.intake.name = "  "
+  #expect(!model.intake.canAdd && model.intake.blocker == "Give the avatar a name.")
+  model.intake.name = "Ana"
+  await model.addPicture()
+
+  let sent = try #require(bench.calls.params[.avatarCreate])
+  #expect(sent["name"].string == "Ana" && sent["kind"].string == "uploaded")
+  #expect(sent["picture"]["mimeType"].string == "image/png")
+  #expect(model.selectedAvatarId == "new" && model.name == "Ana")
+  #expect(model.avatars.map(\.avatarId) == ["a1", "a2", "new"])
+  #expect(model.intake.picture == nil)
+  #expect(model.face(of: model.avatars[2]) != nil)
+}
+
+@MainActor @Test func aFileThatIsNotAPictureSaysSoAndAddsNothing() async {
+  let bench = Bench()
+  await bench.model.intake.choose(data: Data("nope".utf8), suggestedName: "x")
+  #expect(bench.model.intake.failure == AvatarPictureFailure.unreadable.message)
+  #expect(bench.model.intake.picture == nil && bench.calls.methods.isEmpty)
+}
+
+@MainActor @Test func theTestButtonSpeaksASampleWithTheChosenVoiceAndStopsOnTheSecondPress() async {
+  let bench = Bench(bound: binding())
+  let model = bench.model
+  model.toggleVoiceTest()
+  #expect(model.voiceTest.isSpeaking)
+  for _ in 0..<200 where bench.audio.played.isEmpty { await Task.yield() }
+  #expect(bench.audio.played.count == 1 && bench.audio.playbackOnlyCount == 1)
+
+  model.toggleVoiceTest()
+  #expect(model.voiceTest.state == .idle)
+  #expect(bench.audio.stoppedPlayback >= 1 && !bench.audio.started)
+}
+
+@MainActor @Test func aSavedVoiceThatIsNoLongerReadyStopsTheSaveAndTheTest() {
+  var saved = binding()
+  saved.voice = AvatarVoice(providerId: "later", voiceId: "later-1")
+  let bench = Bench(bound: saved)
+  #expect(bench.model.blocker == .voiceNotReady)
+  bench.model.toggleVoiceTest()
+  #expect(bench.model.voiceTest.state == .failed("Choose a voice that is ready first."))
+  #expect(bench.audio.played.isEmpty)
+  #expect(AvatarSettingsText.sample(name: "Maya") == "Hello, I am Maya. This is how I sound.")
+  #expect(AvatarSettingsText.sample(name: "") == "Hello. This is how I sound.")
+}
+
+@MainActor @Test func anOlderBindingNeverReplacesANewerOne() {
+  let bench = Bench(bound: binding(revision: "9"))
+  bench.client.avatars.record(binding(revision: "10", persona: "newer"))
+  bench.client.avatars.record(binding(revision: "9", persona: "older"))
+  #expect(bench.client.avatars.binding(for: "w")?.persona == "newer")
+}
+
+@MainActor @Test func aProviderSetUpOnAnotherDeviceIsShownAsSuchBlocksNothingAndIsKept() async {
+  var elsewhere = binding()
+  elsewhere.voice = AvatarVoice(providerId: "cloud.mine-1a2b3c", voiceId: "river")
+  elsewhere.hearing = AvatarHearing(providerId: "cloud.mine-1a2b3c", language: nil)
+  let bench = Bench(bound: elsewhere)
+  let model = bench.model
+
+  #expect(model.blocker == nil)
+  #expect(model.voiceChoices.last?.name == "Set up on another device")
+  #expect(model.hearingChoices.last?.id == "cloud.mine-1a2b3c")
+  model.persona = "Another persona."
+  #expect(await model.save())
+  let sent = bench.calls.params[.avatarAssign]
+  #expect(sent?["voice"]["providerId"].string == "cloud.mine-1a2b3c")
+  #expect(sent?["hearing"]["providerId"].string == "cloud.mine-1a2b3c")
+
+  model.chooseVoiceProvider("local")
+  #expect(model.voiceProviderId == "local")
+  #expect(!model.voiceChoices.contains { $0.name == "Set up on another device" })
+}

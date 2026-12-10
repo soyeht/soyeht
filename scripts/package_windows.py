@@ -66,7 +66,9 @@ APP_ID = PROFILE["appIds"]["windows"]
 ENGINE_TASK = PROFILE["windowsTasks"]["engine"]
 PTYD_TASK = PROFILE["windowsTasks"]["ptyd"]
 
-ENGINE_PROGRAMS = ("soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp", "soyeht-service-host")
+ENGINE_PROGRAMS = (
+    "soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp", "soyeht-avatar-build", "soyeht-service-host",
+)
 DESKTOP_PROGRAMS = ("soyeht-desktop",)
 # The PE subsystem of each program: the window and the service host open no console (GUI, 2), the
 # others are console programs (3) that the window and the host start with a hidden console.
@@ -76,6 +78,7 @@ SUBSYSTEMS = {
     "soyeht-engine": CONSOLE,
     "soyeht-ptyd": CONSOLE,
     "soyeht-mcp": CONSOLE,
+    "soyeht-avatar-build": CONSOLE,
     "soyeht-service-host": GUI,
     "soyeht-desktop": GUI,
 }

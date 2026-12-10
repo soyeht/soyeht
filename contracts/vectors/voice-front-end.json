@@ -1,0 +1,56 @@
+{
+  "policy": "x-clientPolicy.voice",
+  "tolerance": 0.0001,
+  "frames": [
+    {"name": "a constant frame is one frame, at the time its audio ended, as loud as its value", "segments": [{"constant": 0.5, "count": 512}], "chunks": [512], "expect": [{"at": 32, "level": 0.5}]},
+    {"name": "a frame is complete only with all its samples", "segments": [{"constant": 0.25, "count": 700}], "chunks": [100, 300, 300], "expect": [{"at": 32, "level": 0.25}]},
+    {"name": "the samples left over join the next chunk", "segments": [{"constant": 0.25, "count": 700}, {"constant": 0.5, "count": 372}], "chunks": [100, 600, 372], "expect": [{"at": 32, "level": 0.25}, {"at": 64, "level": 0.42562}]},
+    {"name": "an alternating frame is as loud as its swing", "segments": [{"alternating": 0.1, "count": 1024}], "chunks": [1024], "expect": [{"at": 32, "level": 0.1}, {"at": 64, "level": 0.1}]},
+    {"name": "silence is level 0", "segments": [{"constant": 0.0, "count": 512}], "chunks": [512], "expect": [{"at": 32, "level": 0.0}]},
+    {"name": "a sine is as loud as its amplitude over the root of two", "segments": [{"sine": {"amplitude": 0.3, "step": 0.2}, "count": 512}], "chunks": [512], "expect": [{"at": 32, "level": 0.21223}]},
+    {"name": "the end of each frame follows the samples counted", "segments": [{"constant": 0.2, "count": 2560}], "chunks": [2560], "expect": [{"at": 32, "level": 0.2}, {"at": 64, "level": 0.2}, {"at": 96, "level": 0.2}, {"at": 128, "level": 0.2}, {"at": 160, "level": 0.2}]},
+    {"name": "the way the samples are cut into chunks does not change the frames", "segments": [{"constant": 0.2, "count": 2560}], "chunks": [1, 511, 512, 7, 2000], "expect": [{"at": 32, "level": 0.2}, {"at": 64, "level": 0.2}, {"at": 96, "level": 0.2}, {"at": 128, "level": 0.2}, {"at": 160, "level": 0.2}]}
+  ],
+  "energy": [
+    {"name": "a room is not speech", "segments": [{"alternating": 0.002, "count": 10240}], "expect": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]},
+    {"name": "a voice louder than the room is speech and the room after it is not", "segments": [{"alternating": 0.002, "count": 10240}, {"sine": {"amplitude": 0.3, "step": 0.2}, "count": 512}, {"alternating": 0.002, "count": 512}], "expect": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]},
+    {"name": "a room that gets louder is followed at a pace, not at once", "segments": [{"alternating": 0.002, "count": 2560}, {"alternating": 0.004, "count": 3072}], "expect": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]},
+    {"name": "a voice that goes on is speech for a while and the room estimate follows it up", "segments": [{"alternating": 0.002, "count": 1536}, {"sine": {"amplitude": 0.1, "step": 0.2}, "count": 20480}], "expect": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]},
+    {"name": "digital silence is not speech", "segments": [{"constant": 0.0, "count": 1536}], "expect": [0.0, 0.0, 0.0]},
+    {"name": "a sound below the silence floor is not speech whatever the room", "segments": [{"constant": 5e-07, "count": 1024}], "expect": [0.0, 0.0]}
+  ],
+  "window": [
+    {"name": "less than a frame holds nothing", "segments": [{"ramp": {"start": 1, "step": 1}, "count": 300}], "expect": {"length": 0, "first": null, "last": null}},
+    {"name": "the window is what was completed in frames", "segments": [{"ramp": {"start": 1, "step": 1}, "count": 48000}], "expect": {"length": 47616, "first": 1, "last": 47616}},
+    {"name": "the window is the last eight seconds, oldest first", "segments": [{"ramp": {"start": 1, "step": 1}, "count": 144000}], "expect": {"length": 128000, "first": 15873, "last": 143872}},
+    {"name": "a stream of exactly eight seconds of frames is all of it", "segments": [{"ramp": {"start": 1, "step": 1}, "count": 128000}], "expect": {"length": 128000, "first": 1, "last": 128000}}
+  ],
+  "paddedTurn": [
+    {"name": "a short turn has zeros in front and its newest audio last", "count": 3, "expect": {"length": 128000, "zeros": 127997, "first": 1, "last": 3}},
+    {"name": "a turn of exactly eight seconds is not padded", "count": 128000, "expect": {"length": 128000, "zeros": 0, "first": 1, "last": 128000}},
+    {"name": "a longer turn keeps its last eight seconds", "count": 200000, "expect": {"length": 128000, "zeros": 0, "first": 72001, "last": 200000}},
+    {"name": "an empty turn is all zeros", "count": 0, "expect": {"length": 128000, "zeros": 128000, "first": null, "last": null}}
+  ],
+  "fallback": [
+    {"name": "a model that fails is replaced by loudness for the rest of the stream and trusted again at the next", "model": [0.9, "fail", 0.7, 0.6], "streams": [{"segments": [{"constant": 0.3, "count": 1536}], "expect": [0.9, 0.0, 0.0], "failureAt": 1}, {"segments": [{"constant": 0.3, "count": 1024}], "expect": [0.7, 0.6], "failureAt": null}]},
+    {"name": "the loudness detector starts at the frame the model failed on", "model": [0.5, "fail"], "streams": [{"segments": [{"constant": 0.001, "count": 1024}, {"constant": 0.3, "count": 512}], "expect": [0.5, 0.0, 1.0], "failureAt": 1}]},
+    {"name": "a model that fails on its first frame never answers in that stream", "model": ["fail", 0.9], "streams": [{"segments": [{"constant": 0.3, "count": 1024}], "expect": [0.0, 0.0], "failureAt": 0}]}
+  ],
+  "probabilities": [
+    {"name": "0 is a probability", "value": 0.0, "valid": true},
+    {"name": "1 is a probability", "value": 1.0, "valid": true},
+    {"name": "a number between is a probability", "value": 0.5, "valid": true},
+    {"name": "a number below 0 is a model that went wrong", "value": -0.0001, "valid": false},
+    {"name": "a number above 1 is a model that went wrong", "value": 1.0001, "valid": false},
+    {"name": "not a number is a model that went wrong", "value": "nan", "valid": false},
+    {"name": "infinity is a model that went wrong", "value": "inf", "valid": false}
+  ],
+  "envelope": [
+    {"name": "the envelope of silence is 0", "segments": [{"constant": 0.0, "count": 1600}, {"constant": 0.5, "count": 1600}], "sampleRate": 16000, "position": 0.0, "level": 0.0},
+    {"name": "the envelope is the loudness of 32 ms from the position", "segments": [{"constant": 0.0, "count": 1600}, {"constant": 0.5, "count": 1600}], "sampleRate": 16000, "position": 0.11, "level": 0.5},
+    {"name": "the envelope outside the audio is 0", "segments": [{"constant": 0.0, "count": 1600}, {"constant": 0.5, "count": 1600}], "sampleRate": 16000, "position": 5.0, "level": 0.0},
+    {"name": "a position before the audio is 0", "segments": [{"constant": 0.0, "count": 1600}, {"constant": 0.5, "count": 1600}], "sampleRate": 16000, "position": -1.0, "level": 0.0},
+    {"name": "no audio has no envelope", "segments": [], "sampleRate": 16000, "position": 0.0, "level": 0.0},
+    {"name": "a sample rate of 0 has no envelope", "segments": [{"constant": 0.0, "count": 1600}, {"constant": 0.5, "count": 1600}], "sampleRate": 0, "position": 0.0, "level": 0.0}
+  ]
+}

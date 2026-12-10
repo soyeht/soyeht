@@ -50,7 +50,7 @@ final class SmartTurnEndOfTurn: EndOfTurnDetecting, @unchecked Sendable {
   /// The model's window: eight seconds at 16 kHz, with the newest audio last.
   static let window = VoiceFrames.turnWindow
   /// The turn is complete above this probability: the `threshold` of the pinned `config.json`.
-  static let threshold = 0.5
+  static let threshold = VoiceFrames.endOfTurnThreshold
 
   private static let queue = DispatchQueue(label: "com.soyeht.voice.smartturn")
   private let model: MLModel
@@ -72,10 +72,7 @@ final class SmartTurnEndOfTurn: EndOfTurnDetecting, @unchecked Sendable {
 
   /// What the model reads: the last eight seconds of the turn, the newest audio last, with zeros in
   /// front when the turn is shorter.
-  static func padded(_ audio: [Float]) -> [Float] {
-    let tail = audio.suffix(window)
-    return [Float](repeating: 0, count: window - tail.count) + tail
-  }
+  static func padded(_ audio: [Float]) -> [Float] { VoiceFrames.paddedTurn(audio) }
 
   static func run(_ model: MLModel, on audio: [Float]) throws -> Double {
     let input = try MLMultiArray(shape: [1, NSNumber(value: window)], dataType: .float32)

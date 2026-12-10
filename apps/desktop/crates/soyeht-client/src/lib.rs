@@ -13,6 +13,8 @@ mod agents;
 pub mod attachments;
 pub mod attention;
 pub mod autostart;
+pub mod avatar_settings;
+pub mod avatars;
 pub mod bounded_map;
 pub mod cards;
 pub mod catalogue;

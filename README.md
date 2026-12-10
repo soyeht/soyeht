@@ -43,7 +43,7 @@ Once a release is published, download the package for your system from the [rele
 - **Linux:** `sudo apt install ./soyeht-<version>-linux-<arch>.deb`, or make `soyeht-<version>-linux-<arch>.AppImage` executable and run it. [docs/platforms.md](docs/platforms.md) lists the libraries the machine needs.
 - **iPhone and iPad:** the App Store, at launch.
 
-[docs/getting-started.md](docs/getting-started.md) goes from the first launch to a terminal, an agent and a paired phone. [PRIVACY.md](PRIVACY.md) says what leaves your devices, [SECURITY.md](SECURITY.md) how to report a vulnerability and [CONTRIBUTING.md](CONTRIBUTING.md) how to build and change Soyeht.
+[docs/getting-started.md](docs/getting-started.md) goes from the first launch to a terminal, an agent and a paired phone. [docs/avatar.md](docs/avatar.md) says what the avatar and voice features do on each system. [PRIVACY.md](PRIVACY.md) says what leaves your devices, [SECURITY.md](SECURITY.md) how to report a vulnerability and [CONTRIBUTING.md](CONTRIBUTING.md) how to build and change Soyeht.
 
 ### Build from source
 

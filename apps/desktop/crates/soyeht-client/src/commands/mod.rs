@@ -10,6 +10,7 @@ mod workspaces;
 
 use crate::{
     attachments::{Draft, Upload},
+    avatar_settings::Command as AvatarCommand,
     composer::ReturnedPrompt,
     editor::EditorCommand,
     event::Event,
@@ -122,8 +123,11 @@ pub enum Command {
     Cancel {
         pane_id: String,
     },
+    /// The newest page of an agent's transcript; `epoch` is the pane's read epoch when it was
+    /// asked for.
     LoadTranscript {
         pane_id: String,
+        epoch: u64,
     },
     /// The page of an agent's transcript before the one starting at `before`.
     LoadOlder {
@@ -135,6 +139,8 @@ pub enum Command {
         pane_id: String,
     },
     LoadUsage,
+    /// Fetch the avatar library and the avatar each workspace has.
+    LoadAvatars,
     /// Ask the usage readers for a fresh reading, of one provider or of all.
     RefreshUsage {
         provider: Option<UsageProvider>,
@@ -297,6 +303,8 @@ pub enum Command {
     Writing(WritingCommand),
     /// What the pairing sheet and the list of devices ask of the engine.
     Pairing(PairingCommand),
+    /// What the avatar screen of a workspace asks of the engine.
+    Avatar(AvatarCommand),
 }
 
 /// What the new-task form asks the engine to create.
@@ -371,6 +379,7 @@ impl Command {
             Self::Writing(writing) => writing.failure(),
             Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed),
             Self::Pairing(pairing) => Some(Event::Pairing(pairing.failure(error))),
+            Self::Avatar(avatar) => Some(Event::Avatar(avatar.failure(error))),
             // Whatever the reason (a refusal, no answer in time, a connection that went, a queue
             // that was full), the engine did not take the message: it goes back to its composer.
             Self::Prompt {
@@ -383,6 +392,9 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
+            Self::LoadTranscript { pane_id, .. } => Some(Event::TranscriptFailed {
+                pane_id: pane_id.clone(),
+            }),
             // The arrangement on screen goes back to the stored one, and the person is told.
             Self::SetLayout { workspace_id, .. } => Some(Event::LayoutRejected {
                 workspace_id: workspace_id.clone(),
@@ -397,7 +409,10 @@ impl Command {
     pub fn failure_is_shown_in_place(&self, error: &crate::Error) -> bool {
         matches!(
             self,
-            Self::SetLayout { .. } | Self::SetProjectTrust { .. } | Self::Pairing(_)
+            Self::SetLayout { .. }
+                | Self::SetProjectTrust { .. }
+                | Self::Pairing(_)
+                | Self::Avatar(_)
         ) || matches!(self, Self::Writing(writing) if writing.failure_is_shown_in_place())
             || matches!(self, Self::Editor(editor) if crate::editor::commands::refused(editor, error).is_some())
     }
@@ -413,6 +428,7 @@ impl Command {
                 | Self::LoadOlder { .. }
                 | Self::LoadQueue { .. }
                 | Self::LoadUsage
+                | Self::LoadAvatars
                 | Self::LoadHarnesses { .. }
                 | Self::LoadCatalogue { .. }
                 | Self::LoadPreferences { .. }

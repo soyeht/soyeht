@@ -100,6 +100,50 @@ CROSS_READS = (
     ("apps/mac/SoyehtMac.xcodeproj/", ("swift", "engine"), ("soyeht-engine",)),
     ("apps/mac/Resources/Fonts/", ("swift", "desktop"), ()),
     ("apps/shared/Sources/SoyehtClient/Resources/", ("swift", "desktop"), ()),
+    # The entitlements the Mac package signs with, which `test_package_mac.py` reads and checks
+    # against ADR 0120.
+    ("apps/mac/Soyeht.entitlements", ("gate_scripts",), ()),
+    ("apps/mac/SoyehtAvatarBuild.entitlements", ("gate_scripts",), ()),
+    # The pinned ONNX Runtime of every system, which the avatar build and the voice models of the
+    # desktop install and load through `soyeht-onnx-runtime`: `include_str!` in that crate.
+    (
+        "scripts/third_party/onnxruntime.json",
+        ("engine", "desktop"),
+        ("soyeht-onnx-runtime", "soyeht-avatar-build"),
+    ),
+)
+
+# What decides which library a program loads, and what a program may do once it has: a change here
+# needs a reviewer (ADR 0166 section 8, ADR 0120). The two entitlement files are what the Mac package
+# signs with.
+LIBRARY_LOADING = (
+    "engine/soyeht-onnx-runtime/",
+    "engine/soyeht-avatar-build/src/models.rs",
+    "engine/soyeht-avatar-build/src/runtime.rs",
+    "engine/soyeht-cli/src/avatar_program.rs",
+    "engine/soyeht-cli/src/avatar_build/",
+    "apps/mac/Soyeht.entitlements",
+    "apps/mac/SoyehtAvatarBuild.entitlements",
+)
+
+# Where a provider's API key is kept, read and sent, on every client, and the cases both clients pass: a
+# change here needs a reviewer (ADR 0166 section 5, ADR 0175). The key store, the cloud adapters, the
+# bounded `curl` runner that carries the key without putting it on a command line, the window's forms and
+# its secret field, and the Apple clients' store, transport, configuration and vault.
+SECRET_KEEPING = (
+    "apps/desktop/crates/soyeht-voice-providers/src/vault.rs",
+    "apps/desktop/crates/soyeht-voice-providers/src/cloud/",
+    "apps/desktop/crates/soyeht-desktop/src/voice_models.rs",
+    "apps/desktop/crates/soyeht-desktop/src/cloud_providers.rs",
+    "apps/desktop/crates/soyeht-desktop/src/cloud_form.rs",
+    "apps/desktop/crates/soyeht-desktop/src/composer_field.rs",
+    "engine/soyeht-process/src/curl.rs",
+    "apps/shared/Sources/SoyehtClient/CloudSpeech.swift",
+    "apps/shared/Sources/SoyehtClient/CloudSpeechStore.swift",
+    "apps/shared/Sources/SoyehtClient/CloudSpeechTransport.swift",
+    "apps/shared/Sources/SoyehtClient/CloudSpeechConfiguration.swift",
+    "apps/shared/Sources/SoyehtClient/ProviderKeyVault.swift",
+    "contracts/vectors/voice-providers.json",
 )
 
 ENGINE_CORE = ("core", "dispatch", "server", "agents")
@@ -227,6 +271,8 @@ def review_reasons(path: str) -> list[str]:
         ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/"))
          or name.startswith(SECURITY_ENGINE)
          or ("permissions" in path and "web" in path)),
+        ("secret keeping", path.startswith(SECRET_KEEPING)),
+        ("library loading", path.startswith(LIBRARY_LOADING)),
         ("dependencies", manifest),
         ("ratchet exception", path in RATCHET_EXCEPTIONS),
         ("gate scripts", gate_tooling(path)),

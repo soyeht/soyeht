@@ -49,8 +49,13 @@ struct PaneCardBody: View {
         stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")
       }
       if let session = client.avatarPanes.session(for: pane, in: client) {
-        MacAvatarStage(session: session, isVisible: isVisible)
-        AvatarPaneControls(session: session, style: MacTheme.agentConversation)
+        // Keyed on the session: a session made again, for another avatar or the same, is another stage,
+        // which is told it is shown.
+        MacAvatarStage(session: session, isVisible: isVisible).id(ObjectIdentifier(session))
+        AvatarPaneControls(session: session, style: MacTheme.agentConversation) {
+          NotificationCenter.default.post(
+            name: .showSoyehtAvatarSettings, object: pane.workspaceId)
+        }
       }
       AgentConversationView(
         client: client, paneId: pane.paneId, isVisible: isVisible,

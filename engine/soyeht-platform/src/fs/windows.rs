@@ -17,8 +17,8 @@ use windows_sys::Win32::{
         SetFileSecurityW,
     },
     Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, LOCKFILE_EXCLUSIVE_LOCK,
-        LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, MoveFileExW, READ_CONTROL,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, MoveFileExW, READ_CONTROL,
     },
     System::{
         IO::{DeviceIoControl, OVERLAPPED},
@@ -337,6 +337,15 @@ pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
 /// Opens `path` for reading without following a link.
 pub(super) fn open_regular(path: &Path) -> io::Result<File> {
     open_no_follow(OpenOptions::new().read(true), path)
+}
+
+/// [`open_regular`] with a share mode that lets nobody else write to the file or delete it while
+/// the handle is open.
+pub(super) fn open_regular_held(path: &Path) -> io::Result<File> {
+    open_no_follow(
+        OpenOptions::new().read(true).share_mode(FILE_SHARE_READ),
+        path,
+    )
 }
 
 pub(super) fn open_no_follow(options: &OpenOptions, path: &Path) -> io::Result<File> {

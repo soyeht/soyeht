@@ -12,10 +12,15 @@ import SoyehtProtocol
   /// Nil when `pane` is not an avatar pane (its workspace has no avatar, or it is not the chief).
   public func session(for pane: Pane, in client: EngineClient) -> AvatarPaneSession? {
     guard let binding = client.avatars.binding(of: pane) else { return nil }
-    if let held = sessions[pane.paneId] { return held }
+    if let held = sessions[pane.paneId] {
+      if held.avatarId == binding.avatarId { return held }
+      // The workspace has another avatar now: the old one's voice and face are not the pane's.
+      close(pane.paneId)
+    }
     let kit = AvatarVoiceKit.installed
     let made = AvatarPaneSession(
-      paneId: pane.paneId, workspaceId: pane.workspaceId, host: AvatarClientHost(client),
+      paneId: pane.paneId, workspaceId: pane.workspaceId, avatarId: binding.avatarId,
+      host: AvatarClientHost(client),
       stage: kit.faces.folder(for: binding.avatarId).map { AvatarStageModel(folder: $0) },
       makeLoop: { [weak client] in
         let current = client?.avatars.binding(for: pane.workspaceId) ?? binding
@@ -27,11 +32,21 @@ import SoyehtProtocol
   }
 
   func close(_ paneId: String) { sessions.removeValue(forKey: paneId)?.close() }
+
+  /// Closes the sessions of panes that are no longer their workspace's avatar pane, or that have
+  /// another avatar: the person's voice does not outlive the avatar it was talking to. Called
+  /// when the avatars or a pane change.
+  func settle(in client: EngineClient) {
+    for (paneId, session) in sessions {
+      let binding = client.pane(paneId).flatMap { client.avatars.binding(of: $0) }
+      if binding?.avatarId != session.avatarId { close(paneId) }
+    }
+  }
 }
 
 /// An avatar pane's way into the client it lives in.
-@MainActor private final class AvatarClientHost: AvatarPaneHost {
-  private weak var client: EngineClient?
+@MainActor final class AvatarClientHost: AvatarPaneHost {
+  private(set) weak var client: EngineClient?
 
   init(_ client: EngineClient) { self.client = client }
 
@@ -40,6 +55,10 @@ import SoyehtProtocol
   }
 
   func activePrompt(of paneId: String) -> String? { client?.pane(paneId)?.agent?.activePromptId }
+
+  func readEpoch(of paneId: String) -> AvatarReadEpoch {
+    client?.agentReadEpoch(of: paneId) ?? AvatarReadEpoch()
+  }
 
   func submit(_ text: String, to paneId: String) async throws {
     try await client?.sendPromptNow(paneId, text: text)
@@ -51,11 +70,13 @@ import SoyehtProtocol
     client?.agentPaneShown(viewer, paneId, following)
   }
 
-  func refresh(_ paneId: String) async {
+  func refresh(_ paneId: String) async -> Bool {
     do {
       try await client?.loadAgentConversation(paneId)
+      return client != nil
     } catch {
       ClientDiagnostics.reportOnce("avatar_refresh_failed", key: paneId, error: error)
+      return false
     }
   }
 }

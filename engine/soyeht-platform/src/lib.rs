@@ -15,6 +15,7 @@
 //! - [`descriptors`]: the most files a program may hold open, which a supervisor of hundreds of
 //!   terminals raises when it starts and a started program gets back to what it was.
 //! - [`user`]: who is running the process.
+//! - [`session`]: whether what the account started goes on when its last session ends.
 //! - [`hold_cost`]: what a hold of the engine's lock spent its time on (statements, segment
 //!   files, the file port), for the slow-hold log line.
 //! - [`log`]: one structured, escaped log line on standard error.
@@ -26,6 +27,8 @@
 //! - [`tailscale`]: a request to the local Tailscale daemon, which says who a peer address is.
 //! - [`program`]: a program that ends itself when its own file is gone.
 //! - [`fs`]: owner-only files and directories and opens that never follow a link.
+//! - [`library`]: opening a library the app installed itself by its full path, on Windows looking
+//!   for what it needs only in the system folder and in its own.
 //! - [`worktrunk`]: the name of the worktree program, which Windows spells `git-wt`.
 //! - [`git`]: whether `git` can run, decided without starting it (the macOS launcher opens
 //!   the system installer when the Command Line Tools are missing).
@@ -42,12 +45,14 @@ pub mod fs;
 pub mod git;
 pub mod hold_cost;
 pub mod hostname;
+pub mod library;
 pub mod local;
 pub mod log;
 pub mod net;
 pub mod process;
 pub mod program;
 pub mod secret;
+pub mod session;
 #[cfg(feature = "tokio")]
 pub mod shutdown;
 pub mod tailscale;

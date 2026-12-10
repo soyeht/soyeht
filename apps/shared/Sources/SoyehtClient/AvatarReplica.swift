@@ -20,9 +20,18 @@ public final class AvatarReplica: ClientReplica {
         .decoded(AvatarListResult.self))
   }
 
+  /// The list replaces the library. A binding it lists replaces the one held only when its
+  /// revision is higher: the answer may have been read before an `avatar.changed` that was applied.
   func load(_ result: AvatarListResult) {
     avatars = result.avatars
-    bindings = Dictionary(result.bindings.map { ($0.workspaceId, $0) }) { _, last in last }
+    let held = bindings
+    bindings = Dictionary(
+      result.bindings.map { listed in
+        let known = held[listed.workspaceId]
+        let keep = known.map { Self.revision($0.revision, exceeds: listed.revision) } ?? false
+        return (listed.workspaceId, keep ? known ?? listed : listed)
+      }
+    ) { _, last in last }
   }
 
   func apply(_ params: JsonValue) throws {
@@ -34,14 +43,22 @@ public final class AvatarReplica: ClientReplica {
       avatars.removeAll { $0.avatarId == event.avatarId }
       return
     }
-    if let avatar = event.avatar {
-      if let index = avatars.firstIndex(where: { $0.avatarId == avatar.avatarId }) {
-        avatars[index] = avatar
-      } else {
-        avatars.append(avatar)
-      }
+    if let avatar = event.avatar { record(avatar) }
+    if let binding = event.binding { record(binding) }
+  }
+
+  /// An avatar the engine made or changed: the call's own answer and `avatar.changed` say the
+  /// same thing, and whichever arrives second changes nothing.
+  func record(_ avatar: Avatar) {
+    if let index = avatars.firstIndex(where: { $0.avatarId == avatar.avatarId }) {
+      avatars[index] = avatar
+    } else {
+      avatars.append(avatar)
     }
-    if let binding = event.binding, isNewer(binding, than: bindings[binding.workspaceId]) {
+  }
+
+  func record(_ binding: AvatarBinding) {
+    if isNewer(binding, than: bindings[binding.workspaceId]) {
       bindings[binding.workspaceId] = binding
     }
   }

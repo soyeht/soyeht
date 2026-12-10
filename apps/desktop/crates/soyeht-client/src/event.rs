@@ -5,8 +5,8 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AgentCommand, EngineReadinessResult, EventName, HarnessInfo, LoopConfig, ProjectTrust,
-    PromptItem, SkillsListResult, Task, TranscriptMessage, UsageReading, Workspace,
+    AgentCommand, AvatarListResult, EngineReadinessResult, EventName, HarnessInfo, LoopConfig,
+    ProjectTrust, PromptItem, SkillsListResult, Task, TranscriptMessage, UsageReading, Workspace,
 };
 
 /// What the connection tells the application, in the order it happened.
@@ -34,6 +34,9 @@ pub enum Event {
         /// Whether this is the newest page (asked for without a cursor), which holds what was
         /// said last, rather than a page of earlier messages.
         newest: bool,
+        /// The read epoch of the pane when the newest page was asked for (`Command::LoadTranscript`):
+        /// a page asked for before the pane was read again does not cover that read.
+        epoch: u64,
     },
     /// What the engine told about the tasks.
     Task(TaskUpdate),
@@ -58,12 +61,17 @@ pub enum Event {
     /// The engine did not take a message sent from the composer of `pane_id` (`Command::Prompt`):
     /// what was typed and the files attached to it, to put back.
     PromptReturned(ReturnedPrompt),
+    /// The read of the newest page of an agent pane's transcript (`Command::LoadTranscript`)
+    /// failed, for whatever reason: a read that something waits on is asked for again.
+    TranscriptFailed { pane_id: String },
     /// The request to open a pane that `ticket` names failed.
     OpenFailed { ticket: u64 },
     /// The engine did not store the arrangement of a workspace (`Command::SetLayout`).
     LayoutRejected { workspace_id: String },
     /// The usage of every provider.
     Usage(Vec<UsageReading>),
+    /// The avatar library and the avatar each workspace has.
+    Avatars(AvatarListResult),
     /// The agent harnesses the engine can start.
     Harnesses(Vec<HarnessInfo>),
     /// The models and options a harness offers.
@@ -102,4 +110,6 @@ pub enum Event {
     Writing(WritingEvent),
     /// The engine's answer to what the pairing sheet asked, or why it gave none.
     Pairing(pairing::Event),
+    /// What the engine answered the avatar screen, or why it did not.
+    Avatar(crate::avatar_settings::Event),
 }

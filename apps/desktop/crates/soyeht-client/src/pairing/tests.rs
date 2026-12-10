@@ -68,6 +68,7 @@ fn device(id: &str) -> Device {
         name: "Phone".to_owned(),
         fingerprint: FINGERPRINT.to_owned(),
         revoked: false,
+        kind: None,
         added_at: None,
         node: None,
     }

@@ -10,10 +10,13 @@ pub enum Effect {
     SubscribeTerminal(String),
     /// The replica can no longer be trusted: reconnect and start again from a fresh snapshot.
     Resync,
-    /// Fetch an agent pane's transcript.
-    LoadTranscript(String),
+    /// Fetch an agent pane's transcript. `epoch` is the pane's read epoch when it was asked for
+    /// (`AgentView::read_epoch`): only a page asked for at the epoch the pane has now covers it.
+    LoadTranscript { pane_id: String, epoch: u64 },
     /// Fetch the usage of every provider.
     LoadUsage,
+    /// Fetch the avatar library and each workspace's avatar.
+    LoadAvatars,
     /// Fetch the agent harnesses the engine can start.
     LoadHarnesses,
     /// Fetch the skills again: they changed on the engine, or a pane that lists them arrived.
@@ -52,15 +55,17 @@ impl Effect {
                 pane_id: pane_id.clone(),
             }],
             // A pane's queue of waiting messages is loaded with its transcript.
-            Self::LoadTranscript(pane_id) => vec![
+            Self::LoadTranscript { pane_id, epoch } => vec![
                 Command::LoadQueue {
                     pane_id: pane_id.clone(),
                 },
                 Command::LoadTranscript {
                     pane_id: pane_id.clone(),
+                    epoch: *epoch,
                 },
             ],
             Self::LoadUsage => vec![Command::LoadUsage],
+            Self::LoadAvatars => vec![Command::LoadAvatars],
             Self::LoadHarnesses => vec![Command::LoadHarnesses { rescan: false }],
             Self::LoadSkills(workspace_id) => vec![Command::LoadSkills {
                 workspace_id: workspace_id.clone(),
