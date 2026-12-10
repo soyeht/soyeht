@@ -341,7 +341,10 @@ impl Core {
         if matches!(actor.role, Role::Agent | Role::Chief)
             && !method_family::TASK.contains(&method)
             && !method_family::WEB.contains(&method)
-            && !matches!(method, method::AGENT_LIST | method::AGENT_MESSAGE)
+            && !matches!(
+                method,
+                method::AGENT_LIST | method::AGENT_MESSAGE | method::AGENT_REPORT_PROBLEM
+            )
             && !matches!(
                 method,
                 method::WRITING_STRUCTURE | method::WRITING_VARIANT_ADD
@@ -437,6 +440,7 @@ impl Core {
             method::AGENT_LIST | method::AGENT_MESSAGE => {
                 return self.agent_peer(connection, method, params);
             }
+            method::AGENT_REPORT_PROBLEM => self.agent_report_problem(connection, params)?,
             method::PANE_PERMISSION_ANSWER => self.permission_answer(connection, method, params)?,
             method::PANE_ELICITATION_ANSWER => self.agent_answer(connection, method, params)?,
             method::TASK_SHOW | method::TASK_LIST | method::TASK_COMMENTS => {

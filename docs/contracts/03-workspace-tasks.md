@@ -129,6 +129,16 @@ an already owned task is refused with a reason.
   and log tail, once per fingerprint (the same error does not repeat),
   at most 3 times per task, rearmed when CI turns green, and never over a
   permission dialog or human draft in the pane.
+  CI feedback that does not fit the prompt keeps the end of its log, and a mark ahead of it says that
+  earlier lines were left out.
+- What a chief is told. The workspace's chief panes get one prompt from the engine ("Update from the
+  workspace: ...") when a task that an agent created is completed or cancelled, goes back to the list
+  (its executor released it, or lost the pane) or is blocked, so a chief that dispatched work hears the
+  result instead of listing tasks. A task a person made is the person's to follow. When the turn of a
+  task's executor ends for a limit or a refusal (`max_tokens`, `max_turn_requests`, `refusal`) the task
+  gets a `system` comment that says which, and the chief hears of it too; the task does not move.
+  `agent.report_problem` (contract 08) is how an agent, a chief included, says that something is broken
+  when it has no task to comment on.
 
 ## 7. Review and complete
 

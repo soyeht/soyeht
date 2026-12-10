@@ -10,6 +10,7 @@ mod lifecycle;
 pub(crate) mod looping;
 mod mode_cap;
 mod movement;
+pub(crate) mod notices;
 mod phrase;
 pub mod ports;
 mod review;

@@ -34,7 +34,7 @@ struct Tool {
     schema: fn() -> Value,
 }
 
-const TOOLS: [Tool; 36] = [
+const TOOLS: [Tool; 37] = [
     Tool {
         name: "list_agents",
         method: method::AGENT_LIST,
@@ -153,6 +153,13 @@ const TOOLS: [Tool; 36] = [
         audience: Audience::Both,
         description: "Configure the loop for this pane.",
         schema: loop_schema,
+    },
+    Tool {
+        name: "report_problem",
+        method: method::AGENT_REPORT_PROBLEM,
+        audience: Audience::Both,
+        description: "Tell the person that your task or this environment looks broken: a tool that keeps failing, a limit you reached, an instruction you cannot follow, a program that is missing. Say what is broken and what you tried; never put a secret or the contents of a file in it. It needs no task. Nobody answers during this run, so go on with what you can. kind is one of tool_failed, limit_reached, instruction_unclear, environment_broken, other.",
+        schema: report_problem_schema,
     },
     Tool {
         name: "writing_structure",

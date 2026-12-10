@@ -316,6 +316,10 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
             json!({"prompt":"Continue","interval":5,"maxRounds":10,"stopWhen":"round_limit","enabled":true}),
         ),
         (
+            "report_problem",
+            json!({"kind":"tool_failed","text":"task_complete fails every time"}),
+        ),
+        (
             "writing_structure",
             json!({"fileId":"file-1","revision":"1"}),
         ),

@@ -165,7 +165,7 @@ pub(crate) fn cancel(
 impl Core {
     /// The pane a connection is bound to: an agent pane, or a terminal pane whose process the
     /// connection presented the binding of (checked at every request, `authenticated_scope`).
-    fn agent_sender(&self, connection: &str) -> Result<Pane> {
+    pub(super) fn agent_sender(&self, connection: &str) -> Result<Pane> {
         let sender_id = self
             .clients
             .get(connection)

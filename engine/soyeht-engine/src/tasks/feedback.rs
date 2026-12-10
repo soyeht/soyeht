@@ -1,5 +1,6 @@
 //! Pure CI and review feedback decisions.
 
+use super::worktree::TRUNCATED;
 use crate::{
     agents::Changes,
     core::Core,
@@ -443,18 +444,29 @@ fn rearmed(previous: Option<&FeedbackState>, revision: &RevisionSnapshot) -> Fee
 }
 
 fn message(task: &Task, revision: &RevisionSnapshot, delivery: u32) -> FeedbackMessage {
-    let text = bounded_owned(
-        &format!(
-            "{}\n\nLog tail:\n{}",
-            revision.summary,
-            bounded(&revision.log_tail, FEEDBACK_TEXT_LIMIT)
-        ),
-        soyeht_protocol::limits::PROMPT_BYTES,
-    );
+    let head = format!("{}\n\nLog tail:\n", revision.summary);
+    let room = soyeht_protocol::limits::PROMPT_BYTES.saturating_sub(head.len());
     FeedbackMessage {
         prompt_id: format!("task-feedback:{}:{delivery}", task.task_id),
-        text,
+        text: format!(
+            "{head}{}",
+            log_end(&revision.log_tail, room.min(FEEDBACK_TEXT_LIMIT))
+        ),
     }
+}
+
+/// The end of `log` that fits in `limit` bytes: a log is read from its last lines, so a cut keeps
+/// them, and a mark ahead of what is kept says that earlier lines were left out.
+fn log_end(log: &str, limit: usize) -> String {
+    if log.len() <= limit {
+        return log.into();
+    }
+    let room = limit.saturating_sub(TRUNCATED.len() + 1);
+    let mut start = log.len() - room;
+    while !log.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("{TRUNCATED}\n{}", &log[start..])
 }
 
 fn bounded_owned(text: &str, limit: usize) -> String {

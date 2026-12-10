@@ -397,7 +397,8 @@ pub(crate) const PROMPT_COMMENTS: usize = 200;
 const COMMENT_BYTES: usize = limits::PROMPT_BYTES / 32;
 /// Kept free after the comments for the line that counts the ones left out.
 const OMISSION_RESERVE: usize = 64;
-const TRUNCATED: &str = "... [truncated]";
+/// The mark that ends, or starts, a text cut to fit a prompt.
+pub(super) const TRUNCATED: &str = "... [truncated]";
 const INSTRUCTIONS: &str = "Create subitems before starting. Comment at each milestone. Request review when done. If blocked, state the blocking kind.";
 
 /// The first prompt of a dispatched task, never longer than `limits::PROMPT_BYTES`. The frame

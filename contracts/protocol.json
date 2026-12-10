@@ -3160,6 +3160,28 @@
       },
       "required": ["promptId", "queued"], "additionalProperties": true
     },
+    "AgentProblemKind": {
+      "type": "string",
+      "enum": ["tool_failed", "limit_reached", "instruction_unclear", "environment_broken", "other"]
+    },
+    "AgentReportProblemParams": {
+      "type": "object",
+      "properties": {
+        "kind": { "$ref": "#/$defs/AgentProblemKind" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 60000 },
+        "idempotencyKey": { "$ref": "#/$defs/Id" }
+      },
+      "required": ["kind", "text", "idempotencyKey"],
+      "additionalProperties": true
+    },
+    "AgentReportProblemResult": {
+      "type": "object",
+      "properties": {
+        "attentionId": { "$ref": "#/$defs/Id" },
+        "message": { "type": "string" }
+      },
+      "required": ["attentionId", "message"], "additionalProperties": true
+    },
     "PermissionOption": {
       "type": "object",
       "properties": {
@@ -14287,6 +14309,11 @@
       "result": { "$ref": "#/$defs/AgentMessageResult" },
       "mutation": true,
       "x-paneRoute": "targetPaneId"
+    },
+    "agent.report_problem": {
+      "params": { "$ref": "#/$defs/AgentReportProblemParams" },
+      "result": { "$ref": "#/$defs/AgentReportProblemResult" },
+      "mutation": true
     },
     "pane.queue.list": {
       "params": {

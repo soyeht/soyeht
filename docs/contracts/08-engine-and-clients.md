@@ -484,6 +484,14 @@ kind, workspaceName}` with `kind` `agent` or `terminal`),
 the slash commands the harness last advertised with ACP
 `available_commands_update` (ADR 0075).
 
+`agent.report_problem {kind, text, idempotencyKey}` → `{attentionId, message}` (an agent or chief pane,
+with or without a task: its task or its environment looks broken). `kind` is `tool_failed`,
+`limit_reached`, `instruction_unclear`, `environment_broken` or `other`. The person is told through an
+`AttentionItem` of the pane's workspace (`attention.changed`) whose message names the pane, the kind and
+the words (reduced to printable characters and cut at a sixteenth of the prompt limit); the engine log
+gets the kind only, because the words can hold a path or a secret. No agent reads the report and nobody
+answers during the run, and the result says so. A terminal pane's binding cannot call it.
+
 **Tasks** (1:1 map to contract 03 §11 MCP tools):
 `task.create`, `task.list {workspaceId, state?, limit, cursor?}`,
 `task.show {taskId}` (includes history and attempts), `task.comments
