@@ -546,6 +546,31 @@ async fn a_device_name_is_cleaned_never_refused_and_a_nameless_device_is_called_
 }
 
 #[tokio::test]
+async fn a_name_over_the_limit_is_refused_and_a_cleaned_name_is_the_one_of_the_device_record() {
+    for approval in [Approval::PersonsCode, Approval::SignedApp] {
+        // The signed app is the one a Mac attests; the person's code needs no attestation.
+        let signed = approval == Approval::SignedApp;
+        let mut rig = Rig::new(approval);
+        let app = rig.connect(true, signed);
+        let window = rig.open_window(&app);
+        let phone = rig.connect(false, false);
+        let long = "a".repeat(limits::DEVICE_NAME_BYTES + 1);
+        let refused = begin(&mut rig, &phone, &window, &long, 31);
+        assert_eq!(kind(&refused), ErrorKind::InvalidParams);
+        let limit = "a".repeat(limits::DEVICE_NAME_BYTES);
+        assert!(begin(&mut rig, &phone, &window, &limit, 32).is_ok());
+    }
+    let mut rig = Rig::new(Approval::PersonsCode);
+    let app = rig.connect(true, false);
+    let window = rig.open_window(&app);
+    let device = pair_with(&mut rig, &window, 33, "Ana\u{3164}\u{202E} Lima\u{200D}");
+    let approved = decide(&mut rig, &app, &device.request, Some(&code_of(&device)));
+    assert_eq!(approved.unwrap()["approved"], true);
+    let listed = rig.call(&app, "device.list", json!({})).unwrap();
+    assert_eq!(listed["items"][0]["name"], "Ana Lima");
+}
+
+#[tokio::test]
 async fn the_code_is_in_no_frame_a_local_connection_receives_and_in_nothing_stored() {
     let mut rig = Rig::new(Approval::PersonsCode);
     let app = rig.connect(true, false);

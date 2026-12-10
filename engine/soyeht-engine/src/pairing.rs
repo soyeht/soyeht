@@ -218,6 +218,13 @@ impl Core {
             // Read and kept from the slice that stores a device's kind (contract 22, section 5).
             device_kind: _,
         } = begin;
+        // The size the contract allows, which every client keeps to: a longer name is parsed again
+        // each time the requests are listed, under the Core lock.
+        if name.len() > limits::DEVICE_NAME_BYTES {
+            return Err(errors::invalid(
+                "The device name is longer than the contract allows",
+            ));
+        }
         let public = auth::public_key(&key).map_err(|error| errors::invalid(error.to_string()))?;
         let scope = format!("pair:{}", auth::fingerprint(&public));
         let receipt =

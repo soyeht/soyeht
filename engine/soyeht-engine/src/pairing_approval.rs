@@ -335,14 +335,12 @@ fn is_joiner(c: char) -> bool {
     matches!(c, '\u{200C}' | '\u{200D}')
 }
 
-/// Whether `c` is something a person reads: not ignorable, not a selector or a joiner, not a space
-/// and not a combining mark, which needs a letter to stand on.
-fn is_text(c: char) -> bool {
+/// A combining mark: it changes the character it follows, and with none is nothing. (The variation
+/// selectors are marks too, and have their own rule.)
+fn is_mark(c: char) -> bool {
     !is_ignorable(c)
         && !is_selector(c)
-        && !is_joiner(c)
-        && !c.is_whitespace()
-        && !matches!(
+        && matches!(
             CodePointMapData::<GeneralCategory>::new().get(c),
             GeneralCategory::NonspacingMark
                 | GeneralCategory::SpacingMark
@@ -350,14 +348,22 @@ fn is_text(c: char) -> bool {
         )
 }
 
+/// Whether `c` is something a person reads: not ignorable, not a selector or a joiner, not a gap
+/// and not a combining mark, which needs a letter to stand on.
+fn is_text(c: char) -> bool {
+    !is_ignorable(c) && !is_selector(c) && !is_joiner(c) && !c.is_whitespace() && !is_mark(c)
+}
+
 /// A name a device, a tailnet or a node gives of itself, as the person reads it: the name is the
 /// device's own word, so it is cleaned and never refused. What is dropped:
 /// - controls, the bidirectional controls, the line and paragraph separators, and every
 ///   default-ignorable code point (see `is_ignorable`), with braille's blank and the interlinear
 ///   annotation marks;
-/// - a variation selector that does not follow a character it changes;
-/// - the joiners U+200D and U+200C that are not between two characters a person reads, so a family
-///   emoji (joined with U+200D) and a Persian word (U+200C) keep theirs;
+/// - a combining mark or a variation selector that does not follow a character it changes, so a
+///   name does not begin with marks stacked on nothing;
+/// - the joiners U+200D and U+200C that are not between a character a person reads (or a mark on
+///   it) and one that follows (a character or a mark: Bengali joins before a virama), so a family
+///   emoji (joined with U+200D), a Persian word (U+200C) and the Indic conjuncts keep theirs;
 /// - what does not fit in `deviceNameBytes`, cut at a character.
 ///
 /// A name with no character to read in what is left (only marks, selectors, joiners and gaps
@@ -365,13 +371,17 @@ fn is_text(c: char) -> bool {
 pub(crate) fn readable_name(name: &str) -> Option<String> {
     let characters: Vec<char> = name.chars().collect();
     let mut kept = String::new();
-    // The last character kept is one a selector or a joiner can follow.
+    // A character is kept that a mark, a selector or a joiner can follow: a letter, or what has
+    // followed one since.
     let mut after_text = false;
     for (at, c) in characters.iter().copied().enumerate() {
-        let keep = if is_selector(c) {
+        let keep = if is_selector(c) || is_mark(c) {
             after_text
         } else if is_joiner(c) {
-            after_text && characters.get(at + 1).is_some_and(|next| is_text(*next))
+            after_text
+                && characters
+                    .get(at + 1)
+                    .is_some_and(|next| is_text(*next) || is_mark(*next))
         } else {
             !is_ignorable(c)
         };
@@ -384,7 +394,8 @@ pub(crate) fn readable_name(name: &str) -> Option<String> {
             break;
         }
         kept.push(c);
-        after_text = is_text(c) || (after_text && is_selector(c));
+        // A mark, a selector or a joiner leaves it as it was; a gap ends it.
+        after_text = is_text(c) || (after_text && (is_selector(c) || is_mark(c) || is_joiner(c)));
     }
     let kept = kept.trim_end_matches(is_joiner).trim();
     kept.chars().any(is_text).then(|| kept.to_owned())
@@ -616,10 +627,12 @@ mod tests {
             Some("Ana Lima".into())
         );
         assert_eq!(readable_name("a\u{180E}b"), Some("ab".into()));
+        // A mark with no letter before it goes, however many are stacked, and one on a letter stays.
         assert_eq!(
-            readable_name("\u{0301}e\u{0301}"),
-            Some("\u{0301}e\u{0301}".into())
+            readable_name("\u{0301}\u{0301}e\u{0301}"),
+            Some("e\u{0301}".into())
         );
+        assert_eq!(readable_name("a \u{0301}b"), Some("a b".into()));
     }
 
     #[test]
@@ -627,6 +640,16 @@ mod tests {
         // An emoji keeps its selector, a family keeps its joiners, a Persian word keeps its half space.
         for kept in [
             "\u{2764}\u{FE0F}",
+            // A selector after a mark on a letter.
+            "a\u{0301}\u{FE0F}",
+            // The Indic conjuncts: Sinhala, Devanagari with either joiner, Kannada, Bengali, and a
+            // Persian half space after a vowel mark.
+            "\u{0DC1}\u{0DCA}\u{200D}\u{0DBB}\u{0DD3}",
+            "\u{0915}\u{094D}\u{200D}\u{0937}",
+            "\u{0915}\u{094D}\u{200C}\u{0937}",
+            "\u{0CB0}\u{0CCD}\u{200D}\u{0C95}",
+            "\u{09B0}\u{200D}\u{09CD}\u{09AF}",
+            "\u{0646}\u{064E}\u{200C}\u{0628}",
             "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
             "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
             "\u{1820}\u{180B}",
