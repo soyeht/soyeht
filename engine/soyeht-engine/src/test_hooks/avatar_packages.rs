@@ -5,7 +5,8 @@
 
 use crate::{
     avatar_builder::{
-        AvatarBuilder, BuildJob, BuildReport, Built, Framed, FramesJob, Installed, ModelsRead, Step,
+        AvatarBuilder, BuildJob, BuildReport, Built, Framed, FramesJob, Installed, ModelState,
+        ModelsRead, Step,
     },
     immutable_file::hex_digest,
 };
@@ -18,6 +19,8 @@ const NOT_HERE: &str = "unsupported";
 /// The bytes of a picture of a package: the same for every build, and not worth compressing.
 const PICTURE_BYTES: usize = 600_000;
 const STEPS: u32 = 3;
+/// What a build needs, as `soyeht avatar models status` names it.
+const MODEL_IDS: [&str; 3] = ["onnxruntime", "face-detector", "face-landmarker"];
 
 pub struct StandInBuilder;
 
@@ -75,8 +78,18 @@ impl AvatarBuilder for StandInBuilder {
         Err(NOT_HERE)
     }
 
+    /// The models are there: a build of this stand-in needs none, and a job that asks first
+    /// (`avatar.frames.generate`, and `avatar.build` after the job's check) must not be refused.
     fn models(&self, _data: &Path) -> ModelsRead {
-        Err(NOT_HERE)
+        Ok(MODEL_IDS
+            .iter()
+            .map(|id| ModelState {
+                id: (*id).to_owned(),
+                bytes: None,
+                installed: true,
+                reason: None,
+            })
+            .collect())
     }
 
     fn install_models(
