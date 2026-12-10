@@ -85,6 +85,11 @@ class InspectionTests(unittest.TestCase):
         self.assertIn("libwebkit2gtk-4.1-0", recommends)
         self.assertNotIn("libwebkit2gtk-4.1-0", depends)
 
+    def test_the_sound_library_of_the_voice_is_a_dependency_under_both_of_its_package_names(self):
+        depends, _ = package.dependencies((2, 35), {"libc.so.6", "libasound.so.2"})
+        names = [name.strip() for name in depends.split(", ")]
+        self.assertIn("libasound2t64 | libasound2", names)
+
 
 class NamesTests(unittest.TestCase):
     def test_artifacts_are_named_after_the_version_and_the_architecture(self):
@@ -260,16 +265,21 @@ class StagingTests(unittest.TestCase):
                 files = [p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
                 self.assertTrue(all(p.stat().st_mode & 0o044 == 0o044 for p in files), name)
 
-    def test_both_formats_carry_the_license_documents_with_the_third_party_notices(self):
+    def test_both_formats_carry_the_license_documents_and_the_privacy_texts(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
             plan = make_plan(fake_programs(directory))
             for stage, name in ((package.stage_deb, "deb"), (package.stage_appimage, "image")):
                 root = directory / name
                 stage(root, plan)
-                for document in package.LICENSE_DOCUMENTS:
-                    shipped = root / "usr/share/doc/soyeht" / document
-                    self.assertEqual(shipped.read_bytes(), (package.ROOT / document).read_bytes(), (name, document))
+                shipped = root / "usr/share/doc/soyeht"
+                for document in (*package.LICENSE_DOCUMENTS, "PRIVACY.md"):
+                    self.assertEqual((shipped / document).read_bytes(), (package.ROOT / document).read_bytes(), (name, document))
+                # What the voice does with the microphone, with the models on the device and with a
+                # cloud provider, in the words the installers show.
+                voice = (shipped / "PRIVACY-VOICE.txt").read_text()
+                for said in ("What the microphone is for", "On-device models send nothing", "What a cloud provider receives"):
+                    self.assertIn(said, voice, name)
 
     def test_the_debian_copyright_file_points_at_the_third_party_notices(self):
         text = package.copyright_text()
@@ -360,15 +370,25 @@ class LauncherTests(unittest.TestCase):
         command.write_text(f'#!/bin/sh\necho "soyeht $0 $*"\nexit {soyeht_status}\n')
         command.chmod(0o755)
 
-    def run_launcher(self, *arguments):
+    def run_launcher(self, *arguments, path=None, os_release=None, display=None):
         environment = {
-            "PATH": os.environ["PATH"],
+            "PATH": path or os.environ["PATH"],
             "HOME": str(self.home),
             "APPDIR": str(self.appdir),
             "XDG_DATA_HOME": str(self.home / "data"),
         }
+        if display:
+            environment["DISPLAY"] = display
+        launcher = APP_RUN
+        if os_release:
+            # The launcher reads one file to know the distribution, and nothing in it can be pointed
+            # elsewhere: a test runs a copy of it that reads the file the test wrote.
+            text = APP_RUN.read_text()
+            self.assertIn("os_release=/etc/os-release\n", text)
+            launcher = self.root / "AppRun-for-test"
+            launcher.write_text(text.replace("os_release=/etc/os-release\n", f"os_release={os_release}\n"))
         return subprocess.run(
-            ["sh", str(APP_RUN), *arguments], env=environment, capture_output=True, text=True
+            ["sh", str(launcher), *arguments], env=environment, capture_output=True, text=True
         )
 
     @property
@@ -422,6 +442,78 @@ class LauncherTests(unittest.TestCase):
         result = self.run_launcher("soyeht", "uninstall", "--delete-data")
         self.assertEqual(result.returncode, 3)
         self.assertTrue(self.programs.exists())
+
+    def without_the_sound_library(self, release_text=None):
+        """A `ldd` that reports the window's sound library as missing, ahead of the real one."""
+        tools = self.root / "tools"
+        tools.mkdir(exist_ok=True)
+        ldd = tools / "ldd"
+        ldd.write_text(f"#!/bin/sh\necho \"$LC_ALL\" > '{self.root}/ldd-language'\necho '\tlibasound.so.2 => not found'\n")
+        ldd.chmod(0o755)
+        for dialog in ("zenity", "kdialog", "notify-send"):
+            tool = tools / dialog
+            tool.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" > '{self.root}/{dialog}-said'\n")
+            tool.chmod(0o755)
+        release = None
+        if release_text is not None:
+            release = self.root / "os-release"
+            release.write_text(release_text)
+        return {"path": f"{tools}:{os.environ['PATH']}", "os_release": release}
+
+    def test_a_missing_sound_library_is_said_with_the_package_before_the_window_is_started(self):
+        result = self.run_launcher(**self.without_the_sound_library('ID=ubuntu\nID_LIKE=debian\n'))
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("soyeht-desktop", result.stdout, "the window was not started")
+        self.assertIn("sound library", result.stderr)
+        self.assertIn("sudo apt install libasound2t64", result.stderr)
+
+    def test_the_package_to_install_follows_the_distribution(self):
+        for release, command in (
+            ("ID=fedora\n", "sudo dnf install alsa-lib"),
+            ('ID=endeavouros\nID_LIKE="arch"\n', "sudo pacman -S alsa-lib"),
+            ('ID=pop\nID_LIKE="ubuntu debian"\n', "sudo apt install libasound2t64"),
+            ("ID=somethingelse\n", "libasound.so.2) with your package manager"),
+        ):
+            result = self.run_launcher(**self.without_the_sound_library(release))
+            self.assertIn(command, result.stderr, release)
+
+    def test_openSUSE_and_a_missing_os_release_get_their_own_hint(self):
+        for release, command in (
+            ('ID="opensuse-tumbleweed"\nID_LIKE="suse opensuse"\n', "sudo zypper install libasound2"),
+            ('ID=opensuse-leap\nID_LIKE="suse opensuse"\n', "sudo zypper install libasound2"),
+        ):
+            result = self.run_launcher(**self.without_the_sound_library(release))
+            self.assertIn(command, result.stderr, release)
+        missing = self.without_the_sound_library()
+        missing["os_release"] = self.root / "no-such-file"
+        result = self.run_launcher(**missing)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("libasound.so.2) with your package manager", result.stderr)
+
+    def test_the_library_is_looked_for_in_the_c_locale_and_the_message_does_not_depend_on_it(self):
+        self.run_launcher(**self.without_the_sound_library('ID=fedora\n'))
+        self.assertEqual((self.root / "ldd-language").read_text().strip(), "C")
+
+    def test_a_session_with_a_screen_gets_a_dialog_and_one_without_gets_only_the_terminal(self):
+        screen = self.run_launcher(display=":0", **self.without_the_sound_library('ID=fedora\n'))
+        said = (self.root / "zenity-said").read_text()
+        self.assertIn("--error", said)
+        self.assertIn("sudo dnf install alsa-lib", said)
+        self.assertEqual(screen.returncode, 1)
+        for dialog in ("zenity", "kdialog", "notify-send"):
+            (self.root / f"{dialog}-said").unlink(missing_ok=True)
+        self.run_launcher(**self.without_the_sound_library('ID=fedora\n'))
+        for dialog in ("zenity", "kdialog", "notify-send"):
+            self.assertFalse((self.root / f"{dialog}-said").exists(), dialog)
+
+    def test_the_command_line_does_not_ask_for_the_sound_library(self):
+        result = self.run_launcher("soyeht", "service", "status", **self.without_the_sound_library())
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_window_whose_libraries_are_all_there_starts(self):
+        result = self.run_launcher()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("soyeht-desktop", result.stdout)
 
     def test_the_folder_is_the_persons_alone(self):
         self.run_launcher()
