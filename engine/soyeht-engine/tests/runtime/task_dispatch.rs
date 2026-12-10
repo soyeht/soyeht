@@ -274,7 +274,7 @@ fn loop_for(client: &mut Client, pane: &str) -> Value {
         .expect("loop in snapshot")
 }
 
-const CHIEF_ROLE_PROMPT: &str = "Coordinate; do not implement. Create small, self-contained tasks with how to verify. Never depend on another task's memory. Dispatch only when no free pane is available to claim.";
+const CHIEF_ROLE_PROMPT: &str = "You lead this workspace. Do the work yourself when it is small or closely tied to what you already know. Create a task when the work is independent of yours, can run in parallel with it, or needs a pane, a worktree and a session of its own. A task runs in a new pane whose session starts with only the task text, so write what it needs: the goal and why, how to verify it, and what must not change. Each executor costs start-up time and its own tokens, and its work is reviewed before the task completes.";
 
 fn appoint_chief(rig: &Rig, human: &mut Client, pane: &str) -> String {
     human.call(

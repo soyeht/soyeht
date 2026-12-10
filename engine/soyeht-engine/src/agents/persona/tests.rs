@@ -119,17 +119,22 @@ fn block(text: &str) -> String {
     format!("{BLOCK_LABEL}\n\n{text}\n\n{BLOCK_END}")
 }
 
+/// The start of every persona text of the tests' avatar: who it is, then how a chief leads.
+fn sabio() -> String {
+    format!(
+        "You are Sabio, the avatar agent of this project.\n\n{}",
+        crate::tasks::roles::LEAD_PROMPT
+    )
+}
+
 #[test]
-fn the_persona_is_who_the_avatar_is_then_the_persons_own_text() {
+fn the_persona_is_who_the_avatar_is_then_how_a_chief_leads_then_the_persons_own_text() {
     assert_eq!(
         compose(&persona("Speak in one sentence.\n")),
-        "You are Sabio, the avatar agent of this project.\n\nSpeak in one sentence."
+        format!("{}\n\nSpeak in one sentence.", sabio())
     );
     // Nothing is added to a persona the person left empty.
-    assert_eq!(
-        compose(&persona("  \n")),
-        "You are Sabio, the avatar agent of this project."
-    );
+    assert_eq!(compose(&persona("  \n")), sabio());
 }
 
 #[test]
@@ -151,7 +156,7 @@ fn only_an_avatar_pane_has_a_persona() {
     assert_eq!(text(&store, &other, "w").unwrap(), None);
     assert_eq!(
         text(&store, &with_adapter(true), "w").unwrap().unwrap(),
-        "You are Sabio, the avatar agent of this project.\n\nBe brief."
+        format!("{}\n\nBe brief.", sabio())
     );
     // An avatar pane whose workspace has no avatar (any more) has none either.
     assert_eq!(
@@ -184,7 +189,7 @@ fn a_session_that_loads_carries_the_system_prompt_of_an_adapter_that_takes_one()
     assert_eq!(
         load["systemPrompt"],
         json!({"mode": "append", "content": [{"type": "text",
-            "text": "You are Sabio, the avatar agent of this project.\n\nBe brief."}]})
+            "text": format!("{}\n\nBe brief.", sabio())}]})
     );
     assert!(capable.queue.is_empty() && !capable.persona_pending);
 
@@ -258,7 +263,7 @@ fn a_session_that_was_created_owes_the_persona_to_its_first_prompt_once() {
     assert_eq!(
         first["prompt"],
         json!([
-            {"type": "text", "text": block("You are Sabio, the avatar agent of this project.\n\nBe brief.")},
+            {"type": "text", "text": block(&format!("{}\n\nBe brief.", sabio()))},
             {"type": "text", "text": "Hello"}
         ])
     );
@@ -384,7 +389,7 @@ fn shown(chunks: &[(&str, &str)]) -> Vec<String> {
 
 #[test]
 fn a_replayed_user_message_loses_the_block_whether_it_came_whole_split_or_joined() {
-    let block = block("You are Sabio, the avatar agent of this project.\n\nBe brief.");
+    let block = block(&format!("{}\n\nBe brief.", sabio()));
     // The block as a message of its own, then the question.
     assert_eq!(shown(&[("m1", &block), ("m1", "Hello")]), ["Hello"]);
     // A long block in several chunks, the end line cut between two of them.

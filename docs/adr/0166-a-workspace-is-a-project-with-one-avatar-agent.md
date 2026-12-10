@@ -162,8 +162,8 @@ rules; and nothing in the lab runs outside a browser. Avatar **A** needs far les
   one (Claude Code's does; Codex and OpenCode accept the field and ignore it), and for the others a text
   block ahead of the next prompt after a session is created (no extra turn, and not a prompt of the
   queue). No file is written in the project folder, since a workspace can be a folder
-  the person already has. The engine adds only `You are <name>, the avatar agent of this project.`
-  before the persona; the sentences about how the avatar speaks are text the configuration screen
+  the person already has. The engine adds `You are <name>, the avatar agent of this project.` and, since
+  the harness audit of 2026-12, the lead text every chief is told (contract 19 section 6) before the persona; the sentences about how the avatar speaks are text the configuration screen
   offers the person (slice 10).
 
 ### 2. What is stored, in the engine and additive (ADR 0161)

@@ -95,7 +95,7 @@ const TOOLS: [Tool; 36] = [
         name: "task_subitem_add",
         method: method::TASK_SUBITEM_ADD,
         audience: Audience::Agent,
-        description: "Add a task subitem before executing it.",
+        description: "Add a subitem to the task, where a step helps the person follow the work. Subitems are shown on the task board, and the task cannot enter review while one is open.",
         schema: subitem_add_schema,
     },
     Tool {

@@ -314,7 +314,10 @@ fn a_changed_persona_is_owed_to_a_pane_whose_adapter_has_a_system_prompt_too() {
         Some(crate::test_panes::initialization(true));
     assert_eq!(
         system_prompt_text(&session_request(&rig, &pane)),
-        "You are Sabio, the avatar agent of this project."
+        format!(
+            "You are Sabio, the avatar agent of this project.\n\n{}",
+            crate::tasks::roles::LEAD_PROMPT
+        )
     );
     assigned(&mut rig, &workspace, &avatar, "1", "Changed.");
     // The next prompt carries it, and the system prompt catches up when the session next opens.
