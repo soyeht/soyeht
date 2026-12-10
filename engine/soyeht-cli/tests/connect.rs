@@ -167,23 +167,34 @@ fn start_the_service_manager_refuses_exits_with_six_and_says_its_kinds() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// `soyeht connect` with `arguments` after it, the standard input closed, run to its end.
+fn connect_with(directory: &Path, arguments: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_soyeht"))
+        .args(["--profile", "dev", "--data-dir"])
+        .arg(directory)
+        .arg("connect")
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// What a run that ends with status 1 before the greeting says: nothing on standard output and one
+/// line on standard error, with `kind`.
+fn assert_one_line_of_kind(output: &std::process::Output, kind: &str) {
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(said.contains(&format!(r#""kind":"{kind}""#)), "{said}");
+}
+
 #[test]
 fn a_data_directory_that_is_not_the_apps_is_refused_before_anything_is_tried() {
     let directory = scratch_dir("plain-c");
     std::fs::remove_dir_all(&directory).unwrap();
-    for arguments in [&["connect"][..], &["connect", "--start"][..]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_soyeht"))
-            .args(["--profile", "dev", "--data-dir"])
-            .arg(&directory)
-            .args(arguments)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1));
-        assert!(output.stdout.is_empty());
-        let said = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(said.lines().count(), 1, "{said}");
-        assert!(said.contains(r#""kind":"data_directory""#), "{said}");
+    for arguments in [&[][..], &["--start"][..]] {
+        assert_one_line_of_kind(&connect_with(&directory, arguments), "data_directory");
     }
     // Nothing was made: not the directory, nor a lock in it.
     assert!(!directory.exists());
@@ -192,22 +203,8 @@ fn a_data_directory_that_is_not_the_apps_is_refused_before_anything_is_tried() {
 #[test]
 fn an_argument_it_does_not_know_is_status_one_with_one_line_that_has_a_kind() {
     let directory = scratch_dir("next-u");
-    for arguments in [
-        &["connect", "--bogus"][..],
-        &["connect", "--start", "x"][..],
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_soyeht"))
-            .args(["--profile", "dev", "--data-dir"])
-            .arg(&directory)
-            .args(arguments)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1));
-        assert!(output.stdout.is_empty());
-        let said = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(said.lines().count(), 1, "{said}");
-        assert!(said.contains(r#""kind":"usage""#), "{said}");
+    for arguments in [&["--bogus"][..], &["--start", "x"][..]] {
+        assert_one_line_of_kind(&connect_with(&directory, arguments), "usage");
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
