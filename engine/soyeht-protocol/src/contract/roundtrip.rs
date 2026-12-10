@@ -623,6 +623,8 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "AvatarVoice" => decode_encode::<AvatarVoice>(name, value),
         "AvatarHearing" => decode_encode::<AvatarHearing>(name, value),
         "Avatar" => decode_encode::<Avatar>(name, value),
+        "AvatarBuild" => decode_encode::<AvatarBuild>(name, value),
+        "AvatarPackageFile" => decode_encode::<AvatarPackageFile>(name, value),
         "AvatarBinding" => decode_encode::<AvatarBinding>(name, value),
         "AvatarListParams" => decode_encode::<AvatarListParams>(name, value),
         "AvatarListResult" => decode_encode::<AvatarListResult>(name, value),
@@ -635,6 +637,11 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "AvatarAssignParams" => decode_encode::<AvatarAssignParams>(name, value),
         "AvatarAssignResult" => decode_encode::<AvatarAssignResult>(name, value),
         "AvatarChangedEvent" => decode_encode::<AvatarChangedEvent>(name, value),
+        "AvatarBuildParams" => decode_encode::<AvatarBuildParams>(name, value),
+        "AvatarBuildResult" => decode_encode::<AvatarBuildResult>(name, value),
+        "AvatarPackageReadParams" => decode_encode::<AvatarPackageReadParams>(name, value),
+        "AvatarPackageReadResult" => decode_encode::<AvatarPackageReadResult>(name, value),
+        "AvatarBuildProgressEvent" => decode_encode::<AvatarBuildProgressEvent>(name, value),
         _ => Err(Mismatch::Unknown(name.to_owned())),
     }
 }

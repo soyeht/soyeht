@@ -8045,7 +8045,8 @@ public struct Avatar: Codable, Sendable {
     public var `imageModel`: String?
     public var `voice`: AvatarVoice?
     public var `createdAt`: String
-    public init(`avatarId`: Id, `name`: String, `kind`: String, `sourceHash`: String, `imageProvider`: String? = nil, `imageModel`: String? = nil, `voice`: AvatarVoice? = nil, `createdAt`: String) {
+    public var `build`: AvatarBuild?
+    public init(`avatarId`: Id, `name`: String, `kind`: String, `sourceHash`: String, `imageProvider`: String? = nil, `imageModel`: String? = nil, `voice`: AvatarVoice? = nil, `createdAt`: String, `build`: AvatarBuild? = nil) {
         self.`avatarId` = `avatarId`
         self.`name` = `name`
         self.`kind` = `kind`
@@ -8054,6 +8055,31 @@ public struct Avatar: Codable, Sendable {
         self.`imageModel` = `imageModel`
         self.`voice` = `voice`
         self.`createdAt` = `createdAt`
+        self.`build` = `build`
+    }
+}
+
+public struct AvatarBuild: Codable, Sendable {
+    public var `state`: String
+    public var `failure`: String?
+    public var `packageHash`: String?
+    public var `files`: [AvatarPackageFile]?
+    public init(`state`: String, `failure`: String? = nil, `packageHash`: String? = nil, `files`: [AvatarPackageFile]? = nil) {
+        self.`state` = `state`
+        self.`failure` = `failure`
+        self.`packageHash` = `packageHash`
+        self.`files` = `files`
+    }
+}
+
+public struct AvatarPackageFile: Codable, Sendable {
+    public var `path`: String
+    public var `bytes`: Decimal
+    public var `sha256`: String
+    public init(`path`: String, `bytes`: Decimal, `sha256`: String) {
+        self.`path` = `path`
+        self.`bytes` = `bytes`
+        self.`sha256` = `sha256`
     }
 }
 
@@ -8212,6 +8238,69 @@ public struct AvatarChangedEvent: Codable, Sendable {
         self.`workspaceId` = `workspaceId`
         self.`binding` = `binding`
         self.`removed` = `removed`
+    }
+}
+
+public struct AvatarBuildParams: Codable, Sendable {
+    public var `avatarId`: Id
+    public var `framesFolder`: String
+    public var `idempotencyKey`: Id
+    public init(`avatarId`: Id, `framesFolder`: String, `idempotencyKey`: Id) {
+        self.`avatarId` = `avatarId`
+        self.`framesFolder` = `framesFolder`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct AvatarBuildResult: Codable, Sendable {
+    public var `avatar`: Avatar
+    public init(`avatar`: Avatar) {
+        self.`avatar` = `avatar`
+    }
+}
+
+public struct AvatarPackageReadParams: Codable, Sendable {
+    public var `avatarId`: Id
+    public var `packageHash`: String
+    public var `path`: String
+    public var `offset`: Decimal
+    public var `length`: Decimal
+    public init(`avatarId`: Id, `packageHash`: String, `path`: String, `offset`: Decimal, `length`: Decimal) {
+        self.`avatarId` = `avatarId`
+        self.`packageHash` = `packageHash`
+        self.`path` = `path`
+        self.`offset` = `offset`
+        self.`length` = `length`
+    }
+}
+
+public struct AvatarPackageReadResult: Codable, Sendable {
+    public var `avatarId`: Id
+    public var `packageHash`: String
+    public var `path`: String
+    public var `offset`: Decimal
+    public var `size`: Decimal
+    public var `data`: AttachmentRef
+    public init(`avatarId`: Id, `packageHash`: String, `path`: String, `offset`: Decimal, `size`: Decimal, `data`: AttachmentRef) {
+        self.`avatarId` = `avatarId`
+        self.`packageHash` = `packageHash`
+        self.`path` = `path`
+        self.`offset` = `offset`
+        self.`size` = `size`
+        self.`data` = `data`
+    }
+}
+
+public struct AvatarBuildProgressEvent: Codable, Sendable {
+    public var `avatarId`: Id
+    public var `stage`: String
+    public var `done`: UInt32
+    public var `total`: UInt32
+    public init(`avatarId`: Id, `stage`: String, `done`: UInt32, `total`: UInt32) {
+        self.`avatarId` = `avatarId`
+        self.`stage` = `stage`
+        self.`done` = `done`
+        self.`total` = `total`
     }
 }
 
@@ -8374,6 +8463,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case avatarRename = "avatar.rename"
     case avatarDelete = "avatar.delete"
     case avatarAssign = "avatar.assign"
+    case avatarBuild = "avatar.build"
+    case avatarPackageRead = "avatar.package.read"
 }
 
 public enum EventName: String, Codable, Sendable, CaseIterable {
@@ -8455,6 +8546,7 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case webAgentDriving = "web.agent_driving"
     case writingChanged = "writing.changed"
     case avatarChanged = "avatar.changed"
+    case avatarBuildProgress = "avatar.build.progress"
 }
 
 public struct EventDescriptor: Sendable {
@@ -8545,4 +8637,5 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .webAgentDriving: EventDescriptor(paramsType: "WebAgentDrivingEvent", durable: false),
     .writingChanged: EventDescriptor(paramsType: "WritingChangedEvent", durable: true),
     .avatarChanged: EventDescriptor(paramsType: "AvatarChangedEvent", durable: true),
+    .avatarBuildProgress: EventDescriptor(paramsType: "AvatarBuildProgressEvent", durable: false),
 ]
