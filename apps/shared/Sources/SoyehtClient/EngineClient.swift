@@ -423,7 +423,8 @@ public final class EngineClient {
       try avatars.apply(params)
       avatarPanes.settle(in: self)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
-      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged:
+      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
+      .avatarBuildProgress:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

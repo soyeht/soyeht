@@ -112,8 +112,9 @@ pub struct Core {
     pub(crate) pairing: crate::pairing_approval::Pairing,
     /// Signs what proves this engine to a paired device (ADR 0132); kept with the database.
     pub(crate) engine_key: ed25519_dalek::SigningKey,
-    /// Whether paired devices can reach this engine (tailnet listeners), ADR 0078.
-    pub reachability: soyeht_protocol::EngineReachability,
+    /// What the engine tells its clients of where it runs: whether paired devices can reach it
+    /// (ADR 0078), its machine and whether it outlives the logout (contract 22, section 6).
+    pub(crate) host: crate::machine::Host,
     pub push: crate::push::Notifier,
 }
 
@@ -250,7 +251,7 @@ impl Core {
             web_waiters: BTreeMap::new(),
             clients: BTreeMap::new(),
             pairing: crate::pairing_approval::Pairing::at(loopback_address(&DEV)),
-            reachability: crate::network::loopback_only(),
+            host: crate::machine::Host::new(),
             push: crate::push::Notifier::disabled(),
         };
         // The event streams of the file followers raise the tick, which sleeps until a deadline.
@@ -275,6 +276,9 @@ impl Core {
         // its streak (`ensure_supervisor`).
         let _ = core.connect_supervisor();
         core.system_event(event::ENGINE_RESTARTED, json!({"generation":generation}))?;
+        // A build that was running when the engine stopped is failed now, so `building` only ever
+        // names a build that is running.
+        crate::avatars::interrupt_builds(&mut core);
         Ok(core)
     }
 

@@ -23,7 +23,8 @@ Each layer depends only on the layers listed above it.
    Soyeht dependencies and no IO or async runtime.
    `engine/soyeht-platform` sits at the same level: the operating-system seams
    (the local endpoint, owner-only files, process launch and termination, the user's
-   identity, the native data directory, the structured log line, the limit of open files). It has no Soyeht dependencies, and these system
+   identity, whether what the account started outlives its last session, the native data directory,
+   the structured log line, the limit of open files). It has no Soyeht dependencies, and these system
    calls live there (ADR 0086). It also holds `hold_cost`, an accounting facility like `log`
    and not an operating-system seam: the time a hold of the engine's Core lock spent on
    statements, segment files and the file port (ADR 0147). A crate above it may keep a `cfg` module for a concern
@@ -225,7 +226,9 @@ ADR when you change a boundary.
   tests of `soyeht-protocol`, the desktop, Android core and TypeScript tests, and the library tests
   of an engine crate that reads it; the other engine integration tests run after the merge.
 - The rules the Mac, iOS and desktop clients share are `x-clientPolicy` in `protocol.json`:
-  request, greeting and reconnect timings, the Mac client's apply slice, the web read's settle poll
+  request, greeting and reconnect timings, the values of the `ssh` route to a remote machine
+  (`remote`, contract 22; `contracts/vectors/ssh-route.json` holds its cases), the Mac client's apply
+  slice, the web read's settle poll
   and deadline share, the terminal input chunk, the `caps` (waiting messages read, links found in one
   text, pages of a model catalogue, tool calls the ticker lists, the bytes the client's backlog of
   unapplied frames may hold, the requests it lets wait for the engine at once and the deadline windows

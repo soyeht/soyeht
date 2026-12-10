@@ -116,10 +116,11 @@ pub async fn run(config: Config) -> crate::errors::Result<()> {
     let mut tasks = tokio::task::JoinSet::new();
     let reachability = network::fixed_reachability(&config.listen);
     core_lock::with(&core, "reachability", move |state| {
-        state.reachability = reachability;
+        state.host.reach(reachability);
         Ok(())
     })
     .await?;
+    let logout = crate::machine::learn(&core).await?;
     let accept = Accept {
         profile: config.profile,
         core: Arc::clone(&core),
@@ -142,6 +143,7 @@ pub async fn run(config: Config) -> crate::errors::Result<()> {
     }
     tasks.spawn(serve_local(local, accept));
     tasks.spawn(crate::tick::run(Arc::clone(&core)));
+    tasks.spawn(crate::machine::follow_logout(Arc::clone(&core), logout));
     println!(
         "{}",
         serde_json::json!({"event":"engine.ready","socket":socket,"version":env!("CARGO_PKG_VERSION")})
