@@ -236,6 +236,16 @@ async fn an_install_runs_on_its_own_thread_one_at_a_time_and_its_steps_arrive_be
     );
 }
 
+/// What the status read off the lock does when it is applied (the work has been done already).
+fn read_status(rig: &mut Rig) -> Box<dyn FnOnce(&mut Core) -> Answer + Send> {
+    let Ok(Outcome::Offload(offload)) = crate::avatars::models::avatar_models_status(&mut rig.core)
+    else {
+        panic!("the status is read off the lock");
+    };
+    let (_, work, _) = offload.into_parts();
+    work()
+}
+
 /// A status read off the lock while an install started was read before what the clients were told:
 /// it is not the answer, and the status is read again.
 #[test]
@@ -243,12 +253,7 @@ fn a_status_read_while_an_install_started_is_read_again_instead_of_answered() {
     let mut rig = Rig::new();
     rig.core.background = crate::offload::Background::default();
     rig.installs_with(StandIn::new(None));
-    let Ok(Outcome::Offload(offload)) = crate::avatars::models::avatar_models_status(&mut rig.core)
-    else {
-        panic!("the status is read off the lock");
-    };
-    let (_, work, _) = offload.into_parts();
-    let applies = work();
+    let applies = read_status(&mut rig);
     // An install starts while the status was being read.
     let (release, gate) = mpsc::channel::<()>();
     rig.core
@@ -272,12 +277,7 @@ fn a_status_read_while_an_install_started_is_read_again_instead_of_answered() {
 fn a_status_read_while_an_install_started_and_ended_is_read_again() {
     let mut rig = Rig::new();
     rig.installs_with(StandIn::new(None));
-    let Ok(Outcome::Offload(offload)) = crate::avatars::models::avatar_models_status(&mut rig.core)
-    else {
-        panic!("the status is read off the lock");
-    };
-    let (_, work, _) = offload.into_parts();
-    let applies = work();
+    let applies = read_status(&mut rig);
     // The rig runs a job as it starts it: this install starts and ends before the read is applied.
     rig.call("avatar.models.install", json!({})).unwrap();
     assert!(
