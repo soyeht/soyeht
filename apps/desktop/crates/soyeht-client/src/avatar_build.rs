@@ -24,6 +24,9 @@ const STAGES: [(&str, &str); 6] = [
     ("package", "Putting the face together"),
 ];
 
+/// How the stage of a picture made again begins: the frame follows.
+const REMAKE_PREFIX: &str = "remake:";
+
 /// The sentence of each failure kind, in the order of the contract.
 const FAILURES: [(&str, &str); 26] = [
     (
@@ -145,13 +148,18 @@ fn failure_sentence(kind: &str) -> &'static str {
 
 /// "Reading the pictures (4 of 28)"; a stage this client does not know is "Making the face", and a
 /// step with no total says no count.
-fn progress_text(step: &BuildStep) -> String {
-    let label = STAGES
-        .iter()
-        .find(|(stage, _)| *stage == step.stage)
-        .map_or(MAKING, |(_, label)| *label);
+pub fn progress_text(step: &BuildStep) -> String {
+    let label = match step.stage.strip_prefix(REMAKE_PREFIX).filter(|id| !id.is_empty()) {
+        // A picture the build refused, made again (contract 19 section 10).
+        Some(frame) => format!("Making picture {frame} again"),
+        None => STAGES
+            .iter()
+            .find(|(stage, _)| *stage == step.stage)
+            .map_or(MAKING, |(_, label)| *label)
+            .to_owned(),
+    };
     if step.total == 0 {
-        label.to_owned()
+        label
     } else {
         format!("{label} ({} of {})", step.done, step.total)
     }
