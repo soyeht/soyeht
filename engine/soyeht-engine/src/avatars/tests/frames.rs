@@ -12,6 +12,11 @@ impl Rig {
         self.core.hooks = Arc::new(Builds(stand_in));
     }
 
+    /// Where the avatar keeps its package and the folders beside it.
+    fn folder_of(&self, avatar: &str) -> std::path::PathBuf {
+        self.directory.join("avatars").join(avatar)
+    }
+
     fn generate(&mut self, avatar: &str) -> Result<Value> {
         self.call(
             "avatar.frames.generate",
@@ -23,8 +28,7 @@ impl Rig {
 
 /// The folders of frames the avatar has beside its package.
 fn leftovers(rig: &Rig, avatar: &str) -> Vec<String> {
-    let folder = rig.directory.join("avatars").join(avatar);
-    std::fs::read_dir(folder)
+    std::fs::read_dir(rig.folder_of(avatar))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.trim_start_matches('.').starts_with("frames"))
@@ -265,7 +269,7 @@ fn the_frames_are_removed_when_the_build_fails_after_they_were_made() {
 fn a_folder_of_frames_an_earlier_run_left_is_swept_when_the_next_one_starts() {
     let mut rig = Rig::new();
     let avatar = rig.avatar("Sabio").avatar_id;
-    let folder = rig.directory.join("avatars").join(&avatar);
+    let folder = rig.folder_of(&avatar);
     for name in ["frames.building-one", ".frames.building-two"] {
         std::fs::create_dir_all(folder.join(name)).unwrap();
         std::fs::write(folder.join(name).join("A.png"), b"left").unwrap();
