@@ -136,9 +136,9 @@ fn finish_configuration(
     let confirmation = native_result
         .map_err(|error| {
             if error.code == -32602 {
-                errors::invalid(error.message)
+                errors::invalid(error.cause())
             } else {
-                errors::harness_unavailable(error.message)
+                errors::harness_unavailable(error.cause())
             }
         })
         .and_then(|value| {
@@ -247,7 +247,7 @@ fn initialize_response(
     changes: &mut Changes,
     result: NativeResult,
 ) -> Result<()> {
-    let value = result.map_err(|error| errors::harness_unavailable(error.message))?;
+    let value = result.map_err(|error| errors::harness_unavailable(error.cause()))?;
     let info = Initialization::parse(&value).map_err(native_error)?;
     state.fingerprint = fingerprint(state, &info.version)?;
     // A process that has not authenticated yet cannot open the session the person's
@@ -345,7 +345,7 @@ fn probe_new_response(
         Err(error) if soyeht_acp::rpc::is_auth_required(&error) => {
             needs_login(state, saved, changes)
         }
-        Err(error) => Err(errors::harness_unavailable(error.message)),
+        Err(error) => Err(errors::harness_unavailable(error.cause())),
     }
 }
 
@@ -481,10 +481,20 @@ pub(crate) fn session_response(
         Err(error) if soyeht_acp::rpc::is_auth_required(&error) => {
             needs_login(state, saved, changes)
         }
-        Err(error) if *purpose == Purpose::Load && matches!(error.code, -32601 | -32002) => {
-            session_lost(store, runtime, state, saved, changes, error.message)
+        Err(error) if *purpose == Purpose::Load && soyeht_acp::rpc::is_session_missing(&error) => {
+            session_lost(store, runtime, state, saved, changes, error.cause())
         }
-        Err(error) => Err(errors::harness_unavailable(error.message)),
+        Err(error) => {
+            // The class of the failure, never its words, which can hold a path.
+            soyeht_platform::log::event(
+                "engine.session_open_refused",
+                &[
+                    ("purpose", &purpose.context()),
+                    ("code", &error.code.to_string()),
+                ],
+            );
+            Err(errors::harness_unavailable(error.cause()))
+        }
     }
 }
 
