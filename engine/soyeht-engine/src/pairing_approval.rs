@@ -297,32 +297,17 @@ impl Pairing {
 /// The name a new device gives itself is shown to the person, so it holds no control character
 /// and none of the characters that reorder, hide or break the text around it (the bidirectional
 /// controls, the line and paragraph separators, the zero-width characters and the tag
-/// characters), and is no longer than the contract allows.
+/// characters, the fillers that take no room), has something to read in it, and is no longer than the
+/// contract allows.
 pub(crate) fn check_device_name(name: &str) -> Result<()> {
-    if name.len() > limits::DEVICE_NAME_BYTES || name.chars().any(hides_text) {
+    // A name of nothing but selectors and gaps has nothing to read either.
+    if name.len() > limits::DEVICE_NAME_BYTES
+        || name.chars().any(hides_text)
+        || readable_name(name).is_none()
+    {
         return Err(errors::invalid("The device name is not allowed"));
     }
     Ok(())
-}
-
-/// A character that is not text a person reads: a control, or one that reorders, hides or breaks
-/// the text around it.
-fn hides_text(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{061C}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{200B}'..='\u{200D}'
-                | '\u{2060}'
-                | '\u{FEFF}'
-                | '\u{E0000}'..='\u{E007F}'
-        )
 }
 
 /// A character that takes no room on the screen and says nothing: it fills a name without making
@@ -342,6 +327,28 @@ fn is_filler(c: char) -> bool {
     )
 }
 
+/// A character that is not text a person reads: a control, one that reorders, hides or breaks the
+/// text around it, or a filler that takes no room on the screen and says nothing. One definition,
+/// for the name a device gives itself (refused) and for the name of a tailnet or a node (dropped).
+fn hides_text(c: char) -> bool {
+    c.is_control()
+        || is_filler(c)
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{200B}'..='\u{200D}'
+                | '\u{2060}'
+                | '\u{FEFF}'
+                | '\u{E0000}'..='\u{E007F}'
+        )
+}
+
 fn is_variation_selector(c: char) -> bool {
     matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
 }
@@ -355,7 +362,7 @@ pub(crate) fn readable_name(name: &str) -> Option<String> {
     let mut readable = String::new();
     // Whether the last character kept is one a variation selector can follow.
     let mut after_text = false;
-    for c in name.chars().filter(|c| !hides_text(*c) && !is_filler(*c)) {
+    for c in name.chars().filter(|c| !hides_text(*c)) {
         if is_variation_selector(c) && !after_text {
             continue;
         }
@@ -565,8 +572,23 @@ mod tests {
         ] {
             assert!(check_device_name(bad).is_err(), "{bad:?}");
         }
-        // The neighbours of the ranges are ordinary characters.
-        assert!(check_device_name("\u{2065}\u{206A}\u{200A}\u{2061}\u{E0080}").is_ok());
+        // A name of fillers, or of variation selectors and gaps, has nothing to read.
+        for bad in [
+            "\u{3164}",
+            "\u{FFA0}\u{FFA0}",
+            "\u{FE0F}",
+            " \u{FE00} ",
+            "",
+            "   ",
+            "a\u{00AD}b",
+            "x\u{2061}",
+        ] {
+            assert!(check_device_name(bad).is_err(), "{bad:?}");
+        }
+        // An emoji with its selector, and the neighbours of the ranges, are ordinary text.
+        assert!(check_device_name("\u{2764}\u{FE0F} iPhone").is_ok());
+        assert!(check_device_name("\u{2065}\u{206A}\u{200A}\u{E0080}").is_ok());
+        assert!(check_device_name("\u{3163}\u{3165}\u{115E}\u{1161}\u{FF9F}\u{FFA1}").is_ok());
     }
 
     #[test]
