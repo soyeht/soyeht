@@ -56,8 +56,9 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   }
 
   private var running: [String: Running] = [:]
-  /// The avatars whose package is being brought, retries included.
-  private var fetching: Set<String> = []
+  /// The fetches that are queued, running or waiting to retry, by avatar and package: a newer
+  /// package of an avatar is a fetch of its own.
+  private var fetching: [String: Task<Void, Never>] = [:]
   /// The end of the chain the fetches and the changes of the folder take turns on.
   private var tail: Task<Void, Never> = Task {}
   private var swept = false
@@ -83,10 +84,22 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     let previous = tail
     let task = Task { @MainActor in
       await previous.value
+      // Stopped while it waited for its turn: it does not start.
+      try Task.checkCancellation()
       return try await work()
     }
     tail = Task { _ = await task.result }
     return try await task.value
+  }
+
+  /// Whether nothing is queued, running or waiting to retry.
+  var isIdle: Bool { fetching.isEmpty && running.isEmpty }
+
+  /// The client stops: what is queued or waiting to retry ends, and the fetch that is running is
+  /// cancelled. Nothing is left that would ask a client that is gone.
+  func stop() {
+    for task in fetching.values { task.cancel() }
+    for current in running.values { current.task.cancel() }
   }
 
   /// As `inTurn`, for a change that cannot fail.
@@ -165,13 +178,14 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   ) {
     let bound = Set(bindings.map(\.avatarId))
     for avatar in avatars where bound.contains(avatar.avatarId) {
-      guard let hash = avatar.build?.packageHash, avatar.build?.state == Self.ready,
-        !fetching.contains(avatar.avatarId)
-      else { continue }
-      fetching.insert(avatar.avatarId)
-      Task {
+      guard let hash = avatar.build?.packageHash, avatar.build?.state == Self.ready else {
+        continue
+      }
+      let key = avatar.avatarId + "/" + hash
+      guard fetching[key] == nil else { continue }
+      fetching[key] = Task {
         await self.bringWithRetries(avatar, hash: hash, reader: reader)
-        self.fetching.remove(avatar.avatarId)
+        self.fetching[key] = nil
       }
     }
   }
@@ -302,15 +316,18 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   }
 }
 
-/// The engine of a client as the source of the bytes of a package.
+/// The engine of a client as the source of the bytes of a package. A fetch can outlive the client
+/// it was started for (a phone makes a new one when it pairs again): it then finds the connection
+/// gone.
 @MainActor private final class EnginePackageReader: AvatarPackageReading {
-  private unowned let client: EngineClient
+  private weak var client: EngineClient?
 
   init(_ client: EngineClient) { self.client = client }
 
   func readPackageRange(
     avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
   ) async throws -> AvatarPackageChunk {
+    guard let client else { throw ClientFailure.disconnected }
     let response = try await client.requestResponse(
       .avatarPackageRead,
       .encoded(

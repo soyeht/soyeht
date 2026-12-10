@@ -30,6 +30,12 @@ class OutputTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def setUp(self):
+        # The Rust client's test is run by `run_rust_test`, which these tests of the Swift runs leave out.
+        patcher = mock.patch.object(client, "run_rust_test", return_value=0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_it_runs_only_the_named_test_of_the_shared_package(self):
         command = client.swift_command(NAME)
         self.assertEqual(command[:2], ["swift", "test"])
@@ -49,7 +55,7 @@ class CommandTests(unittest.TestCase):
         for codes in ([-9, 0], [0, -9], [0, 0, -9]):
             with self.subTest(codes=codes), \
                     mock.patch.object(client, "run_test", side_effect=codes), \
-                    mock.patch.object(client, "TEST_NAMES", tuple(f"test{n}" for n in range(len(codes)))), \
+                        mock.patch.object(client, "TEST_NAMES", tuple(f"test{n}" for n in range(len(codes)))), \
                     mock.patch.object(client.e2e, "stage_programs", return_value="/staged"), \
                     mock.patch.object(client.e2e, "require_binaries"), \
                     mock.patch("sys.argv", ["e2e_swift_client.py"]):
@@ -87,6 +93,20 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(client.main(), 0)
         stage.assert_called_once()
         self.assertEqual(popen.call_args.kwargs["env"][client.BIN_DIR_ENV], "/staged")
+
+
+class RustTestTests(unittest.TestCase):
+    def test_the_rust_test_passes_only_when_it_ran_once_and_passed(self):
+        ok = f"FETCHED\ntest {client.RUST_TEST} ... ok\n"
+        self.assertTrue(client.rust_passed_once(ok))
+        self.assertFalse(client.rust_passed_once(f"test {client.RUST_TEST} ... ok\n"), "it did nothing")
+        self.assertFalse(client.rust_passed_once(""))
+        self.assertFalse(client.rust_passed_once(ok + ok))
+        self.assertFalse(client.rust_passed_once(ok + "test result: FAILED\n"))
+
+    def test_it_runs_the_test_of_the_desktop_client_with_its_output(self):
+        self.assertIn("--nocapture", client.RUST_COMMAND)
+        self.assertIn("avatar_package_engine", client.RUST_COMMAND)
 
 
 if __name__ == "__main__":

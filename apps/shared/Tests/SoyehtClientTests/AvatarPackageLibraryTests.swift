@@ -217,3 +217,57 @@ import Testing
       avatarId: avatarId, packageHash: packageHash, path: path, offset: offset, length: length)
   }
 }
+
+/// An engine that has had two packages: it answers for the one a read names by its hash.
+@MainActor private final class ByHash: AvatarPackageReading {
+  var engines: [String: FakeEngine] = [:]
+
+  func readPackageRange(
+    avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
+  ) async throws -> AvatarPackageChunk {
+    try await engines[packageHash]!.readPackageRange(
+      avatarId: avatarId, packageHash: packageHash, path: path, offset: offset, length: length)
+  }
+}
+
+@MainActor @Test func aNewerPackageAnnouncedWhileOneIsBeingFetchedIsFetchedToo() async throws {
+  let (library, root) = library()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let (older, newer) = (
+    FakeEngine(files: FakeEngine.sample(1)), FakeEngine(files: FakeEngine.sample(2))
+  )
+  let reader = ByHash()
+  reader.engines = [
+    try #require(older.avatar.build?.packageHash): older,
+    try #require(newer.avatar.build?.packageHash): newer,
+  ]
+  let bound = [binding("a1")]
+  library.reconcile(avatars: [older.avatar], bindings: bound, reader: reader)
+  library.reconcile(avatars: [newer.avatar], bindings: bound, reader: reader)
+  for _ in 0..<2000 where !library.isIdle { try await Task.sleep(for: .milliseconds(5)) }
+  #expect(await library.keptHash(for: "a1") == newer.avatar.build?.packageHash)
+}
+
+@MainActor @Test func aClientThatIsGoneWhileAFetchWaitsToRetryEndsItAndTrapsNothing() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: "gone-" + UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  var client: EngineClient? = EngineClient(socket: "/tmp/avatar-gone.sock")
+  let library = try #require(client).avatarPackages
+  library.faces = { AvatarFaces(root: root) }
+  library.retryBase = .seconds(60)
+  let packages = FakeEngine(files: FakeEngine.sample(1))
+  try #require(client).engineCapabilities = ["avatars"]
+  try #require(client).avatars.load(
+    AvatarListResult(avatars: [packages.avatar], bindings: [binding("a1")]))
+  // The first read finds the connection down, so the fetch waits for a minute to try again.
+  try #require(client).requestStub = { _, _ in throw ClientFailure.disconnected }
+  library.settle(in: try #require(client), listed: false)
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(!library.isIdle)
+
+  client?.stop()
+  client = nil
+  for _ in 0..<400 where !library.isIdle { try await Task.sleep(for: .milliseconds(5)) }
+  #expect(library.isIdle)
+  #expect(await library.keptHash(for: "a1") == nil)
+}

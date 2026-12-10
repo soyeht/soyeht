@@ -329,6 +329,7 @@ A file the person moves between engines or sends to another person is a stranger
 engine (a container to parse, and the library's limits to hold over it), which needs its own format and
 its own review of how it is read; nothing here is half of it. Until then an avatar moves between
 computers by its source picture and the frames, and a package is built again (`avatar.build`).
+
 ## 9. The face models (slice 9b)
 
 A build needs the ONNX Runtime and two face networks on the engine's computer (`docs/avatar-build.md`). They
