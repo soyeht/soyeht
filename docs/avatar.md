@@ -21,7 +21,8 @@ no screen yet.
 | An Install button for the hearing and voice models of that screen (Nemotron, Kokoro) | Yes | Not on that screen: Preferences, Voice installs Whisper, Kokoro, Silero VAD and Smart Turn, and the screen says so beside a model that is not ready |
 | An install screen for the turn-taking models (Silero VAD, Smart Turn) | Not yet | Yes (Preferences, Voice) |
 | A screen to add a cloud speech provider or to enter its key | Not yet | Yes (Preferences, Voice, Cloud providers) |
-| A line under the stage that says what to do when the voice cannot start (microphone refused or missing, a missing system library, a failed download), with a button to open the page of settings where Windows has one | Yes, for the microphone | Yes, with no terminal |
+| A line under the stage that says what to do when the voice cannot start (microphone refused or missing, a missing system library, the voice runtime missing from the computer), with a button to open the page of settings where Windows has one | Yes, for the microphone | Yes, with no terminal |
+| A model download that fails | Not applicable | Said on the model's card in Preferences, Voice (what failed and what to check), with a Retry |
 | Drawing the avatar's speaking face from its picture | Not yet | Not yet |
 
 Giving an avatar to a workspace works, and the pane then opens with the voice and the conversation.

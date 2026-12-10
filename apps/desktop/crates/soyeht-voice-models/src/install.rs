@@ -5,8 +5,8 @@
 //! store's root (the models folder of the data directory), where the avatar build finds it too.
 
 use crate::catalogue::{PinnedFile, PinnedModel};
-pub use soyeht_onnx_runtime::InstallError;
 use soyeht_onnx_runtime::{Curl, Fetch, download};
+pub use soyeht_onnx_runtime::{InstallError, REDIRECTS};
 use soyeht_platform::fs::{WriteMode, write_atomic};
 use std::path::PathBuf;
 

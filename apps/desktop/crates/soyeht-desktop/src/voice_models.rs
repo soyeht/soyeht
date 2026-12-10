@@ -74,7 +74,7 @@ pub(crate) const ENTRIES: [Entry; 4] = [
 ];
 
 /// What the panel says above the models.
-pub(crate) const INTRO: &str = "Optional. Nothing is downloaded until you press Install. Without a hearing and a voice model, the avatar needs a cloud provider to listen and to speak; without the two detection models it takes the loudness of your microphone and a pause for the end of your turn. The first model you install also brings the ONNX Runtime that they all run on.";
+pub(crate) const INTRO: &str = "Optional. Nothing is downloaded until you press Install. Without a hearing and a voice model, the avatar needs a cloud provider to listen and to speak; without the two detection models it takes the loudness of your microphone and a pause for the end of your turn. The first model you install also downloads the ONNX Runtime that they all run on, from files.pythonhosted.org.";
 
 /// How a model stands.
 #[derive(Debug, Clone, PartialEq)]
@@ -422,6 +422,7 @@ pub(crate) fn progress_line(fraction: f32, model: &PinnedModel, cancelling: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_voice_models::REDIRECTS;
 
     fn models() -> Arc<VoiceModels> {
         let folder =
@@ -462,6 +463,10 @@ mod tests {
             .expect("a runtime is pinned for the system the tests run on")
     }
 
+    fn number_in_words(number: u32) -> &'static str {
+        ["no", "one", "two", "three", "four", "five", "six", "seven"][number as usize]
+    }
+
     fn hosts_fetched() -> Vec<String> {
         let mut hosts: Vec<String> = ENTRIES
             .iter()
@@ -478,23 +483,35 @@ mod tests {
 
     #[test]
     fn the_privacy_texts_and_the_cards_name_every_host_an_install_fetches_from_and_the_redirects() {
+        // The Windows and Linux section of the policy only: the Mac's sections name some of the same
+        // hosts, so the whole file would pass with a host removed from this one.
+        let policy = include_str!("../../../../../PRIVACY.md");
+        let start = policy
+            .find("### The voice conversation on Windows and Linux")
+            .expect("the policy has a section for the voice on Windows and Linux");
+        let length = policy[start..]
+            .find("### Model downloads")
+            .expect("a section follows it");
         let texts = [
             (
                 "PRIVACY-VOICE.txt",
                 include_str!("../../../packaging/PRIVACY-VOICE.txt"),
             ),
-            ("PRIVACY.md", include_str!("../../../../../PRIVACY.md")),
+            (
+                "PRIVACY.md, Windows and Linux",
+                &policy[start..start + length],
+            ),
         ];
         let hosts = hosts_fetched();
+        let redirects = format!("up to {} redirects", number_in_words(REDIRECTS));
         for (name, text) in texts {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             for host in &hosts {
                 assert!(text.contains(host.as_str()), "{name} does not name {host}");
             }
-            assert!(
-                text.contains("redirects"),
-                "{name} does not say a download follows redirects"
-            );
+            assert!(text.contains(&redirects), "{name} does not say {redirects}");
         }
+        assert!(INTRO.contains(&runtime_to_fetch().host), "{INTRO}");
         // A first install fetches the runtime too: the card says so, with its size, for every model.
         let runtime = runtime_to_fetch();
         for entry in &ENTRIES {
