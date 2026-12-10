@@ -5,6 +5,7 @@ mod admission;
 mod agent_capture;
 pub mod agents;
 pub mod auth;
+pub mod avatar_builder;
 mod avatars;
 #[cfg(test)]
 mod close_together_tests;

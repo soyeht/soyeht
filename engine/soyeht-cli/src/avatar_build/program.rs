@@ -18,7 +18,10 @@ use soyeht_avatar_build::{
 };
 use soyeht_cli::flags::{Flags, boolean, invalid};
 use soyeht_cli::{Error, Result};
-use soyeht_platform::{fs::read_regular_under, log};
+use soyeht_platform::{
+    fs::{WriteMode, read_regular_under, write_atomic},
+    log,
+};
 use soyeht_protocol::limits;
 use std::{
     io,
@@ -74,7 +77,17 @@ fn status(directory: &Path) -> Value {
 }
 
 pub fn build_command(directory: &Path, rest: &[&str]) -> Result<Value> {
-    let flags = Flags::parse(rest, &["--source", "--frames", "--out", "--progress"])?;
+    let flags = Flags::parse(
+        rest,
+        &[
+            "--source",
+            "--frames",
+            "--out",
+            "--progress",
+            "--progress-file",
+        ],
+    )?;
+    let progress_file = flags.get("--progress-file").map(PathBuf::from);
     let source = PathBuf::from(flags.required("--source")?);
     let frames = PathBuf::from(flags.required("--frames")?);
     let out = PathBuf::from(flags.required("--out")?);
@@ -104,6 +117,9 @@ pub fn build_command(directory: &Path, rest: &[&str]) -> Result<Value> {
         |step| {
             if show {
                 report(step);
+            }
+            if let Some(file) = &progress_file {
+                write_progress(file, step);
             }
         },
     )?;
@@ -143,6 +159,15 @@ fn read_picture(path: &Path) -> Result<Vec<u8>> {
     Ok(read_regular_under(root, Path::new(name), PICTURE_BYTES)?)
 }
 
+/// The last step of the build as a small JSON file, which the engine reads while the build runs
+/// (`--progress-file`). A step that cannot be written is logged and the build goes on.
+fn write_progress(file: &Path, step: Progress) {
+    let text = json!({"stage": step.stage, "done": step.done, "total": step.total}).to_string();
+    if let Err(error) = write_atomic(file, text.as_bytes(), WriteMode::OwnerOnly) {
+        log::failure("avatar.progress_file_failed", &error);
+    }
+}
+
 /// One step of the build, as a log line on standard error (`--progress true`).
 fn report(step: Progress) {
     log::event(
@@ -157,9 +182,9 @@ fn report(step: Progress) {
 
 fn summary(built: &Built, out: &Path) -> Result<Value> {
     let files: Vec<Value> = built
-        .files
+        .listing()?
         .iter()
-        .map(|(path, bytes)| json!({"path": path, "bytes": bytes.len()}))
+        .map(|(path, bytes, sha256)| json!({"path": path, "bytes": bytes, "sha256": sha256}))
         .collect();
     let package = &built.package;
     Ok(json!({
