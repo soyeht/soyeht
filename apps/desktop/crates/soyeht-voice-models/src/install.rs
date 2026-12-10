@@ -90,7 +90,10 @@ impl VoiceModelStore {
         if self.runtime_library().is_some() {
             return None;
         }
-        let pinned = soyeht_onnx_runtime::pinned().ok()?;
+        // A system with no pinned runtime has nothing to fetch for one.
+        let Ok(pinned) = soyeht_onnx_runtime::pinned() else {
+            return None;
+        };
         Some(RuntimeDownload {
             host: pinned.download_host().to_owned(),
             bytes: pinned.download_bytes(),
