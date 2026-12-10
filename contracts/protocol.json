@@ -13295,6 +13295,9 @@
         "createdAt": {
           "type": "string",
           "description": "When the avatar was made (RFC 3339, whole seconds)."
+        },
+        "build": {
+          "$ref": "#/$defs/AvatarBuild"
         }
       },
       "required": [
@@ -13303,6 +13306,66 @@
         "kind",
         "sourceHash",
         "createdAt"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarBuild": {
+      "type": "object",
+      "description": "The build of an avatar's package (ADR 0166 slice 9b, contract 19 section 7). Absent from an engine that cannot build.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "`none` (never built), `building`, `ready` or `failed`. An open string: a client that reads another value shows it as `failed`."
+        },
+        "failure": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`, `out_not_empty`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `unsupported`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`. Present only in the state `failed`."
+        },
+        "packageHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "description": "The hash of the ready package: the SHA-256 of the lines `path`, then the SHA-256 of the file, of every file in the order of their paths. It names one package for ever: a build that makes another gives another. Present only in the state `ready`."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvatarPackageFile"
+          },
+          "description": "The files of the ready package, the document `avatar.json` among them: at most the 64 pictures the format allows and the document. Present only in the state `ready`."
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarPackageFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "A relative path with `/` separators, inside the package."
+        },
+        "bytes": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
       ],
       "additionalProperties": true
     },
@@ -13606,6 +13669,142 @@
         "eventId",
         "at",
         "avatarId"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarBuildParams": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "framesFolder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "The absolute path, on the engine's computer, of the folder that holds the frames: one PNG named `<id>.png` for each frame `soyeht avatar frames` lists that the package uses."
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "avatarId",
+        "framesFolder",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarBuildResult": {
+      "type": "object",
+      "properties": {
+        "avatar": {
+          "$ref": "#/$defs/Avatar"
+        }
+      },
+      "required": [
+        "avatar"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarPackageReadParams": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "packageHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "description": "The `packageHash` the caller read: another is `stale_version`, so a caller never reads half of one package and half of another."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "One of the `files` of the build."
+        },
+        "offset": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "length": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "required": [
+        "avatarId",
+        "packageHash",
+        "path",
+        "offset",
+        "length"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarPackageReadResult": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "packageHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "offset": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "size": {
+          "$ref": "#/$defs/Decimal",
+          "description": "The size of the whole file, so the caller knows when it has all of it."
+        },
+        "data": {
+          "$ref": "#/$defs/AttachmentRef",
+          "description": "The bytes from `offset`, at most `length` and at most `attachmentPayloadBytes`, as attachment frames before this response: fewer than asked at the end of the file, and always at least one byte, since a read at or past the end is `invalid_params`."
+        }
+      },
+      "required": [
+        "avatarId",
+        "packageHash",
+        "path",
+        "offset",
+        "size",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarBuildProgressEvent": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "What the build is doing: `source`, `frame`, `landmarks`, `mesh` or `package`."
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "avatarId",
+        "stage",
+        "done",
+        "total"
       ],
       "additionalProperties": true
     }
@@ -15083,6 +15282,24 @@
         "$ref": "#/$defs/AvatarAssignResult"
       },
       "mutation": true
+    },
+    "avatar.build": {
+      "params": {
+        "$ref": "#/$defs/AvatarBuildParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarBuildResult"
+      },
+      "mutation": true
+    },
+    "avatar.package.read": {
+      "params": {
+        "$ref": "#/$defs/AvatarPackageReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarPackageReadResult"
+      },
+      "mutation": false
     }
   },
   "x-events": {
@@ -15553,6 +15770,12 @@
         "$ref": "#/$defs/AvatarChangedEvent"
       },
       "durable": true
+    },
+    "avatar.build.progress": {
+      "params": {
+        "$ref": "#/$defs/AvatarBuildProgressEvent"
+      },
+      "durable": false
     }
   },
   "x-framing": {
@@ -15621,6 +15844,7 @@
     "avatarSettingChars": "The longest model or effort name (in characters) of a binding.",
     "avatarCatalogueIdChars": "The longest image provider or image model catalogue id (in characters) of an avatar.",
     "avatarKindChars": "The longest `Avatar.kind` (in characters).",
+    "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.",
     "projectNameChars": "The longest project name (in characters) of `project.folder.create`.",
     "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it."
   },
@@ -15754,6 +15978,7 @@
     "avatarSettingChars": 128,
     "avatarCatalogueIdChars": 128,
     "avatarKindChars": 32,
+    "avatarBuildStageChars": 32,
     "projectNameChars": 128,
     "projectFolderNameChars": 48
   },

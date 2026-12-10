@@ -154,6 +154,9 @@ final class LazySpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
   @ObservationIgnored private var unreadable: [Any] = []
   /// The saved list is not a list at all: nothing is written over it.
   @ObservationIgnored private var locked = false
+  /// The fields of a saved entry that this version does not know, by provider id, written back with
+  /// the entry.
+  @ObservationIgnored private var extras: [String: [String: Any]] = [:]
 
   nonisolated static let defaultsKey = "soyeht.cloud-speech.providers"
 
@@ -204,6 +207,10 @@ final class LazySpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
   /// Returns the new provider's id, or nil with `failure` saying why nothing was kept.
   @discardableResult
   public func add(_ form: CloudSpeechForm) -> String? {
+    guard !locked else {
+      failure = Self.lockedMessage
+      return nil
+    }
     var id = ""
     repeat {
       id = "cloud.\(Self.slug(form.name))-\(UUID().uuidString.prefix(6).lowercased())"
@@ -232,13 +239,23 @@ final class LazySpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
 
   /// Drops a provider and its key.
   public func remove(_ id: String) {
+    guard let at = configurations.firstIndex(where: { $0.id == id }) else { return }
+    // The list first, so a failure to write it leaves the provider and its key as they were; a key
+    // left behind by a failure of the second step belongs to no provider.
+    let removed = configurations.remove(at: at)
+    do {
+      try persist()
+    } catch {
+      configurations.insert(removed, at: at)
+      failure = error.localizedDescription
+      return
+    }
+    checks[id] = nil
+    extras[id] = nil
+    failure = nil
     do {
       try vault.forget(provider: id)
       keysRevision += 1
-      configurations.removeAll { $0.id == id }
-      checks[id] = nil
-      try persist()
-      failure = nil
     } catch {
       failure = error.localizedDescription
     }
@@ -307,9 +324,19 @@ final class LazySpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
       return
     }
     for entry in entries {
+      // A scalar is not an object that can be written alone (that call raises, it does not throw).
+      guard JSONSerialization.isValidJSONObject(entry) else {
+        unreadable.append(entry)
+        continue
+      }
       do {
         let one = try JSONSerialization.data(withJSONObject: entry)
-        configurations.append(try JSONDecoder().decode(CloudSpeechConfiguration.self, from: one))
+        let configuration = try JSONDecoder().decode(CloudSpeechConfiguration.self, from: one)
+        configurations.append(configuration)
+        if let object = entry as? [String: Any] {
+          let unknown = object.filter { !Self.knownFields.contains($0.key) }
+          if !unknown.isEmpty { extras[configuration.id] = unknown }
+        }
       } catch {
         unreadable.append(entry)
       }
@@ -324,17 +351,41 @@ final class LazySpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
   private func persist() throws {
     guard !locked else { throw CloudSpeechFormProblem(Self.lockedMessage) }
     let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(configurations))
-    let list = (written as? [Any] ?? []) + unreadable
+    let known = (written as? [[String: Any]] ?? []).map { entry -> [String: Any] in
+      guard let id = entry["id"] as? String, let extra = extras[id] else { return entry }
+      return entry.merging(extra) { current, _ in current }
+    }
+    let list: [Any] = known + unreadable
     defaults.set(try JSONSerialization.data(withJSONObject: list), forKey: Self.defaultsKey)
   }
 
   private static let lockedMessage =
     "The saved cloud providers could not be read, so nothing was changed."
 
-  /// "My Provider!" becomes `my-provider`: readable in the vault, never empty.
+  /// The fields a saved entry has, by the names it is written with.
+  private static let knownFields: Set<String> = [
+    "id", "name", "baseURL", "transcriptionModel", "speechModel", "voices", "languages",
+    "requiresKey", "termsURL",
+  ]
+
+  /// "My Provider!" becomes `my-provider`: readable in the vault, never empty. Only ASCII letters and
+  /// digits are kept (the Windows and Linux app names a file by it), and every other character,
+  /// whatever its script, separates words. `contracts/vectors/voice-providers.json` holds the cases.
   static func slug(_ name: String) -> String {
-    let words = name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-    let slug = words.joined(separator: "-")
-    return slug.isEmpty ? "provider" : String(slug.prefix(24))
+    var words: [String] = [""]
+    for scalar in name.unicodeScalars {
+      if scalar.isASCII, let letter = Character(scalar).asciiValue,
+        (48...57).contains(letter) || (65...90).contains(letter) || (97...122).contains(letter)
+      {
+        words[words.count - 1].append(String(scalar).lowercased())
+      } else if !words[words.count - 1].isEmpty {
+        words.append("")
+      }
+    }
+    let slug = words.filter { !$0.isEmpty }.joined(separator: "-")
+    // Cut at the length, and never left ending on the separator the cut fell after.
+    var cut = String(slug.prefix(24))
+    while cut.hasSuffix("-") { cut.removeLast() }
+    return cut.isEmpty ? "provider" : cut
   }
 }

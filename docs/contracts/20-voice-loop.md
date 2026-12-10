@@ -783,7 +783,7 @@ says what stops Save, with Cancel and Save. It is made of two parts that carry n
   picture (a PNG the engine takes is kept as it is, any other picture is made one within the limits, and a small copy is
   kept in `<data>/avatar-pictures/<avatarId>.png` to draw the tile). Its words are `contracts/vectors/avatar-settings.json`,
   which the Apple clients pass too: what stops Save, the suggested persona, the sample line, what a cloud provider
-  receives (`Sends ... to <host>.`) and the label of a licence that does not allow commercial use.
+  receives (`Sends ... to <host>.`), the names of the hearing languages, the refusal of the voice test and the label of a licence that does not allow commercial use.
 - `Choices` are the two lists, made from the voice catalogue (`voice_choices`) as the last look at the models left
   them: each provider with its name and summary, what it needs (a model that is not installed, a reason it cannot
   run on this system) and what the person must know before choosing it. The lists offer the providers that work now
@@ -794,4 +794,12 @@ says what stops Save, with Cancel and Save. It is made of two parts that carry n
 "Save" renames the avatar when its name changed, then gives the workspace the avatar with everything chosen; a picture
 is added to the library at once, as a step of its own. The picture is kept by the engine, and this device keeps its
 small copy. The face the stage draws is `avatar-faces/<avatarId>` as in section 6: the screen does not build one.
-There is no "Test voice" button yet.
+
+"Test voice", under the voice, speaks the sample line of the vector (in the avatar's name once it has one) with the
+chosen voice and language, on the loudspeaker alone: the voice is made and the sentence spoken on a thread of the
+window's own, the button reads "Stop" while it speaks, and a voice that is not ready, a language the voice does not
+speak or a missing loudspeaker is said under the button in words (the refusal of a voice that is not ready is in the
+vector). The languages of a hearing are named in their own words (`Português (Brasil)`): this app has no system locale
+to ask, as the Mac's `Locale` does, so the vector holds the table of the languages the providers offer, a tag it does not
+hold stays as it is, and the Apple clients' test proves each name against what `Locale(identifier:)` says for its own
+tag.

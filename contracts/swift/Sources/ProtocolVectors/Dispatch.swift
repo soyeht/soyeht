@@ -608,6 +608,8 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "AvatarVoice": return try codec(SoyehtProtocol.AvatarVoice.self, data)
         case "AvatarHearing": return try codec(SoyehtProtocol.AvatarHearing.self, data)
         case "Avatar": return try codec(SoyehtProtocol.Avatar.self, data)
+        case "AvatarBuild": return try codec(SoyehtProtocol.AvatarBuild.self, data)
+        case "AvatarPackageFile": return try codec(SoyehtProtocol.AvatarPackageFile.self, data)
         case "AvatarBinding": return try codec(SoyehtProtocol.AvatarBinding.self, data)
         case "AvatarListParams": return try codec(SoyehtProtocol.AvatarListParams.self, data)
         case "AvatarListResult": return try codec(SoyehtProtocol.AvatarListResult.self, data)
@@ -620,6 +622,11 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "AvatarAssignParams": return try codec(SoyehtProtocol.AvatarAssignParams.self, data)
         case "AvatarAssignResult": return try codec(SoyehtProtocol.AvatarAssignResult.self, data)
         case "AvatarChangedEvent": return try codec(SoyehtProtocol.AvatarChangedEvent.self, data)
+        case "AvatarBuildParams": return try codec(SoyehtProtocol.AvatarBuildParams.self, data)
+        case "AvatarBuildResult": return try codec(SoyehtProtocol.AvatarBuildResult.self, data)
+        case "AvatarPackageReadParams": return try codec(SoyehtProtocol.AvatarPackageReadParams.self, data)
+        case "AvatarPackageReadResult": return try codec(SoyehtProtocol.AvatarPackageReadResult.self, data)
+        case "AvatarBuildProgressEvent": return try codec(SoyehtProtocol.AvatarBuildProgressEvent.self, data)
     default: throw NSError(domain: "Unknown schema", code: 1)
     }
 }

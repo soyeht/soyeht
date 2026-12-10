@@ -19,8 +19,8 @@ pub use commands::{Assignment, Command, Event, Step};
 pub use draft::Draft;
 pub use picture::{AvatarPicture, FILE_LIMIT_BYTES, PictureFailure, face_file};
 pub use rows::{Choices, HearingOption, ProviderRow, VoiceChoice, VoiceOption};
-pub use sheet::{Facts, Intake, Saving, Sheet};
-pub use text::{Blocker, PERSONA_SUGGESTION, sample_line};
+pub use sheet::{Facts, Intake, Saving, Sheet, VoiceTest};
+pub use text::{Blocker, PERSONA_SUGGESTION, VOICE_TEST_NOT_READY, language_name, sample_line};
 
 pub(crate) use commands::run;
 
