@@ -63,6 +63,7 @@ public final class WatchCompanion {
   @ObservationIgnored private let player: any WatchSpeechPlayer
   @ObservationIgnored private let installer: WatchFaceInstaller
   @ObservationIgnored private let watchId: String
+  @ObservationIgnored private let memory: any WatchSelectionMemory
   @ObservationIgnored private let now: @MainActor () -> Int64
   @ObservationIgnored private let sleep: @Sendable (Int) async throws -> Void
   @ObservationIgnored private var session: String?
@@ -76,6 +77,8 @@ public final class WatchCompanion {
   @ObservationIgnored private var keepAlive: Task<Void, Never>?
   @ObservationIgnored private var ticking: Task<Void, Never>?
   @ObservationIgnored private var unsentKey: String?
+  /// The workspace the unsent text was typed for; nil when there was none to type it for.
+  @ObservationIgnored private var unsentWorkspace: String?
   @ObservationIgnored private var sentenceTimings: [Int: [WatchTiming]] = [:]
   @ObservationIgnored private var faceIds: [String: URL] = [:]
   @ObservationIgnored private var requestedFaces: [String: Int64] = [:]
@@ -83,13 +86,15 @@ public final class WatchCompanion {
 
   public init(
     link: any WatchPhoneLink, player: any WatchSpeechPlayer, installer: WatchFaceInstaller,
-    watchId: String, now: @escaping @MainActor () -> Int64 = WatchCompanion.uptimeMs,
+    watchId: String, memory: any WatchSelectionMemory = WatchTransientSelection(),
+    now: @escaping @MainActor () -> Int64 = WatchCompanion.uptimeMs,
     sleep: @escaping @Sendable (Int) async throws -> Void = WatchCompanion.pause
   ) {
     self.link = link
     self.player = player
     self.installer = installer
     self.watchId = watchId
+    self.memory = memory
     self.now = now
     self.sleep = sleep
     link.receive = { [weak self] in self?.receive($0) }
@@ -113,6 +118,9 @@ public final class WatchCompanion {
   /// The watch's app is on the wrist and lit: a session is asked for and kept alive.
   public func becameActive() {
     active = true
+    // The text sheet the face listened for is gone, whatever the person did there (contract 21
+    // section 15).
+    inputOpen = false
     if session == nil { connect() }
     startKeepAlive()
   }
@@ -176,7 +184,8 @@ public final class WatchCompanion {
       engine = welcome.engine
       connection = .ready
       apply(workspaces: welcome.workspaces)
-      select(locally: welcome.selected ?? welcome.workspaces.first?.workspaceId)
+      if let chosen = welcome.selected { select(locally: chosen) }
+      pickWhenNoneSelected()
       welcome.state.map(apply(state:))
       if let reply = welcome.reply, reply.workspaceId == selected { replyText = reply.text }
       startKeepAlive()
@@ -208,11 +217,14 @@ public final class WatchCompanion {
   /// Sends a message and reads the phone's answer; nil when the phone did not answer.
   private func exchange(_ message: WatchMessage, session: String) async -> WatchMessage? {
     do {
+      // The version is not agreed until the phone answers a `hello`.
+      let isHello: Bool
+      if case .hello = message { isHello = true } else { isHello = false }
       let sent = try message.envelope(
-        version: message.kind == "hello" ? ClientPolicy.watchVersion : version, session: session,
+        version: isHello ? ClientPolicy.watchVersion : version, session: session,
         sequence: message.orderKey != nil ? outbound.next() : nil)
       guard let answer = try await link.send(sent) else { return .ack(.accepted) }
-      return try WatchMessage(envelope: answer, versions: 1...Int.max)
+      return try WatchMessage(envelope: answer)
     } catch {
       return nil
     }
@@ -262,12 +274,12 @@ public final class WatchCompanion {
   // MARK: What the phone says
 
   private func receiveContext(_ context: WatchEnvelope) {
-    guard context.session == "context", session == nil,
+    guard context.session == WatchEnvelope.contextSession, session == nil,
       case .workspaces(let list)? = Self.message(context)
     else { return }
     engine = list.engine
     apply(workspaces: list.workspaces)
-    if selected == nil { select(locally: list.workspaces.first?.workspaceId) }
+    if selected == nil { select(locally: remembered(in: list.workspaces)) }
   }
 
   private func receive(_ envelope: WatchEnvelope) -> WatchEnvelope? {
@@ -288,6 +300,7 @@ public final class WatchCompanion {
     case .workspaces(let list):
       engine = list.engine
       apply(workspaces: list.workspaces)
+      pickWhenNoneSelected()
     case .state(let state): apply(state: state)
     case .reply(let value) where value.workspaceId == selected:
       replyText = value.text
@@ -320,6 +333,25 @@ public final class WatchCompanion {
     ensureFace()
   }
 
+  /// The workspace the person showed last when the list still has it, else the list's first.
+  private func remembered(in list: [WatchWorkspace]) -> String? {
+    [memory.workspaceId].compactMap { $0 }.first { id in list.contains { $0.workspaceId == id } }
+      ?? list.first?.workspaceId
+  }
+
+  /// A list arrived and nothing is shown (the phone had none to name when the session began, as
+  /// when the engine had just been lost): the one shown last is shown again, or else the first,
+  /// and the phone is told, so that what the person says goes to it.
+  private func pickWhenNoneSelected() {
+    guard selected == nil, let workspaceId = remembered(in: workspaces) else { return }
+    select(locally: workspaceId)
+    Task {
+      if case .state(let state)? = await command(.select(WatchSelect(workspaceId: workspaceId))) {
+        apply(state: state)
+      }
+    }
+  }
+
   private func apply(state: WatchState) {
     guard state.workspaceId == selected else { return }
     working = state.working
@@ -331,6 +363,10 @@ public final class WatchCompanion {
   private func select(locally workspaceId: String?) {
     guard selected != workspaceId else { return }
     selected = workspaceId
+    // The last choice survives an empty list: only a workspace is remembered.
+    if let workspaceId { memory.workspaceId = workspaceId }
+    // What was typed for another workspace does not follow the one shown now.
+    if let unsentWorkspace, unsentWorkspace != workspaceId { clearUnsent() }
     working = false
     ask = nil
     notice = nil
@@ -354,9 +390,13 @@ public final class WatchCompanion {
   /// `unsent`, to be sent again.
   public func send(_ text: String) async {
     let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let workspaceId = selected, !words.isEmpty else { return }
+    guard !words.isEmpty else { return }
     if unsent != words { unsentKey = UUID().uuidString }
     unsent = words
+    unsentWorkspace = selected
+    // With no workspace shown there is nothing to send it to: it is kept, and goes when the
+    // person sends it again once the list is there.
+    guard let workspaceId = selected else { return }
     let prompt = WatchPrompt(
       workspaceId: workspaceId, key: unsentKey ?? UUID().uuidString, text: words)
     guard case .ack(let ack)? = await command(.prompt(prompt)) else {
@@ -365,13 +405,19 @@ public final class WatchCompanion {
       return
     }
     if ack.ok {
-      unsent = nil
+      if unsentWorkspace == workspaceId { clearUnsent() }
       notice = nil
     } else if ack.code == WatchAck.Code.engineOffline {
       engine = .offline
     } else {
       unsentKey = nil
     }
+  }
+
+  private func clearUnsent() {
+    unsent = nil
+    unsentKey = nil
+    unsentWorkspace = nil
   }
 
   /// Sends again what did not get through.
@@ -440,9 +486,10 @@ public final class WatchCompanion {
         speakingFlag = true
         timings = sentenceTimings.removeValue(forKey: n) ?? []
         Task {
-          let finished = await player.play(audio)
+          let outcome = await player.play(audio)
           queue.finished(n)
-          if finished { sendPlayed(n) }
+          // A sentence that could not play is still resolved, or the phone would wait for it.
+          if outcome != .stopped { sendPlayed(n) }
           advance()
         }
         return
@@ -496,7 +543,10 @@ public final class WatchCompanion {
   }
 
   private func receiveFile(_ url: URL, _ metadata: WatchEnvelope) {
-    guard case .face(let face)? = Self.message(metadata) else { return }
+    guard case .face(let face)? = Self.message(metadata) else {
+      Self.remove(url)
+      return
+    }
     let installer = installer
     Task {
       let result = await Task.detached {

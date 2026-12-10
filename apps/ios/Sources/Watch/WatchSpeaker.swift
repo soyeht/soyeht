@@ -6,20 +6,23 @@ import SoyehtWatchRelay
 @MainActor
 final class WatchSpeaker: NSObject, WatchSpeechPlayer, AVAudioPlayerDelegate {
   private var player: AVAudioPlayer?
-  private var finished: CheckedContinuation<Bool, Never>?
+  private var finished: CheckedContinuation<WatchPlayback, Never>?
 
-  func play(_ wav: Data) async -> Bool {
+  func play(_ wav: Data) async -> WatchPlayback {
     stop()
     do {
       try AVAudioSession.sharedInstance().setCategory(.playback)
       let made = try AVAudioPlayer(data: wav)
       made.isMeteringEnabled = true
       made.delegate = self
-      guard made.play() else { return false }
+      guard made.play() else {
+        watchLogger.error("speech_failed kind=audio")
+        return .failed
+      }
       player = made
     } catch {
       watchLogger.error("speech_failed kind=audio")
-      return false
+      return .failed
     }
     return await withCheckedContinuation { finished = $0 }
   }
@@ -27,7 +30,7 @@ final class WatchSpeaker: NSObject, WatchSpeechPlayer, AVAudioPlayerDelegate {
   func stop() {
     player?.stop()
     player = nil
-    finish(false)
+    finish(.stopped)
   }
 
   var position: Double { player?.currentTime ?? 0 }
@@ -39,15 +42,26 @@ final class WatchSpeaker: NSObject, WatchSpeechPlayer, AVAudioPlayerDelegate {
     return powf(10, player.averagePower(forChannel: 0) / 20)
   }
 
-  private func finish(_ played: Bool) {
-    finished?.resume(returning: played)
+  private func finish(_ outcome: WatchPlayback) {
+    finished?.resume(returning: outcome)
     finished = nil
   }
 
+  /// The end of the player that plays now. A callback of one that was stopped (and replaced) is
+  /// not the new one's end.
+  private func ended(_ id: ObjectIdentifier, _ outcome: WatchPlayback) {
+    guard let current = player, ObjectIdentifier(current) == id else { return }
+    player = nil
+    finish(outcome)
+  }
+
   nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully: Bool) {
-    Task { @MainActor in
-      self.player = nil
-      self.finish(successfully)
-    }
+    let id = ObjectIdentifier(player)
+    Task { @MainActor in self.ended(id, successfully ? .played : .failed) }
+  }
+
+  nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+    let id = ObjectIdentifier(player)
+    Task { @MainActor in self.ended(id, .failed) }
   }
 }

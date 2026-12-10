@@ -80,6 +80,7 @@ from package_common import (
 PROFILE = PROFILES[PROFILE_NAME]
 APP_ID = PROFILE["appIds"]["ios"]  # com.soyeht.next.ios, from `contracts/profiles.json` (ADR 0112)
 WATCH_APP_ID = f"{APP_ID}.watchkitapp"  # the watch app embedded in it: its identifier extends the phone app's (contract 21)
+WATCH_SLICES = {"arm64", "arm64_32"}  # the two slices a watch runs: Series 9 and later, and Series 6 to 8
 OPERATING_SYSTEM = "ios"
 ARTIFACT_ARCHITECTURE = "aarch64"  # what the package name calls the one architecture of an iPhone
 XCODE_PROJECT = ROOT / "apps/ios/SoyehtPhone.xcodeproj"
@@ -373,6 +374,16 @@ def verify_app(app, team, made, app_id=APP_ID, declared=None):
     return problems
 
 
+def watch_slice_problems(watch, info):
+    """The watch app's binary must hold both slices a watch runs: an App Store build thins them per
+    device, so a missing one leaves a whole generation of watches with no app."""
+    binary = watch / str(info.get("CFBundleExecutable", ""))
+    if not binary.is_file():
+        return [f"the watch app has no binary named by its CFBundleExecutable ({binary.name!r})"]
+    missing = WATCH_SLICES - set(run(["lipo", "-archs", binary]).stdout.split())
+    return [f"the watch app's binary lacks the {', '.join(sorted(missing))} slice"] if missing else []
+
+
 def verify_watch_app(app, team, made):
     """The watch app inside the iPhone app: signed and provisioned for its own identifier, and a
     companion of this app. Returns the problems."""
@@ -381,7 +392,7 @@ def verify_watch_app(app, team, made):
         return [f"{app.name} holds {len(watches)} watch apps in Watch/, not one"]
     info = plistlib.loads((watches[0] / "Info.plist").read_bytes())
     problems = [] if info.get("WKCompanionAppBundleIdentifier") == APP_ID else [f"the watch app is not a companion of {APP_ID}"]
-    return problems + verify_app(watches[0], team, made, WATCH_APP_ID, set())
+    return problems + watch_slice_problems(watches[0], info) + verify_app(watches[0], team, made, WATCH_APP_ID, set())
 
 
 def verify_ipa(ipa, team, made):

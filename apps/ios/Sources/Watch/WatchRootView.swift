@@ -1,4 +1,5 @@
 import SoyehtAvatar
+import SoyehtProtocol
 import SoyehtTheme
 import SoyehtWatchRelay
 import SwiftUI
@@ -87,6 +88,14 @@ struct WatchAskView: View {
   let companion: WatchCompanion
   let ask: WatchPermissionAsk
 
+  /// An option that says no: the engine's own kinds, a later one's is not read as one.
+  private func rejects(_ option: WatchPermissionOption) -> Bool {
+    switch PermissionOptionKind(rawValue: option.kind) {
+    case .reject_once, .reject_always: true
+    default: false
+    }
+  }
+
   var body: some View {
     VStack(spacing: DesignTokens.Space.x4) {
       Text(ask.title).font(.footnote.weight(.semibold)).foregroundStyle(SoyehtThemeColors.ink)
@@ -95,8 +104,7 @@ struct WatchAskView: View {
       }
       ForEach(ask.options, id: \.optionId) { option in
         Button(option.name) { Task { await companion.answer(option.optionId) } }
-          .tint(
-            option.kind.hasPrefix("reject") ? SoyehtThemeColors.danger : SoyehtThemeColors.accent)
+          .tint(rejects(option) ? SoyehtThemeColors.danger : SoyehtThemeColors.accent)
       }
     }
   }
@@ -117,15 +125,12 @@ struct WatchPickerView: View {
   }
 }
 
-/// The look of a button on the wrist: the palette's face and ink, and the control radius. A
-/// button that rejects wears the palette's danger color.
+/// The look of a button on the wrist: the palette's face and ink, and the control radius.
 struct WatchButtonStyle: ButtonStyle {
-  var rejects = false
-
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.footnote.weight(.semibold))
-      .foregroundStyle(rejects ? SoyehtThemeColors.danger : SoyehtThemeColors.ink)
+      .foregroundStyle(SoyehtThemeColors.ink)
       .padding(DesignTokens.Space.x8)
       .frame(maxWidth: .infinity)
       .background(

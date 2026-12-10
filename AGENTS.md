@@ -479,9 +479,11 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   from the changed paths (the plan is the top of the log), format, lint, a build and the
   tests: `cargo test --lib --bins` of the engine crates changed and the crates that depend on
   them, the whole `cargo test` of the desktop (its `tests/` directories included),
-  `swift format lint` and `swift build` of `apps/shared`, the watchOS build of its avatar,
-  voice and watch relay targets (`swift:watchos-build`), the Swift tests that read
-  `contracts/vectors/` and the `protocol-vectors` program (`swift:test-shared-changed`, area
+  `swift format lint` and `swift build` of `apps/shared`, the watchOS build (`swift:watchos-build`,
+  `scripts/check_watchos.sh`) of the four targets a watch app links (avatar, voice, watch relay and
+  theme) in `arm64` and `arm64_32`, and of the watch app itself (`SoyehtWatch`, unsigned) for those two
+  slices and the watch simulator (this needs the watchOS simulator runtime that matches the SDK,
+  for the app's icon), the Swift tests that read `contracts/vectors/` and the `protocol-vectors` program (`swift:test-shared-changed`, area
   `swift_vectors`: a vector file or `apps/shared` or `contracts/swift` selects it), the
   integration tests of `soyeht-protocol` that read a vector (`engine:test-fast`), and TypeScript. The e2e suites
   (`e2e:*`, with the `engine:build-product` and `engine:build-test-engine` builds and the TCC

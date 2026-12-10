@@ -272,8 +272,7 @@ extension WatchRelay {
       return ack(.refused(WatchAck.Code.noFace), to: envelope)
     }
     // A request for a face whose transfer has not ended adds nothing.
-    let key = (peers[session]?.watchId ?? session) + "/" + faceId
-    if transfers.insert(key).inserted {
+    if transfers.insert(faceId).inserted {
       do {
         transport.transfer(
           file: face.url,
@@ -283,7 +282,7 @@ extension WatchRelay {
           .envelope(
             version: peers[session]?.version ?? ClientPolicy.watchVersion, session: session))
       } catch {
-        transfers.remove(key)
+        transfers.remove(faceId)
         WatchLog.failure("watch_face_failed", error)
         return ack(.refused(WatchAck.Code.refused), to: envelope)
       }

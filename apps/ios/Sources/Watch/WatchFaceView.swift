@@ -48,6 +48,9 @@ struct WatchFaceView: View {
             model.state = AvatarState(rawValue: mood.rawValue) ?? .idle
           }
           .onChange(of: companion.isStill, initial: true) { _, still in model.holdsStill = still }
+          // A new model is a new view: the stage starts, and the old one stops, in its own
+          // appearance, and the voice, the state and the stillness are set for it.
+          .id(ObjectIdentifier(model))
       } else {
         Text("No face yet").font(.footnote).foregroundStyle(SoyehtThemeColors.secondary)
       }

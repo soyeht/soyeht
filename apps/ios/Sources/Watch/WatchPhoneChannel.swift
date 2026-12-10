@@ -34,6 +34,15 @@ final class WatchPhoneChannel: WatchSessionBridge, WatchPhoneLink {
     // The system removes the file when this returns: it is copied first.
     let copy = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     do { try FileManager.default.copyItem(at: file.fileURL, to: copy) } catch { return }
-    Task { @MainActor in self.onFile?(copy, envelope) }
+    Task { @MainActor in
+      // The copy is the receiver's to remove; with no receiver it is removed here.
+      if let onFile = self.onFile { onFile(copy, envelope) } else { Self.remove(copy) }
+    }
+  }
+
+  private nonisolated static func remove(_ copy: URL) {
+    do { try FileManager.default.removeItem(at: copy) } catch {
+      // It is in the app's temporary folder, which the system empties.
+    }
   }
 }

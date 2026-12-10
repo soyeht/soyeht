@@ -19,16 +19,35 @@ struct SoyehtWatchApp: App {
     _companion = State(
       initialValue: WatchCompanion(
         link: WatchPhoneChannel(), player: WatchSpeaker(),
-        installer: WatchFaceInstaller(directory: faces), watchId: WatchIdentity.id))
+        installer: WatchFaceInstaller(directory: faces), watchId: WatchIdentity.id,
+        memory: WatchSelectionDefaults()))
   }
 
   var body: some Scene {
     WindowGroup {
       WatchRootView(companion: companion)
         .onChange(of: phase, initial: true) { _, phase in
-          if phase == .active { companion.becameActive() } else { companion.becameInactive() }
+          // `inactive` is the system's own text sheet, a notification or a wrist that is falling:
+          // the phone is told `bye` only when the app leaves the screen.
+          switch phase {
+          case .active: companion.becameActive()
+          case .background: companion.becameInactive()
+          default: break
+          }
         }
     }
+  }
+}
+
+/// The workspace shown last, kept in the app's own defaults: its id is a random string the phone
+/// gave, and nothing of what the person said.
+@MainActor
+final class WatchSelectionDefaults: WatchSelectionMemory {
+  private static let key = "soyeht.next.watch.selected"
+
+  var workspaceId: String? {
+    get { UserDefaults.standard.string(forKey: Self.key) }
+    set { UserDefaults.standard.set(newValue, forKey: Self.key) }
   }
 }
 

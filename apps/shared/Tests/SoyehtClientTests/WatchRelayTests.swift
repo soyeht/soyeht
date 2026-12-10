@@ -21,6 +21,7 @@ import Testing
   var published: [WatchMessage] = []
   var transferred: [(URL, WatchMessage)] = []
   var awake: [Bool] = []
+  var outstandingFaceIds: Set<String> = []
 
   func send(_ envelope: WatchEnvelope) async throws -> WatchEnvelope? {
     if failing { throw WatchLinkError.failed }
@@ -90,7 +91,8 @@ private struct RelayRefused: LocalizedError {
   let box = ClockBox()
   let relay: WatchRelay
 
-  init(folder: URL? = nil) {
+  init(folder: URL? = nil, outstanding: Set<String> = []) {
+    link.outstandingFaceIds = outstanding
     host.avatarSession = AvatarPaneSession(
       paneId: "p", workspaceId: "w", avatarId: "a1", host: host, stage: nil,
       preferences: scratchDefaults("watch-relay"), makeLoop: { fatalError("no voice on the phone") }
@@ -336,6 +338,26 @@ private let twoSentences = "The first sentence is long enough. The second senten
   #expect(bench.link.transferred.count == 3)
   let unknown = WatchFaceRequest(faceId: String(repeating: "0", count: 64))
   #expect(try await bench.ask(.faceRequest(unknown)) == .ack(.refused("no_face")))
+}
+
+@MainActor @Test func aTransferOfAnEarlierRunThatTheSystemStillHoldsIsNotQueuedAgain() async throws
+{
+  let folder = FileManager.default.temporaryDirectory.appending(
+    path: "relay-held-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  try Data("{}".utf8).write(to: folder.appending(path: "avatar.json"))
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let packed = try WatchFaceBundle.pack([WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8))]
+  )
+  let faceId = WatchFaceBundle.id(of: packed)
+  let bench = Bench(folder: folder, outstanding: [faceId])
+  _ = try await bench.hello()
+  #expect(try await bench.ask(.faceRequest(WatchFaceRequest(faceId: faceId))) == .ack(.accepted))
+  #expect(bench.link.transferred.isEmpty)
+  // When the system says it ended, the face may be sent again.
+  bench.link.onTransferFinished?(folder.appending(path: "\(faceId).bundle"))
+  #expect(try await bench.ask(.faceRequest(WatchFaceRequest(faceId: faceId))) == .ack(.accepted))
+  #expect(bench.link.transferred.count == 1)
 }
 
 @MainActor @Test func aWatchThatIsSilentIsForgottenAndTheLinkNoLongerHeld() async throws {

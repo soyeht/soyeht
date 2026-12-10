@@ -301,16 +301,21 @@ with `.watchkitapp`, and `WKCompanionAppBundleIdentifier` names the phone app), 
 `WatchCompanion` of `SoyehtWatchRelay`; the app's files are the views, the link over `WCSession`, the player and the
 stage.
 
-- **The scene.** It asks for a session when it becomes active and sends `bye` when it goes inactive (the wrist dropped,
-  the app left), and a `ping` each `watchKeepAliveMs` while active. Nothing plays when it is inactive.
+- **The scene.** It asks for a session when it becomes active and sends `bye` when it goes to the background (the wrist
+  dropped, the app left; not when it is only inactive, as it is under the system's text sheet), and a `ping` each
+  `watchKeepAliveMs` while active. Nothing plays when it is in the background. Becoming active again closes
+  the text input the face listened for.
 - **The face.** The stage of `SoyehtAvatar` at a side of at most `watchFaceMaxSide` and the frame intervals of
   `watchFaceIdleMs` and `watchFaceSpeakingMs`; the package is the phone's, reduced as it loads. The stage does not draw
   while the watch is dimmed (the always-on display), and a face that cannot reach its phone is drawn still.
 - **The sound.** A sentence's WAV file plays on the watch's speaker, in the foreground, through the player's meter: the
-  mouth follows its level.
+  mouth follows its level. A sentence that could not play is said played, as one with no sound is, so the phone goes on; one the
+  person stopped is not.
 - **The person.** The system's text input hands the app the person's words; what does not get through (the computer is
-  not reachable, or the phone does not answer) stays on the screen with a button to send it again, and a repeat of the
-  same text keeps its key. Stop is shown while the avatar speaks or the agent works. A question's buttons are shown only
+  not reachable, the phone does not answer, or no workspace is shown yet) stays on the screen with a button to send it
+  again, and a repeat of the same text keeps its key; it does not follow the person to another workspace. When a list
+  arrives and none is shown, the watch shows the workspace it showed last (kept on the watch) or else the first, and
+  sends `select`. Stop is shown while the avatar speaks or the agent works. A question's buttons are shown only
   when `ask` is present. The workspaces are a list to pick from.
 - **The face package.** The watch asks for the face of the shown workspace when it does not hold it, checks that the
   SHA-256 of what arrives is the id it asked for, reads the bundle with the limits of section 8 and writes each file only

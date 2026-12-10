@@ -524,6 +524,27 @@ class VerifyTests(unittest.TestCase):
             self.assertIn("not a companion", "\n".join(problems))
             self.assertEqual(calls, [(watch, TEAM, made, package_ios.WATCH_APP_ID, set())])
 
+    def test_the_watch_apps_binary_must_hold_both_slices_a_watch_runs(self):
+        made = package_ios.release.current()
+        for archs, expected in (("arm64 arm64_32\n", []), ("arm64\n", ["arm64_32"]), ("arm64_32\n", ["arm64"])):
+            with self.subTest(archs), tempfile.TemporaryDirectory() as temporary:
+                app = Path(temporary) / "Soyeht Next.app"
+                watch = app / "Watch/Soyeht Next.app"
+                watch.mkdir(parents=True)
+                (watch / "Info.plist").write_bytes(plistlib.dumps({"WKCompanionAppBundleIdentifier": package_ios.APP_ID, "CFBundleExecutable": "Watch"}))
+                (watch / "Watch").write_bytes(b"\0")
+                with (
+                    patch.object(package_ios, "run", return_value=result(stdout=archs)),
+                    patch.object(package_ios, "verify_app", return_value=[]),
+                ):
+                    problems = package_ios.verify_watch_app(app, TEAM, made)
+                self.assertEqual(len(problems), len(expected), problems)
+                for slice_name in expected:
+                    self.assertIn(f"lacks the {slice_name} slice", problems[0])
+                (watch / "Watch").unlink()
+                with patch.object(package_ios, "verify_app", return_value=[]):
+                    self.assertIn("no binary", "\n".join(package_ios.verify_watch_app(app, TEAM, made)))
+
     def test_an_app_without_its_profile_stops_the_check(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(PackagingError, "embedded.mobileprovision"):

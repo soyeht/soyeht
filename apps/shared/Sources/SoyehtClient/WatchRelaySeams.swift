@@ -30,6 +30,9 @@ import SoyehtWatchRelay
   func publish(_ envelope: WatchEnvelope)
   /// Queues a file for the watch, with `envelope` as its metadata.
   func transfer(file: URL, _ envelope: WatchEnvelope)
+  /// The face ids of the transfers the system still holds. They outlive the app that queued them,
+  /// so a phone that starts again finds the ones of its last run.
+  var outstandingFaceIds: Set<String> { get }
   /// Asks the system to keep the phone's app running while a watch is being served, or no longer.
   func keepAwake(_ on: Bool)
 }

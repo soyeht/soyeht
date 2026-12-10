@@ -224,7 +224,10 @@ avatar's picture files. From the watch, the iPhone app receives the text you typ
 through the system's own text input (dictation and handwriting recognition on a watch are Apple's, under Apple's
 terms; the app asks for no microphone and never hears audio), a stop and your answer to a question, and
 passes the text to your agent as it would a message you typed on the iPhone. The watch keeps the avatar
-pictures of the workspaces that are listed, in the app's own storage, and nothing else; it keeps no
+pictures of the workspaces that are listed, in the app's own storage, a random identifier that it makes
+for itself once (so that the iPhone app knows the same watch again), the identifier of the workspace you
+showed last, and the names of your workspaces, which the iPhone app hands it as the application context
+of the system's link and which the system keeps there until the next list replaces them; it keeps no
 history of replies or of what you typed, and the app's log records the kind of a failure, never a text.
 Nothing is sent to the developer or to anyone else. Whoever can use an unlocked watch on your wrist can type
 to your agents and answer the questions it shows, as whoever holds an unlocked iPhone can; the watch's own

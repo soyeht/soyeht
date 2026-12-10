@@ -24,11 +24,22 @@ public enum WatchLinkError: Error, Sendable {
   var onReachabilityChange: (@MainActor () -> Void)? { get set }
 }
 
+/// How the play of a sentence's audio ended.
+public enum WatchPlayback: Equatable, Sendable {
+  /// It played to its end.
+  case played
+  /// It was stopped (by the person, or by another sentence taking its place): the phone is not
+  /// told it was played.
+  case stopped
+  /// It could not play (the sound did not decode, or the speaker was not there): the phone is
+  /// told, as for a sentence that has no sound, so that it goes on.
+  case failed
+}
+
 /// Plays the audio of a sentence. The app implements it over the audio the watch has.
 @MainActor public protocol WatchSpeechPlayer: AnyObject {
-  /// Plays a WAV file and returns when it ends: true when it played to its end, false when it
-  /// was stopped or could not play.
-  func play(_ wav: Data) async -> Bool
+  /// Plays a WAV file and returns when it ends, and how.
+  func play(_ wav: Data) async -> WatchPlayback
   func stop()
   /// Where the sound that plays is, in seconds, and how loud it is (0 to 1).
   var position: Double { get }
@@ -86,4 +97,16 @@ public enum WatchWording {
     if speaking { return .speaking }
     return working ? .thinking : .idle
   }
+}
+
+/// What the watch keeps between runs: the workspace the person showed last, so that a wrist raise
+/// with the phone out of reach starts there. The app implements it over its own defaults.
+@MainActor public protocol WatchSelectionMemory: AnyObject {
+  var workspaceId: String? { get set }
+}
+
+/// A memory that lasts as long as the companion does.
+@MainActor public final class WatchTransientSelection: WatchSelectionMemory {
+  public var workspaceId: String?
+  public init(workspaceId: String? = nil) { self.workspaceId = workspaceId }
 }

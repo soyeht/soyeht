@@ -37,6 +37,14 @@ final class PhoneWatchLink: WatchSessionBridge, WatchTransport {
     }
   }
 
+  /// A face file's name is its face id (the library writes it so).
+  var outstandingFaceIds: Set<String> {
+    Set(
+      (session?.outstandingFileTransfers ?? []).map {
+        $0.file.fileURL.deletingPathExtension().lastPathComponent
+      })
+  }
+
   /// A session the watch has on holds a background task, so that the phone's app answers it
   /// while the phone is locked; the system ends it when it wants to, and the relay copes.
   func keepAwake(_ on: Bool) {

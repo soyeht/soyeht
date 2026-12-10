@@ -37,7 +37,7 @@ import SoyehtWatchRelay
   /// What the watches' commands that name themselves did, by watch (contract 21 section 4).
   var outcomes: [String: WatchRecent<Task<WatchAck, Never>>] = [:]
   var outcomeScopes: [String] = []
-  /// The face transfers that have not ended, by watch and face.
+  /// The face transfers that have not ended, by face id (a phone has one watch to send to).
   var transfers: Set<String> = []
   var lastList: WatchWorkspaceList?
   var publishing = false
@@ -75,6 +75,7 @@ import SoyehtWatchRelay
     // Another watch became the active one, or this one's session ended: what was queued for the
     // old one is gone with it.
     transport.onDeactivate = { [weak self] in self?.transfers = [] }
+    transfers = transport.outstandingFaceIds
     // A watch app installed later is a watch to serve: the list is published to it then.
     transport.onWatchStateChange = { [weak self] in Task { await self?.publishList() } }
     if host != nil { refresh() }
@@ -221,7 +222,7 @@ import SoyehtWatchRelay
     var list = list
     while !list.workspaces.isEmpty {
       do {
-        _ = try WatchMessage.workspaces(list).envelope(session: Self.contextSession)
+        _ = try WatchMessage.workspaces(list).envelope(session: WatchEnvelope.contextSession)
         return list
       } catch WatchRelayError.tooLarge {
         list.workspaces.removeLast()
@@ -239,7 +240,7 @@ import SoyehtWatchRelay
     var welcome = welcome
     while true {
       do {
-        _ = try WatchMessage.welcome(welcome).envelope(session: Self.contextSession)
+        _ = try WatchMessage.welcome(welcome).envelope(session: WatchEnvelope.contextSession)
         return welcome
       } catch WatchRelayError.tooLarge {
         if !welcome.workspaces.isEmpty {
@@ -276,7 +277,8 @@ import SoyehtWatchRelay
       guard list != lastList else { continue }
       lastList = list
       do {
-        transport.publish(try WatchMessage.workspaces(list).envelope(session: Self.contextSession))
+        transport.publish(
+          try WatchMessage.workspaces(list).envelope(session: WatchEnvelope.contextSession))
       } catch {
         WatchLog.failure("watch_context_failed", error)
       }
@@ -284,8 +286,6 @@ import SoyehtWatchRelay
     } while publishAgain
     publishing = false
   }
-
-  static let contextSession = "context"
 
   func broadcast(_ message: WatchMessage, workspaceId: String) {
     for (session, peer) in peers where peer.selected == workspaceId {
@@ -327,6 +327,6 @@ import SoyehtWatchRelay
 
   func transferFinished(_ file: URL) {
     let faceId = file.deletingPathExtension().lastPathComponent
-    transfers = transfers.filter { !$0.hasSuffix("/" + faceId) }
+    transfers.remove(faceId)
   }
 }

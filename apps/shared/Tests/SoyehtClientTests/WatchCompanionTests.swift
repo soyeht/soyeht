@@ -45,9 +45,10 @@ import Testing
   var stops = 0
   var position = 0.0
   var level: Float = 0
-  func play(_ wav: Data) async -> Bool {
+  var outcome = WatchPlayback.played
+  func play(_ wav: Data) async -> WatchPlayback {
     heard.append(wav)
-    return true
+    return outcome
   }
   func stop() { stops += 1 }
 }
@@ -63,22 +64,27 @@ private let welcomeList = [
   let folder = FileManager.default.temporaryDirectory.appending(path: "watch-\(UUID().uuidString)")
   let model: WatchCompanion
 
-  init(state: WatchState? = nil, engine: WatchEngineStatus = .online) {
+  init(
+    state: WatchState? = nil, engine: WatchEngineStatus = .online,
+    list: [WatchWorkspace] = welcomeList, memory: WatchTransientSelection = .init()
+  ) {
     let phone = phone
     phone.answer = { message in
       switch message {
       case .hello:
         .welcome(
           WatchWelcome(
-            version: 1, codec: "wav", engine: engine, workspaces: welcomeList, selected: "w1",
-            state: state ?? WatchState(workspaceId: "w1", working: false)))
+            version: 1, codec: "wav", engine: engine, workspaces: list,
+            selected: list.isEmpty ? nil : "w1",
+            state: list.isEmpty ? nil : state ?? WatchState(workspaceId: "w1", working: false)))
       case .select(let value): .state(WatchState(workspaceId: value.workspaceId, working: false))
       default: .ack(.accepted)
       }
     }
     model = WatchCompanion(
       link: phone, player: speaker, installer: WatchFaceInstaller(directory: folder),
-      watchId: "watch-1", now: { 1_000 }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
+      watchId: "watch-1", memory: memory, now: { 1_000 },
+      sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
   }
 
   func eventually(_ condition: @MainActor () -> Bool) async throws {
@@ -282,7 +288,7 @@ private func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
   watch.phone.receivedContext = try WatchMessage.workspaces(
     WatchWorkspaceList(engine: .online, workspaces: list)
   )
-  .envelope(session: "context")
+  .envelope(session: WatchEnvelope.contextSession)
   watch.phone.onContext?(watch.phone.receivedContext!)
   #expect(watch.model.workspaces == list && watch.model.faceFolder == nil)
 
@@ -327,4 +333,80 @@ private func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
   try await watch.eventually { watch.phone.played == [3] }
   #expect(watch.model.timings == [timings[0]])
   #expect(WatchTiming.known(timings) == [timings[0]])
+}
+
+@MainActor @Test func aWatchThatWakesWithNoWorkspaceShowsTheOneItShowedLastWhenTheListComes()
+  async throws
+{
+  // The phone had no list when the session began (the engine was just lost): nothing is shown, and
+  // what is typed is kept.
+  let memory = WatchTransientSelection(workspaceId: "w2")
+  let watch = Companion(list: [], memory: memory)
+  try await watch.start()
+  #expect(watch.model.selected == nil)
+  await watch.model.send("Read chapter two")
+  #expect(watch.model.unsent == "Read chapter two")
+  #expect(!watch.phone.sent.contains { if case .prompt = $0 { true } else { false } })
+
+  // The list comes: the workspace shown last is shown again, and the phone is told.
+  try await watch.phone.say(
+    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
+  try await watch.eventually { watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w2"))) }
+  #expect(watch.model.selected == "w2")
+  await watch.model.resend()
+  #expect(watch.model.unsent == nil)
+  #expect(
+    watch.phone.sent.contains {
+      if case .prompt(let value) = $0 { value.workspaceId == "w2" } else { false }
+    })
+
+  // An empty list keeps what was remembered; with nothing remembered the first is shown.
+  try await watch.phone.say(.workspaces(WatchWorkspaceList(engine: .offline, workspaces: [])))
+  #expect(watch.model.selected == nil && memory.workspaceId == "w2")
+  let fresh = Companion(list: [])
+  try await fresh.start()
+  try await fresh.phone.say(
+    .workspaces(WatchWorkspaceList(engine: .online, workspaces: welcomeList)))
+  try await fresh.eventually { fresh.model.selected == "w1" }
+}
+
+@MainActor @Test func whatWasTypedForOneWorkspaceDoesNotFollowThePersonToAnother() async throws {
+  let watch = Companion()
+  try await watch.start()
+  watch.phone.answer = { _ in .ack(.refused("engine_offline")) }
+  await watch.model.send("For Reading")
+  #expect(watch.model.unsent == "For Reading")
+  await watch.model.choose("w2")
+  #expect(watch.model.unsent == nil)
+}
+
+@MainActor @Test func aSentenceThatCouldNotPlayIsSaidPlayedAndOneThatWasStoppedIsNot() async throws
+{
+  let watch = Companion()
+  try await watch.start()
+  func say(_ n: Int) async throws {
+    try await watch.phone.say(
+      .sentence(
+        WatchSentence(
+          workspaceId: "w1", replyId: "m", n: n, text: "One.",
+          speech: WatchSpeech(codec: "wav", sampleRate: 16_000, bytes: 100, chunks: 1))))
+    try await watch.phone.say(
+      .speechChunk(WatchSpeechChunk(n: n, index: 0, bytes: Data(count: 100))))
+  }
+  watch.speaker.outcome = .failed
+  try await say(1)
+  try await watch.eventually { watch.phone.played == [1] }
+  watch.speaker.outcome = .stopped
+  try await say(2)
+  try await watch.eventually { watch.speaker.heard.count == 2 && !watch.model.speaking }
+  #expect(watch.phone.played == [1])
+}
+
+@MainActor @Test func theFaceStopsListeningWhenTheAppIsActiveAgain() async throws {
+  let watch = Companion()
+  try await watch.start()
+  watch.model.inputOpen = true
+  #expect(watch.model.mood == .listening)
+  watch.model.becameActive()
+  #expect(!watch.model.inputOpen)
 }
