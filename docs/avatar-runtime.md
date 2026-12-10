@@ -182,7 +182,7 @@ the main thread. The pace is `Pacer`'s: a picture every 1/30 s, every 1/60 s whi
 speaks, at most 512 pixels across until a frame is measured on Windows and at least 64; a frame
 that cost more than three fifths of its interval in the drawing thread's processor time
 (`soyeht_platform::cpu::thread_time`) makes the next pictures a quarter narrower, and three
-seconds of frames under a third of the interval make them a third wider again. A window that is
+seconds of steps (a picture drawn every other step stands for two) whose pictures cost under a third of the interval make them a third wider again. A window that is
 not painted for half a second is taken as hidden and its timer ends. The runtime is stepped at that
 pace, but a picture is drawn only for a step that changes something a person can see (`Redraw`,
 the rule of the section "Which frames are drawn" below). The voice, the configuration screens and
@@ -302,10 +302,14 @@ at the step it begins on. Drawing is what costs: the warp of the whole picture, 
 conversion of every picture handed to the view. An idle face differs from the frame before only by
 the sway of the head and the breath, a fraction of a pixel in a second. A frame is drawn when there
 is none drawn yet; when the eyes, the state or the mouth (by more than half a level of an 8-bit pixel
-in any weight) are not what the last picture drew; when the avatar speaks and anything moved; or
-when only the pose moved and 0.05 s have passed since the last picture, which is every other step
-of 30 a second. A frame equal to the last one drawn is not drawn, and the view is not given the same
-picture again.
+in any weight) are not what the last picture drew; when the avatar speaks or listens and anything
+moved (the mouth is looked at while it speaks, and the nods while it listens); or when the avatar is
+idle or thinking, only the pose moved and 0.05 s have passed since the last picture, which is every
+other step of 30 a second, unless the state changed less than 0.6 s ago (the head and the brows move
+fast to a new state, and every step is drawn). A frame equal to the last one drawn is not drawn, and the view is not
+given the same picture again. On Windows and Linux the stage is still told to paint at every step,
+so a skipped step saves the drawing and the upload of a picture and not the repaint of the one it
+has.
 
 The picture starts at the size the renderer made (at most 512). A frame that costs, in thread CPU
 time, more than the time it has, six times in a row, makes the picture a quarter smaller (down to

@@ -2,7 +2,7 @@
 //! Apple clients pass too.
 
 use super::raster_tests::{NEUTRAL, frame as idle_frame};
-use crate::redraw::{Redraw, SLOW_AFTER, WEIGHT_TOLERANCE};
+use crate::redraw::{Redraw, SETTLE_AFTER_CHANGE, SLOW_AFTER, WEIGHT_TOLERANCE};
 use soyeht_avatar::{Eye, Frame, Gaze, Lid, MorphWeights, Pose, State};
 use std::path::PathBuf;
 
@@ -11,6 +11,7 @@ fn frame(step: &serde_json::Value) -> Frame {
     let text = |key: &str| step[key].as_str().unwrap();
     let mut visemes = [0.0; 8];
     visemes[1] = number("mouth");
+    visemes[7] = number("mouthLdt");
     let gaze = match text("gaze") {
         "center" => Gaze::Center,
         "left" => Gaze::Left,
@@ -48,6 +49,8 @@ fn frame(step: &serde_json::Value) -> Frame {
         },
         Pose {
             rot: number("rot"),
+            breath: number("breath"),
+            zoom: number("zoom"),
             ..NEUTRAL
         },
     );
@@ -61,9 +64,13 @@ fn a_frame_is_drawn_when_the_shared_vector_says_so() {
         .join("../../../../contracts/vectors/avatar-redraw.json");
     let file: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(file["slowAfter"].as_f64().unwrap(), SLOW_AFTER);
+    assert_eq!(
+        file["settleAfterChange"].as_f64().unwrap(),
+        SETTLE_AFTER_CHANGE
+    );
     assert!((file["weightTolerance"].as_f64().unwrap() - WEIGHT_TOLERANCE).abs() < 1e-12);
     let cases = file["cases"].as_array().unwrap();
-    assert!(cases.len() >= 10);
+    assert!(cases.len() >= 22);
     for case in cases {
         let mut redraw = Redraw::default();
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
