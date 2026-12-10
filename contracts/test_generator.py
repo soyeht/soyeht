@@ -399,11 +399,13 @@ class SchemaTests(unittest.TestCase):
         )
 
     def assert_fields_bounded_by_limits(self, bounds):
-        """Each `(definition, field)` has the `maxLength` of the limit it is listed under."""
+        """Each `(definition, field)` has the `maxLength` of the limit it is listed under (the
+        items of a list of strings, for a field that is one)."""
         for limit, fields in bounds.items():
             for definition, field in fields:
+                bounded = self.schema["$defs"][definition]["properties"][field]
                 self.assertEqual(
-                    self.schema["$defs"][definition]["properties"][field]["maxLength"],
+                    bounded.get("maxLength", bounded.get("items", {}).get("maxLength")),
                     self.schema["x-limits"][limit],
                     f"{definition}.{field} against {limit}",
                 )
@@ -449,6 +451,7 @@ class SchemaTests(unittest.TestCase):
             "avatarImageTextChars": [
                 ("AvatarImageProvider", "name"),
                 ("AvatarImageProvider", "summary"),
+                ("AvatarImageProvider", "keyHosts"),
                 ("AvatarImageLicense", "name"),
             ],
             "avatarImageEndpointChars": [
