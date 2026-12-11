@@ -119,7 +119,7 @@ impl LoadError {
             Self::Missing => "the ONNX Runtime is not installed",
             Self::Changed => "the installed ONNX Runtime is not the pinned file",
             Self::Stray => {
-                "the ONNX Runtime's folder holds a file that is not part of it: run `soyeht avatar models install` to remove it"
+                "the ONNX Runtime's folder holds a file that is not part of it: installing the runtime again removes it"
             }
             Self::MissingDependency => {
                 "the runtime needs a system library that this computer does not have: on Windows, the Microsoft Visual C++ Redistributable"
