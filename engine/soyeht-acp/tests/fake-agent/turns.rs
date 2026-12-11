@@ -371,6 +371,9 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
     output
 }
 
+/// A prompt that is exactly this ends its turn with `max_tokens`, as a model that ran out of output does.
+const STOP_AT_LIMIT: &str = "stop-at-limit";
+
 /// A task whose title holds this makes the fake reviewer write a sentence before its findings.
 const REVIEWER_NARRATES: &str = "narrate before findings";
 
@@ -551,6 +554,7 @@ pub fn run(
     if text != "silent-no-output" {
         runtime.update(&session,json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking the test request."}}));
     }
+    let stops_at_limit = text == STOP_AT_LIMIT;
     let output = execute_turn(&runtime, &session, &text, &cancelled);
     let mut sessions = runtime.sessions.lock().unwrap();
     if let Some(saved) = sessions.get_mut(&session) {
@@ -569,6 +573,6 @@ pub fn run(
     runtime.active.lock().unwrap().remove(&session);
     runtime.answer(
         id,
-        json!({"stopReason":if cancelled.load(Ordering::SeqCst){"cancelled"}else{"end_turn"}}),
+        json!({"stopReason":if cancelled.load(Ordering::SeqCst){"cancelled"}else if stops_at_limit{"max_tokens"}else{"end_turn"}}),
     );
 }

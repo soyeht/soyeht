@@ -1,7 +1,26 @@
 //! The JSON schema of each tool's arguments, built from small field constructors.
 
 use serde_json::{Map, Value, json};
-use soyeht_protocol::DriftLabel;
+use soyeht_protocol::{AgentProblemKind, DriftLabel};
+
+pub(super) fn report_problem_schema() -> Value {
+    object(
+        fields(&[
+            (
+                "kind",
+                json!({"type":"string","enum":[
+                    AgentProblemKind::ToolFailed, AgentProblemKind::LimitReached,
+                    AgentProblemKind::InstructionUnclear, AgentProblemKind::EnvironmentBroken,
+                    AgentProblemKind::Other]}),
+            ),
+            (
+                "text",
+                json!({"type":"string","minLength":1,"maxLength":soyeht_protocol::limits::AGENT_MESSAGE_BYTES}),
+            ),
+        ]),
+        &["kind", "text"],
+    )
+}
 
 /// The text `web_type` types at most, in bytes.
 pub(super) const WEB_TYPE_TEXT_BYTES: usize = 65_536;

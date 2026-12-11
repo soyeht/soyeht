@@ -116,6 +116,7 @@ pub struct Core {
     /// (ADR 0078), its machine and whether it outlives the logout (contract 22, section 6).
     pub(crate) host: crate::machine::Host,
     pub push: crate::push::Notifier,
+    task_notices: crate::tasks::notices::TaskNotices,
 }
 
 /// Removes export temporaries a crashed engine left behind and logs the outcome.
@@ -253,6 +254,7 @@ impl Core {
             pairing: crate::pairing_approval::Pairing::at(loopback_address(&DEV)),
             host: crate::machine::Host::new(),
             push: crate::push::Notifier::disabled(),
+            task_notices: Default::default(),
         };
         // The event streams of the file followers raise the tick, which sleeps until a deadline.
         let kick = core.background.kicker();
@@ -356,12 +358,17 @@ impl Core {
         Ok(())
     }
 
+    pub(crate) fn task_notices(&self) -> &crate::tasks::notices::TaskNotices {
+        &self.task_notices
+    }
+
     pub fn publish(&self, events: &[Event]) -> Result<()> {
         // Checked for every event, whether or not a client is subscribed to hear it.
         for event in events {
             model::check_event(&event.method, &event.params)?;
         }
         self.notify_push(events);
+        self.task_notices.note(events);
         for client in self
             .clients
             .values()
@@ -713,6 +720,7 @@ impl Core {
         self.isolated("task_blocking", Self::advance_task_blocking);
         self.isolated("task_dispatches", Self::advance_task_dispatches);
         self.isolated("task_loops", Self::advance_task_loops);
+        self.isolated("task_notices", crate::tasks::notices::advance);
         drained
     }
 
