@@ -34,6 +34,7 @@ struct WatchRootView: View {
               .font(.footnote.weight(.semibold))
               .foregroundStyle(SoyehtThemeColors.ink)
               .multilineTextAlignment(.center)
+              .privacySensitive()
           }
           if let line = companion.statusLine {
             Text(line)
@@ -133,6 +134,7 @@ struct WatchAskView: View {
       ForEach(ask.options, id: \.optionId) { option in
         Button(option.name) { Task { await companion.answer(option.optionId) } }
           .tint(rejects(option) ? SoyehtThemeColors.danger : SoyehtThemeColors.accent)
+          .privacySensitive()
       }
     }
   }
@@ -142,6 +144,7 @@ struct WatchAskView: View {
 struct WatchPickerView: View {
   let companion: WatchCompanion
   @Binding var isPresented: Bool
+  @Environment(\.isLuminanceReduced) private var dimmed
 
   var body: some View {
     List(companion.workspaces, id: \.workspaceId) { workspace in
@@ -149,7 +152,9 @@ struct WatchPickerView: View {
         isPresented = false
         Task { await companion.choose(workspace.workspaceId) }
       }
+      .privacySensitive()
     }
+    .redacted(reason: dimmed ? .privacy : [])
   }
 }
 
