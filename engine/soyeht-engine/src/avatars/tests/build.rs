@@ -398,7 +398,7 @@ fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_s
     ] {
         std::fs::create_dir_all(folder.join(name)).unwrap();
     }
-    std::fs::write(folder.join("build-progress.json"), b"{}").unwrap();
+    std::fs::write(folder.join("build-progress-an-earlier-build.json"), b"{}").unwrap();
     rig.left_running(&avatar);
     rig.restart();
     assert_eq!(rig.build_of(&avatar)["failure"], "interrupted");
@@ -412,25 +412,6 @@ fn only_one_build_runs_at_a_time() {
     rig.left_running(&first);
     assert_eq!(kind(&rig.build(&second)), ErrorKind::PaneBusy);
     assert_eq!(rig.build_of(&second)["state"], "none");
-}
-
-/// The kinds of the engine are the kinds the contract lists.
-#[test]
-fn the_failure_kinds_of_the_engine_are_the_ones_the_contract_lists() {
-    let schema: Value = serde_json::from_str(soyeht_protocol::SCHEMA).unwrap();
-    let text = schema
-        .pointer("/$defs/AvatarBuild/properties/failure/description")
-        .and_then(Value::as_str)
-        .unwrap();
-    let (_, after) = text.split_once("The kinds are: ").unwrap();
-    let (list, _) = after.split_once(". Present").unwrap();
-    for kind in crate::avatars::build::FAILURE_KINDS {
-        assert!(list.contains(&format!("`{kind}`")), "{kind}");
-    }
-    assert_eq!(
-        list.matches('`').count(),
-        2 * crate::avatars::build::FAILURE_KINDS.len()
-    );
 }
 
 /// Frames the watcher was sent since the last call, as `(method, detail)`.

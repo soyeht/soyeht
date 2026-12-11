@@ -98,10 +98,11 @@ extension WatchRelay {
     refresh()
     return reply(
       .welcome(
-        WatchWelcome(
-          version: agreed, codec: codec, engine: list.engine, workspaces: list.workspaces,
-          selected: selected, state: selected.flatMap(state(of:)),
-          reply: selected.flatMap { feeds[$0]?.latest }, more: list.more)), to: envelope)
+        fitted(
+          WatchWelcome(
+            version: agreed, codec: codec, engine: list.engine, workspaces: list.workspaces,
+            selected: selected, state: selected.flatMap(state(of:)),
+            reply: selected.flatMap { feeds[$0]?.latest }, more: list.more))), to: envelope)
   }
 
   func end(_ session: String) {

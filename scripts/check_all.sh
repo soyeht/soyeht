@@ -497,7 +497,7 @@ step swift full swift:engine-binaries build_engine_programs
 step swift full swift:test-shared swift test --package-path apps/shared
 # The fast stand-in compiles the shared package without running its tests.
 step swift fast swift:test-shared-build swift build --package-path apps/shared
-# The three targets a watch app links (the avatar, the voice and the relay rules), for the watchOS SDK, in both
+# The four targets a watch app links (the avatar, the voice, the relay rules and the theme), and the watch app, for the watchOS SDK, in both
 # slices a watch runs, `arm64` and `arm64_32`. The Mac and iOS builds never compile them for a
 # watch, so an AppKit or Speech import there would pass every other step.
 step swift both swift:watchos-build bash scripts/check_watchos.sh
