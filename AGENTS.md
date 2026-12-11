@@ -351,7 +351,10 @@ finds, so a reviewer sees it. A step whose command changed is printed too, and b
 
 `scripts/growth_gate.py` fails when a change adds more than 400 net lines of test code
 (the test code of the working tree minus that of the merge base, so deleting tests elsewhere
-pays for adding some). Test code is what `lines_of_test_code` in that file counts: the
+pays for adding some; when the event names the pull request's head commit and the checkout is
+that commit or a merge of it, the net is the pull request's own diff against its merge-base with
+`origin/main` or, for a stacked pull request, with its base branch, so what landed on main after
+the fork is not counted). Test code is what `lines_of_test_code` in that file counts: the
 non-blank lines of Rust files under a `tests` or `benches` directory, of Rust modules declared
 `#[cfg(test)] mod x;` and of `#[cfg(test)]` items, statements and fields; of Swift under a
 `Tests` directory or one ending in `Tests`; of Python `test_*.py`; of Kotlin in a `test` or

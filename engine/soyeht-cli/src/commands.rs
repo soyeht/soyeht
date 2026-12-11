@@ -24,7 +24,7 @@ pane queue ID [--cursor CURSOR] | pane queue-resume ID | pane queue-remove ID PR
 harness list [--cursor CURSOR] | model list HARNESS [--pane ID] [--cursor CURSOR]\n\
 device list\n\
 service install [--component engine|ptyd] [--programs DIR] | service uninstall|start|stop [--component engine|ptyd] | service status [--component engine|ptyd] [--programs DIR]\n\
-uninstall [--delete-data [--yes]] | diagnostics [--lines COUNT]\n\
+uninstall [--delete-data [--yes]] | diagnostics [--lines COUNT] | connect [--start]\n\
 crash-reports status | crash-reports acknowledge [NAME...] | crash-reports import FILE\n\
 service render --system macos|linux|windows --name NAME [--description TEXT] [--log PATH] [--after NAME] [--user ID] [--env KEY=VALUE]... -- PROGRAM [ARGUMENT]...\n\
 task create WORKSPACE TITLE --must-not-change TEXT [OPTIONS]\n\
