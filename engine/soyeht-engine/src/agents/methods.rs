@@ -31,6 +31,18 @@ pub(crate) fn handles(method: &str) -> bool {
     )
 }
 
+/// The methods an agent or chief binding calls on its own account and on the other panes: the roster,
+/// a message, a problem report and a chief's opening of a pane.
+pub(crate) fn handles_peer(method: &str) -> bool {
+    matches!(
+        method,
+        method::AGENT_LIST
+            | method::AGENT_MESSAGE
+            | method::AGENT_REPORT_PROBLEM
+            | method::AGENT_PANE_OPEN
+    )
+}
+
 /// How many of the panes a name matches an error lists.
 const LISTED: usize = 8;
 
@@ -54,7 +66,7 @@ pub(crate) fn queued(
     )
 }
 
-fn message_retry_after(times: &[i64], now_ms: i64) -> Option<u32> {
+pub(super) fn message_retry_after(times: &[i64], now_ms: i64) -> Option<u32> {
     if times.len() < limits::AGENT_MESSAGES_PER_WINDOW {
         return None;
     }
@@ -165,7 +177,7 @@ pub(crate) fn cancel(
 impl Core {
     /// The pane a connection is bound to: an agent pane, or a terminal pane whose process the
     /// connection presented the binding of (checked at every request, `authenticated_scope`).
-    fn agent_sender(&self, connection: &str) -> Result<Pane> {
+    pub(super) fn agent_sender(&self, connection: &str) -> Result<Pane> {
         let sender_id = self
             .clients
             .get(connection)
@@ -196,6 +208,12 @@ impl Core {
         if method == method::AGENT_LIST {
             let sender = self.agent_sender(connection)?;
             return self.agent_list(sender);
+        }
+        if method == method::AGENT_REPORT_PROBLEM {
+            return super::problem::report(self, connection, params).map(Outcome::Reply);
+        }
+        if method == method::AGENT_PANE_OPEN {
+            return super::pane_open::open(self, connection, params);
         }
         self.agent_peer_method(connection, method, params)
             .map(Outcome::Reply)

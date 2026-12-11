@@ -21,9 +21,14 @@ import Testing
   var answer: (WatchMessage) -> WatchMessage? = { _ in .ack(.accepted) }
   /// Waited for before a prompt is answered, when set: what the phone takes to answer.
   var beforeAnswering: ((WatchMessage) async -> Void)?
+  /// How many messages did not go because the phone was not reachable.
+  var refusedForReach = 0
 
   func send(_ envelope: WatchEnvelope) async throws -> WatchEnvelope? {
-    guard isReachable else { throw WatchLinkError.unreachable }
+    guard isReachable else {
+      refusedForReach += 1
+      throw WatchLinkError.unreachable
+    }
     session = envelope.session
     let message = try WatchMessage(envelope: envelope, versions: 1...Int.max)
     sent.append(message)
@@ -497,8 +502,10 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   #expect(memory.workspaceId == "w1")
 }
 
-@MainActor @Test func theAnswerToAnEarlierPromptDoesNotTakeAwayALaterOneOfTheSameWorkspace()
-  async throws
+/// A prompt waits for the phone; while it does, a second one is typed and refused (the engine is
+/// offline); then the phone answers the first with `firstAnswer`.
+@MainActor private func aSecondPromptWhileTheFirstWaits(firstAnswer: WatchMessage) async throws
+  -> Companion
 {
   let watch = Companion()
   try await watch.start()
@@ -512,7 +519,7 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   }
   watch.phone.answer = { message in
     guard isPrompt(message) else { return .ack(.accepted) }
-    return prompts == 1 ? .ack(.accepted) : .ack(.refused(WatchAck.Code.engineOffline))
+    return prompts == 1 ? firstAnswer : .ack(.refused(WatchAck.Code.engineOffline))
   }
   let first = Task { await watch.model.send("First") }
   try await watch.eventually { held != nil }
@@ -522,7 +529,40 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   prompts = 1
   held?.resume()
   await first.value
+  return watch
+}
+
+@MainActor @Test func theAnswerToAnEarlierPromptDoesNotTakeAwayALaterOneOfTheSameWorkspace()
+  async throws
+{
+  let watch = try await aSecondPromptWhileTheFirstWaits(firstAnswer: .ack(.accepted))
   #expect(watch.model.unsent == "Second")
+}
+
+@MainActor @Test func aRefusalOfAnEarlierPromptDoesNotTakeTheKeyOfALaterOne() async throws {
+  let watch = try await aSecondPromptWhileTheFirstWaits(
+    firstAnswer: .ack(.refused(WatchAck.Code.refused)))
+  watch.phone.answer = { _ in .ack(.accepted) }
+  await watch.model.resend()
+  // The text kept is sent again with the key it had, not with a new one.
+  let keys = watch.phone.promptKeys
+  #expect(keys.count == 3 && keys[1] == keys[2] && keys[0] != keys[1])
+  #expect(watch.model.unsent == nil)
+}
+
+/// The first attempt to tell the phone has failed (it was not reachable); then it is reachable
+/// again and a beat comes.
+@MainActor private func theNextBeatAfterAFailedAttempt(_ watch: Companion, _ beats: Beats)
+  async throws
+{
+  try await watch.eventually { watch.phone.refusedForReach >= 1 }
+  let told = watch.phone.sent.filter { if case .select = $0 { true } else { false } }.count
+  #expect(told == 0)
+  watch.phone.isReachable = true
+  await beats.fire()
+  try await watch.eventually {
+    watch.phone.sent.contains { if case .select = $0 { true } else { false } }
+  }
 }
 
 @MainActor @Test func aPickThePhoneDidNotHearIsToldAgainOnTheNextBeat() async throws {
@@ -531,9 +571,30 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   try await watch.start()
   watch.phone.isReachable = false
   try await watch.listComesBack()
+  try await theNextBeatAfterAFailedAttempt(watch, beats)
+  #expect(watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w1"))))
+}
+
+@MainActor @Test func aChoiceThePhoneDidNotHearIsToldAgainOnTheNextBeat() async throws {
+  let beats = Beats()
+  let watch = Companion(sleep: { _ in await beats.wait() })
+  try await watch.start()
+  watch.phone.isReachable = false
+  await watch.model.choose("w2")
+  #expect(watch.model.selected == "w2")
+  try await theNextBeatAfterAFailedAttempt(watch, beats)
+  #expect(watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w2"))))
+}
+
+@MainActor @Test func aPhoneThatAnswersAgainIsNoLongerSaidToBeAway() async throws {
+  // A send fails with no change of reach for the system to tell: the next answer says it is there.
+  let watch = Companion()
+  try await watch.start()
+  watch.phone.isReachable = false
+  await watch.model.send("Read chapter two")
+  #expect(watch.model.connection == .phoneUnreachable && watch.model.unsent != nil)
   watch.phone.isReachable = true
-  await beats.fire()
-  try await watch.eventually {
-    watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w1")))
-  }
+  await watch.model.resend()
+  #expect(watch.model.connection == .ready && watch.model.statusLine == nil)
+  #expect(watch.model.unsent == nil)
 }

@@ -68,7 +68,7 @@ struct Tool {
     schema: fn() -> Value,
 }
 
-const TOOLS: [Tool; 36] = [
+const TOOLS: [Tool; 38] = [
     Tool {
         name: "list_agents",
         method: method::AGENT_LIST,
@@ -82,6 +82,13 @@ const TOOLS: [Tool; 36] = [
         audience: Audience::Both,
         description: "Queue a message for an agent pane of any workspace, named by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Delivery waits for its clean input, and an answer arrives later as a message of its own: never claim a reply that has not arrived. A message you receive starts with [sender → you · m:ID]; to answer it, call this tool with targetName = the name before the arrow and inReplyTo = the ID after m:.",
         schema: agent_message_schema,
+    },
+    Tool {
+        name: "open_pane",
+        method: method::AGENT_PANE_OPEN,
+        audience: Audience::Chief,
+        description: "Open a pane in your own workspace and return its paneId; the person sees it appear. mode \"agent\" starts another agent (give harness; it runs in no mode above yours and never in full access), \"terminal\" a shell (or a harness, if you give one), \"editor\" a file of the workspace (give path). To open a web page use web_open. You cannot type into a pane you open: give an agent its work with message_agent, or make a task with task_create and dispatch it. A workspace holds a limited number of panes and you may open only a few a minute.",
+        schema: open_pane_schema,
     },
     Tool {
         name: "task_create",
@@ -187,6 +194,13 @@ const TOOLS: [Tool; 36] = [
         audience: Audience::Both,
         description: "Run prompt in this pane every interval seconds while the pane is idle. maxRounds is the number of rounds after which the loop stops, whatever stopWhen says; 0 means no round limit. stopWhen three_empty also stops it after three rounds in a row in which task_next found no task; round_limit and manual add no stop of their own. enabled false stops the loop.",
         schema: loop_schema,
+    },
+    Tool {
+        name: "report_problem",
+        method: method::AGENT_REPORT_PROBLEM,
+        audience: Audience::Both,
+        description: "Tell the person that your task or this environment looks broken: a tool that keeps failing, a limit you reached, an instruction you cannot follow, a program that is missing. Say what is broken and what you tried; never put a secret or the contents of a file in it. It needs no task. Nobody answers during this run, so go on with what you can. kind is one of tool_failed, limit_reached, instruction_unclear, environment_broken, other.",
+        schema: report_problem_schema,
     },
     Tool {
         name: "writing_structure",
