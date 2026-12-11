@@ -2137,5 +2137,295 @@
         "hex": "535957460001000161ffffffff"
       }
     ]
-  }
+  },
+  "playback": [
+    {
+      "name": "sentences play in the order of their numbers, whatever order their audio comes in",
+      "steps": [
+        {
+          "announce": 1,
+          "audio": true
+        },
+        {
+          "announce": 2,
+          "audio": true
+        },
+        {
+          "complete": 2
+        },
+        {
+          "at": 0,
+          "next": null
+        },
+        {
+          "complete": 1
+        },
+        {
+          "at": 0,
+          "next": {
+            "play": 1
+          }
+        },
+        {
+          "at": 0,
+          "next": null
+        },
+        {
+          "finished": 1
+        },
+        {
+          "at": 0,
+          "next": {
+            "play": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "a sentence with no sound is resolved at once, in its turn",
+      "steps": [
+        {
+          "announce": 1,
+          "audio": false
+        },
+        {
+          "announce": 2,
+          "audio": true
+        },
+        {
+          "complete": 2
+        },
+        {
+          "at": 0,
+          "next": {
+            "resolve": 1
+          }
+        },
+        {
+          "at": 0,
+          "next": {
+            "play": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "a sentence whose audio was dropped is resolved and the next one plays",
+      "steps": [
+        {
+          "announce": 1,
+          "audio": true
+        },
+        {
+          "announce": 2,
+          "audio": true
+        },
+        {
+          "complete": 2
+        },
+        {
+          "at": 0,
+          "next": null
+        },
+        {
+          "drop": 1
+        },
+        {
+          "at": 0,
+          "next": {
+            "resolve": 1
+          }
+        },
+        {
+          "at": 0,
+          "next": {
+            "play": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "a number that was never sent is not waited for, and a late sentence below what played is not played",
+      "steps": [
+        {
+          "announce": 2,
+          "audio": true
+        },
+        {
+          "complete": 2
+        },
+        {
+          "at": 0,
+          "next": {
+            "play": 2
+          }
+        },
+        {
+          "finished": 2
+        },
+        {
+          "announce": 1,
+          "audio": true
+        },
+        {
+          "complete": 1
+        },
+        {
+          "at": 0,
+          "next": null
+        }
+      ]
+    },
+    {
+      "name": "a stop drops what waits and what plays, and the numbers below it are not asked again",
+      "steps": [
+        {
+          "announce": 1,
+          "audio": true
+        },
+        {
+          "announce": 2,
+          "audio": true
+        },
+        {
+          "complete": 1
+        },
+        {
+          "at": 0,
+          "next": {
+            "play": 1
+          }
+        },
+        {
+          "stop": 2,
+          "stopsPlaying": true
+        },
+        {
+          "announce": 1,
+          "audio": true
+        },
+        {
+          "announce": 3,
+          "audio": true
+        },
+        {
+          "complete": 3
+        },
+        {
+          "at": 0,
+          "next": {
+            "play": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "a sentence announced twice is one sentence",
+      "steps": [
+        {
+          "announce": 1,
+          "audio": true
+        },
+        {
+          "announce": 1,
+          "audio": true
+        },
+        {
+          "complete": 1
+        },
+        {
+          "at": 0,
+          "next": {
+            "play": 1
+          }
+        },
+        {
+          "finished": 1
+        },
+        {
+          "at": 0,
+          "next": null
+        }
+      ]
+    }
+  ],
+  "moods": [
+    {
+      "inputOpen": true,
+      "speaking": true,
+      "working": true,
+      "mood": "listening"
+    },
+    {
+      "inputOpen": false,
+      "speaking": true,
+      "working": true,
+      "mood": "speaking"
+    },
+    {
+      "inputOpen": false,
+      "speaking": false,
+      "working": true,
+      "mood": "thinking"
+    },
+    {
+      "inputOpen": false,
+      "speaking": false,
+      "working": false,
+      "mood": "idle"
+    },
+    {
+      "inputOpen": true,
+      "speaking": false,
+      "working": false,
+      "mood": "listening"
+    }
+  ],
+  "lines": [
+    {
+      "connection": "ready",
+      "engine": "online",
+      "line": null
+    },
+    {
+      "connection": "connecting",
+      "engine": "online",
+      "line": null
+    },
+    {
+      "connection": "phoneUnreachable",
+      "engine": "online",
+      "line": "iPhone not reachable"
+    },
+    {
+      "connection": "phoneUnreachable",
+      "engine": "offline",
+      "line": "iPhone not reachable"
+    },
+    {
+      "connection": "ready",
+      "engine": "offline",
+      "line": "The computer is not reachable"
+    },
+    {
+      "connection": "ready",
+      "engine": "maintenance",
+      "line": "The computer is not reachable"
+    },
+    {
+      "connection": "ready",
+      "engine": "unpaired",
+      "line": "Open Soyeht on the iPhone to pair"
+    },
+    {
+      "connection": "versionMismatch:phoneOlder",
+      "engine": "online",
+      "line": "Update Soyeht on the iPhone"
+    },
+    {
+      "connection": "versionMismatch:watchOlder",
+      "engine": "online",
+      "line": "Update Soyeht on the watch"
+    }
+  ]
 }
