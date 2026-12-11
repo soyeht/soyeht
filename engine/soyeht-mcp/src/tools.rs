@@ -68,7 +68,7 @@ struct Tool {
     schema: fn() -> Value,
 }
 
-const TOOLS: [Tool; 37] = [
+const TOOLS: [Tool; 38] = [
     Tool {
         name: "list_agents",
         method: method::AGENT_LIST,
@@ -82,6 +82,13 @@ const TOOLS: [Tool; 37] = [
         audience: Audience::Both,
         description: "Queue a message for an agent pane of any workspace, named by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Delivery waits for its clean input, and an answer arrives later as a message of its own: never claim a reply that has not arrived. A message you receive starts with [sender → you · m:ID]; to answer it, call this tool with targetName = the name before the arrow and inReplyTo = the ID after m:.",
         schema: agent_message_schema,
+    },
+    Tool {
+        name: "open_pane",
+        method: method::AGENT_PANE_OPEN,
+        audience: Audience::Chief,
+        description: "Open a pane in your own workspace and return its paneId; the person sees it appear. mode \"agent\" starts another agent (give harness; it runs in no mode above yours and never in full access), \"terminal\" a shell (or a harness, if you give one), \"editor\" a file of the workspace (give path). To open a web page use web_open. You cannot type into a pane you open: give an agent its work with message_agent, or make a task with task_create and dispatch it. A workspace holds a limited number of panes and you may open only a few a minute.",
+        schema: open_pane_schema,
     },
     Tool {
         name: "task_create",

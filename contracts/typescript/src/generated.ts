@@ -933,6 +933,24 @@ export interface AgentReportProblemResult {
   "message": string;
 }
 
+export type ChiefPaneMode = "agent" | "terminal" | "editor";
+
+export interface AgentPaneOpenParams {
+  "workspaceId"?: Id;
+  "mode": ChiefPaneMode;
+  "name"?: string;
+  "harness"?: Id;
+  "model"?: string;
+  "effort"?: string;
+  "permissionMode"?: Id;
+  "path"?: string;
+  "idempotencyKey": Id;
+}
+
+export interface AgentPaneOpenResult {
+  "paneId": Id;
+}
+
 export interface PermissionOption {
   "optionId": Id;
   "kind": PermissionOptionKind;
@@ -3959,6 +3977,7 @@ export interface Methods {
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
   "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };
+  "agent.pane.open": { params: AgentPaneOpenParams; result: AgentPaneOpenResult };
   "pane.queue.list": { params: PaneQueueListParams; result: PaneQueueListResult };
   "pane.queue.remove": { params: PaneQueueRemoveParams; result: PaneQueueRemoveResult };
   "pane.cancel": { params: PaneCancelParams; result: PaneCancelResult };

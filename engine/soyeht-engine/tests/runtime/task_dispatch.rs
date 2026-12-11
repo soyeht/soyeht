@@ -276,6 +276,21 @@ fn loop_for(client: &mut Client, pane: &str) -> Value {
 
 const CHIEF_ROLE_PROMPT: &str = "Coordinate; do not implement. Create small, self-contained tasks with how to verify. Never depend on another task's memory. Dispatch only when no free pane is available to claim.";
 
+/// A workspace whose agent pane is its chief: the person's client, the chief's pane and workspace,
+/// and the connection that speaks for the chief.
+pub(super) fn chief_of_a_workspace(rig: &Rig) -> (Client, String, String, Stream) {
+    let (mut human, chief) = rig.agent();
+    let workspace = human.pane(&chief)["workspaceId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    appoint_chief(rig, &mut human, &chief);
+    let binding = rig.database_probe().agent_binding(&chief).unwrap();
+    let (socket, welcome) = binding_hello(&rig.path.join("engine.sock"), &binding);
+    assert_eq!(welcome["result"]["role"], "chief");
+    (human, chief, workspace, socket)
+}
+
 pub(super) fn appoint_chief(rig: &Rig, human: &mut Client, pane: &str) -> String {
     human.call(
         "pane.prompt",

@@ -2327,6 +2327,42 @@ public struct AgentReportProblemResult: Codable, Sendable {
     }
 }
 
+public enum ChiefPaneMode: String, Codable, Sendable, CaseIterable {
+    case `agent` = "agent"
+    case `terminal` = "terminal"
+    case `editor` = "editor"
+}
+
+public struct AgentPaneOpenParams: Codable, Sendable {
+    public var `workspaceId`: Id?
+    public var `mode`: ChiefPaneMode
+    public var `name`: String?
+    public var `harness`: Id?
+    public var `model`: String?
+    public var `effort`: String?
+    public var `permissionMode`: Id?
+    public var `path`: String?
+    public var `idempotencyKey`: Id
+    public init(`workspaceId`: Id? = nil, `mode`: ChiefPaneMode, `name`: String? = nil, `harness`: Id? = nil, `model`: String? = nil, `effort`: String? = nil, `permissionMode`: Id? = nil, `path`: String? = nil, `idempotencyKey`: Id) {
+        self.`workspaceId` = `workspaceId`
+        self.`mode` = `mode`
+        self.`name` = `name`
+        self.`harness` = `harness`
+        self.`model` = `model`
+        self.`effort` = `effort`
+        self.`permissionMode` = `permissionMode`
+        self.`path` = `path`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct AgentPaneOpenResult: Codable, Sendable {
+    public var `paneId`: Id
+    public init(`paneId`: Id) {
+        self.`paneId` = `paneId`
+    }
+}
+
 public struct PermissionOption: Codable, Sendable {
     public var `optionId`: Id
     public var `kind`: PermissionOptionKind
@@ -8595,6 +8631,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"
+    case agentPaneOpen = "agent.pane.open"
     case paneQueueList = "pane.queue.list"
     case paneQueueRemove = "pane.queue.remove"
     case paneCancel = "pane.cancel"

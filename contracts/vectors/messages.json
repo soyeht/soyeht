@@ -4774,6 +4774,56 @@
     }
   },
   {
+    "name": "ChiefPaneMode",
+    "type": "ChiefPaneMode",
+    "value": "editor"
+  },
+  {
+    "name": "AgentPaneOpenParams",
+    "type": "AgentPaneOpenParams",
+    "value": {
+      "mode": "agent",
+      "name": "Reviewer",
+      "harness": "claude-code",
+      "model": "sonnet",
+      "effort": "high",
+      "permissionMode": "plan",
+      "idempotencyKey": "00000000-0000-4000-8000-000000000002"
+    }
+  },
+  {
+    "name": "AgentPaneOpenResult",
+    "type": "AgentPaneOpenResult",
+    "value": {
+      "paneId": "00000000-0000-4000-8000-000000000003"
+    }
+  },
+  {
+    "name": "request:agent.pane.open",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "agent.pane.open",
+      "params": {
+        "mode": "editor",
+        "path": "README.md",
+        "idempotencyKey": "00000000-0000-4000-8000-000000000002"
+      }
+    }
+  },
+  {
+    "name": "response:agent.pane.open",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {
+        "paneId": "00000000-0000-4000-8000-000000000003"
+      }
+    }
+  },
+  {
     "name": "request:pane.queue.list",
     "type": "RequestEnvelope",
     "value": {

@@ -1,7 +1,7 @@
 //! The JSON schema of each tool's arguments, built from small field constructors.
 
 use serde_json::{Map, Value, json};
-use soyeht_protocol::{AgentProblemKind, DriftLabel};
+use soyeht_protocol::{AgentProblemKind, ChiefPaneMode, DriftLabel};
 
 pub(super) fn report_problem_schema() -> Value {
     object(
@@ -22,6 +22,26 @@ pub(super) fn report_problem_schema() -> Value {
     )
 }
 
+pub(super) fn open_pane_schema() -> Value {
+    let mut entries = vec![
+        (
+            "mode",
+            json!({"type":"string","enum":[
+                ChiefPaneMode::Agent, ChiefPaneMode::Terminal, ChiefPaneMode::Editor]}),
+        ),
+        ("name", bounded_string(256)),
+        (
+            "path",
+            described(
+                bounded_string(soyeht_protocol::limits::EDITOR_PATH_BYTES),
+                "An editor pane's file, relative to the workspace folder",
+            ),
+        ),
+    ];
+    entries.extend(agent_fields());
+    object(fields(&entries), &["mode"])
+}
+
 /// The text `web_type` types at most, in bytes.
 pub(super) const WEB_TYPE_TEXT_BYTES: usize = 65_536;
 /// The longest key name `web_press` sends, in characters.
@@ -29,37 +49,40 @@ pub(super) const WEB_KEY_CHARS: usize = 128;
 /// The most `web_scroll` moves by along one axis, in either direction.
 pub(super) const WEB_SCROLL_DELTA: usize = 1_000_000;
 
+/// What names an agent a chief or a dispatch starts: its harness, model, effort and permission mode.
+fn agent_fields() -> [(&'static str, Value); 4] {
+    [
+        (
+            "harness",
+            described(
+                id(),
+                "The harness id, as list_agents or the harness catalogue shows it",
+            ),
+        ),
+        ("model", string()),
+        ("effort", string()),
+        (
+            "permissionMode",
+            described(
+                id(),
+                "A mode of that harness, never above the permission mode of your own pane and never full access; name one when the harness has no default",
+            ),
+        ),
+    ]
+}
+
 /// What a task's executor is: the workspace's own default, or a harness (with its model, effort
 /// and permission mode) the person or the lead names.
 fn executor_schema() -> Value {
-    object(
-        fields(&[
-            (
-                "workspaceDefault",
-                described(
-                    boolean(),
-                    "true runs the task on the workspace's default harness and settings; false uses the fields below",
-                ),
-            ),
-            (
-                "harness",
-                described(
-                    id(),
-                    "The harness id, as list_agents or the harness catalogue shows it",
-                ),
-            ),
-            ("model", string()),
-            ("effort", string()),
-            (
-                "permissionMode",
-                described(
-                    id(),
-                    "A mode of that harness, never above the permission mode of the pane that dispatches",
-                ),
-            ),
-        ]),
-        &["workspaceDefault"],
-    )
+    let mut entries = vec![(
+        "workspaceDefault",
+        described(
+            boolean(),
+            "true runs the task on the workspace's default harness and settings; false uses the fields below",
+        ),
+    )];
+    entries.extend(agent_fields());
+    object(fields(&entries), &["workspaceDefault"])
 }
 
 pub(super) fn agent_message_schema() -> Value {

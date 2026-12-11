@@ -54,6 +54,7 @@ mod attack_wire;
 mod beat_board_and_messages;
 mod cancel_and_agent_auth;
 mod chief_notices;
+mod chief_opens_panes;
 mod editor_agent_writes;
 mod editor_drafts_and_web_panes;
 mod harness_catalogue_and_mcp;

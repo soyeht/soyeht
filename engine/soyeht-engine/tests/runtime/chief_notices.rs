@@ -1,5 +1,5 @@
 use super::{
-    task_dispatch::{appoint_chief, transcript_contains},
+    task_dispatch::{chief_of_a_workspace, transcript_contains},
     *,
 };
 
@@ -16,14 +16,7 @@ struct ChiefsTask {
 }
 
 fn chief_with_a_dispatched_task(rig: &mut Rig) -> ChiefsTask {
-    let (mut human, chief) = rig.agent();
-    let workspace = human.pane(&chief)["workspaceId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    appoint_chief(rig, &mut human, &chief);
-    let binding = rig.database_probe().agent_binding(&chief).unwrap();
-    let (mut lead, _) = binding_hello(&rig.path.join("engine.sock"), &binding);
+    let (mut human, chief, workspace, mut lead) = chief_of_a_workspace(rig);
     let created = binding_request(
         &mut lead,
         2,

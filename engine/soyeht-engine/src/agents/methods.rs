@@ -31,6 +31,18 @@ pub(crate) fn handles(method: &str) -> bool {
     )
 }
 
+/// The methods an agent or chief binding calls on its own account and on the other panes: the roster,
+/// a message, a problem report and a chief's opening of a pane.
+pub(crate) fn handles_peer(method: &str) -> bool {
+    matches!(
+        method,
+        method::AGENT_LIST
+            | method::AGENT_MESSAGE
+            | method::AGENT_REPORT_PROBLEM
+            | method::AGENT_PANE_OPEN
+    )
+}
+
 /// How many of the panes a name matches an error lists.
 const LISTED: usize = 8;
 
@@ -199,6 +211,9 @@ impl Core {
         }
         if method == method::AGENT_REPORT_PROBLEM {
             return super::problem::report(self, connection, params).map(Outcome::Reply);
+        }
+        if method == method::AGENT_PANE_OPEN {
+            return super::pane_open::open(self, connection, params);
         }
         self.agent_peer_method(connection, method, params)
             .map(Outcome::Reply)

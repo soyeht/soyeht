@@ -178,6 +178,8 @@ public enum ProtocolLimits {
     public static let taskFeedbackDeliveries = 3
     /// The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.
     public static let attentionMessageBytes = 1024
+    /// The number of open panes a workspace holds at or above which `agent.pane.open` is refused: a chief fills a workspace no further. A person's `pane.create` has no such limit.
+    public static let chiefOpenPanesCeiling = 16
 }
 
 public enum ProtocolVersion {
