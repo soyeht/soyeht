@@ -1,13 +1,22 @@
 use super::*;
 use crate::vault::{FileKeyVault, memory::MemoryKeyVault};
 
-/// A folder for one test, removed when the test ends: it holds fake key files.
+/// A folder for one test, removed when the test ends: it holds fake key files. Its name is its own
+/// (the process, a count and the clock), so a program of another run, which may share the process id in
+/// a container, never holds the lock file of this one.
 struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let folder =
-            std::env::temp_dir().join(format!("soyeht-cloud-store-{name}-{}", std::process::id()));
+        static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let clock = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder = std::env::temp_dir().join(format!(
+            "soyeht-cloud-store-{name}-{}-{made}-{clock}",
+            std::process::id()
+        ));
         drop(std::fs::remove_dir_all(&folder));
         Self(folder)
     }
@@ -360,7 +369,7 @@ impl ProviderKeyVault for Pausing {
 }
 
 #[test]
-fn a_store_opened_between_the_key_and_the_list_of_an_add_waits_and_forgets_nothing() {
+fn a_store_opened_between_the_key_and_the_list_of_an_add_does_not_wait_and_forgets_nothing() {
     let scratch = Scratch::new("race");
     let (saved, saw) = std::sync::mpsc::channel();
     let (let_go, go) = std::sync::mpsc::channel();
@@ -375,26 +384,170 @@ fn a_store_opened_between_the_key_and_the_list_of_an_add_waits_and_forgets_nothi
         std::thread::spawn(move || CloudProviderStore::open(&list, slow).add(&form()))
     };
     // The key is on disk and the list is not: this is when another program opens the store.
-    saw.recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap();
-    let opening = {
-        let (list, vault) = (list.clone(), scratch.vault());
-        std::thread::spawn(move || CloudProviderStore::open(&list, vault).configurations())
-    };
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    assert!(
-        !opening.is_finished(),
-        "the second store waits for the change in progress"
+    saw.recv_timeout(Duration::from_secs(10)).unwrap();
+    let held = scratch.vault().providers().unwrap();
+    assert_eq!(held.len(), 1);
+    // Opening tries the lock once (it runs on the window's thread): it does not wait for the change in
+    // progress, and sweeps nothing, so the new key stays.
+    let (opened, tries) = opened_counting_tries(&list, scratch.vault());
+    assert_eq!(tries, 1, "it tried the lock once and did not wait");
+    assert!(opened.configurations().is_empty());
+    assert_eq!(
+        scratch.vault().providers().unwrap(),
+        held,
+        "the new key was not swept"
     );
     let_go.send(()).unwrap();
     let id = adding.join().unwrap().unwrap();
-    let seen = opening.join().unwrap();
+    // Once the change is done, the next open sees the provider with its key.
+    let seen = CloudProviderStore::open(&list, scratch.vault()).configurations();
     assert_eq!(
         seen.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
         [id.as_str()]
     );
     assert!(
         key_of(&scratch.vault(), &id).is_some(),
-        "the new key was not swept"
+        "the key is still there"
     );
+}
+
+thread_local! {
+    /// How many times the thread has tried a lock through `counted_try`.
+    static TRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn counted_try(file: &File) -> std::io::Result<FileLock> {
+    TRIES.set(TRIES.get() + 1);
+    try_lock_file(file)
+}
+
+/// Opens the list as the window does, and says how many times it tried the lock: a count, where a clock
+/// would flake on a loaded host.
+fn opened_counting_tries(list: &Path, vault: Arc<FileKeyVault>) -> (CloudProviderStore, usize) {
+    TRIES.set(0);
+    let store = CloudProviderStore::open_with(list, vault, LOCK_WAIT, counted_try);
+    (store, TRIES.get())
+}
+
+/// The lock file of a list, held by "another program" (a handle of its own) until it is let go with
+/// `let_go`.
+fn held_by_another(scratch: &Scratch) -> File {
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    let other = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(scratch.list().with_extension("lock"))
+        .unwrap();
+    other.lock().unwrap();
+    other
+}
+
+/// Lets go of what `held_by_another` holds, and returns only once the system has really released the lock:
+/// a lock goes with the last descriptor of its open file, and a descriptor another thread's `fork` has not
+/// yet closed on `exec` keeps it for a while on a loaded host. The wait ends on the lock being taken.
+fn let_go(other: File, scratch: &Scratch) {
+    drop(other);
+    let probe = File::open(scratch.list().with_extension("lock")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while try_lock_file(&probe).unwrap() != FileLock::Taken {
+        assert!(Instant::now() < deadline, "the lock was never released");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_change_waits_a_bounded_time_for_the_lock_and_then_says_the_list_was_not_saved() {
+    let scratch = Scratch::new("bounded");
+    let (vault, mut store) = scratch.store();
+    store.wait = Duration::from_millis(150);
+    let other = held_by_another(&scratch);
+    let started = Instant::now();
+    assert_eq!(store.add(&form()), Err(NOT_SAVED.to_owned()));
+    assert_eq!(
+        store.set_key("cloud.any-000001", "sk-test-2"),
+        Err(NOT_SAVED.to_owned())
+    );
+    assert_eq!(store.remove("cloud.any-000001"), Err(NOT_SAVED.to_owned()));
+    let waited = started.elapsed();
+    // It waited for the lock (three tries of 150 ms, which a sleep never cuts short) and not for ever,
+    // and wrote nothing.
+    assert!(
+        waited >= Duration::from_millis(450) && waited < Duration::from_secs(60),
+        "{waited:?}"
+    );
+    assert!(vault.providers().unwrap().is_empty() && !scratch.list().exists());
+    // The other program ends its change: the same store now works.
+    let_go(other, &scratch);
+    assert!(store.add(&form()).is_ok());
+}
+
+#[test]
+fn opening_the_list_tries_the_lock_once_and_sweeps_nothing_while_it_is_held() {
+    let scratch = Scratch::new("once");
+    let vault = scratch.vault();
+    vault.save("cloud.orphan-000001", "sk-orphan").unwrap();
+    let other = held_by_another(&scratch);
+    let (store, tries) = opened_counting_tries(&scratch.list(), vault.clone());
+    assert_eq!(tries, 1, "it tried the lock once and did not wait");
+    assert!(store.configurations().is_empty());
+    assert_eq!(
+        vault.providers().unwrap(),
+        ["cloud.orphan-000001"],
+        "nothing was swept"
+    );
+    let_go(other, &scratch);
+    CloudProviderStore::open(&scratch.list(), vault.clone());
+    assert!(
+        vault.providers().unwrap().is_empty(),
+        "the next open sweeps it"
+    );
+}
+
+fn no_locks_here(_: &File) -> std::io::Result<FileLock> {
+    Ok(FileLock::Unsupported)
+}
+
+#[test]
+fn a_file_system_with_no_locks_goes_on_without_one_and_sweeps_nothing() {
+    let scratch = Scratch::new("unsupported");
+    let vault = scratch.vault();
+    // A key with no list: with no lock it cannot be told from the key of an add in progress.
+    vault.save("cloud.orphan-000001", "sk-orphan").unwrap();
+    let mut store = CloudProviderStore::open_with(
+        &scratch.list(),
+        vault.clone(),
+        Duration::from_millis(50),
+        no_locks_here,
+    );
+    assert_eq!(
+        vault.providers().unwrap(),
+        ["cloud.orphan-000001"],
+        "nothing was swept"
+    );
+    // A change works and is not told it failed.
+    let id = store.add(&form()).unwrap();
+    store.set_key(&id, "sk-test-2").unwrap();
+    store.remove(&id).unwrap();
+    assert!(store.configurations().is_empty());
+    // A program that can lock sweeps it.
+    CloudProviderStore::open(&scratch.list(), vault.clone());
+    assert!(vault.providers().unwrap().is_empty());
+}
+
+#[test]
+fn a_person_who_never_used_the_voice_gets_no_folder_and_no_lock_file_at_launch() {
+    let scratch = Scratch::new("nothing");
+    let list = scratch.0.join("voice").join("cloud-providers.json");
+    let store = CloudProviderStore::open(
+        &list,
+        Arc::new(FileKeyVault::new(scratch.0.join("voice/keys"))),
+    );
+    assert!(store.configurations().is_empty() && store.failure().is_none());
+    assert!(!scratch.0.join("voice").exists(), "launch made nothing");
+    // The first change makes the folder, the list and the lock file, owner-only.
+    let mut store = store;
+    store.add(&form()).unwrap();
+    let lock = File::open(list.with_extension("lock")).unwrap();
+    assert!(soyeht_platform::fs::file_is_owner_only(&lock).unwrap());
 }

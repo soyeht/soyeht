@@ -326,12 +326,13 @@ restarted every second. A running engine keeps its old build after an upgrade un
 `soyeht service stop` and `start`, or the next login.
 
 What the machine must provide, since the AppImage bundles no library and the `.deb` cannot see what
-is loaded at run time: `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0` (linked), Vulkan
+is loaded at run time: `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0` and the sound library `libasound2t64` (`libasound2` before Ubuntu 24.04; `alsa-lib` on Fedora and Arch) (linked), Vulkan
 (`libvulkan1`, and `mesa-vulkan-drivers` on a machine without a vendor driver) and
 `libwayland-client0` (loaded), `libegl1` and `libwayland-egl1` for the OpenGL fallback, and for web
 panes GTK 3 and WebKitGTK 4.1 (`libgtk-3-0t64`, `libwebkit2gtk-4.1-0` on Ubuntu 24.04). The `.deb`
 declares the linked libraries, the first two loaded ones and `curl` (the update check) as `Depends`,
-and the rest, with `git`, `nodejs` and `npm` (the Setup page's required tools), as `Recommends`.
+and the rest, with `git`, `nodejs` and `npm` (the Setup page's required tools), as `Recommends`. An AppImage on a machine
+without the sound library says which package to install and does not start the window.
 
 ## Windows packages
 

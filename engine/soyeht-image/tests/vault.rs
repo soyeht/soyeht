@@ -139,3 +139,26 @@ fn the_key_file_and_its_folders_are_owner_only() {
         .path();
     assert_eq!(mode(&file), 0o600);
 }
+
+#[test]
+fn a_copy_of_a_key_a_crash_left_is_no_address_and_goes_with_its_key() {
+    let scratch = Scratch::new("image-vault");
+    let vault = Vault::new(&scratch.0);
+    vault.set("some-provider", HOST, "sk-key").unwrap();
+    let folder = scratch.0.join("image-keys/some-provider");
+    let mine = folder.join(".soyeht-write-left-over");
+    let other = folder.join(".soyeht-write-of-another-address");
+    std::fs::write(&mine, format!("{HOST}\nsk-key\n")).unwrap();
+    std::fs::write(&other, format!("{OTHER}\nsk-other\n")).unwrap();
+    // Neither is an address the person gave a key for.
+    assert_eq!(vault.hosts("some-provider").unwrap(), [HOST]);
+    assert_eq!(vault.clear("some-provider", Some(HOST)).unwrap(), 1);
+    // Forgetting the key forgets every copy of it, and only of it.
+    assert!(!mine.exists());
+    assert!(other.exists());
+    // Forgetting a key that is not there still takes a copy of it.
+    std::fs::write(&mine, format!("{HOST}\nsk-key\n")).unwrap();
+    assert_eq!(vault.clear("some-provider", Some(HOST)).unwrap(), 0);
+    assert!(!mine.exists());
+    assert!(vault.hosts("some-provider").unwrap().is_empty());
+}
