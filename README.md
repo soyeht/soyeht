@@ -87,6 +87,8 @@ Every feature starts in `docs/contracts/`; if it is not in a contract, it is not
 
 Soyeht collects no data and has no account or server of its own. `PRIVACY.md` lists everything that leaves your devices and why. For help, open an issue at <https://github.com/soyeht/soyeht/issues>; report security problems as `SECURITY.md` says.
 
+The voice of an avatar is optional. What it does with the microphone, with the models on your computer and with a cloud provider is in `PRIVACY.md` (the Windows and Linux installers show the same text as `PRIVACY-VOICE.txt`).
+
 ## License
 
 Apache-2.0. See `LICENSE` and `NOTICE`. The third-party provider logos are from Lobe Icons

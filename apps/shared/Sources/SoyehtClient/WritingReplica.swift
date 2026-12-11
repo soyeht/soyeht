@@ -363,7 +363,7 @@ extension EngineClient {
         try await self.refreshWritingStructure(fileId, generation: generation)
       } catch is CancellationError {} catch {
         guard self.writingRefreshGeneration[fileId] == generation else { return }
-        self.problem = error.localizedDescription
+        self.settleUnrequested(error, kind: "writing_reload", key: fileId)
       }
       if self.writingRefreshGeneration[fileId] == generation {
         self.writingRefreshTasks[fileId] = nil
