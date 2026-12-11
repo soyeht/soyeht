@@ -16,6 +16,7 @@ whether it would accept the file. Everything secret comes from the environment:
     SOYEHT_DEVELOPMENT_TEAM      its ten-character team identifier
     SOYEHT_IOS_PROFILE           optional: the name of the App Store provisioning profile, when it is
                                  not the one `apps/ios/ExportOptions.plist` names
+    SOYEHT_IOS_WATCH_PROFILE     the same for the watch app inside it (`<identifier>.watchkitapp`)
 
 and for `--validate`, an App Store Connect API key (the one that notarizes the Mac app):
 
@@ -78,6 +79,8 @@ from package_common import (
 
 PROFILE = PROFILES[PROFILE_NAME]
 APP_ID = PROFILE["appIds"]["ios"]  # com.soyeht.next.ios, from `contracts/profiles.json` (ADR 0112)
+WATCH_APP_ID = f"{APP_ID}.watchkitapp"  # the watch app embedded in it: its identifier extends the phone app's (contract 21)
+WATCH_SLICES = {"arm64", "arm64_32"}  # the two slices a watch runs: Series 9 and later, and Series 6 to 8
 OPERATING_SYSTEM = "ios"
 ARTIFACT_ARCHITECTURE = "aarch64"  # what the package name calls the one architecture of an iPhone
 XCODE_PROJECT = ROOT / "apps/ios/SoyehtPhone.xcodeproj"
@@ -89,6 +92,7 @@ DIST = ROOT / "dist" / "ios"
 
 IDENTITY_VARIABLE = "SOYEHT_IOS_SIGNING_IDENTITY"
 PROFILE_VARIABLE = "SOYEHT_IOS_PROFILE"
+WATCH_PROFILE_VARIABLE = "SOYEHT_IOS_WATCH_PROFILE"
 CERTIFICATE_KIND = "Apple Distribution:"
 # What an exported app may be signed with beyond the identity keys: the profile adds the keychain
 # access group and TestFlight's reports flag. A key outside this set is a capability nobody asked for.
@@ -96,7 +100,7 @@ IDENTITY_KEYS = ("application-identifier", "com.apple.developer.team-identifier"
 PROFILE_KEYS = ("keychain-access-groups", "beta-reports-active")
 PUSH_KEY = "aps-environment"
 PUSH_PRODUCTION = "production"
-NESTED_SUFFIXES = {".framework", ".appex", ".xpc", ".dylib"}
+NESTED_SUFFIXES = {".framework", ".appex", ".xpc", ".dylib", ".app"}
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,7 @@ class Signing:
     identity: str
     team: str
     profile: str | None = None  # None: the one `ExportOptions.plist` names
+    watch_profile: str | None = None  # the same, for the watch app
 
     @property
     def secrets(self):
@@ -129,7 +134,7 @@ def resolve_signing(environment):
             f'{IDENTITY_VARIABLE} must name an "{CERTIFICATE_KIND}" certificate or its SHA-1 hash: '
             "only that kind can be exported for the App Store"
         )
-    return Signing(identity, team, environment.get(PROFILE_VARIABLE) or None)
+    return Signing(identity, team, environment.get(PROFILE_VARIABLE) or None, environment.get(WATCH_PROFILE_VARIABLE) or None)
 
 
 # --- building ---------------------------------------------------------------------------------
@@ -204,13 +209,13 @@ def signing_preflight(signing, runner=subprocess.run):
     raise PackagingError(f"signing a test file failed with status {result.returncode}:\n{detail[-500:]}")
 
 
-def signing_entitlements(source, team):
+def signing_entitlements(source, team, app_id=APP_ID):
     """What the archived app is signed with: the entitlements of the repository's file plus the
     identity keys an unsigned archive lacks. Push is production for a store build: the file says
     `development`, and Xcode switches it on export. A file with no push key gives an app with none."""
     entitlements = dict(source)
     entitlements.update(
-        {"application-identifier": f"{team}.{APP_ID}", "com.apple.developer.team-identifier": team, "get-task-allow": False}
+        {"application-identifier": f"{team}.{app_id}", "com.apple.developer.team-identifier": team, "get-task-allow": False}
     )
     if PUSH_KEY in entitlements:
         entitlements[PUSH_KEY] = PUSH_PRODUCTION
@@ -237,8 +242,11 @@ def sign_app(app, signing):
     with tempfile.TemporaryDirectory(prefix="soyeht-ios-entitlements-") as private:
         entitlements = Path(private) / "signing.entitlements"
         entitlements.write_bytes(plistlib.dumps(signing_entitlements(plistlib.loads(ENTITLEMENTS.read_bytes()), signing.team)))
+        watch_entitlements = Path(private) / "watch.entitlements"
+        watch_entitlements.write_bytes(plistlib.dumps(signing_entitlements({}, signing.team, WATCH_APP_ID)))
         for path in nested_code(app):
-            run(codesign_command(path, signing), mask=signing.secrets)
+            # The watch app is code with an identifier and entitlements of its own.
+            run(codesign_command(path, signing, watch_entitlements if path.suffix == ".app" else None), mask=signing.secrets)
         run(codesign_command(app, signing, entitlements), mask=signing.secrets)
 
 
@@ -250,12 +258,15 @@ def export_options(template, signing):
     environment (and the profile, when the environment names another) added. Neither is in the file."""
     options = plistlib.loads(template)
     profiles = options.get("provisioningProfiles") or {}
-    if APP_ID not in profiles:
-        raise PackagingError(f"{EXPORT_OPTIONS.name} names no profile for {APP_ID}")
+    for identifier in (APP_ID, WATCH_APP_ID):
+        if identifier not in profiles:
+            raise PackagingError(f"{EXPORT_OPTIONS.name} names no profile for {identifier}")
     options["teamID"] = signing.team
     options["signingCertificate"] = signing.identity
     if signing.profile:
         profiles[APP_ID] = signing.profile
+    if signing.watch_profile:
+        profiles[WATCH_APP_ID] = signing.watch_profile
     return options
 
 
@@ -298,13 +309,13 @@ def declared_entitlements():
     return set(plistlib.loads(ENTITLEMENTS.read_bytes()))
 
 
-def check_entitlements(entitled, team, declared):
+def check_entitlements(entitled, team, declared, app_id=APP_ID):
     """The entitlements of the exported app against what an App Store build of this app holds: the
     identity keys, every key the repository's file `declared` (push must be `production`) and, beyond
     those, only what the profile adds."""
     problems = []
     wanted = {
-        "application-identifier": f"{team}.{APP_ID}",
+        "application-identifier": f"{team}.{app_id}",
         "com.apple.developer.team-identifier": team,
         "get-task-allow": False,
     }
@@ -327,12 +338,12 @@ def check_signature(details, team):
     return problems
 
 
-def check_profile(profile, team):
+def check_profile(profile, team, app_id=APP_ID):
     """The embedded provisioning profile of an App Store build: for the app's identifier and team, for
     no listed devices (a development or ad-hoc profile has them) and with the distribution flag."""
     problems = []
-    if profile.get("Entitlements", {}).get("application-identifier") != f"{team}.{APP_ID}":
-        problems.append(f"the profile is not for {APP_ID}")
+    if profile.get("Entitlements", {}).get("application-identifier") != f"{team}.{app_id}":
+        problems.append(f"the profile is not for {app_id}")
     if "ProvisionedDevices" in profile or profile.get("ProvisionsAllDevices"):
         problems.append("the profile is not an App Store profile (it lists devices)")
     if profile.get("Entitlements", {}).get("get-task-allow"):
@@ -348,15 +359,40 @@ def embedded_profile(app):
     return plistlib.loads(run(["security", "cms", "-D", "-i", path]).stdout.encode())
 
 
-def verify_app(app, team, made):
-    """Everything that can be checked on the exported app without installing it. Returns the problems."""
+def verify_app(app, team, made, app_id=APP_ID, declared=None):
+    """Everything that can be checked on the exported app without installing it. Returns the problems.
+    `app_id` and `declared` are the identifier and the declared entitlements of the app: the watch
+    app declares none."""
     run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", app])
     info = plistlib.loads((app / "Info.plist").read_bytes())
-    problems = info_problems(info, APP_ID, made)
+    problems = info_problems(info, app_id, made)
     problems += check_signature(signature_details(app), team)
-    problems += check_entitlements(entitlement_values(app), team, declared_entitlements())
-    problems += check_profile(embedded_profile(app), team)
+    problems += check_entitlements(
+        entitlement_values(app), team, declared_entitlements() if declared is None else declared, app_id
+    )
+    problems += check_profile(embedded_profile(app), team, app_id)
     return problems
+
+
+def watch_slice_problems(watch, info):
+    """The watch app's binary must hold both slices a watch runs: an App Store build thins them per
+    device, so a missing one leaves a whole generation of watches with no app."""
+    binary = watch / str(info.get("CFBundleExecutable", ""))
+    if not binary.is_file():
+        return [f"the watch app has no binary named by its CFBundleExecutable ({binary.name!r})"]
+    missing = WATCH_SLICES - set(run(["lipo", "-archs", binary]).stdout.split())
+    return [f"the watch app's binary lacks the {', '.join(sorted(missing))} slice"] if missing else []
+
+
+def verify_watch_app(app, team, made):
+    """The watch app inside the iPhone app: signed and provisioned for its own identifier, and a
+    companion of this app. Returns the problems."""
+    watches = sorted((app / "Watch").glob("*.app"))
+    if len(watches) != 1:
+        return [f"{app.name} holds {len(watches)} watch apps in Watch/, not one"]
+    info = plistlib.loads((watches[0] / "Info.plist").read_bytes())
+    problems = [] if info.get("WKCompanionAppBundleIdentifier") == APP_ID else [f"the watch app is not a companion of {APP_ID}"]
+    return problems + watch_slice_problems(watches[0], info) + verify_app(watches[0], team, made, WATCH_APP_ID, set())
 
 
 def verify_ipa(ipa, team, made):
@@ -367,7 +403,7 @@ def verify_ipa(ipa, team, made):
         if len(apps) != 1:
             return [f"{ipa.name} holds {len(apps)} apps in Payload/, not one"]
         problems = [] if apps[0].name == f"{PRODUCT_NAME}.app" else [f"the app is called {apps[0].name}, not {PRODUCT_NAME}.app"]
-        return problems + verify_app(apps[0], team, made)
+        return problems + verify_app(apps[0], team, made) + verify_watch_app(apps[0], team, made)
 
 
 # --- validating ----------------------------------------------------------------------------------

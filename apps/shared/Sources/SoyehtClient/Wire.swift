@@ -8,6 +8,9 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
   /// The engine welcomed this app at a protocol version it does not speak (ADR 0161).
   case unsupportedProtocolVersion
   case requestTimeout(String)
+  /// The client's own line of requests waiting for the engine is full (`ClientPolicy.capsRequestsQueued`):
+  /// the request was never sent.
+  case requestLineFull(String)
   case editorCommand(String)
   case webHost(ErrorKind, String)
   case remote(String, String, retryAfterSec: UInt32? = nil)
@@ -17,6 +20,12 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     default: false
     }
   }
+  /// A failure of the connection or of the client's own wait, not of what the request asked: a load
+  /// nobody asked for logs it instead of showing it (`settleUnrequested`).
+  var isTransient: Bool {
+    if case .requestLineFull = self { return true }
+    return canRetry
+  }
   /// The name of the failure without what it carries, for a log key: a deadline that passed and
   /// a connection that was lost are two failures a run of them tells apart.
   var kindName: String {
@@ -24,6 +33,7 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     case .disconnected: "disconnected"
     case .timeout: "timeout"
     case .requestTimeout: "request_timeout"
+    case .requestLineFull: "request_line_full"
     default: "other"
     }
   }
@@ -36,6 +46,8 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     case .timeout: "The engine did not respond in time."
     case .unsupportedProtocolVersion: ClientPolicy.updateSoyeht
     case .requestTimeout(let method): "The engine did not respond to \(method) in time."
+    case .requestLineFull(let method):
+      "Too many requests are waiting for the engine to send \(method). Try again in a moment."
     case .editorCommand(let message): message
     case .webHost(_, let message): message
     case .remote(_, let message, _): message

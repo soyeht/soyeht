@@ -16250,7 +16250,10 @@
     "avatarImageEndpointChars": "The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.",
     "avatarImageKeyChars": "The longest image provider key (in characters) `avatar.provider.key.set` takes; a longer one is `invalid_params`. A real key is a hundred characters or so.",
     "projectNameChars": "The longest project name (in characters) of `project.folder.create`.",
-    "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it."
+    "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.",
+    "taskExternalRetries": "How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.",
+    "taskExternalRetryDelaySec": "How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.",
+    "taskFeedbackDeliveries": "How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -16387,7 +16390,10 @@
     "avatarImageEndpointChars": 2048,
     "avatarImageKeyChars": 1000,
     "projectNameChars": 128,
-    "projectFolderNameChars": 48
+    "projectFolderNameChars": 48,
+    "taskExternalRetries": 2,
+    "taskExternalRetryDelaySec": 30,
+    "taskFeedbackDeliveries": 3
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -16435,6 +16441,38 @@
       "$ref": "#/$defs/ErrorEnvelope"
     }
   ],
+  "x-avatarBuild": {
+    "states": [
+      "none",
+      "building",
+      "ready",
+      "failed"
+    ],
+    "programFailures": [
+      "missing_frame",
+      "frame_size",
+      "no_face",
+      "face_too_small",
+      "face_too_large",
+      "lips_outside",
+      "face_near_edge",
+      "out_not_empty",
+      "model_missing",
+      "model_checksum",
+      "model_download",
+      "package",
+      "picture",
+      "runtime",
+      "unsupported",
+      "io"
+    ],
+    "engineFailures": [
+      "build_program_missing",
+      "build_failed",
+      "timed_out",
+      "interrupted"
+    ]
+  },
   "x-errorCodes": {
     "not_found": -32000,
     "invalid_params": -32001,
@@ -16531,6 +16569,7 @@
       "incomingQueueBytes": 33554432,
       "requestWindows": 2,
       "requestsInFlight": 2,
+      "requestsQueued": 128,
       "serviceReportBytes": 65536,
       "bridgePreambleBytes": 65536,
       "bridgeStderrBytes": 16384
@@ -16628,6 +16667,7 @@
       "sessionChars": 64,
       "codecsMax": 8,
       "codecChars": 16,
+      "timingKindChars": 16,
       "messageBytes": 49152,
       "speechChunkBytes": 32768,
       "speechBytes": 786432,
@@ -16651,7 +16691,10 @@
       "promptsRemembered": 16,
       "faceFilesMax": 65,
       "faceBytes": 9437184,
-      "facePathBytes": 96
+      "facePathBytes": 96,
+      "faceMaxSide": 256,
+      "faceIdleMs": 66,
+      "faceSpeakingMs": 33
     },
     "clientName": {
       "mac": "mac",
