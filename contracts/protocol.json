@@ -16316,6 +16316,11 @@
       "$ref": "#/$defs/ErrorEnvelope"
     }
   ],
+  "x-avatarBuild": {
+    "states": ["none", "building", "ready", "failed"],
+    "programFailures": ["missing_frame", "frame_size", "no_face", "face_too_small", "face_too_large", "lips_outside", "face_near_edge", "out_not_empty", "model_missing", "model_checksum", "model_download", "package", "picture", "runtime", "unsupported", "io"],
+    "engineFailures": ["build_program_missing", "build_failed", "timed_out", "interrupted"]
+  },
   "x-errorCodes": {
     "not_found": -32000,
     "invalid_params": -32001,
@@ -16412,6 +16417,7 @@
       "incomingQueueBytes": 33554432,
       "requestWindows": 2,
       "requestsInFlight": 2,
+      "requestsQueued": 128,
       "serviceReportBytes": 65536,
       "bridgePreambleBytes": 65536,
       "bridgeStderrBytes": 16384
@@ -16518,6 +16524,7 @@
       "sessionChars": 64,
       "codecsMax": 8,
       "codecChars": 16,
+      "timingKindChars": 16,
       "messageBytes": 49152,
       "speechChunkBytes": 32768,
       "speechBytes": 786432,
@@ -16541,7 +16548,10 @@
       "promptsRemembered": 16,
       "faceFilesMax": 65,
       "faceBytes": 9437184,
-      "facePathBytes": 96
+      "facePathBytes": 96,
+      "faceMaxSide": 256,
+      "faceIdleMs": 66,
+      "faceSpeakingMs": 33
     },
     "clientName": {
       "mac": "mac",
