@@ -256,6 +256,7 @@ public enum ClientPolicy {
     public static let watchSessionChars = 64
     public static let watchCodecsMax = 8
     public static let watchCodecChars = 16
+    public static let watchTimingKindChars = 16
     public static let watchMessageBytes = 49152
     public static let watchSpeechChunkBytes = 32768
     public static let watchSpeechBytes = 786432
@@ -284,6 +285,11 @@ public enum ClientPolicy {
     public static let watchFaceFilesMax = 65
     public static let watchFaceBytes = 9437184
     public static let watchFacePathBytes = 96
+    public static let watchFaceMaxSide = 256
+    public static let watchFaceIdleMs = 66
+    public static let watchFaceIdleSeconds: Double = 0.066
+    public static let watchFaceSpeakingMs = 33
+    public static let watchFaceSpeakingSeconds: Double = 0.033
     public static let remoteSshConnectSeconds = 10
     public static let remoteSshAliveSeconds = 15
     public static let remoteSshAliveMisses = 4

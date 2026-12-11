@@ -22,7 +22,7 @@ DIRECT_SHADOW = re.compile(
     rf"\.shadow\s*\(\s*(?:\.inner\s*\(\s*)?color\s*:\s*\.{SYSTEM_COLOR}\b"
 )
 SOURCE_ROOTS = (pathlib.Path("apps/mac/Sources"), pathlib.Path("apps/ios/Sources"))
-THEME_COLORS = pathlib.Path("apps/shared/Sources/SoyehtClient/ThemeColors.swift")
+THEME_COLORS = pathlib.Path("apps/shared/Sources/SoyehtTheme/ThemeColors.swift")
 HEX_LITERAL = re.compile(r'#[0-9A-Fa-f]{6,8}')
 
 

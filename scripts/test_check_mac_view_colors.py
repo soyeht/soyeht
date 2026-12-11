@@ -66,7 +66,7 @@ let active = SoyehtThemeColorSet(palette: palette)
 
     @staticmethod
     def write_theme_colors(root: Path, colors: str) -> None:
-        path = root / "apps/shared/Sources/SoyehtClient/ThemeColors.swift"
+        path = root / "apps/shared/Sources/SoyehtTheme/ThemeColors.swift"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(colors, encoding="utf-8")
 
