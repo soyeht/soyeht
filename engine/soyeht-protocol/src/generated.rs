@@ -6972,6 +6972,68 @@ pub struct AvatarChangedEvent {
     pub removed: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarImageProvider {
+    #[serde(rename = "id")]
+    pub id: String,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "summary")]
+    pub summary: String,
+    #[serde(rename = "locality")]
+    pub locality: String,
+    #[serde(rename = "sends")]
+    pub sends: Vec<String>,
+    #[serde(rename = "license")]
+    pub license: AvatarImageLicense,
+    #[serde(rename = "needsKey")]
+    pub needs_key: bool,
+    #[serde(rename = "keySet")]
+    pub key_set: bool,
+    #[serde(rename = "keyHosts")]
+    pub key_hosts: Vec<String>,
+    #[serde(rename = "endpoint", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "takesModel")]
+    pub takes_model: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarImageLicense {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "commercialUse", skip_serializing_if = "Option::is_none")]
+    pub commercial_use: Option<bool>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProvidersParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProvidersResult {
+    #[serde(rename = "providers")]
+    pub providers: Vec<AvatarImageProvider>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProviderKeySetParams {
+    #[serde(rename = "providerId")]
+    pub provider_id: String,
+    #[serde(rename = "endpoint", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(rename = "key")]
+    pub key: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProviderKeyClearParams {
+    #[serde(rename = "providerId")]
+    pub provider_id: String,
+    #[serde(rename = "endpoint", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProviderKeyResult {
+    #[serde(rename = "provider")]
+    pub provider: AvatarImageProvider,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AvatarBuildParams {
     #[serde(rename = "avatarId")]
     pub avatar_id: Id,
@@ -7347,6 +7409,12 @@ pub enum Request {
     AvatarAssign(AvatarAssignParams),
     #[serde(rename = "avatar.build")]
     AvatarBuild(AvatarBuildParams),
+    #[serde(rename = "avatar.providers")]
+    AvatarProviders(AvatarProvidersParams),
+    #[serde(rename = "avatar.provider.key.set")]
+    AvatarProviderKeySet(AvatarProviderKeySetParams),
+    #[serde(rename = "avatar.provider.key.clear")]
+    AvatarProviderKeyClear(AvatarProviderKeyClearParams),
     #[serde(rename = "avatar.package.read")]
     AvatarPackageRead(AvatarPackageReadParams),
 }
@@ -8040,6 +8108,24 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "AvatarBuildParams",
         "AvatarBuildResult",
         true,
+    ),
+    (
+        "avatar.providers",
+        "AvatarProvidersParams",
+        "AvatarProvidersResult",
+        false,
+    ),
+    (
+        "avatar.provider.key.set",
+        "AvatarProviderKeySetParams",
+        "AvatarProviderKeyResult",
+        false,
+    ),
+    (
+        "avatar.provider.key.clear",
+        "AvatarProviderKeyClearParams",
+        "AvatarProviderKeyResult",
+        false,
     ),
     (
         "avatar.package.read",
@@ -9736,6 +9822,9 @@ pub mod method {
     pub const AVATAR_DELETE: &str = "avatar.delete";
     pub const AVATAR_ASSIGN: &str = "avatar.assign";
     pub const AVATAR_BUILD: &str = "avatar.build";
+    pub const AVATAR_PROVIDERS: &str = "avatar.providers";
+    pub const AVATAR_PROVIDER_KEY_SET: &str = "avatar.provider.key.set";
+    pub const AVATAR_PROVIDER_KEY_CLEAR: &str = "avatar.provider.key.clear";
     pub const AVATAR_PACKAGE_READ: &str = "avatar.package.read";
 }
 pub mod method_family {

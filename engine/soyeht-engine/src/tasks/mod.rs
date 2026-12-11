@@ -2,6 +2,7 @@
 
 mod api;
 pub(crate) mod blocking;
+pub(crate) mod clip;
 pub(crate) mod dispatching;
 pub mod drift;
 mod events;

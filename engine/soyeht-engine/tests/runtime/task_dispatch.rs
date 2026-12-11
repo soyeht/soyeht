@@ -313,6 +313,47 @@ fn appoint_chief(rig: &Rig, human: &mut Client, pane: &str) -> String {
 }
 
 #[test]
+fn a_chief_whose_adapter_cannot_load_a_session_it_never_wrote_gets_a_new_one() {
+    // An adapter of one harness keeps no rollout for a session that was opened and never prompted, and
+    // answers `session/load` of it with an internal error whose cause is in its data.
+    let rig = Rig::new();
+    let (mut human, pane) = rig.agent_with(&["--load", "no-rollout"]);
+    let first = human.pane(&pane)["agent"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    human.call(
+        "pane.role.set",
+        json!({"paneId":pane,"role":"chief","idempotencyKey":"chief-without-rollout"}),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let opened = loop {
+        let current = human.pane(&pane);
+        let session = current["agent"]["sessionId"].as_str().unwrap_or_default();
+        if current["agent"]["role"] == "chief"
+            && current["state"] == "idle"
+            && !session.is_empty()
+            && session != first
+        {
+            break current;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the chief pane did not recover: {current}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert_ne!(opened["state"], "dead", "{opened}");
+    let transcript = human.call("pane.transcript", json!({"paneId":pane,"limit":50}));
+    assert!(
+        transcript_contains(&transcript, "Native session lost"),
+        "{transcript}"
+    );
+}
+
+#[test]
 fn pane_loop_stops_after_three_empty_task_results_and_explicit_off() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();

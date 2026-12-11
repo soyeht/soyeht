@@ -5,14 +5,15 @@
 use crate::{
     core::Core,
     errors::{self, Result},
-    model, text_reduction,
+    model,
+    tasks::clip::clipped,
+    text_reduction,
 };
 use serde_json::{Value, json};
 use soyeht_platform::log;
 use soyeht_protocol::{AgentReportProblemParams, AttentionItem, limits};
 use soyeht_store::agents;
 
-const CUT: &str = "... [truncated]";
 /// What the agent is told: the report reached the person, and nobody replies during the run.
 const RECORDED: &str =
     "Recorded for the person. Nobody answers during this run: go on with what you can.";
@@ -52,7 +53,7 @@ pub(crate) fn report(core: &mut Core, connection: &str, raw: &Value) -> Result<V
         request_id: None,
         message: format!(
             "{prefix}{}",
-            shown(
+            clipped(
                 &words,
                 limits::ATTENTION_MESSAGE_BYTES.saturating_sub(prefix.len())
             )
@@ -79,29 +80,17 @@ pub(crate) fn report(core: &mut Core, connection: &str, raw: &Value) -> Result<V
     Ok(first.result)
 }
 
-/// `words` cut on a character boundary to at most `room` bytes, ending in the mark when cut.
-fn shown(words: &str, room: usize) -> String {
-    if words.len() <= room {
-        return words.into();
-    }
-    let mut end = room.saturating_sub(CUT.len());
-    while !words.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{CUT}", &words[..end])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tasks::clip::TRUNCATED;
 
     #[test]
-    fn a_long_report_is_cut_to_the_room_the_store_gives_with_the_mark_and_a_short_one_is_whole() {
-        assert_eq!(shown("it broke", 100), "it broke");
-        for room in [CUT.len(), 200, limits::ATTENTION_MESSAGE_BYTES] {
-            let cut = shown(&"é".repeat(2 * limits::ATTENTION_MESSAGE_BYTES), room);
+    fn a_long_report_is_cut_to_the_room_the_store_gives_with_the_mark() {
+        for room in [TRUNCATED.len(), 200, limits::ATTENTION_MESSAGE_BYTES] {
+            let cut = clipped(&"é".repeat(2 * limits::ATTENTION_MESSAGE_BYTES), room);
             assert!(cut.len() <= room, "{room}: {}", cut.len());
-            assert!(cut.ends_with(CUT));
+            assert!(cut.ends_with(TRUNCATED));
         }
     }
 }

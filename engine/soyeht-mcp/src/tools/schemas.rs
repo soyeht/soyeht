@@ -1,7 +1,7 @@
 //! The JSON schema of each tool's arguments, built from small field constructors.
 
 use serde_json::{Map, Value, json};
-use soyeht_protocol::AgentProblemKind;
+use soyeht_protocol::{AgentProblemKind, DriftLabel};
 
 pub(super) fn report_problem_schema() -> Value {
     object(
@@ -187,17 +187,47 @@ pub(super) fn update_schema() -> Value {
     )
 }
 
+/// The labels of the drift review that need a declaration: a change the reviewer labels with one
+/// of these is returned unless `contractChanges` names it with the same label (contract 03).
+const DECLARED_LABELS: [DriftLabel; 5] = [
+    DriftLabel::InputGating,
+    DriftLabel::SilentFallback,
+    DriftLabel::ErrorHandling,
+    DriftLabel::ReturnShape,
+    DriftLabel::ExternalEffects,
+];
+
 pub(super) fn complete_schema() -> Value {
     object(
         fields(&[
-            ("summary", string()),
+            (
+                "summary",
+                described(string(), "What you did, for the person who reads the task."),
+            ),
             (
                 "contractChanges",
-                json!({"type":"array","items":{"type":"object","required":["path","name","label","contractRef"]}}),
+                described(
+                    json!({"type":"array","items":object(
+                        fields(&[
+                            ("path", string()),
+                            ("name", string()),
+                            (
+                                "label",
+                                json!({"type":"string","enum":DECLARED_LABELS}),
+                            ),
+                            ("contractRef", string()),
+                        ]),
+                        &["path", "name", "label", "contractRef"],
+                    )}),
+                    "One entry for each public function, handler or protocol message whose behaviour you changed: input_gating (a check on inputs added or removed), silent_fallback (an input or an error replaced by a default), error_handling (a different error kind, or one now caught or wrapped), return_shape (the type or structure of the result changed), external_effects (files, network, database, logs or shared state changed). The reviewer judges the code on its own and the entry counts only when its path, name and label are the reviewer's; contractRef is a file under docs/contracts/ or docs/adr/ changed in the same patch. Empty if no behaviour changed.",
+                ),
             ),
             (
                 "outOfScopeEdits",
-                json!({"type":"array","items":{"type":"object","required":["path","reason"]}}),
+                described(
+                    json!({"type":"array","items":{"type":"object","required":["path","reason"]}}),
+                    "Each file you changed outside what the task asked, with the reason. Empty if none.",
+                ),
             ),
         ]),
         &["summary", "contractChanges", "outOfScopeEdits"],

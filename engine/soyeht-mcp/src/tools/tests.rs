@@ -521,3 +521,48 @@ fn read_tool_bounds_its_screens_and_returns_the_image_with_the_page_text() {
             .is_err()
     );
 }
+
+#[test]
+fn the_review_tools_say_what_comes_next_and_which_labels_a_declaration_may_carry() {
+    let service = Service::new(
+        FakeEngine {
+            role: Role::Agent,
+            calls: VecDeque::new(),
+        },
+        context(true),
+    );
+    let listed = service.list();
+    let tool = |name: &str| {
+        listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert!(
+        tool("task_request_review")["description"]
+            .as_str()
+            .unwrap()
+            .contains("call task_complete next")
+    );
+    assert!(
+        tool("task_complete")["description"]
+            .as_str()
+            .unwrap()
+            .contains("after task_request_review")
+    );
+    let label = &tool("task_complete")["inputSchema"]["properties"]["contractChanges"]["items"]["properties"]
+        ["label"];
+    assert_eq!(
+        label["enum"],
+        json!([
+            "input_gating",
+            "silent_fallback",
+            "error_handling",
+            "return_shape",
+            "external_effects"
+        ])
+    );
+}

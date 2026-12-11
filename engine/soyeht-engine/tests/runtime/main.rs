@@ -295,6 +295,25 @@ impl TaskLifecycleRig {
         task
     }
 
+    /// The executor asks for the review and then proposes completing with no declarations; the
+    /// task as the review request returned it.
+    fn request_review_and_complete(&mut self, task: &Task, summary: &str, key: &str) -> Task {
+        let review = self.executor_request(
+            "task.request_review",
+            task,
+            json!({"reason":"Ready"}),
+            &format!("request-{key}"),
+        );
+        let review: Task = serde_json::from_value(review["result"]["task"].clone()).unwrap();
+        self.executor_request(
+            "task.complete",
+            &review,
+            json!({"summary":summary,"contractChanges":[],"outOfScopeEdits":[]}),
+            &format!("propose-{key}"),
+        );
+        review
+    }
+
     fn executor_request(&mut self, method: &str, task: &Task, fields: Value, key: &str) -> Value {
         let mut params = fields.as_object().unwrap().clone();
         params.insert("workspaceId".into(), json!(self.workspace));

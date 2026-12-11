@@ -643,6 +643,15 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "AvatarAssignParams" => decode_encode::<AvatarAssignParams>(name, value),
         "AvatarAssignResult" => decode_encode::<AvatarAssignResult>(name, value),
         "AvatarChangedEvent" => decode_encode::<AvatarChangedEvent>(name, value),
+        "AvatarImageProvider" => decode_encode::<AvatarImageProvider>(name, value),
+        "AvatarImageLicense" => decode_encode::<AvatarImageLicense>(name, value),
+        "AvatarProvidersParams" => decode_encode::<AvatarProvidersParams>(name, value),
+        "AvatarProvidersResult" => decode_encode::<AvatarProvidersResult>(name, value),
+        "AvatarProviderKeySetParams" => decode_encode::<AvatarProviderKeySetParams>(name, value),
+        "AvatarProviderKeyClearParams" => {
+            decode_encode::<AvatarProviderKeyClearParams>(name, value)
+        }
+        "AvatarProviderKeyResult" => decode_encode::<AvatarProviderKeyResult>(name, value),
         "AvatarBuildParams" => decode_encode::<AvatarBuildParams>(name, value),
         "AvatarBuildResult" => decode_encode::<AvatarBuildResult>(name, value),
         "AvatarPackageReadParams" => decode_encode::<AvatarPackageReadParams>(name, value),
