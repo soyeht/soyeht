@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtAvatar
 import SoyehtProtocol
 import SoyehtVoice
 import SoyehtWatchRelay
@@ -111,7 +112,7 @@ public struct AvatarFaces: Sendable {
     [avatarId, Self.fixtureName].lazy
       .map { root.appending(path: $0, directoryHint: .isDirectory) }
       .first {
-        FileManager.default.fileExists(atPath: $0.appending(path: "avatar.json").path)
+        FileManager.default.fileExists(atPath: $0.appending(path: AvatarPackageFetch.document).path)
       }
   }
 }

@@ -14,6 +14,8 @@ struct SoyehtWatchApp: App {
   @Environment(\.scenePhase) private var phase
 
   init() {
+    // The watch is dark: the system draws its clock in white, which a light canvas would hide.
+    SoyehtThemeStore.shared.select(.neoMidnightTeal)
     let faces = URL.applicationSupportDirectory.appending(
       path: "faces", directoryHint: .isDirectory)
     _companion = State(

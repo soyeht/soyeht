@@ -35,6 +35,7 @@ pub mod peer;
 pub mod pending;
 pub(crate) mod persona;
 mod pinned_adapter;
+mod problem;
 mod prompt_errors;
 pub mod purpose;
 pub mod questions;

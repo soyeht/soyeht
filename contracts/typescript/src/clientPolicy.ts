@@ -75,6 +75,15 @@ export const clientPolicy = {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
   },
+  "responseAttachments": {
+    "transfers": 4,
+    "bytes": 4194304,
+    "ageMs": 30000
+  },
+  "packageFetch": {
+    "attempts": 4,
+    "retryBaseMs": 2000
+  },
   "editor": {
     "prefetchLines": 160,
     "pageLeadDivisor": 4,
@@ -168,7 +177,8 @@ export const clientPolicy = {
     "facePathBytes": 96,
     "faceMaxSide": 256,
     "faceIdleMs": 66,
-    "faceSpeakingMs": 33
+    "faceSpeakingMs": 33,
+    "faceHeightShare": 0.6
   },
   "clientName": {
     "mac": "mac",

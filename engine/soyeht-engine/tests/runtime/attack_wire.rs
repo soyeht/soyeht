@@ -377,8 +377,9 @@ fn an_agent_bound_connection_holds_only_the_methods_of_its_role() {
     let binding = binding_env(&mcp_server_for(&rig, &mut human, &pane));
     let (mut socket, welcome) = binding_hello(&rig.path.join("engine.sock"), &binding);
     assert_eq!(welcome["result"]["role"], "agent");
-    // What an agent may call: the task and web families, the agent roster and messages, and a
-    // writing structure, a variant and the loop. Every other method is the person's alone.
+    // What an agent may call: the task and web families, the agent roster and messages, a problem
+    // report, and a writing structure, a variant and the loop. Every other method is the
+    // person's alone.
     let allowed = |method: &str| {
         method.starts_with("task.")
             || method.starts_with("web.")
@@ -386,6 +387,7 @@ fn an_agent_bound_connection_holds_only_the_methods_of_its_role() {
                 method,
                 "agent.list"
                     | "agent.message"
+                    | "agent.report_problem"
                     | "writing.structure"
                     | "writing.variant.add"
                     | "loop.set"
@@ -409,4 +411,32 @@ fn an_agent_bound_connection_holds_only_the_methods_of_its_role() {
     // None of the refused calls reached the engine's state.
     assert_eq!(human.section("panes"), panes_before);
     assert_eq!(human.section("workspaces"), workspaces_before);
+}
+
+#[test]
+fn an_agents_problem_report_stays_on_its_own_pane_and_within_the_inbox_size() {
+    let rig = Rig::new();
+    let (mut human, pane) = rig.agent();
+    let in_workspace = human.pane(&pane)["workspaceId"].clone();
+    let (_other_human, other) = rig.agent_in_workspace(in_workspace.as_str().unwrap());
+    let binding = binding_env(&mcp_server_for(&rig, &mut human, &pane));
+    let (mut socket, _) = binding_hello(&rig.path.join("engine.sock"), &binding);
+    // The report has no route to another pane: fields that name one change nothing, and words far
+    // past the inbox's size are cut, never stored whole. The rate is held by `report_problem.rs`.
+    let answer = binding_request(
+        &mut socket,
+        1,
+        "agent.report_problem",
+        json!({"kind":"other","text":"x".repeat(10 * limits::ATTENTION_MESSAGE_BYTES),
+            "paneId":other,"attentionId":format!("problem:{other}"),"idempotencyKey":"attack-report"}),
+    );
+    assert_eq!(
+        answer["result"]["attentionId"],
+        format!("problem:{pane}"),
+        "{answer}"
+    );
+    let items = human.section("attention");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["paneId"], pane);
+    assert!(items[0]["message"].as_str().unwrap().len() <= limits::ATTENTION_MESSAGE_BYTES);
 }
