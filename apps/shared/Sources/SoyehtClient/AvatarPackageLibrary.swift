@@ -89,7 +89,12 @@ enum AvatarPackageFetchFailure: Error, Equatable {
       return try await work()
     }
     tail = Task { _ = await task.result }
-    return try await task.value
+    // A cancelled caller cancels the turn it waits for: the task above is no child of it.
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
   }
 
   /// Whether nothing is queued, running or waiting to retry.
@@ -100,6 +105,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   func stop() {
     for task in fetching.values { task.cancel() }
     for current in running.values { current.task.cancel() }
+    fetching.removeAll()
   }
 
   /// As `inTurn`, for a change that cannot fail.

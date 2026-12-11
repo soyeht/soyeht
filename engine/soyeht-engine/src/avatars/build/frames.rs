@@ -403,4 +403,14 @@ mod tests {
         assert_eq!(builder.make_frames(&short, &|_| ()), Err("timed_out"));
         assert!(began.elapsed() < Duration::from_secs(20));
     }
+
+    #[test]
+    fn every_kind_the_frame_program_says_is_one_the_contract_lists_for_a_failed_build() {
+        for kind in &soyeht_image::KINDS {
+            assert!(
+                soyeht_protocol::avatar_build::FAILURES.contains(kind),
+                "{kind}"
+            );
+        }
+    }
 }

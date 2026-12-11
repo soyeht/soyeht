@@ -13,12 +13,12 @@ use crate::{
 use soyeht_protocol::AvatarPackageFile;
 use std::{fs, path::Path};
 
-/// What this stand-in says to what it does not do: it only builds the package.
-const NOT_HERE: &str = "unsupported";
-
 /// The bytes of a picture of a package: the same for every build, and not worth compressing.
 const PICTURE_BYTES: usize = 600_000;
 const STEPS: u32 = 3;
+/// What this stand-in says to what it does not do: it builds the package from the folder the engine
+/// names, and makes no pictures.
+const NOT_HERE: &str = "unsupported";
 /// What a build needs, as `soyeht avatar models status` names it.
 const MODEL_IDS: [&str; 3] = ["onnxruntime", "face-detector", "face-landmarker"];
 
@@ -78,8 +78,8 @@ impl AvatarBuilder for StandInBuilder {
         Err(NOT_HERE)
     }
 
-    /// The models are there: a build of this stand-in needs none, and a job that asks first
-    /// (`avatar.frames.generate`, and `avatar.build` after the job's check) must not be refused.
+    /// The models are there: a build of this stand-in needs none, and a client that asks what is
+    /// installed (or asks to install it) must not be told it cannot be answered.
     fn models(&self, _data: &Path) -> ModelsRead {
         Ok(MODEL_IDS
             .iter()
@@ -92,12 +92,13 @@ impl AvatarBuilder for StandInBuilder {
             .collect())
     }
 
+    /// Nothing is fetched, so no step is told: what is installed is as it was.
     fn install_models(
         &self,
-        _data: &Path,
+        data: &Path,
         _progress_file: &Path,
         _step: &(dyn Fn(Step) + Sync),
     ) -> ModelsRead {
-        Err(NOT_HERE)
+        self.models(data)
     }
 }

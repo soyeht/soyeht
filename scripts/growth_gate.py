@@ -4,7 +4,10 @@
     uv run python scripts/growth_gate.py [--base FULL_OID] [--event-file FILE]
 
 "Net" is the test code of the working tree minus the test code of the merge base (the same base
-as the other ratchets): a test deleted elsewhere in the change pays for a test added. More than
+as the other ratchets): a test deleted elsewhere in the change pays for a test added. When the
+event names the pull request's head commit (`pull_request.head.sha`, as on the hosted run), the
+net is the pull request's own diff instead: that head against its merge-base with the branch it
+is for (`own_diff`), so the tests that landed on main after the fork are not counted as its own. More than
 the limit needs a line in the pull request body, which the pre-merge gate reads from the pull
 request and the post-merge gate from the squash commit message, as for `Verification change:`:
 
@@ -31,7 +34,7 @@ from pathlib import Path, PurePosixPath
 
 from check_swallowed_errors import blank_literals_and_comments, test_item_spans
 from gate_base import BASE_BRANCH, BaseError, resolve_base
-from gate_pr_text import body_lines, statements
+from gate_pr_text import pull_request, statements
 from hardening_gate import (
     ROOT,
     SOURCE_SUFFIXES,
@@ -44,6 +47,7 @@ from hardening_gate import (
 )
 
 LIMIT = 400
+FULL_OID = re.compile(r"[0-9a-f]{40}")
 ALLOWANCE_LABEL = "Test growth allowance"
 ALLOWANCE_SUBJECT = re.compile(r"(\d+)\s+lines?")
 # The allowance may name a little more than the net: the net moves a few lines when main does.
@@ -171,17 +175,77 @@ def check_growth(base: dict[str, int], head: dict[str, int], allowances: list[tu
     return True
 
 
+def merge_base(revision: str, other: str) -> str | None:
+    result = subprocess.run(
+        ["git", "merge-base", revision, other], cwd=ROOT, capture_output=True, text=True,
+    )
+    base = result.stdout.strip()
+    return base if result.returncode == 0 and FULL_OID.fullmatch(base) else None
+
+
+def is_commit(revision: str) -> bool:
+    return subprocess.run(
+        ["git", "cat-file", "-e", f"{revision}^{{commit}}"], cwd=ROOT, capture_output=True,
+    ).returncode == 0
+
+
+def checkout_commits() -> set[str]:
+    """HEAD and its parents: a merge ref has the pull request's head as one of its parents."""
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD", "HEAD^@"], cwd=ROOT, capture_output=True, text=True,
+    )
+    return set(result.stdout.split()) if result.returncode == 0 else set()
+
+
+def own_diff(request: dict, explicit_base: str | None) -> tuple[str, str] | None:
+    """(base, head) of the pull request's own diff, or None when the event names no head commit
+    that is the checkout or one of its parents (a head the checkout does not hold, or one that is
+    not what is checked out, measures nothing of this tree).
+
+    The head is the pull request's own commit, not the merge ref the runner checks out: the merge
+    ref carries every commit that landed on the base branch since the fork, and the `base.sha` of
+    the event can be older than that, so measuring the merge ref against it counts the tests of
+    other changes as the pull request's. The base is the merge-base of the head with the branch it
+    is for, as the pull request shows its diff: the current `origin/main`, or, for a pull request
+    stacked on another branch, that branch (the event's base commit when the branch is gone, then
+    `origin/main`)."""
+    head = (request.get("head") or {}).get("sha") or ""
+    if not FULL_OID.fullmatch(head) or head not in checkout_commits():
+        return None
+    target = (request.get("base") or {}).get("ref") or BASE_BRANCH.removeprefix("origin/")
+    candidates = [BASE_BRANCH]
+    if target != BASE_BRANCH.removeprefix("origin/"):
+        if explicit_base and not FULL_OID.fullmatch(explicit_base):
+            raise BaseError("--base must be a full commit OID")
+        candidates = [f"origin/{target}", explicit_base or "", BASE_BRANCH]
+    for candidate in candidates:
+        if candidate and is_commit(candidate):
+            base = merge_base(head, candidate)
+            if base:
+                return base, head
+    raise BaseError(f"cannot resolve the merge-base of {head} and {', '.join(filter(None, candidates))}; "
+                    "run `git fetch origin`")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("--base", help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD)")
+    parser.add_argument("--base", help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD); with a pull request\n"
+                        "head in the event, the base is that head's own merge-base and this names only the\n"
+                        "branch a stacked pull request is for")
     parser.add_argument("--event-file", type=Path)
     arguments = parser.parse_args()
-    reference = resolve_base(ROOT, arguments.base)
-    print(f"check-test-growth: base {reference}")
-    allowances, unread = statements(body_lines(arguments.event_file), ALLOWANCE_LABEL)
+    request = pull_request(arguments.event_file)
+    own = own_diff(request, arguments.base)
+    if own:
+        reference, head = own[0], CommitTree(own[1], ROOT)
+        print(f"check-test-growth: base {reference} head {own[1]}")
+    else:
+        reference, head = resolve_base(ROOT, arguments.base), WorkingTree()
+        print(f"check-test-growth: base {reference}")
+    allowances, unread = statements((request.get("body") or "").splitlines(), ALLOWANCE_LABEL)
     for line in unread:
         print(f"check-test-growth: allows nothing: {line!r}", file=sys.stderr)
-    if check_growth(tree_test_lines(CommitTree(reference)), tree_test_lines(WorkingTree()), allowances):
+    if check_growth(tree_test_lines(CommitTree(reference)), tree_test_lines(head), allowances):
         return 1
     print("check-test-growth: passed")
     return 0

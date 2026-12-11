@@ -1,4 +1,4 @@
-//! The program that builds an avatar's package (ADR 0166, slice 9b): the `soyeht` command line in
+//! The program that builds an avatar's package (ADR 0166, slice 9b): `soyeht-avatar-build` in
 //! the shipped engine, and a stand-in in a test (`Hooks::avatar_builder`).
 
 use soyeht_protocol::AvatarPackageFile;

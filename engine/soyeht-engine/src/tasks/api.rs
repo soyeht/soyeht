@@ -331,6 +331,15 @@ impl Core {
         let current = task(&self.store, &params.workspace_id, &params.task_id)?;
         self.authorize_task_read(&actor, &current)?;
         self.authorize_executor(&actor, &current, raw)?;
+        // What a task must not change and how it is verified are what the executor's work is
+        // judged by: the executor does not write its own.
+        if actor.role == Role::Agent
+            && (params.how_to_verify.is_some() || params.must_not_change.is_some())
+        {
+            return Err(errors::forbidden_role(
+                "An executor cannot change how its task is verified or what it must not change",
+            ));
+        }
         if let Some(dependencies) = &params.dependencies {
             validate_dependencies(
                 &self.store,

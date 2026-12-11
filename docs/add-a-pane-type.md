@@ -49,7 +49,7 @@ In `contracts/protocol.json`:
    each new method and event. The Rust, Swift and TypeScript tests all read it.
 6. Run `uv run python contracts/generate.py`, and commit the generated files with the source
    (`engine/soyeht-protocol/src/generated.rs`, `contracts/swift/...`,
-   `contracts/typescript/src/...`, `apps/shared/Sources/SoyehtClient/Generated.swift`).
+   `contracts/typescript/src/...`, `apps/shared/Sources/SoyehtTheme/Generated.swift`).
    Use `method::*`, `event::*` and `limits::*` in Rust, and `RequestMethod`, `EventName` and
    `ProtocolLimits` in Swift. `scripts/check_wire_names.py` fails on a hand-typed name.
 

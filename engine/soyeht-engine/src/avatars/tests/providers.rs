@@ -218,3 +218,35 @@ fn an_agent_and_a_chief_have_none_of_the_provider_calls_and_a_device_has_all() {
         rig.call_as(&device, method, params.clone()).unwrap();
     }
 }
+
+#[test]
+fn an_address_too_long_for_the_list_of_hosts_stores_no_key_and_the_list_still_answers() {
+    let mut rig = Rig::new();
+    let long = format!(
+        "https://{}.example.com/v1",
+        "a".repeat(limits::AVATAR_IMAGE_TEXT_CHARS)
+    );
+    let refused = rig.call(
+        "avatar.provider.key.set",
+        json!({"providerId": CLOUD, "endpoint": long, "key": KEY}),
+    );
+    assert_eq!(kind(&refused), ErrorKind::InvalidParams);
+    assert!(files_holding(&rig.directory, KEY).is_empty());
+    // The one at the limit is stored and listed, and a list that fits the contract is answered.
+    let fits = format!(
+        "https://{}.example.com/v1",
+        "a".repeat(limits::AVATAR_IMAGE_TEXT_CHARS - ".example.com:443".len())
+    );
+    rig.call(
+        "avatar.provider.key.set",
+        json!({"providerId": CLOUD, "endpoint": fits, "key": KEY}),
+    )
+    .unwrap();
+    assert_eq!(
+        provider_of(&mut rig, CLOUD)["keyHosts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

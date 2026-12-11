@@ -116,7 +116,7 @@ def _plist(path, key, variable):
 
 
 XCODE_PROJECTS = ("apps/mac/SoyehtMac.xcodeproj/project.pbxproj", "apps/ios/SoyehtPhone.xcodeproj/project.pbxproj")
-INFO_PLISTS = ("apps/mac/Resources/Info.plist", "apps/ios/Info.plist")
+INFO_PLISTS = ("apps/mac/Resources/Info.plist", "apps/ios/Info.plist", "apps/ios/WatchInfo.plist")
 
 PLACES = (
     _cargo_workspace("engine/Cargo.toml"),

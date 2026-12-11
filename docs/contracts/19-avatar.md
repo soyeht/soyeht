@@ -215,7 +215,7 @@ result with the avatar.
 `failed` when it is another. A `failed` build has `failure`, a stable kind and never a message: the program's own `missing_frame`,
 `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`,
 `out_not_empty`, `model_missing`, `model_checksum`,
-`model_download`, `package`, `picture`, `runtime`, `unsupported` (no ONNX Runtime is pinned for the system) and `io` (`soyeht_avatar_build::Error::KINDS`), and the
+`model_download`, `package`, `picture`, `runtime`, `unsupported` (no ONNX Runtime is pinned for the system) and `io` (`programFailures` of `x-avatarBuild`), and the
 engine's `build_program_missing`, `build_failed` (anything else the program says), `timed_out` and
 `interrupted`. A package whose read-back or hash does not check out is `package`. A `ready` build has `packageHash` and `files`.
 
@@ -234,8 +234,9 @@ avatar when it is deleted.
   folder and a person starts the engine's build). `framesFolder` is an absolute path that is a folder, or
   `invalid_params`; an unknown avatar is `not_found`; a build while any build is running (the engine builds one avatar at a time) is
   `pane_busy`, as is `avatar.delete` of the avatar being built. The build runs as a background job of its own, never under the Core lock, in the
-  `soyeht` program that is next to the engine (a program that is not there fails the build with
-  `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds.
+  `soyeht-avatar-build` program that is next to the engine (a program that is not there fails the build with
+  `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds. There is no
+  cancel: a build that hangs keeps the slot, and blocks deleting its avatar, until that deadline.
   The result and the end of the build are `avatar.changed` events; a build can be started again whatever
   its state but `building`, and a build that starts removes the package of the one before, so a build that fails leaves
   none.
@@ -449,7 +450,9 @@ defaults filled in.
   (`endpoint`, else the entry's own): a call for another address does not find it. `key` is printable characters with
   no space, quote or backslash, at most `avatarImageKeyChars`; an empty or longer one, a provider that takes no key
   (`needsKey` false), an unknown provider (`not_found`) and an address the catalogue refuses (a cloud provider is
-  reached over https; no user name, password, query or fragment) are `invalid_params`. The reply is the provider as
+  reached over https; no user name, password, query or fragment, and a `host:port` of at most `avatarImageTextChars`, the
+  length of a `keyHosts` item) are `invalid_params`. A failure of the vault's files is `internal_error`, saying the key
+  "could not be saved" (or removed), and the log names its kind. The reply is the provider as
   `avatar.providers` lists it, now with `keySet` true: **the key is never echoed**. Setting a key again replaces it.
 - `avatar.provider.key.clear {providerId, endpoint?}` -> `{provider}`: forgets the key at that address, or every key of
   the provider when `endpoint` is absent. Clearing what is not there is not an error. A key of an entry that has left
