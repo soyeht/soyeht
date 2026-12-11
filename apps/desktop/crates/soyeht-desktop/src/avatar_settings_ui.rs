@@ -99,7 +99,9 @@ pub(crate) fn open(wb: &mut Workbench, workspace_id: &str, cx: &mut Context<Work
     let effects = wb.state.open_avatar_settings(workspace_id, &choices(wb));
     wb.run_effects(effects);
     let ui = sheet_ui(wb, cx);
-    wb.field_request = Some(ui.name.focus_handle(cx));
+    // The name field is drawn only once an avatar is chosen, so the window holds the keyboard
+    // until a field is clicked: Escape then reaches the window's key handler.
+    wb.field_request = Some(wb.focus.clone());
     wb.avatar_ui = Some(ui);
     find_faces(wb, cx);
     cx.notify();
