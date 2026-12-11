@@ -317,3 +317,59 @@ private func wire(_ entry: JsonValue) throws -> [String: Any] {
   hello.kind = "ping"
   #expect(throws: WatchRelayError.unsupportedVersion) { try WatchMessage(envelope: hello) }
 }
+
+@Test func theSentencesOfAReplyPlayAsTheVectorSays() throws {
+  for entry in ContractVector.cases(try vector(), "playback") {
+    var queue = WatchPlaybackQueue()
+    for step in try need(entry["steps"].array, "steps") {
+      if let n = step["announce"].int {
+        queue.announce(n: n, text: "sentence \(n)", hasAudio: try need(step["audio"].bool, "audio"))
+      } else if let n = step["complete"].int {
+        queue.complete(n: n, audio: Data([UInt8(n)]))
+      } else if let n = step["drop"].int {
+        queue.drop(n: n)
+      } else if let n = step["finished"].int {
+        queue.finished(n)
+      } else if let n = step["stop"].int {
+        #expect(queue.stop(upTo: n) == step["stopsPlaying"].bool, "\(entry["name"].string ?? "")")
+      } else {
+        let action = queue.next()
+        let wanted = step["next"]
+        switch action {
+        case .play(let n, _, _)?: #expect(wanted["play"].int == n, "\(entry["name"].string ?? "")")
+        case .resolve(let n)?: #expect(wanted["resolve"].int == n, "\(entry["name"].string ?? "")")
+        case nil: #expect(wanted == .null, "\(entry["name"].string ?? "")")
+        }
+      }
+    }
+  }
+}
+
+@Test func theFaceAndTheLineFollowTheStateAsTheVectorSays() throws {
+  let all = try vector()
+  for entry in ContractVector.cases(all, "moods") {
+    let mood = WatchWording.mood(
+      inputOpen: try need(entry["inputOpen"].bool, "input"),
+      speaking: try need(entry["speaking"].bool, "speaking"),
+      working: try need(entry["working"].bool, "working"))
+    #expect(mood.rawValue == entry["mood"].string)
+  }
+  for entry in ContractVector.cases(all, "lines") {
+    let name = try need(entry["connection"].string, "connection")
+    let connection: WatchConnection =
+      switch name {
+      case "ready": .ready
+      case "connecting": .connecting
+      case "phoneUnreachable": .phoneUnreachable
+      default: .versionMismatch(phoneIsOlder: name.hasSuffix("phoneOlder"))
+      }
+    let engine: WatchEngineStatus =
+      switch try need(entry["engine"].string, "engine") {
+      case "online": .online
+      case "offline": .offline
+      case "unpaired": .unpaired
+      case let other: .other(other)
+      }
+    #expect(WatchWording.line(connection: connection, engine: engine) == entry["line"].string)
+  }
+}

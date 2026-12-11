@@ -10022,6 +10022,78 @@ pub mod event {
     pub const AVATAR_MODELS_CHANGED: &str = "avatar.models.changed";
     pub const AVATAR_MODELS_PROGRESS: &str = "avatar.models.progress";
 }
+pub mod avatar_build {
+    pub const STATE_NONE: &str = "none";
+    pub const STATE_BUILDING: &str = "building";
+    pub const STATE_READY: &str = "ready";
+    pub const STATE_FAILED: &str = "failed";
+    /// The states of a build, in the order the contract lists them.
+    pub const STATES: [&str; 4] = ["none", "building", "ready", "failed"];
+    /// The kinds the program that builds reports.
+    pub const PROGRAM_FAILURES: [&str; 16] = [
+        "missing_frame",
+        "frame_size",
+        "no_face",
+        "face_too_small",
+        "face_too_large",
+        "lips_outside",
+        "face_near_edge",
+        "out_not_empty",
+        "model_missing",
+        "model_checksum",
+        "model_download",
+        "package",
+        "picture",
+        "runtime",
+        "unsupported",
+        "io",
+    ];
+    /// The kinds the engine itself finds.
+    pub const ENGINE_FAILURES: [&str; 4] = [
+        "build_program_missing",
+        "build_failed",
+        "timed_out",
+        "interrupted",
+    ];
+    /// The kinds the making of the frames adds: the provider's and the picture's.
+    pub const FRAME_FAILURES: [&str; 6] = [
+        "provider_unknown",
+        "provider_settings",
+        "provider_key",
+        "provider_unreachable",
+        "provider_failed",
+        "picture_size",
+    ];
+    /// Every kind a failed build may have.
+    pub const FAILURES: [&str; 26] = [
+        "missing_frame",
+        "frame_size",
+        "no_face",
+        "face_too_small",
+        "face_too_large",
+        "lips_outside",
+        "face_near_edge",
+        "out_not_empty",
+        "model_missing",
+        "model_checksum",
+        "model_download",
+        "package",
+        "picture",
+        "runtime",
+        "unsupported",
+        "io",
+        "build_program_missing",
+        "build_failed",
+        "timed_out",
+        "interrupted",
+        "provider_unknown",
+        "provider_settings",
+        "provider_key",
+        "provider_unreachable",
+        "provider_failed",
+        "picture_size",
+    ];
+}
 
 pub fn error_code(kind: &ErrorKind) -> i64 {
     match kind {

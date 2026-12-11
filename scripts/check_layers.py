@@ -146,6 +146,8 @@ LAYERS: dict[str, set[str]] = {
         "soyeht-voice-audio",
         "soyeht-voice-models",
         "soyeht-voice-providers",
+        # The ONNX Runtime row of the Voice panel: its state, install and removal (ADR 0166, section 8).
+        "soyeht-onnx-runtime",
     },
     # Layer 8: the Android app's core (ADR 0134), its own workspace. It reuses the desktop client's
     # connection and replica and holds no rule of its own.

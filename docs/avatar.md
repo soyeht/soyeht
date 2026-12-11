@@ -14,13 +14,15 @@ no screen yet.
 
 | | Mac, iPhone and iPad | Windows and Linux |
 | --- | --- | --- |
-| The avatar screen: add a picture, give a workspace an avatar, choose its agent, hearing, voice and persona, test the voice | Yes | Not yet |
-| The avatar pane of a workspace that has an avatar: stage, microphone and read-aloud buttons, then the agent's conversation | Yes | Not yet |
-| Talking to the avatar (the voice conversation) | Yes | Not yet |
-| Reading replies aloud | Yes | Not yet |
-| An Install button for the hearing and voice models of that screen (Nemotron, Kokoro) | Yes | Not yet |
-| An install screen for the turn-taking models (Silero VAD, Smart Turn) | Not yet | Not yet |
-| A screen to add a cloud speech provider or to enter its key | Not yet | Not yet |
+| The avatar screen: add a picture, give a workspace an avatar, choose its agent, hearing, voice and persona, test the voice | Yes | Yes (the sliders button of the avatar pane, or "Avatar of This Workspace" in the "Open a pane" menu of the top bar) |
+| The avatar pane of a workspace that has an avatar: stage, microphone and read-aloud buttons, then the agent's conversation | Yes | Yes |
+| Talking to the avatar (the voice conversation) | Yes | Yes (half duplex) |
+| Reading replies aloud | Yes | Yes |
+| An Install button for the hearing and voice models of that screen (Nemotron, Kokoro) | Yes | Not on that screen: Preferences, Voice installs Whisper, Kokoro, Silero VAD and Smart Turn, and the screen says so beside a model that is not ready |
+| An install screen for the turn-taking models (Silero VAD, Smart Turn) | Not yet | Yes (Preferences, Voice) |
+| A screen to add a cloud speech provider or to enter its key | Not yet | Yes (Preferences, Voice, Cloud providers) |
+| A line under the stage that says what to do when the voice cannot start (microphone refused or missing, a missing system library, the voice runtime missing from the computer), with a button to open the page of settings where Windows has one | Yes, for the microphone | Yes, with no terminal |
+| A model download that fails | Not applicable | Said on the model's card in Preferences, Voice (what failed and what to check), with a Retry |
 | Making the face on the engine's computer from the picture (the "Face" section of the avatar screen: install the face models, choose an image service and give its key, press "Make the face" or "Try again") | Yes | Yes |
 | Drawing the avatar's speaking face from its picture | Not yet | Not yet |
 
@@ -78,8 +80,9 @@ same as typing it, and the agent's replies appear in the same conversation.
 
 - **Talk by voice** (the microphone button): the avatar listens until you press the button again
   ("End the voice conversation"). The microphone is open the whole time, not while you hold a key.
-  The system asks for microphone and speech recognition permission the first time. If it is refused,
-  or there is no microphone, the button stays off and a line under the stage says why.
+  The system asks for microphone and speech recognition permission the first time (on Windows and Linux, the
+  microphone's own switch in the system's settings). If it is refused,
+  or there is no microphone, the button stays off and a line under the stage says why and where to fix it.
 - **Read replies aloud** (the speaker button), with the voice conversation off: the avatar reads the
   agent's replies and listens to nothing, so no microphone permission is asked. The choice is kept
   per workspace on this device. A stage that is not on screen (its tab is behind another) reads
@@ -164,16 +167,30 @@ there, the stage shows the "no picture" line above.
 - **Mac, iPhone and iPad:** the voice conversation is full-duplex: you can talk over the avatar through
   the speaker, because the audio session uses the system's voice processing (echo cancellation).
   Hearing is Apple speech or Nemotron, and voices are the system's or Kokoro (English).
-- **Windows and Linux:** there is no avatar pane and no audio in the app yet. What is shared is the
-  rules: the turn machine and the speech text pass the same vector files as the Apple clients
-  (`apps/desktop/crates/soyeht-voice`), and the avatar's stage view exists in the desktop code, but no window shows
-  it yet. [ADR 0166](adr/0166-a-workspace-is-a-project-with-one-avatar-agent.md) decides
-  that the voice there will be half-duplex at launch: the microphone is not heard while the avatar
-  speaks, and a key or a click interrupts it, so headphones are best. It also plans a local or
-  cloud service for hearing. These are decisions and not features you can use yet.
+- **Windows and Linux:** the avatar pane has the same two buttons, and the voice conversation is half-duplex
+  ([ADR 0166](adr/0166-a-workspace-is-a-project-with-one-avatar-agent.md)): the microphone is not heard while the
+  avatar speaks, and a key or a click interrupts it, so headphones are best. The models are installed in
+  Preferences, Voice (Whisper for hearing, Kokoro for the voice, Silero VAD and Smart Turn), one Install button
+  each, and run on your computer. When the voice cannot start, the line under the stage says what to do, with no
+  terminal:
+  - **Windows keeps the microphone from Soyeht:** it names Settings > Privacy & security > Microphone, with its two
+    switches (Microphone access, Let desktop apps access your microphone), and a button opens that page.
+  - **No microphone:** it says to plug one in or turn it on (Windows: Settings > System > Sound > Input, with a
+    button; Linux: Input in your sound settings).
+  - **Linux cannot open the microphone:** it says to check that PipeWire or PulseAudio is running and that your
+    session may use audio (on a system with no login session, that your account may need to be in the audio group).
+  - **Windows may lack a recent Visual C++ runtime:** the models cannot load, and it names the Microsoft Visual C++
+    Redistributable, with Microsoft's own address and a button to open it.
+  - **A download that fails** says whether the computer is offline, the server refused or the disk is full, and the
+    model's card offers Retry.
+  - **Linux without the sound library:** the `.deb` installs it; the AppImage says which package to install for your
+    distribution and does not start (`libasound2t64`, `alsa-lib`).
 - **Portuguese voice on your own computer:** the Kokoro voice speaks English only, because its
   other languages need a phonemizer that is under a copyleft licence the project does not ship (ADR 0149,
   ADR 0166). Until a replacement exists, a Portuguese avatar speaks with the system's voices (on
   Apple) or with a cloud voice you add. ADR 0166 assumes that Windows and Linux do not need local
   Portuguese speech at launch.
-- **Apple Watch:** there is no watch app in this version. See [PRIVACY.md](../PRIVACY.md).
+- **Apple Watch:** the watch app shows the face of a workspace's avatar, speaks its replies in the avatar's own
+  voice (rendered on the iPhone) and takes your answer through the watch's text input, a stop and a tap. It needs the
+  iPhone app near and paired, and it has no microphone of its own ([contract 21](contracts/21-watch-relay.md),
+  [PRIVACY.md](../PRIVACY.md)). How it looks and runs on a real watch is not yet checked.

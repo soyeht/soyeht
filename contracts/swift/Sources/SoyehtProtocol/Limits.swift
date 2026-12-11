@@ -170,6 +170,12 @@ public enum ProtocolLimits {
     public static let projectNameChars = 128
     /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
     public static let projectFolderNameChars = 48
+    /// How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.
+    public static let taskExternalRetries = 2
+    /// How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.
+    public static let taskExternalRetryDelaySec = 30
+    /// How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.
+    public static let taskFeedbackDeliveries = 3
 }
 
 public enum ProtocolVersion {

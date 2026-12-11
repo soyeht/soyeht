@@ -17,11 +17,20 @@ private func influence(_ p: (Double, Double), _ r: AvatarRegion) -> Double {
 }
 
 extension AvatarWarp {
+  /// The sine and cosine of the head's turn in a pose: the same for every point of a frame, so a
+  /// caller that reads many points makes them once.
+  static func turn(of pose: AvatarPose) -> (sin: Double, cos: Double) {
+    let radians = pose.rot * (Double.pi / 180.0)
+    return (Foundation.sin(radians), Foundation.cos(radians))
+  }
+
   /// Where the picture is read from to draw the point `(x, y)` of the canvas, with this pose:
   /// the point displaced by the head, the face, the brows, the jaw, the cheeks and the chest, and
   /// the zoom. The point it returns can lie outside the canvas (near an edge, with the head turned
   /// or the zoom in): the reader clamps it to the picture when it samples.
-  func sourcePoint(pose: AvatarPose, x: Double, y: Double) -> (x: Double, y: Double) {
+  func sourcePoint(
+    pose: AvatarPose, turn: (sin: Double, cos: Double)? = nil, x: Double, y: Double
+  ) -> (x: Double, y: Double) {
     let zoom = avatarMax(pose.zoom, 1e-6)
     let p = (
       (x - zoomCenter[0]) / zoom + zoomCenter[0], (y - zoomCenter[1]) / zoom + zoomCenter[1]
@@ -29,8 +38,7 @@ extension AvatarWarp {
     // The head rotates about the neck; its influence fades over the neck, so the collar stays.
     let head = influence(p, self.head) * (1.0 - smoothstep(headFade[0], headFade[1], p.1))
     let (hx, hy) = (p.0 - pivot[0], p.1 - pivot[1])
-    let radians = pose.rot * (Double.pi / 180.0)
-    let (sin, cos) = (Foundation.sin(radians), Foundation.cos(radians))
+    let (sin, cos) = turn ?? Self.turn(of: pose)
     let rotated = (cos * hx - sin * hy, sin * hx + cos * hy)
     var d = (
       head * (rotated.0 - hx + pose.headX), head * (rotated.1 - hy + pose.headY)

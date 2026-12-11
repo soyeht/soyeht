@@ -22,7 +22,7 @@ use crate::ports::{
 };
 use crate::vault::ProviderKeyVault;
 use soyeht_platform::log;
-use soyeht_voice::{SpeechRecognizing, SpeechSynthesizing};
+use soyeht_voice::{Help, SpeechRecognizing, SpeechSynthesizing};
 use soyeht_voice_models::catalogue::PinnedModel;
 use soyeht_voice_models::speech_catalogue::{KOKORO, WHISPER_SMALL};
 use soyeht_voice_models::{
@@ -39,6 +39,8 @@ pub enum ProviderError {
     NotInstalled,
     /// The runtime the local models need is not installed or will not load.
     Runtime,
+    /// The runtime needs a system library that this computer does not have.
+    RuntimeLibrary,
     /// The model would not load.
     Model(SpeechModelError),
     /// The provider's configuration or key is not usable now, with the reason in words.
@@ -48,11 +50,21 @@ pub enum ProviderError {
 }
 
 impl ProviderError {
+    /// What the person can do about it, when there is something.
+    pub fn help(&self) -> Option<Help> {
+        match self {
+            Self::RuntimeLibrary => Some(Help::RuntimeLibrary),
+            Self::Model(error) => error.help(),
+            _ => None,
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
             Self::NotInstalled => "not_installed",
             Self::Runtime => "runtime",
+            Self::RuntimeLibrary => "runtime_library",
             Self::Model(_) => "model",
             Self::Unavailable(_) => "unavailable",
             Self::NoVoice => "no_voice",
@@ -68,6 +80,7 @@ impl std::fmt::Display for ProviderError {
             Self::Runtime => {
                 formatter.write_str("The ONNX Runtime is not installed, or cannot be loaded.")
             }
+            Self::RuntimeLibrary => Help::RuntimeLibrary.fmt(formatter),
             Self::Model(error) => error.fmt(formatter),
             Self::Unavailable(reason) => formatter.write_str(reason),
             Self::NoVoice => formatter.write_str("No voice is available for this language."),
@@ -257,6 +270,12 @@ impl VoiceCatalogue {
         installed
     }
 
+    /// Lets go of every model that is loaded: the removal of the runtime they run on needs it (a library
+    /// that is in use cannot be removed on Windows).
+    pub fn release(&self) {
+        *self.loaded.lock().unwrap_or_else(PoisonError::into_inner) = Loaded::default();
+    }
+
     /// Takes the model off the disk. The runtime stays: it is `soyeht-onnx-runtime`'s, in a folder
     /// the avatar build reads too, and nothing in this catalogue knows what else needs it.
     pub fn remove(&self, model: &PinnedModel) -> std::io::Result<()> {
@@ -285,6 +304,7 @@ impl VoiceCatalogue {
         log::failure("voice.model_load_failed", &error);
         match error {
             SpeechModelError::Runtime => ProviderError::Runtime,
+            SpeechModelError::RuntimeLibrary => ProviderError::RuntimeLibrary,
             other => ProviderError::Model(other),
         }
     }
@@ -382,6 +402,7 @@ mod tests {
     use crate::descriptor::CloudPayload;
     use crate::vault::memory::MemoryKeyVault;
     use crate::wav;
+    use soyeht_voice::System;
     use soyeht_voice::{CancelToken, RecognitionSink, SpeechEvent, SpeechSession};
     use soyeht_voice_models::catalogue::SILERO_VAD;
     use std::time::Duration;
@@ -635,5 +656,26 @@ mod tests {
         assert!(!store.is_installed(&SILERO_VAD));
         assert!(runtime.exists());
         drop(std::fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn a_model_that_cannot_load_for_a_missing_system_library_is_the_providers_own_failure_with_its_help()
+     {
+        let error = VoiceCatalogue::model_error(SpeechModelError::RuntimeLibrary);
+        assert_eq!(error, ProviderError::RuntimeLibrary);
+        assert_eq!(error.help(), Some(Help::RuntimeLibrary));
+        assert_eq!(
+            error.to_string(),
+            Help::RuntimeLibrary.text(System::current())
+        );
+        // The general failures keep the general words and no help.
+        let general = VoiceCatalogue::model_error(SpeechModelError::Runtime);
+        assert_eq!(
+            (general.clone(), general.help()),
+            (ProviderError::Runtime, None)
+        );
+        let other = VoiceCatalogue::model_error(SpeechModelError::Load);
+        assert_eq!(other, ProviderError::Model(SpeechModelError::Load));
+        assert_eq!(other.help(), None);
     }
 }

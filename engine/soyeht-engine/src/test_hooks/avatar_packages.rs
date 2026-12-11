@@ -135,6 +135,7 @@ impl AvatarBuilder for StandInBuilder {
             .collect())
     }
 
+    /// Nothing is fetched, so no step is told: what is installed is as it was.
     fn install_models(
         &self,
         data: &Path,

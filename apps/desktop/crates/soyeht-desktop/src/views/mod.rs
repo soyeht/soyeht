@@ -41,6 +41,7 @@ mod prefs_skills;
 mod prefs_usage;
 mod prefs_voice;
 mod prefs_voice_cloud;
+mod prefs_voice_runtime;
 mod prelude;
 mod presentation;
 mod rail;

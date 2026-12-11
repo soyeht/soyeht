@@ -4,6 +4,7 @@ mod args;
 mod avatar_commands;
 mod avatar_program;
 mod commands;
+mod connect_commands;
 mod crash_commands;
 mod diagnostics_commands;
 mod editor_commands;
@@ -24,6 +25,8 @@ use std::path::PathBuf;
 enum Output {
     Json(Value),
     Text(String),
+    /// Nothing more to print: the command wrote what it had to, and this is its exit status.
+    Exit(i32),
 }
 
 /// The product version of this program, from the one place that holds it (`CARGO_PKG_VERSION`).
@@ -70,6 +73,9 @@ fn run() -> Result<Output> {
     match args.first().map(String::as_str) {
         Some("service") => {
             return service_commands::execute(profile, directory, &args[1..]).map(Output::Json);
+        }
+        Some("connect") => {
+            return connect_commands::execute(profile, directory, &args[1..]).map(Output::Exit);
         }
         Some("uninstall") => {
             return uninstall_commands::execute(profile, directory, &args[1..]).map(Output::Json);
@@ -119,6 +125,7 @@ fn main() {
     let printed = run().and_then(|output| match output {
         Output::Json(value) => serde_json::to_string_pretty(&value).map_err(Error::from),
         Output::Text(text) => Ok(text.trim_end().to_owned()),
+        Output::Exit(status) => std::process::exit(status),
     });
     match printed {
         Ok(output) => println!("{output}"),

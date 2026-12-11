@@ -71,6 +71,8 @@ public final class EngineClient {
   public var problem: String?
   /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
   @ObservationIgnored var quietFailures = 0
+  /// The reads of a pane that wait for one another (`refresh(onPane:coalescing:)`).
+  @ObservationIgnored let readFlights = ReadFlights()
   var backgroundLoads: [BackgroundLoad: BackgroundLoadRecord] = [:]
   public internal(set) var selectedPaneId: String?
   @ObservationIgnored lazy var terminalPresenters = TerminalPresenters(control: self)
@@ -268,16 +270,19 @@ public final class EngineClient {
       try credential.map {
         try $0.hello(challenge: first["params"].decoded(AuthChallengeEvent.self))
       } ?? (.mac(capabilities: webHost == nil || webHostRefused ? nil : [.web_host]), nil)
-    let welcome = try await request(.hello, .encoded(hello)).decoded(Welcome.self)
+    let welcome = try await request(.hello, .encoded(hello), lane: .priority).decoded(Welcome.self)
     try verification?.check(welcome)
     try ProtocolVersion.require(welcome.protocolVersion)
     guard welcome.role == (pairedDevice ? .human_device : .human_local) else {
       throw ClientFailure.invalidFrame
     }
     recordWelcome(welcome, client: hello.client, deviceId: credential?.deviceId)
-    _ = try await request(.stateSnapshot, .object([:]))
+    // The session's own requests go in the priority lane: a line full of loads nobody asked for
+    // must not fail the connection (ADR 0173).
+    _ = try await request(.stateSnapshot, .object([:]), lane: .priority)
     try await loadPreferredHarness()
-    _ = try await request(.eventsSubscribe, .object(["since": .string(String(cursor))]))
+    _ = try await request(
+      .eventsSubscribe, .object(["since": .string(String(cursor))]), lane: .priority)
     try await loadUsage()
     try await avatars.load(from: self)
     await avatarFace.load(from: self)
@@ -289,19 +294,19 @@ public final class EngineClient {
   }
   func request(
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,
-    attachments: [WebHostAttachment] = []
+    lane: RequestLane = .normal, attachments: [WebHostAttachment] = []
   ) async throws -> JsonValue {
     try await requestResponse(
-      method, params, timeoutSeconds: timeoutSeconds, attachments: attachments
+      method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments
     ).value
   }
   func requestResponse(
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,
-    attachments: [WebHostAttachment] = []
+    lane requested: RequestLane = .normal, attachments: [WebHostAttachment] = []
   ) async throws -> EngineResponse {
     if let stubbed = try await stubbedResponse(method, params) { return stubbed }
     // A request given longer than the usual wait can hold its place for long: it is not counted.
-    let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : .normal
+    let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
     return try await channel.response(
       method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
   }
@@ -591,8 +596,11 @@ public final class EngineClient {
     guard isTerminal(pane) else { return }
     terminalsWithDroppedOutput.remove(pane)
     replayGate.expectReplay(of: pane)
+    // One subscribe at a time (`replayGate`), and the stream is what the screen shows: it does
+    // not wait in the line of loads.
     _ = try await request(
-      .paneStreamSubscribe, .object(["paneId": .string(pane), "from": .string("tail")]))
+      .paneStreamSubscribe, .object(["paneId": .string(pane), "from": .string("tail")]),
+      lane: .priority)
     if terminalStreams.contains(pane) { await replayGate.awaitReplayEnd(of: pane, turn: turn) }
   }
   public func refreshTerminal() {

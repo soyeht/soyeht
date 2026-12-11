@@ -337,6 +337,72 @@ fn undeclared_contract_drift_returns_the_same_attempt_with_a_review_prompt() {
 }
 
 #[test]
+fn an_executor_cannot_rewrite_how_its_task_is_judged() {
+    let mut lifecycle = TaskLifecycleRig::new();
+    let task = lifecycle.create_and_reserve("Judged by others", "reserve-judged");
+    for (field, text) in [
+        ("mustNotChange", "Nothing at all"),
+        ("howToVerify", "It compiles"),
+    ] {
+        let refused = lifecycle.executor_request(
+            "task.update",
+            &task,
+            json!({"version":task.version, field:text}),
+            &format!("rewrite-{field}"),
+        );
+        assert_eq!(
+            refused["error"]["data"]["kind"], "forbidden_role",
+            "{refused}"
+        );
+    }
+    let shown = lifecycle.human.call(
+        "task.show",
+        json!({"workspaceId":lifecycle.workspace,"taskId":task.task_id}),
+    );
+    assert_eq!(shown["task"]["mustNotChange"], "Keep behavior");
+    let renamed = lifecycle.executor_request(
+        "task.update",
+        &task,
+        json!({"version":task.version,"title":"Renamed by its executor"}),
+        "rename-own-task",
+    );
+    assert_eq!(
+        renamed["result"]["task"]["title"],
+        "Renamed by its executor"
+    );
+}
+
+#[test]
+fn a_reviewer_that_writes_a_sentence_before_its_findings_still_approves() {
+    let mut lifecycle = TaskLifecycleRig::new();
+    let task = lifecycle.create_and_reserve("narrate before findings", "reserve-narration");
+    lifecycle.request_review_and_complete(&task, "Narrated", "narrated");
+
+    let shown = lifecycle.wait_task_state(&task.task_id, "completed");
+    assert_eq!(shown["task"]["summary"], "Narrated");
+    let resolved = lifecycle.wait_review_stage(&task, ReviewStage::Resolved);
+    assert_eq!(resolved.payload["decision"]["approved"], true);
+    assert_eq!(resolved.payload["findings"][0]["label"], "equivalent");
+}
+
+#[test]
+fn a_diff_larger_than_the_reviewer_prompt_is_cut_and_the_review_still_runs() {
+    let mut lifecycle = TaskLifecycleRig::new();
+    let task = lifecycle.create_and_reserve("Large diff", "reserve-large-diff");
+    let padding = "    let padding = value + 1; // lines the reviewer prompt cannot hold\n"
+        .repeat(3 * soyeht_protocol::limits::PROMPT_BYTES / 64);
+    fs::write(
+        lifecycle.repository.join("src/lib.rs"),
+        format!("pub fn calculate(value: u32) -> u32 {{\n{padding}    value + 2\n}}\n"),
+    )
+    .unwrap();
+    lifecycle.request_review_and_complete(&task, "Large", "large");
+
+    let shown = lifecycle.wait_task_state(&task.task_id, "completed");
+    assert_eq!(shown["task"]["summary"], "Large");
+}
+
+#[test]
 fn review_proposal_and_reviewer_turn_survive_an_engine_restart() {
     let mut lifecycle = TaskLifecycleRig::new();
     let task = lifecycle.create_and_reserve("Restart review", "reserve-restart-review");

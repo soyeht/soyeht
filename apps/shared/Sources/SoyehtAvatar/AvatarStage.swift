@@ -251,6 +251,9 @@ public final class AvatarStageModel {
   private(set) var failure: AvatarPackageErrorKind?
   /// Reduce Motion is on: one still picture per state, no loop of frames.
   var reducesMotion = false
+  /// The host holds the face still (a watch that cannot reach its phone): one picture of the
+  /// state, as with Reduce Motion, and the frames start again when it lets go.
+  public var holdsStill = false
 
   /// What a view shows in place of the avatar when the package did not load: the kind of the
   /// refusal and no path. `nil` while it is loading or drawn.
@@ -339,7 +342,7 @@ public final class AvatarStageModel {
       let state = state
       let interval = state == .speaking ? settings.speakingInterval : settings.idleInterval
       let picture: AvatarStagePicture?
-      if reducesMotion {
+      if reducesMotion || holdsStill {
         if stillState != state || image == nil {
           stillState = state
           picture = await engine.stillFrame(state: state)
@@ -358,7 +361,7 @@ public final class AvatarStageModel {
         pictureSize = picture.size
       }
       let wait =
-        reducesMotion
+        reducesMotion || holdsStill
         ? settings.stillInterval : max(interval - Self.seconds(clock.now - started), 0)
       do { try await Task.sleep(for: .seconds(wait)) } catch { return }
     }
