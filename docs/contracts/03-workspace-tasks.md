@@ -126,12 +126,19 @@ an already owned task is refused with a reason.
 - Typed blocking: `dependency` (waiting for another task; returns to
   `todo` automatically when the other closes), `missing_information`
   (waiting for you; enters the attention inbox), `external_error` (network,
-  quota; the engine retries twice with a delay, then becomes `missing_information`).
+  quota; after `taskExternalRetryDelaySec` seconds the engine prompts the executor to retry, `taskExternalRetries`
+  times, then the block becomes `missing_information`). The `task_block` tool says so.
 - CI and review feedback: when the task PR has red CI, a change request or a
   conflict, the engine delivers a message to the owning pane with a summary
   and log tail, once per fingerprint (the same error does not repeat),
-  at most 3 times per task, rearmed when CI turns green, and never over a
-  permission dialog or human draft in the pane.
+  at most `taskFeedbackDeliveries` times per task, rearmed when CI turns green, and never over a
+  permission dialog or human draft in the pane. Each message says which delivery it is ("Feedback 2 of 3"),
+  and the last says that no more will follow.
+- Tool errors. The MCP tools a pane has answer a call they refuse as a tool result with `isError: true`
+  and the cause in its text: the tool is unknown or not offered to the pane's role, the pane has no
+  task for a tool that needs one, an argument is unknown, missing or of the wrong shape (the text
+  names it), or the engine could not be reached (with the class of the failure, never a path or
+  message). A tool's description gives the numbers it works within, taken from the contract's limits.
 
 ## 7. Review and complete
 
@@ -185,7 +192,8 @@ It does not move tasks to `completed`; that belongs to the executor or you.
 ## 11. MCP tools (final names)
 
 `task_create`, `task_next`, `task_show`, `task_list` (lead and you),
-`task_update` (title/description/priority/dependencies), `task_comment`,
+`task_update` (title/description/priority/dependencies for the executor and the lead; `howToVerify` and
+`mustNotChange` too, but for the lead only, and an executor that sends them is `forbidden_role`), `task_comment`,
 `task_subitem_add`, `task_subitem_done`, `task_block {type, reason}`,
 `task_release` (return), `task_request_review`, `task_complete {summary,
 contractChanges, outOfScopeEdits}` (fields defined in the 2026-09-11 addendum),

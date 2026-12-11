@@ -34,6 +34,7 @@ soyeht-protocol.workspace = true
 soyeht-platform.workspace = true
 soyeht-avatar.workspace = true
 soyeht-avatar-raster.workspace = true
+soyeht-onnx-runtime.workspace = true
 soyeht-voice = { path = "../soyeht-voice" }
 soyeht-voice-audio = { path = "../soyeht-voice-audio" }
 soyeht-voice-models = { path = "../soyeht-voice-models" }
