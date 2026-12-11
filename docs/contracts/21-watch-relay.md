@@ -244,7 +244,8 @@ numbers are measured in W0 (section 16):
   come, and again when the watch's app becomes reachable after being away.
 - When the phone cannot answer (suspended, off, out of range) the watch's call fails: the watch shows the still face
   with "iPhone not reachable", keeps what the person typed, and tries again on the next `ping` and the person's next
-  action. It does not retry in a loop.
+  action. It does not retry in a loop. The first command the phone answers in a live session ends the still face, with
+  no change of reach for the system to report.
 - A reply the agent writes while the phone is suspended is not read aloud on the watch; the watch shows the last text
   it was given. When the phone runs again it sends the current reply's text, and the sentences of what was said while it
   was away are not replayed.
@@ -307,7 +308,14 @@ stage.
   the text input the face listened for.
 - **The face.** The stage of `SoyehtAvatar` at a side of at most `watchFaceMaxSide` and the frame intervals of
   `watchFaceIdleMs` and `watchFaceSpeakingMs`; the package is the phone's, reduced as it loads. The stage does not draw
-  while the watch is dimmed (the always-on display), and a face that cannot reach its phone is drawn still.
+  while the watch is dimmed (the always-on display), and a face that cannot reach its phone is drawn still. The
+  face is drawn at `watchFaceHeightShare` of the height of the scrolling area (it is not the whole screen), so that the
+  name of the workspace and the button to reply are in view on every size of watch, and the first lines of a question
+  too; on the smallest screens (40 mm) the question's buttons, and what is said, may need a turn of the crown. The name
+  is a line under the face, and the button at the top is an icon (a name as long as the person made it would cover the
+  clock). The watch uses a dark palette (`neoMidnightTeal`), because the system draws its clock in white. While the
+  watch is dimmed, what the person said, what the avatar said, the name of the workspace and what the agent asks (and
+  its answers) are not shown.
 - **The sound.** A sentence's WAV file plays on the watch's speaker, in the foreground, through the player's meter: the
   mouth follows its level. A sentence that could not play is said played, as one with no sound is, so the phone goes on; one the
   person stopped is not.
@@ -315,7 +323,7 @@ stage.
   not reachable, the phone does not answer, or no workspace is shown yet) stays on the screen with a button to send it
   again, and a repeat of the same text keeps its key; it does not follow the person to another workspace, and it stays through a list that is empty (a phone in a pocket) and the one that follows. When a list
   arrives and none is shown, the watch shows the workspace it showed last (kept on the watch) or else the first, and
-  sends `select` (told again on the next beat when the phone did not answer). Stop is shown while the avatar speaks or the agent works. A question's buttons are shown only
+  sends `select` (told again on the next beat when the phone did not answer, as for the workspace the person picks). Stop is shown while the avatar speaks or the agent works. A question's buttons are shown only
   when `ask` is present. The workspaces are a list to pick from.
 - **The face package.** The watch asks for the face of the shown workspace when it does not hold it, checks that the
   SHA-256 of what arrives is the id it asked for, reads the bundle with the limits of section 8 and writes each file only

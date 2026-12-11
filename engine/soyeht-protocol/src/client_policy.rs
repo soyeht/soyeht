@@ -283,6 +283,7 @@ pub const WATCH_FACE_PATH_BYTES: usize = 96;
 pub const WATCH_FACE_MAX_SIDE: u64 = 256;
 pub const WATCH_FACE_IDLE_MS: u64 = 66;
 pub const WATCH_FACE_SPEAKING_MS: u64 = 33;
+pub const WATCH_FACE_HEIGHT_SHARE: f64 = 0.6;
 pub const REMOTE_SSH_CONNECT_SECONDS: u64 = 10;
 pub const REMOTE_SSH_ALIVE_SECONDS: u64 = 15;
 pub const REMOTE_SSH_ALIVE_MISSES: u64 = 4;

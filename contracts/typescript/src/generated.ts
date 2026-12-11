@@ -920,6 +920,37 @@ export interface AgentMessageResult {
   "messageId"?: string;
 }
 
+export type AgentProblemKind = "tool_failed" | "limit_reached" | "instruction_unclear" | "environment_broken" | "other";
+
+export interface AgentReportProblemParams {
+  "kind": AgentProblemKind;
+  "text": string;
+  "idempotencyKey": Id;
+}
+
+export interface AgentReportProblemResult {
+  "attentionId": Id;
+  "message": string;
+}
+
+export type ChiefPaneMode = "agent" | "terminal" | "editor";
+
+export interface AgentPaneOpenParams {
+  "workspaceId"?: Id;
+  "mode": ChiefPaneMode;
+  "name"?: string;
+  "harness"?: Id;
+  "model"?: string;
+  "effort"?: string;
+  "permissionMode"?: Id;
+  "path"?: string;
+  "idempotencyKey": Id;
+}
+
+export interface AgentPaneOpenResult {
+  "paneId": Id;
+}
+
 export interface PermissionOption {
   "optionId": Id;
   "kind": PermissionOptionKind;
@@ -3953,6 +3984,8 @@ export interface Methods {
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
+  "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };
+  "agent.pane.open": { params: AgentPaneOpenParams; result: AgentPaneOpenResult };
   "pane.queue.list": { params: PaneQueueListParams; result: PaneQueueListResult };
   "pane.queue.remove": { params: PaneQueueRemoveParams; result: PaneQueueRemoveResult };
   "pane.cancel": { params: PaneCancelParams; result: PaneCancelResult };

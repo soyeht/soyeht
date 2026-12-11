@@ -243,6 +243,9 @@ fn role_lists_are_closed_and_the_lead_cannot_complete() {
     assert!(!agent_names.contains(&"task_dispatch".into()));
     assert!(chief_names.contains(&"task_dispatch".into()));
     assert!(chief_names.contains(&"task_list".into()));
+    // Opening a pane is the chief's: an executor has no tool for it.
+    assert!(chief_names.contains(&"open_pane".into()));
+    assert!(!agent_names.contains(&"open_pane".into()));
     assert!(!chief_names.contains(&"task_complete".into()));
     for name in ["writing_structure", "writing_variant_add"] {
         assert!(agent_names.contains(&name.into()));
@@ -324,6 +327,10 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
             json!({"prompt":"Continue","interval":5,"maxRounds":10,"stopWhen":"round_limit","enabled":true}),
         ),
         (
+            "report_problem",
+            json!({"kind":"tool_failed","text":"task_complete fails every time"}),
+        ),
+        (
             "writing_structure",
             json!({"fileId":"file-1","revision":"1"}),
         ),
@@ -387,6 +394,11 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
             "loop_set",
             json!({"prompt":"Coordinate","interval":5,"maxRounds":10,"stopWhen":"three_empty","enabled":true}),
         ),
+        (
+            "open_pane",
+            json!({"mode":"agent","harness":"claude-code","permissionMode":"plan"}),
+        ),
+        ("open_pane", json!({"mode":"editor","path":"README.md"})),
     ] {
         assert!(
             service_call_succeeded(&mut chief, name, arguments),
