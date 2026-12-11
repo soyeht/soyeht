@@ -22,6 +22,7 @@
 mod acting;
 mod acting_tune;
 mod aligner;
+mod build_command;
 mod clip;
 mod envelope;
 mod eye_frame;
@@ -47,6 +48,7 @@ pub use acting_tune::{
     ActingTune, BlinkTune, BreathTune, BrowTune, ExpressionTune, GazeTune, HeadTune, StressTune,
 };
 pub use aligner::{Alignment, Language, align};
+pub use build_command::build_arguments;
 pub use clip::{Clip, WordStart, energy_target};
 pub use envelope::{Envelope, HOP};
 pub use eye_frame::eye_frame;

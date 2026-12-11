@@ -13738,6 +13738,196 @@
       ],
       "additionalProperties": true
     },
+    "AvatarImageProvider": {
+      "type": "object",
+      "description": "One image provider of the catalogue that edits an avatar's picture into its frames (ADR 0166, contract 19 section 11): where it runs, what it receives, its license, and whether the engine holds a key for it. The key itself is never part of it.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of the catalogue entry; what `avatar.frames.generate` calls `providerId`."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "The name the person knows it by."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "What it does and where the picture goes, in a sentence or two, for the screen to show before the first use."
+        },
+        "locality": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "`local` (a computer of the person's own) or `cloud` (someone else's computer). A word this client does not know reads as cloud."
+        },
+        "sends": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "description": "What the provider receives: `picture`, `text`, or both. Empty when nothing leaves the person's computers."
+        },
+        "license": {
+          "$ref": "#/$defs/AvatarImageLicense"
+        },
+        "needsKey": {
+          "type": "boolean",
+          "description": "Whether the provider is used with the person's own key."
+        },
+        "keySet": {
+          "type": "boolean",
+          "description": "Whether the engine holds a key for this provider at any address. Only whether: never the key, or anything made from it."
+        },
+        "keyHosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "description": "The addresses (host and port) the engine holds a key for, sorted. A key belongs to one provider and one address, so a screen that lets the person change the address says whether this address has one."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The address the entry starts with; absent when the person gives it."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The model the entry starts with; absent when the person names it or the protocol takes none."
+        },
+        "takesModel": {
+          "type": "boolean",
+          "description": "Whether the protocol carries a model name. A model sent to a provider that takes none is refused."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "summary",
+        "locality",
+        "sends",
+        "license",
+        "needsKey",
+        "keySet",
+        "keyHosts",
+        "takesModel"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarImageLicense": {
+      "type": "object",
+      "description": "The license of an image provider's model or service, as data for the screen that names it before the first use. Nothing enforces it.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "commercialUse": {
+          "type": "boolean",
+          "description": "False for research-only terms; absent when the terms are not known."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarProvidersParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "AvatarProvidersResult": {
+      "type": "object",
+      "properties": {
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvatarImageProvider"
+          },
+          "description": "Every provider of the catalogue, in the order a screen lists them."
+        }
+      },
+      "required": [
+        "providers"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarProviderKeySetParams": {
+      "type": "object",
+      "description": "Gives the engine the person's own key for an image provider (contract 19 section 11). It carries no `idempotencyKey`: a receipt would hold the call, and the key must be kept in one place only. Setting the same key again is the same call.",
+      "properties": {
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of a catalogue entry that takes a key."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The address the key is for, when the person gives one instead of the entry's own. A key is stored with its address and is found only by a call to that address."
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "The key: printable characters with no space, quote or backslash. Never echoed back, logged or stored anywhere but the engine's vault."
+        }
+      },
+      "required": [
+        "providerId",
+        "key"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarProviderKeyClearParams": {
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of a catalogue entry."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The address whose key goes. Absent: the keys of every address of the provider go."
+        }
+      },
+      "required": [
+        "providerId"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarProviderKeyResult": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/AvatarImageProvider"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": true
+    },
     "AvatarBuildParams": {
       "type": "object",
       "properties": {
@@ -15360,6 +15550,33 @@
       },
       "mutation": true
     },
+    "avatar.providers": {
+      "params": {
+        "$ref": "#/$defs/AvatarProvidersParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarProvidersResult"
+      },
+      "mutation": false
+    },
+    "avatar.provider.key.set": {
+      "params": {
+        "$ref": "#/$defs/AvatarProviderKeySetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarProviderKeyResult"
+      },
+      "mutation": false
+    },
+    "avatar.provider.key.clear": {
+      "params": {
+        "$ref": "#/$defs/AvatarProviderKeyClearParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarProviderKeyResult"
+      },
+      "mutation": false
+    },
     "avatar.package.read": {
       "params": {
         "$ref": "#/$defs/AvatarPackageReadParams"
@@ -15913,8 +16130,14 @@
     "avatarCatalogueIdChars": "The longest image provider or image model catalogue id (in characters) of an avatar.",
     "avatarKindChars": "The longest `Avatar.kind` (in characters).",
     "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.",
+    "avatarImageTextChars": "The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.",
+    "avatarImageEndpointChars": "The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.",
+    "avatarImageKeyChars": "The longest image provider key (in characters) `avatar.provider.key.set` takes; a longer one is `invalid_params`. A real key is a hundred characters or so.",
     "projectNameChars": "The longest project name (in characters) of `project.folder.create`.",
-    "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it."
+    "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.",
+    "taskExternalRetries": "How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.",
+    "taskExternalRetryDelaySec": "How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.",
+    "taskFeedbackDeliveries": "How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -16047,8 +16270,14 @@
     "avatarCatalogueIdChars": 128,
     "avatarKindChars": 32,
     "avatarBuildStageChars": 32,
+    "avatarImageTextChars": 1024,
+    "avatarImageEndpointChars": 2048,
+    "avatarImageKeyChars": 1000,
     "projectNameChars": 128,
-    "projectFolderNameChars": 48
+    "projectFolderNameChars": 48,
+    "taskExternalRetries": 2,
+    "taskExternalRetryDelaySec": 30,
+    "taskFeedbackDeliveries": 3
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -16093,6 +16322,11 @@
       "$ref": "#/$defs/ErrorEnvelope"
     }
   ],
+  "x-avatarBuild": {
+    "states": ["none", "building", "ready", "failed"],
+    "programFailures": ["missing_frame", "frame_size", "no_face", "face_too_small", "face_too_large", "lips_outside", "face_near_edge", "out_not_empty", "model_missing", "model_checksum", "model_download", "package", "picture", "runtime", "unsupported", "io"],
+    "engineFailures": ["build_program_missing", "build_failed", "timed_out", "interrupted"]
+  },
   "x-errorCodes": {
     "not_found": -32000,
     "invalid_params": -32001,
@@ -16159,7 +16393,8 @@
       "copiedFeedbackMs": 1500,
       "serviceCommandMs": 60000,
       "bridgeStartMs": 20000,
-      "bridgeGreetingMs": 45000
+      "bridgeGreetingMs": 45000,
+      "machineProbeMs": 3000
     },
     "webRead": {
       "settlePollMs": 80,
@@ -16188,8 +16423,10 @@
       "incomingQueueBytes": 33554432,
       "requestWindows": 2,
       "requestsInFlight": 2,
+      "requestsQueued": 128,
       "serviceReportBytes": 65536,
-      "bridgePreambleBytes": 65536
+      "bridgePreambleBytes": 65536,
+      "bridgeStderrBytes": 16384
     },
     "pageSize": {
       "queue": "maximum",
@@ -16410,6 +16647,8 @@
       "machineNotRegisteredCommand": "soyeht service install",
       "machineNotStarted": "Soyeht's engine did not start on this machine.",
       "machineRefused": "Soyeht's engine on this machine refused the connection.",
+      "machineFailed": "Soyeht on this machine could not open the connection.",
+      "machineSshUnusable": "SSH on this computer could not start: its configuration has an error, or the program is missing.",
       "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
       "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
       "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
@@ -16418,6 +16657,7 @@
       "machineSameEngine": "This is the same Soyeht as another machine in your list.",
       "machineLingerWarning": "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:",
       "machineLingerCommand": "sudo loginctl enable-linger \"$USER\"",
+      "machineLingerCommandFor": "sudo loginctl enable-linger --",
       "machineRevoked": "This computer's access to this machine was revoked there. Pair again to use it.",
       "machineNotPairedEngine": "The engine that answered is not the one this computer paired with. Soyeht keeps trying.",
       "machineNoTailnet": "Tailscale is not connected on this computer.",

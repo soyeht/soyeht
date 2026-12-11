@@ -23,7 +23,7 @@ mod install;
 mod load;
 mod pins;
 
-pub use install::{Curl, Fetch, InstallError, download, install, install_with, remove};
+pub use install::{Curl, Fetch, InstallError, REDIRECTS, download, install, install_with, remove};
 pub use load::{Cause, LoadError, environment};
 /// `ort`, whose version only this crate pins.
 pub use ort;
