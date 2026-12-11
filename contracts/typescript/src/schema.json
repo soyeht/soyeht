@@ -3236,6 +3236,54 @@
       ],
       "additionalProperties": true
     },
+    "AgentProblemKind": {
+      "type": "string",
+      "enum": [
+        "tool_failed",
+        "limit_reached",
+        "instruction_unclear",
+        "environment_broken",
+        "other"
+      ]
+    },
+    "AgentReportProblemParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/AgentProblemKind"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60000
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "AgentReportProblemResult": {
+      "type": "object",
+      "properties": {
+        "attentionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attentionId",
+        "message"
+      ],
+      "additionalProperties": true
+    },
     "PermissionOption": {
       "type": "object",
       "properties": {
@@ -14687,6 +14735,15 @@
       "mutation": true,
       "x-paneRoute": "targetPaneId"
     },
+    "agent.report_problem": {
+      "params": {
+        "$ref": "#/$defs/AgentReportProblemParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentReportProblemResult"
+      },
+      "mutation": true
+    },
     "pane.queue.list": {
       "params": {
         "$ref": "#/$defs/PaneQueueListParams"
@@ -16377,7 +16434,8 @@
     "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.",
     "taskExternalRetries": "How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.",
     "taskExternalRetryDelaySec": "How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.",
-    "taskFeedbackDeliveries": "How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself."
+    "taskFeedbackDeliveries": "How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.",
+    "attentionMessageBytes": "The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -16518,7 +16576,8 @@
     "projectFolderNameChars": 48,
     "taskExternalRetries": 2,
     "taskExternalRetryDelaySec": 30,
-    "taskFeedbackDeliveries": 3
+    "taskFeedbackDeliveries": 3,
+    "attentionMessageBytes": 1024
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -16828,7 +16887,8 @@
       "facePathBytes": 96,
       "faceMaxSide": 256,
       "faceIdleMs": 66,
-      "faceSpeakingMs": 33
+      "faceSpeakingMs": 33,
+      "faceHeightShare": 0.6
     },
     "clientName": {
       "mac": "mac",

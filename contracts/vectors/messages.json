@@ -4726,6 +4726,54 @@
     }
   },
   {
+    "name": "AgentProblemKind",
+    "type": "AgentProblemKind",
+    "value": "limit_reached"
+  },
+  {
+    "name": "AgentReportProblemParams",
+    "type": "AgentReportProblemParams",
+    "value": {
+      "kind": "instruction_unclear",
+      "text": "The task says to verify it but names no way to.",
+      "idempotencyKey": "00000000-0000-4000-8000-000000000002"
+    }
+  },
+  {
+    "name": "AgentReportProblemResult",
+    "type": "AgentReportProblemResult",
+    "value": {
+      "attentionId": "problem:00000000-0000-4000-8000-000000000001",
+      "message": "Recorded for the person. Nobody answers during this run: go on with what you can."
+    }
+  },
+  {
+    "name": "request:agent.report_problem",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "agent.report_problem",
+      "params": {
+        "kind": "tool_failed",
+        "text": "task_complete fails every time.",
+        "idempotencyKey": "00000000-0000-4000-8000-000000000002"
+      }
+    }
+  },
+  {
+    "name": "response:agent.report_problem",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {
+        "attentionId": "problem:00000000-0000-4000-8000-000000000004",
+        "message": "Recorded for the person. Nobody answers during this run: go on with what you can."
+      }
+    }
+  },
+  {
     "name": "request:pane.queue.list",
     "type": "RequestEnvelope",
     "value": {

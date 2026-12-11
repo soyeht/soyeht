@@ -297,6 +297,7 @@ public enum ClientPolicy {
     public static let watchFaceIdleSeconds: Double = 0.066
     public static let watchFaceSpeakingMs = 33
     public static let watchFaceSpeakingSeconds: Double = 0.033
+    public static let watchFaceHeightShare: Double = 0.6
     public static let remoteSshConnectSeconds = 10
     public static let remoteSshAliveSeconds = 15
     public static let remoteSshAliveMisses = 4

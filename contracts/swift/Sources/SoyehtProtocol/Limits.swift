@@ -176,6 +176,8 @@ public enum ProtocolLimits {
     public static let taskExternalRetryDelaySec = 30
     /// How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.
     public static let taskFeedbackDeliveries = 3
+    /// The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.
+    public static let attentionMessageBytes = 1024
 }
 
 public enum ProtocolVersion {
