@@ -17,18 +17,11 @@ use crate::supervisor_handle::Supervisor;
 use crate::{
     core::Core,
     errors::{self, Result},
-    ports::StorePort,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use soyeht_acp::{
-    Message,
-    config::Options,
-    continuation::{self, Fields, Message as ContinuationMessage, Role as ContinuationRole},
-    rpc::decode,
-    session,
-};
+use soyeht_acp::{Message, config::Options, rpc::decode, session};
 use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{
     ConfigValue, PaneHarnessSwitchParams, PaneState, StateSource, TranscriptKind, TranscriptRole,
@@ -50,8 +43,6 @@ mod tests;
 /// is not the wait the engine gives an open, which has no deadline and only turns to `no_signal`
 /// after `noSignalSec`.
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(limits::HARNESS_SWITCH_TIMEOUT_SEC as u64);
-const CONTINUATION_TEMPLATE: &str =
-    include_str!("../../../../docs/contracts/prompts/harness-switch.en.md");
 
 pub(crate) struct HarnessSwitchRuntime {
     params: PaneHarnessSwitchParams,
@@ -419,7 +410,9 @@ impl Core {
                 forget = Some(SignInChange::forget(&candidate.state.launch.id));
             }
         }
-        let reason = bounded_reason(&error.to_string());
+        let reason =
+            soyeht_protocol::text::bounded(&error.to_string(), super::failures::REASON_BYTES)
+                .to_owned();
         self.restore_failed_switch(pane, &reason, forget)
     }
 
@@ -632,14 +625,6 @@ fn candidate_rpc_error(error: soyeht_acp::RpcError) -> errors::Error {
     if soyeht_acp::rpc::is_auth_required(&error) {
         errors::harness_unavailable("The selected harness requires sign-in")
     } else {
-        errors::harness_unavailable(error.cause())
+        errors::adapter_failure(&error)
     }
-}
-
-fn bounded_reason(reason: &str) -> String {
-    let mut end = reason.len().min(512);
-    while !reason.is_char_boundary(end) {
-        end -= 1;
-    }
-    reason[..end].to_owned()
 }

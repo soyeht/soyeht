@@ -5759,7 +5759,8 @@
           "$ref": "#/$defs/Id"
         },
         "reason": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4096
         },
         "recovery": {
           "$ref": "#/$defs/SessionRecovery"

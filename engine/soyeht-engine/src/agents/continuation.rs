@@ -4,6 +4,14 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// What a queued continuation package's id starts with: it runs before every other prompt of the
+/// pane, a person's included, and the transcript shows the handover marker in its place.
+pub(crate) const PROMPT_PREFIX: &str = "continuation:";
+
+pub(crate) fn is_package(prompt_id: &str) -> bool {
+    prompt_id.starts_with(PROMPT_PREFIX)
+}
+
 /// Marks a session the engine started through a harness switch. The handover
 /// marker takes the new agent's name from `State::launch`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
