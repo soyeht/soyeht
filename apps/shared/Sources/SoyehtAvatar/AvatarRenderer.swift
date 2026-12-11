@@ -299,11 +299,12 @@ final class AvatarRenderer {
     let rows = (outputHeight + cell - 1) / cell + 1
     gridX = [Double](repeating: 0, count: columns * rows)
     gridY = gridX
+    let turn = AvatarWarp.turn(of: pose)
     for j in 0..<rows {
       for i in 0..<columns {
         // The pose is in canvas pixels, the picture in output pixels.
         let point = package.warp.sourcePoint(
-          pose: pose, x: Double(i * cell) / scale, y: Double(j * cell) / scale)
+          pose: pose, turn: turn, x: Double(i * cell) / scale, y: Double(j * cell) / scale)
         gridX[j * columns + i] = point.x * scale
         gridY[j * columns + i] = point.y * scale
       }

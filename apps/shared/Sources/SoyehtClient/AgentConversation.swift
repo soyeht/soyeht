@@ -13,6 +13,67 @@ extension AgentMessageSource {
   }
 }
 
+/// What the rows of a transcript read of the pane. The view that lists them takes it once, so a
+/// row closure holds no read of its own.
+struct TranscriptSnapshot {
+  let view: AgentPaneView
+  let workspaceId: String
+
+  /// What a row shows of the transcript: its messages and how far each was written. Two entries
+  /// with the same key draw the same.
+  func key(_ entry: AgentTranscriptEntry) -> [TranscriptRowKey] {
+    switch entry {
+    case .message(let message):
+      [TranscriptRowKey(localId: message.localId, revision: view.revision(of: message.localId))]
+    case .subagent(let group):
+      [TranscriptRowKey(localId: entry.id, revision: 0)]
+        + (group.run.map { [TranscriptRowKey(localId: $0.subagentId, revision: revision(of: $0))] }
+          ?? [])
+        + group.entries.flatMap(key)
+    }
+  }
+
+  /// A subagent's row is drawn from its run, which a message carries: its revision is that message's.
+  private func revision(of run: SubagentRun) -> UInt64 {
+    view.messages.first { $0.subagent?.subagentId == run.subagentId }
+      .map { view.revision(of: $0.localId) } ?? 0
+  }
+}
+
+struct TranscriptRowKey: Equatable {
+  let localId: String
+  let revision: UInt64
+}
+
+/// The rows of a transcript that are settled, all but the newest. Equal while none of them
+/// changed, so SwiftUI does not evaluate them again for a chunk that streams into the newest one.
+struct AgentSettledRows: View, Equatable {
+  let entries: [AgentTranscriptEntry]
+  let workspaceId: String
+  let style: AgentConversationStyle
+  let row: (AgentTranscriptEntry) -> AnyView
+  private let keys: [[TranscriptRowKey]]
+
+  init(
+    entries: [AgentTranscriptEntry], snapshot: TranscriptSnapshot, style: AgentConversationStyle,
+    row: @escaping (AgentTranscriptEntry) -> AnyView
+  ) {
+    self.entries = entries
+    workspaceId = snapshot.workspaceId
+    self.style = style
+    self.row = row
+    keys = entries.map(snapshot.key)
+  }
+
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.style == rhs.style && lhs.workspaceId == rhs.workspaceId && lhs.keys == rhs.keys
+  }
+
+  var body: some View {
+    ForEach(entries) { entry in row(entry).id(entry.id) }
+  }
+}
+
 struct AgentSilencePresentation: Sendable {
   let elapsedSeconds: Int?
   private let paneState: PaneState?
@@ -225,7 +286,15 @@ extension AgentConversationView where HarnessControl == EmptyView {
               .frame(maxWidth: .infinity, alignment: .leading)
           }
           let entries = groupedEntries
-          ForEach(entries) { entry in transcriptEntry(entry).id(entry.id) }
+          // Read here, once, and handed to the rows: a read inside the row closure makes every
+          // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
+          let snapshot = TranscriptSnapshot(view: view, workspaceId: pane?.workspaceId ?? "")
+          // The rows before the newest are drawn by a view that is the same while none of them
+          // changed, so a streamed chunk evaluates the newest row and not the whole transcript.
+          AgentSettledRows(
+            entries: Array(entries.dropLast()), snapshot: snapshot, style: style,
+            row: { transcriptEntry($0, in: snapshot) })
+          if let newest = entries.last { transcriptEntry(newest, in: snapshot).id(newest.id) }
           AgentSubagentWaitingStatus(entries: entries, style: style)
           Color.clear.frame(height: 1).id(AgentConversationFollow.bottomAnchor)
         }.scrollTargetLayout()
@@ -275,19 +344,23 @@ extension AgentConversationView where HarnessControl == EmptyView {
     view.scroll.isRestoring = false
   }
 
-  /// Type-erased so subagent rows can hold nested subagent rows.
-  private func transcriptEntry(_ entry: AgentTranscriptEntry) -> AnyView {
+  /// Type-erased so subagent rows can hold nested subagent rows. It reads no observable state:
+  /// what a row needs of the pane is in `snapshot`.
+  private func transcriptEntry(_ entry: AgentTranscriptEntry, in snapshot: TranscriptSnapshot)
+    -> AnyView
+  {
     switch entry {
     case .message(let message):
       AnyView(
         AgentTranscriptRow(
-          message: message, revision: view.revision(of: message.localId),
-          workspaceId: pane?.workspaceId ?? "", style: style
+          message: message, revision: snapshot.view.revision(of: message.localId),
+          workspaceId: snapshot.workspaceId, style: style
         ).equatable())
     case .subagent(let group):
       AnyView(
         AgentSubagentRow(
-          group: group, style: style, disclosure: $subagents, entry: transcriptEntry))
+          group: group, style: style, disclosure: $subagents,
+          entry: { transcriptEntry($0, in: snapshot) }))
     }
   }
 

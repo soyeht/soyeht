@@ -4,11 +4,12 @@
 use crate::{
     Error, Result,
     autostart::{self, Autostart, Watch},
+    avatar_package::{Kept, Packages},
     avatar_settings, catalogue,
     commands::{self, Command, INPUT_CHUNK_BYTES},
     device::{self, Credential},
     editor,
-    event::Event,
+    event::{Event, PackageOutcome, PackageReport},
     paging, pairing, preferences,
     reconnect::Backoff,
     rpc::Rpc,
@@ -20,7 +21,7 @@ use crate::{
 use soyeht_platform::log::Failure;
 use soyeht_protocol::{
     ErrorKind, PaneInputResult,
-    client_policy::{CLIENT_NAME_DESKTOP, CLIENT_NAME_DESKTOP_DEV},
+    client_policy::{self, CLIENT_NAME_DESKTOP, CLIENT_NAME_DESKTOP_DEV},
 };
 use std::{
     fmt::Display,
@@ -441,6 +442,25 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
             },
         };
         let command = commands::coalesce(next, queue, &mut carry);
+        // The packages take turns on a lock that a fetch holds for the whole download, so none of
+        // their commands runs on the thread that carries the person's typing: each has one of its own.
+        match &command {
+            Command::FetchAvatarPackage(avatar) => {
+                fetch_package(shared.rpc(), avatar, events);
+                continue;
+            }
+            Command::KeepAvatarPackages(ids) => {
+                let ids: std::collections::HashSet<String> = ids.iter().cloned().collect();
+                on_package_thread(move |packages| packages.prune(&ids));
+                continue;
+            }
+            Command::ForgetAvatarPackage(id) => {
+                let id = id.clone();
+                on_package_thread(move |packages| packages.forget(&id));
+                continue;
+            }
+            _ => {}
+        }
         let outcome = match shared.rpc() {
             Some(rpc) => execute(&rpc, &command),
             None => Err(Error::Disconnected),
@@ -477,6 +497,58 @@ fn report<E: Failure + Display>(events: &EventSink, error: &E) -> bool {
             message: error.to_string(),
         })
         .is_ok()
+}
+
+/// Runs a change of the kept packages on a thread of its own.
+fn on_package_thread(change: impl FnOnce(&Packages) + Send + 'static) {
+    std::thread::spawn(move || match Packages::of_profile() {
+        Ok(packages) => change(&packages),
+        Err(error) => soyeht_platform::log::failure("desktop.avatar_packages_unreachable", &error),
+    });
+}
+
+/// Brings the package of `avatar` here on a thread of its own and says what became of it. The
+/// threads take turns (`avatar_package`), so one package is read at a time. A failure that may pass
+/// (the disk) is tried again after a wait that doubles, a few times.
+fn fetch_package(rpc: Option<Arc<Rpc>>, avatar: &soyeht_protocol::Avatar, events: &EventSink) {
+    let (avatar, events) = (avatar.clone(), events.clone());
+    std::thread::spawn(move || {
+        let outcome = match rpc {
+            Some(rpc) => fetch_with_retries(&rpc, &avatar),
+            None => PackageOutcome::Failed,
+        };
+        // The window quit while the package came: nobody is told.
+        if events
+            .send_blocking(Event::AvatarPackage(PackageReport {
+                avatar_id: avatar.avatar_id,
+                outcome,
+            }))
+            .is_err()
+        {
+            soyeht_platform::log::event("desktop.avatar_package_unreported", &[]);
+        }
+    });
+}
+
+fn fetch_with_retries(rpc: &Rpc, avatar: &soyeht_protocol::Avatar) -> PackageOutcome {
+    let mut wait = Duration::from_millis(client_policy::PACKAGE_FETCH_RETRY_BASE_MS);
+    for attempt in 1..=client_policy::PACKAGE_FETCH_ATTEMPTS {
+        let fetched = Packages::of_profile().and_then(|packages| packages.fetch(avatar, rpc));
+        let error = match fetched {
+            Ok(Kept::Newly) => return PackageOutcome::Kept,
+            Ok(Kept::Already) => return PackageOutcome::Unchanged,
+            Err(error) => error,
+        };
+        soyeht_platform::log::failure("desktop.avatar_package_not_fetched", &error);
+        // A request that timed out closed the connection, so another try has none to use.
+        let may_pass = matches!(error, Error::Io(_));
+        if !may_pass || attempt == client_policy::PACKAGE_FETCH_ATTEMPTS {
+            break;
+        }
+        std::thread::sleep(wait);
+        wait *= 2;
+    }
+    PackageOutcome::Failed
 }
 
 fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {

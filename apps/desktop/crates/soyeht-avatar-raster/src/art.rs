@@ -14,7 +14,6 @@ use soyeht_platform::{fs::read_regular_under, log::Failure};
 use std::{collections::HashMap, io, io::Cursor, path::Path};
 
 /// The document of a package folder.
-const MANIFEST: &str = "avatar.json";
 /// The most a decoder may allocate for one picture: a 2048 by 2048 picture is 16 MiB of texels.
 const DECODE_BUDGET: u64 = 64 * 1024 * 1024;
 
@@ -121,8 +120,12 @@ struct Listing {
 /// bytes that were measured for the load rules are the bytes that are decoded. The document is
 /// checked against the files before any picture is decoded.
 pub fn load_folder(dir: &Path) -> Result<Avatar, LoadError> {
-    let json = read_regular_under(dir, Path::new(MANIFEST), MAX_DOCUMENT_BYTES as u64)
-        .map_err(|error| LoadError::Io(error.kind()))?;
+    let json = read_regular_under(
+        dir,
+        Path::new(soyeht_avatar::DOCUMENT),
+        MAX_DOCUMENT_BYTES as u64,
+    )
+    .map_err(|error| LoadError::Io(error.kind()))?;
     let json = String::from_utf8(json).map_err(|_| {
         LoadError::Package(PackageError {
             kind: ErrorKind::Malformed,

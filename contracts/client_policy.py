@@ -77,6 +77,8 @@ SCALAR_GROUPS = (
     "usageRing",
     "usageWindow",
     "crashReports",
+    "responseAttachments",
+    "packageFetch",
     "editor",
     "voice",
     "watch",
