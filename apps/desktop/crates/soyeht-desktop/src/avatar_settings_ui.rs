@@ -190,6 +190,12 @@ pub(crate) fn shown(wb: &Workbench) -> bool {
     wb.state.avatar_settings().is_some() && wb.avatar_ui.is_some()
 }
 
+/// Whether `key` closes the screen like its Cancel button, when no field of it holds the keyboard
+/// (a field closes it itself, `ComposerEvent::Dismiss`). Every other key is the field's, or nobody's.
+pub(crate) fn closes_sheet(key: &str) -> bool {
+    key == "escape"
+}
+
 /// Takes what the person typed into the draft, and puts into the fields what the draft changed
 /// under them. Called as the sheet is drawn.
 pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
@@ -393,5 +399,13 @@ mod tests {
     fn a_picture_file_that_is_not_there_is_unreadable() {
         let missing = std::path::Path::new("/definitely/not/here.png");
         assert_eq!(read_picture(missing), Err(PictureFailure::Unreadable));
+    }
+
+    #[test]
+    fn only_escape_closes_the_avatar_screen_from_outside_its_fields() {
+        assert!(closes_sheet("escape"));
+        for key in ["enter", "tab", "backspace", "a", "left", "space"] {
+            assert!(!closes_sheet(key), "{key}");
+        }
     }
 }
