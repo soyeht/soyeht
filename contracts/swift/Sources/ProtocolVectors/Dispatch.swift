@@ -640,6 +640,11 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "AvatarPackageReadParams": return try codec(SoyehtProtocol.AvatarPackageReadParams.self, data)
         case "AvatarPackageReadResult": return try codec(SoyehtProtocol.AvatarPackageReadResult.self, data)
         case "AvatarBuildProgressEvent": return try codec(SoyehtProtocol.AvatarBuildProgressEvent.self, data)
+        case "AvatarModel": return try codec(SoyehtProtocol.AvatarModel.self, data)
+        case "AvatarModelsStatus": return try codec(SoyehtProtocol.AvatarModelsStatus.self, data)
+        case "AvatarModelsStatusParams": return try codec(SoyehtProtocol.AvatarModelsStatusParams.self, data)
+        case "AvatarModelsInstallParams": return try codec(SoyehtProtocol.AvatarModelsInstallParams.self, data)
+        case "AvatarModelsProgressEvent": return try codec(SoyehtProtocol.AvatarModelsProgressEvent.self, data)
     default: throw NSError(domain: "Unknown schema", code: 1)
     }
 }

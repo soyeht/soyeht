@@ -7086,6 +7086,39 @@ pub struct AvatarBuildProgressEvent {
     #[serde(rename = "total")]
     pub total: u32,
 }
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModel {
+    #[serde(rename = "id")]
+    pub id: String,
+    #[serde(rename = "bytes", skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<Decimal>,
+    #[serde(rename = "installed")]
+    pub installed: bool,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsStatus {
+    #[serde(rename = "models")]
+    pub models: Vec<AvatarModel>,
+    #[serde(rename = "installing")]
+    pub installing: bool,
+    #[serde(rename = "failure", skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsStatusParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsInstallParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsProgressEvent {
+    #[serde(rename = "stage")]
+    pub stage: String,
+    #[serde(rename = "done")]
+    pub done: u32,
+    #[serde(rename = "total")]
+    pub total: u32,
+}
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "method", content = "params")]
 pub enum Request {
@@ -7417,6 +7450,10 @@ pub enum Request {
     AvatarProviderKeyClear(AvatarProviderKeyClearParams),
     #[serde(rename = "avatar.package.read")]
     AvatarPackageRead(AvatarPackageReadParams),
+    #[serde(rename = "avatar.models.status")]
+    AvatarModelsStatus(AvatarModelsStatusParams),
+    #[serde(rename = "avatar.models.install")]
+    AvatarModelsInstall(AvatarModelsInstallParams),
 }
 pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("hello", "HelloParams", "Welcome", false),
@@ -8133,6 +8170,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "AvatarPackageReadResult",
         false,
     ),
+    (
+        "avatar.models.status",
+        "AvatarModelsStatusParams",
+        "AvatarModelsStatus",
+        false,
+    ),
+    (
+        "avatar.models.install",
+        "AvatarModelsInstallParams",
+        "AvatarModelsStatus",
+        false,
+    ),
 ];
 pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.role.set", "paneId"),
@@ -8354,6 +8403,10 @@ pub enum EventName {
     AvatarChanged,
     #[serde(rename = "avatar.build.progress")]
     AvatarBuildProgress,
+    #[serde(rename = "avatar.models.changed")]
+    AvatarModelsChanged,
+    #[serde(rename = "avatar.models.progress")]
+    AvatarModelsProgress,
 }
 impl EventName {
     pub const fn as_str(self) -> &'static str {
@@ -8437,6 +8490,8 @@ impl EventName {
             Self::WritingChanged => "writing.changed",
             Self::AvatarChanged => "avatar.changed",
             Self::AvatarBuildProgress => "avatar.build.progress",
+            Self::AvatarModelsChanged => "avatar.models.changed",
+            Self::AvatarModelsProgress => "avatar.models.progress",
         }
     }
 }
@@ -8840,6 +8895,16 @@ pub const EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         name: EventName::AvatarBuildProgress,
         params_type: "AvatarBuildProgressEvent",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::AvatarModelsChanged,
+        params_type: "AvatarModelsStatus",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::AvatarModelsProgress,
+        params_type: "AvatarModelsProgressEvent",
         durable: false,
     },
 ];
@@ -9661,6 +9726,12 @@ impl EventParams for AvatarChangedDraft {
 impl EventParams for AvatarBuildProgressEvent {
     const NAME: EventName = EventName::AvatarBuildProgress;
 }
+impl EventParams for AvatarModelsStatus {
+    const NAME: EventName = EventName::AvatarModelsChanged;
+}
+impl EventParams for AvatarModelsProgressEvent {
+    const NAME: EventName = EventName::AvatarModelsProgress;
+}
 pub mod method {
     pub const HELLO: &str = "hello";
     pub const STATE_SNAPSHOT: &str = "state.snapshot";
@@ -9826,6 +9897,8 @@ pub mod method {
     pub const AVATAR_PROVIDER_KEY_SET: &str = "avatar.provider.key.set";
     pub const AVATAR_PROVIDER_KEY_CLEAR: &str = "avatar.provider.key.clear";
     pub const AVATAR_PACKAGE_READ: &str = "avatar.package.read";
+    pub const AVATAR_MODELS_STATUS: &str = "avatar.models.status";
+    pub const AVATAR_MODELS_INSTALL: &str = "avatar.models.install";
 }
 pub mod method_family {
     pub const PAIR: &[&str] = &[super::method::PAIR_BEGIN, super::method::PAIR_PROVE];
@@ -9962,6 +10035,8 @@ pub mod event {
     pub const WRITING_CHANGED: &str = "writing.changed";
     pub const AVATAR_CHANGED: &str = "avatar.changed";
     pub const AVATAR_BUILD_PROGRESS: &str = "avatar.build.progress";
+    pub const AVATAR_MODELS_CHANGED: &str = "avatar.models.changed";
+    pub const AVATAR_MODELS_PROGRESS: &str = "avatar.models.progress";
 }
 pub mod avatar_build {
     pub const STATE_NONE: &str = "none";

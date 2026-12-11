@@ -332,6 +332,38 @@ engine (a container to parse, and the library's limits to hold over it), which n
 its own review of how it is read; nothing here is half of it. Until then an avatar moves between
 computers by its source picture and the frames, and a package is built again (`avatar.build`).
 
+## 9. The face models (slice 9b)
+
+A build needs the ONNX Runtime and two face networks on the engine's computer (`docs/avatar-build.md`). They
+are the person's own files, fetched only when the person asks, and until now only `soyeht avatar models install`
+asked. These two calls let every client ask, so that no one needs a terminal to make a face.
+
+**`AvatarModelsStatus`**: `models` (each an `AvatarModel`: `id` (`onnxruntime`, `face-detector` or
+`face-landmarker`), `bytes` of the download when known, `installed` (it is there and is the pinned file) and
+`reason` when it cannot be installed on this system, `unsupported` for a system no runtime is pinned for), `installing`
+(an install runs) and `failure` (the kind the last install failed with: `model_checksum`, `model_download`,
+`unsupported`, `io`, `build_program_missing`, `build_failed` or `timed_out`; absent while installing and after a
+success). The state is the engine's memory only: an install is only ever one that is running, so an engine that stops
+forgets it and starts with nothing running. When the program cannot say what is installed, `models` is empty and
+`failure` says why (`build_program_missing` when it is not next to the engine).
+
+- `avatar.models.status {}` -> `AvatarModelsStatus`: reads what is installed, off the Core lock.
+- `avatar.models.install {}` -> `AvatarModelsStatus` (with `installing: true`): starts the install as a background job
+  of its own and answers at once. For `human_local` and `human_device`; an `agent` or a `chief` gets `forbidden_role`
+  (like every avatar call). A second install while one runs is `pane_busy`. The job runs `soyeht-avatar-build models
+  install` through the bounded runner (a deadline of thirty minutes: three downloads, `timed_out`), never under the lock,
+  which is held for the two changes of state only. A file is kept only if it is the pinned one, so a failed install
+  leaves what was installed before. Installing what is installed is not an error: nothing is fetched.
+- `avatar.models.progress {stage, done, total}` (not durable): one for each file being fetched, `stage` its `id`,
+  `done` how many of the three (the runtime, then the two models) came before it, `total` three. A client that
+  connects late sees none: it reads `installing` and waits for the next event.
+- `avatar.models.changed` (`AvatarModelsStatus`, not durable): when an install starts and when it ends, with what is
+  installed at that moment. A client shows the install with these two events and reads the status again when it
+  connects.
+
+A word the program says that is not in the list of section 7 is `build_failed`: a failure is a kind and never a
+message.
+
 ## 11. The image providers and their keys (slice 10)
 
 To make a face a client has to say which image provider edits the picture, and a provider that is someone else's

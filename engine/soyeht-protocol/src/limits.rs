@@ -157,8 +157,10 @@ pub const AVATAR_SETTING_CHARS: usize = 128;
 pub const AVATAR_CATALOGUE_ID_CHARS: usize = 128;
 /// The longest `Avatar.kind` (in characters).
 pub const AVATAR_KIND_CHARS: usize = 32;
-/// The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.
+/// The longest stage name (in characters) of an `avatar.build.progress` or `avatar.models.progress` event, and the longest `id` of an `AvatarModel`; the engine drops a step with a longer one.
 pub const AVATAR_BUILD_STAGE_CHARS: usize = 32;
+/// The longest failure kind (in characters) of a build or an install, and the longest `reason` of an `AvatarModel`: a stable word, never a message.
+pub const AVATAR_FAILURE_KIND_CHARS: usize = 64;
 /// The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.
 pub const AVATAR_IMAGE_TEXT_CHARS: usize = 1024;
 /// The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.

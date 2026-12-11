@@ -156,8 +156,10 @@ public enum ProtocolLimits {
     public static let avatarCatalogueIdChars = 128
     /// The longest `Avatar.kind` (in characters).
     public static let avatarKindChars = 32
-    /// The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.
+    /// The longest stage name (in characters) of an `avatar.build.progress` or `avatar.models.progress` event, and the longest `id` of an `AvatarModel`; the engine drops a step with a longer one.
     public static let avatarBuildStageChars = 32
+    /// The longest failure kind (in characters) of a build or an install, and the longest `reason` of an `AvatarModel`: a stable word, never a message.
+    public static let avatarFailureKindChars = 64
     /// The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.
     public static let avatarImageTextChars = 1024
     /// The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.
