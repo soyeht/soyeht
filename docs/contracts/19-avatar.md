@@ -137,7 +137,8 @@ any other durable one).
   the folder and removes nothing from it, closing the workspace included. Only a person calls it (an
   `agent` or a `chief` gets `forbidden_role`).
 
-Building an avatar and reading its package are `avatar.build` and `avatar.package.read` (section 7).
+Building an avatar and reading its package are `avatar.build` and `avatar.package.read` (section 7). The image providers and
+their keys are `avatar.providers`, `avatar.provider.key.set` and `avatar.provider.key.clear` (section 11).
 Taking an avatar off a workspace without giving it another is not part of this version: a workspace that
 has one keeps one until it is closed.
 
@@ -251,3 +252,44 @@ avatar when it is deleted.
   is `not_found`; an `offset` at or past the end of the file, or a `length` out of range, is
   `invalid_params`. The caller knows it has the file when it has `size` bytes, and checks it against the
   file's `sha256`.
+
+## 11. The image providers and their keys (slice 10)
+
+To make a face a client has to say which image provider edits the picture, and a provider that is someone else's
+computer needs the person's own key. Until now the catalogue (`docs/avatar-image-catalogue.md`) and the key vault
+were reached only by `soyeht avatar providers` and `soyeht avatar key set` on the engine's computer. These three
+calls give every client of the person the same two things. All are for `human_local` and `human_device`; an `agent`
+or a `chief` gets `forbidden_role` (ADR 0181).
+
+**`AvatarImageProvider`**: `id` (what the call that makes the frames takes as `providerId`), `name`, `summary`, `locality`
+(`local` or `cloud`), `sends` (`picture`, `text`, or empty: what the provider receives), `license` (`name` and
+`commercialUse`, absent when the terms are not known), `needsKey`, `keySet`, `keyHosts`, `endpoint` and `model` (what
+the entry starts with, absent when the person gives them) and `takesModel`. The screen names `sends` and `license`
+before the first use of a provider, and puts `endpoint` and `model` under a collapsed "Advanced" disclosure with these
+defaults filled in.
+
+- `avatar.providers {}` -> `{providers}`: the catalogue, in the order a screen lists it. `keySet` says only **whether**
+  the engine holds a key for the provider at any address, and `keyHosts` the addresses (host and port) it holds one
+  for; the key, or anything made from it, is never in the reply. Read off the Core lock.
+- `avatar.provider.key.set {providerId, endpoint?, key}` -> `{provider}`: stores the key in the engine's vault, the one
+  `soyeht avatar key set` writes (`soyeht-image`'s `Vault`: an owner-only file for the provider and the address, under
+  `image-keys/` of the data directory). The key belongs to the provider **and the address** it was given for
+  (`endpoint`, else the entry's own): a call for another address does not find it. `key` is printable characters with
+  no space, quote or backslash, at most `avatarImageKeyChars`; an empty or longer one, a provider that takes no key
+  (`needsKey` false), an unknown provider (`not_found`) and an address the catalogue refuses (a cloud provider is
+  reached over https; no user name, password, query or fragment, and a `host:port` of at most `avatarImageTextChars`, the
+  length of a `keyHosts` item) are `invalid_params`. A failure of the vault's files is `internal_error`, saying the key
+  "could not be saved" (or removed), and the log names its kind. The reply is the provider as
+  `avatar.providers` lists it, now with `keySet` true: **the key is never echoed**. Setting a key again replaces it.
+- `avatar.provider.key.clear {providerId, endpoint?}` -> `{provider}`: forgets the key at that address, or every key of
+  the provider when `endpoint` is absent. Clearing what is not there is not an error. A key of an entry that has left
+  the catalogue is cleared with `soyeht avatar key clear`: the call needs an entry.
+
+**The key's way.** The engine listens on the computer's loopback and on its Tailscale addresses and nowhere else
+(contract 06, ADR 0078), so the key travels only on this computer or over the tailnet's encrypted link between paired
+devices. It is kept in one place, the vault: it is not part of any event, snapshot or reply; it is never logged (a
+failure logs its kind, and the engine holds the key as a `Secret`, which prints nothing); and the call has **no
+`idempotencyKey`** and is not a `mutation`, because a receipt would keep a fingerprint of the call, and setting the same
+key twice is the same call. A client keeps nothing of it after the call: the key is typed into a secure field, sent, and
+forgotten, and `keySet` is what the screen shows afterwards. The engine passes it to no program: the build's and the
+frames' programs read the vault themselves, so the key is on a command line or in an environment nowhere.

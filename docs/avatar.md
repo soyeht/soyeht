@@ -189,4 +189,7 @@ there, the stage shows the "no picture" line above.
   ADR 0166). Until a replacement exists, a Portuguese avatar speaks with the system's voices (on
   Apple) or with a cloud voice you add. ADR 0166 assumes that Windows and Linux do not need local
   Portuguese speech at launch.
-- **Apple Watch:** there is no watch app in this version. See [PRIVACY.md](../PRIVACY.md).
+- **Apple Watch:** the watch app shows the face of a workspace's avatar, speaks its replies in the avatar's own
+  voice (rendered on the iPhone) and takes your answer through the watch's text input, a stop and a tap. It needs the
+  iPhone app near and paired, and it has no microphone of its own ([contract 21](contracts/21-watch-relay.md),
+  [PRIVACY.md](../PRIVACY.md)). How it looks and runs on a real watch is not yet checked.

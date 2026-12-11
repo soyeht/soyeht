@@ -8334,6 +8334,85 @@ public struct AvatarChangedEvent: Codable, Sendable {
     }
 }
 
+public struct AvatarImageProvider: Codable, Sendable {
+    public var `id`: String
+    public var `name`: String
+    public var `summary`: String
+    public var `locality`: String
+    public var `sends`: [String]
+    public var `license`: AvatarImageLicense
+    public var `needsKey`: Bool
+    public var `keySet`: Bool
+    public var `keyHosts`: [String]
+    public var `endpoint`: String?
+    public var `model`: String?
+    public var `takesModel`: Bool
+    public init(`id`: String, `name`: String, `summary`: String, `locality`: String, `sends`: [String], `license`: AvatarImageLicense, `needsKey`: Bool, `keySet`: Bool, `keyHosts`: [String], `endpoint`: String? = nil, `model`: String? = nil, `takesModel`: Bool) {
+        self.`id` = `id`
+        self.`name` = `name`
+        self.`summary` = `summary`
+        self.`locality` = `locality`
+        self.`sends` = `sends`
+        self.`license` = `license`
+        self.`needsKey` = `needsKey`
+        self.`keySet` = `keySet`
+        self.`keyHosts` = `keyHosts`
+        self.`endpoint` = `endpoint`
+        self.`model` = `model`
+        self.`takesModel` = `takesModel`
+    }
+}
+
+public struct AvatarImageLicense: Codable, Sendable {
+    public var `name`: String
+    public var `commercialUse`: Bool?
+    public init(`name`: String, `commercialUse`: Bool? = nil) {
+        self.`name` = `name`
+        self.`commercialUse` = `commercialUse`
+    }
+}
+
+public struct AvatarProvidersParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct AvatarProvidersResult: Codable, Sendable {
+    public var `providers`: [AvatarImageProvider]
+    public init(`providers`: [AvatarImageProvider]) {
+        self.`providers` = `providers`
+    }
+}
+
+public struct AvatarProviderKeySetParams: Codable, Sendable {
+    public var `providerId`: String
+    public var `endpoint`: String?
+    public var `key`: String
+    public init(`providerId`: String, `endpoint`: String? = nil, `key`: String) {
+        self.`providerId` = `providerId`
+        self.`endpoint` = `endpoint`
+        self.`key` = `key`
+    }
+}
+
+public struct AvatarProviderKeyClearParams: Codable, Sendable {
+    public var `providerId`: String
+    public var `endpoint`: String?
+    public init(`providerId`: String, `endpoint`: String? = nil) {
+        self.`providerId` = `providerId`
+        self.`endpoint` = `endpoint`
+    }
+}
+
+public struct AvatarProviderKeyResult: Codable, Sendable {
+    public var `provider`: AvatarImageProvider
+    public init(`provider`: AvatarImageProvider) {
+        self.`provider` = `provider`
+    }
+}
+
 public struct AvatarBuildParams: Codable, Sendable {
     public var `avatarId`: Id
     public var `framesFolder`: String
@@ -8557,6 +8636,9 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case avatarDelete = "avatar.delete"
     case avatarAssign = "avatar.assign"
     case avatarBuild = "avatar.build"
+    case avatarProviders = "avatar.providers"
+    case avatarProviderKeySet = "avatar.provider.key.set"
+    case avatarProviderKeyClear = "avatar.provider.key.clear"
     case avatarPackageRead = "avatar.package.read"
 }
 

@@ -614,7 +614,8 @@
 				"MACOSX_DEPLOYMENT_TARGET" = "15.0";
 				"DEBUG_INFORMATION_FORMAT" = "dwarf";
 				"CODE_SIGN_STYLE" = "Automatic";
-				"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-Osize";
+				"DEAD_CODE_STRIPPING" = "YES";
 				"SDKROOT" = "macosx";
 				"LD_RUNPATH_SEARCH_PATHS" = ( "$(inherited)", "@executable_path/../Frameworks", );
 				"SWIFT_VERSION" = "6.0";
