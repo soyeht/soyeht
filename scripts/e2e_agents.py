@@ -302,6 +302,24 @@ def describe_pane(current, before):
             f"state {current['state']!r}, phrase {current['phrase']!r}")
 
 
+def continued(services, client, pane, before):
+    """Whether a pane whose session was lost has a new session, said so, and has settled after the
+    turn that carried its latest messages. The turn may end before or after the first look: only
+    what the pane and its events hold decides, so no order of arrival matters."""
+    current = client.pane(pane)
+    return (current["generation"] > before["generation"] and current["state"] == "idle"
+            and current["agent"].get("sessionId") not in (None, before["agent"]["sessionId"])
+            and bool(events(services, "pane.session_lost", pane))
+            and any(str(event.get("promptId", "")).startswith("continuation:")
+                    for event in events(services, "pane.turn_ended", pane)))
+
+
+def describe_continuation(services, client, pane, before):
+    return (describe_pane(client.pane(pane), before)
+            + f", session lost events {len(events(services, 'pane.session_lost', pane))}"
+            + f", turns ended {[event.get('promptId') for event in events(services, 'pane.turn_ended', pane)]}")
+
+
 def acceptance_supervisor_loss(services, client, workspace, pane, results):
     without = open_agent(client, workspace, "no-load")
     turn(services, client, without, "no resume history")
@@ -309,16 +327,26 @@ def acceptance_supervisor_loss(services, client, workspace, pane, results):
     preserved = [(item["role"], item["text"]) for item in transcript(client, pane)
                  if item["kind"] == "message"]
     services.launcher.crash("ptyd")
-    for key in (pane, without):
-        until(lambda key=key: replaced(client.pane(key), old[key]),
-              lambda key=key: "supervisor replacement was not reconciled: " + describe_pane(client.pane(key), old[key]))
+    until(lambda: replaced(client.pane(pane), old[pane]),
+          lambda: "supervisor replacement was not reconciled: " + describe_pane(client.pane(pane), old[pane]))
+    until(lambda: continued(services, client, without, old[without]),
+          lambda: "lost session was not continued: " + describe_continuation(services, client, without, old[without]))
     require(client.pane(pane)["agent"]["sessionId"] == old[pane]["agent"]["sessionId"], "supported load lost native session")
-    require(client.pane(without)["agent"]["sessionId"] != old[without]["agent"]["sessionId"], "unsupported load reused a lost session")
-    require(events(services, "pane.session_lost", without), "unsupported load was silent")
+    require(not events(services, "pane.session_lost", pane), "supported load reported a lost session")
+    require(not any(str(event.get("promptId", "")).startswith("continuation:")
+                    for event in events(services, "pane.turn_ended", pane)), "supported load ran a continuation package")
+    lost = events(services, "pane.session_lost", without)
+    require(lost and lost[-1]["recovery"] == "new_session", "unsupported load was silent")
+    # The package ran as the new session's first turn, and the person sees the handover marker in
+    # its place, never the package as something they said.
+    items = transcript(client, without)
+    require(any(item["kind"] == "handover" for item in items), "continuation did not show the handover marker")
+    require(not any(item["role"] == "user" and "[last messages]" in item["text"] for item in items),
+            "continuation package appeared as the person's text")
     restored = [(item["role"], item["text"]) for item in transcript(client, pane)
                 if item["kind"] == "message"]
     require(restored == preserved, f"native replay changed conversation messages: expected {preserved!r}; received {restored!r}")
-    results.append({"acceptance": 8, "name": "supervisor_loss_load_or_visible_session_loss", "passed": True})
+    results.append({"acceptance": 8, "name": "supervisor_loss_load_or_continued_new_session", "passed": True})
 
 
 def acceptance_probe_cache(services, client, workspace, entries, registry, results):
