@@ -1,10 +1,10 @@
 //! Worktree process boundary and the first prompt of a dispatch.
 
-use super::feedback::bounded;
 use crate::errors::{self, Result};
 use serde::Deserialize;
 use serde_json::Value;
 use soyeht_process::{Limits, Output};
+use soyeht_protocol::text::bounded;
 use soyeht_protocol::{Comment, Subitem, Task, TaskExecutor, limits};
 use soyeht_store::tasks::DispatchCheckpoint;
 use std::{ffi::OsStr, path::Path, process::Command, time::Duration};

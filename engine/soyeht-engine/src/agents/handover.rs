@@ -3,13 +3,14 @@
 //! harness it switches to, and a session that was lost sends it to the new session of its pane.
 
 use super::{native_error, state::State};
+use crate::model::StoredPane;
 use crate::{
     errors::{self, Result},
     ports::StorePort,
     tasks::ports::TaskStorePort,
 };
 use soyeht_acp::continuation::{self, Fields, Message, Role};
-use soyeht_protocol::{TranscriptKind, TranscriptRole, limits};
+use soyeht_protocol::{PromptOrigin, TranscriptKind, TranscriptRole, limits};
 
 pub(super) const TEMPLATE: &str =
     include_str!("../../../../docs/contracts/prompts/harness-switch.en.md");
@@ -79,4 +80,33 @@ pub(super) fn package(
     )
     .map(|built| Some((built.text, built.included_messages)))
     .map_err(native_error)
+}
+
+/// Queues the continuation package of the pane ahead of everything else, so the new session
+/// runs it first. `false` when the pane had no messages or its queue was full.
+pub(super) fn carry_latest_messages(
+    store: &(impl StorePort + TaskStorePort),
+    timestamp: &str,
+    state: &mut State,
+    saved: &StoredPane,
+) -> Result<bool> {
+    let name = state.launch.name.clone();
+    let Some((package, _)) = package(
+        store,
+        &saved.pane.pane_id,
+        &saved.pane.cwd,
+        state,
+        &name,
+        false,
+    )?
+    else {
+        return Ok(false);
+    };
+    let queued = state.enqueue(package, PromptOrigin::Automatic, timestamp.to_owned());
+    // A full queue leaves the new session without the package; the transcript says so.
+    if queued.is_err() {
+        return Ok(false);
+    }
+    state.queue.rotate_right(1);
+    Ok(true)
 }

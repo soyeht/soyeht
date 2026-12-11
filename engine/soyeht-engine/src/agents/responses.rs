@@ -22,8 +22,7 @@ use soyeht_acp::{
 };
 use soyeht_protocol::{PaneConfigChangedDraft, PaneSessionStartedDraft};
 use soyeht_protocol::{
-    PaneState, ProbeCapability, ProbeResult, PromptOrigin, TranscriptKind, TranscriptRole,
-    TurnStopReason, event,
+    PaneState, ProbeCapability, ProbeResult, TranscriptKind, TranscriptRole, TurnStopReason, event,
 };
 use std::path::Path;
 
@@ -575,39 +574,6 @@ const LOST_CONTINUING: &str = "Native session lost; continuing with the latest m
 /// What it says when there was nothing to carry, or the queue had no room for the package.
 const LOST_NEW_SESSION: &str = "Native session lost; opening a new session";
 
-/// Queues the continuation package of the pane ahead of everything else, so the new session
-/// runs it first. `false` when the pane had no messages or its queue was full.
-fn carry_latest_messages(
-    store: &(impl StorePort + TaskStorePort),
-    runtime: &Runtime<'_>,
-    state: &mut State,
-    saved: &StoredPane,
-) -> Result<bool> {
-    let name = state.launch.name.clone();
-    let Some((package, _)) = super::handover::package(
-        store,
-        &saved.pane.pane_id,
-        &saved.pane.cwd,
-        state,
-        &name,
-        false,
-    )?
-    else {
-        return Ok(false);
-    };
-    let queued = state.enqueue(
-        package,
-        PromptOrigin::Automatic,
-        runtime.timestamp.to_owned(),
-    );
-    // A full queue leaves the new session without the package; the transcript says so.
-    if queued.is_err() {
-        return Ok(false);
-    }
-    state.queue.rotate_right(1);
-    Ok(true)
-}
-
 fn session_lost(
     store: &(impl StorePort + TaskStorePort),
     runtime: &Runtime<'_>,
@@ -621,7 +587,7 @@ fn session_lost(
     // The discarded replay may have reported subagents; none of them exist.
     super::subagents::forget_all(state);
     state.replay_role = None;
-    let text = if carry_latest_messages(store, runtime, state, saved)? {
+    let text = if super::handover::carry_latest_messages(store, runtime.timestamp, state, saved)? {
         LOST_CONTINUING
     } else {
         LOST_NEW_SESSION
