@@ -632,7 +632,7 @@ fn candidate_rpc_error(error: soyeht_acp::RpcError) -> errors::Error {
     if soyeht_acp::rpc::is_auth_required(&error) {
         errors::harness_unavailable("The selected harness requires sign-in")
     } else {
-        errors::harness_unavailable(error.message)
+        errors::harness_unavailable(error.cause())
     }
 }
 
