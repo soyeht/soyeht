@@ -1,5 +1,6 @@
 use super::{
     Changes,
+    handover::{self, Carried},
     harness_sign_in::{self, SignInChange},
     native_error, prompt_errors,
     purpose::{ProbeStep, Purpose},
@@ -571,8 +572,11 @@ fn session_opened(
 /// What the transcript says when a lost session is replaced and its pane had said something: the
 /// new session starts from the continuation package (contract 04 section 6).
 const LOST_CONTINUING: &str = "Native session lost; continuing with the latest messages";
-/// What it says when there was nothing to carry, or the queue had no room for the package.
+/// What it says when the pane had said nothing, so there was nothing to carry.
 const LOST_NEW_SESSION: &str = "Native session lost; opening a new session";
+/// What it says when the package could not be queued (the log says why).
+const LOST_NOT_CARRIED: &str =
+    "Native session lost; opening a new session, and the latest messages could not be carried";
 
 fn session_lost(
     store: &(impl StorePort + TaskStorePort),
@@ -587,10 +591,10 @@ fn session_lost(
     // The discarded replay may have reported subagents; none of them exist.
     super::subagents::forget_all(state);
     state.replay_role = None;
-    let text = if super::handover::carry_latest_messages(store, runtime.timestamp, state, saved)? {
-        LOST_CONTINUING
-    } else {
-        LOST_NEW_SESSION
+    let text = match handover::carry_latest_messages(store, runtime.timestamp, state, saved)? {
+        Carried::Package => LOST_CONTINUING,
+        Carried::Nothing => LOST_NEW_SESSION,
+        Carried::Failed => LOST_NOT_CARRIED,
     };
     changes.events.push((
         event::PANE_SESSION_LOST.into(),

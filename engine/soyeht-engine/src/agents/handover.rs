@@ -2,7 +2,10 @@
 //! prompt that tells a new session where the old one stopped. A harness switch sends it to the
 //! harness it switches to, and a session that was lost sends it to the new session of its pane.
 
-use super::{native_error, state::State};
+use super::{
+    continuation as engine_continuation, native_error,
+    state::{InternalContinuation, State},
+};
 use crate::model::StoredPane;
 use crate::{
     errors::{self, Result},
@@ -11,6 +14,7 @@ use crate::{
 };
 use soyeht_acp::continuation::{self, Fields, Message, Role};
 use soyeht_protocol::{PromptOrigin, TranscriptKind, TranscriptRole, limits};
+use uuid::Uuid;
 
 pub(super) const TEMPLATE: &str =
     include_str!("../../../../docs/contracts/prompts/harness-switch.en.md");
@@ -82,14 +86,33 @@ pub(super) fn package(
     .map_err(native_error)
 }
 
-/// Queues the continuation package of the pane ahead of everything else, so the new session
-/// runs it first. `false` when the pane had no messages or its queue was full.
+/// What became of the continuation package of a lost session.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Carried {
+    /// Queued, or already waiting from an earlier loss of the same session.
+    Package,
+    /// The pane had said nothing: there is nothing to continue from.
+    Nothing,
+    /// It could not be queued; the failure is logged by its kind.
+    Failed,
+}
+
+/// Queues the continuation package of the pane, which runs before every other prompt (a person's
+/// too) and shows as the handover marker.
 pub(super) fn carry_latest_messages(
     store: &(impl StorePort + TaskStorePort),
     timestamp: &str,
     state: &mut State,
     saved: &StoredPane,
-) -> Result<bool> {
+) -> Result<Carried> {
+    // A second loss before the first package ran has the same transcript: the package waits.
+    if state
+        .queue
+        .iter()
+        .any(|prompt| engine_continuation::is_package(&prompt.prompt_id))
+    {
+        return Ok(Carried::Package);
+    }
     let name = state.launch.name.clone();
     let Some((package, _)) = package(
         store,
@@ -100,13 +123,120 @@ pub(super) fn carry_latest_messages(
         false,
     )?
     else {
-        return Ok(false);
+        return Ok(Carried::Nothing);
     };
-    let queued = state.enqueue(package, PromptOrigin::Automatic, timestamp.to_owned());
-    // A full queue leaves the new session without the package; the transcript says so.
-    if queued.is_err() {
-        return Ok(false);
+    Ok(queue_package(state, package, timestamp))
+}
+
+fn queue_package(state: &mut State, package: String, timestamp: &str) -> Carried {
+    let id = format!("{}{}", engine_continuation::PROMPT_PREFIX, Uuid::new_v4());
+    // The replay of the new session, when it is loaded later, shows the marker in the package's
+    // place, as the replay of a switched session does.
+    let mut identity = InternalContinuation::default();
+    identity.record_prompt(&package);
+    match state.enqueue_identified(id, package, PromptOrigin::Automatic, timestamp.to_owned()) {
+        Ok(_) => {
+            state.internal_continuation = Some(identity);
+            Carried::Package
+        }
+        Err(error) => {
+            // A full queue is the usual cause; whatever it was, the pane goes on without.
+            soyeht_platform::log::failure("engine.continuation_not_queued", &error);
+            Carried::Failed
+        }
     }
-    state.queue.rotate_right(1);
-    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::state::tests::state;
+    use soyeht_protocol::limits;
+
+    fn queued_ids(state: &State) -> Vec<String> {
+        state
+            .queue
+            .iter()
+            .map(|prompt| prompt.prompt_id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_package_runs_before_a_waiting_person_prompt_and_after_a_reload_too() {
+        let mut state = state();
+        let person = state
+            .enqueue("person".into(), PromptOrigin::Human, "now".into())
+            .unwrap();
+        let automatic = state
+            .enqueue("loop".into(), PromptOrigin::Automatic, "now".into())
+            .unwrap();
+        assert_eq!(
+            queue_package(&mut state, "package".into(), "now"),
+            Carried::Package
+        );
+        assert!(engine_continuation::is_package(&state.queue[0].prompt_id));
+        assert!(state.internal_continuation.is_some());
+
+        // A reload reads the rows in the order they were written, then sorts them.
+        let mut rows = state.queue.iter().cloned().collect::<Vec<_>>();
+        rows.sort_by_key(|prompt| prompt.prompt_id != person.prompt_id);
+        let mut reloaded = crate::agents::state::tests::state();
+        reloaded.restore_queue(rows);
+        for state in [&mut state, &mut reloaded] {
+            state.phase = crate::agents::state::Phase::Ready;
+            state.requested_options.clear();
+            let first = state.take_next(1, 1, false).unwrap().unwrap();
+            assert!(
+                engine_continuation::is_package(&first.prompt_id),
+                "{}",
+                first.text
+            );
+            state.active = None;
+            let second = state.take_next(2, 1, false).unwrap().unwrap();
+            assert_eq!(second.prompt_id, person.prompt_id);
+            state.active = None;
+            let third = state.take_next(3, 1, false).unwrap().unwrap();
+            assert_eq!(third.prompt_id, automatic.prompt_id);
+            state.active = None;
+        }
+    }
+
+    #[test]
+    fn a_draft_holds_the_package_and_the_person_prompts_behind_it_until_it_is_sent() {
+        let mut state = state();
+        state.phase = crate::agents::state::Phase::Ready;
+        state.requested_options.clear();
+        state
+            .enqueue("person".into(), PromptOrigin::Human, "now".into())
+            .unwrap();
+        queue_package(&mut state, "package".into(), "now");
+        state.draft_until_ms = 100;
+        assert!(state.take_next(1, 1, false).unwrap().is_none());
+        state.draft_until_ms = 0;
+        assert!(engine_continuation::is_package(
+            &state.take_next(1, 1, false).unwrap().unwrap().prompt_id
+        ));
+    }
+
+    #[test]
+    fn a_full_queue_is_a_failure_and_the_pane_goes_on_without_a_package() {
+        let mut state = state();
+        for _ in 0..limits::PROMPT_QUEUE_COUNT {
+            state
+                .enqueue("person".into(), PromptOrigin::Human, "now".into())
+                .unwrap();
+        }
+        assert_eq!(
+            queue_package(&mut state, "package".into(), "now"),
+            Carried::Failed
+        );
+        assert!(state.internal_continuation.is_none());
+        assert!(
+            !state
+                .queue
+                .iter()
+                .any(|prompt| engine_continuation::is_package(&prompt.prompt_id))
+        );
+        assert_eq!(queued_ids(&state).len(), limits::PROMPT_QUEUE_COUNT);
+    }
 }

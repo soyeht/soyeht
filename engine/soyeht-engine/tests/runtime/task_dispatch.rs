@@ -393,6 +393,19 @@ fn a_lost_session_continues_in_the_new_one_from_the_latest_messages() {
                 transcript_contains(&transcript, "remember the orchid"),
                 "{transcript}"
             );
+            // The person sees the handover marker where the package ran, not the package.
+            let items = transcript["items"].as_array().unwrap();
+            assert!(
+                items.iter().any(|item| item["kind"] == "handover"),
+                "{transcript}"
+            );
+            assert!(
+                !items.iter().any(|item| item["role"] == "user"
+                    && item["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("[last messages]"))),
+                "{transcript}"
+            );
             return;
         }
         assert!(
