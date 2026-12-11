@@ -333,6 +333,7 @@ only from the engine of its own computer (contract 22, section 7).
 | `task.next` | no | no | yes | no |
 | `task.dispatch`, `task.unblock`, `task.list` | yes | yes | no | yes |
 | `pane.role.set` (appoint lead) | yes | yes | no | no |
+| `agent.pane.open` (a chief opens an agent, a terminal or an editor in its own workspace, contract 23) | no (it has `pane.create`) | no (it has `pane.create`) | no | yes |
 | `device.list`, `device.notice.list`, `device.notice.dismiss`, `device.panes.list` | yes | yes | no | no |
 | `device.pair.start` (ADR 0163, 0164) | yes, only in the signed app (macOS); in `PersonsCode` mode (§2.2) the local human | no | no | no |
 | `device.pair.decide`, `device.revoke` (ADR 0162, 0164) | yes, only in the signed app (macOS); in `PersonsCode` mode (§2.2) the local human, and a decision only from the connection that opened the window and with the person's code to approve | own device only (`device.revoke`) | no | no |
@@ -483,6 +484,24 @@ kind, workspaceName}` with `kind` `agent` or `terminal`),
 `pane.commands.list {paneId}` → `{paneId, items: [{name, description, inputHint?}]}`,
 the slash commands the harness last advertised with ACP
 `available_commands_update` (ADR 0075).
+
+`agent.report_problem {kind, text, idempotencyKey}` → `{attentionId, message}` (an agent or chief pane,
+with or without a task: its task or its environment looks broken). `kind` is `tool_failed`,
+`limit_reached`, `instruction_unclear`, `environment_broken` or `other`. The person is told through the
+pane's own `AttentionItem` (its id is `problem:<paneId>`, so a new report replaces the last one of the pane
+and a loop of reports cannot push the person's other items out of the inbox), announced by
+`attention.changed`. The message names the pane, the kind and the words (reduced to printable characters
+and cut, with a mark, to `attentionMessageBytes`, which is what the store accepts). A pane may report as
+often as it may send messages (`agentMessagesPerWindow` in `agentMessageWindowSec`), counted in the same
+table as messages to itself, and is refused with `rate_limited` and the time to wait after that. The
+engine log gets the kind only, because the words can hold a path or a secret. No agent reads the report and
+nobody answers during the run, and the result says so. A terminal pane's binding cannot call it.
+
+`agent.pane.open {mode, harness?, name?, model?, effort?, permissionMode?, path?, workspaceId?,
+idempotencyKey}` → `{paneId}` (a chief only: it opens an `agent`, `terminal` or `editor` pane in the
+workspace of its own pane, and the pane is announced by `pane.created` with the chief as its `actor`;
+contract 23 holds the rules, ADR 0182). A plain agent, a terminal pane's binding and a person are
+refused with `forbidden_role`.
 
 **Tasks** (1:1 map to contract 03 §11 MCP tools):
 `task.create`, `task.list {workspaceId, state?, limit, cursor?}`,

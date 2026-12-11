@@ -12,7 +12,8 @@ const PANE_TOOLS: &str = "These tools act for this agent pane inside its Soyeht 
 To find or message another agent pane of any workspace, use list_agents and message_agent \
 from this server, not from another Soyeht server. A prompt that starts with `[from → you · m:ID]` \
 is a message from another Soyeht pane: answer it with message_agent, targetName set to that \
-name and inReplyTo to the m:ID.";
+name and inReplyTo to the m:ID. If your task or this environment looks broken, say so with \
+report_problem: it needs no task and reaches the person.";
 
 /// What a harness shows its model about this server when it runs in a terminal pane (ADR 0165).
 const TERMINAL_TOOLS: &str = "These tools act for this Soyeht terminal pane. To find an agent \
@@ -159,8 +160,8 @@ fn dispatch<P: EnginePort>(
                 refused(
                     id,
                     &format!(
-                        "The Soyeht engine could not be reached or answered badly ({}): try again, \
-                         and tell the person if it keeps failing",
+                        "The Soyeht engine could not be reached or answered badly ({}): try again; \
+                         if it keeps failing, report it with report_problem or tell the person",
                         soyeht_platform::log::Failure::failure_kind(&error)
                     ),
                 )

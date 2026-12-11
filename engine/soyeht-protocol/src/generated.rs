@@ -1786,6 +1786,70 @@ pub struct AgentMessageResult {
     pub message_id: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentProblemKind {
+    #[serde(rename = "tool_failed")]
+    ToolFailed,
+    #[serde(rename = "limit_reached")]
+    LimitReached,
+    #[serde(rename = "instruction_unclear")]
+    InstructionUnclear,
+    #[serde(rename = "environment_broken")]
+    EnvironmentBroken,
+    #[serde(rename = "other")]
+    Other,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentReportProblemParams {
+    #[serde(rename = "kind")]
+    pub kind: AgentProblemKind,
+    #[serde(rename = "text")]
+    pub text: String,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentReportProblemResult {
+    #[serde(rename = "attentionId")]
+    pub attention_id: Id,
+    #[serde(rename = "message")]
+    pub message: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum ChiefPaneMode {
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "terminal")]
+    Terminal,
+    #[serde(rename = "editor")]
+    Editor,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentPaneOpenParams {
+    #[serde(rename = "workspaceId", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Id>,
+    #[serde(rename = "mode")]
+    pub mode: ChiefPaneMode,
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "harness", skip_serializing_if = "Option::is_none")]
+    pub harness: Option<Id>,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "effort", skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(rename = "permissionMode", skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<Id>,
+    #[serde(rename = "path", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentPaneOpenResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PermissionOption {
     #[serde(rename = "optionId")]
     pub option_id: Id,
@@ -7186,6 +7250,10 @@ pub enum Request {
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
     AgentMessage(AgentMessageParams),
+    #[serde(rename = "agent.report_problem")]
+    AgentReportProblem(AgentReportProblemParams),
+    #[serde(rename = "agent.pane.open")]
+    AgentPaneOpen(AgentPaneOpenParams),
     #[serde(rename = "pane.queue.list")]
     PaneQueueList(PaneQueueListParams),
     #[serde(rename = "pane.queue.remove")]
@@ -7618,6 +7686,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "agent.message",
         "AgentMessageParams",
         "AgentMessageResult",
+        true,
+    ),
+    (
+        "agent.report_problem",
+        "AgentReportProblemParams",
+        "AgentReportProblemResult",
+        true,
+    ),
+    (
+        "agent.pane.open",
+        "AgentPaneOpenParams",
+        "AgentPaneOpenResult",
         true,
     ),
     (
@@ -9757,6 +9837,8 @@ pub mod method {
     pub const PANE_PROMPT: &str = "pane.prompt";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
+    pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";
+    pub const AGENT_PANE_OPEN: &str = "agent.pane.open";
     pub const PANE_QUEUE_LIST: &str = "pane.queue.list";
     pub const PANE_QUEUE_REMOVE: &str = "pane.queue.remove";
     pub const PANE_CANCEL: &str = "pane.cancel";
