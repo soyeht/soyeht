@@ -346,7 +346,7 @@ def acceptance_supervisor_loss(services, client, workspace, pane, results):
     restored = [(item["role"], item["text"]) for item in transcript(client, pane)
                 if item["kind"] == "message"]
     require(restored == preserved, f"native replay changed conversation messages: expected {preserved!r}; received {restored!r}")
-    results.append({"acceptance": 8, "name": "supervisor_loss_load_or_continued_new_session", "passed": True})
+    results.append({"acceptance": 8, "name": "supervisor_loss_load_or_visible_session_loss", "passed": True})
 
 
 def acceptance_probe_cache(services, client, workspace, entries, registry, results):
