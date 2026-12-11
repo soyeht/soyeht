@@ -367,3 +367,13 @@ fn engine_feedback_is_durable_prioritized_deduplicated_and_enters_attention() {
         before
     );
 }
+
+#[test]
+fn the_feedback_says_which_delivery_it_is_and_that_the_last_ends_them() {
+    assert!(feedback_heading("CI red", 1).ends_with("Feedback 1 of 3."));
+    let last = feedback_heading("CI red", DELIVERY_LIMIT);
+    assert!(
+        last.contains("Feedback 3 of 3; the engine sends no more"),
+        "{last}"
+    );
+}

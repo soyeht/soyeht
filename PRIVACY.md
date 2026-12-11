@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-06
+Last updated: 2026-12-09
 
 This policy covers Soyeht Next: the Mac app, the Windows and Linux app, the iPhone and iPad app,
 the Android app (not yet released) and the engine and command line that run on your computer. Soyeht is
@@ -80,6 +80,8 @@ feature that needs them. The wording on iPhone, iPad and Mac is the text in the 
 | iPhone and iPad | Speech recognition: "Turn what you say into text in the agent composer and in a voice conversation with the avatar. Soyeht asks Apple's speech recognition to work on this device when your language supports it; otherwise Apple may process the audio, also while the avatar speaks and you talk over it." | Dictation (see below), and the voice conversation with the avatar, where a voice that cuts in over the avatar is recognised the same way. |
 | iPhone and iPad | Local network: "Connect to your own computer that runs Soyeht, to show and control its terminals and agents." | Reaches your computer. |
 | Mac | Microphone and speech recognition, with the same two texts | Dictation, on the first tap of the microphone, and the voice conversation with the avatar, on the first press of its microphone button. |
+| Windows | Microphone: Settings > Privacy & security > Microphone, "Microphone access" and "Let desktop apps access your microphone" | The voice conversation with the avatar, on the first press of its microphone button. If Windows keeps the microphone from Soyeht, the line under the stage says where to turn it on and has a button that opens that page of Settings. |
+| Linux | Microphone: no prompt of its own; the sound server (PipeWire or PulseAudio) and your account's access to audio decide | The voice conversation with the avatar. If the microphone cannot be opened, the line under the stage says what to check. |
 | Android (not yet released) | `CAMERA` | Reads the pairing QR code when you tap "Scan QR code". ZXing reads the picture on the phone, with no network and no Google service; the picture is not stored or sent. The app does not require a camera, and the pairing link can be pasted instead. |
 | Android (not yet released) | `INTERNET` | Reaches your computer over your tailnet. |
 
@@ -213,10 +215,63 @@ that provider and that address only, and is never printed, logged or sent to ano
 check them, which sends them to that agent's provider as any file it reads. The apps hold no image
 key, and a phone that uses an avatar needs none.
 
-**Apple Watch.** There is no Apple Watch app in this version, and nothing in the code sends anything
-to a watch. A watch app is planned as a companion of the iPhone app. The iPhone app has one place
-where such a companion would receive the text of the avatar's replies, with nothing attached to it. This
-document will say what a watch app does in the same change that adds it.
+**Apple Watch.** The Apple Watch app is a companion of the iPhone app and works only through it
+(`docs/contracts/21-watch-relay.md`). The watch holds no credential for your computer and has no way to reach
+it: everything the watch shows or says comes from the iPhone app over the system's link between the two, and
+everything you do on it goes back the same way. To the watch, the iPhone app sends the names of the
+workspaces that have an avatar, the text of the avatar's replies and, rendered by the voice you chose on the
+iPhone, the speech of each sentence (a cloud voice receives the text of those sentences as it does for the
+iPhone's own speaker, and is told nothing else), a question the agent asks you with its answers, and the
+avatar's picture files. From the watch, the iPhone app receives the text you type, dictate or scribble
+through the system's own text input (dictation and handwriting recognition on a watch are Apple's, under Apple's
+terms; the app asks for no microphone and never hears audio), a stop and your answer to a question, and
+passes the text to your agent as it would a message you typed on the iPhone. The watch keeps the avatar
+pictures of the workspaces that are listed, in the app's own storage, a random identifier that it makes
+for itself once (so that the iPhone app knows the same watch again), the identifier of the workspace you
+showed last, and the names of your workspaces, which the iPhone app hands it as the application context
+of the system's link and which the system keeps there until the next list replaces them; it keeps no
+history of replies or of what you typed, and the app's log records the kind of a failure, never a text.
+Nothing is sent to the developer or to anyone else. Whoever can use an unlocked watch on your wrist can type
+to your agents and answer the questions it shows, as whoever holds an unlocked iPhone can; the watch's own
+passcode and wrist detection are the guard. On the iPhone, the access to your computer is kept in the
+Keychain so that it can be read after the first unlock, which lets the iPhone app answer the watch while it
+is locked (ADR 0177); it never leaves the iPhone.
+
+### The voice conversation on Windows and Linux
+
+The avatar pane of the Windows and Linux app has the same two buttons as the Mac's, and the same rule:
+nothing is on until you press one. The text of what follows is also in the installers and in the
+documentation folder of the `.deb` as `PRIVACY-VOICE.txt`.
+
+**The microphone.** "Talk by voice" opens the microphone until you press the button again. The audio
+is turned into words on this computer by the Whisper model you installed, or by a cloud provider you
+added (below). Only the words go on: they are sent to your computer's engine as your next message to the
+avatar's agent, as if you had typed them, and from there to that agent's provider as in "The agents you
+run". With the models on this computer Soyeht keeps no recording and writes none to disk. "Read replies
+aloud" never opens the microphone, and no permission is asked for it. Whether a workspace reads replies
+aloud is kept in the app's own settings on this computer; the microphone switch is not kept at all.
+
+**Models that run on this computer send nothing.** Whisper (hearing), Kokoro (voice, English only),
+Silero VAD and Smart Turn run on the ONNX Runtime, on this computer. Using them sends nothing
+anywhere. Each is downloaded only after you press Install in Preferences, Voice, and the first one also
+downloads the runtime. The files come, by the system's `curl` over HTTPS, from three hosts: the models
+from the Hugging Face model hub (`huggingface.co`), Silero VAD and the word lists of the Kokoro voice
+from GitHub (`raw.githubusercontent.com`), and the runtime from the Python Package Index
+(`files.pythonhosted.org`). A download follows up to five redirects, so a file may come from another
+address of the same service. Every file is checked against its size and checksum before it is kept. The
+downloads show your IP address to those hosts and nothing else about you. A computer without a recent
+Microsoft Visual C++ Redistributable cannot load the runtime: the app says so and links Microsoft's own
+download; Soyeht does not install it.
+
+**A cloud provider you add (optional).** A provider that hears you receives each recording of your speech,
+as a WAV file: it is written for a moment to a file that only your account can read, in the app's own
+folder, and removed as soon as it is sent. A provider that speaks receives the text of each sentence it
+reads. Nothing is sent to any provider until you add one and choose it for an avatar. Its key is kept in a
+file that only your account can read, on the computer that talks to the provider; it is sent only to that
+provider's own address, and only over HTTPS or to a server on the same computer (a server that takes no
+key may use plain HTTP: then no key is sent, but the recording or the text is readable on the way). The
+key is never sent to your engine or to us, never logged and never shown again once saved. A cloud request
+follows no redirect. The provider's own terms and privacy policy govern what it does next.
 
 ### Model downloads (optional)
 

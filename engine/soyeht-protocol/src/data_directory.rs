@@ -16,6 +16,11 @@ use std::{ffi::OsStr, path::PathBuf};
 /// supervisor alive another way, such as a launch agent, does not pass it.
 pub const RESTART_SUPERVISOR_FLAG: &str = "--restart-supervisor";
 
+/// The file, in the data directory, that one program at a time locks while it decides to start
+/// an engine that does not answer (ADR 0102): a window of the Windows and Linux app, and the bridge
+/// of the `ssh` route (contract 22, section 4.1). Two that find no engine start one.
+pub const START_LOCK: &str = "desktop-start.lock";
+
 /// The profile a program runs as: the one `requested` names (the value of
 /// [`SELECTION_ENV`](crate::profile::SELECTION_ENV)), else the one the build defaults to
 /// (`SOYEHT_BUILD_PROFILE` when it was compiled), else Dev. An empty value names nothing.

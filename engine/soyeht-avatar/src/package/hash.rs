@@ -13,7 +13,12 @@ pub fn package_hash<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> 
         .iter()
         .map(|(path, sha256)| format!("{path}\n{sha256}\n"))
         .collect();
-    Sha256::digest(listing.as_bytes())
+    sha256_hex(listing.as_bytes())
+}
+
+/// The SHA-256 of `bytes` as lowercase hexadecimal.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()

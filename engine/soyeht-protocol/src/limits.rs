@@ -161,10 +161,22 @@ pub const AVATAR_KIND_CHARS: usize = 32;
 pub const AVATAR_BUILD_STAGE_CHARS: usize = 32;
 /// The longest failure kind (in characters) of a build or an install, and the longest `reason` of an `AvatarModel`: a stable word, never a message.
 pub const AVATAR_FAILURE_KIND_CHARS: usize = 64;
+/// The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.
+pub const AVATAR_IMAGE_TEXT_CHARS: usize = 1024;
+/// The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.
+pub const AVATAR_IMAGE_ENDPOINT_CHARS: usize = 2048;
+/// The longest image provider key (in characters) `avatar.provider.key.set` takes; a longer one is `invalid_params`. A real key is a hundred characters or so.
+pub const AVATAR_IMAGE_KEY_CHARS: usize = 1000;
 /// The longest project name (in characters) of `project.folder.create`.
 pub const PROJECT_NAME_CHARS: usize = 128;
 /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
 pub const PROJECT_FOLDER_NAME_CHARS: usize = 48;
+/// How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.
+pub const TASK_EXTERNAL_RETRIES: usize = 2;
+/// How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.
+pub const TASK_EXTERNAL_RETRY_DELAY_SEC: usize = 30;
+/// How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.
+pub const TASK_FEEDBACK_DELIVERIES: usize = 3;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

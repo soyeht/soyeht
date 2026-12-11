@@ -1,7 +1,7 @@
 # Contract 19 · The workspace's avatar
 
-Status: v1, slices 1, 2 and 9b of ADR 0166 (the library, the binding, the project folder and the avatar pane,
-and the build of the package and its read, section 7; the animation and the voice loop are other slices). Code: `soyeht_engine::avatars`,
+Status: v1, slices 1, 2, 9b and 12 of ADR 0166 (the library, the binding, the project folder and the avatar pane,
+the build of the package and its read, section 7, and the package on the clients' devices, section 8; the animation and the voice loop are other slices). Code: `soyeht_engine::avatars`,
 `soyeht_store::avatars`, `soyeht_avatar_build` (the program the build runs). Limits: `avatar*` of `x-limits` in `contracts/protocol.json`.
 
 A workspace is a project, and it has one avatar agent: a person-shaped face the person talks to by voice
@@ -35,7 +35,8 @@ the engine starts.
 **The build** of an avatar, its package and its files are section 7. The package format stays unstable
 (0.x, ADR 0166 section 6) until the engine's side of a build and the phone's fetch have both consumed it,
 so nothing here promises that an avatar built today loads in a later version, and an avatar is not final
-once built: it can be built again.
+once built: it can be built again. The clients' fetch (section 8) has now consumed the package, so the
+only consumer the format waits for is the watch.
 
 **Binding** (one per open workspace, `AvatarBinding`):
 
@@ -137,7 +138,8 @@ any other durable one).
   the folder and removes nothing from it, closing the workspace included. Only a person calls it (an
   `agent` or a `chief` gets `forbidden_role`).
 
-Building an avatar and reading its package are `avatar.build` and `avatar.package.read` (section 7).
+Building an avatar and reading its package are `avatar.build` and `avatar.package.read` (section 7). The image providers and
+their keys are `avatar.providers`, `avatar.provider.key.set` and `avatar.provider.key.clear` (section 11).
 Taking an avatar off a workspace without giving it another is not part of this version: a workspace that
 has one keeps one until it is closed.
 
@@ -159,7 +161,8 @@ state, the failure kind, the package hash and the file list to `avatars`; every 
 
 The package format, the runtime and the animation (slices 3 to 5); speech providers and the voice loop
 (slices 6 to 8); the frame tooling, the `soyeht avatar` commands and the `avatar-builder` skill (slice 9a);
-the preset pack, which is what produces `kind: preset`; the screens (slices 10 and 12). The avatar pane on the Apple clients (slice 11) is `docs/contracts/20-voice-loop.md` section 6.
+the preset pack, which is what produces `kind: preset`; the screens (slice 10); the export and the import of
+a package file (section 8). The avatar pane on the Apple clients (slice 11) is `docs/contracts/20-voice-loop.md` section 6.
 
 ## 6. The avatar pane (slice 2)
 
@@ -212,7 +215,7 @@ result with the avatar.
 `failed` when it is another. A `failed` build has `failure`, a stable kind and never a message: the program's own `missing_frame`,
 `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`,
 `out_not_empty`, `model_missing`, `model_checksum`,
-`model_download`, `package`, `picture`, `runtime`, `unsupported` (no ONNX Runtime is pinned for the system) and `io` (`soyeht_avatar_build::Error::KINDS`), and the
+`model_download`, `package`, `picture`, `runtime`, `unsupported` (no ONNX Runtime is pinned for the system) and `io` (`programFailures` of `x-avatarBuild`), and the
 engine's `build_program_missing`, `build_failed` (anything else the program says), `timed_out` and
 `interrupted`. A package whose read-back or hash does not check out is `package`. A `ready` build has `packageHash` and `files`.
 
@@ -231,8 +234,9 @@ avatar when it is deleted.
   folder and a person starts the engine's build). `framesFolder` is an absolute path that is a folder, or
   `invalid_params`; an unknown avatar is `not_found`; a build while any build is running (the engine builds one avatar at a time) is
   `pane_busy`, as is `avatar.delete` of the avatar being built. The build runs as a background job of its own, never under the Core lock, in the
-  `soyeht` program that is next to the engine (a program that is not there fails the build with
-  `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds.
+  `soyeht-avatar-build` program that is next to the engine (a program that is not there fails the build with
+  `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds. There is no
+  cancel: a build that hangs keeps the slot, and blocks deleting its avatar, until that deadline.
   The result and the end of the build are `avatar.changed` events; a build can be started again whatever
   its state but `building`, and a build that starts removes the package of the one before, so a build that fails leaves
   none.
@@ -250,6 +254,83 @@ avatar when it is deleted.
   is `not_found`; an `offset` at or past the end of the file, or a `length` out of range, is
   `invalid_params`. The caller knows it has the file when it has `size` bytes, and checks it against the
   file's `sha256`.
+
+## 8. The library and the package on a device (slice 12)
+
+The engine keeps the library and every package it built (sections 1 and 7). A client that draws an
+avatar, or that carries it to a device with no connection of its own (the watch, through the phone),
+needs the package on that device. **This slice changes no method, event, type or limit of the wire**:
+a client learns about a package from `Avatar.build` (`avatar.list` when it connects, `avatar.changed`
+after: `state` is `ready` and `packageHash` is new), and reads it with `avatar.package.read`.
+
+**What a client fetches.** The package of each avatar that an open workspace has, as soon as the
+client sees it `ready` and does not hold that hash; again when the engine builds another (another hash);
+and, for a relay, the package of any avatar it is asked for (below). The package of an avatar that no
+workspace has is not fetched on the client's own: a library of 200 avatars is not 200 packages on a
+phone. One package is fetched at a time on a client, and a fetch, an install, a removal and a prune of the folders
+take turns, so a request lane that holds a few answers is not flooded and a folder is never removed while it is
+written. A fetch that fails for a reason that may pass (the connection, the disk) is tried again
+`x-clientPolicy.packageFetch.attempts` times in all, after a wait that starts at `retryBaseMs` and doubles; any
+other failure is not repeated until the avatar changes or the connection begins again.
+
+**How.** From `Avatar.build.files`, which lists every file with its size and SHA-256:
+
+1. The listing is checked before anything is read (`check_listing` of `soyeht-avatar`,
+   `AvatarPackageFetch.check` in Swift; the cases are `contracts/vectors/avatar-package-fetch.json`,
+   which both pass): at most the format's pictures and the document; each path `avatar.json` or a plain
+   picture path of the format, none repeated (a name that differs only in case is the same file on some
+   systems); no path the folder of another (`a.png` and `a.png/b.png`); no file empty or larger than its limit; the pictures together no larger than the format's
+   total; and the hash of the listing (section 7) the `packageHash` the client holds. A listing that does
+   not pass is never read, so a hostile or damaged engine cannot make a client allocate or write what the
+   format does not allow.
+2. Each file is read in ranges of at most `attachmentPayloadBytes`, one request for each range, under
+   the `packageHash` of the listing. A range whose `size` is not the listed size, an empty one, or one
+   longer than asked is an answer that is not the one asked for. A `stale_version` means the engine
+   built another package while this one was being read: the client keeps nothing and takes the
+   package of the next `avatar.changed`.
+3. Each file is checked, with its size and its SHA-256, against its entry (`check_file`). The attachment that
+   carries the bytes of a range may have the answers of other requests between its frames and its answer
+   (contract 08, attachments of a response).
+4. Only when every file passed is the package kept, and kept in one step.
+
+**Where.** `<data>/avatar-faces/<avatarId>/`, which is where the avatar panes already read a face
+from (`<avatarId>/avatar.json`), with the files at the paths the listing gives and a file
+`package.sha256` beside them that holds the hash kept (it is no picture, so no package has a file of that
+name). The package is written to a folder of its own and put in place of the one before, so a pane that
+loads the folder finds the package before or the package after, and a failed fetch leaves what was kept.
+`avatarId` is a folder name only when it is letters, digits, `_` and `-` (at most 128 bytes); another is
+never fetched. A folder named `fixture` is the person's own way to try a face, and is never touched. What
+the client keeps is not checked again: it is the person's own disk.
+
+**The panes follow.** A pane that draws an avatar whose package was newly kept draws the new one (a package the
+device had already changes nothing, so a reconnect does not make a pane read its face again). A pane that was
+told "no picture on this device yet" draws the face when it arrives.
+
+**The library.** `avatar.rename` and `avatar.delete` are section 2. A client that deletes an avatar, or
+sees `avatar.changed` with `removed`, forgets its package and the small copy of its picture it kept for
+the picker; a client that reads the whole library when it connects forgets the packages of avatars the
+library no longer has (and the leftovers of a fetch that did not finish). **Reuse across workspaces** is
+`avatar.assign` of the same avatar to another workspace: the package is kept once for the avatar, and every
+pane that has it draws that one.
+
+**The seam of a relay.** The phone carries the avatar to the watch with the package it holds, never with a
+connection of the watch's own. What the relay moves is the folder the phone's panes read: `<data>/avatar-faces/<avatarId>/`
+is whole, or is not there. `AvatarPackageProviding.currentAvatarPackageFolder(avatarId)` (Swift; `EngineClient.avatarPackages` is
+the provider) answers with the folder of the package of the avatar as this device holds it after asking the engine
+for a newer one: the one the engine has ready now, or the one it held before when the engine cannot be asked or
+cannot send it (`avatar.json` and the pictures it lists), or nil when there is none anywhere this device can reach. A
+relay that does not need the newest asks the folder with no wait (`AvatarFaces`). The folder is put in place of the
+one before while a relay may be reading it: a relay that reads several files reads `package.sha256` before and after, and
+starts again when it changed. The files in the folder were checked
+before they were kept (above) and the hash of what is kept is in `package.sha256`; a watch that is sent the files
+checks them with the same rules if it wants more than its own (`AvatarPackageFetch` of `SoyehtAvatar`, which a watch
+links). Nothing about the relay is on the wire between the phone and the engine.
+
+**Not in this version: the export and the import of a package file** that ADR 0166 lists for this slice.
+A file the person moves between engines or sends to another person is a stranger's bytes read by the
+engine (a container to parse, and the library's limits to hold over it), which needs its own format and
+its own review of how it is read; nothing here is half of it. Until then an avatar moves between
+computers by its source picture and the frames, and a package is built again (`avatar.build`).
 
 ## 9. The face models (slice 9b)
 
@@ -337,3 +418,47 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
   several tries of one frame (`soyeht avatar check`) is left until the thresholds of `check` have been tuned on real
   outputs (`docs/avatar-image-catalogue.md`). The picture is sent to the provider: a screen says what the provider
   receives before the first use, as the catalogue's `sends` and `license` say.
+
+A word the program says that is not in the list of section 7 is `build_failed`: a failure is a kind and never a
+message.
+
+## 11. The image providers and their keys (slice 10)
+
+To make a face a client has to say which image provider edits the picture, and a provider that is someone else's
+computer needs the person's own key. Until now the catalogue (`docs/avatar-image-catalogue.md`) and the key vault
+were reached only by `soyeht avatar providers` and `soyeht avatar key set` on the engine's computer. These three
+calls give every client of the person the same two things. All are for `human_local` and `human_device`; an `agent`
+or a `chief` gets `forbidden_role` (ADR 0181).
+
+**`AvatarImageProvider`**: `id` (what the call that makes the frames takes as `providerId`), `name`, `summary`, `locality`
+(`local` or `cloud`), `sends` (`picture`, `text`, or empty: what the provider receives), `license` (`name` and
+`commercialUse`, absent when the terms are not known), `needsKey`, `keySet`, `keyHosts`, `endpoint` and `model` (what
+the entry starts with, absent when the person gives them) and `takesModel`. The screen names `sends` and `license`
+before the first use of a provider, and puts `endpoint` and `model` under a collapsed "Advanced" disclosure with these
+defaults filled in.
+
+- `avatar.providers {}` -> `{providers}`: the catalogue, in the order a screen lists it. `keySet` says only **whether**
+  the engine holds a key for the provider at any address, and `keyHosts` the addresses (host and port) it holds one
+  for; the key, or anything made from it, is never in the reply. Read off the Core lock.
+- `avatar.provider.key.set {providerId, endpoint?, key}` -> `{provider}`: stores the key in the engine's vault, the one
+  `soyeht avatar key set` writes (`soyeht-image`'s `Vault`: an owner-only file for the provider and the address, under
+  `image-keys/` of the data directory). The key belongs to the provider **and the address** it was given for
+  (`endpoint`, else the entry's own): a call for another address does not find it. `key` is printable characters with
+  no space, quote or backslash, at most `avatarImageKeyChars`; an empty or longer one, a provider that takes no key
+  (`needsKey` false), an unknown provider (`not_found`) and an address the catalogue refuses (a cloud provider is
+  reached over https; no user name, password, query or fragment, and a `host:port` of at most `avatarImageTextChars`, the
+  length of a `keyHosts` item) are `invalid_params`. A failure of the vault's files is `internal_error`, saying the key
+  "could not be saved" (or removed), and the log names its kind. The reply is the provider as
+  `avatar.providers` lists it, now with `keySet` true: **the key is never echoed**. Setting a key again replaces it.
+- `avatar.provider.key.clear {providerId, endpoint?}` -> `{provider}`: forgets the key at that address, or every key of
+  the provider when `endpoint` is absent. Clearing what is not there is not an error. A key of an entry that has left
+  the catalogue is cleared with `soyeht avatar key clear`: the call needs an entry.
+
+**The key's way.** The engine listens on the computer's loopback and on its Tailscale addresses and nowhere else
+(contract 06, ADR 0078), so the key travels only on this computer or over the tailnet's encrypted link between paired
+devices. It is kept in one place, the vault: it is not part of any event, snapshot or reply; it is never logged (a
+failure logs its kind, and the engine holds the key as a `Secret`, which prints nothing); and the call has **no
+`idempotencyKey`** and is not a `mutation`, because a receipt would keep a fingerprint of the call, and setting the same
+key twice is the same call. A client keeps nothing of it after the call: the key is typed into a secure field, sent, and
+forgotten, and `keySet` is what the screen shows afterwards. The engine passes it to no program: the build's and the
+frames' programs read the vault themselves, so the key is on a command line or in an environment nowhere.

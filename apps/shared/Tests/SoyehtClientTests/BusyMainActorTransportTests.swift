@@ -435,7 +435,8 @@
 
     @Test func aLongLineOfRequestsOnAClosedWireAllFailAndNoneOverflowsTheStack() async throws {
       // Two requests hold the only places and are never answered; thousands wait behind them.
-      let link = try await Link(answer: { _ in nil })
+      let line = 5000
+      let link = try await Link(answer: { _ in nil }, channel: RequestChannel(lineLimit: line))
       defer { link.stop() }
       let channel = link.channel
       let deadlines = Deadlines()
@@ -444,7 +445,6 @@
       }
       let server = link.server
       while server.requests.count < holders.count { try await Task.sleep(for: .milliseconds(2)) }
-      let line = 5000
       let waiters = (0..<line).map { _ in
         Task.detached { () -> Bool in
           do {

@@ -23,6 +23,10 @@ public struct WatchEnvelope: Equatable, Sendable {
     version: "v", kind: "k", session: "e", sequence: "s", fields: "j", body: "b"
   )
 
+  /// The session the application context's copy of `workspaces` is made in: no `hello` has made
+  /// it, and a watch reads it before one (contract 21 section 1).
+  public static let contextSession = "context"
+
   public var version: Int
   public var kind: String
   /// The session the sender chose in its `hello`; a message of another one is dropped.

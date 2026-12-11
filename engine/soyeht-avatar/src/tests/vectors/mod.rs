@@ -7,6 +7,7 @@
 //! `SOYEHT_UPDATE_VECTORS=1 cargo test -p soyeht-avatar vectors` and look at the diff: a vector
 //! that changes is a mouth that changes, and goes through the checker limits and a contact sheet.
 
+mod fetch;
 mod mouth;
 mod package;
 mod package_limits;
