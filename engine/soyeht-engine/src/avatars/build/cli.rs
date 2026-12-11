@@ -8,11 +8,10 @@ use crate::avatar_builder::{
     ModelState, ModelsRead, Step,
 };
 use serde_json::Value;
-use soyeht_platform::log;
+use soyeht_platform::{fs::read_regular_under, log};
 use soyeht_process::Limits;
 use soyeht_protocol::{AvatarPackageFile, limits};
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
@@ -28,6 +27,8 @@ const POLL: Duration = Duration::from_millis(100);
 const INSTALL_DEADLINE: Duration = Duration::from_secs(1800);
 /// How long the program may take to say what is installed: it reads and checks five files.
 const STATUS_DEADLINE: Duration = Duration::from_secs(60);
+/// The most a progress file may hold: one step is a few dozen bytes.
+const PROGRESS_BYTES: u64 = 1024;
 /// What the program may print on standard output: its report.
 const REPORT_BYTES: usize = 256 * 1024;
 
@@ -83,7 +84,10 @@ pub(super) fn within(
 
 /// The step the progress file holds, when it holds one: the program writes it whole, in one rename.
 fn step_of(file: &Path) -> Option<Step> {
-    let Ok(bytes) = fs::read(file) else {
+    // The file is read as a regular file under its folder (a link is refused) and at most a small
+    // size: a program that outlived its build cannot make the engine read more.
+    let (folder, name) = (file.parent()?, file.file_name()?);
+    let Ok(bytes) = read_regular_under(folder, Path::new(name), PROGRESS_BYTES) else {
         return None;
     };
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
@@ -221,17 +225,13 @@ pub(super) fn run_program<T>(
 impl AvatarBuilder for CliBuilder {
     fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built {
         let mut command = Command::new(self.program_file()?);
-        command
-            .arg("--data-dir")
-            .arg(&job.data)
-            .args(["build", "--source"])
-            .arg(&job.source)
-            .arg("--frames")
-            .arg(&job.frames)
-            .arg("--out")
-            .arg(&job.out)
-            .arg("--progress-file")
-            .arg(&job.progress_file);
+        command.args(soyeht_avatar::build_arguments(
+            &job.data,
+            &job.source,
+            &job.frames,
+            &job.out,
+            &job.progress_file,
+        ));
         let limits = Limits::new(within(self.deadline, job.ends_at)?, REPORT_BYTES);
         let watched = Some((job.progress_file.as_path(), step));
         run_program(command, limits, watched, "build", report_of)
@@ -329,6 +329,26 @@ mod tests {
             .build(&job(folder), &|_| ())
             .err()
             .map(|error| error.kind)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_progress_file_that_is_a_link_or_larger_than_a_step_is_not_read() {
+        let folder = scratch();
+        let real = folder.join("real.json");
+        std::fs::write(&real, br#"{"stage":"frame","done":1,"total":3}"#).unwrap();
+        let file = folder.join("progress.json");
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert!(step_of(&file).is_none());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(&file, br#"{"stage":"frame","done":1,"total":3}"#).unwrap();
+        assert!(step_of(&file).is_some());
+        let long = format!(
+            r#"{{"stage":"frame","done":1,"total":3,"x":"{}"}}"#,
+            "a".repeat(2000)
+        );
+        std::fs::write(&file, long).unwrap();
+        assert!(step_of(&file).is_none());
     }
 
     #[test]

@@ -190,6 +190,13 @@ mod tests {
 
     const TEMPLATE: &str = include_str!("../../../docs/contracts/prompts/harness-switch.en.md");
 
+    #[test]
+    fn the_prompt_tells_the_new_agent_how_much_of_the_conversation_it_holds() {
+        // The numbers the prompt gives are the limits the engine applies.
+        assert!(TEMPLATE.contains(&format!("at most the last {MESSAGE_COUNT},")));
+        assert!(TEMPLATE.contains(&format!("{},000 characters", (MAX_BYTES + 1) / 1000)));
+    }
+
     fn fields<'a>(messages: &'a [Message<'a>]) -> Fields<'a> {
         Fields {
             previous_harness: "Previous agent",

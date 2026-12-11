@@ -47,27 +47,6 @@ pub enum Error {
     Package(soyeht_avatar::PackageError),
 }
 
-/// Every kind an error can have, which the engine that starts a build reads (contract 19 section
-/// 7); a test keeps them equal to the labels of `Error::kind`.
-pub const KINDS: [&str; 16] = [
-    "io",
-    "picture",
-    "missing_frame",
-    "frame_size",
-    "no_face",
-    "face_too_small",
-    "face_too_large",
-    "lips_outside",
-    "out_not_empty",
-    "face_near_edge",
-    "model_missing",
-    "model_checksum",
-    "model_download",
-    "runtime",
-    "unsupported",
-    "package",
-];
-
 impl Error {
     /// A stable label, the same in every language and with no value in it.
     pub fn kind(&self) -> &'static str {
@@ -194,9 +173,12 @@ mod tests {
             }),
         ];
         let labels: std::collections::BTreeSet<&str> = every.iter().map(Error::kind).collect();
-        let kinds: std::collections::BTreeSet<&str> = KINDS.into_iter().collect();
-        assert_eq!(labels, kinds);
-        assert_eq!(kinds.len(), KINDS.len(), "a kind listed twice");
+        // The kinds the program reports are the contract's list (`x-avatarBuild`), each once.
+        let listed: std::collections::BTreeSet<&str> =
+            soyeht_protocol::avatar_build::PROGRAM_FAILURES
+                .into_iter()
+                .collect();
+        assert_eq!(labels, listed);
     }
 
     #[test]

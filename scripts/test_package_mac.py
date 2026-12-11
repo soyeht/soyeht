@@ -153,6 +153,21 @@ class SizeBeforeSigningTests(unittest.TestCase):
         return counted.call_count
 
 
+class ImageTests(unittest.TestCase):
+    def test_the_image_is_lzma_on_an_hfs_plus_volume_with_the_app_and_a_link(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary) / "scratch"
+            app = Path(temporary) / "Soyeht Next.app"
+            app.mkdir()
+            calls = []
+            with patch.object(package_mac, "run", side_effect=lambda command, **_: calls.append(command)):
+                package_mac.make_image(app, Path(temporary) / "out" / "image.dmg", scratch)
+            create = next(call for call in calls if call[0] == "hdiutil")
+            self.assertEqual(create[create.index("-fs") + 1], "HFS+")
+            self.assertEqual(create[create.index("-format") + 1], "ULMO")
+            self.assertEqual((scratch / "image" / "Applications").readlink(), Path("/Applications"))
+
+
 class SigningChoiceTests(unittest.TestCase):
     def test_the_environment_alone_makes_a_developer_id_signing(self):
         signing = package_mac.resolve_signing(FULL)

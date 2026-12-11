@@ -149,9 +149,17 @@ same number, and the fourth from the revision. The script does not tag, push, bu
 A release made by `package_mac.py`, `package_linux.py` or `package_windows.py` is built with `--remap-path-prefix` for the builder's source, home, cargo and rustup folders (`package_common.release_environment`), so no path of the build machine ends up in a program (the C libraries get `-ffile-prefix-map` too, and a Windows release compiles its C with clang, so LLVM is needed for x64 as well as Arm).
 
 Both cargo workspaces (`engine/` and `apps/desktop/`) have a `[profile.release]` with
-`opt-level = 3`, `codegen-units = 1` and `strip = "symbols"`; the window's has `lto = "fat"` and
-the engine's `lto = "thin"` (fat LTO made the window 7% smaller and 4% faster on the terminal
-reflow, and the engine 4% smaller but 1% slower on the editor, which is not worth the size). `panic` stays
+`codegen-units = 1` and `strip = "symbols"`, and both have `lto = "fat"`. The window's has
+`opt-level = 3` (fat LTO made it 7% smaller and 4% faster on the terminal reflow). The engine's programs have
+`opt-level = "s"`, so they are a fifth smaller (`soyeht-engine` 27.3 MB to 22.1 MB on macOS arm64, which is
+1.2 MB less in the disk image), and the crates that do work in bulk are `opt-level = 3` in
+`[profile.release.package.*]`: the editor and what it scans and parses with (`memchr`, the `regex` family,
+`aho-corasick`, `tree-sitter`), the hash of the executable (`sha2`), SQLite (`libsqlite3-sys`, C compiled by the build
+script at the package's level) and the avatar build's pictures (`soyeht-avatar-build`, `soyeht-avatar` and the PNG
+crates). A crate of generic code, such as the terminal's parser (`vt100`) or JSON (`serde_json`), is compiled
+inside the program that uses it, at that program's level, so an override of it does nothing (the parser measured
+124 MB/s against 146 MB/s). The editor benchmark (`check_editor_performance.py --rust`) measured 38 ms (open 100k
+lines) and 57 ms (search 1 GB) before, and 39 and 58 ms after. `panic` stays
 `"unwind"`, written out so nobody changes it by accident: the engine recovers a poisoned small lock
 (a poisoned Core lock is logged and ends the engine with exit code 70, so the service manager starts a
 new one, ADR 0159), joins a panicked thread and reports a panicked task as a failure of that task, and `abort` would
@@ -318,12 +326,13 @@ restarted every second. A running engine keeps its old build after an upgrade un
 `soyeht service stop` and `start`, or the next login.
 
 What the machine must provide, since the AppImage bundles no library and the `.deb` cannot see what
-is loaded at run time: `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0` (linked), Vulkan
+is loaded at run time: `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0` and the sound library `libasound2t64` (`libasound2` before Ubuntu 24.04; `alsa-lib` on Fedora and Arch) (linked), Vulkan
 (`libvulkan1`, and `mesa-vulkan-drivers` on a machine without a vendor driver) and
 `libwayland-client0` (loaded), `libegl1` and `libwayland-egl1` for the OpenGL fallback, and for web
 panes GTK 3 and WebKitGTK 4.1 (`libgtk-3-0t64`, `libwebkit2gtk-4.1-0` on Ubuntu 24.04). The `.deb`
 declares the linked libraries, the first two loaded ones and `curl` (the update check) as `Depends`,
-and the rest, with `git`, `nodejs` and `npm` (the Setup page's required tools), as `Recommends`.
+and the rest, with `git`, `nodejs` and `npm` (the Setup page's required tools), as `Recommends`. An AppImage on a machine
+without the sound library says which package to install and does not start the window.
 
 ## Windows packages
 
