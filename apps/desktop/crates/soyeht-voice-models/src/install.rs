@@ -5,10 +5,33 @@
 //! store's root (the models folder of the data directory), where the avatar build finds it too.
 
 use crate::catalogue::{PinnedFile, PinnedModel};
-pub use soyeht_onnx_runtime::InstallError;
 use soyeht_onnx_runtime::{Curl, Fetch, download};
+pub use soyeht_onnx_runtime::{InstallError, REDIRECTS};
 use soyeht_platform::fs::{WriteMode, write_atomic};
 use std::path::PathBuf;
+
+/// The runtime that the first install fetches too: where it comes from and how many bytes it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeDownload {
+    pub host: String,
+    pub bytes: u64,
+}
+
+/// What the person is told when an install fails: what failed and what they can check, as the
+/// Mac's dictation panel says a download that failed. The panel's own Retry button follows the
+/// sentence. The text of `InstallError` itself is shared with the avatar build's command line, which
+/// names a file and not a model; this one is the person's, and holds no path or address.
+pub fn install_failure_text(error: InstallError) -> String {
+    match error {
+        InstallError::Unsupported => "This system has no voice model to install.".to_owned(),
+        InstallError::Fetch => "The download did not finish: the computer is offline, or the server could not be reached. Check your internet connection and try again.".to_owned(),
+        InstallError::Status(code) => format!(
+            "The download server did not give the file (HTTP {code}). Try again in a few minutes."
+        ),
+        InstallError::Mismatch => "The downloaded file is not the one expected, so it was not kept. Try again.".to_owned(),
+        InstallError::Write => "The download could not be saved. Check that the disk has free space and try again.".to_owned(),
+    }
+}
 
 /// The voice models of one person, kept under `root`.
 pub struct VoiceModelStore {
@@ -59,6 +82,22 @@ impl VoiceModelStore {
     /// The runtime's library, which the loader opens, when it is installed.
     pub fn runtime_library(&self) -> Option<PathBuf> {
         soyeht_onnx_runtime::installed_library(&self.root)
+    }
+
+    /// What an install still has to fetch for the models to run: the runtime, when it is not on disk
+    /// and this system has one pinned.
+    pub fn runtime_download(&self) -> Option<RuntimeDownload> {
+        if self.runtime_library().is_some() {
+            return None;
+        }
+        // A system with no pinned runtime has nothing to fetch for one.
+        let Ok(pinned) = soyeht_onnx_runtime::pinned() else {
+            return None;
+        };
+        Some(RuntimeDownload {
+            host: pinned.download_host().to_owned(),
+            bytes: pinned.download_bytes(),
+        })
     }
 
     /// Fetches the model's files and keeps each only if it is the pinned one. `report` gets the share
@@ -224,5 +263,26 @@ mod tests {
         store.remove(&model()).unwrap();
         assert!(!store.is_installed(&model()) && runtime.exists());
         store.remove(&model()).unwrap();
+    }
+
+    #[test]
+    fn each_failure_of_an_install_says_what_failed_and_what_the_person_can_do() {
+        let errors = [
+            InstallError::Fetch,
+            InstallError::Status(503),
+            InstallError::Mismatch,
+            InstallError::Write,
+        ];
+        let texts: Vec<String> = errors.into_iter().map(install_failure_text).collect();
+        assert!(texts[0].contains("offline") && texts[0].contains("internet connection"));
+        assert!(texts[1].contains("HTTP 503") && texts[1].contains("Try again"));
+        assert!(texts[2].contains("not kept") && texts[2].contains("Try again"));
+        assert!(texts[3].contains("free space"));
+        for text in texts {
+            assert!(
+                !text.contains(['/', '\\']),
+                "a path or an address in {text}"
+            );
+        }
     }
 }

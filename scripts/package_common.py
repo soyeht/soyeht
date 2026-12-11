@@ -34,6 +34,13 @@ ENGINE_PACKAGES = ("soyeht-engine", "soyeht-ptyd", "soyeht-cli", "soyeht-mcp", "
 # The license documents every package ships: the product's license and notice, and the generated
 # notices of its third-party components (`scripts/third_party_notices.py`, ADR 0149).
 LICENSE_DOCUMENTS = ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt")
+# What the Windows and Linux packages tell the person about the microphone before they use it: the
+# privacy policy, and the short text of what the voice does with the microphone, the on-device models
+# and a cloud provider (`apps/desktop/packaging/PRIVACY-VOICE.txt`).
+PRIVACY_DOCUMENTS = {
+    "PRIVACY.md": "PRIVACY.md",
+    "PRIVACY-VOICE.txt": "apps/desktop/packaging/PRIVACY-VOICE.txt",
+}
 # The environment of the Apple signing steps (`package_mac.py`, `package_ios.py`): the team, and the
 # App Store Connect API key that notarizes the Mac app and validates the iPhone app. Nothing of it is
 # kept in the repository.
@@ -59,6 +66,14 @@ def license_document(name):
     path = ROOT / name
     if not path.is_file():
         raise PackagingError(f"{name} is missing: uv run python scripts/third_party_notices.py generate")
+    return path.read_bytes()
+
+
+def privacy_document(name):
+    """The bytes of one of `PRIVACY_DOCUMENTS`, under the name it is shipped by."""
+    path = ROOT / PRIVACY_DOCUMENTS[name]
+    if not path.is_file():
+        raise PackagingError(f"{PRIVACY_DOCUMENTS[name]} is missing")
     return path.read_bytes()
 
 

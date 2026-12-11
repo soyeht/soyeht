@@ -139,7 +139,7 @@ impl LoopCore {
         let speech = match result {
             Ok(speech) => speech,
             Err(error) => {
-                self.publish(|status| status.failure = Some(error.0));
+                self.publish(|status| status.fail(error.0));
                 self.advance();
                 return;
             }
@@ -178,7 +178,7 @@ impl LoopCore {
         if let Err(error) = self.speaker.play(speech, done) {
             self.clear_current();
             self.speaking = Speaking::Idle;
-            self.publish(|status| status.failure = Some(error.to_string()));
+            self.publish(|status| status.fail(error.to_string()));
             // A loudspeaker that could not play is closed, so that the next sentence opens it again.
             self.speaker.stop();
             self.advance();
@@ -198,7 +198,7 @@ impl LoopCore {
         match result {
             Ok(()) => self.played.push(sentence),
             Err(error) => {
-                self.publish(|status| status.failure = Some(error.to_string()));
+                self.publish(|status| status.fail(error.to_string()));
                 self.speaker.stop();
             }
         }
