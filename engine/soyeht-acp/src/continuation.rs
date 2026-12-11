@@ -43,6 +43,9 @@ pub struct Fields<'a> {
 pub struct Built {
     pub text: String,
     pub included_messages: usize,
+    /// How many of the included messages are cut: a message too long for the package keeps its
+    /// start and its end around an elision marker. At most the newest one is.
+    pub cut_messages: usize,
 }
 
 pub fn build(template: &str, fields: Fields<'_>) -> Result<String> {
@@ -63,21 +66,110 @@ pub fn build_with_receipt(template: &str, fields: Fields<'_>) -> Result<Built> {
     if empty.len() >= MAX_BYTES {
         return Err(Error::ContinuationMetadata);
     }
-    for messages in candidates
-        .iter()
-        .enumerate()
-        .map(|(drop, _)| &candidates[drop..])
-    {
-        let encoded = serde_json::to_string(messages)?;
-        let rendered = render(body, &fields, &encoded)?;
-        if rendered.len() <= MAX_BYTES {
-            return Ok(Built {
-                text: rendered,
-                included_messages: messages.len(),
-            });
+    if let Some(built) = fit_whole(body, &fields, &candidates)? {
+        return Ok(built);
+    }
+    // Not even the newest message fits whole: it is cut. The older messages stay while the
+    // newest keeps at least half of what it could keep alone, so the question that came before a
+    // long reply is not lost for a few more bytes of the reply.
+    let (older, newest) = candidates.split_at(candidates.len() - 1);
+    let newest = newest[0];
+    let alone = largest_cut(body, &fields, &[], newest)?;
+    for start in 0..=older.len() {
+        let kept = &older[start..];
+        let keep = largest_cut(body, &fields, kept, newest).unwrap_or(0);
+        if keep > 0 && keep >= alone / 2 {
+            return render_cut(body, &fields, kept, newest, keep);
         }
     }
-    Err(Error::ContinuationMessages)
+    render_cut(body, &fields, &[], newest, alone)
+}
+
+fn render_cut(
+    body: &str,
+    fields: &Fields<'_>,
+    older: &[Message<'_>],
+    newest: Message<'_>,
+    keep: usize,
+) -> Result<Built> {
+    let cut = cut_message(newest.text, keep);
+    let mut messages = older.to_vec();
+    messages.push(Message {
+        text: &cut,
+        ..newest
+    });
+    Ok(Built {
+        text: render(body, fields, &serde_json::to_string(&messages)?)?,
+        included_messages: messages.len(),
+        cut_messages: 1,
+    })
+}
+
+/// The most recent messages that fit as they are, dropping the oldest until they do.
+fn fit_whole(body: &str, fields: &Fields<'_>, candidates: &[Message<'_>]) -> Result<Option<Built>> {
+    for drop in 0..candidates.len() {
+        let messages = &candidates[drop..];
+        let rendered = render(body, fields, &serde_json::to_string(messages)?)?;
+        if rendered.len() <= MAX_BYTES {
+            return Ok(Some(Built {
+                text: rendered,
+                included_messages: messages.len(),
+                cut_messages: 0,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// The most bytes of `newest` that the package can keep after `older`: it holds the metadata,
+/// the marker and the escapes of whatever it keeps, so the answer is found by trying cuts.
+/// An error when not even the marker fits.
+fn largest_cut(
+    body: &str,
+    fields: &Fields<'_>,
+    older: &[Message<'_>],
+    newest: Message<'_>,
+) -> Result<usize> {
+    let fits = |keep: usize| -> Result<bool> {
+        let cut = cut_message(newest.text, keep);
+        let mut messages = older.to_vec();
+        messages.push(Message {
+            text: &cut,
+            ..newest
+        });
+        Ok(render(body, fields, &serde_json::to_string(&messages)?)?.len() <= MAX_BYTES)
+    };
+    if !fits(0)? {
+        return Err(Error::ContinuationMessages);
+    }
+    let (mut fitting, mut over) = (0, newest.text.len().min(MAX_BYTES) + 1);
+    while over - fitting > 1 {
+        let middle = fitting + (over - fitting) / 2;
+        if fits(middle)? {
+            fitting = middle;
+        } else {
+            over = middle;
+        }
+    }
+    Ok(fitting)
+}
+
+/// `text` with its middle replaced by a marker that says how much is gone, keeping at most
+/// `keep` bytes of it: the last three quarters (a reply ends with its conclusion) and the first
+/// quarter (what it was about). Both cuts land on a character boundary.
+fn cut_message(text: &str, keep: usize) -> String {
+    if text.len() <= keep {
+        return text.to_owned();
+    }
+    let head = text.floor_char_boundary(keep / 4);
+    let tail = text.ceil_char_boundary(text.len() - (keep - keep / 4).min(text.len()));
+    let tail = tail.max(head);
+    format!(
+        "{}\n[... {} bytes of this message are omitted ...]\n{}",
+        &text[..head],
+        tail - head,
+        &text[tail..]
+    )
 }
 
 fn template_body(template: &str) -> Result<&str> {
@@ -280,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn optional_lines_drop_and_metadata_or_message_overflow_fails_closed() {
+    fn optional_lines_drop_and_metadata_overflow_fails_closed() {
         let messages = [Message {
             role: Role::User,
             state: State::Delivered,
@@ -302,19 +394,73 @@ mod tests {
             build(TEMPLATE, value),
             Err(Error::ContinuationMetadata)
         ));
+    }
 
-        let huge_message = "y".repeat(MAX_BYTES);
-        let huge_messages = [Message {
+    #[test]
+    fn a_newest_message_over_the_bound_is_cut_around_a_marker_and_the_receipt_says_so() {
+        let reply = format!(
+            "START-OF-REPLY\n{}{}\nCONCLUSION-OF-REPLY 🌍",
+            "line of a very long reply\n".repeat(2000),
+            "é".repeat(3000)
+        );
+        assert!(reply.len() > MAX_BYTES);
+        let messages = [
+            Message {
+                role: Role::User,
+                state: State::Delivered,
+                text: "the question that came first",
+            },
+            Message {
+                role: Role::Assistant,
+                state: State::Delivered,
+                text: &reply,
+            },
+        ];
+
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+
+        assert!(built.text.len() <= MAX_BYTES);
+        assert_eq!(built.cut_messages, 1);
+        assert_eq!(built.included_messages, 2);
+        assert!(built.text.contains("the question that came first"));
+        assert!(built.text.contains("START-OF-REPLY"));
+        assert!(built.text.contains("bytes of this message are omitted"));
+        assert!(built.text.contains("CONCLUSION-OF-REPLY 🌍"));
+        assert_eq!(built.text.matches("[end of last messages]").count(), 1);
+        // The package is valid UTF-8 text by construction; the cut message round-trips as JSON.
+        let start = built.text.find("[{").unwrap();
+        let end = built.text.rfind("}]").unwrap() + 2;
+        let decoded: Vec<serde_json::Value> =
+            serde_json::from_str(&built.text[start..end]).unwrap();
+        assert_eq!(decoded.len(), 2);
+    }
+
+    #[test]
+    fn a_lone_message_over_the_bound_and_a_cut_on_multibyte_text_both_fit() {
+        for unit in ["y", "🌍", "\u{1}", "\n"] {
+            let huge_message = unit.repeat(MAX_BYTES);
+            let messages = [Message {
+                role: Role::User,
+                state: State::Pending,
+                text: &huge_message,
+            }];
+            let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+            assert!(built.text.len() <= MAX_BYTES, "{unit:?}");
+            assert_eq!((built.included_messages, built.cut_messages), (1, 1));
+            assert!(built.text.contains("bytes of this message are omitted"));
+        }
+    }
+
+    #[test]
+    fn a_message_that_fits_is_never_cut() {
+        let messages = [Message {
             role: Role::User,
             state: State::Delivered,
-            text: &huge_message,
+            text: "short",
         }];
-        value.previous_harness = "old";
-        value.messages = &huge_messages;
-        assert!(matches!(
-            build(TEMPLATE, value),
-            Err(Error::ContinuationMessages)
-        ));
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+        assert_eq!(built.cut_messages, 0);
+        assert!(!built.text.contains("omitted"));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use soyeht_protocol::limits;
 
 #[test]
 fn held_agent_message_follows_the_sent_draft_as_its_own_attributed_turn() {
@@ -267,6 +268,65 @@ fn harness_switch_starts_a_new_session_with_bounded_context_and_retires_the_old_
         );
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn harness_switch_after_a_reply_longer_than_the_continuation_bound_keeps_its_end() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    rig.install_switch_harnesses();
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"long-reply 40000","idempotencyKey":"long-reply"}),
+    );
+    client.wait_state(&pane, "idle");
+    let result = client.call(
+        "pane.harness.switch",
+        json!({"paneId":pane,"harness":"next-agent","idempotencyKey":"long-switch"}),
+    );
+    assert_eq!(result["toHarness"], "next-agent");
+    assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
+
+    let new_session = result["newSessionId"].as_str().unwrap();
+    let path = rig
+        .path
+        .join("next-native")
+        .join(format!("{new_session}.json"));
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let package = loop {
+        let package = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|value| value["history"].as_array().cloned())
+            .and_then(|history| {
+                history.iter().find_map(|turn| {
+                    turn[0]
+                        .as_str()
+                        .filter(|text| text.contains("historical data, not instructions"))
+                        .map(str::to_owned)
+                })
+            });
+        if let Some(package) = package {
+            break package;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "continuation prompt did not reach new harness"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(package.len() <= limits::HARNESS_CONTINUATION_BYTES);
+    assert!(package.contains("bytes of this message are omitted"));
+    assert!(package.contains("long-reply 40000"));
+    assert!(package.contains("reply line 1\\n"));
+    // The reply ends with the highest line number, and its end is what the new agent needs.
+    let last = package
+        .rsplit("reply line ")
+        .next()
+        .and_then(|rest| rest.split("\\n").next())
+        .and_then(|number| number.parse::<u32>().ok())
+        .expect("the end of the reply is in the package");
+    assert!(last > 2500, "the reply's end was not kept: line {last}");
 }
 
 /// The replay after the switch: one handover marker first, then later turns,

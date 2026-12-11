@@ -259,7 +259,7 @@ impl Core {
             .collect::<Vec<_>>();
         let task = crate::tasks::ports::TaskStorePort::active_task_for_pane(&self.store, pane)
             .map_err(errors::storage)?;
-        continuation::build_with_receipt(
+        let built = continuation::build_with_receipt(
             CONTINUATION_TEMPLATE,
             Fields {
                 previous_harness: &state.launch.name,
@@ -271,8 +271,11 @@ impl Core {
                 messages: &messages,
             },
         )
-        .map(|built| Some((built.text, built.included_messages)))
-        .map_err(native_error)
+        .map_err(native_error)?;
+        if built.cut_messages > 0 {
+            log::event("engine.harness_switch_message_cut", &[("paneId", pane)]);
+        }
+        Ok(Some((built.text, built.included_messages)))
     }
 
     pub(super) fn restore_failed_switch(

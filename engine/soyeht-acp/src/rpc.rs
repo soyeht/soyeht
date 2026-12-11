@@ -224,7 +224,7 @@ impl std::fmt::Display for Error {
                 formatter.write_str("continuation metadata exceeds its bound")
             }
             Self::ContinuationMessages => {
-                formatter.write_str("continuation needs one whole message within its bound")
+                formatter.write_str("continuation has no room for a message within its bound")
             }
             Self::AttachmentPathMissing => formatter.write_str("queued attachment has no path"),
             Self::AttachmentPathNotAbsolute => {

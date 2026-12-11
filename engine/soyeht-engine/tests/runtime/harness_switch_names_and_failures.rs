@@ -157,78 +157,60 @@ fn induced_candidate_failure_leaves_the_original_session_serving_prompts() {
 }
 
 #[test]
-fn continuation_build_failure_leaves_the_original_session_serving_prompts() {
-    let mut rig = Rig::new();
+fn an_oversized_pending_prompt_is_cut_into_the_continuation_and_the_switch_succeeds() {
+    let rig = Rig::new();
     let (mut client, pane) = rig.agent();
     rig.install_switch_harnesses();
-    let original_session = client.pane(&pane)["agent"]["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"slow","idempotencyKey":"continuation-active"}),
     );
     client.wait_state(&pane, "working");
-    let oversized = client.call(
+    let oversized = format!("pending-start {} pending-end", "x".repeat(20_000));
+    client.call(
         "pane.prompt",
-        json!({
-            "paneId":pane,"text":"x".repeat(20_000),
-            "idempotencyKey":"continuation-too-large"
-        }),
+        json!({"paneId":pane,"text":oversized,"idempotencyKey":"continuation-too-large"}),
     );
-    let failed = client.request(
+    let result = client.call(
         "pane.harness.switch",
-        json!({
-            "paneId":pane,"harness":"next-agent",
-            "idempotencyKey":"switch-continuation-failure"
-        }),
+        json!({"paneId":pane,"harness":"next-agent","idempotencyKey":"switch-long-pending"}),
     );
-    assert_eq!(failed["error"]["data"]["kind"], "harness_switch_failed");
-    assert_eq!(client.pane(&pane)["agent"]["harness"], "test-agent");
-    assert_eq!(client.pane(&pane)["agent"]["sessionId"], original_session);
-    client.call(
-        "pane.queue.remove",
-        json!({
-            "paneId":pane,"promptId":oversized["promptId"],
-            "idempotencyKey":"remove-oversized-continuation"
-        }),
-    );
-    client.call(
-        "pane.prompt",
-        json!({
-            "paneId":pane,"text":"original-after-package-failure",
-            "idempotencyKey":"prompt-after-package-failure"
-        }),
-    );
+    assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
+    let new_session = result["newSessionId"].as_str().unwrap();
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
-        if rig.native_session(&original_session)["history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|turn| turn[0] == "original-after-package-failure")
-        {
+        let carried = fs::read(
+            rig.path
+                .join("next-native")
+                .join(format!("{new_session}.json")),
+        )
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| value["history"].as_array().cloned())
+        .is_some_and(|history| {
+            history.iter().any(|turn| {
+                turn[0].as_str().is_some_and(|text| {
+                    text.contains("pending-start")
+                        && text.contains("pending-end")
+                        && text.contains("bytes of this message are omitted")
+                })
+            })
+        });
+        if carried {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "the original session did not serve a prompt after continuation failure"
+            "the cut pending prompt did not reach the continuation package"
         );
         thread::sleep(Duration::from_millis(20));
     }
-    assert_open_processes(&rig, 1);
-    drop(client);
-    rig.kill_engine();
-    rig.start();
-    let mut restored = rig.client();
-    let transcript = restored.call("pane.transcript", json!({"paneId":pane}));
-    assert!(transcript["items"].as_array().unwrap().iter().any(|message| {
-        message["role"] == "system"
-            && message["text"].as_str().is_some_and(|text| {
-                text == "The switch to Next agent failed. The original agent session is still running."
-            })
-    }));
+    assert!(
+        soyeht_store::agents::queue(&Store::open(&rig.path).unwrap(), &pane)
+            .unwrap()
+            .is_empty(),
+        "an incorporated pending prompt must not be delivered again"
+    );
 }
 
 #[test]

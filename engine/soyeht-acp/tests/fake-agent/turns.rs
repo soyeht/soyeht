@@ -348,8 +348,28 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
     let counted = text
         .strip_prefix("count ")
         .and_then(|limit| limit.trim().parse::<u32>().ok());
+    // `long-reply N`: a reply of about N bytes in 1 KiB chunks, numbered lines, so a test can see
+    // which end of it survived a cut.
+    let long_reply = text
+        .strip_prefix("long-reply ")
+        .and_then(|bytes| bytes.trim().parse::<usize>().ok());
     let chunks = if let Some(limit) = counted {
         (1..=limit).map(|number| format!("{number}\n")).collect()
+    } else if let Some(bytes) = long_reply {
+        let lines = (1..).map(|number| format!("reply line {number}\n"));
+        let mut chunks = Vec::new();
+        let mut total = 0;
+        for line in lines {
+            if total >= bytes {
+                break;
+            }
+            total += line.len();
+            match chunks.last_mut() {
+                Some(chunk) if String::len(chunk) < 1024 => chunk.push_str(&line),
+                _ => chunks.push(line),
+            }
+        }
+        chunks
     } else if text == "slow" {
         (0..30).map(|number| format!("chunk-{number} ")).collect()
     } else {
@@ -365,6 +385,7 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
         thread::sleep(Duration::from_millis(match (text == "slow", counted) {
             (true, _) => 100,
             (_, Some(_)) => 2,
+            _ if long_reply.is_some() => 0,
             _ => 20,
         }));
     }
