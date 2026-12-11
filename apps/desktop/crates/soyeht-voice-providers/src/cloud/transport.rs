@@ -200,7 +200,6 @@ impl Transport for CurlTransport {
 mod tests {
     use super::fake::serve;
     use super::*;
-    use std::net::TcpListener;
 
     fn transport() -> CurlTransport {
         CurlTransport::new(
@@ -280,13 +279,13 @@ mod tests {
 
     #[test]
     fn nothing_is_there_to_answer() {
-        let port = {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.local_addr().unwrap().port()
-        };
-        let url = format!("http://127.0.0.1:{port}/v1/audio/speech");
+        // Port 1 is reserved and nothing listens on it, so a connection is refused. A port taken from a
+        // listener that was dropped is not safe: another test's `serve` can be handed the same one before
+        // the request goes, answers it, and the test is told something is there (and the other test's own
+        // request finds its server gone).
+        let url = "http://127.0.0.1:1/v1/audio/speech";
         assert_eq!(
-            transport().post(&json(&url, None)).unwrap_err(),
+            transport().post(&json(url, None)).unwrap_err(),
             CloudSpeechError::Unreachable
         );
     }
