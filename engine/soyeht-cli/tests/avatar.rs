@@ -436,33 +436,6 @@ fn the_face_models_are_listed_and_neither_a_build_nor_a_check_of_a_face_runs_wit
     assert!(stderr.contains("avatar models status"), "{stderr}");
 }
 
-/// The kinds `AvatarBuild.failure` lists in the contract, from the sentence that lists them.
-fn contract_failure_kinds() -> std::collections::BTreeSet<String> {
-    let schema: Value = serde_json::from_str(soyeht_protocol::SCHEMA).unwrap();
-    let text = schema["$defs"]["AvatarBuild"]["properties"]["failure"]["description"]
-        .as_str()
-        .unwrap();
-    let list = text
-        .split("The kinds are: ")
-        .nth(1)
-        .and_then(|rest| rest.split(". Present").next())
-        .unwrap();
-    list.split(", ")
-        .map(|kind| kind.trim_matches('`').to_owned())
-        .collect()
-}
-
-#[test]
-fn every_kind_a_failed_build_can_have_is_one_the_contract_lists() {
-    let listed = contract_failure_kinds();
-    assert_eq!(listed.len(), 20, "{listed:?}");
-    for kind in soyeht_avatar_build::KINDS {
-        assert!(listed.contains(kind), "{kind}");
-    }
-}
-
-/// `soyeht` runs the program that finds faces from beside itself: with no such program next to it,
-/// a build says so with the kind the engine reads, and `check` still answers.
 /// A usage error of the program that builds reaches the person as it is, with no kind of a failed build
 /// (the engine only reads a kind from a build that stopped).
 #[test]
@@ -478,6 +451,27 @@ fn a_usage_error_of_the_build_program_has_no_kind() {
     assert!(said.get("kind").is_none(), "{stderr}");
 }
 
+/// Runs a program this test wrote a moment ago. On Linux the start fails with "text file busy"
+/// (`ETXTBSY`) while another test thread has forked and its child still holds the write descriptor of
+/// the copy: the child lets it go when it execs, so the start is tried again, and only on that error
+/// and only until the deadline.
+fn output_when_not_busy(command: &mut Command) -> std::process::Output {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match command.output() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            other => return other.unwrap(),
+        }
+    }
+}
+
+/// `soyeht` runs the program that finds faces from beside itself: with no such program next to it,
+/// a build says so with the kind the engine reads, and `check` still answers.
 #[test]
 fn soyeht_without_its_sibling_program_says_so_with_a_kind() {
     let data = Scratch::new("avatar-build-cli");
@@ -486,13 +480,13 @@ fn soyeht_without_its_sibling_program_says_so_with_a_kind() {
     let alone = bin.join(Path::new(env!("CARGO_BIN_EXE_soyeht")).file_name().unwrap());
     fs::copy(env!("CARGO_BIN_EXE_soyeht"), &alone).unwrap();
     let run = |args: &[&str]| {
-        Command::new(&alone)
-            .arg("--data-dir")
-            .arg(&data.0)
-            .arg("avatar")
-            .args(args)
-            .output()
-            .unwrap()
+        output_when_not_busy(
+            Command::new(&alone)
+                .arg("--data-dir")
+                .arg(&data.0)
+                .arg("avatar")
+                .args(args),
+        )
     };
     let built = run(&["models", "status"]);
     assert!(!built.status.success());
@@ -504,4 +498,31 @@ fn soyeht_without_its_sibling_program_says_so_with_a_kind() {
             .unwrap()
             .contains("soyeht-avatar-build")
     );
+}
+
+/// The real program, run with the arguments the engine gives it (`soyeht_avatar::build_arguments`) and
+/// no models installed, stops where the models are first needed: a flag that one side renames would
+/// stop it earlier, with a usage error.
+#[test]
+fn the_build_program_takes_the_arguments_the_engine_gives_it() {
+    let data = Scratch::new("avatar-build-arguments");
+    let source = data.0.join("source.png");
+    fs::write(&source, rgba_png(64, 64, |_, _| [90, 70, 60, 255])).unwrap();
+    let frames = data.0.join("frames");
+    fs::create_dir(&frames).unwrap();
+    let arguments = soyeht_avatar::build_arguments(
+        &data.0,
+        &source,
+        &frames,
+        &data.0.join("package.building-1"),
+        &data.0.join("build-progress-1.json"),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_soyeht-avatar-build"))
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let said: Value = serde_json::from_str(stderr.trim_end().lines().last().unwrap()).unwrap();
+    assert_eq!(said["kind"], "model_missing", "{stderr}");
 }

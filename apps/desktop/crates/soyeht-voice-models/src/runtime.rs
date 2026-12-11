@@ -10,6 +10,7 @@
 use ort::environment::Environment;
 use soyeht_onnx_runtime::LoadError;
 use soyeht_onnx_runtime::ort;
+use soyeht_voice::Help;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -37,14 +38,13 @@ impl RuntimeError {
 
 impl std::fmt::Display for RuntimeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::Load => "The ONNX Runtime is not installed, or cannot be loaded.",
-            Self::MissingDependency => {
-                "The ONNX Runtime needs a system library that this computer does not have: on \
-                 Windows, the Microsoft Visual C++ Redistributable."
+        match self {
+            Self::Load => {
+                formatter.write_str("The ONNX Runtime is not installed, or cannot be loaded.")
             }
-            Self::Start => "The ONNX Runtime did not start.",
-        })
+            Self::MissingDependency => Help::RuntimeLibrary.fmt(formatter),
+            Self::Start => formatter.write_str("The ONNX Runtime did not start."),
+        }
     }
 }
 
@@ -108,5 +108,41 @@ pub(crate) fn speech_threads() -> usize {
 pub(crate) fn environment_of(
     store: &crate::VoiceModelStore,
 ) -> Result<Arc<Environment>, crate::SpeechModelError> {
-    installed_environment(store).map_err(|_| crate::SpeechModelError::Runtime)
+    installed_environment(store).map_err(speech_error)
+}
+
+/// How a runtime that is not there is told by a speech model: a library the runtime imports that is
+/// missing is the person's to fix, so it keeps its own sentence (and the button that goes with it)
+/// instead of the general one.
+fn speech_error(error: RuntimeError) -> crate::SpeechModelError {
+    match error {
+        RuntimeError::MissingDependency => crate::SpeechModelError::RuntimeLibrary,
+        RuntimeError::Load | RuntimeError::Start => crate::SpeechModelError::Runtime,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SpeechModelError;
+    use soyeht_voice::System;
+
+    #[test]
+    fn a_missing_library_of_the_runtime_is_the_speech_models_own_failure_and_the_rest_is_the_general_one()
+     {
+        assert_eq!(
+            speech_error(RuntimeError::MissingDependency),
+            SpeechModelError::RuntimeLibrary
+        );
+        assert_eq!(speech_error(RuntimeError::Load), SpeechModelError::Runtime);
+        assert_eq!(speech_error(RuntimeError::Start), SpeechModelError::Runtime);
+    }
+
+    #[test]
+    fn the_runtimes_own_sentence_for_a_missing_library_is_the_guidance() {
+        assert_eq!(
+            RuntimeError::MissingDependency.to_string(),
+            Help::RuntimeLibrary.text(System::current())
+        );
+    }
 }
