@@ -5567,6 +5567,7 @@ dependencies = [
  "soyeht-avatar",
  "soyeht-avatar-raster",
  "soyeht-client",
+ "soyeht-onnx-runtime",
  "soyeht-platform",
  "soyeht-protocol",
  "soyeht-voice",

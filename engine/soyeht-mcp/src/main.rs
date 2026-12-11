@@ -41,16 +41,16 @@ fn arguments_from(args: impl IntoIterator<Item = String>) -> Result<Mode> {
     let mut attempt = None;
     let mut args = args.into_iter();
     while let Some(name) = args.next() {
-        let value = args
-            .next()
-            .ok_or(Error::InvalidArguments("every option requires a value"))?;
+        let value = args.next().ok_or(Error::InvalidArguments(
+            "every option requires a value".into(),
+        ))?;
         match name.as_str() {
             "--data-dir" => set_once(&mut data_dir, PathBuf::from(value))?,
             "--workspace-id" => set_once(&mut workspace_id, value)?,
             "--pane-id" => set_once(&mut pane_id, value)?,
             "--session-generation" => {
                 let value = value.parse().map_err(|_| {
-                    Error::InvalidArguments("session generation must be an integer")
+                    Error::InvalidArguments("session generation must be an integer".into())
                 })?;
                 set_once(&mut generation, value)?;
             }
@@ -58,10 +58,10 @@ fn arguments_from(args: impl IntoIterator<Item = String>) -> Result<Mode> {
             "--attempt" => {
                 let value = value
                     .parse()
-                    .map_err(|_| Error::InvalidArguments("attempt must be an integer"))?;
+                    .map_err(|_| Error::InvalidArguments("attempt must be an integer".into()))?;
                 set_once(&mut attempt, value)?;
             }
-            _ => return Err(Error::InvalidArguments("unknown option")),
+            _ => return Err(Error::InvalidArguments("unknown option".into())),
         }
     }
     let pane_options = workspace_id.is_some()
@@ -74,26 +74,31 @@ fn arguments_from(args: impl IntoIterator<Item = String>) -> Result<Mode> {
             .as_ref()
             .is_some_and(|directory| !directory.is_absolute())
         {
-            return Err(Error::InvalidArguments("data directory must be absolute"));
+            return Err(Error::InvalidArguments(
+                "data directory must be absolute".into(),
+            ));
         }
         return Ok(Mode::Terminal { data_dir });
     }
     if task_id.is_some() != attempt.is_some() {
         return Err(Error::InvalidArguments(
-            "task and attempt must be supplied together",
+            "task and attempt must be supplied together".into(),
         ));
     }
-    let data_dir = data_dir.ok_or(Error::InvalidArguments("data directory is required"))?;
+    let data_dir = data_dir.ok_or(Error::InvalidArguments("data directory is required".into()))?;
     if !data_dir.is_absolute() {
-        return Err(Error::InvalidArguments("data directory must be absolute"));
+        return Err(Error::InvalidArguments(
+            "data directory must be absolute".into(),
+        ));
     }
     Ok(Mode::Pane(Config {
         data_dir,
         context: TaskContext {
             workspace_id: required(workspace_id, "workspace identity is required")?,
             pane_id: required(pane_id, "pane identity is required")?,
-            session_generation: generation
-                .ok_or(Error::InvalidArguments("session generation is required"))?,
+            session_generation: generation.ok_or(Error::InvalidArguments(
+                "session generation is required".into(),
+            ))?,
             task_id,
             attempt,
         },
@@ -102,7 +107,7 @@ fn arguments_from(args: impl IntoIterator<Item = String>) -> Result<Mode> {
 
 fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<()> {
     if slot.replace(value).is_some() {
-        return Err(Error::InvalidArguments("duplicate option"));
+        return Err(Error::InvalidArguments("duplicate option".into()));
     }
     Ok(())
 }
@@ -110,7 +115,7 @@ fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<()> {
 fn required(value: Option<String>, message: &'static str) -> Result<String> {
     value
         .filter(|value| !value.is_empty())
-        .ok_or(Error::InvalidArguments(message))
+        .ok_or_else(|| Error::InvalidArguments(message.into()))
 }
 
 fn run() -> Result<()> {
@@ -229,13 +234,12 @@ mod tests {
         duplicate.extend(["--pane-id", "other"]);
         assert!(matches!(
             parse(&duplicate),
-            Err(Error::InvalidArguments("duplicate option"))
+            Err(Error::InvalidArguments(message)) if message == "duplicate option"
         ));
         assert!(matches!(
             parse(&valid[..valid.len() - 2]),
-            Err(Error::InvalidArguments(
-                "task and attempt must be supplied together"
-            ))
+            Err(Error::InvalidArguments(message))
+                if message == "task and attempt must be supplied together"
         ));
     }
 
@@ -250,16 +254,16 @@ mod tests {
         ));
         assert!(matches!(
             parse(&["--data-dir", "relative"]),
-            Err(Error::InvalidArguments("data directory must be absolute"))
+            Err(Error::InvalidArguments(message)) if message == "data directory must be absolute"
         ));
         // One option of an agent pane makes it one, and then every one is required.
         assert!(matches!(
             parse(&["--data-dir", data_text, "--pane-id", "pane"]),
-            Err(Error::InvalidArguments("workspace identity is required"))
+            Err(Error::InvalidArguments(message)) if message == "workspace identity is required"
         ));
         assert!(matches!(
             parse(&["--pane-id", "pane"]),
-            Err(Error::InvalidArguments("data directory is required"))
+            Err(Error::InvalidArguments(message)) if message == "data directory is required"
         ));
     }
 }

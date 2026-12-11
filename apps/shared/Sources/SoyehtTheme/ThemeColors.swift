@@ -74,7 +74,18 @@ public struct SoyehtThemeColorSet {
 @MainActor public enum SoyehtThemeColors {
   public static var palette: SoyehtThemePalette { SoyehtThemeStore.shared.activeTheme.palette }
 
-  public static var active: SoyehtThemeColorSet { SoyehtThemeColorSet(palette: palette) }
+  /// The colors of the active theme. They are made once for each theme and kept: a view reads
+  /// them at every body, and making them parses every hex value of the palette.
+  public static var active: SoyehtThemeColorSet {
+    let theme = SoyehtThemeStore.shared.activeTheme
+    if let made, made.theme == theme { return made.colors }
+    let palette = theme.palette
+    let colors = SoyehtThemeColorSet(palette: palette)
+    made = (theme, colors)
+    return colors
+  }
+
+  private static var made: (theme: TerminalColorTheme, colors: SoyehtThemeColorSet)?
 
   public static var canvas: Color { active.canvas }
   public static var face: Color { active.face }

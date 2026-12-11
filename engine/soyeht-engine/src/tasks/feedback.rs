@@ -18,7 +18,7 @@ use soyeht_protocol::{
 use soyeht_store::{agents, database::Change, tasks::FeedbackState};
 use uuid::Uuid;
 
-const DELIVERY_LIMIT: u32 = 3;
+const DELIVERY_LIMIT: u32 = soyeht_protocol::limits::TASK_FEEDBACK_DELIVERIES as u32;
 const FEEDBACK_TEXT_LIMIT: usize = 64 * 1024;
 const REVISION_POLL_INTERVAL_MS: i64 = 30_000;
 
@@ -449,7 +449,7 @@ fn message(task: &Task, revision: &RevisionSnapshot, delivery: u32) -> FeedbackM
     let text = bounded_owned(
         &format!(
             "{}\n\nLog tail:\n{}",
-            revision.summary,
+            feedback_heading(&revision.summary, delivery),
             bounded(&revision.log_tail, FEEDBACK_TEXT_LIMIT)
         ),
         soyeht_protocol::limits::PROMPT_BYTES,
@@ -458,6 +458,17 @@ fn message(task: &Task, revision: &RevisionSnapshot, delivery: u32) -> FeedbackM
         prompt_id: format!("task-feedback:{}:{delivery}", task.task_id),
         text,
     }
+}
+
+/// The summary, with which of the deliveries it is: the engine sends at most `DELIVERY_LIMIT`
+/// for a task, and the last one says nothing will follow.
+fn feedback_heading(summary: &str, delivery: u32) -> String {
+    let ending = if delivery >= DELIVERY_LIMIT {
+        "; the engine sends no more for this task, so check the CI result yourself"
+    } else {
+        ""
+    };
+    format!("{summary}\n\nFeedback {delivery} of {DELIVERY_LIMIT}{ending}.")
 }
 
 fn bounded_owned(text: &str, limit: usize) -> String {
