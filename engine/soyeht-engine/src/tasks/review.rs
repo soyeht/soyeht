@@ -71,6 +71,10 @@ pub struct ReviewCheckpoint {
     pub completion: Option<CompletionProposal>,
     pub findings: Option<Vec<DriftFinding>>,
     pub decision: Option<DriftDecision>,
+    /// Why the reviewer could not give an answer, when its pane stopped: the cause the executor
+    /// is told, so a reviewer that never ran is not read as a fault of the change.
+    #[serde(default)]
+    pub reviewer_stopped: Option<String>,
 }
 
 struct PreparedReviewer {
@@ -218,6 +222,7 @@ impl Core {
         let mut checkpoint = review.record.payload.clone();
         checkpoint.findings =
             Some(self.review_findings(&review.record.reviewer_pane_id, &checkpoint.prompt_id)?);
+        checkpoint.reviewer_stopped = self.reviewer_stopped(&review.record.reviewer_pane_id);
         let workspace = review.workspace_id.clone();
         let task = review.task_id.clone();
         let attempt = review.attempt;
@@ -241,6 +246,12 @@ impl Core {
         )
         .map_err(errors::storage)?;
         self.publish(&mutation.events)
+    }
+
+    /// Why the reviewer's pane stopped, when it did: the reason the engine gave it.
+    fn reviewer_stopped(&self, pane: &str) -> Option<String> {
+        let pane = &self.panes.get(pane)?.stored;
+        (!pane.closed && pane.pane.state == PaneState::Dead).then(|| pane.pane.phrase.clone())
     }
 
     fn review_findings(&self, pane: &str, prompt: &str) -> Result<Vec<DriftFinding>> {
@@ -276,10 +287,11 @@ impl Core {
             })
             .collect::<Result<Vec<_>>>()?;
         ordered.sort_by_key(|(sequence, _)| *sequence);
-        let text = ordered
-            .into_iter()
-            .map(|(_, text)| text)
-            .collect::<String>();
+        // The answer is the reviewer's last message: what it wrote between its reads of the files
+        // is not part of it.
+        let Some((_, text)) = ordered.pop() else {
+            return Ok(vec![malformed_finding()]);
+        };
         if text.len() > limits::JSON_BYTES {
             return Ok(vec![malformed_finding()]);
         }
@@ -323,6 +335,7 @@ impl Core {
             &proposal.contract_changes,
             &proposal.out_of_scope_edits,
         );
+        let decision = with_stop_cause(decision, checkpoint.reviewer_stopped.as_deref());
         checkpoint.decision = Some(decision.clone());
         if task.state != TaskState::InReview
             || task.current_attempt != attempt
@@ -575,7 +588,7 @@ fn prepare_reviewer(
     state.disable_mcp();
     let repository = review_repository(core, task)?;
     let prompt = state.enqueue(
-        reviewer_prompt(task, &revision),
+        reviewer_prompt(task, &revision)?,
         PromptOrigin::Automatic,
         core.timestamp(),
     )?;
@@ -592,6 +605,7 @@ fn prepare_reviewer(
             completion: None,
             findings: None,
             decision: None,
+            reviewer_stopped: None,
         },
         saved,
         state,
@@ -735,6 +749,18 @@ fn review_movement(task: &Task, updated: &Task, decision: &DriftDecision, at: &s
         .into(),
         at: at.into(),
     }
+}
+
+/// A returned `decision` with the cause the reviewer's pane stopped for, if it did, ahead of the lines: the
+/// executor cannot fix a reviewer that did not run, and should not try.
+fn with_stop_cause(mut decision: DriftDecision, stopped: Option<&str>) -> DriftDecision {
+    if let Some(cause) = stopped.filter(|_| !decision.approved) {
+        decision.comment = format!(
+            "The reviewer could not run: {cause}. This is not a fault of your change.\n{}",
+            decision.comment
+        );
+    }
+    decision
 }
 
 fn malformed_finding() -> DriftFinding {

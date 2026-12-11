@@ -159,6 +159,12 @@ pub const AVATAR_CATALOGUE_ID_CHARS: usize = 128;
 pub const AVATAR_KIND_CHARS: usize = 32;
 /// The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.
 pub const AVATAR_BUILD_STAGE_CHARS: usize = 32;
+/// The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.
+pub const AVATAR_IMAGE_TEXT_CHARS: usize = 1024;
+/// The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.
+pub const AVATAR_IMAGE_ENDPOINT_CHARS: usize = 2048;
+/// The longest image provider key (in characters) `avatar.provider.key.set` takes; a longer one is `invalid_params`. A real key is a hundred characters or so.
+pub const AVATAR_IMAGE_KEY_CHARS: usize = 1000;
 /// The longest project name (in characters) of `project.folder.create`.
 pub const PROJECT_NAME_CHARS: usize = 128;
 /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.

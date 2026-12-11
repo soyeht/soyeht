@@ -5,7 +5,10 @@ use crate::{
     core::Core,
     errors::{self, Result},
     ports::StorePort,
-    tasks::{PhraseFacts, events, next_version, phrase, review_badge, revision::RevisionSnapshot},
+    tasks::{
+        PhraseFacts, clip::bounded, events, next_version, phrase, review_badge,
+        revision::RevisionSnapshot,
+    },
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
@@ -470,18 +473,6 @@ fn feedback_heading(summary: &str, delivery: u32) -> String {
 
 fn bounded_owned(text: &str, limit: usize) -> String {
     bounded(text, limit).to_owned()
-}
-
-/// `text` cut on a character boundary to at most `limit` bytes.
-pub(super) fn bounded(text: &str, limit: usize) -> &str {
-    if text.len() <= limit {
-        return text;
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 #[cfg(test)]

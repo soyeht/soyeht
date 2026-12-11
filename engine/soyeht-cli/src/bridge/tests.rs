@@ -153,3 +153,34 @@ fn a_start_brings_the_engine_up_and_another_program_holding_the_lock_is_waited_f
     drop(held);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn a_listener_that_does_not_answer_yet_is_no_engine_to_a_bridge_that_waits_for_one() {
+    use std::io::{Error, ErrorKind};
+    for kind in [ErrorKind::TimedOut, ErrorKind::WouldBlock] {
+        let slow = Error::from(kind);
+        assert!(matches!(classify(&slow, true), Ok(None)));
+        assert!(matches!(classify(&slow, false), Err(End::Failed)));
+    }
+    for (kind, end) in [
+        (ErrorKind::PermissionDenied, End::Refused),
+        (ErrorKind::InvalidData, End::Refused),
+    ] {
+        assert_eq!(classify(&Error::from(kind), true).err(), Some(end));
+    }
+    for kind in [ErrorKind::NotFound, ErrorKind::ConnectionRefused] {
+        assert!(matches!(classify(&Error::from(kind), false), Ok(None)));
+    }
+}
+
+#[test]
+fn a_socket_another_account_bound_is_refused_and_a_kernel_that_cannot_say_is_a_failure() {
+    let ours = || pair().unwrap().0;
+    assert!(matches!(owned_by_this_user(ours(), Ok(true)), Ok(Some(_))));
+    assert_eq!(
+        owned_by_this_user(ours(), Ok(false)).err(),
+        Some(End::Refused)
+    );
+    let unknown = Err(std::io::Error::from(std::io::ErrorKind::Other));
+    assert_eq!(owned_by_this_user(ours(), unknown).err(), Some(End::Failed));
+}
