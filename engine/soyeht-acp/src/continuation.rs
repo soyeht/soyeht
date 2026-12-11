@@ -92,17 +92,27 @@ fn render_cut(
     newest: Message<'_>,
     keep: usize,
 ) -> Result<Built> {
+    Ok(Built {
+        text: package_with_cut(body, fields, older, newest, keep)?,
+        included_messages: older.len() + 1,
+        cut_messages: 1,
+    })
+}
+
+fn package_with_cut(
+    body: &str,
+    fields: &Fields<'_>,
+    older: &[Message<'_>],
+    newest: Message<'_>,
+    keep: usize,
+) -> Result<String> {
     let cut = cut_message(newest.text, keep);
     let mut messages = older.to_vec();
     messages.push(Message {
         text: &cut,
         ..newest
     });
-    Ok(Built {
-        text: render(body, fields, &serde_json::to_string(&messages)?)?,
-        included_messages: messages.len(),
-        cut_messages: 1,
-    })
+    render(body, fields, &serde_json::to_string(&messages)?)
 }
 
 /// The most recent messages that fit as they are, dropping the oldest until they do.
@@ -131,13 +141,7 @@ fn largest_cut(
     newest: Message<'_>,
 ) -> Result<usize> {
     let fits = |keep: usize| -> Result<bool> {
-        let cut = cut_message(newest.text, keep);
-        let mut messages = older.to_vec();
-        messages.push(Message {
-            text: &cut,
-            ..newest
-        });
-        Ok(render(body, fields, &serde_json::to_string(&messages)?)?.len() <= MAX_BYTES)
+        Ok(package_with_cut(body, fields, older, newest, keep)?.len() <= MAX_BYTES)
     };
     if !fits(0)? {
         return Err(Error::ContinuationMessages);

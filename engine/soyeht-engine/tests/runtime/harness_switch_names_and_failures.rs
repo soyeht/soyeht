@@ -176,35 +176,10 @@ fn an_oversized_pending_prompt_is_cut_into_the_continuation_and_the_switch_succe
         json!({"paneId":pane,"harness":"next-agent","idempotencyKey":"switch-long-pending"}),
     );
     assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
-    let new_session = result["newSessionId"].as_str().unwrap();
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
-    loop {
-        let carried = fs::read(
-            rig.path
-                .join("next-native")
-                .join(format!("{new_session}.json")),
-        )
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|value| value["history"].as_array().cloned())
-        .is_some_and(|history| {
-            history.iter().any(|turn| {
-                turn[0].as_str().is_some_and(|text| {
-                    text.contains("pending-start")
-                        && text.contains("pending-end")
-                        && text.contains("bytes of this message are omitted")
-                })
-            })
-        });
-        if carried {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the cut pending prompt did not reach the continuation package"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let package =
+        super::harness_switch::continuation_package(&rig, result["newSessionId"].as_str().unwrap());
+    assert!(package.contains("pending-start") && package.contains("pending-end"));
+    assert!(package.contains("bytes of this message are omitted"));
     assert!(
         soyeht_store::agents::queue(&Store::open(&rig.path).unwrap(), &pane)
             .unwrap()
