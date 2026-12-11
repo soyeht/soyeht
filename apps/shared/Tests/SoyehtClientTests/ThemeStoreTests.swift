@@ -56,3 +56,21 @@ func everyClosedThemeCanBecomeActive() {
     #expect(store.activeTheme.palette == theme.palette)
   }
 }
+
+@Test
+@MainActor
+func theActiveColorsAreKeptForAThemeAndFollowASwitch() {
+  let store = SoyehtThemeStore.shared
+  let before = store.activeTheme
+  defer { store.select(before) }
+
+  store.select(.neoMilk)
+  let milk = SoyehtThemeColors.active
+  #expect(SoyehtThemeColors.canvas == milk.canvas)
+  store.select(.neoDeepForest)
+  #expect(SoyehtThemeColors.active.canvas != milk.canvas)
+  let forest = SoyehtThemeColorSet(palette: store.activeTheme.palette)
+  #expect(SoyehtThemeColors.canvas == forest.canvas)
+  store.select(.neoMilk)
+  #expect(SoyehtThemeColors.active.canvas == milk.canvas)
+}

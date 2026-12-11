@@ -31,6 +31,15 @@ import SoyehtProtocol
     return made
   }
 
+  /// A package was kept for `avatarId`: the panes that draw it draw this one. A face that was
+  /// drawn is not drawn again from the package it had.
+  func packageKept(for avatarId: String) {
+    let faces = AvatarVoiceKit.installed.faces
+    for session in sessions.values where session.avatarId == avatarId {
+      session.replaceStage(faces.folder(for: avatarId).map { AvatarStageModel(folder: $0) })
+    }
+  }
+
   func close(_ paneId: String) { sessions.removeValue(forKey: paneId)?.close() }
 
   /// Closes the sessions of panes that are no longer their workspace's avatar pane, or that have

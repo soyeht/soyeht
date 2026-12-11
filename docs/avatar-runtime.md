@@ -277,7 +277,8 @@ by `package` access. `AvatarRenderer`, in `SoyehtAvatar`, drives it. A frame is:
    mouth in its place. Only the pixels the eye frame and the mouth touched are restored from the
    base picture the next frame;
 4. the warp: `AvatarWarp.sourcePoint` is evaluated on a grid of 8 output pixels, and each output
-   pixel reads the picture, bilinearly, at the position interpolated across its cell.
+   pixel reads the picture, bilinearly, at the position interpolated across its cell (to 1/256 of a
+   pixel, in whole numbers); a cell whose four vertices read the places they are at is copied.
 
 There is no code path that picks a mouth drawing. A test renders the mouth from every drawing to
 every other in steps and holds the largest change of any pixel in a step to under five times the even
@@ -328,13 +329,28 @@ lab's own model (a few hundred triangles) measures 0.23. A tighter bound that is
 mix into, taken over pairs of drawings, in place of the box over all nine) is a possible later
 change to the shared rule.
 
-**Frame cost** (Mac Studio, 20 cores, one thread's CPU time, measured with the host at a load average
-of 16 to 22 from other work, a 1024-pixel canvas drawn at 512 by 512, the benchmark fixture's
-mouth mesh of about 4800 triangles in three parts, after the two-pass composite): in a release
-build about 5.3 ms median (p95 under 7 ms) for the runtime step and the picture, and the same
-with the `CGImage` the view draws; in a debug build, with the per-pixel target optimised, about
-22 ms (p95 24 ms) with the `CGImage`. All of it runs off the main actor. The cost is that of the
-output, not of the canvas. The desktop's rasteriser (slice 5) measures its own.
+**Frame cost** (Mac Studio, one thread's CPU time, measured with the host at a load average of 30
+or more from other work, a 1024-pixel canvas, the benchmark fixture's mouth mesh of about 4800
+triangles in three parts, the runtime's step, the renderer and the `CGImage` the view draws, an
+optimised build; `frameCost` of `AvatarFrameCostTests` prints it): median and 95th percentile, in
+milliseconds, before and after the warp was made cheaper (the grid's cells that move nothing are
+copied, and the bilinear read of the rest is made in whole numbers on two channels at a time, within
+1.6 levels of a channel of the read in floats, measured; a test holds it to two):
+
+| side | before | after |
+| --- | --- | --- |
+| 192 | 1.16 / 1.32 | 0.84 / 0.96 |
+| 256 | 1.77 / 2.02 | 1.21 / 1.37 |
+| 320 | 2.51 / 2.82 | 1.69 / 1.90 |
+| 384 | 3.47 / 4.16 | 2.25 / 2.53 |
+| 512 | 5.56 / 6.12 | 3.65 / 4.08 |
+
+A profile of the frame at 256 before the change: the warp was 63% of it, mixing the mouth's layers
+15%, composing the eyes and restoring the picture 8%, laying the mouth 4%, and the pose's rule on
+the grid 4%. All of it runs off the main actor. The cost is that of the output, not of the canvas:
+the same fixture with a canvas of 256, 512 or 1024 draws a frame in the same time at the same side
+(only making the renderer differs: 0.4 ms from a canvas of 256 and 17 ms from one of 1024). The
+desktop's rasteriser (slice 5) measures its own.
 
 ## Known limits
 

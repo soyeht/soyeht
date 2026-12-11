@@ -88,7 +88,9 @@ LAYERS: dict[str, set[str]] = {
     },
     "soyeht-mcp": {"soyeht-protocol", "soyeht-platform", "soyeht-skills"},
     # Layer 7: the Rust desktop client, its own workspace.
-    "soyeht-client": {"soyeht-protocol", "soyeht-platform", "soyeht-process"},
+    # `soyeht-avatar` is for the rules a client checks a fetched avatar package with (contract 19
+    # section 8), the ones the Swift clients pass too.
+    "soyeht-client": {"soyeht-protocol", "soyeht-platform", "soyeht-process", "soyeht-avatar"},
     # The system web view of the desktop client (ADR 0110): it knows pages and pixels, and no
     # other crate of Soyeht.
     "soyeht-webview": set(),
