@@ -341,12 +341,16 @@ impl Core {
         if matches!(actor.role, Role::Agent | Role::Chief)
             && !method_family::TASK.contains(&method)
             && !method_family::WEB.contains(&method)
-            && !matches!(method, method::AGENT_LIST | method::AGENT_MESSAGE)
+            && !matches!(
+                method,
+                method::AGENT_LIST | method::AGENT_MESSAGE | method::AGENT_REPORT_PROBLEM
+            )
             && !matches!(
                 method,
                 method::WRITING_STRUCTURE | method::WRITING_VARIANT_ADD
             )
             && method != method::LOOP_SET
+            && !(method == method::AGENT_PANE_OPEN && actor.role == Role::Chief)
         {
             return Err(errors::forbidden_role(
                 "Agent binding method is not allowed",
@@ -434,7 +438,7 @@ impl Core {
             method if crate::agents::methods::handles(method) => {
                 self.agent_method(connection, method, params, attachments.prompt)?
             }
-            method::AGENT_LIST | method::AGENT_MESSAGE => {
+            method if crate::agents::methods::handles_peer(method) => {
                 return self.agent_peer(connection, method, params);
             }
             method::PANE_PERMISSION_ANSWER => self.permission_answer(connection, method, params)?,

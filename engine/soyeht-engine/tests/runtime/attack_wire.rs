@@ -370,6 +370,46 @@ fn an_unknown_binding_gives_no_role_and_ends_the_connection() {
     }
 }
 
+/// What an agent-bound connection may call: the task and web families, the agent roster and
+/// messages, a problem report, and a writing structure, a variant and the loop; a chief also
+/// opens panes of its own workspace. Every other method is the person's alone.
+fn held_by_agent_binding(method: &str, chief: bool) -> bool {
+    method.starts_with("task.")
+        || method.starts_with("web.")
+        || matches!(
+            method,
+            "agent.list"
+                | "agent.message"
+                | "agent.report_problem"
+                | "writing.structure"
+                | "writing.variant.add"
+                | "loop.set"
+        )
+        || chief && method == "agent.pane.open"
+}
+
+/// Every method of the contract that `held` does not allow is refused to `socket` as
+/// `forbidden_role`, and none of the refused calls reaches the engine's state.
+fn assert_refuses_the_rest(human: &mut Client, socket: &mut Stream, held: impl Fn(&str) -> bool) {
+    let panes_before = human.section("panes");
+    let workspaces_before = human.section("workspaces");
+    let mut id = 100;
+    for (method, params) in methods_with_valid_parameters() {
+        if method == "hello" || method.starts_with("pair.") || held(&method) {
+            continue;
+        }
+        id += 1;
+        let answer = binding_request(socket, id, &method, params);
+        assert_eq!(
+            kind(&answer),
+            "forbidden_role",
+            "binding called {method}: {answer}"
+        );
+    }
+    assert_eq!(human.section("panes"), panes_before);
+    assert_eq!(human.section("workspaces"), workspaces_before);
+}
+
 #[test]
 fn an_agent_bound_connection_holds_only_the_methods_of_its_role() {
     let rig = Rig::new();
@@ -377,36 +417,50 @@ fn an_agent_bound_connection_holds_only_the_methods_of_its_role() {
     let binding = binding_env(&mcp_server_for(&rig, &mut human, &pane));
     let (mut socket, welcome) = binding_hello(&rig.path.join("engine.sock"), &binding);
     assert_eq!(welcome["result"]["role"], "agent");
-    // What an agent may call: the task and web families, the agent roster and messages, and a
-    // writing structure, a variant and the loop. Every other method is the person's alone.
-    let allowed = |method: &str| {
-        method.starts_with("task.")
-            || method.starts_with("web.")
-            || matches!(
-                method,
-                "agent.list"
-                    | "agent.message"
-                    | "writing.structure"
-                    | "writing.variant.add"
-                    | "loop.set"
-            )
-    };
-    let panes_before = human.section("panes");
-    let workspaces_before = human.section("workspaces");
-    let mut id = 100;
-    for (method, params) in methods_with_valid_parameters() {
-        if method == "hello" || method.starts_with("pair.") || allowed(&method) {
-            continue;
-        }
-        id += 1;
-        let answer = binding_request(&mut socket, id, &method, params);
-        assert_eq!(
-            kind(&answer),
-            "forbidden_role",
-            "agent called {method}: {answer}"
-        );
-    }
-    // None of the refused calls reached the engine's state.
-    assert_eq!(human.section("panes"), panes_before);
-    assert_eq!(human.section("workspaces"), workspaces_before);
+    // A plain agent does not open panes: `agent.pane.open` is refused with the rest.
+    assert_refuses_the_rest(&mut human, &mut socket, |method| {
+        held_by_agent_binding(method, false)
+    });
+}
+
+#[test]
+fn a_chief_bound_connection_holds_the_agents_methods_and_agent_pane_open_and_no_other() {
+    let rig = Rig::new();
+    let (mut human, pane) = rig.agent();
+    super::task_dispatch::appoint_chief(&rig, &mut human, &pane);
+    let binding = rig.database_probe().agent_binding(&pane).unwrap();
+    let (mut socket, welcome) = binding_hello(&rig.path.join("engine.sock"), &binding);
+    assert_eq!(welcome["result"]["role"], "chief");
+    // `pane.create` and every other method of a person stay refused to the chief.
+    assert_refuses_the_rest(&mut human, &mut socket, |method| {
+        held_by_agent_binding(method, true)
+    });
+}
+
+#[test]
+fn an_agents_problem_report_stays_on_its_own_pane_and_within_the_inbox_size() {
+    let rig = Rig::new();
+    let (mut human, pane) = rig.agent();
+    let in_workspace = human.pane(&pane)["workspaceId"].clone();
+    let (_other_human, other) = rig.agent_in_workspace(in_workspace.as_str().unwrap());
+    let binding = binding_env(&mcp_server_for(&rig, &mut human, &pane));
+    let (mut socket, _) = binding_hello(&rig.path.join("engine.sock"), &binding);
+    // The report has no route to another pane: fields that name one change nothing, and words far
+    // past the inbox's size are cut, never stored whole. The rate is held by `report_problem.rs`.
+    let answer = binding_request(
+        &mut socket,
+        1,
+        "agent.report_problem",
+        json!({"kind":"other","text":"x".repeat(10 * limits::ATTENTION_MESSAGE_BYTES),
+            "paneId":other,"attentionId":format!("problem:{other}"),"idempotencyKey":"attack-report"}),
+    );
+    assert_eq!(
+        answer["result"]["attentionId"],
+        format!("problem:{pane}"),
+        "{answer}"
+    );
+    let items = human.section("attention");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["paneId"], pane);
+    assert!(items[0]["message"].as_str().unwrap().len() <= limits::ATTENTION_MESSAGE_BYTES);
 }

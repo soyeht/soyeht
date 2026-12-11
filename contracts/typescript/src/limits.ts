@@ -138,5 +138,7 @@ export const limits = {
   "projectFolderNameChars": 48,
   "taskExternalRetries": 2,
   "taskExternalRetryDelaySec": 30,
-  "taskFeedbackDeliveries": 3
+  "taskFeedbackDeliveries": 3,
+  "attentionMessageBytes": 1024,
+  "chiefOpenPanesCeiling": 16
 } as const;
