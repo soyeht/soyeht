@@ -77,8 +77,8 @@ public final class WatchCompanion {
   @ObservationIgnored private var keepAlive: Task<Void, Never>?
   @ObservationIgnored private var ticking: Task<Void, Never>?
   @ObservationIgnored private var unsentKey: String?
-  /// The workspace the watch picked on its own was not yet told to the phone.
-  @ObservationIgnored private var pickUnconfirmed = false
+  /// The workspace shown (picked by the person or by the watch) was not yet told to the phone.
+  @ObservationIgnored private var selectUnconfirmed = false
   /// The workspace the unsent text was typed for; nil when there was none to type it for.
   @ObservationIgnored private var unsentWorkspace: String?
   @ObservationIgnored private var sentenceTimings: [Int: [WatchTiming]] = [:]
@@ -237,7 +237,11 @@ public final class WatchCompanion {
   private func command(_ message: WatchMessage) async -> WatchMessage? {
     guard let session = await ensureSession() else { return nil }
     let reply = await exchange(message, session: session)
-    guard case .ack(let ack)? = reply, ack.code == WatchAck.Code.helloNeeded else { return reply }
+    guard case .ack(let ack)? = reply, ack.code == WatchAck.Code.helloNeeded else {
+      // The phone answered in a live session: it is there, whatever failed before.
+      if reply != nil, connection == .phoneUnreachable { connection = .ready }
+      return reply
+    }
     self.session = nil
     await hello()
     guard let renewed = self.session else { return nil }
@@ -348,19 +352,19 @@ public final class WatchCompanion {
   private func pickWhenNoneSelected() {
     guard selected == nil, let workspaceId = remembered(in: workspaces) else { return }
     select(locally: workspaceId)
-    pickUnconfirmed = true
+    selectUnconfirmed = true
     Task { await confirmPick() }
   }
 
   /// Tells the phone which workspace the pick chose, unless the person has chosen another since.
   /// When the phone does not answer it is told again on the next beat.
   private func confirmPick() async {
-    guard pickUnconfirmed, let workspaceId = selected else { return }
+    guard selectUnconfirmed, let workspaceId = selected else { return }
     guard case .state(let state)? = await command(.select(WatchSelect(workspaceId: workspaceId)))
     else { return }
     // A person's own choice meanwhile has told the phone already.
     guard selected == workspaceId else { return }
-    pickUnconfirmed = false
+    selectUnconfirmed = false
     apply(state: state)
   }
 
@@ -392,12 +396,12 @@ public final class WatchCompanion {
   // MARK: What the person does
 
   /// The person picks a workspace.
+  /// When the phone does not hear it, it is told again on the next beat, as for a pick of the
+  /// watch's own.
   public func choose(_ workspaceId: String) async {
-    pickUnconfirmed = false
     select(locally: workspaceId)
-    if case .state(let state)? = await command(.select(WatchSelect(workspaceId: workspaceId))) {
-      apply(state: state)
-    }
+    selectUnconfirmed = true
+    await confirmPick()
   }
 
   /// The person's words become the workspace's next prompt. What does not get there is kept in
@@ -429,7 +433,8 @@ public final class WatchCompanion {
       notice = nil
     } else if ack.code == WatchAck.Code.engineOffline {
       engine = .offline
-    } else {
+    } else if unsentKey == key {
+      // Refused for this prompt: it is sent with a new key next time. A later prompt's key stays.
       unsentKey = nil
     }
   }
