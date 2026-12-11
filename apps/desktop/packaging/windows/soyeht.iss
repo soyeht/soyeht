@@ -40,6 +40,10 @@ UninstallDisplayName={#AppName}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; What the voice does with the microphone, with the models on this computer and with a cloud
+; provider, shown once before the install and carried in the folder (PRIVACY-VOICE.txt, shipped by
+; scripts/package_windows.py). A silent install does not show it.
+InfoBeforeFile={#Stage}\PRIVACY-VOICE.txt
 ; Only the window is closed for an upgrade. The engine and the supervisor are never closed by
 ; the installer: the supervisor holds the person's terminals (contract 07). Their programs are
 ; moved aside below, so replacing them does not need them to stop.

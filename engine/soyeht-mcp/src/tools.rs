@@ -123,14 +123,14 @@ const TOOLS: [Tool; 36] = [
         name: "task_request_review",
         method: method::TASK_REQUEST_REVIEW,
         audience: Audience::Agent,
-        description: "Request review after all subitems are done.",
+        description: "Start the independent review of the task once every subitem is done: a reviewer labels each public function, handler and protocol message you changed. This does not complete the task: call task_complete next, because the review closes only when it has your summary and declarations.",
         schema: release_schema,
     },
     Tool {
         name: "task_complete",
         method: method::TASK_COMPLETE,
         audience: Audience::Agent,
-        description: "Complete the task with explicit contract and scope declarations.",
+        description: "Call after task_request_review (before it the call is refused). Give the summary, the contract changes you made and the edits outside the task's scope; both lists may be empty but must be present. The task completes when the reviewer has labelled every changed surface and your declarations cover each label that needs one; otherwise the task comes back to you with one line per surface, and you request review again.",
         schema: complete_schema,
     },
     Tool {
