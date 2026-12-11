@@ -118,15 +118,38 @@ fn the_ssh_route_cases_hold_the_generated_policy() {
         assert!(arguments.starts_with(options), "{text}");
         assert_eq!(arguments.last().unwrap(), policy::REMOTE_BRIDGE_COMMAND);
     }
+    // The cases built by repetition stand on either side of the preamble cap.
     for case in vector["greetings"].as_array().unwrap() {
         let Some(repeated) = case["repeats"].as_str() else {
             continue;
         };
         let times = usize::try_from(case["times"].as_u64().unwrap()).unwrap();
-        assert!(
-            repeated.len() * times > policy::CAPS_BRIDGE_PREAMBLE_BYTES,
+        let ends_its_line = case["then"].as_str().unwrap().starts_with('\n');
+        let preamble = repeated.len() * times + usize::from(ends_its_line);
+        assert_eq!(
+            case["is"] == "bridge",
+            preamble <= policy::CAPS_BRIDGE_PREAMBLE_BYTES,
             "{}",
             case["why"]
         );
+    }
+    // The command names a user exactly when it is a user of the target grammar (contract 22,
+    // section 4.2: 1 to 64 of ASCII letters, digits, ".", "_" and "-", not starting with "-").
+    let in_grammar = |user: &str| {
+        (1..=64).contains(&user.len())
+            && !user.starts_with('-')
+            && user
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    };
+    for case in vector["lingerCommands"].as_array().unwrap() {
+        let command = case["command"].as_str().unwrap();
+        let expected = match case["user"].as_str() {
+            Some(user) if in_grammar(user) => {
+                format!("{} {user}", policy::MACHINE_LINGER_COMMAND_FOR)
+            }
+            _ => policy::MACHINE_LINGER_COMMAND.to_owned(),
+        };
+        assert_eq!(command, expected, "{}", case["user"]);
     }
 }

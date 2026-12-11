@@ -42,7 +42,8 @@ pub(super) struct MicState {
     pub(super) started: usize,
     pub(super) stopped: usize,
     pub(super) sink: Option<MicSink>,
-    pub(super) fail_to_start: bool,
+    /// What the microphone says when it is asked to start, instead of starting.
+    pub(super) fail_to_start: Option<AudioError>,
 }
 
 pub(super) struct FakeMic(pub(super) Arc<Mutex<MicState>>);
@@ -50,8 +51,8 @@ pub(super) struct FakeMic(pub(super) Arc<Mutex<MicState>>);
 impl Microphone for FakeMic {
     fn start(&mut self, sink: MicSink) -> Result<(), AudioError> {
         let mut state = self.0.lock().unwrap();
-        if state.fail_to_start {
-            return Err(AudioError::NoInput);
+        if let Some(error) = state.fail_to_start {
+            return Err(error);
         }
         state.started += 1;
         state.sink = Some(sink);
