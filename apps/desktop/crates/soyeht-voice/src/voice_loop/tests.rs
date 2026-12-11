@@ -398,7 +398,7 @@ fn the_loop_does_not_start_without_permission_and_keeps_the_microphone_closed() 
 #[test]
 fn a_microphone_that_cannot_start_leaves_the_loop_off() {
     let mut rig = Rig::new();
-    rig.mic.lock().unwrap().fail_to_start = true;
+    rig.mic.lock().unwrap().fail_to_start = Some(AudioError::NoInput);
     assert_eq!(rig.start(), Err(VoiceLoopError::Audio(AudioError::NoInput)));
     assert_eq!(rig.phase(), VoiceTurnPhase::Off);
 }

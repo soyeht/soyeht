@@ -31,6 +31,7 @@ bench = false
 soyeht-acp = { path = "../soyeht-acp" }
 soyeht-avatar = { path = "../soyeht-avatar" }
 soyeht-editor = { path = "../soyeht-editor" }
+soyeht-image = { path = "../soyeht-image" }
 soyeht-ink = { path = "../soyeht-ink" }
 soyeht-lsp = { path = "../soyeht-lsp" }
 soyeht-platform = { path = "../soyeht-platform", features = ["tokio"] }

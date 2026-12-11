@@ -43,6 +43,7 @@ export const clientPolicy = {
     "incomingQueueBytes": 33554432,
     "requestWindows": 2,
     "requestsInFlight": 2,
+    "requestsQueued": 128,
     "serviceReportBytes": 65536,
     "bridgePreambleBytes": 65536,
     "bridgeStderrBytes": 16384

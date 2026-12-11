@@ -56,6 +56,7 @@ public enum ClientPolicy {
     public static let capsIncomingQueueBytes = 33554432
     public static let capsRequestWindows = 2
     public static let capsRequestsInFlight = 2
+    public static let capsRequestsQueued = 128
     public static let capsServiceReportBytes = 65536
     public static let capsBridgePreambleBytes = 65536
     public static let capsBridgeStderrBytes = 16384

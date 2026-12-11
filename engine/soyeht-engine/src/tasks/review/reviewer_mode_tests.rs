@@ -71,3 +71,26 @@ fn a_reviewer_of_the_codex_adapter_2_modes_starts_read_only() {
         None
     );
 }
+
+#[test]
+fn a_returned_review_names_why_the_reviewer_stopped_and_an_approved_one_does_not() {
+    use crate::tasks::drift::DriftDecision;
+    let decision = |approved| DriftDecision {
+        approved,
+        lines: Vec::new(),
+        comment: "a.rs::f → incomplete → returned: x".into(),
+    };
+    let returned = super::with_stop_cause(decision(false), Some("No mode within the ceiling"));
+    assert!(returned.comment.starts_with(
+        "The reviewer could not run: No mode within the ceiling. This is not a fault of your change.\n"
+    ));
+    assert!(returned.comment.ends_with("returned: x"));
+    assert_eq!(
+        super::with_stop_cause(decision(true), Some("late")),
+        decision(true)
+    );
+    assert_eq!(
+        super::with_stop_cause(decision(false), None),
+        decision(false)
+    );
+}
