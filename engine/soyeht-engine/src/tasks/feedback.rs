@@ -8,6 +8,7 @@ use crate::{
     tasks::{PhraseFacts, events, next_version, phrase, review_badge, revision::RevisionSnapshot},
 };
 use serde_json::{Value, json};
+use soyeht_protocol::text::bounded;
 use soyeht_protocol::{
     AttentionItem, Comment, PaneState, Task, TaskCheckState, TaskPullRequest, TaskReviewBadge,
     TaskReviewState,
@@ -447,7 +448,7 @@ fn message(task: &Task, revision: &RevisionSnapshot, delivery: u32) -> FeedbackM
         &format!(
             "{}\n\nLog tail:\n{}",
             revision.summary,
-            soyeht_protocol::text::bounded(&revision.log_tail, FEEDBACK_TEXT_LIMIT)
+            bounded(&revision.log_tail, FEEDBACK_TEXT_LIMIT)
         ),
         soyeht_protocol::limits::PROMPT_BYTES,
     );
@@ -458,7 +459,7 @@ fn message(task: &Task, revision: &RevisionSnapshot, delivery: u32) -> FeedbackM
 }
 
 fn bounded_owned(text: &str, limit: usize) -> String {
-    soyeht_protocol::text::bounded(text, limit).to_owned()
+    bounded(text, limit).to_owned()
 }
 
 #[cfg(test)]
