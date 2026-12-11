@@ -8,6 +8,8 @@
 //! progress and of cancelling: the file in flight finishes, and the files already kept are not
 //! fetched again by the next install).
 
+pub(crate) mod runtime;
+
 use crate::cloud_providers::CloudProviders;
 use crate::voice_choices::choices_of;
 use soyeht_client::avatar_settings::Choices;
@@ -128,6 +130,8 @@ pub(crate) struct VoiceModels {
     /// What the avatar screen offers, as the last look left it (`choices`).
     choices: Mutex<Arc<Choices>>,
     removal_failures: Mutex<HashMap<&'static str, String>>,
+    /// The ONNX Runtime the models run on, which has a row of its own.
+    runtime_card: runtime::Runtime,
 }
 
 impl VoiceModels {
@@ -157,6 +161,7 @@ impl VoiceModels {
             jobs: Mutex::default(),
             choices: Mutex::default(),
             removal_failures: Mutex::default(),
+            runtime_card: runtime::Runtime::new(data.join("models")),
         })
     }
 
@@ -243,12 +248,17 @@ impl VoiceModels {
             .collect();
         *lock(&self.choices) = Arc::new(choices_of(&catalogue, &now));
         *lock(&self.installed) = now;
+        self.runtime_card.look();
         *lock(&self.runtime) = self.store.runtime_download();
         (self.wake)();
     }
 
     /// Starts to install the model `entry`, which is a press of its Install (or Retry) button.
     pub(crate) fn install(self: &Arc<Self>, entry: &'static Entry) {
+        // The runtime's own install writes the folder the models' installs write too.
+        if self.runtime_card.installing() {
+            return;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut jobs = lock(&self.jobs);

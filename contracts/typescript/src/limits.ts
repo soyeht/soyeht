@@ -134,5 +134,8 @@ export const limits = {
   "avatarImageEndpointChars": 2048,
   "avatarImageKeyChars": 1000,
   "projectNameChars": 128,
-  "projectFolderNameChars": 48
+  "projectFolderNameChars": 48,
+  "taskExternalRetries": 2,
+  "taskExternalRetryDelaySec": 30,
+  "taskFeedbackDeliveries": 3
 } as const;
