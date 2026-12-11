@@ -169,6 +169,12 @@ pub const AVATAR_IMAGE_KEY_CHARS: usize = 1000;
 pub const PROJECT_NAME_CHARS: usize = 128;
 /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
 pub const PROJECT_FOLDER_NAME_CHARS: usize = 48;
+/// How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.
+pub const TASK_EXTERNAL_RETRIES: usize = 2;
+/// How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.
+pub const TASK_EXTERNAL_RETRY_DELAY_SEC: usize = 30;
+/// How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.
+pub const TASK_FEEDBACK_DELIVERIES: usize = 3;
 /// The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.
 pub const ATTENTION_MESSAGE_BYTES: usize = 1024;
 pub const FRAME_KIND_JSON: u8 = 1;

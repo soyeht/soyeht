@@ -391,3 +391,13 @@ fn a_log_longer_than_the_prompt_room_keeps_its_last_lines_and_says_it_was_cut() 
     assert!(text.len() <= soyeht_protocol::limits::PROMPT_BYTES);
     assert!(text.contains(TRUNCATED) && text.ends_with("the real failure"));
 }
+
+#[test]
+fn the_feedback_says_which_delivery_it_is_and_that_the_last_ends_them() {
+    assert!(feedback_heading("CI red", 1).ends_with("Feedback 1 of 3."));
+    let last = feedback_heading("CI red", DELIVERY_LIMIT);
+    assert!(
+        last.contains("Feedback 3 of 3; the engine sends no more"),
+        "{last}"
+    );
+}

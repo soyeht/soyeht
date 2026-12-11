@@ -131,7 +131,9 @@ fn dispatch<P: EnginePort>(
                 .unwrap_or_else(|| json!({}));
             params["name"]
                 .as_str()
-                .ok_or(Error::InvalidArguments("tool name is required"))
+                .ok_or_else(|| {
+                    Error::InvalidArguments("a tool call needs the name of a tool".into())
+                })
                 .and_then(|name| service.call(name, arguments))
         }
         _ => return Some(Ok(failure(id, -32601, "Method not found"))),
@@ -147,20 +149,36 @@ fn dispatch<P: EnginePort>(
             }
         }),
         Err(
-            Error::UnknownTool
-            | Error::ToolForbidden
-            | Error::TaskContextRequired
-            | Error::InvalidArguments(_),
-        ) => failure(id, -32602, "Invalid tool request"),
+            error @ (Error::UnknownTool(_)
+            | Error::ToolForbidden(_)
+            | Error::TaskContextRequired(_)
+            | Error::InvalidArguments(_)),
+        ) => refused(id, &error.to_string()),
         Err(error) => {
             soyeht_platform::log::failure("mcp.request_failed", &error);
-            failure(id, -32603, "Soyeht service unavailable")
+            if method == Some("tools/call") {
+                refused(
+                    id,
+                    &format!(
+                        "The Soyeht engine could not be reached or answered badly ({}): try again; \
+                         if it keeps failing, report it with report_problem or tell the person",
+                        soyeht_platform::log::Failure::failure_kind(&error)
+                    ),
+                )
+            } else {
+                failure(id, -32603, "Soyeht service unavailable")
+            }
         }
     }))
 }
 
 fn valid_id(id: &Value) -> bool {
     id.is_string() || id.is_i64() || id.is_u64()
+}
+
+/// A tool call that failed, as a tool result the model reads (`isError`), with its cause.
+fn refused(id: Value, text: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":text}],"isError":true}})
 }
 
 fn failure(id: Value, code: i64, message: &str) -> Value {
@@ -277,6 +295,27 @@ mod tests {
         let reply: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(reply["id"], 4);
         assert_eq!(reply["result"], json!({}));
+    }
+
+    #[test]
+    fn a_refused_tool_call_is_a_tool_result_with_its_cause() {
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"task_comment\",\"arguments\":{\"text\":\"x\",\"attempt\":9}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"task_dispatch\",\"arguments\":{}}}\n"
+        );
+        let replies = replies(serve_agent(input));
+        for reply in &replies[1..] {
+            assert!(reply.get("error").is_none(), "{reply}");
+            assert_eq!(reply["result"]["isError"], true);
+        }
+        let first = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            first.contains("`task_comment` has no argument `attempt`"),
+            "{first}"
+        );
+        let second = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(second.contains("not offered to this pane"), "{second}");
     }
 
     #[test]

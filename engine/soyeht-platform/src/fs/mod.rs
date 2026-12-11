@@ -107,12 +107,13 @@ pub fn read_regular_held_under(
     read_regular(root, relative, limit, system::open_regular_held)
 }
 
-fn read_regular(
+/// The regular file at the plain relative path `relative` under `root`, opened with `open` after
+/// no component of the path was found to be a link.
+fn open_regular_under(
     root: &Path,
     relative: &Path,
-    limit: u64,
     open: fn(&Path) -> io::Result<File>,
-) -> io::Result<(File, Vec<u8>)> {
+) -> io::Result<File> {
     use std::path::Component;
     let refuse = |kind| Err(io::Error::from(kind));
     let mut path = root.to_path_buf();
@@ -133,12 +134,46 @@ fn read_regular(
     if !file.metadata()?.is_file() {
         return refuse(io::ErrorKind::InvalidData);
     }
+    Ok(file)
+}
+
+fn read_regular(
+    root: &Path,
+    relative: &Path,
+    limit: u64,
+    open: fn(&Path) -> io::Result<File>,
+) -> io::Result<(File, Vec<u8>)> {
+    let file = open_regular_under(root, relative, open)?;
     let mut bytes = Vec::new();
     (&file).take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return refuse(io::ErrorKind::InvalidData);
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
     Ok((file, bytes))
+}
+
+/// At most `length` bytes of a regular file from `offset`, and the size of the file: the checks of
+/// [`read_regular_under`], without reading the rest of the file. A file larger than `limit` is
+/// [`io::ErrorKind::InvalidData`]; an `offset` at or past the end gives no bytes.
+pub fn read_regular_range_under(
+    root: &Path,
+    relative: &Path,
+    offset: u64,
+    length: u64,
+    limit: u64,
+) -> io::Result<(u64, Vec<u8>)> {
+    use std::io::{Seek as _, SeekFrom};
+    let mut file = open_regular_under(root, relative, system::open_regular)?;
+    let size = file.metadata()?.len();
+    if size > limit {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+    let mut bytes = Vec::new();
+    if offset < size {
+        file.seek(SeekFrom::Start(offset))?;
+        (&file).take(length).read_to_end(&mut bytes)?;
+    }
+    Ok((size, bytes))
 }
 
 /// The canonical form of `path`, as [`std::fs::canonicalize`] gives it, written the way a
@@ -406,7 +441,11 @@ mod tests {
         assert_eq!(try_lock_file(&first).unwrap(), FileLock::Taken);
         assert_eq!(try_lock_file(&second).unwrap(), FileLock::Held);
         drop(first);
-        assert_eq!(try_lock_file(&second).unwrap(), FileLock::Taken);
+        // A lock goes with the last descriptor of its open file, and one that another thread's `fork` has
+        // not yet closed on `exec` keeps it for a moment: the next try can still find it held.
+        crate::testing::eventually("the lock was never let go", || {
+            try_lock_file(&second).unwrap() == FileLock::Taken
+        });
         // What says "no locks": the kind, and on Unix ENOLCK and ENOTSUP, which Rust files under no kind of its own.
         assert!(has_no_locks(&io::Error::from(io::ErrorKind::Unsupported)));
         #[cfg(unix)]
@@ -522,9 +561,13 @@ mod tests {
         drop(lock);
         // The file stays after the program ends; the lock does not.
         assert!(directory.join(ENGINE_LOCK).is_file());
-        assert!(!singleton_held(&directory, ENGINE_LOCK).unwrap());
+        crate::testing::eventually("the lock was never let go", || {
+            !singleton_held(&directory, ENGINE_LOCK).unwrap()
+        });
         // Asking took no lock for good: a program can take it now.
-        drop(lock_singleton(&directory, ENGINE_LOCK).unwrap());
+        crate::testing::eventually("a program could not take the lock", || {
+            lock_singleton(&directory, ENGINE_LOCK).is_ok()
+        });
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
@@ -545,7 +588,11 @@ mod tests {
         );
         assert_eq!(singleton_process(&directory, PTYD_LOCK).unwrap(), None);
         drop(lock);
-        assert_eq!(singleton_process(&directory, ENGINE_LOCK).unwrap(), None);
+        crate::testing::eventually("the lock was never let go", || {
+            singleton_process(&directory, ENGINE_LOCK)
+                .unwrap()
+                .is_none()
+        });
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

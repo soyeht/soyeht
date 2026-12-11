@@ -22,6 +22,46 @@ pub(super) fn report_problem_schema() -> Value {
     )
 }
 
+/// The text `web_type` types at most, in bytes.
+pub(super) const WEB_TYPE_TEXT_BYTES: usize = 65_536;
+/// The longest key name `web_press` sends, in characters.
+pub(super) const WEB_KEY_CHARS: usize = 128;
+/// The most `web_scroll` moves by along one axis, in either direction.
+pub(super) const WEB_SCROLL_DELTA: usize = 1_000_000;
+
+/// What a task's executor is: the workspace's own default, or a harness (with its model, effort
+/// and permission mode) the person or the lead names.
+fn executor_schema() -> Value {
+    object(
+        fields(&[
+            (
+                "workspaceDefault",
+                described(
+                    boolean(),
+                    "true runs the task on the workspace's default harness and settings; false uses the fields below",
+                ),
+            ),
+            (
+                "harness",
+                described(
+                    id(),
+                    "The harness id, as list_agents or the harness catalogue shows it",
+                ),
+            ),
+            ("model", string()),
+            ("effort", string()),
+            (
+                "permissionMode",
+                described(
+                    id(),
+                    "A mode of that harness, never above the permission mode of the pane that dispatches",
+                ),
+            ),
+        ]),
+        &["workspaceDefault"],
+    )
+}
+
 pub(super) fn agent_message_schema() -> Value {
     object(
         fields(&[
@@ -139,10 +179,7 @@ pub(super) fn create_schema() -> Value {
             ("description", string()),
             ("howToVerify", string()),
             ("mustNotChange", string()),
-            (
-                "executor",
-                json!({"type":"object","required":["workspaceDefault"]}),
-            ),
+            ("executor", executor_schema()),
             (
                 "priority",
                 json!({"type":"string","enum":["urgent","high","medium","low"]}),
@@ -177,6 +214,8 @@ pub(super) fn update_schema() -> Value {
             ("version", json!({"type":"integer","minimum":0})),
             ("title", string()),
             ("description", string()),
+            ("howToVerify", string()),
+            ("mustNotChange", string()),
             (
                 "priority",
                 json!({"type":"string","enum":["urgent","high","medium","low"]}),
@@ -236,13 +275,7 @@ pub(super) fn complete_schema() -> Value {
 
 pub(super) fn dispatch_schema() -> Value {
     object(
-        fields(&[
-            ("taskId", id()),
-            (
-                "preset",
-                json!({"type":"object","required":["workspaceDefault"]}),
-            ),
-        ]),
+        fields(&[("taskId", id()), ("preset", executor_schema())]),
         &["taskId", "preset"],
     )
 }
@@ -346,7 +379,7 @@ pub(super) fn web_type_schema() -> Value {
         fields(&[
             ("paneId", id()),
             ("ref", id()),
-            ("text", bounded_string(65_536)),
+            ("text", bounded_string(WEB_TYPE_TEXT_BYTES)),
             ("submit", boolean()),
         ]),
         &["paneId", "ref", "text"],
@@ -359,7 +392,7 @@ pub(super) fn web_press_schema() -> Value {
             ("paneId", id()),
             (
                 "key",
-                json!({"type":"string","minLength":1,"maxLength":128}),
+                json!({"type":"string","minLength":1,"maxLength":WEB_KEY_CHARS}),
             ),
         ]),
         &["paneId", "key"],
@@ -385,8 +418,14 @@ pub(super) fn web_scroll_schema() -> Value {
         fields(&[
             ("paneId", id()),
             ("ref", id()),
-            ("dx", integer(-1_000_000, 1_000_000)),
-            ("dy", integer(-1_000_000, 1_000_000)),
+            (
+                "dx",
+                integer(-(WEB_SCROLL_DELTA as i64), WEB_SCROLL_DELTA as i64),
+            ),
+            (
+                "dy",
+                integer(-(WEB_SCROLL_DELTA as i64), WEB_SCROLL_DELTA as i64),
+            ),
         ]),
         &["paneId", "dx", "dy"],
     )
@@ -405,7 +444,10 @@ pub(super) fn web_wait_schema() -> Value {
                 bounded_string(soyeht_protocol::limits::WEB_FIELD_BYTES),
             ),
             ("networkIdle", boolean()),
-            ("timeoutMs", integer(0, 60_000)),
+            (
+                "timeoutMs",
+                integer(0, soyeht_protocol::limits::WEB_WAIT_TIMEOUT_MS as i64),
+            ),
         ]),
         &["paneId", "timeoutMs"],
     )
@@ -413,7 +455,13 @@ pub(super) fn web_wait_schema() -> Value {
 
 pub(super) fn web_evaluate_schema() -> Value {
     object(
-        fields(&[("paneId", id()), ("js", bounded_string(65_536))]),
+        fields(&[
+            ("paneId", id()),
+            (
+                "js",
+                bounded_string(soyeht_protocol::limits::WEB_EVALUATE_BYTES),
+            ),
+        ]),
         &["paneId", "js"],
     )
 }

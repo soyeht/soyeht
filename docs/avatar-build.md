@@ -141,12 +141,12 @@ question, ADR 0166 section 6).
 
 `avatar.build`, `avatar.package.read`, `Avatar.build` and the event `avatar.build.progress`
 (`docs/contracts/19-avatar.md` section 7). The engine does not link the ONNX runtime: it starts the
-`soyeht` program that is next to it, with `--data-dir`, `--progress-file` and the avatar's own folder, through
+`soyeht-avatar-build` program that is next to it, with `--data-dir`, `--progress-file` and the avatar's own folder, through
 the bounded runner (`soyeht_process::run`, a deadline of ten minutes), as a background job on a thread of
 its own, so the Core lock is held for two changes of state and never while the program runs. A crash of
 the runtime ends the program and fails the build with a kind. While the program runs a thread of the job
-reads its progress file every 250 ms and has each new step published under the lock as a
+reads its progress file (a file of its own for each build, read as a regular file of a small size, never through a link) every 100 ms and has each new step published under the lock as a
 `avatar.build.progress` event (`Posts` of `offload.rs`). The program's report (the package hash and every
 file with its size and SHA-256) is checked by reading every file back before the package replaces the
 one before. A test replaces the program with `Hooks::avatar_builder` (a stand-in that makes a package of
-two files); `CliBuilder` itself is tested against a shell script that plays `soyeht avatar build`.
+two files); `CliBuilder` is tested against a shell script that plays `soyeht-avatar-build build`, and the real program is run once with the engine's own argument list (`soyeht_avatar::build_arguments`) so that a renamed flag fails a test. `avatar.package.read` opens the file without following a link and reads only the range asked (at most one attachment payload), not the whole file; that read of one range still happens under the Core lock.
