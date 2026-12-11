@@ -186,6 +186,11 @@ public struct WatchTiming: Codable, Equatable, Sendable {
   public var text: String
   public var ms: Int
 
+  /// The timings of a kind this version knows; one of a later version's is left out.
+  public static func known(_ timings: [WatchTiming]?) -> [WatchTiming] {
+    (timings ?? []).filter { $0.kind == word || $0.kind == phoneme }
+  }
+
   public init(kind: String, text: String, ms: Int) {
     self.kind = kind
     self.text = text

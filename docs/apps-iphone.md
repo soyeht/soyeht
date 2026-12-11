@@ -10,6 +10,12 @@ declaring the iPad family or its four orientations:
 bash scripts/check_ios.sh
 ```
 
+The iPhone app embeds the watch app (contract 21), so building it needs the watchOS platform of the Xcode's
+own version (Xcode > Settings > Components, or `xcodebuild -downloadPlatform watchOS`, about 4 GB); without it Xcode
+refuses the scheme with "watchOS must be installed". The script also checks that the watch app is inside the phone's
+app and a companion of it, and `scripts/check_watchos.sh` builds the watch app itself for the watch simulator and both
+device slices and checks that its icon was compiled.
+
 To run in Simulator with Keychain access, use local signing:
 
 ```sh
@@ -53,6 +59,9 @@ uv run python scripts/package_ios.py --verify-only <file.ipa>    # check a file 
 It needs a distribution certificate in the keychain and an App Store profile for the identifier,
 both made in the developer account and never kept here. The profile is named in
 `apps/ios/ExportOptions.plist` (`Soyeht Next iOS App Store`); `SOYEHT_IOS_PROFILE` names another.
+The watch app inside the app (contract 21, `<identifier>.watchkitapp`) has an App Store profile of its own
+(`Soyeht Next iOS Watch App Store`; `SOYEHT_IOS_WATCH_PROFILE` names another), and the check of the `.ipa`
+reads the watch app too: its identifier, its companion, its signature, its entitlements and its profile.
 The team and the identity are added to a copy of that file from the environment; neither is written
 in the repository. The result is `dist/ios/soyeht-<version>-ios-aarch64.ipa` with its `.sha256`, and
 the app's debug symbols in `dist/ios/symbols/` (keep them with the release). The `.ipa` is not part of
