@@ -478,7 +478,12 @@ fn a_change_waits_a_bounded_time_for_the_lock_and_then_says_the_list_was_not_sav
     assert!(vault.providers().unwrap().is_empty() && !scratch.list().exists());
     // The other program ends its change: the same store now works.
     drop(other);
-    eventually("the same store works", || store.add(&form()).is_ok());
+    eventually("the same store works", || match store.add(&form()) {
+        Ok(_) => true,
+        // The lock is still held for a moment: the one answer that is tried again.
+        Err(said) if said == NOT_SAVED => false,
+        Err(said) => panic!("{said}"),
+    });
 }
 
 #[test]
