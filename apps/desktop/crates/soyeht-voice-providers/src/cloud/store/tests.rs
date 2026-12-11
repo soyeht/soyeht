@@ -429,8 +429,7 @@ fn opened_counting_tries(list: &Path, vault: Arc<FileKeyVault>) -> (CloudProvide
     (store, TRIES.get())
 }
 
-/// The lock file of a list, held by "another program" (a handle of its own) until it is let go with
-/// `let_go`.
+/// The lock file of a list, held by "another program" (a handle of its own) until it is dropped.
 fn held_by_another(scratch: &Scratch) -> File {
     std::fs::create_dir_all(&scratch.0).unwrap();
     let other = std::fs::OpenOptions::new()
@@ -443,15 +442,15 @@ fn held_by_another(scratch: &Scratch) -> File {
     other
 }
 
-/// Lets go of what `held_by_another` holds, and returns only once the system has really released the lock:
-/// a lock goes with the last descriptor of its open file, and a descriptor another thread's `fork` has not
-/// yet closed on `exec` keeps it for a while on a loaded host. The wait ends on the lock being taken.
-fn let_go(other: File, scratch: &Scratch) {
-    drop(other);
-    let probe = File::open(scratch.list().with_extension("lock")).unwrap();
+/// Tries `done` until it is true, for up to a minute. A lock goes with the last descriptor of its open
+/// file, and a descriptor that another thread's `fork` has not yet closed on `exec` keeps it for a moment
+/// (the transport tests of this crate start `curl`): a program that has let go of the lock can still be
+/// found holding it by the very next try. Seen on a Linux host under load, and reproduced at will with
+/// threads that start processes while a test drops a lock and opens the list.
+fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
-    while try_lock_file(&probe).unwrap() != FileLock::Taken {
-        assert!(Instant::now() < deadline, "the lock was never released");
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -478,8 +477,8 @@ fn a_change_waits_a_bounded_time_for_the_lock_and_then_says_the_list_was_not_sav
     );
     assert!(vault.providers().unwrap().is_empty() && !scratch.list().exists());
     // The other program ends its change: the same store now works.
-    let_go(other, &scratch);
-    assert!(store.add(&form()).is_ok());
+    drop(other);
+    eventually("the same store works", || store.add(&form()).is_ok());
 }
 
 #[test]
@@ -496,12 +495,11 @@ fn opening_the_list_tries_the_lock_once_and_sweeps_nothing_while_it_is_held() {
         ["cloud.orphan-000001"],
         "nothing was swept"
     );
-    let_go(other, &scratch);
-    CloudProviderStore::open(&scratch.list(), vault.clone());
-    assert!(
-        vault.providers().unwrap().is_empty(),
-        "the next open sweeps it"
-    );
+    drop(other);
+    eventually("the next open sweeps it", || {
+        CloudProviderStore::open(&scratch.list(), vault.clone());
+        vault.providers().unwrap().is_empty()
+    });
 }
 
 fn no_locks_here(_: &File) -> std::io::Result<FileLock> {

@@ -441,7 +441,16 @@ mod tests {
         assert_eq!(try_lock_file(&first).unwrap(), FileLock::Taken);
         assert_eq!(try_lock_file(&second).unwrap(), FileLock::Held);
         drop(first);
-        assert_eq!(try_lock_file(&second).unwrap(), FileLock::Taken);
+        // A lock goes with the last descriptor of its open file, and one that another thread's `fork` has
+        // not yet closed on `exec` keeps it for a moment: the next try can still find it held.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while try_lock_file(&second).unwrap() != FileLock::Taken {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the lock was never let go"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         // What says "no locks": the kind, and on Unix ENOLCK and ENOTSUP, which Rust files under no kind of its own.
         assert!(has_no_locks(&io::Error::from(io::ErrorKind::Unsupported)));
         #[cfg(unix)]
