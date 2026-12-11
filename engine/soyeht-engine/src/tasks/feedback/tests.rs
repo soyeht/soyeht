@@ -369,6 +369,30 @@ fn engine_feedback_is_durable_prioritized_deduplicated_and_enters_attention() {
 }
 
 #[test]
+fn a_log_longer_than_the_prompt_room_keeps_its_last_lines_and_says_it_was_cut() {
+    let log = format!("first line\n{}last line", "é".repeat(100));
+    let whole = log_end(&log, log.len());
+    assert_eq!(whole, log);
+    let cut = log_end(&log, 40);
+    assert!(cut.starts_with(&format!("{TRUNCATED}\n")), "{cut}");
+    assert!(
+        cut.ends_with("last line") && !cut.contains("first line"),
+        "{cut}"
+    );
+    assert!(cut.len() <= 40);
+
+    let mut revision = snapshot(
+        TaskCheckState::Red,
+        TaskReviewState::ChangesRequested,
+        "r-1",
+    );
+    revision.log_tail = "x\n".repeat(soyeht_protocol::limits::PROMPT_BYTES) + "the real failure";
+    let text = message(&task(), &revision, 1).text;
+    assert!(text.len() <= soyeht_protocol::limits::PROMPT_BYTES);
+    assert!(text.contains(TRUNCATED) && text.ends_with("the real failure"));
+}
+
+#[test]
 fn the_feedback_says_which_delivery_it_is_and_that_the_last_ends_them() {
     assert!(feedback_heading("CI red", 1).ends_with("Feedback 1 of 3."));
     let last = feedback_heading("CI red", DELIVERY_LIMIT);

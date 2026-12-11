@@ -7,10 +7,10 @@ use soyeht_protocol::{limits, text::bounded};
 pub(super) const FIELD_BYTES: usize = limits::PROMPT_BYTES / 16;
 pub(super) const DESCRIPTION_BYTES: usize = limits::PROMPT_BYTES / 4;
 /// The mark that ends a text cut to fit, so the reader knows there is more than it was given.
-pub(super) const TRUNCATED: &str = "... [truncated]";
+pub(crate) const TRUNCATED: &str = "... [truncated]";
 
 /// `text` cut on a character boundary to at most `limit` bytes, ending in [`TRUNCATED`] when cut.
-pub(super) fn clipped(text: &str, limit: usize) -> String {
+pub(crate) fn clipped(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.into();
     }

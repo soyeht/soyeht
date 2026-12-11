@@ -2299,6 +2299,34 @@ public struct AgentMessageResult: Codable, Sendable {
     }
 }
 
+public enum AgentProblemKind: String, Codable, Sendable, CaseIterable {
+    case `tool_failed` = "tool_failed"
+    case `limit_reached` = "limit_reached"
+    case `instruction_unclear` = "instruction_unclear"
+    case `environment_broken` = "environment_broken"
+    case `other` = "other"
+}
+
+public struct AgentReportProblemParams: Codable, Sendable {
+    public var `kind`: AgentProblemKind
+    public var `text`: String
+    public var `idempotencyKey`: Id
+    public init(`kind`: AgentProblemKind, `text`: String, `idempotencyKey`: Id) {
+        self.`kind` = `kind`
+        self.`text` = `text`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct AgentReportProblemResult: Codable, Sendable {
+    public var `attentionId`: Id
+    public var `message`: String
+    public init(`attentionId`: Id, `message`: String) {
+        self.`attentionId` = `attentionId`
+        self.`message` = `message`
+    }
+}
+
 public struct PermissionOption: Codable, Sendable {
     public var `optionId`: Id
     public var `kind`: PermissionOptionKind
@@ -8517,6 +8545,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case panePrompt = "pane.prompt"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
+    case agentReportProblem = "agent.report_problem"
     case paneQueueList = "pane.queue.list"
     case paneQueueRemove = "pane.queue.remove"
     case paneCancel = "pane.cancel"

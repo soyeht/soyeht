@@ -276,7 +276,7 @@ fn loop_for(client: &mut Client, pane: &str) -> Value {
 
 const CHIEF_ROLE_PROMPT: &str = "Coordinate; do not implement. Create small, self-contained tasks with how to verify. Never depend on another task's memory. Dispatch only when no free pane is available to claim.";
 
-fn appoint_chief(rig: &Rig, human: &mut Client, pane: &str) -> String {
+pub(super) fn appoint_chief(rig: &Rig, human: &mut Client, pane: &str) -> String {
     human.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"ready","idempotencyKey":"prime-lead-pane"}),
@@ -610,7 +610,7 @@ fn lead_role_prompt_and_task_authority_are_applied_to_the_live_session() {
     assert_eq!(denied["error"]["data"]["kind"], "forbidden_role");
 }
 
-fn transcript_contains(transcript: &Value, needle: &str) -> bool {
+pub(super) fn transcript_contains(transcript: &Value, needle: &str) -> bool {
     transcript["items"].as_array().is_some_and(|items| {
         items.iter().any(|item| {
             item["text"]
