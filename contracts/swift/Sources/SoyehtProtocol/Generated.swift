@@ -2327,6 +2327,42 @@ public struct AgentReportProblemResult: Codable, Sendable {
     }
 }
 
+public enum ChiefPaneMode: String, Codable, Sendable, CaseIterable {
+    case `agent` = "agent"
+    case `terminal` = "terminal"
+    case `editor` = "editor"
+}
+
+public struct AgentPaneOpenParams: Codable, Sendable {
+    public var `workspaceId`: Id?
+    public var `mode`: ChiefPaneMode
+    public var `name`: String?
+    public var `harness`: Id?
+    public var `model`: String?
+    public var `effort`: String?
+    public var `permissionMode`: Id?
+    public var `path`: String?
+    public var `idempotencyKey`: Id
+    public init(`workspaceId`: Id? = nil, `mode`: ChiefPaneMode, `name`: String? = nil, `harness`: Id? = nil, `model`: String? = nil, `effort`: String? = nil, `permissionMode`: Id? = nil, `path`: String? = nil, `idempotencyKey`: Id) {
+        self.`workspaceId` = `workspaceId`
+        self.`mode` = `mode`
+        self.`name` = `name`
+        self.`harness` = `harness`
+        self.`model` = `model`
+        self.`effort` = `effort`
+        self.`permissionMode` = `permissionMode`
+        self.`path` = `path`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct AgentPaneOpenResult: Codable, Sendable {
+    public var `paneId`: Id
+    public init(`paneId`: Id) {
+        self.`paneId` = `paneId`
+    }
+}
+
 public struct PermissionOption: Codable, Sendable {
     public var `optionId`: Id
     public var `kind`: PermissionOptionKind
@@ -8504,6 +8540,55 @@ public struct AvatarBuildProgressEvent: Codable, Sendable {
     }
 }
 
+public struct AvatarModel: Codable, Sendable {
+    public var `id`: String
+    public var `bytes`: Decimal?
+    public var `installed`: Bool
+    public var `reason`: String?
+    public init(`id`: String, `bytes`: Decimal? = nil, `installed`: Bool, `reason`: String? = nil) {
+        self.`id` = `id`
+        self.`bytes` = `bytes`
+        self.`installed` = `installed`
+        self.`reason` = `reason`
+    }
+}
+
+public struct AvatarModelsStatus: Codable, Sendable {
+    public var `models`: [AvatarModel]
+    public var `installing`: Bool
+    public var `failure`: String?
+    public init(`models`: [AvatarModel], `installing`: Bool, `failure`: String? = nil) {
+        self.`models` = `models`
+        self.`installing` = `installing`
+        self.`failure` = `failure`
+    }
+}
+
+public struct AvatarModelsStatusParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct AvatarModelsInstallParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct AvatarModelsProgressEvent: Codable, Sendable {
+    public var `stage`: String
+    public var `done`: UInt32
+    public var `total`: UInt32
+    public init(`stage`: String, `done`: UInt32, `total`: UInt32) {
+        self.`stage` = `stage`
+        self.`done` = `done`
+        self.`total` = `total`
+    }
+}
+
 public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case hello = "hello"
     case stateSnapshot = "state.snapshot"
@@ -8546,6 +8631,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case agentList = "agent.list"
     case agentMessage = "agent.message"
     case agentReportProblem = "agent.report_problem"
+    case agentPaneOpen = "agent.pane.open"
     case paneQueueList = "pane.queue.list"
     case paneQueueRemove = "pane.queue.remove"
     case paneCancel = "pane.cancel"
@@ -8669,6 +8755,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case avatarProviderKeySet = "avatar.provider.key.set"
     case avatarProviderKeyClear = "avatar.provider.key.clear"
     case avatarPackageRead = "avatar.package.read"
+    case avatarModelsStatus = "avatar.models.status"
+    case avatarModelsInstall = "avatar.models.install"
 }
 
 public enum EventName: String, Codable, Sendable, CaseIterable {
@@ -8751,6 +8839,8 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case writingChanged = "writing.changed"
     case avatarChanged = "avatar.changed"
     case avatarBuildProgress = "avatar.build.progress"
+    case avatarModelsChanged = "avatar.models.changed"
+    case avatarModelsProgress = "avatar.models.progress"
 }
 
 public struct EventDescriptor: Sendable {
@@ -8842,4 +8932,6 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .writingChanged: EventDescriptor(paramsType: "WritingChangedEvent", durable: true),
     .avatarChanged: EventDescriptor(paramsType: "AvatarChangedEvent", durable: true),
     .avatarBuildProgress: EventDescriptor(paramsType: "AvatarBuildProgressEvent", durable: false),
+    .avatarModelsChanged: EventDescriptor(paramsType: "AvatarModelsStatus", durable: false),
+    .avatarModelsProgress: EventDescriptor(paramsType: "AvatarModelsProgressEvent", durable: false),
 ]

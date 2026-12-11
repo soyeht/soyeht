@@ -32,6 +32,7 @@ pub mod naming;
 pub mod opening;
 pub mod orphans;
 pub(crate) mod package_runner;
+pub mod pane_open;
 pub mod peer;
 pub mod pending;
 pub(crate) mod persona;

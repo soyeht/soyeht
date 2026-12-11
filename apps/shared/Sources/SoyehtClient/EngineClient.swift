@@ -436,7 +436,7 @@ public final class EngineClient {
       avatarPackages.settle(in: self, listed: false)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
-      .avatarBuildProgress:
+      .avatarBuildProgress, .avatarModelsChanged, .avatarModelsProgress:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

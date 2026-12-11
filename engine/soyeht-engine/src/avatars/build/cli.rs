@@ -3,7 +3,9 @@
 
 use super::kind_named;
 use crate::agents::mcp::sibling_executable;
-use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step};
+use crate::avatar_builder::{
+    AvatarBuilder, BuildJob, BuildReport, Built, ModelState, ModelsRead, Step,
+};
 use serde_json::Value;
 use soyeht_platform::{fs::read_regular_under, log};
 use soyeht_process::Limits;
@@ -20,6 +22,10 @@ use std::{
 const DEADLINE: Duration = Duration::from_secs(600);
 /// How often the progress file is read while the program runs.
 const POLL: Duration = Duration::from_millis(100);
+/// How long an install of the runtime and the models may run before it is ended: three downloads.
+const INSTALL_DEADLINE: Duration = Duration::from_secs(1800);
+/// How long the program may take to say what is installed: it reads and checks five files.
+const STATUS_DEADLINE: Duration = Duration::from_secs(60);
 /// The most a progress file may hold: one step is a few dozen bytes.
 const PROGRESS_BYTES: u64 = 1024;
 /// What the program may print on standard output: its report.
@@ -30,6 +36,8 @@ const REPORT_BYTES: usize = 256 * 1024;
 pub(crate) struct CliBuilder {
     program: Option<PathBuf>,
     deadline: Duration,
+    /// How long an install of the runtime and the models may run.
+    install_deadline: Duration,
 }
 
 impl Default for CliBuilder {
@@ -37,6 +45,7 @@ impl Default for CliBuilder {
         Self {
             program: None,
             deadline: DEADLINE,
+            install_deadline: INSTALL_DEADLINE,
         }
     }
 }
@@ -105,6 +114,24 @@ fn report_of(stdout: &[u8]) -> Option<BuildReport> {
     })
 }
 
+fn models_of(stdout: &[u8]) -> Option<Vec<ModelState>> {
+    let Ok(value) = serde_json::from_slice::<Value>(stdout) else {
+        return None;
+    };
+    value["models"]
+        .as_array()?
+        .iter()
+        .map(|model| {
+            Some(ModelState {
+                id: model["id"].as_str()?.to_owned(),
+                bytes: model["bytes"].as_u64(),
+                installed: model["installed"].as_bool()?,
+                reason: model["reason"].as_str().map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
 /// Raises the flag when it goes out of scope, a panic included.
 struct RaiseOnDrop<'a>(&'a AtomicBool);
 
@@ -132,14 +159,45 @@ fn watch(file: &Path, stop: &AtomicBool, step: &(dyn Fn(Step) + Sync)) {
     look();
 }
 
+/// Runs the program on this thread, which is the one the bounded runner checks, with a thread beside
+/// it that reads the steps from `progress_file` (when there is one), and turns how it ended into
+/// what `read` makes of its output or the stable kind of the failure. `what` names the job in the log.
+fn run_program<T>(
+    command: Command,
+    limits: Limits,
+    watched: Option<(&Path, &(dyn Fn(Step) + Sync))>,
+    what: &str,
+    read: impl FnOnce(&[u8]) -> Option<T>,
+) -> std::result::Result<T, &'static str> {
+    let stop = AtomicBool::new(false);
+    let ran = thread::scope(|scope| {
+        let watcher = watched.map(|(file, step)| scope.spawn(|| watch(file, &stop, step)));
+        // Raised when the run ends or unwinds, so the watcher never outlives it.
+        let _raise = RaiseOnDrop(&stop);
+        let ran = soyeht_process::run(command, limits);
+        stop.store(true, Ordering::Release);
+        if watcher.is_some_and(|watcher| watcher.join().is_err()) {
+            log::event("engine.avatar_steps_stopped", &[("job", what)]);
+        }
+        ran
+    });
+    match ran {
+        Ok(output) if output.success() => read(&output.stdout).ok_or_else(|| {
+            log::event("engine.avatar_report_unreadable", &[("job", what)]);
+            "build_failed"
+        }),
+        Ok(output) => Err(failure_kind(&output.stderr)),
+        Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
+        Err(error) => {
+            log::failure("engine.avatar_program_failed", &error);
+            Err("build_failed")
+        }
+    }
+}
+
 impl AvatarBuilder for CliBuilder {
-    fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> crate::avatar_builder::Built {
-        let program = self
-            .program
-            .clone()
-            .or_else(program)
-            .ok_or("build_program_missing")?;
-        let mut command = Command::new(program);
+    fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built {
+        let mut command = Command::new(self.program_file()?);
         command.args(soyeht_avatar::build_arguments(
             &job.data,
             &job.source,
@@ -147,32 +205,50 @@ impl AvatarBuilder for CliBuilder {
             &job.out,
             &job.progress_file,
         ));
-        // The program runs on the thread of the job, which is the one the bounded runner checks;
-        // a thread beside it reads the steps.
-        let stop = AtomicBool::new(false);
-        let ran = thread::scope(|scope| {
-            let watcher = scope.spawn(|| watch(&job.progress_file, &stop, step));
-            // Raised when the run ends or unwinds, so the watcher never outlives it.
-            let _raise = RaiseOnDrop(&stop);
-            let ran = soyeht_process::run(command, Limits::new(self.deadline, REPORT_BYTES));
-            stop.store(true, Ordering::Release);
-            if watcher.join().is_err() {
-                log::event("engine.avatar_build_steps_stopped", &[]);
-            }
-            ran
-        });
-        match ran {
-            Ok(output) if output.success() => report_of(&output.stdout).ok_or_else(|| {
-                log::event("engine.avatar_build_report_unreadable", &[]);
-                "build_failed"
-            }),
-            Ok(output) => Err(failure_kind(&output.stderr)),
-            Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
-            Err(error) => {
-                log::failure("engine.avatar_build_program_failed", &error);
-                Err("build_failed")
-            }
-        }
+        let limits = Limits::new(self.deadline, REPORT_BYTES);
+        let watched = Some((job.progress_file.as_path(), step));
+        run_program(command, limits, watched, "build", report_of)
+    }
+
+    fn models(&self, data: &Path) -> ModelsRead {
+        let mut command = Command::new(self.program_file()?);
+        command
+            .arg("--data-dir")
+            .arg(data)
+            .args(["models", "status"]);
+        let limits = Limits::new(STATUS_DEADLINE, REPORT_BYTES);
+        run_program(command, limits, None, "models", models_of)
+    }
+
+    fn install_models(
+        &self,
+        data: &Path,
+        progress: &Path,
+        step: &(dyn Fn(Step) + Sync),
+    ) -> ModelsRead {
+        let mut command = Command::new(self.program_file()?);
+        command
+            .arg("--data-dir")
+            .arg(data)
+            .args(["models", "install", "--progress-file"])
+            .arg(progress);
+        let limits = Limits::new(self.install_deadline, REPORT_BYTES);
+        run_program(
+            command,
+            limits,
+            Some((progress, step)),
+            "install",
+            models_of,
+        )
+    }
+}
+
+impl CliBuilder {
+    fn program_file(&self) -> std::result::Result<PathBuf, &'static str> {
+        self.program
+            .clone()
+            .or_else(program)
+            .ok_or("build_program_missing")
     }
 }
 
@@ -191,6 +267,7 @@ mod tests {
         CliBuilder {
             program: Some(path),
             deadline: Duration::from_secs(60),
+            install_deadline: Duration::from_secs(60),
         }
     }
 
@@ -257,7 +334,7 @@ mod tests {
         let go = folder.to_owned();
         let report = builder
             .build(&job(&folder), &|step| {
-                std::fs::write(go.join(format!("go{}", step.done)), b"").unwrap();
+                go_on(&go, &step);
                 seen.lock().unwrap().push((step.stage, step.done));
             })
             .unwrap();
@@ -313,7 +390,102 @@ mod tests {
         let broken = CliBuilder {
             program: Some(folder.join("not-there")),
             deadline: DEADLINE,
+            install_deadline: INSTALL_DEADLINE,
         };
         assert_eq!(failed_with(&broken, &folder), Some("build_failed"));
+    }
+
+    #[test]
+    fn the_models_are_read_from_what_the_program_says_and_a_failure_gives_its_kind() {
+        let folder = scratch();
+        let said = "echo '{\"models\":[{\"id\":\"onnxruntime\",\"bytes\":16,\"installed\":true},\
+            {\"id\":\"face-detector\",\"bytes\":418475,\"installed\":false},\
+            {\"id\":\"x\",\"installed\":false,\"reason\":\"unsupported\"}]}'\n";
+        let models = program(&folder, said).models(&folder).unwrap();
+        assert_eq!(
+            models,
+            [
+                ModelState {
+                    id: "onnxruntime".into(),
+                    bytes: Some(16),
+                    installed: true,
+                    reason: None
+                },
+                ModelState {
+                    id: "face-detector".into(),
+                    bytes: Some(418_475),
+                    installed: false,
+                    reason: None
+                },
+                ModelState {
+                    id: "x".into(),
+                    bytes: None,
+                    installed: false,
+                    reason: Some("unsupported".into())
+                },
+            ]
+        );
+        // Nonsense is a failed read, and a kind in the last line of errors is that kind.
+        assert_eq!(
+            program(&folder, "echo nonsense\n").models(&folder),
+            Err("build_failed")
+        );
+        let broken = "echo '{\"error\":\"x\",\"kind\":\"unsupported\"}' >&2\nexit 1\n";
+        assert_eq!(program(&folder, broken).models(&folder), Err("unsupported"));
+        assert_eq!(
+            CliBuilder::default().models(&folder),
+            Err("build_program_missing")
+        );
+    }
+
+    /// Tells the stand-in program that `step` was seen, so it goes on to its next one.
+    fn go_on(folder: &Path, step: &Step) {
+        std::fs::write(folder.join(format!("go{}", step.done)), b"").unwrap();
+    }
+
+    /// What the program prints when an install ends: what is installed.
+    const LISTING: &str = "echo '{\"models\":[{\"id\":\"onnxruntime\",\"installed\":true}]}'\n";
+
+    #[test]
+    fn an_install_shows_each_step_of_the_progress_file_once_and_a_failure_gives_its_kind() {
+        let folder = scratch();
+        // The arguments are the engine's: the progress file is `${6}`.
+        let waiting = "P=\"${6}\"\nD=$(dirname \"$P\")\n\
+            wait_for() { n=0; while [ ! -f \"$1\" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done; }\n\
+            printf '{\"stage\":\"onnxruntime\",\"done\":0,\"total\":3}' > \"$P\"\nwait_for \"$D/go0\"\n\
+            printf '{\"stage\":\"face-landmarker\",\"done\":2,\"total\":3}' > \"$P\"\nwait_for \"$D/go2\"\n";
+        let progress = folder.join("progress.json");
+        let seen = Mutex::new(Vec::new());
+        let go = folder.to_owned();
+        let installed = program(&folder, &format!("{waiting}{LISTING}")).install_models(
+            &folder,
+            &progress,
+            &|step| {
+                go_on(&go, &step);
+                seen.lock()
+                    .unwrap()
+                    .push((step.stage, step.done, step.total));
+            },
+        );
+        // What the program prints when it ends is what is installed, read once.
+        assert_eq!(installed.unwrap().len(), 1);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                ("onnxruntime".to_owned(), 0, 3),
+                ("face-landmarker".to_owned(), 2, 3)
+            ]
+        );
+        let failing = "echo '{\"error\":\"x\",\"kind\":\"model_download\"}' >&2\nexit 1\n";
+        let failed = program(&folder, failing).install_models(&folder, &progress, &|_| ());
+        assert_eq!(failed, Err("model_download"));
+        let slow = CliBuilder {
+            install_deadline: Duration::from_secs(1),
+            ..program(&folder, "sleep 30\n")
+        };
+        assert_eq!(
+            slow.install_models(&folder, &progress, &|_| ()),
+            Err("timed_out")
+        );
     }
 }

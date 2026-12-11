@@ -492,6 +492,7 @@ fn execute_turn(
     }
     if let Some(output) = crate::mcp::task_turn(runtime, session, text)
         .or_else(|| crate::mcp::peer_turn(runtime, session, text))
+        .or_else(|| crate::mcp::pane_turn(runtime, session, text))
     {
         emit(runtime, session, &output);
         return output;

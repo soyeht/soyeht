@@ -174,6 +174,19 @@ fn created_panes_appear_and_new_terminals_are_subscribed() {
 }
 
 #[test]
+fn a_pane_the_chief_opened_appears_like_any_other() {
+    let (mut state, _) = connected(snapshot(&["w"], &[]));
+    let chief = json!({"role": "chief", "client": "binding-test", "paneId": "chief-pane"});
+    let effects = state.apply(notification(
+        EventName::PaneCreated,
+        json!({"eventId": "2", "at": "now", "actor": chief, "pane": pane_json("t9", "w", "terminal")}),
+    ));
+    assert_eq!(effects, [Effect::SubscribeTerminal("t9".into())]);
+    assert_eq!(state.focused_pane().unwrap().pane_id, "t9");
+    assert!(state.problem.is_none());
+}
+
+#[test]
 fn renamed_panes_update_in_place_without_a_second_subscription() {
     let (mut state, _) = connected(snapshot(&["w"], &[("t1", "w", "terminal")]));
     let mut renamed = pane_json("t1", "w", "terminal");
