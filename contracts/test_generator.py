@@ -465,6 +465,21 @@ class SchemaTests(unittest.TestCase):
         }
         self.assertEqual({name for name in limits if name.startswith("avatar")}, used)
 
+    def test_the_words_of_an_avatar_build_are_one_list_and_the_description_names_them(self):
+        """The failure kinds and the states of `AvatarBuild` are the list `x-avatarBuild`, which the
+        generated constants carry; the description of `failure` and contract 19 name the same kinds."""
+        words = self.schema["x-avatarBuild"]
+        kinds = words["programFailures"] + words["engineFailures"]
+        self.assertEqual(len(set(kinds)), len(kinds))
+        description = self.schema["$defs"]["AvatarBuild"]["properties"]["failure"]["description"]
+        listed = description.split("The kinds are: ")[1].split(". Present")[0]
+        self.assertEqual([kind.strip("`") for kind in listed.split(", ")], kinds)
+        contract = (Path(__file__).resolve().parents[1] / "docs/contracts/19-avatar.md").read_text()
+        for kind in kinds:
+            self.assertIn(f"`{kind}`", contract, kind)
+        for state in words["states"]:
+            self.assertIn(f"`{state}`", contract, state)
+
     def test_a_project_name_is_bounded_by_the_named_limit(self):
         """The longest project name `project.folder.create` takes is a limit with a name."""
         self.assert_fields_bounded_by_limits({"projectNameChars": [("ProjectFolderCreateParams", "name")]})

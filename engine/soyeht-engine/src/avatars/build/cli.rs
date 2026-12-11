@@ -5,11 +5,10 @@ use super::kind_named;
 use crate::agents::mcp::sibling_executable;
 use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step};
 use serde_json::Value;
-use soyeht_platform::log;
+use soyeht_platform::{fs::read_regular_under, log};
 use soyeht_process::Limits;
 use soyeht_protocol::{AvatarPackageFile, limits};
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
@@ -21,6 +20,8 @@ use std::{
 const DEADLINE: Duration = Duration::from_secs(600);
 /// How often the progress file is read while the program runs.
 const POLL: Duration = Duration::from_millis(100);
+/// The most a progress file may hold: one step is a few dozen bytes.
+const PROGRESS_BYTES: u64 = 1024;
 /// What the program may print on standard output: its report.
 const REPORT_BYTES: usize = 256 * 1024;
 
@@ -54,7 +55,10 @@ fn program() -> Option<PathBuf> {
 
 /// The step the progress file holds, when it holds one: the program writes it whole, in one rename.
 fn step_of(file: &Path) -> Option<Step> {
-    let Ok(bytes) = fs::read(file) else {
+    // The file is read as a regular file under its folder (a link is refused) and at most a small
+    // size: a program that outlived its build cannot make the engine read more.
+    let (folder, name) = (file.parent()?, file.file_name()?);
+    let Ok(bytes) = read_regular_under(folder, Path::new(name), PROGRESS_BYTES) else {
         return None;
     };
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
@@ -136,17 +140,13 @@ impl AvatarBuilder for CliBuilder {
             .or_else(program)
             .ok_or("build_program_missing")?;
         let mut command = Command::new(program);
-        command
-            .arg("--data-dir")
-            .arg(&job.data)
-            .args(["build", "--source"])
-            .arg(&job.source)
-            .arg("--frames")
-            .arg(&job.frames)
-            .arg("--out")
-            .arg(&job.out)
-            .arg("--progress-file")
-            .arg(&job.progress_file);
+        command.args(soyeht_avatar::build_arguments(
+            &job.data,
+            &job.source,
+            &job.frames,
+            &job.out,
+            &job.progress_file,
+        ));
         // The program runs on the thread of the job, which is the one the bounded runner checks;
         // a thread beside it reads the steps.
         let stop = AtomicBool::new(false);
@@ -214,6 +214,26 @@ mod tests {
 
     fn failed_with(builder: &CliBuilder, folder: &Path) -> Option<&'static str> {
         builder.build(&job(folder), &|_| ()).err()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_progress_file_that_is_a_link_or_larger_than_a_step_is_not_read() {
+        let folder = scratch();
+        let real = folder.join("real.json");
+        std::fs::write(&real, br#"{"stage":"frame","done":1,"total":3}"#).unwrap();
+        let file = folder.join("progress.json");
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert!(step_of(&file).is_none());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(&file, br#"{"stage":"frame","done":1,"total":3}"#).unwrap();
+        assert!(step_of(&file).is_some());
+        let long = format!(
+            r#"{{"stage":"frame","done":1,"total":3,"x":"{}"}}"#,
+            "a".repeat(2000)
+        );
+        std::fs::write(&file, long).unwrap();
+        assert!(step_of(&file).is_none());
     }
 
     #[test]

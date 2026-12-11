@@ -349,7 +349,32 @@ def rust_names(schema):
         + method_families(schema)
         + "\n"
         + module("event", schema["x-events"])
+        + "\n"
+        + avatar_build_names(schema)
     )
+
+
+def avatar_build_names(schema):
+    """The words of an avatar build (`AvatarBuild.state` and `.failure`), as constants: the one list
+    the engine, the program that builds and the tests read."""
+    words = schema["x-avatarBuild"]
+    states, program, engine = words["states"], words["programFailures"], words["engineFailures"]
+    for group in (states, program + engine):
+        if len(set(group)) != len(group):
+            raise ValueError("A word of x-avatarBuild is listed twice")
+
+    def array(name, doc, names):
+        items = ", ".join(f'"{n}"' for n in names)
+        return f"    /// {doc}\n    pub const {name}: [&str; {len(names)}] = [{items}];"
+
+    rows = [f'    pub const STATE_{n.upper()}: &str = "{n}";' for n in states]
+    rows += [
+        array("STATES", "The states of a build, in the order the contract lists them.", states),
+        array("PROGRAM_FAILURES", "The kinds the program that builds reports.", program),
+        array("ENGINE_FAILURES", "The kinds the engine itself finds.", engine),
+        array("FAILURES", "Every kind a failed build may have.", program + engine),
+    ]
+    return "pub mod avatar_build {\n" + "\n".join(rows) + "\n}"
 
 
 # The groups of methods the engine treats alike (who may call them, where they are handled): the
