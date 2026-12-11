@@ -25,6 +25,48 @@ pub struct RpcError {
     pub data: Option<Value>,
 }
 
+impl RpcError {
+    /// What the adapter said, with the detail it gave: an adapter that answers "Internal error"
+    /// says what failed in `data.details`, or names the class in `data.errorKind`. Bounded.
+    pub fn cause(&self) -> String {
+        let named = |key: &str| {
+            self.data
+                .as_ref()
+                .and_then(|data| data.get(key))
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+        };
+        let Some(detail) = named("details").or_else(|| named("errorKind")) else {
+            return self.message.clone();
+        };
+        let mut text = format!("{}: {}", self.message, detail.trim());
+        let mut end = text.len().min(limits::MODEL_REFUSAL_REASON_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text
+    }
+}
+
+/// How an adapter says `session/load` has no session of that id: the ACP codes for a missing
+/// method or resource, or the internal error one adapter gives for a thread that never wrote a
+/// rollout (a session that was opened and never prompted).
+pub fn is_session_missing(error: &RpcError) -> bool {
+    const NO_ROLLOUT: &str = "no rollout found";
+    matches!(error.code, -32601 | -32002)
+        || (error.code == INTERNAL_ERROR_CODE
+            && error
+                .data
+                .as_ref()
+                .and_then(|data| data.get("details"))
+                .and_then(Value::as_str)
+                .is_some_and(|details| details.starts_with(NO_ROLLOUT)))
+}
+
+/// JSON-RPC `Internal error`, which an adapter answers for a failure it names only in `data`.
+const INTERNAL_ERROR_CODE: i32 = -32603;
+
 #[derive(Debug)]
 pub enum Error {
     Json(serde_json::Error),
@@ -341,6 +383,68 @@ pub fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn error(code: i32, message: &str, data: Option<Value>) -> RpcError {
+        RpcError {
+            code,
+            message: message.into(),
+            data,
+        }
+    }
+
+    #[test]
+    fn an_internal_error_says_what_the_adapter_put_in_its_data() {
+        let bare = error(-32603, "Internal error", None);
+        assert_eq!(bare.cause(), "Internal error");
+        let detailed = error(
+            -32603,
+            "Internal error",
+            Some(json!({"details":"no rollout found for thread id t-1"})),
+        );
+        assert_eq!(
+            detailed.cause(),
+            "Internal error: no rollout found for thread id t-1"
+        );
+        let kind = error(
+            -32603,
+            "Internal error",
+            Some(json!({"errorKind":"rate_limited"})),
+        );
+        assert_eq!(kind.cause(), "Internal error: rate_limited");
+        let long = error(
+            -32603,
+            "Internal error",
+            Some(json!({"details":"x".repeat(2 * limits::MODEL_REFUSAL_REASON_BYTES)})),
+        );
+        assert!(long.cause().len() <= limits::MODEL_REFUSAL_REASON_BYTES);
+    }
+
+    #[test]
+    fn a_session_the_adapter_never_wrote_is_a_missing_session_and_other_internal_errors_are_not() {
+        assert!(is_session_missing(&error(-32601, "Method not found", None)));
+        assert!(is_session_missing(&error(
+            -32002,
+            "Session not found",
+            None
+        )));
+        let never_written = Some(json!({"details":"no rollout found for thread id t-1"}));
+        assert!(is_session_missing(&error(
+            -32603,
+            "Internal error",
+            never_written.clone()
+        )));
+        assert!(!is_session_missing(&error(-32603, "Internal error", None)));
+        assert!(!is_session_missing(&error(
+            -32603,
+            "Internal error",
+            Some(json!({"details":"disk full"}))
+        )));
+        assert!(!is_session_missing(&error(
+            -32602,
+            "Invalid params",
+            never_written
+        )));
+    }
 
     #[test]
     fn fragmented_utf8_and_multiple_lines_keep_exact_record_offsets() {

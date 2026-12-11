@@ -16,12 +16,16 @@ MINIMUM_REASON_WORDS = 3
 STATEMENT = re.compile(r"(?P<subject>\S.*?)\s+because\s+(?P<reason>\S.*)")
 
 
+def pull_request(event_file: Path | None) -> dict:
+    """The `pull_request` object of the event in `event_file`; empty without one."""
+    if event_file is None:
+        return {}
+    return json.loads(event_file.read_text()).get("pull_request", {})
+
+
 def body_lines(event_file: Path | None) -> list[str]:
     """The lines of the pull request body in `event_file`; none without one."""
-    if event_file is None:
-        return []
-    event = json.loads(event_file.read_text())
-    return (event.get("pull_request", {}).get("body") or "").splitlines()
+    return (pull_request(event_file).get("body") or "").splitlines()
 
 
 def statements(lines: list[str], label: str) -> tuple[list[tuple[str, str]], list[str]]:

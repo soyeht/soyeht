@@ -9,7 +9,7 @@
 
 use crate::error::{Error, Result};
 use sha2::{Digest, Sha256};
-use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
+use soyeht_platform::fs::{WriteMode, ensure_private_dir, is_temporary_name, write_atomic};
 use soyeht_platform::secret::Secret;
 use std::{
     fs, io,
@@ -103,7 +103,17 @@ impl Vault {
         };
         let mut hosts = Vec::new();
         for entry in entries {
-            let text = fs::read_to_string(entry?.path())?;
+            // A key being written, or one a crash left half way, is a copy of a key and no address
+            // the person gave a key for; a file that went while the folder was read is not there.
+            let Some(entry) = present(entry)? else {
+                continue;
+            };
+            if is_temporary_name(&entry.file_name()) {
+                continue;
+            }
+            let Some(text) = present(fs::read_to_string(entry.path()))? else {
+                continue;
+            };
             if let Some((host, _)) = parse(&text) {
                 hosts.push(host.to_owned());
             }
@@ -112,13 +122,40 @@ impl Vault {
         Ok(hosts)
     }
 
+    /// Removes the temporary copies of the key of `host` that a crash left in the folder of
+    /// `provider`: they hold the key, so forgetting the key forgets them.
+    fn forget_leftovers(&self, provider: &str, host: &str) -> Result<()> {
+        let Some(entries) = present(fs::read_dir(self.folder(provider)?))? else {
+            return Ok(());
+        };
+        for entry in entries {
+            let Some(entry) = present(entry)? else {
+                continue;
+            };
+            if !is_temporary_name(&entry.file_name()) {
+                continue;
+            }
+            let copy = present(fs::read_to_string(entry.path()))?;
+            if copy
+                .as_deref()
+                .and_then(parse)
+                .is_some_and(|(stored, _)| stored == host)
+            {
+                present(fs::remove_file(entry.path()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Forgets the key of `provider` at `host`, or every key of it when no host is given; how many
     /// keys went. It needs no catalogue entry, so a key of an entry that has left can still go.
     pub fn clear(&self, provider: &str, host: Option<&str>) -> Result<usize> {
         match host {
-            Some(host) => Ok(usize::from(
-                present(fs::remove_file(self.file(provider, host)?))?.is_some(),
-            )),
+            Some(host) => {
+                let removed = present(fs::remove_file(self.file(provider, host)?))?.is_some();
+                self.forget_leftovers(provider, host)?;
+                Ok(usize::from(removed))
+            }
             None => {
                 let count = self.hosts(provider)?.len();
                 present(fs::remove_dir_all(self.folder(provider)?))?;
