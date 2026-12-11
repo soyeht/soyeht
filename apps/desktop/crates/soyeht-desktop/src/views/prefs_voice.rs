@@ -80,8 +80,8 @@ fn model_card(model: &Row, palette: &'static Palette, cx: &mut Context<Workbench
             cancelling,
         } => installing(entry, *fraction, *cancelling, palette, cx),
         State::Installed => installed(entry, palette, cx),
-        State::Failed(reason) => failed(entry, reason, palette, cx),
-        State::NotInstalled => offer(entry, "Install", Role::Primary, palette, cx),
+        State::Failed(reason) => failed(model, reason, palette, cx),
+        State::NotInstalled => offer(model, "Install", Role::Primary, palette, cx),
     };
     let removal = model
         .removal_failure
@@ -189,25 +189,26 @@ fn installed(entry: &'static Entry, palette: &'static Palette, cx: &mut Context<
 
 /// An install that ended badly: why, and a Retry.
 fn failed(
-    entry: &'static Entry,
+    model: &Row,
     reason: &str,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
     stacked(
         caption(reason, palette.danger()),
-        offer(entry, "Retry", Role::Secondary, palette, cx),
+        offer(model, "Retry", Role::Secondary, palette, cx),
     )
 }
 
 /// What a model that is not installed offers: its size and where it comes from, then the button.
 fn offer(
-    entry: &'static Entry,
+    model: &Row,
     label: &'static str,
     role: Role,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Div {
+    let entry = model.entry;
     let install = action_button(
         id("voice-install", entry.model.id),
         role,
@@ -217,7 +218,10 @@ fn offer(
         move |models| models.install(entry),
     );
     stacked(
-        caption(&offer_line(entry.model), palette.muted),
+        caption(
+            &offer_line(entry.model, model.runtime.as_ref()),
+            palette.muted,
+        ),
         row().child(install),
     )
 }

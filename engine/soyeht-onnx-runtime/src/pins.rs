@@ -36,9 +36,15 @@ impl Pinned {
         self.wheel.size
     }
 
-    /// The address an install fetches the wheel from, for a screen that says where it comes from.
-    pub fn download_url(&self) -> &str {
-        &self.wheel.url
+    /// The host the wheel is fetched from (`files.pythonhosted.org`), for the line that says where an
+    /// install goes before the person agrees.
+    pub fn download_host(&self) -> &str {
+        let rest = self
+            .wheel
+            .url
+            .split_once("://")
+            .map_or(self.wheel.url.as_str(), |(_, rest)| rest);
+        rest.split(['/', '?', '#']).next().unwrap_or(rest)
     }
 }
 

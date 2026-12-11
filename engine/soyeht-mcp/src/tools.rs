@@ -3,7 +3,7 @@ use crate::{
     engine::{Detached, EnginePort},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use soyeht_protocol::{Role, limits, method, method_family};
 use uuid::Uuid;
 
@@ -24,6 +24,40 @@ enum Audience {
     Agent,
     Chief,
     Both,
+}
+
+/// The longest name of a tool or an argument an error repeats back to the model.
+const NAME_CHARS: usize = 64;
+
+/// What a `{NAME}` in a description stands for: the generated limit of that name, or a limit
+/// of a tool's own argument, so a number a description gives is the one the schema enforces.
+const DESCRIBED_LIMITS: &[(&str, usize)] = &[
+    ("TASK_EXTERNAL_RETRIES", limits::TASK_EXTERNAL_RETRIES),
+    (
+        "TASK_EXTERNAL_RETRY_DELAY_SEC",
+        limits::TASK_EXTERNAL_RETRY_DELAY_SEC,
+    ),
+    ("WEB_SNAPSHOT_BYTES", limits::WEB_SNAPSHOT_BYTES),
+    ("WEB_FIELD_BYTES", limits::WEB_FIELD_BYTES),
+    ("WEB_EVALUATE_BYTES", limits::WEB_EVALUATE_BYTES),
+    ("WEB_WAIT_TIMEOUT_MS", limits::WEB_WAIT_TIMEOUT_MS),
+    ("WEB_SCREENSHOT_BYTES", limits::WEB_SCREENSHOT_BYTES),
+    ("WEB_CONSOLE_ENTRIES", limits::WEB_CONSOLE_ENTRIES),
+    ("WEB_NETWORK_ENTRIES", limits::WEB_NETWORK_ENTRIES),
+    ("WEB_READ_SCREENS", limits::WEB_READ_SCREENS),
+    ("WEB_READ_SCREENS_DEFAULT", limits::WEB_READ_SCREENS_DEFAULT),
+    ("WEB_TYPE_TEXT_BYTES", schemas::WEB_TYPE_TEXT_BYTES),
+    ("WEB_KEY_CHARS", schemas::WEB_KEY_CHARS),
+    ("WEB_SCROLL_DELTA", schemas::WEB_SCROLL_DELTA),
+];
+
+/// `text` with each `{NAME}` of [`DESCRIBED_LIMITS`] replaced by its value.
+fn filled(text: &str) -> String {
+    DESCRIBED_LIMITS
+        .iter()
+        .fold(text.to_owned(), |text, (name, value)| {
+            text.replace(&format!("{{{name}}}"), &value.to_string())
+        })
 }
 
 struct Tool {
@@ -81,7 +115,7 @@ const TOOLS: [Tool; 36] = [
         name: "task_update",
         method: method::TASK_UPDATE,
         audience: Audience::Both,
-        description: "Update task fields using its current version.",
+        description: "Update task fields using its current version. howToVerify and mustNotChange are offered to the chief only: an executor does not rewrite how its own task is judged.",
         schema: update_schema,
     },
     Tool {
@@ -109,7 +143,7 @@ const TOOLS: [Tool; 36] = [
         name: "task_block",
         method: method::TASK_BLOCK,
         audience: Audience::Agent,
-        description: "Block the task with a typed reason.",
+        description: "Block the task and say why. type dependency: the task waits for dependencyTaskId and returns to the workspace list when that task completes. type missing_information: the person is asked and the task waits for the answer. type external_error (network, quota): the engine prompts you to retry after {TASK_EXTERNAL_RETRY_DELAY_SEC} seconds, up to {TASK_EXTERNAL_RETRIES} times, and then the person is asked; do not retry in the same turn.",
         schema: block_schema,
     },
     Tool {
@@ -123,14 +157,14 @@ const TOOLS: [Tool; 36] = [
         name: "task_request_review",
         method: method::TASK_REQUEST_REVIEW,
         audience: Audience::Agent,
-        description: "Request review after all subitems are done.",
+        description: "Start the independent review of the task once every subitem is done: a reviewer labels each public function, handler and protocol message you changed. This does not complete the task: call task_complete next, because the review closes only when it has your summary and declarations.",
         schema: release_schema,
     },
     Tool {
         name: "task_complete",
         method: method::TASK_COMPLETE,
         audience: Audience::Agent,
-        description: "Complete the task with explicit contract and scope declarations.",
+        description: "Call after task_request_review (before it the call is refused). Give the summary, the contract changes you made and the edits outside the task's scope; both lists may be empty but must be present. The task completes when the reviewer has labelled every changed surface and your declarations cover each label that needs one; otherwise the task comes back to you with one line per surface, and you request review again.",
         schema: complete_schema,
     },
     Tool {
@@ -151,14 +185,14 @@ const TOOLS: [Tool; 36] = [
         name: "loop_set",
         method: method::LOOP_SET,
         audience: Audience::Both,
-        description: "Configure the loop for this pane.",
+        description: "Run prompt in this pane every interval seconds while the pane is idle. maxRounds is the number of rounds after which the loop stops, whatever stopWhen says; 0 means no round limit. stopWhen three_empty also stops it after three rounds in a row in which task_next found no task; round_limit and manual add no stop of their own. enabled false stops the loop.",
         schema: loop_schema,
     },
     Tool {
         name: "writing_structure",
         method: method::WRITING_STRUCTURE,
         audience: Audience::Both,
-        description: "Read the bounded structure of an open writing document.",
+        description: "Read the structure of an open writing document: its slides, scenes, elements, line variants, beat cards and word count. Needs the fileId and the revision you read it at.",
         schema: writing_structure_schema,
     },
     Tool {
@@ -186,7 +220,7 @@ const TOOLS: [Tool; 36] = [
         name: "web_snapshot",
         method: method::WEB_SNAPSHOT,
         audience: Audience::Both,
-        description: "Read a bounded snapshot of a visible web pane: its controls, headings, text and link addresses. Needs the paneId from web_open.",
+        description: "Read a snapshot of a visible web pane: its controls, headings, text and link addresses, at most {WEB_SNAPSHOT_BYTES} bytes. Needs the paneId from web_open.",
         schema: web_snapshot_schema,
     },
     Tool {
@@ -200,14 +234,14 @@ const TOOLS: [Tool; 36] = [
         name: "web_type",
         method: method::WEB_TYPE,
         audience: Audience::Both,
-        description: "Type bounded text into an element reference.",
+        description: "Type text of at most {WEB_TYPE_TEXT_BYTES} bytes into an element reference.",
         schema: web_type_schema,
     },
     Tool {
         name: "web_press",
         method: method::WEB_PRESS,
         audience: Audience::Both,
-        description: "Send one bounded key name to a web pane.",
+        description: "Send one key name (at most {WEB_KEY_CHARS} characters) to a web pane.",
         schema: web_press_schema,
     },
     Tool {
@@ -221,56 +255,56 @@ const TOOLS: [Tool; 36] = [
         name: "web_select",
         method: method::WEB_SELECT,
         audience: Audience::Both,
-        description: "Select a bounded value in a referenced web control.",
+        description: "Select a value of at most {WEB_FIELD_BYTES} bytes in a referenced web control.",
         schema: web_select_schema,
     },
     Tool {
         name: "web_scroll",
         method: method::WEB_SCROLL,
         audience: Audience::Both,
-        description: "Scroll a web pane or a referenced element by bounded deltas.",
+        description: "Scroll a web pane or a referenced element by dx and dy, each between -{WEB_SCROLL_DELTA} and {WEB_SCROLL_DELTA}.",
         schema: web_scroll_schema,
     },
     Tool {
         name: "web_wait",
         method: method::WEB_WAIT,
         audience: Audience::Both,
-        description: "Wait for bounded text, selector, or network-idle conditions.",
+        description: "Wait for text, a selector or network idle, for at most timeoutMs, which is at most {WEB_WAIT_TIMEOUT_MS} milliseconds (text and selector up to {WEB_FIELD_BYTES} bytes each).",
         schema: web_wait_schema,
     },
     Tool {
         name: "web_evaluate",
         method: method::WEB_EVALUATE,
         audience: Audience::Both,
-        description: "Evaluate bounded page code after a separate human permission.",
+        description: "Evaluate page code of at most {WEB_EVALUATE_BYTES} bytes after a separate human permission.",
         schema: web_evaluate_schema,
     },
     Tool {
         name: "web_screenshot",
         method: method::WEB_SCREENSHOT,
         audience: Audience::Both,
-        description: "Capture a bounded screenshot from a visible web pane. With fullPage it covers at most the read limit of screens and endOfPage says whether the page ended.",
+        description: "Capture a screenshot of a visible web pane, at most {WEB_SCREENSHOT_BYTES} bytes. With fullPage it covers at most the read limit of screens and endOfPage says whether the page ended.",
         schema: web_screenshot_schema,
     },
     Tool {
         name: "web_read",
         method: method::WEB_READ,
         audience: Audience::Both,
-        description: "Read a web pane like a person: scroll down natively for a bounded number of screens, then return one stitched image plus the visible text and links. Needs the paneId from web_open.",
+        description: "Read a web pane like a person: scroll down natively for a number of screens, then return one stitched image plus the visible text and links. screens defaults to {WEB_READ_SCREENS_DEFAULT} and is at most {WEB_READ_SCREENS}. Needs the paneId from web_open.",
         schema: web_read_schema,
     },
     Tool {
         name: "web_console",
         method: method::WEB_CONSOLE,
         audience: Audience::Both,
-        description: "Read bounded console metadata without page or transport bodies.",
+        description: "Read console metadata (the latest {WEB_CONSOLE_ENTRIES} entries are kept) without page or transport bodies.",
         schema: web_since_schema,
     },
     Tool {
         name: "web_network",
         method: method::WEB_NETWORK,
         audience: Audience::Both,
-        description: "Read bounded network metadata without headers or bodies.",
+        description: "Read network metadata (the latest {WEB_NETWORK_ENTRIES} entries are kept) without headers or bodies.",
         schema: web_since_schema,
     },
     Tool {
@@ -317,11 +351,11 @@ enum Scope {
 }
 
 impl Scope {
-    fn describe<'a>(&self, tool: &'a Tool) -> &'a str {
-        match self {
+    fn describe(&self, tool: &Tool) -> String {
+        filled(match self {
             Self::Terminal if tool.method == method::AGENT_MESSAGE => TERMINAL_MESSAGE_DESCRIPTION,
             _ => tool.description,
-        }
+        })
     }
 
     fn offers(&self, tool: &Tool) -> bool {
@@ -368,9 +402,9 @@ impl<P: EnginePort> Service<P> {
         let tool = TOOLS
             .iter()
             .find(|tool| tool.name == name)
-            .ok_or(Error::UnknownTool)?;
+            .ok_or_else(|| Error::UnknownTool(name.chars().take(NAME_CHARS).collect()))?;
         if !self.scope.offers(tool) || !allowed(self.engine.role(), tool.audience) {
-            return Err(Error::ToolForbidden);
+            return Err(Error::ToolForbidden(tool.name));
         }
         let params = self.parameters(tool, arguments)?;
         let response = self.engine.request_with_attachment(tool.method, params)?;
@@ -402,40 +436,64 @@ impl<P: EnginePort> Service<P> {
 
     /// The agent pane this server speaks for. A tool that needs it is never offered by another
     /// scope, so the error is for a tool added without that being true.
-    fn context(&self) -> Result<&TaskContext> {
+    fn context(&self, tool: &'static str) -> Result<&TaskContext> {
         match &self.scope {
             Scope::Pane(context) => Ok(context),
-            Scope::Terminal | Scope::Outside => Err(Error::TaskContextRequired),
+            Scope::Terminal | Scope::Outside => Err(Error::TaskContextRequired(tool)),
         }
     }
 
     fn parameters(&self, tool: &Tool, arguments: Value) -> Result<Value> {
-        let mut params = arguments
-            .as_object()
-            .cloned()
-            .ok_or(Error::InvalidArguments("tool arguments must be an object"))?;
+        let mut params = arguments.as_object().cloned().ok_or_else(|| {
+            Error::InvalidArguments(format!("`{}` takes its arguments as one object", tool.name))
+        })?;
         let schema = (tool.schema)();
-        let properties = schema["properties"]
-            .as_object()
-            .ok_or(Error::InvalidArguments(
-                "tool schema must declare properties",
-            ))?;
-        if params.keys().any(|name| !properties.contains_key(name)) {
-            return Err(Error::InvalidArguments("unknown tool argument"));
+        let properties = schema["properties"].as_object().ok_or_else(|| {
+            Error::InvalidArguments(format!("`{}` declares no arguments", tool.name))
+        })?;
+        if let Some(unknown) = params.keys().find(|name| !properties.contains_key(*name)) {
+            let known = properties.keys().cloned().collect::<Vec<_>>().join(", ");
+            return Err(Error::InvalidArguments(format!(
+                "`{}` has no argument `{}`; it takes: {known}",
+                tool.name,
+                unknown.chars().take(NAME_CHARS).collect::<String>()
+            )));
+        }
+        if tool.name == "task_update"
+            && self.engine.role() == &Role::Agent
+            && let Some(name) = CHIEF_ONLY_UPDATES
+                .iter()
+                .find(|name| params.contains_key(**name))
+        {
+            return Err(Error::InvalidArguments(format!(
+                "`task_update` takes `{name}` from the chief only: an executor does not change how its own task is judged"
+            )));
+        }
+        let missing = missing_required(&schema, &params);
+        if !missing.is_empty() {
+            return Err(Error::InvalidArguments(format!(
+                "`{}` needs the argument{} {}",
+                tool.name,
+                if missing.len() == 1 { "" } else { "s" },
+                missing.join(", ")
+            )));
         }
         if method_family::TASK.contains(&tool.method) || tool.name == "web_open" {
-            params.insert("workspaceId".into(), json!(self.context()?.workspace_id));
+            params.insert(
+                "workspaceId".into(),
+                json!(self.context(tool.name)?.workspace_id),
+            );
         }
         if mutating(tool.method) {
             params.insert("idempotencyKey".into(), json!(Uuid::new_v4().to_string()));
         }
         if tool.name == "loop_set" || tool.name == "task_next" {
-            params.insert("paneId".into(), json!(self.context()?.pane_id));
+            params.insert("paneId".into(), json!(self.context(tool.name)?.pane_id));
         }
         if tool.name == "task_next" {
             params.insert(
                 "sessionGeneration".into(),
-                json!(self.context()?.session_generation),
+                json!(self.context(tool.name)?.session_generation),
             );
         }
         if tool.name == "task_block"
@@ -444,12 +502,12 @@ impl<P: EnginePort> Service<P> {
             params.insert("kind".into(), kind);
         }
         if self.engine.role() == &Role::Agent && requires_task(tool.name) {
-            let context = self.context()?;
+            let context = self.context(tool.name)?;
             let (task_id, attempt) = context
                 .task_id
                 .as_ref()
                 .zip(context.attempt)
-                .ok_or(Error::TaskContextRequired)?;
+                .ok_or(Error::TaskContextRequired(tool.name))?;
             params.insert("taskId".into(), json!(task_id));
             params.insert("paneId".into(), json!(context.pane_id));
             params.insert(
@@ -459,9 +517,39 @@ impl<P: EnginePort> Service<P> {
             params.insert("attempt".into(), json!(attempt));
         }
         let value = Value::Object(params);
-        soyeht_protocol::validate::parameters(tool.method, &value)?;
+        soyeht_protocol::validate::parameters(tool.method, &value).map_err(|_| {
+            Error::InvalidArguments(format!(
+                "the arguments of `{}` do not match its schema: check the type, length and range \
+                 of each value against the tool's input schema",
+                tool.name
+            ))
+        })?;
         Ok(value)
     }
+}
+
+/// The fields of `task_update` that only the chief writes (the engine refuses them from an executor).
+const CHIEF_ONLY_UPDATES: [&str; 2] = ["howToVerify", "mustNotChange"];
+
+/// What the service adds to a call itself, from the pane's identity: a model need not give it.
+const FILLED_IN: [&str; 6] = [
+    "workspaceId",
+    "taskId",
+    "paneId",
+    "sessionGeneration",
+    "attempt",
+    "idempotencyKey",
+];
+
+/// The names the schema requires that `value` lacks and the service does not fill in.
+fn missing_required<'a>(schema: &'a Value, given: &Map<String, Value>) -> Vec<&'a str> {
+    schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !FILLED_IN.contains(name) && !given.contains_key(*name))
+        .collect()
 }
 
 fn schema_for(tool: &Tool, role: &Role) -> Value {
@@ -471,6 +559,14 @@ fn schema_for(tool: &Tool, role: &Role) -> Value {
         && let Some(properties) = schema["properties"].as_object_mut()
     {
         properties.remove("taskId");
+    }
+    if role == &Role::Agent
+        && tool.name == "task_update"
+        && let Some(properties) = schema["properties"].as_object_mut()
+    {
+        for name in CHIEF_ONLY_UPDATES {
+            properties.remove(name);
+        }
     }
     if role == &Role::Chief
         && matches!(tool.name, "task_show" | "task_update" | "task_comment")

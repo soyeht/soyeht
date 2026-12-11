@@ -7,7 +7,7 @@
 //!
 //! A model install and a runtime install never run together: both write the runtime's folder.
 
-use super::{ENTRIES, Phase, VoiceModels, host_of, lock};
+use super::{ENTRIES, Phase, VoiceModels, lock};
 use soyeht_onnx_runtime::LoadError;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -101,7 +101,7 @@ impl Runtime {
         format!(
             "Not installed. Downloads {} from {}.",
             size_line(pinned.download_bytes()),
-            host_of(pinned.download_url())
+            pinned.download_host()
         )
     }
 
@@ -117,7 +117,7 @@ impl Runtime {
 impl VoiceModels {
     /// The runtime as the panel draws it now: from the last look and the running jobs, reading no disk.
     pub(crate) fn runtime_row(&self) -> RuntimeRow {
-        let runtime = &self.runtime;
+        let runtime = &self.runtime_card;
         let asked = *lock(&runtime.asked);
         RuntimeRow {
             standing: runtime.standing(),
@@ -161,13 +161,13 @@ impl VoiceModels {
             return;
         }
         {
-            let mut job = lock(&self.runtime.job);
+            let mut job = lock(&self.runtime_card.job);
             if matches!(*job, Some(Job::Installing(_))) {
                 return;
             }
             *job = Some(Job::Installing(0.0));
         }
-        lock(&self.runtime.removal_failure).take();
+        lock(&self.runtime_card.removal_failure).take();
         (self.wake)();
         let models = Arc::clone(self);
         super::spawn("soyeht-voice-runtime-install", move || {
@@ -176,20 +176,20 @@ impl VoiceModels {
     }
 
     fn run_runtime_install(&self) {
-        let result = soyeht_onnx_runtime::install(&self.runtime.models, &mut |share| {
-            if let Some(Job::Installing(fraction)) = lock(&self.runtime.job).as_mut() {
+        let result = soyeht_onnx_runtime::install(&self.runtime_card.models, &mut |share| {
+            if let Some(Job::Installing(fraction)) = lock(&self.runtime_card.job).as_mut() {
                 *fraction = share.clamp(0.0, 1.0) as f32;
             }
             (self.wake)();
         });
         match result {
             Ok(()) => {
-                lock(&self.runtime.job).take();
+                lock(&self.runtime_card.job).take();
                 self.look();
             }
             Err(error) => {
                 soyeht_platform::log::failure("voice.runtime_install_failed", &error);
-                *lock(&self.runtime.job) = Some(Job::Failed(error.to_string()));
+                *lock(&self.runtime_card.job) = Some(Job::Failed(error.to_string()));
                 (self.wake)();
             }
         }
@@ -199,7 +199,7 @@ impl VoiceModels {
     /// disk, after letting go of the models that run on it.
     pub(crate) fn remove_runtime(self: &Arc<Self>) {
         {
-            let mut asked = lock(&self.runtime.asked);
+            let mut asked = lock(&self.runtime_card.asked);
             if !*asked {
                 *asked = true;
                 (self.wake)();
@@ -210,13 +210,13 @@ impl VoiceModels {
         let models = Arc::clone(self);
         super::spawn("soyeht-voice-runtime-remove", move || {
             models.catalogue().release();
-            match soyeht_onnx_runtime::remove(&models.runtime.models) {
+            match soyeht_onnx_runtime::remove(&models.runtime_card.models) {
                 Ok(()) => {
-                    lock(&models.runtime.removal_failure).take();
+                    lock(&models.runtime_card.removal_failure).take();
                 }
                 Err(error) => {
                     soyeht_platform::log::failure("voice.runtime_remove_failed", &error);
-                    *lock(&models.runtime.removal_failure) =
+                    *lock(&models.runtime_card.removal_failure) =
                         Some("The files could not be removed.".to_owned());
                 }
             }
@@ -226,7 +226,7 @@ impl VoiceModels {
 
     /// A press of Keep, after Remove asked: nothing is removed.
     pub(crate) fn keep_runtime(&self) {
-        *lock(&self.runtime.asked) = false;
+        *lock(&self.runtime_card.asked) = false;
         (self.wake)();
     }
 }
@@ -283,7 +283,7 @@ mod tests {
         let folder = soyeht_onnx_runtime::folder(&root);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("planted.so"), b"not the runtime").unwrap();
-        models.runtime.look();
+        models.runtime_card.look();
         let row = models.runtime_row();
         assert_eq!(row.standing, Standing::Repair(LoadError::Stray.sentence()));
         // The row says where the runtime comes from and how big it is, and its licence.
@@ -341,10 +341,10 @@ mod tests {
             },
         );
         models.install_runtime();
-        assert!(!models.runtime.installing() && models.runtime_row().busy);
+        assert!(!models.runtime_card.installing() && models.runtime_row().busy);
         // The other way round: a runtime install runs, and a model's Install does nothing.
         lock(&models.jobs).clear();
-        *lock(&models.runtime.job) = Some(Job::Installing(0.5));
+        *lock(&models.runtime_card.job) = Some(Job::Installing(0.5));
         models.install(&ENTRIES[1]);
         assert!(lock(&models.jobs).is_empty());
         assert_eq!(models.runtime_row().standing, Standing::Installing(0.5));
