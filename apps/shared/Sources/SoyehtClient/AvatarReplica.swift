@@ -40,12 +40,15 @@ public final class AvatarReplica: ClientReplica {
 
   func apply(_ event: AvatarChangedEvent) {
     if event.removed == true {
-      avatars.removeAll { $0.avatarId == event.avatarId }
+      remove(event.avatarId)
       return
     }
     if let avatar = event.avatar { record(avatar) }
     if let binding = event.binding { record(binding) }
   }
+
+  /// An avatar the engine deleted.
+  func remove(_ avatarId: String) { avatars.removeAll { $0.avatarId == avatarId } }
 
   /// An avatar the engine made or changed: the call's own answer and `avatar.changed` say the
   /// same thing, and whichever arrives second changes nothing.

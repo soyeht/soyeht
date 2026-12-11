@@ -3,6 +3,7 @@
 //! these seams own the rest. A client with no recognizer or voice of its own (slice 8b of ADR 0166
 //! provides them) builds the loop from the two traits below, and tests build it from fakes.
 
+use crate::guidance::Help;
 use crate::heard::WordTiming;
 use std::fmt;
 use std::sync::Arc;
@@ -28,6 +29,15 @@ pub enum AudioError {
 }
 
 impl AudioError {
+    /// What the person can do about it, when there is something.
+    pub fn help(self) -> Option<Help> {
+        match self {
+            Self::NoInput => Some(Help::NoMicrophone),
+            Self::Denied => Some(Help::MicrophoneDenied),
+            _ => None,
+        }
+    }
+
     /// The name that a log line carries.
     pub fn kind(self) -> &'static str {
         match self {
@@ -43,13 +53,15 @@ impl AudioError {
 
 impl fmt::Display for AudioError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(help) = self.help() {
+            return help.fmt(formatter);
+        }
         formatter.write_str(match self {
             Self::Unsupported => "This system has no audio that Soyeht can use.",
-            Self::NoInput => "There is no microphone.",
             Self::NoOutput => "There is no loudspeaker.",
-            Self::Denied => "The system does not let Soyeht use the audio device.",
             Self::Open => "The audio device could not be opened.",
             Self::Stream => "The audio device stopped.",
+            Self::NoInput | Self::Denied => "",
         })
     }
 }
@@ -156,6 +168,31 @@ pub enum Authorization {
     Authorized,
     Denied(String),
     Unavailable(String),
+    /// Not available, for a reason the person can fix: the help says what to do and where.
+    Fixable(Help),
+}
+
+/// Why the ports of the loop could not be built, in words for the person, and what they can do about
+/// it when there is something. A plain `String` is the words alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupFailure {
+    pub text: String,
+    pub help: Option<Help>,
+}
+
+impl From<String> for SetupFailure {
+    fn from(text: String) -> Self {
+        Self { text, help: None }
+    }
+}
+
+impl From<Help> for SetupFailure {
+    fn from(help: Help) -> Self {
+        Self {
+            text: help.to_string(),
+            help: Some(help),
+        }
+    }
 }
 
 /// What the person speaks and the words to expect.

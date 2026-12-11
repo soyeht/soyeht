@@ -21,6 +21,9 @@
 	<dict>
 		<key>com.soyeht.next.ios</key>
 		<string>Soyeht Next iOS App Store</string>
+		<!-- The watch app inside it has an identifier and a profile of its own. -->
+		<key>com.soyeht.next.ios.watchkitapp</key>
+		<string>Soyeht Next iOS Watch App Store</string>
 	</dict>
 </dict>
 </plist>

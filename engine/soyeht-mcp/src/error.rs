@@ -7,15 +7,19 @@ pub enum Error {
     Json(serde_json::Error),
     Protocol(soyeht_protocol::Error),
     Remote(RpcError),
-    InvalidArguments(&'static str),
+    /// The arguments of a call do not fit its tool; the text says which and why, for the model.
+    InvalidArguments(String),
     UnexpectedFrame,
     IncompleteLine,
     RequestIdExhausted,
     ResponseMissingResult,
     ResponseMissingAttachment,
-    UnknownTool,
-    ToolForbidden,
-    TaskContextRequired,
+    /// The name a call gave, which no tool has.
+    UnknownTool(String),
+    /// A tool this pane's role is not offered.
+    ToolForbidden(&'static str),
+    /// A tool that acts on the pane's current task, called by a pane that has none.
+    TaskContextRequired(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -35,9 +39,18 @@ impl fmt::Display for Error {
             Self::ResponseMissingAttachment => {
                 formatter.write_str("engine response has no screenshot attachment")
             }
-            Self::UnknownTool => formatter.write_str("unknown task tool"),
-            Self::ToolForbidden => formatter.write_str("task tool is unavailable for this role"),
-            Self::TaskContextRequired => formatter.write_str("an active task is required"),
+            Self::UnknownTool(name) => write!(formatter, "no tool is named `{name}`"),
+            Self::ToolForbidden(name) => {
+                write!(
+                    formatter,
+                    "`{name}` is not offered to this pane: its role cannot use it"
+                )
+            }
+            Self::TaskContextRequired(name) => write!(
+                formatter,
+                "`{name}` acts on this pane's current task and the pane has none; a task reaches \
+                 the pane in a prompt, or through task_next"
+            ),
         }
     }
 }
@@ -56,9 +69,9 @@ impl soyeht_platform::log::Failure for Error {
             Self::ResponseMissingResult => "response_missing_result".to_owned(),
             Self::ResponseMissingAttachment => "response_missing_attachment".to_owned(),
             Self::InvalidArguments(_)
-            | Self::UnknownTool
-            | Self::ToolForbidden
-            | Self::TaskContextRequired => "invalid_request".to_owned(),
+            | Self::UnknownTool(_)
+            | Self::ToolForbidden(_)
+            | Self::TaskContextRequired(_) => "invalid_request".to_owned(),
         }
     }
 }

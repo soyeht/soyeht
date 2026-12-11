@@ -3800,6 +3800,49 @@ export interface AvatarChangedEvent {
   "removed"?: boolean;
 }
 
+export interface AvatarImageProvider {
+  "id": string;
+  "name": string;
+  "summary": string;
+  "locality": string;
+  "sends": Array<string>;
+  "license": AvatarImageLicense;
+  "needsKey": boolean;
+  "keySet": boolean;
+  "keyHosts": Array<string>;
+  "endpoint"?: string;
+  "model"?: string;
+  "takesModel": boolean;
+}
+
+export interface AvatarImageLicense {
+  "name": string;
+  "commercialUse"?: boolean;
+}
+
+export interface AvatarProvidersParams {
+
+}
+
+export interface AvatarProvidersResult {
+  "providers": Array<AvatarImageProvider>;
+}
+
+export interface AvatarProviderKeySetParams {
+  "providerId": string;
+  "endpoint"?: string;
+  "key": string;
+}
+
+export interface AvatarProviderKeyClearParams {
+  "providerId": string;
+  "endpoint"?: string;
+}
+
+export interface AvatarProviderKeyResult {
+  "provider": AvatarImageProvider;
+}
+
 export interface AvatarBuildParams {
   "avatarId": Id;
   "framesFolder": string;
@@ -4021,6 +4064,9 @@ export interface Methods {
   "avatar.delete": { params: AvatarDeleteParams; result: AvatarDeleteResult };
   "avatar.assign": { params: AvatarAssignParams; result: AvatarAssignResult };
   "avatar.build": { params: AvatarBuildParams; result: AvatarBuildResult };
+  "avatar.providers": { params: AvatarProvidersParams; result: AvatarProvidersResult };
+  "avatar.provider.key.set": { params: AvatarProviderKeySetParams; result: AvatarProviderKeyResult };
+  "avatar.provider.key.clear": { params: AvatarProviderKeyClearParams; result: AvatarProviderKeyResult };
   "avatar.package.read": { params: AvatarPackageReadParams; result: AvatarPackageReadResult };
   "avatar.models.status": { params: AvatarModelsStatusParams; result: AvatarModelsStatus };
   "avatar.models.install": { params: AvatarModelsInstallParams; result: AvatarModelsStatus };

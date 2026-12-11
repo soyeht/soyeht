@@ -111,6 +111,9 @@ CROSS_READS = (
         ("engine", "desktop"),
         ("soyeht-onnx-runtime", "soyeht-avatar-build"),
     ),
+    # The privacy policy, which a test of the Voice panel reads to tie the hosts it names to the hosts
+    # the models are fetched from: `include_str!` in `voice_models.rs`.
+    ("PRIVACY.md", ("desktop",), ()),
 )
 
 # What decides which library a program loads, and what a program may do once it has: a change here

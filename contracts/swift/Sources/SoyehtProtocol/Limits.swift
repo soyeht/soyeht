@@ -160,10 +160,22 @@ public enum ProtocolLimits {
     public static let avatarBuildStageChars = 32
     /// The longest failure kind (in characters) of a build or an install, and the longest `reason` of an `AvatarModel`: a stable word, never a message.
     public static let avatarFailureKindChars = 64
+    /// The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.
+    public static let avatarImageTextChars = 1024
+    /// The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.
+    public static let avatarImageEndpointChars = 2048
+    /// The longest image provider key (in characters) `avatar.provider.key.set` takes; a longer one is `invalid_params`. A real key is a hundred characters or so.
+    public static let avatarImageKeyChars = 1000
     /// The longest project name (in characters) of `project.folder.create`.
     public static let projectNameChars = 128
     /// The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.
     public static let projectFolderNameChars = 48
+    /// How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.
+    public static let taskExternalRetries = 2
+    /// How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.
+    public static let taskExternalRetryDelaySec = 30
+    /// How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.
+    public static let taskFeedbackDeliveries = 3
 }
 
 public enum ProtocolVersion {
