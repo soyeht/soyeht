@@ -1,4 +1,5 @@
 use super::*;
+use soyeht_protocol::limits;
 
 #[test]
 fn unnamed_agent_panes_take_unique_harness_names_in_their_workspace() {
@@ -157,7 +158,7 @@ fn induced_candidate_failure_leaves_the_original_session_serving_prompts() {
 }
 
 #[test]
-fn an_oversized_pending_prompt_is_cut_into_the_continuation_and_the_switch_succeeds() {
+fn a_pending_prompt_too_long_for_the_package_stays_queued_and_runs_whole_after_the_switch() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
     rig.install_switch_harnesses();
@@ -176,16 +177,127 @@ fn an_oversized_pending_prompt_is_cut_into_the_continuation_and_the_switch_succe
         json!({"paneId":pane,"harness":"next-agent","idempotencyKey":"switch-long-pending"}),
     );
     assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
-    let package =
-        super::harness_switch::continuation_package(&rig, result["newSessionId"].as_str().unwrap());
-    assert!(package.contains("pending-start") && package.contains("pending-end"));
-    assert!(package.contains("bytes of this message are omitted"));
+    let new_session = result["newSessionId"].as_str().unwrap();
+    let package = super::harness_switch::continuation_package(&rig, new_session);
+    assert!(!package.contains("pending-start") && !package.contains("omitted"));
+    let path = rig
+        .path
+        .join("next-native")
+        .join(format!("{new_session}.json"));
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    loop {
+        let delivered = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|value| value["history"].as_array().cloned())
+            .map_or(0, |history| {
+                history.iter().filter(|turn| turn[0] == oversized).count()
+            });
+        if delivered > 0 {
+            assert_eq!(delivered, 1, "the long prompt was delivered more than once");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the long pending prompt was never delivered whole to the new session"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    client.wait_state(&pane, "idle");
     assert!(
         soyeht_store::agents::queue(&Store::open(&rig.path).unwrap(), &pane)
             .unwrap()
-            .is_empty(),
-        "an incorporated pending prompt must not be delivered again"
+            .is_empty()
     );
+}
+
+#[test]
+fn continuation_build_failure_leaves_the_original_session_serving_prompts() {
+    let mut rig = Rig::new();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Pull", &rig.path, "failure-workspace");
+    let (mut client, pane) = rig.open_agent(client, &json!(workspace));
+    rig.install_switch_harnesses();
+    let before = client.pane(&pane);
+    // The title of the pane's active task goes into the package; a title as long as the whole
+    // bound leaves no room for the messages around it.
+    let title = "T".repeat(limits::HARNESS_CONTINUATION_BYTES);
+    let task = client.call(
+        "task.create",
+        json!({
+            "workspaceId":workspace,"title":title,"mustNotChange":"Keep the pane",
+            "idempotencyKey":"continuation-failure-task"
+        }),
+    )["task"]
+        .clone();
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"task-claim","idempotencyKey":"continuation-claim"}),
+    );
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let original_session = loop {
+        let shown = client.call(
+            "task.show",
+            json!({"workspaceId":workspace,"taskId":task["taskId"]}),
+        );
+        let current = client.pane(&pane);
+        if shown["task"]["ownerPaneId"] == pane
+            && current["agent"]["sessionId"].is_string()
+            && current["agent"]["sessionId"] != before["agent"]["sessionId"]
+        {
+            break current["agent"]["sessionId"].as_str().unwrap().to_owned();
+        }
+        assert!(Instant::now() < deadline, "the pane did not claim the task");
+        thread::sleep(Duration::from_millis(20));
+    };
+    client.wait_state(&pane, "idle");
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"slow","idempotencyKey":"continuation-active"}),
+    );
+    client.wait_state(&pane, "working");
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"frozen-pending","idempotencyKey":"continuation-pending"}),
+    );
+    let failed = client.request(
+        "pane.harness.switch",
+        json!({
+            "paneId":pane,"harness":"next-agent",
+            "idempotencyKey":"switch-continuation-failure"
+        }),
+    );
+    assert_eq!(failed["error"]["data"]["kind"], "harness_switch_failed");
+    assert_eq!(client.pane(&pane)["agent"]["harness"], "test-agent");
+    assert_eq!(client.pane(&pane)["agent"]["sessionId"], original_session);
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    loop {
+        if rig.native_session(&original_session)["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|turn| turn[0] == "frozen-pending")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the original session did not serve the frozen prompt after continuation failure"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_open_processes(&rig, 1);
+    drop(client);
+    rig.kill_engine();
+    rig.start();
+    let mut restored = rig.client();
+    let transcript = restored.call("pane.transcript", json!({"paneId":pane}));
+    assert!(transcript["items"].as_array().unwrap().iter().any(|message| {
+        message["role"] == "system"
+            && message["text"].as_str().is_some_and(|text| {
+                text == "The switch to Next agent failed. The original agent session is still running."
+            })
+    }));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use crate::{Error, Result};
 use serde::Serialize;
 use soyeht_protocol::limits;
-use std::fmt::Write;
+use std::{fmt::Write, ops::Range};
 
 pub const MAX_BYTES: usize = limits::HARNESS_CONTINUATION_BYTES;
 pub const MESSAGE_COUNT: usize = limits::HARNESS_CONTINUATION_MESSAGES;
@@ -42,7 +42,10 @@ pub struct Fields<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Built {
     pub text: String,
-    pub included_messages: usize,
+    /// The indices into `Fields::messages` of the messages in the package: the newest ones,
+    /// fewer than all of them when the oldest were dropped or a pending prompt too long to be
+    /// carried whole was left out with every pending prompt after it. Empty when nothing is.
+    pub included: Range<usize>,
     /// How many of the included messages are cut: a message too long for the package keeps its
     /// start and its end around an elision marker. At most the newest one is.
     pub cut_messages: usize,
@@ -58,7 +61,8 @@ pub fn build_with_receipt(template: &str, fields: Fields<'_>) -> Result<Built> {
     }
     let body = template_body(template)?;
     validate_template(body)?;
-    let candidates = recent_messages(fields.messages);
+    let window = fields.messages.len().saturating_sub(MESSAGE_COUNT);
+    let mut candidates = fields.messages[window..].to_vec();
     if candidates.is_empty() {
         return Err(Error::ContinuationMessages);
     }
@@ -66,35 +70,76 @@ pub fn build_with_receipt(template: &str, fields: Fields<'_>) -> Result<Built> {
     if empty.len() >= MAX_BYTES {
         return Err(Error::ContinuationMetadata);
     }
-    if let Some(built) = fit_whole(body, &fields, &candidates)? {
-        return Ok(built);
-    }
-    // Not even the newest message fits whole: it is cut. The older messages stay while the
-    // newest keeps at least half of what it could keep alone, so the question that came before a
-    // long reply is not lost for a few more bytes of the reply.
-    let (older, newest) = candidates.split_at(candidates.len() - 1);
-    let newest = newest[0];
-    let alone = largest_cut(body, &fields, &[], newest)?;
-    for start in 0..=older.len() {
-        let kept = &older[start..];
-        let keep = largest_cut(body, &fields, kept, newest).unwrap_or(0);
-        if keep > 0 && keep >= alone / 2 {
-            return render_cut(body, &fields, kept, newest, keep);
+    // A pending prompt is a message the person still means to send: it is never cut. One that
+    // does not fit whole stays queued, with every pending prompt after it, so the order holds.
+    let carried = first_pending_too_long(body, &fields, &candidates)?;
+    candidates.truncate(carried);
+    let mut built = if candidates.is_empty() {
+        Built {
+            text: empty,
+            included: 0..0,
+            cut_messages: 0,
+        }
+    } else {
+        fit_candidates(body, &fields, &candidates)?
+    };
+    built.included = built.included.start + window..built.included.end + window;
+    Ok(built)
+}
+
+/// How many of the leading `candidates` come before the first pending one that cannot be
+/// carried whole even when it is alone in the package.
+fn first_pending_too_long(
+    body: &str,
+    fields: &Fields<'_>,
+    candidates: &[Message<'_>],
+) -> Result<usize> {
+    for (index, message) in candidates.iter().enumerate() {
+        if message.state == State::Pending
+            && render(body, fields, &serde_json::to_string(&[*message])?)?.len() > MAX_BYTES
+        {
+            return Ok(index);
         }
     }
-    render_cut(body, &fields, &[], newest, alone)
+    Ok(candidates.len())
+}
+
+/// The newest of `candidates` that fit, whole, except the newest one, which is cut when even it
+/// alone does not fit whole. `included` counts from the first of `candidates`.
+fn fit_candidates(body: &str, fields: &Fields<'_>, candidates: &[Message<'_>]) -> Result<Built> {
+    if let Some(built) = fit_whole(body, fields, candidates)? {
+        return Ok(built);
+    }
+    // The older messages stay while the newest keeps at least half of what it could keep alone,
+    // so the question that came before a long reply is not lost for a few more bytes of it.
+    let last = candidates.len() - 1;
+    let (older, newest) = (&candidates[..last], candidates[last]);
+    let alone = largest_cut(body, fields, &[], newest)?;
+    for start in 0..=older.len() {
+        // Older messages that leave no room for the marker are not an error here: keep fewer.
+        let keep = match largest_cut(body, fields, &older[start..], newest) {
+            Ok(keep) => keep,
+            Err(Error::ContinuationMessages) => 0,
+            Err(error) => return Err(error),
+        };
+        if keep > 0 && keep >= alone / 2 {
+            return render_cut(body, fields, start, &older[start..], newest, keep);
+        }
+    }
+    render_cut(body, fields, last, &[], newest, alone)
 }
 
 fn render_cut(
     body: &str,
     fields: &Fields<'_>,
+    first: usize,
     older: &[Message<'_>],
     newest: Message<'_>,
     keep: usize,
 ) -> Result<Built> {
     Ok(Built {
         text: package_with_cut(body, fields, older, newest, keep)?,
-        included_messages: older.len() + 1,
+        included: first..first + older.len() + 1,
         cut_messages: 1,
     })
 }
@@ -123,7 +168,7 @@ fn fit_whole(body: &str, fields: &Fields<'_>, candidates: &[Message<'_>]) -> Res
         if rendered.len() <= MAX_BYTES {
             return Ok(Some(Built {
                 text: rendered,
-                included_messages: messages.len(),
+                included: drop..candidates.len(),
                 cut_messages: 0,
             }));
         }
@@ -182,11 +227,6 @@ fn template_body(template: &str) -> Result<&str> {
         .map(|(_, body)| body.trim_start_matches('\n'))
         .filter(|body| !body.is_empty())
         .ok_or(Error::ContinuationTemplate)
-}
-
-fn recent_messages<'a>(messages: &'a [Message<'a>]) -> Vec<Message<'a>> {
-    let start = messages.len().saturating_sub(MESSAGE_COUNT);
-    messages[start..].to_vec()
 }
 
 fn validate_template(mut body: &str) -> Result<()> {
@@ -365,7 +405,8 @@ mod tests {
         let package = built.text;
         let encoded_count = package.matches("\"role\":").count();
 
-        assert_eq!(built.included_messages, encoded_count);
+        assert_eq!(built.included.len(), encoded_count);
+        assert_eq!(built.included.end, 8);
         assert!(encoded_count > 0 && encoded_count < MESSAGE_COUNT);
         assert!(!package.contains("message-0:"));
         assert!(!package.contains("message-1:"));
@@ -425,7 +466,7 @@ mod tests {
 
         assert!(built.text.len() <= MAX_BYTES);
         assert_eq!(built.cut_messages, 1);
-        assert_eq!(built.included_messages, 2);
+        assert_eq!(built.included, 0..2);
         assert!(built.text.contains("the question that came first"));
         assert!(built.text.contains("START-OF-REPLY"));
         assert!(built.text.contains("bytes of this message are omitted"));
@@ -445,14 +486,46 @@ mod tests {
             let huge_message = unit.repeat(MAX_BYTES);
             let messages = [Message {
                 role: Role::User,
-                state: State::Pending,
+                state: State::Delivered,
                 text: &huge_message,
             }];
             let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
             assert!(built.text.len() <= MAX_BYTES, "{unit:?}");
-            assert_eq!((built.included_messages, built.cut_messages), (1, 1));
+            assert_eq!((built.included, built.cut_messages), (0..1, 1));
             assert!(built.text.contains("bytes of this message are omitted"));
         }
+    }
+
+    #[test]
+    fn a_pending_prompt_too_long_for_the_package_is_left_out_whole_with_those_after_it() {
+        let huge = "p".repeat(MAX_BYTES);
+        let pending = |text| Message {
+            role: Role::User,
+            state: State::Pending,
+            text,
+        };
+        let messages = [
+            Message {
+                role: Role::Assistant,
+                state: State::Delivered,
+                text: "an earlier answer",
+            },
+            pending("a short pending prompt"),
+            pending(&huge),
+            pending("a pending prompt after the long one"),
+        ];
+
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+
+        assert_eq!((built.included, built.cut_messages), (0..2, 0));
+        assert!(built.text.contains("a short pending prompt"));
+        assert!(!built.text.contains("omitted"));
+        assert!(!built.text.contains("pppp"));
+        assert!(!built.text.contains("after the long one"));
+
+        let only_long = [pending(&huge)];
+        let built = build_with_receipt(TEMPLATE, fields(&only_long)).unwrap();
+        assert!(built.included.is_empty());
     }
 
     #[test]

@@ -16,7 +16,7 @@ impl Core {
             return Ok(false);
         }
         let original = self.agent_state(pane)?;
-        let Some((package, included_messages)) =
+        let Some((package, incorporated_pending)) =
             self.continuation_package(pane, &original, next_name)?
         else {
             self.commit_switch_candidate(pane, next_name, candidate, &[])?;
@@ -40,13 +40,6 @@ impl Core {
             )
             .map_err(native_error)?;
         candidate.queue(request);
-        let incorporated_pending = original
-            .queue
-            .iter()
-            .rev()
-            .take(included_messages.min(original.queue.len()))
-            .map(|prompt| prompt.prompt_id.clone())
-            .collect();
         candidate.phase = CandidatePhase::Continuing {
             incorporated_pending,
         };
@@ -216,7 +209,7 @@ impl Core {
         pane: &str,
         state: &State,
         next_name: &str,
-    ) -> Result<Option<(String, usize)>> {
+    ) -> Result<Option<(String, Vec<String>)>> {
         let page = self
             .store
             .agent_transcript(pane, None, limits::TRANSCRIPT_PAGE_MESSAGES)
@@ -259,6 +252,7 @@ impl Core {
             .collect::<Vec<_>>();
         let task = crate::tasks::ports::TaskStorePort::active_task_for_pane(&self.store, pane)
             .map_err(errors::storage)?;
+        let transcript_messages = owned.len() - state.queue.len();
         let built = continuation::build_with_receipt(
             CONTINUATION_TEMPLATE,
             Fields {
@@ -275,7 +269,20 @@ impl Core {
         if built.cut_messages > 0 {
             log::event("engine.harness_switch_message_cut", &[("paneId", pane)]);
         }
-        Ok(Some((built.text, built.included_messages)))
+        if built.included.is_empty() {
+            // Only prompts too long to carry whole were left: they stay queued and run after
+            // the switch.
+            return Ok(None);
+        }
+        // A pending prompt that is in the package leaves the queue; one that is not stays and
+        // runs whole in the new session.
+        let incorporated = built
+            .included
+            .filter_map(|index| index.checked_sub(transcript_messages))
+            .filter_map(|index| state.queue.get(index))
+            .map(|prompt| prompt.prompt_id.clone())
+            .collect();
+        Ok(Some((built.text, incorporated)))
     }
 
     pub(super) fn restore_failed_switch(

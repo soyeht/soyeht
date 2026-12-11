@@ -56,6 +56,10 @@ Included, in this order:
    messages stay while the cut message keeps at least half of what it could
    keep alone (so the question before a long reply is not lost). The cut falls
    on a character boundary and the engine logs `engine.harness_switch_message_cut`.
+   A pending prompt (queued, not yet sent) is never cut: one too long to fit
+   whole stays in the queue, with every pending prompt after it, and runs whole
+   in the new session; only the pending prompts that are in the package leave
+   the queue.
 4. The **file location** where the previous harness saved the conversation,
    when known (19 harnesses today; see
    (internal analysis, outside the repository)). Read-only.
