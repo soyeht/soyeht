@@ -4,6 +4,7 @@ pub(crate) mod adapter_directory;
 pub(crate) mod adapter_install;
 pub mod attachments;
 pub mod authentication;
+pub(crate) mod auto_mode;
 pub mod batch;
 pub mod catalog;
 pub mod commands;
