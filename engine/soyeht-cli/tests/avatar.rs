@@ -266,6 +266,10 @@ fn frame_refuses_what_it_cannot_do_before_it_calls_anything() {
         let (ok, _, stderr) = avatar(&data.0, &all, "");
         assert!(!ok);
         assert!(stderr.contains(expect), "{expect}: {stderr}");
+        // The engine that started the edit reads the kind from the last line of errors.
+        let reported: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+        let kind = reported["kind"].as_str().unwrap();
+        assert!(soyeht_image::KINDS.contains(&kind), "{expect}: {kind}");
     }
     let (ok, _, stderr) = avatar(
         &data.0,
@@ -436,6 +440,8 @@ fn the_face_models_are_listed_and_neither_a_build_nor_a_check_of_a_face_runs_wit
     assert!(stderr.contains("avatar models status"), "{stderr}");
 }
 
+/// `soyeht` runs the program that finds faces from beside itself: with no such program next to it,
+/// a build says so with the kind the engine reads, and `check` still answers.
 /// A usage error of the program that builds reaches the person as it is, with no kind of a failed build
 /// (the engine only reads a kind from a build that stopped).
 #[test]

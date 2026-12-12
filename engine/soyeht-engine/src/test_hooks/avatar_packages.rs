@@ -4,7 +4,10 @@
 //! The picture is larger than a range of the wire, so a fetch takes more than one request for it.
 
 use crate::{
-    avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, ModelState, ModelsRead, Step},
+    avatar_builder::{
+        AvatarBuilder, BuildJob, BuildReport, Built, Framed, FramesJob, Installed, ModelState,
+        ModelsRead, Step,
+    },
     immutable_file::hex_digest,
 };
 use soyeht_protocol::AvatarPackageFile;
@@ -13,6 +16,9 @@ use std::{fs, path::Path};
 /// The bytes of a picture of a package: the same for every build, and not worth compressing.
 const PICTURE_BYTES: usize = 600_000;
 const STEPS: u32 = 3;
+/// What this stand-in says to what it does not do: it builds the package from the folder the engine
+/// names, and makes no pictures.
+const NOT_HERE: &str = "unsupported";
 /// What a build needs, as `soyeht avatar models status` names it.
 const MODEL_IDS: [&str; 3] = ["onnxruntime", "face-detector", "face-landmarker"];
 
@@ -62,6 +68,14 @@ impl AvatarBuilder for StandInBuilder {
                 .map(|file| (file.path.as_str(), file.sha256.as_str())),
         );
         Ok(BuildReport { hash, files })
+    }
+
+    fn make_frames(&self, _job: &FramesJob, _step: &(dyn Fn(Step) + Sync)) -> Framed {
+        Err(NOT_HERE)
+    }
+
+    fn remake_frame(&self, _job: &FramesJob, _frame: &str, _attempt: u32) -> Installed {
+        Err(NOT_HERE)
     }
 
     /// The models are there: a build of this stand-in needs none, and a client that asks what is

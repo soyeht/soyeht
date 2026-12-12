@@ -427,6 +427,8 @@ class SchemaTests(unittest.TestCase):
                 ("Avatar", "imageModel"),
                 ("AvatarCreateParams", "imageProvider"),
                 ("AvatarCreateParams", "imageModel"),
+                ("AvatarFramesGenerateParams", "providerId"),
+                ("AvatarFramesGenerateParams", "model"),
                 ("AvatarImageProvider", "id"),
                 ("AvatarImageProvider", "model"),
                 ("AvatarProviderKeySetParams", "providerId"),
@@ -478,7 +480,7 @@ class SchemaTests(unittest.TestCase):
         """The failure kinds and the states of `AvatarBuild` are the list `x-avatarBuild`, which the
         generated constants carry; the description of `failure` and contract 19 name the same kinds."""
         words = self.schema["x-avatarBuild"]
-        kinds = words["programFailures"] + words["engineFailures"]
+        kinds = words["programFailures"] + words["engineFailures"] + words["frameFailures"]
         self.assertEqual(len(set(kinds)), len(kinds))
         description = self.schema["$defs"]["AvatarBuild"]["properties"]["failure"]["description"]
         listed = description.split("The kinds are: ")[1].split(". Present")[0]
