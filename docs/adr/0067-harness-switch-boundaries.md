@@ -35,9 +35,11 @@ least half of what it could keep alone). When even the newest message alone does
 cuts that one message instead, to its first quarter and last three quarters around a marker
 that states the omitted size, and the receipt counts the cut (at most one message is cut). The
 older messages stay while the newest keeps at least half of what it could keep alone. Only a
-delivered message is cut: a pending prompt too long to fit whole is
-left out of the package, with every pending prompt after it, and stays queued, so the
-guarantee above that pending prompts are not lost or duplicated holds. The builder fails only
+delivered message is cut. The queue keeps its order: the package never carries a pending
+prompt while an older one is left out (beyond the six messages, too long to fit whole, or
+dropped for room), so that prompt and every pending prompt after it stay queued behind the
+package, which then holds only the messages before it and may hold none. A prompt that stays
+queued is neither lost nor duplicated, so the guarantee above holds. The builder fails only
 when the metadata, or the marker alone, cannot fit. Tool calls, tool results, thoughts,
 permissions and native sessions never enter it.
 The template, its historical-data label and its boundary markers form a security boundary;

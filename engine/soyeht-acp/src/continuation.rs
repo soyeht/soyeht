@@ -71,9 +71,18 @@ pub fn build_with_receipt(template: &str, fields: Fields<'_>) -> Result<Built> {
     if empty.len() >= MAX_BYTES {
         return Err(Error::ContinuationMetadata);
     }
-    // A pending prompt is a message the person still means to send: it is never cut. One that
-    // does not fit whole stays queued, with every pending prompt after it, so the order holds.
-    let carried = first_pending_too_long(body, &fields, &candidates)?;
+    // A pending prompt is a message the person still means to send: it is never cut, and the
+    // queue keeps its order. The package carries pending prompts only up to the first one that is
+    // left out (outside the window, too long to fit whole, or dropped for room): that one and
+    // every pending prompt after it stay queued.
+    let left_out_of_window = fields.messages[..window]
+        .iter()
+        .any(|message| message.state == State::Pending);
+    let carried = if left_out_of_window {
+        0
+    } else {
+        first_pending_too_long(body, &fields, &candidates)?
+    };
     candidates.truncate(carried);
     let mut built = if candidates.is_empty() {
         Built {
@@ -82,7 +91,7 @@ pub fn build_with_receipt(template: &str, fields: Fields<'_>) -> Result<Built> {
             cut_messages: 0,
         }
     } else {
-        fit_candidates(body, &fields, &candidates)?
+        fit_in_order(body, &fields, &candidates)?
     };
     built.included = built.included.start + window..built.included.end + window;
     Ok(built)
@@ -103,6 +112,30 @@ fn first_pending_too_long(
         }
     }
     Ok(candidates.len())
+}
+
+/// `fit_candidates`, repeated on the messages before the first pending prompt that it would drop
+/// for room: a package that carried a later pending prompt without it would run them out of order.
+fn fit_in_order(body: &str, fields: &Fields<'_>, candidates: &[Message<'_>]) -> Result<Built> {
+    let mut candidates = candidates;
+    loop {
+        let built = fit_candidates(body, fields, candidates)?;
+        let dropped = &candidates[..built.included.start];
+        let Some(pending) = dropped
+            .iter()
+            .position(|message| message.state == State::Pending)
+        else {
+            return Ok(built);
+        };
+        candidates = &candidates[..pending];
+        if candidates.is_empty() {
+            return Ok(Built {
+                text: render(body, fields, "[]")?,
+                included: 0..0,
+                cut_messages: 0,
+            });
+        }
+    }
 }
 
 /// The newest of `candidates` that fit, whole, except one cut message: the newest, when even it
@@ -600,22 +633,94 @@ mod tests {
         assert!(built.text.contains("bytes of this message are omitted"));
         assert!(built.text.contains("a short pending prompt"));
         assert_eq!(built.text.matches("omitted").count(), 1);
+        let start = built.text.find("[{").unwrap();
+        let end = built.text.rfind("}]").unwrap() + 2;
+        let decoded: Vec<serde_json::Value> =
+            serde_json::from_str(&built.text[start..end]).unwrap();
+        assert_eq!(decoded[0]["role"], "assistant");
+        assert!(
+            decoded[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("bytes of this message are omitted")
+        );
+        assert_eq!(
+            (decoded[1]["role"].as_str(), decoded[1]["state"].as_str()),
+            (Some("user"), Some("pending"))
+        );
+    }
+
+    fn pending(text: &str) -> Message<'_> {
+        Message {
+            role: Role::User,
+            state: State::Pending,
+            text,
+        }
     }
 
     #[test]
-    fn a_pending_prompt_dropped_for_room_is_not_cut() {
-        let long = "q".repeat(MAX_BYTES / 2 + 1000);
+    fn a_pending_prompt_that_does_not_fit_stays_queued_with_every_one_after_it() {
+        let half = "q".repeat(MAX_BYTES / 2 - 200);
         let messages = [
             Message {
-                role: Role::User,
-                state: State::Pending,
-                text: &long,
+                role: Role::Assistant,
+                state: State::Delivered,
+                text: "an earlier answer",
             },
+            pending(&half),
+            pending(&half),
+            pending("a short prompt after them"),
+        ];
+
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+
+        // The two halves and the short prompt do not fit together: the first pending prompt that
+        // would be dropped ends the package, so no later one runs before it.
+        assert_eq!((built.included, built.cut_messages), (0..1, 0));
+        assert!(built.text.contains("an earlier answer"));
+        assert!(!built.text.contains("qqqq") && !built.text.contains("a short prompt"));
+
+        let two = [pending(&half), pending(&half), pending("short")];
+        let built = build_with_receipt(TEMPLATE, fields(&two)).unwrap();
+        assert!(built.included.is_empty() && built.cut_messages == 0);
+    }
+
+    #[test]
+    fn a_pending_prompt_outside_the_window_keeps_every_later_one_queued() {
+        let texts = (0..MESSAGE_COUNT + 1)
+            .map(|index| format!("prompt-{index}"))
+            .collect::<Vec<_>>();
+        let messages = texts.iter().map(|text| pending(text)).collect::<Vec<_>>();
+
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+
+        assert!(built.included.is_empty());
+        assert!(!built.text.contains("prompt-"));
+
+        // Delivered messages that fall out of the window do not hold the queue back.
+        let delivered = Message {
+            role: Role::Assistant,
+            state: State::Delivered,
+            text: "an old answer",
+        };
+        let mut mixed = vec![delivered; 3];
+        mixed.extend(messages[..MESSAGE_COUNT - 1].iter().copied());
+        let built = build_with_receipt(TEMPLATE, fields(&mixed)).unwrap();
+        assert_eq!(built.included, 2..mixed.len());
+    }
+
+    #[test]
+    fn a_dropped_reply_that_would_keep_less_than_half_stays_out_uncut() {
+        let reply = "r".repeat(MAX_BYTES);
+        // Nearly fills the package, so the reply before it has no room worth keeping.
+        let prompt = "p".repeat(MAX_BYTES - 2500);
+        let messages = [
             Message {
-                role: Role::User,
-                state: State::Pending,
-                text: &long,
+                role: Role::Assistant,
+                state: State::Delivered,
+                text: &reply,
             },
+            pending(&prompt),
         ];
 
         let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();

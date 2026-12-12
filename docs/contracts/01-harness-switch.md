@@ -64,7 +64,11 @@ Included, in this order:
    A pending prompt (queued, not yet sent) is never cut: one too long to fit
    whole stays in the queue, with every pending prompt after it, and runs whole
    in the new session; only the pending prompts that are in the package leave
-   the queue.
+   the queue. The queue keeps its order: the package never carries a pending
+   prompt while an older one is left out (outside the 6 messages, too long, or
+   dropped for room), so the first pending prompt that is left out and every
+   pending prompt after it stay queued. When that is the oldest queued prompt
+   the package carries only the delivered messages before it, or none.
 4. The **file location** where the previous harness saved the conversation,
    when known (19 harnesses today; see
    (internal analysis, outside the repository)). Read-only.
