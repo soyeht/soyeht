@@ -4,6 +4,9 @@
 
 use std::{fmt, io};
 
+/// The id `NoFace` carries for the source picture, which is no frame.
+pub(crate) const SOURCE_PICTURE: &str = "the source picture";
+
 #[derive(Debug)]
 pub enum Error {
     /// A file could not be read or written: its kind only, since the system's message can name a
@@ -65,6 +68,21 @@ impl Error {
             Self::Runtime(_) => "runtime",
             Self::Unsupported(_) => "unsupported",
             Self::Package(_) => "package",
+        }
+    }
+}
+
+impl Error {
+    /// The id of the frame this error is about, when it is about one: what the engine makes again
+    /// when a new picture can fix it (contract 19 section 10). A picture of the source is not a frame.
+    pub fn frame(&self) -> Option<&str> {
+        match self {
+            Self::MissingFrame(id)
+            | Self::FrameSize(id)
+            | Self::LipsOutside(id)
+            | Self::FrameUnreadable(id) => Some(id),
+            Self::NoFace(id) if id != SOURCE_PICTURE => Some(id),
+            _ => None,
         }
     }
 }
@@ -161,5 +179,15 @@ mod tests {
                 .into_iter()
                 .collect();
         assert_eq!(labels, listed);
+    }
+
+    #[test]
+    fn an_error_names_the_frame_it_is_about_and_the_source_picture_is_none() {
+        assert_eq!(Error::LipsOutside("A".into()).frame(), Some("A"));
+        assert_eq!(Error::FrameSize("blink".into()).frame(), Some("blink"));
+        assert_eq!(Error::NoFace("O".into()).frame(), Some("O"));
+        assert_eq!(Error::NoFace(SOURCE_PICTURE.into()).frame(), None);
+        assert_eq!(Error::FaceTooSmall.frame(), None);
+        assert_eq!(Error::Io(io::ErrorKind::NotFound).frame(), None);
     }
 }

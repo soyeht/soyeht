@@ -4,7 +4,8 @@
 use super::kind_named;
 use crate::agents::mcp::sibling_executable;
 use crate::avatar_builder::{
-    AvatarBuilder, BuildJob, BuildReport, Built, ModelState, ModelsRead, Step,
+    AvatarBuilder, BuildError, BuildJob, BuildReport, Built, Framed, FramesJob, Installed,
+    ModelState, ModelsRead, Step,
 };
 use serde_json::Value;
 use soyeht_platform::{fs::read_regular_under, log};
@@ -15,7 +16,7 @@ use std::{
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long a build may run before it is ended; it takes seconds, so this is a stuck one.
@@ -38,6 +39,10 @@ pub(crate) struct CliBuilder {
     deadline: Duration,
     /// How long an install of the runtime and the models may run.
     install_deadline: Duration,
+    /// Where `soyeht` is when it is not next to the engine (a test), which makes the frames.
+    pub(super) frames_program: Option<PathBuf>,
+    /// How long one edit of the image provider may take.
+    pub(super) frame_deadline: Duration,
 }
 
 impl Default for CliBuilder {
@@ -46,20 +51,35 @@ impl Default for CliBuilder {
             program: None,
             deadline: DEADLINE,
             install_deadline: INSTALL_DEADLINE,
+            frames_program: None,
+            frame_deadline: super::frames::FRAME_DEADLINE,
         }
     }
 }
 
-/// The program's file: `soyeht-avatar-build` in the folder of the engine's own executable.
-fn program() -> Option<PathBuf> {
-    match sibling_executable("soyeht-avatar-build") {
+/// The file of the program `name`, which the engine ships next to itself: `None` when it is not there.
+pub(super) fn program(name: &str) -> Option<PathBuf> {
+    match sibling_executable(name) {
         Ok(path) if path.is_file() => Some(path),
         Ok(_) => None,
         Err(error) => {
-            log::failure("engine.avatar_build_program_unknown", &error);
+            log::failure("engine.avatar_program_unknown", &error);
             None
         }
     }
+}
+
+/// How long a program may run: `deadline`, or what is left of the job's own time when that is less.
+/// A job whose time is over runs nothing and is `timed_out`.
+pub(super) fn within(
+    deadline: Duration,
+    ends_at: Instant,
+) -> std::result::Result<Duration, &'static str> {
+    let left = ends_at.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err("timed_out");
+    }
+    Ok(deadline.min(left))
 }
 
 /// The step the progress file holds, when it holds one: the program writes it whole, in one rename.
@@ -83,14 +103,21 @@ fn step_of(file: &Path) -> Option<Step> {
         })
 }
 
-/// The kind in the last line of standard error that says one (`{"error": ..., "kind": ...}`).
-fn failure_kind(stderr: &[u8]) -> &'static str {
-    String::from_utf8_lossy(stderr)
+/// The kind, and the frame it is about, in the last line of standard error that says one
+/// (`{"error": ..., "kind": ..., "frame": ...}`).
+fn failure_of(stderr: &[u8]) -> BuildError {
+    let line = String::from_utf8_lossy(stderr)
         .lines()
         .rev()
         .flat_map(serde_json::from_str::<Value>)
-        .find_map(|value| value["kind"].as_str().map(kind_named))
-        .unwrap_or("build_failed")
+        .find(|value| value["kind"].is_string());
+    let Some(line) = line else {
+        return "build_failed".into();
+    };
+    BuildError {
+        kind: kind_named(line["kind"].as_str().unwrap_or_default()),
+        frame: line["frame"].as_str().map(str::to_owned),
+    }
 }
 
 fn report_of(stdout: &[u8]) -> Option<BuildReport> {
@@ -159,16 +186,33 @@ fn watch(file: &Path, stop: &AtomicBool, step: &(dyn Fn(Step) + Sync)) {
     look();
 }
 
+/// `program --data-dir DATA avatar WORDS`, which the engine's frame making asks of the `soyeht`
+/// command line: the command is made here, beside the bounded runner that runs it, and run as
+/// `run_program` runs every program.
+pub(super) fn run_avatar_words<T>(
+    program: PathBuf,
+    data: &Path,
+    words: &[&str],
+    limits: Limits,
+    what: &str,
+    read: impl FnOnce(&[u8]) -> Option<T>,
+) -> std::result::Result<T, BuildError> {
+    let mut command = Command::new(program);
+    command.arg("--data-dir").arg(data).arg("avatar");
+    command.args(words);
+    run_program(command, limits, None, what, read)
+}
+
 /// Runs the program on this thread, which is the one the bounded runner checks, with a thread beside
 /// it that reads the steps from `progress_file` (when there is one), and turns how it ended into
-/// what `read` makes of its output or the stable kind of the failure. `what` names the job in the log.
-fn run_program<T>(
+/// what `read` makes of its output or why it failed. `what` names the job in the log.
+pub(super) fn run_program<T>(
     command: Command,
     limits: Limits,
     watched: Option<(&Path, &(dyn Fn(Step) + Sync))>,
     what: &str,
     read: impl FnOnce(&[u8]) -> Option<T>,
-) -> std::result::Result<T, &'static str> {
+) -> std::result::Result<T, BuildError> {
     let stop = AtomicBool::new(false);
     let ran = thread::scope(|scope| {
         let watcher = watched.map(|(file, step)| scope.spawn(|| watch(file, &stop, step)));
@@ -184,13 +228,13 @@ fn run_program<T>(
     match ran {
         Ok(output) if output.success() => read(&output.stdout).ok_or_else(|| {
             log::event("engine.avatar_report_unreadable", &[("job", what)]);
-            "build_failed"
+            "build_failed".into()
         }),
-        Ok(output) => Err(failure_kind(&output.stderr)),
-        Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out"),
+        Ok(output) => Err(failure_of(&output.stderr)),
+        Err(soyeht_process::Error::TimedOut { .. }) => Err("timed_out".into()),
         Err(error) => {
             log::failure("engine.avatar_program_failed", &error);
-            Err("build_failed")
+            Err("build_failed".into())
         }
     }
 }
@@ -205,7 +249,7 @@ impl AvatarBuilder for CliBuilder {
             &job.out,
             &job.progress_file,
         ));
-        let limits = Limits::new(self.deadline, REPORT_BYTES);
+        let limits = Limits::new(within(self.deadline, job.ends_at)?, REPORT_BYTES);
         let watched = Some((job.progress_file.as_path(), step));
         run_program(command, limits, watched, "build", report_of)
     }
@@ -217,7 +261,15 @@ impl AvatarBuilder for CliBuilder {
             .arg(data)
             .args(["models", "status"]);
         let limits = Limits::new(STATUS_DEADLINE, REPORT_BYTES);
-        run_program(command, limits, None, "models", models_of)
+        run_program(command, limits, None, "models", models_of).map_err(|error| error.kind)
+    }
+
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Framed {
+        self.frames(job, step)
+    }
+
+    fn remake_frame(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
+        self.remake(job, frame, attempt)
     }
 
     fn install_models(
@@ -240,6 +292,7 @@ impl AvatarBuilder for CliBuilder {
             "install",
             models_of,
         )
+        .map_err(|error| error.kind)
     }
 }
 
@@ -247,7 +300,7 @@ impl CliBuilder {
     fn program_file(&self) -> std::result::Result<PathBuf, &'static str> {
         self.program
             .clone()
-            .or_else(program)
+            .or_else(|| program("soyeht-avatar-build"))
             .ok_or("build_program_missing")
     }
 }
@@ -268,15 +321,13 @@ mod tests {
             program: Some(path),
             deadline: Duration::from_secs(60),
             install_deadline: Duration::from_secs(60),
+            frames_program: None,
+            frame_deadline: Duration::from_secs(60),
         }
     }
 
-    /// A folder of its own, removed when the test ends.
     fn scratch() -> crate::test_paths::Folder {
-        let path =
-            std::env::temp_dir().join(format!("soyeht-cli-builder-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap();
-        crate::test_paths::Folder::new(path)
+        crate::test_paths::scratch_folder("cli-builder")
     }
 
     fn job(folder: &Path) -> BuildJob {
@@ -286,11 +337,15 @@ mod tests {
             frames: folder.to_owned(),
             out: folder.join("out"),
             progress_file: folder.join("progress.json"),
+            ends_at: Instant::now() + Duration::from_secs(60),
         }
     }
 
     fn failed_with(builder: &CliBuilder, folder: &Path) -> Option<&'static str> {
-        builder.build(&job(folder), &|_| ()).err()
+        builder
+            .build(&job(folder), &|_| ())
+            .err()
+            .map(|error| error.kind)
     }
 
     #[cfg(unix)]
@@ -391,6 +446,8 @@ mod tests {
             program: Some(folder.join("not-there")),
             deadline: DEADLINE,
             install_deadline: INSTALL_DEADLINE,
+            frames_program: None,
+            frame_deadline: crate::avatars::build::frames::FRAME_DEADLINE,
         };
         assert_eq!(failed_with(&broken, &folder), Some("build_failed"));
     }
@@ -487,5 +544,23 @@ mod tests {
             slow.install_models(&folder, &progress, &|_| ()),
             Err("timed_out")
         );
+    }
+
+    #[test]
+    fn the_kind_and_the_frame_come_from_the_last_line_of_errors_that_says_a_kind() {
+        let said = |text: &str| failure_of(text.as_bytes());
+        let both = said("noise\n{\"error\":\"x\",\"kind\":\"lips_outside\",\"frame\":\"A\"}\n");
+        assert_eq!(
+            (both.kind, both.frame.as_deref()),
+            ("lips_outside", Some("A"))
+        );
+        let only_kind = said("{\"error\":\"x\",\"kind\":\"face_too_small\"}\nmore noise\n");
+        assert_eq!((only_kind.kind, only_kind.frame), ("face_too_small", None));
+        // A word that is not a kind is the generic one, and no line at all is too.
+        assert_eq!(
+            said("{\"kind\":\"nope\",\"frame\":\"A\"}").kind,
+            "build_failed"
+        );
+        assert_eq!(said("no json here").kind, "build_failed");
     }
 }

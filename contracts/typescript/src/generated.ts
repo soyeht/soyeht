@@ -3929,6 +3929,14 @@ export interface AvatarModelsInstallParams {
 
 }
 
+export interface AvatarFramesGenerateParams {
+  "avatarId": Id;
+  "providerId": string;
+  "endpoint"?: string;
+  "model"?: string;
+  "idempotencyKey": Id;
+}
+
 export interface AvatarModelsProgressEvent {
   "stage": string;
   "done": number;
@@ -4103,6 +4111,7 @@ export interface Methods {
   "avatar.package.read": { params: AvatarPackageReadParams; result: AvatarPackageReadResult };
   "avatar.models.status": { params: AvatarModelsStatusParams; result: AvatarModelsStatus };
   "avatar.models.install": { params: AvatarModelsInstallParams; result: AvatarModelsStatus };
+  "avatar.frames.generate": { params: AvatarFramesGenerateParams; result: AvatarBuildResult };
 }
 
 export interface Events {

@@ -8578,6 +8578,21 @@ public struct AvatarModelsInstallParams: Codable, Sendable {
     }
 }
 
+public struct AvatarFramesGenerateParams: Codable, Sendable {
+    public var `avatarId`: Id
+    public var `providerId`: String
+    public var `endpoint`: String?
+    public var `model`: String?
+    public var `idempotencyKey`: Id
+    public init(`avatarId`: Id, `providerId`: String, `endpoint`: String? = nil, `model`: String? = nil, `idempotencyKey`: Id) {
+        self.`avatarId` = `avatarId`
+        self.`providerId` = `providerId`
+        self.`endpoint` = `endpoint`
+        self.`model` = `model`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
 public struct AvatarModelsProgressEvent: Codable, Sendable {
     public var `stage`: String
     public var `done`: UInt32
@@ -8757,6 +8772,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case avatarPackageRead = "avatar.package.read"
     case avatarModelsStatus = "avatar.models.status"
     case avatarModelsInstall = "avatar.models.install"
+    case avatarFramesGenerate = "avatar.frames.generate"
 }
 
 public enum EventName: String, Codable, Sendable, CaseIterable {

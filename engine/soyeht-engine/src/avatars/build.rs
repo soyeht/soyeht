@@ -21,7 +21,7 @@
 
 use super::{avatar_directory, changed, engine_change, stored_avatar};
 use crate::{
-    avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step},
+    avatar_builder::{AvatarBuilder, BuildJob, BuildReport, FramesJob, Step},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -32,18 +32,22 @@ use serde_json::Value;
 use soyeht_platform::fs::{read_regular_range_under, read_regular_under};
 use soyeht_protocol::{
     AttachmentRef, AvatarBuild, AvatarBuildParams, AvatarBuildProgressEvent, AvatarBuildResult,
-    AvatarPackageReadParams, AvatarPackageReadResult, avatar_build, event, limits, method,
+    AvatarFramesGenerateParams, AvatarPackageReadParams, AvatarPackageReadResult, avatar_build,
+    event, limits, method,
 };
 use soyeht_store::avatars as library;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 use uuid::Uuid;
 
 const PACKAGE: &str = "package";
 const BUILDING: &str = "package.building";
+/// The folder the frames of a build are made in, which is removed when the build ends.
+const FRAMES: &str = "frames.building";
 /// The progress file of a build is `build-progress-<id>.json`, with the id of the build, so a program
 /// that outlived its build writes to a file no later build reads.
 const PROGRESS_PREFIX: &str = "build-progress-";
@@ -61,6 +65,8 @@ pub(crate) fn kind_named(word: &str) -> &'static str {
 }
 
 mod cli;
+pub(super) mod frames;
+pub(crate) mod retry;
 pub(crate) use cli::CliBuilder;
 
 fn building() -> AvatarBuild {
@@ -101,15 +107,6 @@ pub(crate) fn is_building(avatar: &soyeht_protocol::Avatar) -> bool {
 /// `avatar.build`: starts the build of the avatar's package from a folder of frames.
 pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
     let request: AvatarBuildParams = model::typed_params(params)?;
-    let avatar = stored_avatar(core, &request.avatar_id)?;
-    // One build at a time: it is CPU work of seconds, and a second would only slow the first.
-    if library::list(&core.store)
-        .map_err(errors::storage)?
-        .iter()
-        .any(is_building)
-    {
-        return Err(errors::pane_busy("A build is already running"));
-    }
     let frames = PathBuf::from(&request.frames_folder);
     if !frames.is_absolute() {
         return Err(errors::invalid("The frames folder is an absolute path"));
@@ -118,12 +115,81 @@ pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) ->
         Ok(path) if path.is_dir() => path,
         _ => return Err(errors::invalid("The frames folder is not a folder")),
     };
+    begin(
+        core,
+        connection,
+        method::AVATAR_BUILD,
+        params,
+        &request.avatar_id,
+        Frames::Folder(frames),
+    )
+}
+
+/// `avatar.frames.generate`: makes the frames of the avatar's package from its source picture with an
+/// image provider of the catalogue, then builds the package from them.
+pub(crate) fn avatar_frames_generate(
+    core: &mut Core,
+    connection: &str,
+    params: &Value,
+) -> Result<Value> {
+    let request: AvatarFramesGenerateParams = model::typed_params(params)?;
+    let made = Frames::Made {
+        provider: request.provider_id,
+        endpoint: request.endpoint,
+        model: request.model,
+        seed_key: request.idempotency_key,
+    };
+    begin(
+        core,
+        connection,
+        method::AVATAR_FRAMES_GENERATE,
+        params,
+        &request.avatar_id,
+        made,
+    )
+}
+
+/// What the job answers: the report of the package it built, or the stable kind it failed with.
+type Finished = std::result::Result<BuildReport, &'static str>;
+
+/// Where the frames of a build come from.
+enum Frames {
+    /// A folder of the engine's computer that holds them.
+    Folder(PathBuf),
+    /// The image provider edits the source picture to make them.
+    Made {
+        provider: String,
+        endpoint: Option<String>,
+        model: Option<String>,
+        /// What the seeds of the pictures are made from: the request's idempotency key.
+        seed_key: String,
+    },
+}
+
+/// Records the build as running, tells the clients, and starts the job.
+fn begin(
+    core: &mut Core,
+    connection: &str,
+    called: &str,
+    params: &Value,
+    avatar_id: &str,
+    frames: Frames,
+) -> Result<Value> {
+    let avatar = stored_avatar(core, avatar_id)?;
+    // One build at a time: it is CPU work of seconds, and a second would only slow the first.
+    if library::list(&core.store)
+        .map_err(errors::storage)?
+        .iter()
+        .any(is_building)
+    {
+        return Err(errors::pane_busy("A build is already running"));
+    }
     let started = changed_with(&avatar, building());
     let result = model::to_value(&AvatarBuildResult {
         avatar: started.clone(),
     })?;
     let event = changed(&started)?;
-    core.mutate(connection, method::AVATAR_BUILD, params, |tx| {
+    core.mutate(connection, called, params, |tx| {
         library::set_build_in(tx, &started.avatar_id, &building())?;
         Ok((result.clone(), vec![event]))
     })?;
@@ -144,10 +210,34 @@ fn job_key(avatar_id: &str) -> String {
 }
 
 /// Starts the job that builds. A job that cannot start fails the build at once.
-fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
+fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
     let directory = avatar_directory(core, avatar_id);
     let id = Uuid::new_v4();
+    let ends_at = Instant::now() + retry::JOB_DEADLINE;
+    let (frames, made) = match frames {
+        Frames::Folder(folder) => (folder, None),
+        Frames::Made {
+            provider,
+            endpoint,
+            model,
+            seed_key,
+        } => {
+            let out = directory.join(format!("{FRAMES}-{}", Uuid::new_v4()));
+            let job = FramesJob {
+                ends_at,
+                seed_key,
+                data: core.directory.clone(),
+                source: directory.join(super::SOURCE_FILE),
+                out: out.clone(),
+                provider,
+                endpoint,
+                model,
+            };
+            (out, Some(job))
+        }
+    };
     let job = BuildJob {
+        ends_at,
         data: core.directory.clone(),
         source: directory.join(super::SOURCE_FILE),
         frames,
@@ -172,7 +262,15 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
     core.background.run_alone(&key);
     let started = core.spawn_background(
         key,
-        move || Ok(run(builder.as_ref(), &job, &directory, &worker_id, &posts)),
+        move || {
+            Ok(run(
+                builder.as_ref(),
+                (&job, made.as_ref()),
+                &directory,
+                &worker_id,
+                &posts,
+            ))
+        },
         move |core, finished| {
             let build = match finished {
                 Ok(Ok(report)) => AvatarBuild {
@@ -210,11 +308,11 @@ fn record(core: &mut Core, avatar_id: &str, build: AvatarBuild) {
 /// package into place.
 fn run(
     builder: &dyn AvatarBuilder,
-    job: &BuildJob,
+    (job, made): (&BuildJob, Option<&FramesJob>),
     directory: &Path,
     avatar_id: &str,
     posts: &crate::offload::Posts,
-) -> crate::avatar_builder::Built {
+) -> Finished {
     // The package of an earlier build goes at once: the state says `building`, and a build that
     // fails leaves none. So does the folder an earlier build left when the engine stopped.
     remove(&directory.join(PACKAGE));
@@ -240,7 +338,12 @@ fn run(
             Ok(())
         });
     };
-    let outcome = builder.build(job, &post);
+    // The frames are made first when the build asked for them, and are not kept: they are only what
+    // the package is built from.
+    let outcome = retry::produce(builder, job, made, &post);
+    if made.is_some() {
+        remove(&job.frames);
+    }
     remove(&job.progress_file);
     let report = match outcome {
         Ok(report) => report,
@@ -279,7 +382,11 @@ fn sweep(directory: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.trim_start_matches('.').starts_with(BUILDING) || name.starts_with(PROGRESS_PREFIX) {
+        let unfinished = name.trim_start_matches('.');
+        if unfinished.starts_with(BUILDING)
+            || unfinished.starts_with(FRAMES)
+            || name.starts_with(PROGRESS_PREFIX)
+        {
             remove(&entry.path());
         }
     }
