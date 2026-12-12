@@ -39,6 +39,7 @@ const SOURCE_FILE: &str = "source.png";
 const CREATABLE_KINDS: [&str; 2] = ["uploaded", "generated"];
 
 pub(crate) mod build;
+pub(crate) mod models;
 mod pane;
 mod providers;
 pub(crate) use build::interrupt_builds;
@@ -61,6 +62,8 @@ pub(crate) fn handles(method: &str) -> bool {
             | method::AVATAR_ASSIGN
             | method::AVATAR_BUILD
             | method::AVATAR_PACKAGE_READ
+            | method::AVATAR_MODELS_STATUS
+            | method::AVATAR_MODELS_INSTALL
     ) || providers::handles(method)
 }
 
@@ -153,6 +156,8 @@ pub(crate) fn avatar_request(
         method::AVATAR_ASSIGN => return avatar_assign(core, connection, params),
         method::AVATAR_BUILD => build::avatar_build(core, connection, params)?,
         method::AVATAR_PACKAGE_READ => return build::package_read(core, params),
+        method::AVATAR_MODELS_STATUS => return models::avatar_models_status(core),
+        method::AVATAR_MODELS_INSTALL => return models::avatar_models_install(core),
         method if providers::handles(method) => return providers::request(core, method, params),
         _ => return Err(errors::internal("Method is not an avatar method")),
     };

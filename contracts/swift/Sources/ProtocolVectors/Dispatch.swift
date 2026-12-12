@@ -183,6 +183,9 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "AgentProblemKind": return try codec(SoyehtProtocol.AgentProblemKind.self, data)
         case "AgentReportProblemParams": return try codec(SoyehtProtocol.AgentReportProblemParams.self, data)
         case "AgentReportProblemResult": return try codec(SoyehtProtocol.AgentReportProblemResult.self, data)
+        case "ChiefPaneMode": return try codec(SoyehtProtocol.ChiefPaneMode.self, data)
+        case "AgentPaneOpenParams": return try codec(SoyehtProtocol.AgentPaneOpenParams.self, data)
+        case "AgentPaneOpenResult": return try codec(SoyehtProtocol.AgentPaneOpenResult.self, data)
         case "PermissionOption": return try codec(SoyehtProtocol.PermissionOption.self, data)
         case "PermissionFileChange": return try codec(SoyehtProtocol.PermissionFileChange.self, data)
         case "PermissionToolArgument": return try codec(SoyehtProtocol.PermissionToolArgument.self, data)
@@ -640,6 +643,11 @@ func roundtrip(_ name: String, _ data: Data) throws -> Data {
         case "AvatarPackageReadParams": return try codec(SoyehtProtocol.AvatarPackageReadParams.self, data)
         case "AvatarPackageReadResult": return try codec(SoyehtProtocol.AvatarPackageReadResult.self, data)
         case "AvatarBuildProgressEvent": return try codec(SoyehtProtocol.AvatarBuildProgressEvent.self, data)
+        case "AvatarModel": return try codec(SoyehtProtocol.AvatarModel.self, data)
+        case "AvatarModelsStatus": return try codec(SoyehtProtocol.AvatarModelsStatus.self, data)
+        case "AvatarModelsStatusParams": return try codec(SoyehtProtocol.AvatarModelsStatusParams.self, data)
+        case "AvatarModelsInstallParams": return try codec(SoyehtProtocol.AvatarModelsInstallParams.self, data)
+        case "AvatarModelsProgressEvent": return try codec(SoyehtProtocol.AvatarModelsProgressEvent.self, data)
     default: throw NSError(domain: "Unknown schema", code: 1)
     }
 }

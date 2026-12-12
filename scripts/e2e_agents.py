@@ -302,6 +302,24 @@ def describe_pane(current, before):
             f"state {current['state']!r}, phrase {current['phrase']!r}")
 
 
+def continued(services, client, pane, before):
+    """Whether a pane whose session was lost has a new session, said so, and has settled after the
+    turn that carried its latest messages. The turn may end before or after the first look: only
+    what the pane and its events hold decides, so no order of arrival matters."""
+    current = client.pane(pane)
+    return (current["generation"] > before["generation"] and current["state"] == "idle"
+            and current["agent"].get("sessionId") not in (None, before["agent"]["sessionId"])
+            and bool(events(services, "pane.session_lost", pane))
+            and any(str(event.get("promptId", "")).startswith("continuation:")
+                    for event in events(services, "pane.turn_ended", pane)))
+
+
+def describe_continuation(services, client, pane, before):
+    return (describe_pane(client.pane(pane), before)
+            + f", session lost events {len(events(services, 'pane.session_lost', pane))}"
+            + f", turns ended {[event.get('promptId') for event in events(services, 'pane.turn_ended', pane)]}")
+
+
 def acceptance_supervisor_loss(services, client, workspace, pane, results):
     without = open_agent(client, workspace, "no-load")
     turn(services, client, without, "no resume history")
@@ -309,12 +327,22 @@ def acceptance_supervisor_loss(services, client, workspace, pane, results):
     preserved = [(item["role"], item["text"]) for item in transcript(client, pane)
                  if item["kind"] == "message"]
     services.launcher.crash("ptyd")
-    for key in (pane, without):
-        until(lambda key=key: replaced(client.pane(key), old[key]),
-              lambda key=key: "supervisor replacement was not reconciled: " + describe_pane(client.pane(key), old[key]))
+    until(lambda: replaced(client.pane(pane), old[pane]),
+          lambda: "supervisor replacement was not reconciled: " + describe_pane(client.pane(pane), old[pane]))
+    until(lambda: continued(services, client, without, old[without]),
+          lambda: "lost session was not continued: " + describe_continuation(services, client, without, old[without]))
     require(client.pane(pane)["agent"]["sessionId"] == old[pane]["agent"]["sessionId"], "supported load lost native session")
-    require(client.pane(without)["agent"]["sessionId"] != old[without]["agent"]["sessionId"], "unsupported load reused a lost session")
-    require(events(services, "pane.session_lost", without), "unsupported load was silent")
+    require(not events(services, "pane.session_lost", pane), "supported load reported a lost session")
+    require(not any(str(event.get("promptId", "")).startswith("continuation:")
+                    for event in events(services, "pane.turn_ended", pane)), "supported load ran a continuation package")
+    lost = events(services, "pane.session_lost", without)
+    require(lost and lost[-1]["recovery"] == "new_session", "unsupported load was silent")
+    # The package ran as the new session's first turn, and the person sees the handover marker in
+    # its place, never the package as something they said.
+    items = transcript(client, without)
+    require(any(item["kind"] == "handover" for item in items), "continuation did not show the handover marker")
+    require(not any(item["role"] == "user" and "[last messages]" in item["text"] for item in items),
+            "continuation package appeared as the person's text")
     restored = [(item["role"], item["text"]) for item in transcript(client, pane)
                 if item["kind"] == "message"]
     require(restored == preserved, f"native replay changed conversation messages: expected {preserved!r}; received {restored!r}")
@@ -359,6 +387,29 @@ def acceptance_login(services, client, workspace, results):
     results.append({"acceptance": 10, "name": "native_login_terminal", "passed": True})
 
 
+def acceptance_chief_opens_panes(services, client, workspace, results):
+    """A chief opens a terminal and an editor of its own workspace, and its client sees both."""
+    chief = open_agent(client, workspace, "test")
+    turn(services, client, chief, "ready")
+    client.mutate("pane.role.set", paneId=chief, role="chief")
+    until(lambda: client.pane(chief)["agent"].get("role") == "chief" and client.pane(chief)["state"] == "idle"
+          and client.pane(chief)["agent"].get("sessionId"), "the chief did not come back idle")
+    (services.data / "chief-notes.md").write_text("# Notes\n")
+    for instruction, mode in [("open-pane:terminal", "terminal"), ("open-pane:editor:chief-notes.md", "editor")]:
+        prompt = turn(services, client, chief, instruction)
+        said = assistant_text(turn_items(client, chief, prompt))
+        require(said.startswith("Opened pane "), f"the chief could not open a {mode} pane: {said}")
+        opened = said.removeprefix("Opened pane ").strip()
+        created = until(lambda: next((event for event in events(services, "pane.created")
+                                      if event["pane"]["paneId"] == opened), None),
+                        f"no pane.created for the {mode} pane the chief opened")
+        require(created["pane"]["mode"] == mode and created["pane"]["workspaceId"] == workspace
+                and created["actor"]["role"] == "chief" and created["actor"]["paneId"] == chief,
+                f"the {mode} pane is not attributed to the chief in its workspace: {created}")
+        require(client.pane(opened)["workspaceId"] == workspace, f"the client does not see the {mode} pane")
+    results.append({"acceptance": 11, "name": "chief_opens_panes_in_its_workspace", "passed": True})
+
+
 def acceptances(services, results):
     entries, registry = harness_registry(services)
     client = services.client("first")
@@ -374,6 +425,7 @@ def acceptances(services, results):
     acceptance_supervisor_loss(services, client, workspace, pane, results)
     acceptance_probe_cache(services, client, workspace, entries, registry, results)
     acceptance_login(services, client, workspace, results)
+    acceptance_chief_opens_panes(services, client, workspace, results)
 
 
 def main():
@@ -383,7 +435,7 @@ def main():
                      "build workspace binaries before running agent acceptances")
     services = AgentServices(binaries)
     run_suite(services, lambda: services.install_fake_acp(binaries),
-              lambda results: acceptances(services, results), 10, args.report)
+              lambda results: acceptances(services, results), 11, args.report)
 
 
 if __name__ == "__main__":

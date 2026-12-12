@@ -4774,6 +4774,56 @@
     }
   },
   {
+    "name": "ChiefPaneMode",
+    "type": "ChiefPaneMode",
+    "value": "editor"
+  },
+  {
+    "name": "AgentPaneOpenParams",
+    "type": "AgentPaneOpenParams",
+    "value": {
+      "mode": "agent",
+      "name": "Reviewer",
+      "harness": "claude-code",
+      "model": "sonnet",
+      "effort": "high",
+      "permissionMode": "plan",
+      "idempotencyKey": "00000000-0000-4000-8000-000000000002"
+    }
+  },
+  {
+    "name": "AgentPaneOpenResult",
+    "type": "AgentPaneOpenResult",
+    "value": {
+      "paneId": "00000000-0000-4000-8000-000000000003"
+    }
+  },
+  {
+    "name": "request:agent.pane.open",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "agent.pane.open",
+      "params": {
+        "mode": "editor",
+        "path": "README.md",
+        "idempotencyKey": "00000000-0000-4000-8000-000000000002"
+      }
+    }
+  },
+  {
+    "name": "response:agent.pane.open",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {
+        "paneId": "00000000-0000-4000-8000-000000000003"
+      }
+    }
+  },
+  {
     "name": "request:pane.queue.list",
     "type": "RequestEnvelope",
     "value": {
@@ -14249,6 +14299,18 @@
   {"name": "request:avatar.package.read", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "avatar-package-read-1", "method": "avatar.package.read", "params": {"avatarId": "00000000-0000-4000-8000-000000000001", "packageHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "path": "base.png", "offset": "0", "length": "262144"}}},
   {"name": "response:avatar.package.read", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "avatar-package-read-1", "result": {"avatarId": "00000000-0000-4000-8000-000000000001", "packageHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "path": "base.png", "offset": "0", "size": "1344465", "data": {"attachmentId": "00000000-0000-4000-8000-000000000003", "mimeType": "image/png", "name": "base.png", "bytes": "262144"}}}},
   {"name": "event:avatar.build.progress", "type": "NotificationEnvelope", "value": {"jsonrpc": "2.0", "method": "avatar.build.progress", "params": {"avatarId": "00000000-0000-4000-8000-000000000001", "stage": "frame", "done": 4, "total": 28}}},
+  {"name": "request:avatar.models.status", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "avatar-models-status-1", "method": "avatar.models.status", "params": {}}},
+  {"name": "response:avatar.models.status", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "avatar-models-status-1", "result": {"models": [{"id": "onnxruntime", "bytes": "16755432", "installed": true}, {"id": "face-detector", "bytes": "418475", "installed": true}, {"id": "face-landmarker", "bytes": "4921016", "installed": false}], "installing": false}}},
+  {"name": "request:avatar.models.install", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "avatar-models-install-1", "method": "avatar.models.install", "params": {}}},
+  {"name": "response:avatar.models.install", "type": "SuccessEnvelope", "value": {"jsonrpc": "2.0", "id": "avatar-models-install-1", "result": {"models": [{"id": "onnxruntime", "bytes": "16755432", "installed": true}, {"id": "face-detector", "bytes": "418475", "installed": false}, {"id": "face-landmarker", "bytes": "4921016", "installed": false}], "installing": true}}},
+  {"name": "event:avatar.models.changed", "type": "NotificationEnvelope", "value": {"jsonrpc": "2.0", "method": "avatar.models.changed", "params": {"models": [{"id": "onnxruntime", "bytes": "16755432", "installed": true}, {"id": "face-detector", "bytes": "418475", "installed": true}, {"id": "face-landmarker", "bytes": "4921016", "installed": false}], "installing": false}}},
+  {"name": "event:avatar.models.progress", "type": "NotificationEnvelope", "value": {"jsonrpc": "2.0", "method": "avatar.models.progress", "params": {"stage": "face-detector", "done": 1, "total": 3}}},
+  {"name": "AvatarModel", "type": "AvatarModel", "value": {"id": "face-detector", "bytes": "418475", "installed": false}},
+  {"name": "AvatarModel-unsupported", "type": "AvatarModel", "value": {"id": "onnxruntime", "installed": false, "reason": "unsupported"}},
+  {"name": "AvatarModelsStatusParams", "type": "AvatarModelsStatusParams", "value": {}},
+  {"name": "AvatarModelsInstallParams", "type": "AvatarModelsInstallParams", "value": {}},
+  {"name": "AvatarModelsProgressEvent", "type": "AvatarModelsProgressEvent", "value": {"stage": "face-detector", "done": 1, "total": 3}},
+  {"name": "AvatarModelsStatus-failed", "type": "AvatarModelsStatus", "value": {"models": [{"id": "onnxruntime", "installed": false, "reason": "unsupported"}], "installing": false, "failure": "unsupported"}},
   {"name": "ProjectFolderCreateParams", "type": "ProjectFolderCreateParams", "value": {"name": "Spanish reading", "idempotencyKey": "00000000-0000-4000-8000-000000000001"}},
   {"name": "ProjectFolderCreateResult", "type": "ProjectFolderCreateResult", "value": {"path": "/data/projects/spanish-reading"}},
   {"name": "request:project.folder.create", "type": "RequestEnvelope", "value": {"jsonrpc": "2.0", "id": "project-folder-create-1", "method": "project.folder.create", "params": {"name": "Spanish reading", "idempotencyKey": "00000000-0000-4000-8000-000000000001"}}},

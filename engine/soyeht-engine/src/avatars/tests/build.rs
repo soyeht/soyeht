@@ -3,7 +3,7 @@
 
 use super::*;
 
-use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, Step};
+use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, ModelState, Step};
 use soyeht_protocol::AvatarPackageFile;
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -17,6 +17,29 @@ enum Defect {
     NoDocument,
     TooManyFiles,
     WrongHash,
+}
+
+/// Holds a stand-in program until the test sends on the gate.
+pub(super) fn wait_at(gate: &Mutex<mpsc::Receiver<()>>) {
+    gate.lock()
+        .unwrap()
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+}
+
+/// A client that hears the events the engine publishes, as a watcher does.
+pub(super) fn watching(rig: &mut Rig) -> outbox::Receiver {
+    let (outbox, receiver) = outbox::channel();
+    let watcher = rig.core.connect(true, true, outbox).unwrap();
+    rig.core
+        .dispatch(
+            &watcher,
+            json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+            "client":"watcher","clientVersion":"1","protocolVersion":1}}),
+        )
+        .unwrap();
+    rig.core.clients.get_mut(&watcher).unwrap().events = true;
+    receiver
 }
 
 /// A program that makes a package of two files, or fails with a kind, and reports steps.
@@ -49,10 +72,7 @@ impl AvatarBuilder for StandIn {
         };
         step(at(1));
         if let Some(gate) = &self.gate {
-            gate.lock()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(30))
-                .unwrap();
+            wait_at(gate);
         }
         step(at(2));
         assert!(job.frames.is_dir() && job.source.is_file());
@@ -107,6 +127,19 @@ impl AvatarBuilder for StandIn {
             ),
         };
         Ok(BuildReport { hash, files })
+    }
+
+    fn models(&self, _: &Path) -> std::result::Result<Vec<ModelState>, &'static str> {
+        Err("build_failed")
+    }
+
+    fn install_models(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &(dyn Fn(Step) + Sync),
+    ) -> std::result::Result<Vec<ModelState>, &'static str> {
+        Err("build_failed")
     }
 }
 
@@ -415,7 +448,7 @@ fn only_one_build_runs_at_a_time() {
 }
 
 /// Frames the watcher was sent since the last call, as `(method, detail)`.
-async fn heard(receiver: &mut outbox::Receiver) -> Vec<(String, Value)> {
+pub(super) async fn heard(receiver: &mut outbox::Receiver) -> Vec<(String, Value)> {
     let mut found = Vec::new();
     while let Ok(Ok(Some(packet))) =
         tokio::time::timeout(std::time::Duration::from_millis(20), receiver.next()).await
@@ -437,16 +470,7 @@ async fn a_build_runs_on_its_own_thread_and_its_steps_arrive_before_its_end() {
     let mut rig = Rig::new();
     rig.core.background = crate::offload::Background::default();
     let avatar = rig.avatar("Sabio").avatar_id;
-    let (outbox, mut receiver) = outbox::channel();
-    let watcher = rig.core.connect(true, true, outbox).unwrap();
-    rig.core
-        .dispatch(
-            &watcher,
-            json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
-            "client":"watcher","clientVersion":"1","protocolVersion":1}}),
-        )
-        .unwrap();
-    rig.core.clients.get_mut(&watcher).unwrap().events = true;
+    let mut receiver = watching(&mut rig);
     let (release, gate) = mpsc::channel();
     let mut stand_in = StandIn::new(None, vec![4; 10]);
     stand_in.gate = Some(Mutex::new(gate));

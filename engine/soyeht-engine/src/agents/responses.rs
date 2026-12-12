@@ -1,5 +1,6 @@
 use super::{
     Changes,
+    handover::{self, Carried},
     harness_sign_in::{self, SignInChange},
     native_error, prompt_errors,
     purpose::{ProbeStep, Purpose},
@@ -136,9 +137,9 @@ fn finish_configuration(
     let confirmation = native_result
         .map_err(|error| {
             if error.code == -32602 {
-                errors::invalid(error.cause())
+                errors::invalid(errors::adapter_cause(&error))
             } else {
-                errors::harness_unavailable(error.cause())
+                errors::adapter_failure(&error)
             }
         })
         .and_then(|value| {
@@ -247,7 +248,7 @@ fn initialize_response(
     changes: &mut Changes,
     result: NativeResult,
 ) -> Result<()> {
-    let value = result.map_err(|error| errors::harness_unavailable(error.cause()))?;
+    let value = result.map_err(|error| errors::adapter_failure(&error))?;
     let info = Initialization::parse(&value).map_err(native_error)?;
     state.fingerprint = fingerprint(state, &info.version)?;
     // A process that has not authenticated yet cannot open the session the person's
@@ -345,7 +346,7 @@ fn probe_new_response(
         Err(error) if soyeht_acp::rpc::is_auth_required(&error) => {
             needs_login(state, saved, changes)
         }
-        Err(error) => Err(errors::harness_unavailable(error.cause())),
+        Err(error) => Err(errors::adapter_failure(&error)),
     }
 }
 
@@ -482,7 +483,14 @@ pub(crate) fn session_response(
             needs_login(state, saved, changes)
         }
         Err(error) if *purpose == Purpose::Load && soyeht_acp::rpc::is_session_missing(&error) => {
-            session_lost(store, runtime, state, saved, changes, error.cause())
+            session_lost(
+                store,
+                runtime,
+                state,
+                saved,
+                changes,
+                errors::adapter_cause(&error),
+            )
         }
         Err(error) => {
             // The class of the failure, never its words, which can hold a path.
@@ -493,7 +501,7 @@ pub(crate) fn session_response(
                     ("code", &error.code.to_string()),
                 ],
             );
-            Err(errors::harness_unavailable(error.cause()))
+            Err(errors::adapter_failure(&error))
         }
     }
 }
@@ -561,6 +569,15 @@ fn session_opened(
     Ok(())
 }
 
+/// What the transcript says when a lost session is replaced and its pane had said something: the
+/// new session starts from the continuation package (contract 04 section 6).
+const LOST_CONTINUING: &str = "Native session lost; continuing with the latest messages";
+/// What it says when the pane had said nothing, so there was nothing to carry.
+const LOST_NEW_SESSION: &str = "Native session lost; opening a new session";
+/// What it says when the package could not be queued (the log says why).
+const LOST_NOT_CARRIED: &str =
+    "Native session lost; opening a new session, and the latest messages could not be carried";
+
 fn session_lost(
     store: &(impl StorePort + TaskStorePort),
     runtime: &Runtime<'_>,
@@ -574,7 +591,11 @@ fn session_lost(
     // The discarded replay may have reported subagents; none of them exist.
     super::subagents::forget_all(state);
     state.replay_role = None;
-    let text = "Native session lost; opening a new session without a continuation package";
+    let text = match handover::carry_latest_messages(store, runtime.timestamp, state, saved)? {
+        Carried::Package => LOST_CONTINUING,
+        Carried::Nothing => LOST_NEW_SESSION,
+        Carried::Failed => LOST_NOT_CARRIED,
+    };
     changes.events.push((
         event::PANE_SESSION_LOST.into(),
         json!({"paneId":saved.pane.pane_id,"reason":reason,"recovery":"new_session"}),

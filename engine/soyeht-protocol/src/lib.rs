@@ -24,6 +24,7 @@ pub mod service_report;
 pub mod setting;
 pub mod shared_text;
 pub mod snapshot;
+pub mod text;
 pub mod update;
 pub mod update_policy;
 pub mod validate;
