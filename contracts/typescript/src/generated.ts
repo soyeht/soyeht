@@ -920,6 +920,37 @@ export interface AgentMessageResult {
   "messageId"?: string;
 }
 
+export type AgentProblemKind = "tool_failed" | "limit_reached" | "instruction_unclear" | "environment_broken" | "other";
+
+export interface AgentReportProblemParams {
+  "kind": AgentProblemKind;
+  "text": string;
+  "idempotencyKey": Id;
+}
+
+export interface AgentReportProblemResult {
+  "attentionId": Id;
+  "message": string;
+}
+
+export type ChiefPaneMode = "agent" | "terminal" | "editor";
+
+export interface AgentPaneOpenParams {
+  "workspaceId"?: Id;
+  "mode": ChiefPaneMode;
+  "name"?: string;
+  "harness"?: Id;
+  "model"?: string;
+  "effort"?: string;
+  "permissionMode"?: Id;
+  "path"?: string;
+  "idempotencyKey": Id;
+}
+
+export interface AgentPaneOpenResult {
+  "paneId": Id;
+}
+
 export interface PermissionOption {
   "optionId": Id;
   "kind": PermissionOptionKind;
@@ -3877,6 +3908,33 @@ export interface AvatarBuildProgressEvent {
   "total": number;
 }
 
+export interface AvatarModel {
+  "id": string;
+  "bytes"?: Decimal;
+  "installed": boolean;
+  "reason"?: string;
+}
+
+export interface AvatarModelsStatus {
+  "models": Array<AvatarModel>;
+  "installing": boolean;
+  "failure"?: string;
+}
+
+export interface AvatarModelsStatusParams {
+
+}
+
+export interface AvatarModelsInstallParams {
+
+}
+
+export interface AvatarModelsProgressEvent {
+  "stage": string;
+  "done": number;
+  "total": number;
+}
+
 export interface Methods {
   "hello": { params: HelloParams; result: Welcome };
   "state.snapshot": { params: StateSnapshotParams; result: StateSnapshotResult };
@@ -3918,6 +3976,8 @@ export interface Methods {
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
+  "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };
+  "agent.pane.open": { params: AgentPaneOpenParams; result: AgentPaneOpenResult };
   "pane.queue.list": { params: PaneQueueListParams; result: PaneQueueListResult };
   "pane.queue.remove": { params: PaneQueueRemoveParams; result: PaneQueueRemoveResult };
   "pane.cancel": { params: PaneCancelParams; result: PaneCancelResult };
@@ -4041,6 +4101,8 @@ export interface Methods {
   "avatar.provider.key.set": { params: AvatarProviderKeySetParams; result: AvatarProviderKeyResult };
   "avatar.provider.key.clear": { params: AvatarProviderKeyClearParams; result: AvatarProviderKeyResult };
   "avatar.package.read": { params: AvatarPackageReadParams; result: AvatarPackageReadResult };
+  "avatar.models.status": { params: AvatarModelsStatusParams; result: AvatarModelsStatus };
+  "avatar.models.install": { params: AvatarModelsInstallParams; result: AvatarModelsStatus };
 }
 
 export interface Events {
@@ -4123,6 +4185,8 @@ export interface Events {
   "writing.changed": WritingChangedEvent;
   "avatar.changed": AvatarChangedEvent;
   "avatar.build.progress": AvatarBuildProgressEvent;
+  "avatar.models.changed": AvatarModelsStatus;
+  "avatar.models.progress": AvatarModelsProgressEvent;
 }
 export type EventName = keyof Events;
 export interface EventDescriptor {
@@ -4209,4 +4273,6 @@ export const eventRegistry = {
   "writing.changed": { paramsType: "WritingChangedEvent", durable: true },
   "avatar.changed": { paramsType: "AvatarChangedEvent", durable: true },
   "avatar.build.progress": { paramsType: "AvatarBuildProgressEvent", durable: false },
+  "avatar.models.changed": { paramsType: "AvatarModelsStatus", durable: false },
+  "avatar.models.progress": { paramsType: "AvatarModelsProgressEvent", durable: false },
 } as const satisfies Record<EventName, EventDescriptor>;

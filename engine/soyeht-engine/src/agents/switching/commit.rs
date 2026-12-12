@@ -210,79 +210,14 @@ impl Core {
         state: &State,
         next_name: &str,
     ) -> Result<Option<(String, Vec<String>)>> {
-        let page = self
-            .store
-            .agent_transcript(pane, None, limits::TRANSCRIPT_PAGE_MESSAGES)
-            .map_err(errors::storage)?;
-        let mut owned: Vec<(ContinuationRole, continuation::State, String)> = page
-            .items
-            .into_iter()
-            .filter(|message| message.complete && message.kind == TranscriptKind::Message)
-            .filter_map(|message| match message.role {
-                TranscriptRole::User => Some((
-                    ContinuationRole::User,
-                    continuation::State::Delivered,
-                    message.text,
-                )),
-                TranscriptRole::Assistant => Some((
-                    ContinuationRole::Assistant,
-                    continuation::State::Delivered,
-                    message.text,
-                )),
-                TranscriptRole::System => None,
-            })
-            .collect();
-        owned.extend(state.queue.iter().map(|prompt| {
-            (
-                ContinuationRole::User,
-                continuation::State::Pending,
-                prompt.text.clone(),
-            )
-        }));
-        if owned.is_empty() {
-            return Ok(None);
-        }
-        let messages = owned
-            .iter()
-            .map(|(role, status, text)| ContinuationMessage {
-                role: *role,
-                state: *status,
-                text,
-            })
-            .collect::<Vec<_>>();
-        let task = crate::tasks::ports::TaskStorePort::active_task_for_pane(&self.store, pane)
-            .map_err(errors::storage)?;
-        let transcript_messages = owned.len() - state.queue.len();
-        let built = continuation::build_with_receipt(
-            CONTINUATION_TEMPLATE,
-            Fields {
-                previous_harness: &state.launch.name,
-                new_harness: next_name,
-                task_title: task.as_ref().map(|task| task.title.as_str()),
-                worktree_path: Some(&self.pane(pane)?.stored.pane.cwd),
-                branch: None,
-                transcript_path: None,
-                messages: &messages,
-            },
+        super::super::handover::package(
+            &self.store,
+            pane,
+            &self.pane(pane)?.stored.pane.cwd,
+            state,
+            next_name,
+            true,
         )
-        .map_err(native_error)?;
-        if built.cut_messages > 0 {
-            log::event("engine.harness_switch_message_cut", &[("paneId", pane)]);
-        }
-        if built.included.is_empty() {
-            // Only prompts too long to carry whole were left: they stay queued and run after
-            // the switch.
-            return Ok(None);
-        }
-        // A pending prompt that is in the package leaves the queue; one that is not stays and
-        // runs whole in the new session.
-        let incorporated = built
-            .included
-            .filter_map(|index| index.checked_sub(transcript_messages))
-            .filter_map(|index| state.queue.get(index))
-            .map(|prompt| prompt.prompt_id.clone())
-            .collect();
-        Ok(Some((built.text, incorporated)))
     }
 
     pub(super) fn restore_failed_switch(

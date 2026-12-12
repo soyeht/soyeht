@@ -34,11 +34,13 @@ TEST_NAMES = (
     "manyLongTerminalsConnectOnceAndKeepTheirHistory",
     "phonePairsByConsentReadsFreshStateAndLosesRevokedAccess",
     "theClientKeepsItsConnectionAndItsKeysMovingWhileTheMainActorIsBusy",
+    "aPackageTheEngineBuiltIsFetchedWhilePlainRequestsAreInFlight",
 )
 # What the tests start: the product programs, the engine with the test hooks and the fake agent
 # (`PhoneConnectionTests` starts both).
 PROGRAMS = (*e2e.PRODUCT_NAMES, e2e.TEST_ENGINE, "soyeht-fake-acp")
 PACKAGE = e2e.ROOT / "apps/shared"
+BUILD_HINT = "build the engine programs (the workspace and the test engine) before this test"
 BIN_DIR_ENV = "SOYEHT_TEST_BIN_DIR"
 
 
@@ -74,10 +76,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, default=e2e.ROOT / "engine/target/debug")
     args = parser.parse_args()
-    binaries = args.bin_dir.resolve()
-    e2e.require_binaries(binaries, PROGRAMS, "build the engine programs (the workspace and the test engine) before this test")
-    staged = tuple(map(e2e.executable, PROGRAMS))
-    programs = e2e.stage_programs(binaries, staged) if e2e.MACOS else binaries
+    programs = e2e.staged_programs(args.bin_dir, PROGRAMS, BUILD_HINT)
     environment = {**os.environ, BIN_DIR_ENV: str(programs)}
     # Every test runs, so one failure does not hide the next, and any non-zero code fails the step:
     # a `swift test` killed by a signal returns a negative code that a `max` would read as a pass.

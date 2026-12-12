@@ -445,6 +445,14 @@ def require_binaries(binaries, names, hint):
     require(all((binaries / executable(name)).is_file() for name in names), hint)
 
 
+def staged_programs(bin_dir, names, hint):
+    """The folder a test starts `names` from: `bin_dir` as it is, or on macOS the stable copy of them
+    that the suites start, so the TCC guard around the suites sees this run too."""
+    binaries = bin_dir.resolve()
+    require_binaries(binaries, names, hint)
+    return stage_programs(binaries, tuple(map(executable, names))) if MACOS else binaries
+
+
 def finish_report(report, path):
     """Writes the report where asked, prints it, and fails the run unless it passed."""
     if path:

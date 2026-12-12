@@ -157,8 +157,10 @@ pub const AVATAR_SETTING_CHARS: usize = 128;
 pub const AVATAR_CATALOGUE_ID_CHARS: usize = 128;
 /// The longest `Avatar.kind` (in characters).
 pub const AVATAR_KIND_CHARS: usize = 32;
-/// The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.
+/// The longest stage name (in characters) of an `avatar.build.progress` or `avatar.models.progress` event, and the longest `id` of an `AvatarModel`; the engine drops a step with a longer one.
 pub const AVATAR_BUILD_STAGE_CHARS: usize = 32;
+/// The longest failure kind (in characters) of a build or an install, and the longest `reason` of an `AvatarModel`: a stable word, never a message.
+pub const AVATAR_FAILURE_KIND_CHARS: usize = 64;
 /// The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.
 pub const AVATAR_IMAGE_TEXT_CHARS: usize = 1024;
 /// The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.
@@ -175,6 +177,10 @@ pub const TASK_EXTERNAL_RETRIES: usize = 2;
 pub const TASK_EXTERNAL_RETRY_DELAY_SEC: usize = 30;
 /// How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.
 pub const TASK_FEEDBACK_DELIVERIES: usize = 3;
+/// The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.
+pub const ATTENTION_MESSAGE_BYTES: usize = 1024;
+/// The number of open panes a workspace holds at or above which `agent.pane.open` is refused: a chief fills a workspace no further. A person's `pane.create` has no such limit.
+pub const CHIEF_OPEN_PANES_CEILING: usize = 16;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

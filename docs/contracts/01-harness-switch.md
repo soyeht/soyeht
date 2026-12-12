@@ -55,7 +55,7 @@ Included, in this order:
    agent needs most; the start says what the reply was about. The older
    messages stay while the cut message keeps at least half of what it could
    keep alone (so the question before a long reply is not lost). The cut falls
-   on a character boundary and the engine logs `engine.harness_switch_message_cut`.
+   on a character boundary and the engine logs `engine.continuation_message_cut`.
    A pending prompt (queued, not yet sent) is never cut: one too long to fit
    whole stays in the queue, with every pending prompt after it, and runs whole
    in the new session; only the pending prompts that are in the package leave

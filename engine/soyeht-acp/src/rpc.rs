@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use soyeht_protocol::{limits, ndjson};
+use soyeht_protocol::{limits, ndjson, text};
 
 /// ACP v1 `auth_required` JSON-RPC error code.
 pub const AUTH_REQUIRED_CODE: i32 = -32000;
@@ -27,7 +27,8 @@ pub struct RpcError {
 
 impl RpcError {
     /// What the adapter said, with the detail it gave: an adapter that answers "Internal error"
-    /// says what failed in `data.details`, or names the class in `data.errorKind`. Bounded.
+    /// says what failed in `data.details`, or names the class in `data.errorKind`. Bounded to
+    /// `limits::MODEL_REFUSAL_REASON_BYTES` on every path, whatever the adapter sent.
     pub fn cause(&self) -> String {
         let named = |key: &str| {
             self.data
@@ -36,16 +37,11 @@ impl RpcError {
                 .and_then(Value::as_str)
                 .filter(|text| !text.trim().is_empty())
         };
-        let Some(detail) = named("details").or_else(|| named("errorKind")) else {
-            return self.message.clone();
+        let text = match named("details").or_else(|| named("errorKind")) {
+            Some(detail) => format!("{}: {}", self.message, detail.trim()),
+            None => self.message.clone(),
         };
-        let mut text = format!("{}: {}", self.message, detail.trim());
-        let mut end = text.len().min(limits::MODEL_REFUSAL_REASON_BYTES);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text
+        text::bounded(&text, limits::MODEL_REFUSAL_REASON_BYTES).to_owned()
     }
 }
 
@@ -417,6 +413,13 @@ mod tests {
             Some(json!({"details":"x".repeat(2 * limits::MODEL_REFUSAL_REASON_BYTES)})),
         );
         assert!(long.cause().len() <= limits::MODEL_REFUSAL_REASON_BYTES);
+        // The message alone, with no detail, is bounded too.
+        let loud = error(
+            -32603,
+            &"é".repeat(2 * limits::MODEL_REFUSAL_REASON_BYTES),
+            None,
+        );
+        assert!(loud.cause().len() <= limits::MODEL_REFUSAL_REASON_BYTES);
     }
 
     #[test]

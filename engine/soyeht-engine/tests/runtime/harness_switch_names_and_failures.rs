@@ -207,14 +207,13 @@ fn continuation_build_failure_leaves_the_original_session_serving_prompts() {
     // The title of the pane's active task goes into the package; a title as long as the whole
     // bound leaves no room for the messages around it.
     let title = "T".repeat(limits::HARNESS_CONTINUATION_BYTES);
-    let task = client.call(
+    client.call(
         "task.create",
         json!({
             "workspaceId":workspace,"title":title,"mustNotChange":"Keep the pane",
             "idempotencyKey":"continuation-failure-task"
         }),
-    )["task"]
-        .clone();
+    );
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"task-claim","idempotencyKey":"continuation-claim"}),

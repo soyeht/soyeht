@@ -166,6 +166,14 @@ class ClientPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(unknown_field, SCHEMA)
 
+    def test_the_response_attachments_cap_holds_the_largest_attachment_an_answer_carries(self):
+        held = SCHEMA["x-clientPolicy"]["responseAttachments"]["bytes"]
+        limits = SCHEMA["x-limits"]
+        # An answer's attachment: a writing image, a web screenshot, a range of a package.
+        for name in ("writingImageBytes", "webScreenshotBytes", "attachmentPayloadBytes"):
+            with self.subTest(name=name):
+                self.assertGreaterEqual(held, limits[name])
+
 
 if __name__ == "__main__":
     unittest.main()

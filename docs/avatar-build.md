@@ -8,7 +8,7 @@ engine and no network once the face models are installed.
 
 ```
 soyeht avatar models status                the ONNX Runtime and the two face models, and whether each is installed
-soyeht avatar models install               download the ones that are not, each checked by SHA-256 (the runtime's
+soyeht avatar models install [--progress-file FILE]   download the ones that are not, each checked by SHA-256 (the runtime's
                                            wheel is 22.5 MB on a Mac, 27.8 MB on Linux x86_64, 23.2 MB on Linux
                                            arm64, 16.7 MB on Windows x64 and 16.0 MB on Windows arm64; the two
                                            models add 5.3 MB)

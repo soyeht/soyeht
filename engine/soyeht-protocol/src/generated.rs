@@ -1786,6 +1786,70 @@ pub struct AgentMessageResult {
     pub message_id: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentProblemKind {
+    #[serde(rename = "tool_failed")]
+    ToolFailed,
+    #[serde(rename = "limit_reached")]
+    LimitReached,
+    #[serde(rename = "instruction_unclear")]
+    InstructionUnclear,
+    #[serde(rename = "environment_broken")]
+    EnvironmentBroken,
+    #[serde(rename = "other")]
+    Other,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentReportProblemParams {
+    #[serde(rename = "kind")]
+    pub kind: AgentProblemKind,
+    #[serde(rename = "text")]
+    pub text: String,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentReportProblemResult {
+    #[serde(rename = "attentionId")]
+    pub attention_id: Id,
+    #[serde(rename = "message")]
+    pub message: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum ChiefPaneMode {
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "terminal")]
+    Terminal,
+    #[serde(rename = "editor")]
+    Editor,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentPaneOpenParams {
+    #[serde(rename = "workspaceId", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Id>,
+    #[serde(rename = "mode")]
+    pub mode: ChiefPaneMode,
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "harness", skip_serializing_if = "Option::is_none")]
+    pub harness: Option<Id>,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "effort", skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(rename = "permissionMode", skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<Id>,
+    #[serde(rename = "path", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentPaneOpenResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PermissionOption {
     #[serde(rename = "optionId")]
     pub option_id: Id,
@@ -7057,6 +7121,39 @@ pub struct AvatarBuildProgressEvent {
     #[serde(rename = "total")]
     pub total: u32,
 }
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModel {
+    #[serde(rename = "id")]
+    pub id: String,
+    #[serde(rename = "bytes", skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<Decimal>,
+    #[serde(rename = "installed")]
+    pub installed: bool,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsStatus {
+    #[serde(rename = "models")]
+    pub models: Vec<AvatarModel>,
+    #[serde(rename = "installing")]
+    pub installing: bool,
+    #[serde(rename = "failure", skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsStatusParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsInstallParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsProgressEvent {
+    #[serde(rename = "stage")]
+    pub stage: String,
+    #[serde(rename = "done")]
+    pub done: u32,
+    #[serde(rename = "total")]
+    pub total: u32,
+}
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "method", content = "params")]
 pub enum Request {
@@ -7140,6 +7237,10 @@ pub enum Request {
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
     AgentMessage(AgentMessageParams),
+    #[serde(rename = "agent.report_problem")]
+    AgentReportProblem(AgentReportProblemParams),
+    #[serde(rename = "agent.pane.open")]
+    AgentPaneOpen(AgentPaneOpenParams),
     #[serde(rename = "pane.queue.list")]
     PaneQueueList(PaneQueueListParams),
     #[serde(rename = "pane.queue.remove")]
@@ -7386,6 +7487,10 @@ pub enum Request {
     AvatarProviderKeyClear(AvatarProviderKeyClearParams),
     #[serde(rename = "avatar.package.read")]
     AvatarPackageRead(AvatarPackageReadParams),
+    #[serde(rename = "avatar.models.status")]
+    AvatarModelsStatus(AvatarModelsStatusParams),
+    #[serde(rename = "avatar.models.install")]
+    AvatarModelsInstall(AvatarModelsInstallParams),
 }
 pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("hello", "HelloParams", "Welcome", false),
@@ -7566,6 +7671,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "agent.message",
         "AgentMessageParams",
         "AgentMessageResult",
+        true,
+    ),
+    (
+        "agent.report_problem",
+        "AgentReportProblemParams",
+        "AgentReportProblemResult",
+        true,
+    ),
+    (
+        "agent.pane.open",
+        "AgentPaneOpenParams",
+        "AgentPaneOpenResult",
         true,
     ),
     (
@@ -8096,6 +8213,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "AvatarPackageReadResult",
         false,
     ),
+    (
+        "avatar.models.status",
+        "AvatarModelsStatusParams",
+        "AvatarModelsStatus",
+        false,
+    ),
+    (
+        "avatar.models.install",
+        "AvatarModelsInstallParams",
+        "AvatarModelsStatus",
+        false,
+    ),
 ];
 pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.role.set", "paneId"),
@@ -8317,6 +8446,10 @@ pub enum EventName {
     AvatarChanged,
     #[serde(rename = "avatar.build.progress")]
     AvatarBuildProgress,
+    #[serde(rename = "avatar.models.changed")]
+    AvatarModelsChanged,
+    #[serde(rename = "avatar.models.progress")]
+    AvatarModelsProgress,
 }
 impl EventName {
     pub const fn as_str(self) -> &'static str {
@@ -8400,6 +8533,8 @@ impl EventName {
             Self::WritingChanged => "writing.changed",
             Self::AvatarChanged => "avatar.changed",
             Self::AvatarBuildProgress => "avatar.build.progress",
+            Self::AvatarModelsChanged => "avatar.models.changed",
+            Self::AvatarModelsProgress => "avatar.models.progress",
         }
     }
 }
@@ -8803,6 +8938,16 @@ pub const EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         name: EventName::AvatarBuildProgress,
         params_type: "AvatarBuildProgressEvent",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::AvatarModelsChanged,
+        params_type: "AvatarModelsStatus",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::AvatarModelsProgress,
+        params_type: "AvatarModelsProgressEvent",
         durable: false,
     },
 ];
@@ -9624,6 +9769,12 @@ impl EventParams for AvatarChangedDraft {
 impl EventParams for AvatarBuildProgressEvent {
     const NAME: EventName = EventName::AvatarBuildProgress;
 }
+impl EventParams for AvatarModelsStatus {
+    const NAME: EventName = EventName::AvatarModelsChanged;
+}
+impl EventParams for AvatarModelsProgressEvent {
+    const NAME: EventName = EventName::AvatarModelsProgress;
+}
 pub mod method {
     pub const HELLO: &str = "hello";
     pub const STATE_SNAPSHOT: &str = "state.snapshot";
@@ -9665,6 +9816,8 @@ pub mod method {
     pub const PANE_PROMPT: &str = "pane.prompt";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
+    pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";
+    pub const AGENT_PANE_OPEN: &str = "agent.pane.open";
     pub const PANE_QUEUE_LIST: &str = "pane.queue.list";
     pub const PANE_QUEUE_REMOVE: &str = "pane.queue.remove";
     pub const PANE_CANCEL: &str = "pane.cancel";
@@ -9788,6 +9941,8 @@ pub mod method {
     pub const AVATAR_PROVIDER_KEY_SET: &str = "avatar.provider.key.set";
     pub const AVATAR_PROVIDER_KEY_CLEAR: &str = "avatar.provider.key.clear";
     pub const AVATAR_PACKAGE_READ: &str = "avatar.package.read";
+    pub const AVATAR_MODELS_STATUS: &str = "avatar.models.status";
+    pub const AVATAR_MODELS_INSTALL: &str = "avatar.models.install";
 }
 pub mod method_family {
     pub const PAIR: &[&str] = &[super::method::PAIR_BEGIN, super::method::PAIR_PROVE];
@@ -9924,6 +10079,8 @@ pub mod event {
     pub const WRITING_CHANGED: &str = "writing.changed";
     pub const AVATAR_CHANGED: &str = "avatar.changed";
     pub const AVATAR_BUILD_PROGRESS: &str = "avatar.build.progress";
+    pub const AVATAR_MODELS_CHANGED: &str = "avatar.models.changed";
+    pub const AVATAR_MODELS_PROGRESS: &str = "avatar.models.progress";
 }
 pub mod avatar_build {
     pub const STATE_NONE: &str = "none";

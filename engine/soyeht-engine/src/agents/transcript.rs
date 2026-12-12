@@ -132,6 +132,12 @@ pub fn user_prompt(
     prompt: &PromptItem,
     changes: &mut Changes,
 ) -> Result<()> {
+    // The engine's own continuation package is not something the person said: the marker of a
+    // handover stands in its place, as it does for a harness switch.
+    if super::continuation::is_package(&prompt.prompt_id) {
+        changes.messages.push(handover(state, generation)?);
+        return Ok(());
+    }
     let mut text = prompt.text.as_str();
     let mut attachments = prompt.attachments.clone();
     // JSON escaping can multiply the UTF-8 body size by six. Keep complete

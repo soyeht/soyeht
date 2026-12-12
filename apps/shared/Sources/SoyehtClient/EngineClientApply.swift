@@ -70,21 +70,22 @@ extension EngineClient {
   /// caller.
   private func complete(_ request: PendingRequests.Entry, with message: JsonValue) throws {
     if message["error"] != .null {
-      if responseAttachments.isPending {
-        responseAttachments.reset()
-        request.continuation.resume(throwing: ClientFailure.invalidFrame)
-        throw ClientFailure.invalidFrame
-      }
       request.continuation.resume(throwing: ClientFailure.remote(error: message))
       return
     }
     let result = message["result"]
     do {
       let reference = try responseAttachmentReference(method: request.method, result: result)
-      let attachment = try reference.map {
-        WebHostAttachment(reference: $0, bytes: try responseAttachments.commit($0))
+      let attachment: WebHostAttachment?
+      do {
+        attachment = try reference.map {
+          WebHostAttachment(reference: $0, bytes: try responseAttachments.commit($0))
+        }
+      } catch {
+        // The attachment is not the one this answer names: that call fails, not the connection.
+        request.continuation.resume(throwing: error)
+        return
       }
-      if reference == nil, responseAttachments.isPending { throw ClientFailure.invalidFrame }
       if request.method == .stateSnapshot { try applySnapshot(result) }
       if request.method == .paneStreamSubscribe,
         let paneId = request.params["paneId"].string

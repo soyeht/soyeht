@@ -3236,6 +3236,120 @@
       ],
       "additionalProperties": true
     },
+    "AgentProblemKind": {
+      "type": "string",
+      "enum": [
+        "tool_failed",
+        "limit_reached",
+        "instruction_unclear",
+        "environment_broken",
+        "other"
+      ]
+    },
+    "AgentReportProblemParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/AgentProblemKind"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60000
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "AgentReportProblemResult": {
+      "type": "object",
+      "properties": {
+        "attentionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attentionId",
+        "message"
+      ],
+      "additionalProperties": true
+    },
+    "ChiefPaneMode": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "terminal",
+        "editor"
+      ],
+      "description": "The kinds of pane a chief opens with `agent.pane.open`. A web pane is `web.open`'s (the same call, with the page rules of the web family)."
+    },
+    "AgentPaneOpenParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "$ref": "#/$defs/Id",
+          "description": "The chief's own workspace, which is where the pane opens whether this is given or not; any other id is `forbidden_role`."
+        },
+        "mode": {
+          "$ref": "#/$defs/ChiefPaneMode"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "harness": {
+          "$ref": "#/$defs/Id",
+          "description": "Required for an agent pane; a terminal pane given one runs that harness in its terminal."
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "permissionMode": {
+          "$ref": "#/$defs/Id",
+          "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision)."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "An editor pane only (required): a file of the workspace."
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "mode",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "AgentPaneOpenResult": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId"
+      ],
+      "additionalProperties": true
+    },
     "PermissionOption": {
       "type": "object",
       "properties": {
@@ -5645,7 +5759,8 @@
           "$ref": "#/$defs/Id"
         },
         "reason": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4096
         },
         "recovery": {
           "$ref": "#/$defs/SessionRecovery"
@@ -14170,6 +14285,100 @@
         "total"
       ],
       "additionalProperties": true
+    },
+    "AvatarModel": {
+      "type": "object",
+      "description": "One thing an avatar's build needs on the engine's computer (ADR 0166 slice 9b, contract 19 section 9): the ONNX Runtime or a face model.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "`onnxruntime`, `face-detector` or `face-landmarker`."
+        },
+        "bytes": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "installed": {
+          "type": "boolean",
+          "description": "Whether it is installed and is the pinned file."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Why it cannot be installed on this system, a stable kind (`unsupported`: no ONNX Runtime is pinned for it). Absent when it can."
+        }
+      },
+      "required": [
+        "id",
+        "installed"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarModelsStatus": {
+      "type": "object",
+      "description": "The face models of the engine's computer, and whether they are being installed (contract 19 section 9).",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvatarModel"
+          }
+        },
+        "installing": {
+          "type": "boolean",
+          "description": "An install is running. It is only ever one that is running: an engine that stops forgets it."
+        },
+        "failure": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Why the last install failed, a stable kind and never a message: `model_checksum`, `model_download`, `unsupported`, `io`, `build_program_missing`, `build_failed` or `timed_out`. Absent while installing and after a success."
+        }
+      },
+      "required": [
+        "models",
+        "installing"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarModelsStatusParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "AvatarModelsInstallParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "AvatarModelsProgressEvent": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "The `id` of the one being fetched."
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "stage",
+        "done",
+        "total"
+      ],
+      "additionalProperties": true
     }
   },
   "x-protocolVersion": {
@@ -14592,6 +14801,24 @@
       },
       "mutation": true,
       "x-paneRoute": "targetPaneId"
+    },
+    "agent.report_problem": {
+      "params": {
+        "$ref": "#/$defs/AgentReportProblemParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentReportProblemResult"
+      },
+      "mutation": true
+    },
+    "agent.pane.open": {
+      "params": {
+        "$ref": "#/$defs/AgentPaneOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentPaneOpenResult"
+      },
+      "mutation": true
     },
     "pane.queue.list": {
       "params": {
@@ -15700,6 +15927,24 @@
         "$ref": "#/$defs/AvatarPackageReadResult"
       },
       "mutation": false
+    },
+    "avatar.models.status": {
+      "params": {
+        "$ref": "#/$defs/AvatarModelsStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarModelsStatus"
+      },
+      "mutation": false
+    },
+    "avatar.models.install": {
+      "params": {
+        "$ref": "#/$defs/AvatarModelsInstallParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarModelsStatus"
+      },
+      "mutation": false
     }
   },
   "x-events": {
@@ -16176,6 +16421,18 @@
         "$ref": "#/$defs/AvatarBuildProgressEvent"
       },
       "durable": false
+    },
+    "avatar.models.changed": {
+      "params": {
+        "$ref": "#/$defs/AvatarModelsStatus"
+      },
+      "durable": false
+    },
+    "avatar.models.progress": {
+      "params": {
+        "$ref": "#/$defs/AvatarModelsProgressEvent"
+      },
+      "durable": false
     }
   },
   "x-framing": {
@@ -16244,7 +16501,8 @@
     "avatarSettingChars": "The longest model or effort name (in characters) of a binding.",
     "avatarCatalogueIdChars": "The longest image provider or image model catalogue id (in characters) of an avatar.",
     "avatarKindChars": "The longest `Avatar.kind` (in characters).",
-    "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.",
+    "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` or `avatar.models.progress` event, and the longest `id` of an `AvatarModel`; the engine drops a step with a longer one.",
+    "avatarFailureKindChars": "The longest failure kind (in characters) of a build or an install, and the longest `reason` of an `AvatarModel`: a stable word, never a message.",
     "avatarImageTextChars": "The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.",
     "avatarImageEndpointChars": "The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.",
     "avatarImageKeyChars": "The longest image provider key (in characters) `avatar.provider.key.set` takes; a longer one is `invalid_params`. A real key is a hundred characters or so.",
@@ -16252,7 +16510,9 @@
     "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.",
     "taskExternalRetries": "How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.",
     "taskExternalRetryDelaySec": "How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.",
-    "taskFeedbackDeliveries": "How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself."
+    "taskFeedbackDeliveries": "How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.",
+    "attentionMessageBytes": "The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.",
+    "chiefOpenPanesCeiling": "The number of open panes a workspace holds at or above which `agent.pane.open` is refused: a chief fills a workspace no further. A person's `pane.create` has no such limit."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -16385,6 +16645,7 @@
     "avatarCatalogueIdChars": 128,
     "avatarKindChars": 32,
     "avatarBuildStageChars": 32,
+    "avatarFailureKindChars": 64,
     "avatarImageTextChars": 1024,
     "avatarImageEndpointChars": 2048,
     "avatarImageKeyChars": 1000,
@@ -16392,7 +16653,9 @@
     "projectFolderNameChars": 48,
     "taskExternalRetries": 2,
     "taskExternalRetryDelaySec": 30,
-    "taskFeedbackDeliveries": 3
+    "taskFeedbackDeliveries": 3,
+    "attentionMessageBytes": 1024,
+    "chiefOpenPanesCeiling": 16
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -16600,6 +16863,15 @@
       "folder": "crashes",
       "incomingPrefix": "incoming-"
     },
+    "responseAttachments": {
+      "transfers": 4,
+      "bytes": 4194304,
+      "ageMs": 30000
+    },
+    "packageFetch": {
+      "attempts": 4,
+      "retryBaseMs": 2000
+    },
     "editor": {
       "prefetchLines": 160,
       "pageLeadDivisor": 4,
@@ -16693,7 +16965,8 @@
       "facePathBytes": 96,
       "faceMaxSide": 256,
       "faceIdleMs": 66,
-      "faceSpeakingMs": 33
+      "faceSpeakingMs": 33,
+      "faceHeightShare": 0.6
     },
     "clientName": {
       "mac": "mac",
