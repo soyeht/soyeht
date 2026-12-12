@@ -16,7 +16,7 @@ impl Core {
             return Ok(false);
         }
         let original = self.agent_state(pane)?;
-        let Some((package, included_messages)) =
+        let Some((package, incorporated_pending)) =
             self.continuation_package(pane, &original, next_name)?
         else {
             self.commit_switch_candidate(pane, next_name, candidate, &[])?;
@@ -40,13 +40,6 @@ impl Core {
             )
             .map_err(native_error)?;
         candidate.queue(request);
-        let incorporated_pending = original
-            .queue
-            .iter()
-            .rev()
-            .take(included_messages.min(original.queue.len()))
-            .map(|prompt| prompt.prompt_id.clone())
-            .collect();
         candidate.phase = CandidatePhase::Continuing {
             incorporated_pending,
         };
@@ -216,7 +209,7 @@ impl Core {
         pane: &str,
         state: &State,
         next_name: &str,
-    ) -> Result<Option<(String, usize)>> {
+    ) -> Result<Option<(String, Vec<String>)>> {
         super::super::handover::package(
             &self.store,
             pane,

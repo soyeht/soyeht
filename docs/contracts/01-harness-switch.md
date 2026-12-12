@@ -47,17 +47,30 @@ Included, in this order:
 1. Notice that the user was speaking with the previous harness and wants
    to continue that same conversation now with the new harness.
 2. Pane task, worktree and branch (drop the line if empty).
-3. The **last 6 whole messages**, oldest to newest.
-   Never cut inside a message.
+3. The **last 6 messages**, oldest to newest, each whole. Only when the newest
+   message alone is too long for the package is that one message cut: it keeps
+   its first quarter and its last three quarters, joined by the marker
+   `[... N bytes of this message are omitted ...]`, so the package says it was
+   cut and how much is gone. A reply ends with its conclusion, which the next
+   agent needs most; the start says what the reply was about. The older
+   messages stay while the cut message keeps at least half of what it could
+   keep alone (so the question before a long reply is not lost). The cut falls
+   on a character boundary and the engine logs `engine.continuation_message_cut`.
+   A pending prompt (queued, not yet sent) is never cut: one too long to fit
+   whole stays in the queue, with every pending prompt after it, and runs whole
+   in the new session; only the pending prompts that are in the package leave
+   the queue.
 4. The **file location** where the previous harness saved the conversation,
    when known (19 harnesses today; see
    (internal analysis, outside the repository)). Read-only.
 5. Closing instruction: inspect the repository, files take precedence;
    say where work stopped; continue; ask if unclear.
 
-Limit: the entire prompt has fewer than **16,000 characters**. If the 6 whole
-messages do not fit, drop the oldest of the 6, then the next, until it fits.
-No summary of old messages, no model-generated summary.
+Limit: the entire prompt has fewer than **16,000 characters**. If the 6
+messages do not fit, drop the oldest of the 6, then the next, until it fits;
+when even the newest alone does not fit, cut it as item 3 says. The switch
+never fails for the length of a message. No summary of old messages, no
+model-generated summary.
 
 Message source: in ACP mode, the transcript stored by the engine
 (`session/update`), for any harness. Disk is included only as a location
@@ -98,8 +111,8 @@ the new agent may read if desired.
 1. Handoff note written by the old agent before stopping?
    A) no (Caio's implicit decision on 2026-09-10: “those two are enough” (sic))
    B) yes, always
-2. Limits: DECIDED (6 whole messages, prompt < 16,000 characters,
-   drop the oldest if they do not fit).
+2. Limits: DECIDED (6 messages, prompt < 16,000 characters, drop the oldest
+   if they do not fit; a newest message that alone is too long is cut, item 3).
 3. Return to the original harness: DECIDED (2026-09-10). Every harness
    switch is a new switch with the 6-message package, including returning.
    Rationale: going from Claude to Codex and back to Claude must carry what

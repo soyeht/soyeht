@@ -29,11 +29,11 @@ pub(super) fn open_pane_schema() -> Value {
             json!({"type":"string","enum":[
                 ChiefPaneMode::Agent, ChiefPaneMode::Terminal, ChiefPaneMode::Editor]}),
         ),
-        ("name", bounded_string(256)),
+        ("name", non_empty_string(256)),
         (
             "path",
             described(
-                bounded_string(soyeht_protocol::limits::EDITOR_PATH_BYTES),
+                non_empty_string(soyeht_protocol::limits::EDITOR_PATH_BYTES),
                 "An editor pane's file, relative to the workspace folder",
             ),
         ),
@@ -136,6 +136,10 @@ pub(super) fn id() -> Value {
 }
 pub(super) fn bounded_string(max: usize) -> Value {
     json!({"type":"string","maxLength":max})
+}
+/// A string the protocol refuses when empty, as `name` and `path` of `agent.pane.open`.
+fn non_empty_string(max: usize) -> Value {
+    json!({"type":"string","minLength":1,"maxLength":max})
 }
 pub(super) fn boolean() -> Value {
     json!({"type":"boolean"})

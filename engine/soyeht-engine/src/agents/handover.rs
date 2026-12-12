@@ -19,8 +19,9 @@ use uuid::Uuid;
 pub(super) const TEMPLATE: &str =
     include_str!("../../../../docs/contracts/prompts/harness-switch.en.md");
 
-/// The package and how many messages it holds, or `None` when the pane has said nothing yet.
-/// `with_queue` adds the prompts still queued as pending messages: a switch carries them in the
+/// The package and the ids of the queued prompts it carries (they leave the queue), or `None`
+/// when the pane has said nothing yet or only prompts too long to carry whole are left (they stay
+/// queued). `with_queue` adds the prompts still queued as pending messages: a switch carries them in the
 /// package; a lost session leaves them queued, to run after it.
 pub(super) fn package(
     store: &(impl StorePort + TaskStorePort),
@@ -29,7 +30,7 @@ pub(super) fn package(
     state: &State,
     next_name: &str,
     with_queue: bool,
-) -> Result<Option<(String, usize)>> {
+) -> Result<Option<(String, Vec<String>)>> {
     let page = store
         .agent_transcript(pane, None, limits::TRANSCRIPT_PAGE_MESSAGES)
         .map_err(errors::storage)?;
@@ -70,7 +71,8 @@ pub(super) fn package(
         })
         .collect::<Vec<_>>();
     let task = TaskStorePort::active_task_for_pane(store, pane).map_err(errors::storage)?;
-    continuation::build_with_receipt(
+    let transcript_messages = owned.len() - if with_queue { state.queue.len() } else { 0 };
+    let built = continuation::build_with_receipt(
         TEMPLATE,
         Fields {
             previous_harness: &state.launch.name,
@@ -82,8 +84,22 @@ pub(super) fn package(
             messages: &messages,
         },
     )
-    .map(|built| Some((built.text, built.included_messages)))
-    .map_err(native_error)
+    .map_err(native_error)?;
+    if built.cut_messages > 0 {
+        soyeht_platform::log::event("engine.continuation_message_cut", &[("paneId", pane)]);
+    }
+    if built.included.is_empty() {
+        return Ok(None);
+    }
+    // A pending prompt that is in the package leaves the queue; one that is not stays and runs
+    // whole in the new session.
+    let incorporated = built
+        .included
+        .filter_map(|index| index.checked_sub(transcript_messages))
+        .filter_map(|index| state.queue.get(index))
+        .map(|prompt| prompt.prompt_id.clone())
+        .collect();
+    Ok(Some((built.text, incorporated)))
 }
 
 /// What became of the continuation package of a lost session.

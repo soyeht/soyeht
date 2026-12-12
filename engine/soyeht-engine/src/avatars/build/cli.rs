@@ -186,6 +186,23 @@ fn watch(file: &Path, stop: &AtomicBool, step: &(dyn Fn(Step) + Sync)) {
     look();
 }
 
+/// `program --data-dir DATA avatar WORDS`, which the engine's frame making asks of the `soyeht`
+/// command line: the command is made here, beside the bounded runner that runs it, and run as
+/// `run_program` runs every program.
+pub(super) fn run_avatar_words<T>(
+    program: PathBuf,
+    data: &Path,
+    words: &[&str],
+    limits: Limits,
+    what: &str,
+    read: impl FnOnce(&[u8]) -> Option<T>,
+) -> std::result::Result<T, BuildError> {
+    let mut command = Command::new(program);
+    command.arg("--data-dir").arg(data).arg("avatar");
+    command.args(words);
+    run_program(command, limits, None, what, read)
+}
+
 /// Runs the program on this thread, which is the one the bounded runner checks, with a thread beside
 /// it that reads the steps from `progress_file` (when there is one), and turns how it ended into
 /// what `read` makes of its output or why it failed. `what` names the job in the log.
