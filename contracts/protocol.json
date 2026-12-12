@@ -3193,7 +3193,7 @@
         "workspaceId": { "$ref": "#/$defs/Id", "description": "The chief's own workspace, which is where the pane opens whether this is given or not; any other id is `forbidden_role`." },
         "mode": { "$ref": "#/$defs/ChiefPaneMode" },
         "name": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "harness": { "$ref": "#/$defs/Id", "description": "Required for an agent pane; a terminal pane given one runs that harness in its terminal." },
+        "harness": { "$ref": "#/$defs/Id", "description": "Required for an agent pane. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role." },
         "model": { "type": "string" },
         "effort": { "type": "string" },
         "permissionMode": { "$ref": "#/$defs/Id", "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision)." },
@@ -5588,7 +5588,8 @@
           "$ref": "#/$defs/Id"
         },
         "reason": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4096
         },
         "recovery": {
           "$ref": "#/$defs/SessionRecovery"

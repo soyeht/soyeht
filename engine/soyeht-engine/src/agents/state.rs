@@ -565,12 +565,21 @@ impl State {
         {
             return Ok(None);
         }
-        let human = self
+        let held = self.draft_until_ms > now_ms;
+        let index = if self
             .queue
             .iter()
-            .position(|p| p.origin == PromptOrigin::Human);
-        let index = human
-            .or_else(|| (self.draft_until_ms <= now_ms && !self.queue.is_empty()).then_some(0));
+            .any(|p| super::continuation::is_package(&p.prompt_id))
+        {
+            // The package is the first prompt of its session: nothing runs before it, so a
+            // draft that holds it holds the person's prompts too, until the draft is sent.
+            (!held).then_some(0)
+        } else {
+            self.queue
+                .iter()
+                .position(|p| p.origin == PromptOrigin::Human)
+                .or_else(|| (!held && !self.queue.is_empty()).then_some(0))
+        };
         let Some(index) = index else { return Ok(None) };
         self.changed_queue()?;
         let mut prompt = self
@@ -668,12 +677,14 @@ fn default_mcp_role() -> Role {
 }
 
 fn prompt_priority(item: &PromptItem) -> u8 {
-    if item.origin == PromptOrigin::Human {
+    if super::continuation::is_package(&item.prompt_id) {
         0
-    } else if item.prompt_id.starts_with("task-feedback:") {
+    } else if item.origin == PromptOrigin::Human {
         1
-    } else {
+    } else if item.prompt_id.starts_with("task-feedback:") {
         2
+    } else {
+        3
     }
 }
 

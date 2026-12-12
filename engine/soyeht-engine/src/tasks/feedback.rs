@@ -6,12 +6,10 @@ use crate::{
     core::Core,
     errors::{self, Result},
     ports::StorePort,
-    tasks::{
-        PhraseFacts, clip::bounded, events, next_version, phrase, review_badge,
-        revision::RevisionSnapshot,
-    },
+    tasks::{PhraseFacts, events, next_version, phrase, review_badge, revision::RevisionSnapshot},
 };
 use serde_json::{Value, json};
+use soyeht_protocol::text::bounded;
 use soyeht_protocol::{
     AttentionItem, Comment, PaneState, Task, TaskCheckState, TaskPullRequest, TaskReviewBadge,
     TaskReviewState,
