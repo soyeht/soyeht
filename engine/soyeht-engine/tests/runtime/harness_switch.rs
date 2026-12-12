@@ -270,6 +270,23 @@ fn harness_switch_starts_a_new_session_with_bounded_context_and_retires_the_old_
     }
 }
 
+/// Waits until the native session `session` of the original harness has served the prompt.
+pub(super) fn wait_for_native_turn(rig: &Rig, session: &str, prompt: &str) {
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    while !rig.native_session(session)["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|turn| turn[0] == prompt)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the original session did not serve {prompt}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The continuation prompt the new harness received in `session`, once it has.
 pub(super) fn continuation_package(rig: &Rig, session: &str) -> String {
     let path = rig.path.join("next-native").join(format!("{session}.json"));

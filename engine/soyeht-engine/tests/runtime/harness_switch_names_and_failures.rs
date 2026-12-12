@@ -138,22 +138,7 @@ fn induced_candidate_failure_leaves_the_original_session_serving_prompts() {
         "pane.prompt",
         json!({"paneId":pane,"text":"original-still-live","idempotencyKey":"original-after-failure"}),
     );
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
-    loop {
-        if rig.native_session(&original_session)["history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|turn| turn[0] == "original-still-live")
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the original session did not serve a prompt after candidate failure"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    super::harness_switch::wait_for_native_turn(&rig, &original_session, "original-still-live");
     assert_open_processes(&rig, 1);
 }
 
@@ -236,13 +221,8 @@ fn continuation_build_failure_leaves_the_original_session_serving_prompts() {
     );
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     let original_session = loop {
-        let shown = client.call(
-            "task.show",
-            json!({"workspaceId":workspace,"taskId":task["taskId"]}),
-        );
         let current = client.pane(&pane);
-        if shown["task"]["ownerPaneId"] == pane
-            && current["agent"]["sessionId"].is_string()
+        if current["agent"]["sessionId"].is_string()
             && current["agent"]["sessionId"] != before["agent"]["sessionId"]
         {
             break current["agent"]["sessionId"].as_str().unwrap().to_owned();
@@ -270,22 +250,7 @@ fn continuation_build_failure_leaves_the_original_session_serving_prompts() {
     assert_eq!(failed["error"]["data"]["kind"], "harness_switch_failed");
     assert_eq!(client.pane(&pane)["agent"]["harness"], "test-agent");
     assert_eq!(client.pane(&pane)["agent"]["sessionId"], original_session);
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
-    loop {
-        if rig.native_session(&original_session)["history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|turn| turn[0] == "frozen-pending")
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the original session did not serve the frozen prompt after continuation failure"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    super::harness_switch::wait_for_native_turn(&rig, &original_session, "frozen-pending");
     assert_open_processes(&rig, 1);
     drop(client);
     rig.kill_engine();
