@@ -43,6 +43,12 @@ pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Out
         }
     } else if mode == ChiefPaneMode::Agent && params.harness.is_none() {
         return Err(errors::invalid("An agent pane needs a harness"));
+    } else if mode == ChiefPaneMode::Terminal && params.harness.is_some() {
+        // A harness in a terminal starts the person's own CLI in the mode its configuration
+        // gives, which no ceiling here can bound: a chief opens an agent pane for that.
+        return Err(errors::forbidden_role(
+            "A chief opens a harness as an agent pane, not in a terminal",
+        ));
     }
     let (create, ceiling) = pane_to_open(core, &actor, &workspace, &params)?;
     if mode == ChiefPaneMode::Agent {
@@ -50,14 +56,9 @@ pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Out
     }
     require_room_for_chief(core, &workspace)?;
     count_chief_open(core, &chief)?;
-    log::event(
-        "engine.chief_pane_opened",
-        &[("mode", &errors::wire_name(&mode))],
-    );
     if mode == ChiefPaneMode::Editor {
-        return core
-            .editor_pane_create(connection, (method::AGENT_PANE_OPEN, raw), &workspace)
-            .map(Outcome::Reply);
+        let reply = core.editor_pane_create(connection, (method::AGENT_PANE_OPEN, raw), &workspace);
+        return reply.map(|reply| log_opened(&mode, Outcome::Reply(reply)));
     }
     let extras = ceiling.map(|ceiling| Extras {
         setup: Box::new(move |state: &mut State| state.mode_ceiling = Some(ceiling)),
@@ -70,6 +71,16 @@ pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Out
         apply: Box::new(|_, _| Ok(())),
     });
     core.create_process_pane(connection, (method::AGENT_PANE_OPEN, raw), &create, extras)
+        .map(|outcome| log_opened(&mode, outcome))
+}
+
+/// Logs that the pane exists, once it does: a request that failed opened nothing.
+fn log_opened(mode: &ChiefPaneMode, outcome: Outcome) -> Outcome {
+    log::event(
+        "engine.chief_pane_opened",
+        &[("mode", &errors::wire_name(mode))],
+    );
+    outcome
 }
 
 /// The chief the connection speaks for, its pane and the workspace of that pane.
