@@ -58,9 +58,9 @@ fn wire(model: ModelState) -> AvatarModel {
         bytes: model.bytes.map(|bytes| bytes.to_string()),
         installed: model.installed,
         // A stable word: one that is not is not said.
-        reason: model
-            .reason
-            .filter(|reason| reason.chars().count() <= limits::AVATAR_FAILURE_KIND_CHARS),
+        reason: model.reason.filter(|reason| {
+            !reason.is_empty() && reason.chars().count() <= limits::AVATAR_FAILURE_KIND_CHARS
+        }),
     }
 }
 
@@ -99,17 +99,19 @@ fn tell(core: &Core, status: &AvatarModelsStatus) {
 /// is read again.
 pub(crate) fn avatar_models_status(core: &mut Core) -> Result<Outcome> {
     let (builder, data) = (builder_of(core), core.directory.clone());
-    let installing_then = core.background.is_active(JOB_KEY);
+    // A job that started and ended while the status was read leaves `installing` as it was, and the
+    // clients were told twice: the turns of the job are what shows it.
+    let turns_then = core.background.turns(JOB_KEY);
     Ok(Outcome::Offload(
         Offload::new(
             "Reading the face models took too long",
             READ_TIMEOUT,
             move || Ok(builder.models(&data)),
             move |core, listed| {
-                let installing = core.background.is_active(JOB_KEY);
-                if installing != installing_then {
+                if core.background.turns(JOB_KEY) != turns_then {
                     return avatar_models_status(core);
                 }
+                let installing = core.background.is_active(JOB_KEY);
                 let status = status_of(core, installing, listed?);
                 Ok(Outcome::Reply(model::to_value(&status)?))
             },
@@ -228,5 +230,33 @@ fn remove(file: &Path) {
         && error.kind() != std::io::ErrorKind::NotFound
     {
         soyeht_platform::log::failure("engine.avatar_models_cleanup_failed", &error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(reason: Option<String>) -> Option<String> {
+        wire(ModelState {
+            id: "onnxruntime".into(),
+            bytes: None,
+            installed: false,
+            reason,
+        })
+        .reason
+    }
+
+    #[test]
+    fn a_reason_is_said_only_when_the_schema_takes_it() {
+        assert_eq!(
+            said(Some("unsupported".into())).as_deref(),
+            Some("unsupported")
+        );
+        assert_eq!(said(Some(String::new())), None);
+        let longest = "k".repeat(limits::AVATAR_FAILURE_KIND_CHARS);
+        assert_eq!(said(Some(longest.clone())), Some(longest.clone()));
+        assert_eq!(said(Some(format!("{longest}k"))), None);
+        assert_eq!(said(None), None);
     }
 }
