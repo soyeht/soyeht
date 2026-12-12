@@ -36,6 +36,7 @@ pub mod layout;
 pub mod local_preferences;
 pub mod login_start;
 pub mod loops;
+pub mod machines;
 pub mod markdown;
 pub mod new_agent;
 mod paging;

@@ -297,6 +297,16 @@ impl State {
         Some(wanted)
     }
 
+    /// The connection ended: a request in flight is lost with it.
+    fn disconnected(&mut self, reason: String) -> Vec<Effect> {
+        self.connection = Connection::Disconnected(reason);
+        self.forget_requests();
+        self.editors.connection_lost();
+        self.trust.connection_lost();
+        self.pairing.connection_lost();
+        Vec::new()
+    }
+
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Connected(snapshot) => {
@@ -304,19 +314,14 @@ impl State {
                 self.problem = None;
                 self.adopt(snapshot)
             }
-            Event::Disconnected(reason) => {
-                self.connection = Connection::Disconnected(reason);
-                // A request in flight is lost with the connection.
-                self.forget_requests();
-                self.editors.connection_lost();
-                self.trust.connection_lost();
-                self.pairing.connection_lost();
-                Vec::new()
-            }
+            Event::Disconnected(reason) => self.disconnected(reason),
             Event::Starting => {
                 self.connection = Connection::Starting;
                 Vec::new()
             }
+            // The reason a machine's route ended is the machine's, shown with its name where the
+            // machines are listed (contract 22, slice F4); this engine's state is the same.
+            Event::RouteEnded(_) => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
                 self.terminal_output(output);
