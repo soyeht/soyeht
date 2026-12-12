@@ -19,6 +19,9 @@ use soyeht_protocol::{
 /// How long a cancel that the agent has not answered waits before it is sent again.
 const CANCEL_RESEND_MS: i64 = 1000;
 
+/// The longest reason a stopped pane keeps, in bytes: it is shown to the person and recorded.
+pub(super) const REASON_BYTES: usize = 512;
+
 impl Core {
     /// Settles the result of a step of an agent's poll. A process the supervisor no longer has
     /// is recovered; a failure of the pane alone stops the pane and spares the panes after it; a
@@ -87,11 +90,7 @@ impl Core {
             return self.close_agent_processes(pane);
         }
         let task_owner_loss = self.task_owner_loss(pane, "returned: the pane closed")?;
-        let mut reason_end = reason.len().min(512);
-        while !reason.is_char_boundary(reason_end) {
-            reason_end -= 1;
-        }
-        let reason = &reason[..reason_end];
+        let reason = soyeht_protocol::text::bounded(reason, REASON_BYTES);
         let mut saved = self.pane(pane)?.stored.clone();
         let mut changes = Changes {
             retire_instance: saved.instance_id.clone().zip(saved.supervisor_id.clone()),
