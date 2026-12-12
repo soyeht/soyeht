@@ -6,8 +6,11 @@ device). What is built: the wire fields of section 6, their generated types and 
 values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
 `contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
 the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
-and the bridge of section 4.1, `soyeht connect`. Nothing else of this contract is built yet; each section says which slice builds it, and section 9
-lists the slices.
+the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
+section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
+end, and `Engine::start_ssh`) and the refusal of `web.command` on a connection that hosts no web
+view (section 7). Nothing else of this contract is built yet; each section says which slice builds
+it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -182,7 +185,8 @@ The client starts the `ssh` program of its system, never a library, so the perso
 configuration, keys, agent, jump hosts and host keys are the ones they already use.
 
 - **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `OpenSSH\ssh.exe` in the system directory the
-  system reports. On Linux the first `ssh` that is an executable file in a directory of the search
+  system reports (slice F4 starts it there: until then the client finds none on Windows, and the
+  route ends as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
   path, taking only directories with an absolute path, so never the current directory. The program
   is started directly, with an argument list, and no shell on the client reads the target.
 - **The arguments**, in this order, with nothing else:
@@ -243,8 +247,9 @@ The client reads standard output in lines until the greeting. A line is the byte
 a carriage return just before it is not part of the line.
 
 - A line equal to `bridgeGreeting` is the greeting: every byte after its line feed is a frame.
-- A line that is `soyeht-connect ` and a number other than 1 is a bridge of a later version: the
-  client ends the route with the reason `version` (`machineVersion`).
+- A line that is `soyeht-connect ` and a number other than 1, written as the bridge writes a
+  number (digits, with no leading zero), is a bridge of a later version: the client ends the route
+  with the reason `version` (`machineVersion`). `soyeht-connect 01` is a line of the login.
 - Every other line is what a login printed, and is dropped.
 - The preamble is what comes before the greeting line: the lines dropped, each with its line feed,
   and a line still unfinished once it is longer than the greeting can be. A preamble of more than
