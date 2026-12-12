@@ -74,6 +74,15 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
+        // The avatar screen closes with Escape, as its Cancel button does, whether or not one of
+        // its fields has the keyboard. The other keys are left to the field.
+        if crate::avatar_settings_ui::shown(self)
+            && crate::avatar_settings_ui::closes_sheet(&keystroke.key)
+        {
+            crate::avatar_settings_ui::close(self, cx);
+            cx.stop_propagation();
+            return;
+        }
         // The pairing sheet owns the keys: Escape closes it, and none reaches a pane under it
         // (`keys_target` gives the pane none while it is shown). The others are left to
         // propagate, never stopped here: a stopped key never reaches the text input of the field
