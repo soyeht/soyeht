@@ -12,7 +12,7 @@
 //! The job also checks, before the first picture is paid for, that the build can run here (the
 //! models are installed), and it has one deadline for all of it, `JOB_DEADLINE`.
 
-use super::kind_named;
+use super::{cli::BUILD_DEADLINE, frames::FRAME_DEADLINE, kind_named};
 use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, FramesJob, Step};
 use std::{
     collections::BTreeMap,
@@ -20,9 +20,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long a whole job may take: the pictures, the pictures made again and the builds together.
-/// Each program has a deadline of its own (twenty minutes for a picture), and none runs past this.
-pub(crate) const JOB_DEADLINE: Duration = Duration::from_secs(2 * 60 * 60);
+/// The most frames the frame spec may list: a longer list is not the frames. It bounds the pictures
+/// a job pays for, and so its deadline.
+pub(crate) const FRAMES_CEILING: usize = 24;
+
+/// How long a whole job may take, from what each part may take: a picture of every frame and the
+/// pictures made again, each within `FRAME_DEADLINE`, and the build, the first and after each remake,
+/// each within `BUILD_DEADLINE`. A job that every part of which is within its own deadline is within
+/// this one, so a slow provider that works does not fail the job; one that hangs is ended by the
+/// deadline of its own picture. Each program also gets no more than the time the job has left.
+pub(crate) const JOB_DEADLINE: Duration = Duration::from_secs(
+    (FRAMES_CEILING as u64 + MAX_REMAKES as u64) * FRAME_DEADLINE.as_secs()
+        + (1 + MAX_REMAKES as u64) * BUILD_DEADLINE.as_secs(),
+);
 
 /// The most pictures of one frame a job makes, the first included.
 pub(crate) const MAX_ATTEMPTS: u32 = 3;
@@ -56,17 +66,22 @@ fn in_time(ends_at: Instant) -> std::result::Result<(), &'static str> {
 }
 
 /// The frames are made first when the job asked for them, and the package is built from them,
-/// again after a remake. A job with no frames to make builds once.
+/// again after a remake. `clear` removes the package of an earlier build, once the models are found
+/// to be there. A job with no frames to make builds once.
 pub(in crate::avatars) fn produce(
     builder: &dyn AvatarBuilder,
     job: &BuildJob,
     made: Option<&FramesJob>,
     step: &(dyn Fn(Step) + Sync),
+    clear: &dyn Fn(),
 ) -> std::result::Result<BuildReport, &'static str> {
+    // The package of an earlier build is the person's until the engine knows this job can run: a
+    // job that is refused for what is missing leaves it, and `clear` takes it away once it cannot be.
+    can_build(builder, &job.data)?;
+    clear();
     let Some(frames) = made else {
         return builder.build(job, step).map_err(|error| error.kind);
     };
-    can_build(builder, &frames.data)?;
     in_time(frames.ends_at)?;
     let ids = builder.make_frames(frames, step)?;
     let mut attempts: BTreeMap<String, u32> = BTreeMap::new();
