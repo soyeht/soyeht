@@ -197,8 +197,10 @@ impl Core {
             .clone())
     }
 
-    /// `agent.list` and `agent.message`, which an agent binding may call. A list may wait for a
-    /// scan of the terminals (`terminal_foreground`), so it can be an offloaded request.
+    /// The methods an agent binding may call: `agent.list`, `agent.message`,
+    /// `agent.report_problem` and, for a chief, `agent.pane.open`. A list may wait for a scan of the
+    /// terminals (`terminal_foreground`), and a pane with a process replies once the supervisor has
+    /// started it, so either can be an offloaded request.
     pub(crate) fn agent_peer(
         &mut self,
         connection: &str,

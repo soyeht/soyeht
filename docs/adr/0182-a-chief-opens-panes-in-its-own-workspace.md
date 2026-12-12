@@ -50,7 +50,10 @@ its two types and a tool.
 - A chief can already start agents (`task.dispatch`) in modes within its own and open web panes; this
   adds the same reach without a task.
 - It cannot start more than it holds: the mode ceiling, the package consent and the person-only full
-  access are enforced where a task enforces them, by the same code.
+  access are enforced where a task enforces them, by the same code. A harness in a terminal
+  would start the person's own CLI in whatever mode its configuration gives, which none of them
+  bounds, so a terminal pane takes no `harness` from a chief (`forbidden_role`); the chief opens an
+  agent pane for it.
 - It cannot type into what it opens: `pane.input` stays the person's. A shell it opens is a place for
   the person to look at, and an agent it opens takes work through `agent.message` or a task.
 - The flood is bounded by the ceiling and the rate, and the person closes any pane.

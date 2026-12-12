@@ -198,3 +198,19 @@ fn a_chief_adds_no_pane_to_a_workspace_that_is_full() {
         "{full}"
     );
 }
+
+#[test]
+fn a_chief_starts_no_harness_in_a_terminal_where_no_mode_ceiling_reaches() {
+    let rig = Rig::new();
+    let mut scene = Scene::new(&rig);
+    let before = scene.human.section("panes");
+    // A harness in a terminal runs the person's own CLI in whatever mode its configuration gives.
+    let refused = scene.open(json!({"mode":"terminal","harness":"test-agent"}));
+    assert_eq!(kind(&refused), "forbidden_role", "{refused}");
+    assert_eq!(scene.human.section("panes"), before);
+    // It counted nothing: a full window of terminals still opens after the refusal.
+    for number in 0..limits::AGENT_MESSAGES_PER_WINDOW {
+        let opened = scene.open(json!({"mode":"terminal"}));
+        assert!(opened["result"]["paneId"].is_string(), "{number}: {opened}");
+    }
+}
