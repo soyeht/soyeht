@@ -2,6 +2,12 @@
 //! 12, ADR 0091): it makes a package of three files in the folder the engine names, with no models
 //! and no network, so a client can fetch a package the engine really built, checked and published.
 //! The picture is larger than a range of the wire, so a fetch takes more than one request for it.
+//!
+//! A test steers what a screen of the face section sees with files in the data directory, as the
+//! other hooks do: `test-avatar-models` holding `missing` makes the face models not installed (an
+//! install writes `installed` into it); `test-avatar-hold` makes the install and the making of the
+//! pictures wait at their step while it exists; `test-avatar-face-fail` makes the making of the
+//! pictures fail with the kind it holds.
 
 use crate::{
     avatar_builder::{
@@ -13,14 +19,38 @@ use crate::{
 use soyeht_protocol::AvatarPackageFile;
 use std::{fs, path::Path};
 
+/// What this stand-in says to what it does not do: it builds the package and keeps the models in
+/// a file.
+const NOT_HERE: &str = "unsupported";
+/// How long a held step waits for the marker to go: a test that forgot it is not held for ever.
+const HOLD_LIMIT: u32 = 1_200;
+/// The pictures the stand-in says it makes, and the step it holds at.
+const PICTURES: u32 = 16;
+const HELD_PICTURE: u32 = 3;
+/// What the three models of the build weigh, as the real ones do.
+const MODEL_SIZES: [(&str, u64); 3] = [
+    ("onnxruntime", 16_755_432),
+    ("face-detector", 418_475),
+    ("face-landmarker", 4_921_016),
+];
+
+/// Waits while the hold marker is in the data directory.
+fn held(data: &Path) {
+    for _ in 0..HOLD_LIMIT {
+        if !data.join(super::AVATAR_HOLD).is_file() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn models_missing(data: &Path) -> bool {
+    fs::read_to_string(data.join(super::AVATAR_MODELS)).is_ok_and(|text| text.trim() == "missing")
+}
+
 /// The bytes of a picture of a package: the same for every build, and not worth compressing.
 const PICTURE_BYTES: usize = 600_000;
 const STEPS: u32 = 3;
-/// What this stand-in says to what it does not do: it builds the package from the folder the engine
-/// names, and makes no pictures.
-const NOT_HERE: &str = "unsupported";
-/// What a build needs, as `soyeht avatar models status` names it.
-const MODEL_IDS: [&str; 3] = ["onnxruntime", "face-detector", "face-landmarker"];
 
 pub struct StandInBuilder;
 
@@ -70,23 +100,36 @@ impl AvatarBuilder for StandInBuilder {
         Ok(BuildReport { hash, files })
     }
 
-    fn make_frames(&self, _job: &FramesJob, _step: &(dyn Fn(Step) + Sync)) -> Framed {
-        Err(NOT_HERE)
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Framed {
+        for done in 1..=PICTURES {
+            step(Step {
+                stage: "generate".into(),
+                done,
+                total: PICTURES,
+            });
+            if done == HELD_PICTURE {
+                held(&job.data);
+            }
+        }
+        let failure = fs::read_to_string(job.data.join(super::AVATAR_FACE_FAIL));
+        if let Ok(kind) = &failure {
+            return Err(crate::avatars::build::kind_named(kind.trim()));
+        }
+        Ok(vec!["A".to_owned(), "blink".to_owned()])
     }
 
     fn remake_frame(&self, _job: &FramesJob, _frame: &str, _attempt: u32) -> Installed {
         Err(NOT_HERE)
     }
 
-    /// The models are there: a build of this stand-in needs none, and a client that asks what is
-    /// installed (or asks to install it) must not be told it cannot be answered.
-    fn models(&self, _data: &Path) -> ModelsRead {
-        Ok(MODEL_IDS
+    fn models(&self, data: &Path) -> ModelsRead {
+        let missing = models_missing(data);
+        Ok(MODEL_SIZES
             .iter()
-            .map(|id| ModelState {
+            .map(|(id, bytes)| ModelState {
                 id: (*id).to_owned(),
-                bytes: None,
-                installed: true,
+                bytes: Some(*bytes),
+                installed: !missing,
                 reason: None,
             })
             .collect())
@@ -97,8 +140,15 @@ impl AvatarBuilder for StandInBuilder {
         &self,
         data: &Path,
         _progress_file: &Path,
-        _step: &(dyn Fn(Step) + Sync),
+        step: &(dyn Fn(Step) + Sync),
     ) -> ModelsRead {
+        step(Step {
+            stage: MODEL_SIZES[1].0.into(),
+            done: 1,
+            total: 3,
+        });
+        held(data);
+        fs::write(data.join(super::AVATAR_MODELS), b"installed").map_err(|_| "io")?;
         self.models(data)
     }
 }

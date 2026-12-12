@@ -7,10 +7,14 @@ use crate::{
     Error, Result, attachments::Upload, commands::key, event::Event as ClientEvent,
     pairing::Refusal, rpc::Rpc,
 };
+use soyeht_platform::secret::Secret;
 use soyeht_protocol::{
     AttachmentRef, Avatar, AvatarAssignParams, AvatarAssignResult, AvatarBinding,
-    AvatarCreateParams, AvatarCreateResult, AvatarHearing, AvatarRenameParams, AvatarRenameResult,
-    AvatarVoice, Request,
+    AvatarBuildResult, AvatarCreateParams, AvatarCreateResult, AvatarFramesGenerateParams,
+    AvatarHearing, AvatarImageProvider, AvatarModelsInstallParams, AvatarModelsStatus,
+    AvatarModelsStatusParams, AvatarProviderKeyClearParams, AvatarProviderKeyResult,
+    AvatarProviderKeySetParams, AvatarProvidersParams, AvatarProvidersResult, AvatarRenameParams,
+    AvatarRenameResult, AvatarVoice, Request,
 };
 use uuid::Uuid;
 
@@ -47,6 +51,28 @@ pub enum Command {
         name: String,
     },
     Assign(Box<Assignment>),
+    /// Reads the image providers and the face models of the engine (contract 19 sections 9 and 11).
+    LoadFace,
+    /// Installs the face models, which only the person's press asks for.
+    InstallModels,
+    /// Gives the engine the person's key for a provider at an address (the entry's own when
+    /// `None`). The key prints nothing, and nothing keeps it after the call.
+    SetKey {
+        provider_id: String,
+        endpoint: Option<String>,
+        key: Secret,
+    },
+    ClearKey {
+        provider_id: String,
+        endpoint: Option<String>,
+    },
+    /// Makes the avatar's face with the provider, and builds the package from it.
+    MakeFace {
+        avatar_id: String,
+        provider_id: String,
+        endpoint: Option<String>,
+        model: Option<String>,
+    },
 }
 
 /// Which step of the screen a failure belongs to.
@@ -55,6 +81,11 @@ pub enum Step {
     Create,
     Rename,
     Assign,
+    /// Reading what making a face needs: an engine that does not know the calls says nothing.
+    Face,
+    Models,
+    Key,
+    Make,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,7 +93,21 @@ pub enum Event {
     Created(Avatar),
     Renamed(Avatar),
     Assigned(AvatarBinding),
-    Failed { step: Step, refusal: Refusal },
+    /// What the engine has for making a face.
+    FaceRead {
+        providers: Vec<AvatarImageProvider>,
+        models: AvatarModelsStatus,
+    },
+    /// The install of the face models runs (or does not); its end is `avatar.models.changed`.
+    ModelsInstalling(AvatarModelsStatus),
+    /// A provider as the engine lists it after its key was stored or forgotten.
+    KeyChanged(AvatarImageProvider),
+    /// The avatar, its build running.
+    FaceStarted(Avatar),
+    Failed {
+        step: Step,
+        refusal: Refusal,
+    },
 }
 
 impl Command {
@@ -71,6 +116,10 @@ impl Command {
             Self::Create { .. } => Step::Create,
             Self::Rename { .. } => Step::Rename,
             Self::Assign(_) => Step::Assign,
+            Self::LoadFace => Step::Face,
+            Self::InstallModels => Step::Models,
+            Self::SetKey { .. } | Self::ClearKey { .. } => Step::Key,
+            Self::MakeFace { .. } => Step::Make,
         }
     }
 
@@ -118,8 +167,67 @@ pub(crate) fn run(rpc: &Rpc, command: &Command) -> Result<Option<ClientEvent>> {
                 }))?)?;
             Event::Assigned(assigned.binding)
         }
+        Command::LoadFace => face_read(rpc)?,
+        Command::InstallModels => Event::ModelsInstalling(serde_json::from_value(
+            rpc.call(&Request::AvatarModelsInstall(AvatarModelsInstallParams {}))?,
+        )?),
+        Command::SetKey {
+            provider_id,
+            endpoint,
+            key,
+        } => {
+            let stored: AvatarProviderKeyResult = serde_json::from_value(rpc.call(
+                &Request::AvatarProviderKeySet(AvatarProviderKeySetParams {
+                    provider_id: provider_id.clone(),
+                    endpoint: endpoint.clone(),
+                    key: key.expose().to_owned(),
+                }),
+            )?)?;
+            Event::KeyChanged(stored.provider)
+        }
+        Command::ClearKey {
+            provider_id,
+            endpoint,
+        } => {
+            let cleared: AvatarProviderKeyResult = serde_json::from_value(rpc.call(
+                &Request::AvatarProviderKeyClear(AvatarProviderKeyClearParams {
+                    provider_id: provider_id.clone(),
+                    endpoint: endpoint.clone(),
+                }),
+            )?)?;
+            Event::KeyChanged(cleared.provider)
+        }
+        Command::MakeFace {
+            avatar_id,
+            provider_id,
+            endpoint,
+            model,
+        } => {
+            let started: AvatarBuildResult = serde_json::from_value(rpc.call(
+                &Request::AvatarFramesGenerate(AvatarFramesGenerateParams {
+                    avatar_id: avatar_id.clone(),
+                    provider_id: provider_id.clone(),
+                    endpoint: endpoint.clone(),
+                    model: model.clone(),
+                    idempotency_key: key(),
+                }),
+            )?)?;
+            Event::FaceStarted(started.avatar)
+        }
     };
     Ok(Some(ClientEvent::Avatar(event)))
+}
+
+fn face_read(rpc: &Rpc) -> Result<Event> {
+    let providers: AvatarProvidersResult =
+        serde_json::from_value(rpc.call(&Request::AvatarProviders(AvatarProvidersParams {}))?)?;
+    let models: AvatarModelsStatus = serde_json::from_value(
+        rpc.call(&Request::AvatarModelsStatus(AvatarModelsStatusParams {}))?,
+    )?;
+    Ok(Event::FaceRead {
+        providers: providers.providers,
+        models,
+    })
 }
 
 fn create(rpc: &Rpc, name: &str, picture: &[u8], face: Option<&[u8]>) -> Result<Avatar> {

@@ -1,10 +1,11 @@
 //! The avatar screen of a workspace, as the Mac's sheet draws it (ADR 0166 section 3): the title,
-//! the sections in the order of the design (picture, agent, hearing, voice, persona), and the bar
+//! the sections in the order of the design (picture, face, agent, hearing, voice, persona), and the bar
 //! with Cancel and Save. What it says and decides is `soyeht_client::avatar_settings`; the hearing
 //! and the voice are `avatar_voice_sections`; what the window keeps and what a click does is
 //! `avatar_settings_ui`.
 
 use super::{
+    avatar_face::face_section,
     avatar_voice_sections as voice,
     form_fields::{editor, label, single_line},
     harness_menu::{Pick, Picker},
@@ -57,6 +58,7 @@ pub(super) fn sheet(
     let body = column()
         .gap(px(space::X14))
         .child(picture_section(&drawing, cx))
+        .child(face_section(wb, &drawing, cx))
         .child(agent_section(wb, &drawing, cx))
         .child(voice::hearing_section(&drawing, cx))
         .child(voice::voice_section(&drawing, cx))
@@ -186,6 +188,23 @@ pub(super) fn group(palette: &Palette, title: &str) -> Div {
 /// A line of small text in the secondary ink.
 pub(super) fn small(palette: &Palette, text: &str) -> Div {
     caption(palette).child(SharedString::from(text.to_owned()))
+}
+
+/// A line of small text in the accent that does `act` when pressed.
+pub(super) fn link(
+    cx: &mut Context<Workbench>,
+    palette: &'static Palette,
+    (key, text): (&'static str, &'static str),
+    act: fn(&mut Workbench, &mut Context<Workbench>),
+) -> gpui::Stateful<Div> {
+    row()
+        .id(key)
+        .cursor_pointer()
+        .text_size(px(type_scale::CAPTION))
+        .text_color(rgb(palette.accent))
+        .child(text)
+        .own_press()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| act(this, cx)))
 }
 
 /// A line of small text in `color`.
@@ -368,16 +387,12 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let used = sheet.draft.persona.chars().count();
     let over = used > limits::AVATAR_PERSONA_CHARS;
     let suggest = (!sheet.persona_is_suggestion()).then(|| {
-        row()
-            .id("avatar-persona-suggest")
-            .cursor_pointer()
-            .text_size(px(type_scale::CAPTION))
-            .text_color(rgb(palette.accent))
-            .child("Use the suggested text")
-            .own_press()
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                ui_state::choose(this, cx, |sheet, _| sheet.use_suggested_persona());
-            }))
+        link(
+            cx,
+            palette,
+            ("avatar-persona-suggest", "Use the suggested text"),
+            |this, cx| ui_state::choose(this, cx, |sheet, _| sheet.use_suggested_persona()),
+        )
     });
     let size = format!("{used} of {}", limits::AVATAR_PERSONA_CHARS);
     column()

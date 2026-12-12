@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The avatar screen of one workspace, the same on the Mac sheet and the phone (ADR 0166 section
-/// 3): title, the sections in the order of the design (picture, name, agent, hearing, voice,
-/// persona), and the bar with Cancel and Save. A host presents it and dismisses it from the two
+/// 3): title, the sections in the order of the design (picture, name, face, agent, hearing,
+/// voice, persona), and the bar with Cancel and Save. A host presents it and dismisses it from the two
 /// closures; it adds nothing of its own. Flat, and only palette roles.
 public struct AvatarSettingsScreen: View {
   let model: AvatarSettingsModel
@@ -31,6 +31,7 @@ public struct AvatarSettingsScreen: View {
       ScrollView {
         VStack(alignment: .leading, spacing: PaneInteriorMetrics.stackSpacing) {
           AvatarPictureSection(model: model, style: style)
+          AvatarFaceSection(model: model.face, style: style)
           AvatarAgentSection(model: model, style: style)
           AvatarHearingSection(model: model, style: style)
           AvatarVoiceSection(model: model, style: style)
@@ -44,7 +45,10 @@ public struct AvatarSettingsScreen: View {
       AvatarSettingsBar(model: model, style: style, close: close)
     }
     .background(style.face)
-    .task { model.refresh() }
+    .task {
+      model.refresh()
+      await model.face.refresh()
+    }
     .onDisappear { model.voiceTest.stop() }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("avatar-settings")

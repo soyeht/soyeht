@@ -444,3 +444,20 @@ fn text_loaded_from_elsewhere_keeps_the_selection_it_has_room_for_and_drops_the_
     assert_eq!(input.caret(), 4);
     assert!(!input.has_selection() && !input.is_composing());
 }
+
+#[test]
+fn a_secret_forgotten_by_clearing_cannot_be_undone_back() {
+    // The key field is emptied with `clear` when a key is sent or the service changes: a
+    // replace by nothing would be an undo step that holds the key.
+    let mut input = TextInput::default();
+    input.insert("sk-not-a-real-key");
+    input.clear();
+    assert!(!input.undo(), "nothing to undo");
+    assert_eq!(input.text(), "");
+    let mut replaced = TextInput::default();
+    replaced.insert("sk-not-a-real-key");
+    replaced.select_all();
+    replaced.insert("");
+    assert!(replaced.undo(), "a replace by nothing is an undo step");
+    assert_eq!(replaced.text(), "sk-not-a-real-key");
+}
