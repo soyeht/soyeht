@@ -574,6 +574,7 @@ impl State {
                 Vec::new()
             }
             EventName::AvatarChanged => self.avatar_changed(params)?,
+            EventName::AvatarBuildProgress => self.avatar_build_progress(params)?,
             EventName::ProjectTrustChanged => {
                 let changed = serde_json::from_value::<ProjectTrustChangedEvent>(params)?;
                 self.trust.changed(changed.workspace_ids, changed.trust);

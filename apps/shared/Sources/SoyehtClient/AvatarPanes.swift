@@ -75,6 +75,10 @@ import SoyehtProtocol
 
   func cancelTurn(in paneId: String) { client?.cancelAgent(paneId) }
 
+  func faceCaption(of avatarId: String) -> String {
+    client?.avatars.faceCaption(for: avatarId) ?? AvatarBuildText.noPicture
+  }
+
   func follow(_ paneId: String, viewer: AgentPaneViewer, _ following: Bool) {
     client?.agentPaneShown(viewer, paneId, following)
   }

@@ -434,9 +434,10 @@ public final class EngineClient {
       if event.removed == true { avatarPackages.forget(event.avatarId) }
       avatarPanes.settle(in: self)
       avatarPackages.settle(in: self, listed: false)
+    case .avatarBuildProgress: try avatars.applyProgress(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
-      .avatarBuildProgress, .avatarModelsChanged, .avatarModelsProgress:
+      .avatarModelsChanged, .avatarModelsProgress:
       break
     case .writingChanged: try applyWritingEvent(params)
     }
