@@ -57,10 +57,12 @@ pub(super) fn avatar_strip(
     let caption = caption(conversation.face(), conversation.notice());
     let remedy = conversation.remedy();
     drop(conversation);
+    // What the engine says of the avatar's face stands in for one this device does not have yet.
+    let no_face = wb.state.avatar_face_caption(&ui.avatar_id);
     let stage = match &ui.face {
         FaceSource::Ready(stage) => div().size_full().child(stage.clone()).into_any_element(),
         FaceSource::Unasked | FaceSource::Loading { .. } => div().into_any_element(),
-        FaceSource::Missing => note("This avatar has no picture on this device yet", palette),
+        FaceSource::Missing => note(no_face, palette),
         FaceSource::Failed => note("The avatar could not be loaded", palette),
     };
     Some(
@@ -156,12 +158,12 @@ pub(super) fn avatar_strip(
     )
 }
 /// A line in the middle of the stage's place.
-fn note(text: &'static str, palette: &Palette) -> AnyElement {
+fn note(text: impl Into<gpui::SharedString>, palette: &Palette) -> AnyElement {
     row()
         .size_full()
         .justify_center()
         .text_size(px(type_scale::CAPTION))
         .text_color(rgb(palette.secondary))
-        .child(text)
+        .child(text.into())
         .into_any_element()
 }

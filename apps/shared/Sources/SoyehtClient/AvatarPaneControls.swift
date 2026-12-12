@@ -95,7 +95,7 @@ public struct AvatarPaneStage: View {
         AvatarStageView(model: model, visible: visible)
         if let text = model.failureText { caption(text) }
       } else {
-        caption("This avatar has no picture on this device yet")
+        caption(session.faceCaption)
       }
     }
     .frame(maxWidth: .infinity)

@@ -13,6 +13,7 @@ mod agents;
 pub mod attachments;
 pub mod attention;
 pub mod autostart;
+pub mod avatar_build;
 pub mod avatar_package;
 pub mod avatar_settings;
 pub mod avatars;

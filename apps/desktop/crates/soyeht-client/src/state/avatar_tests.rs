@@ -371,3 +371,64 @@ fn the_package_of_the_avatar_a_workspace_has_is_asked_for_once_for_each_build_an
     });
     assert!(effects.contains(&Effect::ForgetAvatarPackage("a1".into())));
 }
+
+/// `avatar.changed` for `a1` with the build `build`.
+fn build_changed(state: &mut State, build: Value) {
+    state.apply(Event::Notification {
+        name: EventName::AvatarChanged,
+        params: json!({"eventId": "2", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+            "avatar": {"avatarId": "a1", "name": "Ada", "kind": "uploaded",
+                "sourceHash": "0".repeat(64), "createdAt": "2026-12-05T10:00:00Z", "build": build}}),
+    });
+}
+
+fn heard_step(state: &mut State, stage: &str, done: u32, total: u32) {
+    state.apply(Event::Notification {
+        name: EventName::AvatarBuildProgress,
+        params: json!({"avatarId": "a1", "stage": stage, "done": done, "total": total}),
+    });
+}
+
+#[test]
+fn a_pane_says_how_the_avatars_face_is_being_made_and_why_it_was_not() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    // An engine that says nothing of a build: the line a pane has always had.
+    assert_eq!(
+        state.avatar_face_caption("a1"),
+        "This avatar has no picture on this device yet"
+    );
+    build_changed(&mut state, json!({"state": "none"}));
+    assert_eq!(
+        state.avatar_face_caption("a1"),
+        "This avatar has no face yet."
+    );
+    // A step heard before the engine said the build runs is not kept.
+    heard_step(&mut state, "generate", 1, 16);
+    build_changed(&mut state, json!({"state": "building"}));
+    assert_eq!(state.avatar_face_caption("a1"), "Making the face");
+    heard_step(&mut state, "generate", 3, 16);
+    assert_eq!(
+        state.avatar_face_caption("a1"),
+        "Making the pictures (3 of 16)"
+    );
+    heard_step(&mut state, "mesh", 19, 28);
+    assert_eq!(
+        state.avatar_face_caption("a1"),
+        "Shaping the mouth (19 of 28)"
+    );
+    // The end of the build forgets the step, and a failure says why.
+    build_changed(&mut state, json!({"state": "failed", "failure": "no_face"}));
+    assert!(
+        state
+            .avatar_face_caption("a1")
+            .starts_with("No face was found in the photo.")
+    );
+    build_changed(&mut state, json!({"state": "building"}));
+    assert_eq!(state.avatar_face_caption("a1"), "Making the face");
+    // A step of another avatar, or of one the engine deleted, changes nothing.
+    state.apply(Event::Notification {
+        name: EventName::AvatarBuildProgress,
+        params: json!({"avatarId": "other", "stage": "frame", "done": 1, "total": 28}),
+    });
+    assert_eq!(state.avatar_face_caption("a1"), "Making the face");
+}
