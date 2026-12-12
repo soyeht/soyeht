@@ -13611,7 +13611,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`, `out_not_empty`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `unsupported`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`. Present only in the state `failed`."
+          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`, `out_not_empty`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `unsupported`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`, `provider_unknown`, `provider_settings`, `provider_key`, `provider_unreachable`, `provider_failed`, `picture_size`. Present only in the state `failed`."
         },
         "packageHash": {
           "type": "string",
@@ -14267,7 +14267,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 32,
-          "description": "What the build is doing: `source`, `frame`, `landmarks`, `mesh` or `package`."
+          "description": "What the job is doing: `generate` (one picture of the frames made, `avatar.frames.generate`), `remake:` and a frame id (that frame made again after the build refused it: `done` is the attempt, `total` the most attempts), then `source`, `frame`, `landmarks`, `mesh` or `package` (the build)."
         },
         "done": {
           "type": "integer",
@@ -14353,6 +14353,41 @@
       "type": "object",
       "properties": {},
       "required": [],
+      "additionalProperties": true
+    },
+    "AvatarFramesGenerateParams": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of the image provider of the catalogue that edits the picture (`soyeht avatar providers`)."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The address of the provider, when the person gives one instead of the catalogue's own."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The model of the provider, when the person gives one instead of the catalogue's own."
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "avatarId",
+        "providerId",
+        "idempotencyKey"
+      ],
       "additionalProperties": true
     },
     "AvatarModelsProgressEvent": {
@@ -15945,6 +15980,15 @@
         "$ref": "#/$defs/AvatarModelsStatus"
       },
       "mutation": false
+    },
+    "avatar.frames.generate": {
+      "params": {
+        "$ref": "#/$defs/AvatarFramesGenerateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarBuildResult"
+      },
+      "mutation": true
     }
   },
   "x-events": {
@@ -16733,6 +16777,14 @@
       "build_failed",
       "timed_out",
       "interrupted"
+    ],
+    "frameFailures": [
+      "provider_unknown",
+      "provider_settings",
+      "provider_key",
+      "provider_unreachable",
+      "provider_failed",
+      "picture_size"
     ]
   },
   "x-errorCodes": {
