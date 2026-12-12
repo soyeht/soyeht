@@ -200,7 +200,18 @@ The engine stores `sessionId` + `cwd` + harness + version. On startup:
 - v1: `session/load` with the ID.
 - On failure (method missing, ID not found, agent updated): `session/new` +
   contract 01's continuation package + system comment “native session lost;
-  continuing with the latest messages”. Never fails silently.
+  continuing with the latest messages”. Never fails silently. The package is the
+  last messages of the pane's own transcript, queued ahead of the prompts that
+  were already waiting, so the new session runs it first; a pane that had said
+  nothing, or whose queue is full, gets the new session and the comment “native
+  session lost; opening a new session”. The same recovery follows three forms of
+  the failure, each seen from an adapter: the method is missing (`-32601`), the
+  session is not found (`-32002`), and an internal error (`-32603`) whose
+  `data.details` says no rollout was found for the thread, which an adapter gives
+  for a session it opened and was never prompted in. `pane.session_lost` carries
+  the adapter's message and detail as `reason`, reduced to printable characters
+  and at most `modelRefusalReasonBytes` bytes (`maxLength` 4096 in the contract),
+  since it can name a path and reaches every device.
 
 ## 7. Login
 

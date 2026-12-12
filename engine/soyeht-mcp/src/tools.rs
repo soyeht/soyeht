@@ -87,7 +87,7 @@ const TOOLS: [Tool; 38] = [
         name: "open_pane",
         method: method::AGENT_PANE_OPEN,
         audience: Audience::Chief,
-        description: "Open a pane in your own workspace and return its paneId; the person sees it appear. mode \"agent\" starts another agent (give harness; it runs in no mode above yours and never in full access), \"terminal\" a shell (or a harness, if you give one), \"editor\" a file of the workspace (give path). To open a web page use web_open. You cannot type into a pane you open: give an agent its work with message_agent, or make a task with task_create and dispatch it. A workspace holds a limited number of panes and you may open only a few a minute.",
+        description: "Open a pane in your own workspace and return its paneId; the person sees it appear. mode \"agent\" starts another agent (give harness; it runs in no mode above yours and never in full access), \"terminal\" a shell (no harness: to run one, open an agent), \"editor\" a file of the workspace (give path). To open a web page use web_open. You cannot type into a pane you open: give an agent its work with message_agent, or make a task with task_create and dispatch it. A workspace holds a limited number of panes and you may open only a few a minute.",
         schema: open_pane_schema,
     },
     Tool {

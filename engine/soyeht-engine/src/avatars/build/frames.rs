@@ -5,7 +5,7 @@
 //! computer) through the bounded runner; the engine only orders the edits and counts them.
 
 use super::{
-    cli::{CliBuilder, program, run_program, within},
+    cli::{CliBuilder, program, run_avatar_words, within},
     retry,
 };
 use crate::{
@@ -16,7 +16,7 @@ use serde_json::Value;
 use soyeht_platform::log;
 use soyeht_process::Limits;
 use soyeht_protocol::limits;
-use std::{path::PathBuf, process::Command, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 /// How long one edit may take: the slowest provider of the catalogue takes fifteen minutes.
 pub(super) const FRAME_DEADLINE: Duration = Duration::from_secs(1200);
@@ -97,10 +97,15 @@ impl CliBuilder {
         read: impl FnOnce(&[u8]) -> Option<T>,
     ) -> std::result::Result<T, &'static str> {
         let limits = Limits::new(within(deadline, job.ends_at)?, OUTPUT_BYTES);
-        let mut command = Command::new(self.frame_program()?);
-        command.arg("--data-dir").arg(&job.data).arg("avatar");
-        command.args(words);
-        run_program(command, limits, None, "frames", read).map_err(|error| error.kind)
+        run_avatar_words(
+            self.frame_program()?,
+            &job.data,
+            words,
+            limits,
+            "frames",
+            read,
+        )
+        .map_err(|error| error.kind)
     }
 
     /// One edit of the source picture for `frame`, written to `<out>/<frame>.png`, with the seed

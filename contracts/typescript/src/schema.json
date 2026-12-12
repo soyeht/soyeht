@@ -3310,7 +3310,7 @@
         },
         "harness": {
           "$ref": "#/$defs/Id",
-          "description": "Required for an agent pane; a terminal pane given one runs that harness in its terminal."
+          "description": "Required for an agent pane. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role."
         },
         "model": {
           "type": "string"
@@ -5759,7 +5759,8 @@
           "$ref": "#/$defs/Id"
         },
         "reason": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4096
         },
         "recovery": {
           "$ref": "#/$defs/SessionRecovery"

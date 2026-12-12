@@ -6,10 +6,11 @@ review. The boundary markers and historical-data label are pinned by tests.
 Lines whose placeholder is empty are dropped whole.
 
 Rules the engine applies before filling (contract 01, decided 2026-09-10):
-- `{{last_messages}}` = the last 6 messages of the conversation, WHOLE, never
-  cut inside a message, oldest first.
-- The whole prompt must stay under 16,000 characters. If the 6 whole messages
-  do not fit, the oldest of the 6 is dropped, then the next, until it fits.
+- `{{last_messages}}` = the last 6 messages of the conversation, oldest first,
+  each complete. Only a delivered newest message that alone is too long is cut,
+  around a marker that says how many bytes are omitted (contract 01).
+- The whole prompt must stay under 16,000 characters. If the 6 messages do not
+  fit, the oldest of the 6 is dropped, then the next, until it fits.
 - `{{transcript_path}}` = the file where the previous harness saved the
   conversation, when known (19 harnesses today). Empty = line dropped.
 

@@ -28,7 +28,7 @@ idempotencyKey}` → `{paneId}`.
 | `mode` | Opens | Needs | Takes |
 |---|---|---|---|
 | `agent` | an agent pane that runs `harness`, a worker (`pane.role.set` can make it a chief later, by the person) | `harness` | `name`, `model`, `effort`, `permissionMode` |
-| `terminal` | a terminal in the workspace folder | | `name`, `harness` (the harness runs in the terminal, as `pane.create` of that mode does) |
+| `terminal` | a terminal in the workspace folder | | `name`; a `harness` is refused (section 4.1) |
 | `editor` | the editor on a file of the workspace, as `pane.create` of that mode does | `path` | |
 
 Fields the person's `pane.create` has and this has not: `cwd`, `cols`, `rows`, `acknowledgedPackage`,
@@ -56,7 +56,7 @@ recorded and recovered like theirs.
    executor already has (contract 03, R24: `task.dispatch` and `task.create` with `dispatch`): it ranks at most the chief's mode,
    a request with no mode and no default of the harness takes the chief's own when the harness is the
    same, and a mode that approves everything is the person's to give. The pane keeps that ceiling for
-   the sessions it opens later. The refusal is `forbidden_role`. As there, a mode is ranked by what a running agent of its harness announces: the chief opens an agent of its own harness or of one that is already running, and a harness nothing runs is refused.
+   the sessions it opens later. The refusal is `forbidden_role`. As there, a mode is ranked by what a running agent of its harness announces: the chief opens an agent of its own harness or of one that is already running, and a harness nothing runs is refused. A terminal pane takes no `harness`: `pane.create` of that mode runs the person's own CLI in the mode its configuration gives, which no ceiling here bounds, so the request is refused with `forbidden_role` before anything is counted or made. A chief that wants a harness opens an agent pane.
 2. **No acknowledgement.** An agent that downloads an unchecked package starts only after a person
    acknowledged that exact package (ADR 0143). The request has no `acknowledgedPackage`.
 3. **A workspace fills to a ceiling.** The call is refused with `invalid_params` while the workspace

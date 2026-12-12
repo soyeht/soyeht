@@ -99,7 +99,18 @@ pub(crate) fn open(wb: &mut Workbench, workspace_id: &str, cx: &mut Context<Work
     let effects = wb.state.open_avatar_settings(workspace_id, &choices(wb));
     wb.run_effects(effects);
     let ui = sheet_ui(wb, cx);
-    wb.field_request = Some(ui.name.focus_handle(cx));
+    // The name field is drawn only once an avatar is chosen. Until then the window holds the
+    // keyboard, so that Escape reaches its key handler: a field that is not drawn has no keys.
+    let choices = choices(wb);
+    let name_drawn = wb
+        .state
+        .avatar_settings()
+        .is_some_and(|sheet| sheet.selected(&wb.state.avatar_facts(&choices)).is_some());
+    wb.field_request = Some(if name_drawn {
+        ui.name.focus_handle(cx)
+    } else {
+        wb.focus.clone()
+    });
     wb.avatar_ui = Some(ui);
     find_faces(wb, cx);
     cx.notify();
@@ -188,6 +199,12 @@ pub(crate) fn close(wb: &mut Workbench, cx: &mut Context<Workbench>) {
 /// Whether the avatar screen is the sheet in front.
 pub(crate) fn shown(wb: &Workbench) -> bool {
     wb.state.avatar_settings().is_some() && wb.avatar_ui.is_some()
+}
+
+/// Whether `key` closes the screen like its Cancel button, when no field of it holds the keyboard
+/// (a field closes it itself, `ComposerEvent::Dismiss`). Every other key is the field's, or nobody's.
+pub(crate) fn closes_sheet(key: &str) -> bool {
+    key == "escape"
 }
 
 /// Takes what the person typed into the draft, and puts into the fields what the draft changed
@@ -393,5 +410,13 @@ mod tests {
     fn a_picture_file_that_is_not_there_is_unreadable() {
         let missing = std::path::Path::new("/definitely/not/here.png");
         assert_eq!(read_picture(missing), Err(PictureFailure::Unreadable));
+    }
+
+    #[test]
+    fn only_escape_closes_the_avatar_screen_from_outside_its_fields() {
+        assert!(closes_sheet("escape"));
+        for key in ["enter", "tab", "backspace", "a", "left", "space"] {
+            assert!(!closes_sheet(key), "{key}");
+        }
     }
 }
