@@ -21,8 +21,8 @@ pub(super) const TEMPLATE: &str =
 
 /// The package and the ids of the queued prompts it carries (they leave the queue), or `None`
 /// when the pane has said nothing yet or only prompts too long to carry whole are left (they stay
-/// queued). `with_queue` adds the prompts still queued as pending messages: a switch carries them in the
-/// package; a lost session leaves them queued, to run after it.
+/// queued). `with_queue` adds the prompts still queued as pending messages: a switch carries
+/// them in the package; a lost session leaves them queued, to run after it.
 pub(super) fn package(
     store: &(impl StorePort + TaskStorePort),
     pane: &str,

@@ -47,14 +47,19 @@ Included, in this order:
 1. Notice that the user was speaking with the previous harness and wants
    to continue that same conversation now with the new harness.
 2. Pane task, worktree and branch (drop the line if empty).
-3. The **last 6 messages**, oldest to newest, each whole. Only when the newest
-   message alone is too long for the package is that one message cut: it keeps
+3. The **last 6 messages**, oldest to newest, whole except one. At most one
+   delivered message is cut: the newest when it alone is too long for the
+   package, or else the delivered message just before the whole ones when the
+   package had to drop it (a long reply followed by a short prompt keeps the
+   start and the end of the reply instead of losing it). A cut message keeps
    its first quarter and its last three quarters, joined by the marker
    `[... N bytes of this message are omitted ...]`, so the package says it was
    cut and how much is gone. A reply ends with its conclusion, which the next
-   agent needs most; the start says what the reply was about. The older
-   messages stay while the cut message keeps at least half of what it could
-   keep alone (so the question before a long reply is not lost). The cut falls
+   agent needs most; the start says what the reply was about. When the newest
+   is cut, the older messages stay while it keeps at least half of what it
+   could keep alone (so the question before a long reply is not lost); a
+   message dropped for room is cut only when it keeps at least half of what
+   it could keep alone, and otherwise stays out. The cut falls
    on a character boundary and the engine logs `engine.continuation_message_cut`.
    A pending prompt (queued, not yet sent) is never cut: one too long to fit
    whole stays in the queue, with every pending prompt after it, and runs whole
@@ -67,8 +72,9 @@ Included, in this order:
    say where work stopped; continue; ask if unclear.
 
 Limit: the entire prompt has fewer than **16,000 characters**. If the 6
-messages do not fit, drop the oldest of the 6, then the next, until it fits;
-when even the newest alone does not fit, cut it as item 3 says. The switch
+messages do not fit, drop the oldest of the 6, then the next, until it fits,
+and cut the one dropped last as item 3 says; when even the newest alone does
+not fit, cut it as item 3 says. The switch
 never fails for the length of a message. No summary of old messages, no
 model-generated summary.
 
@@ -133,7 +139,7 @@ this session, plan. Caio's observation: people often switch **because the
 credit ran out**, and then the outgoing model cannot write anything. So
 the rule, if adopted, would be: if the outgoing harness still has credit
 (contract 10 knows), ask it for the recap and put it at the top of the
-package, above the six whole messages; if it has no credit, or does not
+package, above the last six messages; if it has no credit, or does not
 answer within the timeout, send the package exactly as this contract
 already defines. The three fixed sections can be produced by the engine
 without a model and may become the package header in either case. Decision
