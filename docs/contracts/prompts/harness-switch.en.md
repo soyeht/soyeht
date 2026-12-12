@@ -7,10 +7,13 @@ Lines whose placeholder is empty are dropped whole.
 
 Rules the engine applies before filling (contract 01, decided 2026-09-10):
 - `{{last_messages}}` = the last 6 messages of the conversation, oldest first,
-  each complete. Only a delivered newest message that alone is too long is cut,
-  around a marker that says how many bytes are omitted (contract 01).
+  each complete. At most one delivered message is cut, around a marker that says
+  how many bytes are omitted: the newest when it alone is too long, or the one
+  dropped last for room (contract 01). A pending prompt is never cut.
 - The whole prompt must stay under 16,000 characters. If the 6 messages do not
-  fit, the oldest of the 6 is dropped, then the next, until it fits.
+  fit, the oldest of the 6 is dropped, then the next, until it fits. The package
+  carries pending prompts only up to the first one that is left out; that one and
+  every pending prompt after it stay queued, in order.
 - `{{transcript_path}}` = the file where the previous harness saved the
   conversation, when known (19 harnesses today). Empty = line dropped.
 

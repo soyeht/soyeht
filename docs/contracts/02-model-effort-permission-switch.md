@@ -35,7 +35,7 @@ the value is passed at launch through a flag.
   does the selector show our manually maintained per-harness list.
 - **If the harness does not support changing mid-conversation**, the engine
   opens a new session automatically with the new value and sends the harness-switch
-  continuation package (6 whole messages + file location + notice). The user sees
+  continuation package (the last 6 messages + file location + notice). The user sees
   a “model changed, conversation restarted” marker in the pane.
 - **Show the new value only after agent confirmation** (`set_config_option`
   response). While waiting, the control shows “applying”. On error, it returns
