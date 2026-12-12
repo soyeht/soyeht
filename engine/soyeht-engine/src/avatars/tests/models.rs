@@ -3,7 +3,9 @@
 
 use super::*;
 
-use crate::avatar_builder::{AvatarBuilder, BuildJob, Built, ModelState, Step};
+use crate::avatar_builder::{
+    AvatarBuilder, BuildJob, Built, Framed, FramesJob, Installed, ModelState, Step,
+};
 use std::sync::{Arc, Mutex, mpsc};
 
 /// A program that lists the runtime and the two face models, installs them, or fails with a kind.
@@ -26,6 +28,14 @@ impl StandIn {
 
 impl AvatarBuilder for StandIn {
     fn build(&self, _: &BuildJob, _: &(dyn Fn(Step) + Sync)) -> Built {
+        Err("build_failed".into())
+    }
+
+    fn make_frames(&self, _: &FramesJob, _: &(dyn Fn(Step) + Sync)) -> Framed {
+        Err("build_failed")
+    }
+
+    fn remake_frame(&self, _: &FramesJob, _: &str, _: u32) -> Installed {
         Err("build_failed")
     }
 
@@ -165,28 +175,21 @@ async fn an_install_runs_on_its_own_thread_one_at_a_time_and_its_steps_arrive_be
     assert_eq!(rig.models()["installing"], true);
     let second = rig.call("avatar.models.install", json!({}));
     assert_eq!(kind(&second), ErrorKind::PaneBusy);
-    let mut all = Vec::new();
-    for _ in 0..500 {
-        rig.core.apply_background();
-        all.extend(super::build::heard(&mut receiver).await);
-        if all
+    let mut all = super::build::heard_until(&mut rig, &mut receiver, |_, heard| {
+        heard
             .iter()
             .any(|(method, _)| method == "avatar.models.progress")
-        {
-            break;
-        }
-    }
+    })
+    .await;
     // The first step was heard while the program is still held.
     assert_eq!(rig.models()["installing"], true);
     release.send(()).unwrap();
-    for _ in 0..500 {
-        rig.core.apply_background();
-        all.extend(super::build::heard(&mut receiver).await);
-        if rig.models()["installing"] == false {
-            break;
-        }
-    }
-    all.extend(super::build::heard(&mut receiver).await);
+    all.extend(
+        super::build::heard_until(&mut rig, &mut receiver, |rig, _| {
+            rig.models()["installing"] == false
+        })
+        .await,
+    );
     let seen: Vec<(String, Value)> = all
         .into_iter()
         .filter(|(method, _)| method.starts_with("avatar.models."))
