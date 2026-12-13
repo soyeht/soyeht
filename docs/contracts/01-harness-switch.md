@@ -67,8 +67,10 @@ Included, in this order:
    the queue. The queue keeps its order: the package never carries a pending
    prompt while an older one is left out (outside the 6 messages, too long, or
    dropped for room), so the first pending prompt that is left out and every
-   pending prompt after it stay queued. When that is the oldest queued prompt
-   the package carries only the delivered messages before it, or none.
+   pending prompt after it stay queued. The package then holds the last 6
+   messages that come before that prompt: with delivered history and any
+   number of queued prompts it carries the last 6 delivered messages. It is
+   empty only when nothing comes before that prompt.
 4. The **file location** where the previous harness saved the conversation,
    when known (19 harnesses today; see
    (internal analysis, outside the repository)). Read-only.

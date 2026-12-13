@@ -38,7 +38,8 @@ older messages stay while the newest keeps at least half of what it could keep a
 delivered message is cut. The queue keeps its order: the package never carries a pending
 prompt while an older one is left out (beyond the six messages, too long to fit whole, or
 dropped for room), so that prompt and every pending prompt after it stay queued behind the
-package, which then holds only the messages before it and may hold none. A prompt that stays
+package, which then holds the last six messages before it and is empty only when nothing comes
+before it. A prompt that stays
 queued is neither lost nor duplicated, so the guarantee above holds. The builder fails only
 when the metadata, or the marker alone, cannot fit. Tool calls, tool results, thoughts,
 permissions and native sessions never enter it.

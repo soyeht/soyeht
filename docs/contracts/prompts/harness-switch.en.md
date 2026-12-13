@@ -12,8 +12,8 @@ Rules the engine applies before filling (contract 01, decided 2026-09-10):
   dropped last for room (contract 01). A pending prompt is never cut.
 - The whole prompt must stay under 16,000 characters. If the 6 messages do not
   fit, the oldest of the 6 is dropped, then the next, until it fits. The package
-  carries pending prompts only up to the first one that is left out; that one and
-  every pending prompt after it stay queued, in order.
+  ends before the first pending prompt that is left out; that one and every pending
+  prompt after it stay queued, in order, and the last 6 messages before it are carried.
 - `{{transcript_path}}` = the file where the previous harness saved the
   conversation, when known (19 harnesses today). Empty = line dropped.
 

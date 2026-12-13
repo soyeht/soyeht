@@ -42,9 +42,10 @@ pub struct Fields<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Built {
     pub text: String,
-    /// The indices into `Fields::messages` of the messages in the package: the newest ones,
-    /// fewer than all of them when the oldest were dropped or a pending prompt too long to be
-    /// carried whole was left out with every pending prompt after it. Empty when nothing is.
+    /// The indices into `Fields::messages` of the messages in the package: one range that ends
+    /// before the first pending prompt left out of it, wherever it fell (outside the last
+    /// messages, too long to be carried whole, or dropped for room). That prompt and every one
+    /// after it stay queued. Empty when nothing comes before it.
     pub included: Range<usize>,
     /// How many of the included messages are cut: a message too long for the package keeps its
     /// start and its end around an elision marker. At most one is: the newest, or the delivered
@@ -62,9 +63,7 @@ pub fn build_with_receipt(template: &str, fields: Fields<'_>) -> Result<Built> {
     }
     let body = template_body(template)?;
     validate_template(body)?;
-    let window = fields.messages.len().saturating_sub(MESSAGE_COUNT);
-    let mut candidates = fields.messages[window..].to_vec();
-    if candidates.is_empty() {
+    if fields.messages.is_empty() {
         return Err(Error::ContinuationMessages);
     }
     let empty = render(body, &fields, "[]")?;
@@ -72,29 +71,52 @@ pub fn build_with_receipt(template: &str, fields: Fields<'_>) -> Result<Built> {
         return Err(Error::ContinuationMetadata);
     }
     // A pending prompt is a message the person still means to send: it is never cut, and the
-    // queue keeps its order. The package carries pending prompts only up to the first one that is
-    // left out (outside the window, too long to fit whole, or dropped for room): that one and
-    // every pending prompt after it stay queued.
-    let left_out_of_window = fields.messages[..window]
-        .iter()
-        .any(|message| message.state == State::Pending);
-    let carried = if left_out_of_window {
-        0
-    } else {
-        first_pending_too_long(body, &fields, &candidates)?
-    };
-    candidates.truncate(carried);
-    let mut built = if candidates.is_empty() {
-        Built {
-            text: empty,
-            included: 0..0,
-            cut_messages: 0,
+    // queue keeps its order. When one is left out of the package (outside the last messages, too
+    // long to fit whole, or dropped for room) the package ends before it, and it and every pending
+    // prompt after it stay queued: the last messages are then taken again from what comes before.
+    let mut end = fields.messages.len();
+    loop {
+        let window = end.saturating_sub(MESSAGE_COUNT);
+        let candidates = &fields.messages[window..end];
+        if candidates.is_empty() {
+            return Ok(Built {
+                text: empty,
+                included: 0..0,
+                cut_messages: 0,
+            });
         }
-    } else {
-        fit_in_order(body, &fields, &candidates)?
-    };
-    built.included = built.included.start + window..built.included.end + window;
-    Ok(built)
+        if let Some(pending) = first_pending(&fields.messages[..window]) {
+            end = pending;
+            continue;
+        }
+        let carried = first_pending_too_long(body, &fields, candidates)?;
+        if carried < candidates.len() {
+            end = window + carried;
+            continue;
+        }
+        let mut built = fit_candidates(body, &fields, candidates)?;
+        if let Some(pending) = first_pending(&candidates[..built.included.start]) {
+            // The newest pending prompt goes first, so the package keeps the ones before it.
+            let newest_pending = candidates.last().is_some_and(is_pending);
+            end = if newest_pending {
+                end - 1
+            } else {
+                window + pending
+            };
+            continue;
+        }
+        built.included = built.included.start + window..built.included.end + window;
+        return Ok(built);
+    }
+}
+
+fn is_pending(message: &Message<'_>) -> bool {
+    message.state == State::Pending
+}
+
+/// The index of the first pending prompt of `messages`.
+fn first_pending(messages: &[Message<'_>]) -> Option<usize> {
+    messages.iter().position(is_pending)
 }
 
 /// How many of the leading `candidates` come before the first pending one that cannot be
@@ -112,30 +134,6 @@ fn first_pending_too_long(
         }
     }
     Ok(candidates.len())
-}
-
-/// `fit_candidates`, repeated on the messages before the first pending prompt that it would drop
-/// for room: a package that carried a later pending prompt without it would run them out of order.
-fn fit_in_order(body: &str, fields: &Fields<'_>, candidates: &[Message<'_>]) -> Result<Built> {
-    let mut candidates = candidates;
-    loop {
-        let built = fit_candidates(body, fields, candidates)?;
-        let dropped = &candidates[..built.included.start];
-        let Some(pending) = dropped
-            .iter()
-            .position(|message| message.state == State::Pending)
-        else {
-            return Ok(built);
-        };
-        candidates = &candidates[..pending];
-        if candidates.is_empty() {
-            return Ok(Built {
-                text: render(body, fields, "[]")?,
-                included: 0..0,
-                cut_messages: 0,
-            });
-        }
-    }
 }
 
 /// The newest of `candidates` that fit, whole, except one cut message: the newest, when even it
@@ -674,39 +672,48 @@ mod tests {
 
         let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
 
-        // The two halves and the short prompt do not fit together: the first pending prompt that
-        // would be dropped ends the package, so no later one runs before it.
-        assert_eq!((built.included, built.cut_messages), (0..1, 0));
+        // The two halves do not fit together: the newest pending prompts leave the package
+        // first, so the first half is carried and the second and the short one stay queued.
+        assert_eq!((built.included, built.cut_messages), (0..2, 0));
         assert!(built.text.contains("an earlier answer"));
-        assert!(!built.text.contains("qqqq") && !built.text.contains("a short prompt"));
+        assert_eq!(built.text.matches('q').count(), half.len());
+        assert!(!built.text.contains("a short prompt"));
 
         let two = [pending(&half), pending(&half), pending("short")];
         let built = build_with_receipt(TEMPLATE, fields(&two)).unwrap();
-        assert!(built.included.is_empty() && built.cut_messages == 0);
+        assert_eq!((built.included, built.cut_messages), (0..1, 0));
     }
 
     #[test]
-    fn a_pending_prompt_outside_the_window_keeps_every_later_one_queued() {
-        let texts = (0..MESSAGE_COUNT + 1)
+    fn queued_prompts_beyond_the_last_messages_leave_the_delivered_ones_in_the_package() {
+        let delivered = (0..MESSAGE_COUNT + 1)
+            .map(|index| format!("delivered-{index}"))
+            .collect::<Vec<_>>();
+        let prompts = (0..MESSAGE_COUNT + 1)
             .map(|index| format!("prompt-{index}"))
             .collect::<Vec<_>>();
-        let messages = texts.iter().map(|text| pending(text)).collect::<Vec<_>>();
+        let mut messages = delivered
+            .iter()
+            .map(|text| Message {
+                role: Role::Assistant,
+                state: State::Delivered,
+                text,
+            })
+            .collect::<Vec<_>>();
+        messages.extend(prompts.iter().map(|text| pending(text)));
 
         let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
 
-        assert!(built.included.is_empty());
+        // The first prompt is outside the last six messages: the package ends before it, with
+        // the last six delivered messages, and the whole queue stays queued.
+        assert_eq!((built.included, built.cut_messages), (1..7, 0));
+        assert!(built.text.contains("delivered-6") && !built.text.contains("delivered-0"));
         assert!(!built.text.contains("prompt-"));
 
-        // Delivered messages that fall out of the window do not hold the queue back.
-        let delivered = Message {
-            role: Role::Assistant,
-            state: State::Delivered,
-            text: "an old answer",
-        };
-        let mut mixed = vec![delivered; 3];
-        mixed.extend(messages[..MESSAGE_COUNT - 1].iter().copied());
-        let built = build_with_receipt(TEMPLATE, fields(&mixed)).unwrap();
-        assert_eq!(built.included, 2..mixed.len());
+        // With nothing before the first prompt, nothing is carried.
+        let only_prompts = &messages[delivered.len()..];
+        let built = build_with_receipt(TEMPLATE, fields(only_prompts)).unwrap();
+        assert!(built.included.is_empty() && !built.text.contains("prompt-"));
     }
 
     #[test]
