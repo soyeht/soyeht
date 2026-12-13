@@ -1,0 +1,198 @@
+//! Which engine each machine reaches, and the rules about it (contract 22, section 3). The client
+//! records the engine id of a saved machine at its first connection and checks it at every later
+//! one; two machines are never one engine. The answer is an [`Admission`] before anything is said
+//! to the engine.
+
+use super::{Admission, Held, MachineId, Route, Saved};
+use std::{cmp::Reverse, path::PathBuf};
+
+/// What a connection stands on, in the order the contract settles a clash: the client's own engine
+/// is the local one, a paired engine proved itself, and an `ssh` route only claims its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Standing {
+    Ssh,
+    Paired,
+    Local,
+}
+
+/// The engine id a machine holds, and when it came to hold it: of two routes with the same
+/// standing, the later is the one closed.
+struct Claim {
+    engine_id: String,
+    order: u64,
+}
+
+struct Member {
+    id: MachineId,
+    standing: Standing,
+    /// The record that is kept; none for the local engine.
+    saved: Option<Saved>,
+    claim: Option<Claim>,
+}
+
+impl Member {
+    /// Holds `engine_id` as this machine's engine, and says what it held before.
+    fn record(&mut self, engine_id: &str, order: u64) -> Option<Claim> {
+        if let Some(saved) = &mut self.saved {
+            saved.engine_id = Some(engine_id.to_owned());
+        }
+        self.claim.replace(Claim {
+            engine_id: engine_id.to_owned(),
+            order,
+        })
+    }
+}
+
+/// What an admission decided besides its own answer.
+pub struct Verdict {
+    pub admission: Admission,
+    /// The machines that held the same engine with a lower standing, which the caller closes.
+    pub displaced: Vec<MachineId>,
+}
+
+pub struct Registry {
+    members: Vec<Member>,
+    next_order: u64,
+    directory: PathBuf,
+}
+
+impl Registry {
+    /// The local engine, then the machines `saved` holds in the order the person added them.
+    pub fn new(directory: PathBuf, saved: Vec<Saved>) -> Self {
+        let mut registry = Self {
+            members: Vec::new(),
+            next_order: 0,
+            directory,
+        };
+        registry.members.push(Member {
+            id: MachineId::local(),
+            standing: Standing::Local,
+            saved: None,
+            claim: None,
+        });
+        for record in saved {
+            registry.push(record);
+        }
+        registry
+    }
+
+    fn push(&mut self, record: Saved) {
+        let standing = match record.route {
+            Route::Ssh { .. } => Standing::Ssh,
+            Route::Paired { .. } => Standing::Paired,
+        };
+        let claim = record.engine_id.clone().map(|engine_id| Claim {
+            engine_id,
+            order: self.take_order(),
+        });
+        self.members.push(Member {
+            id: record.id.clone(),
+            standing,
+            saved: Some(record),
+            claim,
+        });
+    }
+
+    fn take_order(&mut self) -> u64 {
+        self.next_order += 1;
+        self.next_order
+    }
+
+    /// The machines kept, in order.
+    pub fn saved(&self) -> impl Iterator<Item = &Saved> {
+        self.members
+            .iter()
+            .filter_map(|member| member.saved.as_ref())
+    }
+
+    /// Keeps a machine the person adds.
+    pub fn add(&mut self, record: Saved) {
+        self.push(record);
+        self.persist();
+    }
+
+    /// Forgets a machine, and the engine id it held.
+    pub fn remove(&mut self, id: &MachineId) {
+        self.members
+            .retain(|member| member.saved.is_none() || &member.id != id);
+        self.persist();
+    }
+
+    /// Which engine answered `id`'s connection: the answer to give before the client says anything.
+    pub fn admit(&mut self, id: &MachineId, answered: &str) -> Verdict {
+        let Some(position) = self.members.iter().position(|member| &member.id == id) else {
+            // Removed while it connected: its connection closes with it.
+            return Verdict::hold(Held::SameEngine);
+        };
+        let member = &self.members[position];
+        if let Some(claim) = member.saved.as_ref().and(member.claim.as_ref())
+            && claim.engine_id != answered
+        {
+            return Verdict::hold(Held::Changed {
+                recorded: claim.engine_id.clone(),
+                answered: answered.to_owned(),
+            });
+        }
+        let order = match &member.claim {
+            Some(claim) if claim.engine_id == answered => claim.order,
+            _ => self.take_order(),
+        };
+        let mine = (self.members[position].standing, Reverse(order));
+        let clashing: Vec<&Member> = self
+            .members
+            .iter()
+            .filter(|other| &other.id != id)
+            .filter(|other| {
+                other
+                    .claim
+                    .as_ref()
+                    .is_some_and(|c| c.engine_id == answered)
+            })
+            .collect();
+        let outranked = clashing.iter().any(|other| {
+            let theirs = other.claim.as_ref().map_or(0, |claim| claim.order);
+            (other.standing, Reverse(theirs)) > mine
+        });
+        if outranked {
+            return Verdict::hold(Held::SameEngine);
+        }
+        let displaced = clashing.iter().map(|other| other.id.clone()).collect();
+        let recorded = self.members[position].record(answered, order).is_some();
+        if !recorded && self.members[position].saved.is_some() {
+            self.persist();
+        }
+        Verdict {
+            admission: Admission::Admit,
+            displaced,
+        }
+    }
+
+    /// The person confirms that `id` is now the machine that answered `answered`: it is recorded
+    /// as the engine of this machine, and the one it held is forgotten. Returns that one.
+    pub fn confirm(&mut self, id: &MachineId, answered: &str) -> Option<String> {
+        let order = self.take_order();
+        let member = self.members.iter_mut().find(|member| &member.id == id)?;
+        let old = member.record(answered, order);
+        self.persist();
+        old.map(|claim| claim.engine_id)
+    }
+
+    fn persist(&self) {
+        let saved: Vec<Saved> = self.saved().cloned().collect();
+        if let Err(error) = Saved::store(&self.directory, &saved) {
+            soyeht_platform::log::failure("desktop.machines_unsaved", &error);
+        }
+    }
+}
+
+impl Verdict {
+    fn hold(held: Held) -> Self {
+        Self {
+            admission: Admission::Hold(held),
+            displaced: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -172,30 +172,22 @@ impl Engine {
     pub fn start_device(
         credential: Credential,
         client: &'static str,
+        gate: Option<Gate>,
     ) -> (Self, async_channel::Receiver<Event>) {
         Self::spawn(
             Target::Device(credential),
             Autostart::Off,
             None,
             client,
-            None,
+            gate,
         )
     }
 
-    /// Starts connecting to the engine of the machine `target` names, through the system's `ssh`
-    /// (contract 22, section 4). The window's browser is never offered on this route. A route
-    /// that needs the person (a sign-in, a host key, an install) is not dialled again until
-    /// [`try_again`](Self::try_again).
+    /// Starts connecting to the engine of the machine `target` names, through the program `program`
+    /// (the system's `ssh`, see [`machines::program`]) (contract 22, section 4). The window's
+    /// browser is never offered on this route. A route that needs the person (a sign-in, a host
+    /// key, an install) is not dialled again until [`try_again`](Self::try_again).
     pub fn start_ssh(
-        target: machines::Target,
-        gate: Option<Gate>,
-    ) -> (Self, async_channel::Receiver<Event>) {
-        // No `ssh` is a program that cannot start: the route ends as `ssh_unusable`.
-        Self::start_ssh_with(machines::program().unwrap_or_default(), target, gate)
-    }
-
-    /// [`start_ssh`](Self::start_ssh) with the program to start in place of the system's `ssh`.
-    pub fn start_ssh_with(
         program: PathBuf,
         target: machines::Target,
         gate: Option<Gate>,
@@ -286,16 +278,9 @@ impl Engine {
         std::thread::spawn(move || probe(&rpc, &shared));
     }
 
-    /// Closes the connection and holds this engine until the person asks to dial again: the
-    /// set of machines found that another connection reaches the same engine (contract 22,
-    /// section 3). A connection that comes before the person asks is refused the same way.
-    pub fn hold(&self, held: Held) {
-        *self
-            .shared
-            .held
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(held);
-        self.resync();
+    /// The way for the set of machines to close this engine's connection from outside.
+    pub fn holder(&self) -> Holder {
+        Holder(Arc::clone(&self.shared))
     }
 
     /// Marks the start of a change of the login service, which the person asked for in this
@@ -312,6 +297,21 @@ impl Engine {
     pub fn stop(&self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.resync();
+    }
+}
+
+/// Holds an engine until the person asks to dial again: the set of machines found that another
+/// connection reaches the same engine (contract 22, section 3). It closes the connection, and one
+/// that comes before the person asks is refused the same way.
+#[derive(Clone)]
+pub struct Holder(Arc<Shared>);
+
+impl Holder {
+    pub fn hold(&self, held: Held) {
+        *self.0.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(held);
+        if let Some(rpc) = self.0.rpc() {
+            rpc.close();
+        }
     }
 }
 
