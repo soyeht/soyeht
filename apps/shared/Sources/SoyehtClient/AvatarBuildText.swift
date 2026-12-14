@@ -97,8 +97,18 @@ enum AvatarBuildText {
   /// "Reading the pictures (4 of 28)"; a stage this client does not know is "Making the face", and
   /// a step with no total says no count.
   static func progress(_ step: AvatarBuildStep) -> String {
-    let label = stages.first { $0.stage == step.stage }?.label ?? making
+    let label = label(of: step.stage)
     return step.total == 0 ? label : "\(label) (\(step.done) of \(step.total))"
+  }
+
+  /// The stage `remake:<frame>` is a picture the build refused being made again (section 10).
+  private static let remakePrefix = "remake:"
+
+  private static func label(of stage: String) -> String {
+    if stage.hasPrefix(remakePrefix), stage.count > remakePrefix.count {
+      return "Making picture \(stage.dropFirst(remakePrefix.count)) again"
+    }
+    return stages.first { $0.stage == stage }?.label ?? making
   }
 
   /// What a pane says in place of a face the device does not have, from what the engine says of the

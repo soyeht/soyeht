@@ -42,12 +42,14 @@ pub struct Fields<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Built {
     pub text: String,
-    /// The indices into `Fields::messages` of the messages in the package: the newest ones,
-    /// fewer than all of them when the oldest were dropped or a pending prompt too long to be
-    /// carried whole was left out with every pending prompt after it. Empty when nothing is.
+    /// The indices into `Fields::messages` of the messages in the package: one range that ends
+    /// before the first pending prompt left out of it, wherever it fell (outside the last
+    /// messages, too long to be carried whole, or dropped for room). That prompt and every one
+    /// after it stay queued. Empty when nothing comes before it.
     pub included: Range<usize>,
     /// How many of the included messages are cut: a message too long for the package keeps its
-    /// start and its end around an elision marker. At most the newest one is.
+    /// start and its end around an elision marker. At most one is: the newest, or the delivered
+    /// message just before the whole ones when the oldest were dropped.
     pub cut_messages: usize,
 }
 
@@ -61,30 +63,60 @@ pub fn build_with_receipt(template: &str, fields: Fields<'_>) -> Result<Built> {
     }
     let body = template_body(template)?;
     validate_template(body)?;
-    let window = fields.messages.len().saturating_sub(MESSAGE_COUNT);
-    let mut candidates = fields.messages[window..].to_vec();
-    if candidates.is_empty() {
+    if fields.messages.is_empty() {
         return Err(Error::ContinuationMessages);
     }
     let empty = render(body, &fields, "[]")?;
     if empty.len() >= MAX_BYTES {
         return Err(Error::ContinuationMetadata);
     }
-    // A pending prompt is a message the person still means to send: it is never cut. One that
-    // does not fit whole stays queued, with every pending prompt after it, so the order holds.
-    let carried = first_pending_too_long(body, &fields, &candidates)?;
-    candidates.truncate(carried);
-    let mut built = if candidates.is_empty() {
-        Built {
-            text: empty,
-            included: 0..0,
-            cut_messages: 0,
+    // A pending prompt is a message the person still means to send: it is never cut, and the
+    // queue keeps its order. When one is left out of the package (outside the last messages, too
+    // long to fit whole, or dropped for room) the package ends before it, and it and every pending
+    // prompt after it stay queued: the last messages are then taken again from what comes before.
+    let mut end = fields.messages.len();
+    loop {
+        let window = end.saturating_sub(MESSAGE_COUNT);
+        let candidates = &fields.messages[window..end];
+        if candidates.is_empty() {
+            return Ok(Built {
+                text: empty,
+                included: 0..0,
+                cut_messages: 0,
+            });
         }
-    } else {
-        fit_candidates(body, &fields, &candidates)?
-    };
-    built.included = built.included.start + window..built.included.end + window;
-    Ok(built)
+        if let Some(pending) = first_pending(&fields.messages[..window]) {
+            end = pending;
+            continue;
+        }
+        let carried = first_pending_too_long(body, &fields, candidates)?;
+        if carried < candidates.len() {
+            end = window + carried;
+            continue;
+        }
+        let mut built = fit_candidates(body, &fields, candidates)?;
+        if let Some(pending) = first_pending(&candidates[..built.included.start]) {
+            // The newest pending prompt goes first, so the package keeps the ones before it.
+            let newest_pending = candidates.last().is_some_and(is_pending);
+            end = if newest_pending {
+                end - 1
+            } else {
+                window + pending
+            };
+            continue;
+        }
+        built.included = built.included.start + window..built.included.end + window;
+        return Ok(built);
+    }
+}
+
+fn is_pending(message: &Message<'_>) -> bool {
+    message.state == State::Pending
+}
+
+/// The index of the first pending prompt of `messages`.
+fn first_pending(messages: &[Message<'_>]) -> Option<usize> {
+    messages.iter().position(is_pending)
 }
 
 /// How many of the leading `candidates` come before the first pending one that cannot be
@@ -104,60 +136,129 @@ fn first_pending_too_long(
     Ok(candidates.len())
 }
 
-/// The newest of `candidates` that fit, whole, except the newest one, which is cut when even it
-/// alone does not fit whole. `included` counts from the first of `candidates`.
+/// The newest of `candidates` that fit, whole, except one cut message: the newest, when even it
+/// alone does not fit whole, or else the delivered message just before the whole ones, which
+/// keeps what room they leave. `included` counts from the first of `candidates`.
 fn fit_candidates(body: &str, fields: &Fields<'_>, candidates: &[Message<'_>]) -> Result<Built> {
     if let Some(built) = fit_whole(body, fields, candidates)? {
-        return Ok(built);
+        return cut_the_one_dropped(body, fields, candidates, built);
     }
     // The older messages stay while the newest keeps at least half of what it could keep alone,
     // so the question that came before a long reply is not lost for a few more bytes of it.
     let last = candidates.len() - 1;
     let (older, newest) = (&candidates[..last], candidates[last]);
-    let alone = largest_cut(body, fields, &[], newest)?;
+    let alone = Cut::alone(newest).largest(body, fields)?;
     for start in 0..=older.len() {
-        // Older messages that leave no room for the marker are not an error here: keep fewer.
-        let keep = match largest_cut(body, fields, &older[start..], newest) {
-            Ok(keep) => keep,
-            Err(Error::ContinuationMessages) => 0,
-            Err(error) => return Err(error),
+        let cut = Cut {
+            before: &older[start..],
+            target: newest,
+            after: &[],
         };
+        let keep = cut.room(body, fields)?;
         if keep > 0 && keep >= alone / 2 {
-            return render_cut(body, fields, start, &older[start..], newest, keep);
+            return cut.built(body, fields, keep, start);
         }
     }
-    render_cut(body, fields, last, &[], newest, alone)
+    Cut::alone(newest).built(body, fields, alone, last)
 }
 
-fn render_cut(
+/// `whole` with the delivered message that was dropped just before it brought back, cut to the
+/// room `whole` leaves, so a long reply is not lost for a short prompt queued after it. It
+/// comes back only when it keeps at least half of what it could keep alone (the rule of
+/// `fit_candidates`); a pending prompt is never cut.
+fn cut_the_one_dropped(
     body: &str,
     fields: &Fields<'_>,
-    first: usize,
-    older: &[Message<'_>],
-    newest: Message<'_>,
-    keep: usize,
+    candidates: &[Message<'_>],
+    whole: Built,
 ) -> Result<Built> {
-    Ok(Built {
-        text: package_with_cut(body, fields, older, newest, keep)?,
-        included: first..first + older.len() + 1,
-        cut_messages: 1,
-    })
+    let Some(first) = whole.included.start.checked_sub(1) else {
+        return Ok(whole);
+    };
+    let dropped = candidates[first];
+    if dropped.state != State::Delivered {
+        return Ok(whole);
+    }
+    let cut = Cut {
+        before: &[],
+        target: dropped,
+        after: &candidates[whole.included.clone()],
+    };
+    let keep = cut.room(body, fields)?;
+    if keep == 0 || keep < Cut::alone(dropped).largest(body, fields)? / 2 {
+        return Ok(whole);
+    }
+    cut.built(body, fields, keep, first)
 }
 
-fn package_with_cut(
-    body: &str,
-    fields: &Fields<'_>,
-    older: &[Message<'_>],
-    newest: Message<'_>,
-    keep: usize,
-) -> Result<String> {
-    let cut = cut_message(newest.text, keep);
-    let mut messages = older.to_vec();
-    messages.push(Message {
-        text: &cut,
-        ..newest
-    });
-    render(body, fields, &serde_json::to_string(&messages)?)
+/// A package with one message, `target`, cut: the messages before it and after it stay whole.
+#[derive(Clone, Copy)]
+struct Cut<'a> {
+    before: &'a [Message<'a>],
+    target: Message<'a>,
+    after: &'a [Message<'a>],
+}
+
+impl<'a> Cut<'a> {
+    fn alone(target: Message<'a>) -> Self {
+        Self {
+            before: &[],
+            target,
+            after: &[],
+        }
+    }
+
+    /// The package with `target` cut to `keep` bytes; `first` is the index of the first message
+    /// of `before` (or of `target`) in the candidates.
+    fn built(self, body: &str, fields: &Fields<'_>, keep: usize, first: usize) -> Result<Built> {
+        Ok(Built {
+            text: self.render(body, fields, keep)?,
+            included: first..first + self.before.len() + 1 + self.after.len(),
+            cut_messages: 1,
+        })
+    }
+
+    fn render(self, body: &str, fields: &Fields<'_>, keep: usize) -> Result<String> {
+        let cut = cut_message(self.target.text, keep);
+        let mut messages = self.before.to_vec();
+        messages.push(Message {
+            text: &cut,
+            ..self.target
+        });
+        messages.extend_from_slice(self.after);
+        render(body, fields, &serde_json::to_string(&messages)?)
+    }
+
+    /// `largest`, with 0 where the neighbours leave no room for the marker: not an error when
+    /// the caller can keep fewer of them.
+    fn room(self, body: &str, fields: &Fields<'_>) -> Result<usize> {
+        match self.largest(body, fields) {
+            Err(Error::ContinuationMessages) => Ok(0),
+            other => other,
+        }
+    }
+
+    /// The most bytes of `target` that the package can keep: it holds the metadata, the marker
+    /// and the escapes of whatever it keeps, so the answer is found by trying cuts. An error
+    /// when not even the marker fits.
+    fn largest(self, body: &str, fields: &Fields<'_>) -> Result<usize> {
+        let fits = |keep: usize| -> Result<bool> {
+            Ok(self.render(body, fields, keep)?.len() <= MAX_BYTES)
+        };
+        if !fits(0)? {
+            return Err(Error::ContinuationMessages);
+        }
+        let (mut fitting, mut over) = (0, self.target.text.len().min(MAX_BYTES) + 1);
+        while over - fitting > 1 {
+            let middle = fitting + (over - fitting) / 2;
+            if fits(middle)? {
+                fitting = middle;
+            } else {
+                over = middle;
+            }
+        }
+        Ok(fitting)
+    }
 }
 
 /// The most recent messages that fit as they are, dropping the oldest until they do.
@@ -174,33 +275,6 @@ fn fit_whole(body: &str, fields: &Fields<'_>, candidates: &[Message<'_>]) -> Res
         }
     }
     Ok(None)
-}
-
-/// The most bytes of `newest` that the package can keep after `older`: it holds the metadata,
-/// the marker and the escapes of whatever it keeps, so the answer is found by trying cuts.
-/// An error when not even the marker fits.
-fn largest_cut(
-    body: &str,
-    fields: &Fields<'_>,
-    older: &[Message<'_>],
-    newest: Message<'_>,
-) -> Result<usize> {
-    let fits = |keep: usize| -> Result<bool> {
-        Ok(package_with_cut(body, fields, older, newest, keep)?.len() <= MAX_BYTES)
-    };
-    if !fits(0)? {
-        return Err(Error::ContinuationMessages);
-    }
-    let (mut fitting, mut over) = (0, newest.text.len().min(MAX_BYTES) + 1);
-    while over - fitting > 1 {
-        let middle = fitting + (over - fitting) / 2;
-        if fits(middle)? {
-            fitting = middle;
-        } else {
-            over = middle;
-        }
-    }
-    Ok(fitting)
 }
 
 /// `text` with its middle replaced by a marker that says how much is gone, keeping at most
@@ -526,6 +600,140 @@ mod tests {
         let only_long = [pending(&huge)];
         let built = build_with_receipt(TEMPLATE, fields(&only_long)).unwrap();
         assert!(built.included.is_empty());
+    }
+
+    #[test]
+    fn a_long_reply_before_a_short_pending_prompt_is_cut_not_dropped() {
+        let reply = format!(
+            "START-OF-REPLY\n{}\nCONCLUSION-OF-REPLY",
+            "line of a very long reply\n".repeat(2000)
+        );
+        assert!(reply.len() > MAX_BYTES);
+        let messages = [
+            Message {
+                role: Role::Assistant,
+                state: State::Delivered,
+                text: &reply,
+            },
+            Message {
+                role: Role::User,
+                state: State::Pending,
+                text: "a short pending prompt",
+            },
+        ];
+
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+
+        assert!(built.text.len() <= MAX_BYTES);
+        assert_eq!((built.included, built.cut_messages), (0..2, 1));
+        assert!(built.text.contains("START-OF-REPLY"));
+        assert!(built.text.contains("CONCLUSION-OF-REPLY"));
+        assert!(built.text.contains("bytes of this message are omitted"));
+        assert!(built.text.contains("a short pending prompt"));
+        assert_eq!(built.text.matches("omitted").count(), 1);
+        let start = built.text.find("[{").unwrap();
+        let end = built.text.rfind("}]").unwrap() + 2;
+        let decoded: Vec<serde_json::Value> =
+            serde_json::from_str(&built.text[start..end]).unwrap();
+        assert_eq!(decoded[0]["role"], "assistant");
+        assert!(
+            decoded[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("bytes of this message are omitted")
+        );
+        assert_eq!(
+            (decoded[1]["role"].as_str(), decoded[1]["state"].as_str()),
+            (Some("user"), Some("pending"))
+        );
+    }
+
+    fn pending(text: &str) -> Message<'_> {
+        Message {
+            role: Role::User,
+            state: State::Pending,
+            text,
+        }
+    }
+
+    #[test]
+    fn a_pending_prompt_that_does_not_fit_stays_queued_with_every_one_after_it() {
+        let half = "q".repeat(MAX_BYTES / 2 - 200);
+        let messages = [
+            Message {
+                role: Role::Assistant,
+                state: State::Delivered,
+                text: "an earlier answer",
+            },
+            pending(&half),
+            pending(&half),
+            pending("a short prompt after them"),
+        ];
+
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+
+        // The two halves do not fit together: the newest pending prompts leave the package
+        // first, so the first half is carried and the second and the short one stay queued.
+        assert_eq!((built.included, built.cut_messages), (0..2, 0));
+        assert!(built.text.contains("an earlier answer"));
+        assert_eq!(built.text.matches('q').count(), half.len());
+        assert!(!built.text.contains("a short prompt"));
+
+        let two = [pending(&half), pending(&half), pending("short")];
+        let built = build_with_receipt(TEMPLATE, fields(&two)).unwrap();
+        assert_eq!((built.included, built.cut_messages), (0..1, 0));
+    }
+
+    #[test]
+    fn queued_prompts_beyond_the_last_messages_leave_the_delivered_ones_in_the_package() {
+        let delivered = (0..MESSAGE_COUNT + 1)
+            .map(|index| format!("delivered-{index}"))
+            .collect::<Vec<_>>();
+        let prompts = (0..MESSAGE_COUNT + 1)
+            .map(|index| format!("prompt-{index}"))
+            .collect::<Vec<_>>();
+        let mut messages = delivered
+            .iter()
+            .map(|text| Message {
+                role: Role::Assistant,
+                state: State::Delivered,
+                text,
+            })
+            .collect::<Vec<_>>();
+        messages.extend(prompts.iter().map(|text| pending(text)));
+
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+
+        // The first prompt is outside the last six messages: the package ends before it, with
+        // the last six delivered messages, and the whole queue stays queued.
+        assert_eq!((built.included, built.cut_messages), (1..7, 0));
+        assert!(built.text.contains("delivered-6") && !built.text.contains("delivered-0"));
+        assert!(!built.text.contains("prompt-"));
+
+        // With nothing before the first prompt, nothing is carried.
+        let only_prompts = &messages[delivered.len()..];
+        let built = build_with_receipt(TEMPLATE, fields(only_prompts)).unwrap();
+        assert!(built.included.is_empty() && !built.text.contains("prompt-"));
+    }
+
+    #[test]
+    fn a_dropped_reply_that_would_keep_less_than_half_stays_out_uncut() {
+        let reply = "r".repeat(MAX_BYTES);
+        // Nearly fills the package, so the reply before it has no room worth keeping.
+        let prompt = "p".repeat(MAX_BYTES - 2500);
+        let messages = [
+            Message {
+                role: Role::Assistant,
+                state: State::Delivered,
+                text: &reply,
+            },
+            pending(&prompt),
+        ];
+
+        let built = build_with_receipt(TEMPLATE, fields(&messages)).unwrap();
+
+        assert_eq!((built.included, built.cut_messages), (1..2, 0));
+        assert!(!built.text.contains("omitted"));
     }
 
     #[test]
