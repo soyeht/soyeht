@@ -50,6 +50,9 @@ public final class MachineRegistry {
     self.store = store
     self.launcher = launcher
     self.makeId = makeId
+    // The local engine's id is learned when it first answers. A machine that answers first with
+    // that id is admitted until then, and `admit` closes it when the local engine says the same id
+    // (`closes`), so the verdict does not depend on which of the two connects first.
     identities.add(.local, route: .local, recorded: nil)
     local.identityGate = { [weak self] id in self?.admit(id, holder: .local) ?? .admitted }
     for machine in try store.load() {
@@ -75,7 +78,12 @@ public final class MachineRegistry {
       id: makeId(), name: name.isEmpty ? target.text : name, route: .ssh(target), engineId: nil)
     guard let handle = makeHandle(machine) else { throw MachineError.sshUnavailable }
     handles.append(handle)
-    try persist()
+    do { try persist() } catch {
+      // Nothing is half added: a machine that was not saved is not shown and not dialled.
+      handles.removeAll { $0.id == machine.id }
+      identities.remove(.machine(machine.id))
+      throw error
+    }
     handle.client.start()
     return handle
   }
@@ -100,8 +108,9 @@ public final class MachineRegistry {
     handle.machine.engineId = engineId
     guard let fresh = makeClient(handle.machine) else { return }
     handle.client = fresh
-    try persist()
+    // The new client runs even when the file cannot be written: the person has confirmed it.
     fresh.start()
+    try persist()
   }
 
   private func makeHandle(_ machine: SavedMachine) -> MachineHandle? {

@@ -30,8 +30,12 @@
   final class MemoryStore: MachineStore, @unchecked Sendable {
     private let lock = NSLock()
     private var machines: [SavedMachine] = []
+    var failing = false
     func load() throws -> [SavedMachine] { lock.withLock { machines } }
-    func save(_ machines: [SavedMachine]) throws { lock.withLock { self.machines = machines } }
+    func save(_ machines: [SavedMachine]) throws {
+      if lock.withLock({ failing }) { throw CocoaError(.fileWriteUnknown) }
+      lock.withLock { self.machines = machines }
+    }
   }
 
   @MainActor @Suite struct MachineRegistryRules {
@@ -161,6 +165,45 @@
       ]
       try store.save(saved)
       #expect(try store.load() == saved)
+    }
+
+    @Test func aMachineThatCannotBeSavedIsNotHalfAdded() async throws {
+      let store = MemoryStore()
+      let (registry, launcher) = try registry(["ana@box": claiming("e1")], store: store)
+      store.failing = true
+      #expect(throws: CocoaError.self) { try registry.add(name: "", target: "ana@box") }
+      #expect(registry.handles.isEmpty)
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(launcher.launches("ana@box") == 0)
+    }
+
+    @Test func theFileOfMachinesIsOwnerOnlyAndAnEntryOutsideTheGrammarIsRefused() throws {
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("sn-next-machines-" + UUID().uuidString.prefix(8))
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let file = directory.appendingPathComponent("machines.json")
+      let store = FileMachineStore(url: file)
+      let target = try #require(SSHTarget(parsing: "ana@box:2222"))
+      try store.save([SavedMachine(id: "m1", name: "Box", route: .ssh(target), engineId: "e1")])
+      func mode(_ url: URL) throws -> Int {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return (attributes[.posixPermissions] as? Int) ?? -1
+      }
+      #expect(try mode(file) == 0o600)
+      #expect(try mode(directory) == 0o700)
+      // A second save replaces the file and leaves nothing beside it.
+      try store.save([])
+      #expect(try mode(file) == 0o600)
+      #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
+      let bad = Data(
+        #"[{"id":"m1","name":"x","route":{"ssh":{"_0":"-oProxyCommand=x@a"}}}]"#.utf8)
+      try bad.write(to: file)
+      #expect(throws: DecodingError.self) { try store.load() }
+      let fields = Data(
+        #"[{"id":"m1","name":"x","route":{"ssh":{"_0":{"user":"-oX","host":"a b;c","port":-7}}}}]"#
+          .utf8)
+      try fields.write(to: file)
+      #expect(throws: DecodingError.self) { try store.load() }
     }
   }
 #endif

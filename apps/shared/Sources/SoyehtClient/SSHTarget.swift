@@ -5,7 +5,7 @@ import SoyehtProtocol
 /// contract 22, section 4.2: `[user@]host[:port]`, the host a name or a bracketed IPv6 address.
 /// Anything outside it is no target and never reaches `ssh`. The cases are
 /// `contracts/vectors/ssh-route.json`.
-public struct SSHTarget: Sendable, Hashable, Codable {
+public struct SSHTarget: Sendable, Hashable {
   public let user: String?
   /// The host without the brackets of an IPv6 address.
   public let host: String
@@ -126,5 +126,24 @@ extension ClientPolicy {
   static func lingerCommand(for user: String?) -> String {
     guard let user, SSHTarget.isUser(user) else { return machineLingerCommand }
     return "\(machineLingerCommandFor) \(user)"
+  }
+}
+
+/// A target is kept as the text of the grammar and read back through it, so a file that holds
+/// anything else is no target: the structure is not decoded field by field, which would skip the
+/// grammar and put the text of a file into the command `ssh` or the person runs.
+extension SSHTarget: Codable {
+  public init(from decoder: any Decoder) throws {
+    let text = try decoder.singleValueContainer().decode(String.self)
+    guard let target = SSHTarget(parsing: text) else {
+      throw DecodingError.dataCorrupted(
+        .init(codingPath: decoder.codingPath, debugDescription: "not a target of the grammar"))
+    }
+    self = target
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(text)
   }
 }

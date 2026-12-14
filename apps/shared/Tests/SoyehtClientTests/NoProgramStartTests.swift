@@ -4,6 +4,16 @@ import Testing
 /// The iPhone and iPad build holds no code that starts a program (contract 22, section 3): what
 /// the shared client or the phone's own sources start with `Process` sits in a file that exists
 /// on macOS alone.
+/// Every way a Swift file starts a program: `Process`, the spawn family, `fork`, `exec*`, `popen`
+/// and the C `system` (a call written bare, so `.system(` of a font or a link is not one).
+private func startsAProgram(_ text: String) -> Bool {
+  let patterns = [
+    #"\bProcess\(\)"#, #"\bProcess\.run\("#, #"\bNSTask\b"#, #"\bposix_spawn"#,
+    #"(?<![.\w])(?<!case )(fork|popen|system|execv\w*|execl\w*)\("#,
+  ]
+  return patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
+}
+
 @Test func nothingThatStartsAProgramReachesTheIPhoneAndIPadBuild() throws {
   let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -15,8 +25,7 @@ import Testing
         at: root.appendingPathComponent(directory), includingPropertiesForKeys: nil))
     for case let file as URL in files where file.pathExtension == "swift" {
       let text = try String(contentsOf: file, encoding: .utf8)
-      guard text.contains("Process()") || text.contains("posix_spawn") || text.contains("NSTask")
-      else { continue }
+      guard startsAProgram(text) else { continue }
       starters += 1
       #expect(
         text.hasPrefix("#if os(macOS)"),

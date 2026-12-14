@@ -186,7 +186,9 @@ public final class EngineClient {
     watchAttention()
   }
   public func start() {
-    guard lifecycle == nil else { return }
+    // A route that stopped for a reason of its own waits for the person's "Try again" and nothing
+    // else dials it (contract 22, section 4.5).
+    guard lifecycle == nil, routeProblem == nil else { return }
     lifecycle = Task { [weak self] in
       var backoff = ReconnectBackoff()
       while !Task.isCancelled {
@@ -196,6 +198,7 @@ public final class EngineClient {
           try await self.session()
           backoff.reset()
         } catch {
+          let error = self.routeFailure(error)
           self.connectionText = error.localizedDescription
           if case ClientFailure.remote(let kind, _, _) = error {
             // Another Mac app already hosts the browser: connect without claiming it.
@@ -274,7 +277,6 @@ public final class EngineClient {
   private func session() async throws {
     wakeRequested = false
     let wire = makeWire()
-    channel.attach(wire)
     try await wire.open()
     let challenge = try await wire.next()
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
@@ -283,6 +285,9 @@ public final class EngineClient {
     // What the engine says it is is a claim, and the owner of this client may refuse it before
     // anything is sent (a paired engine proves it in `welcome`).
     if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
+    // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
+    // only once it is attached here.
+    channel.attach(wire)
     // The reader runs on no actor; this actor applies what it queues (ADR 0173).
     let queue = IncomingQueue(limitBytes: incomingQueueBytes)
     let pending = pending

@@ -35,9 +35,27 @@ public struct FileMachineStore: MachineStore {
     return try JSONDecoder().decode([SavedMachine].self, from: Data(contentsOf: url))
   }
 
+  /// The file lists every `user@host:port` and engine id of the person's machines, so it is
+  /// readable by this account alone: the folder is made owner-only when it is made here, and the
+  /// file is created owner-only under another name and moved into place, so it is never readable
+  /// by another account for an instant.
   public func save(_ machines: [SavedMachine]) throws {
-    try FileManager.default.createDirectory(
-      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try JSONEncoder().encode(machines).write(to: url, options: .atomic)
+    let manager = FileManager.default
+    let folder = url.deletingLastPathComponent()
+    try manager.createDirectory(
+      at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let partial = folder.appending(path: ".\(url.lastPathComponent).\(UUID().uuidString).partial")
+    guard
+      manager.createFile(
+        atPath: partial.path, contents: try JSONEncoder().encode(machines),
+        attributes: [.posixPermissions: 0o600])
+    else { throw CocoaError(.fileWriteUnknown) }
+    do {
+      _ = try manager.replaceItemAt(url, withItemAt: partial)
+    } catch {
+      // ignored: the move's own error is the one thrown; the partial file is of no use
+      try? manager.removeItem(at: partial)
+      throw error
+    }
   }
 }
