@@ -241,8 +241,7 @@ async fn write_frames(
         if !packet.is_current() {
             continue;
         }
-        if packet.closes_connection() {
-            let reason = receiver.close_reason().unwrap_or(CloseReason::SlowConsumer);
+        if let Some(reason) = packet.closes_connection() {
             if matches!(
                 tokio::time::timeout(Duration::from_secs(5), writer.write(&packet.frame)).await,
                 Ok(Ok(()))
@@ -417,7 +416,7 @@ async fn send_outcome(
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send(frame) {
+            if !outbox.send_answer(frame) {
                 return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
             }
         }

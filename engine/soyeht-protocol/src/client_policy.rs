@@ -169,6 +169,11 @@ pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
+pub const DEVICE_KIND_PHONE: &str = "phone";
+pub const DEVICE_KIND_TABLET: &str = "tablet";
+pub const DEVICE_KIND_COMPUTER: &str = "computer";
+pub const PAIRING_FULL_CONTROL: &str =
+    "This device will be able to do everything you can do at this computer.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";
 pub const CLIENT_NAME_IPHONE: &str = "iphone";
