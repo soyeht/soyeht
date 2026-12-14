@@ -245,6 +245,7 @@ impl Workbench {
         // button does (contract 24).
         let race = Menu::Race(pane_id.clone());
         let racing = (!stopping && enabled).then(|| race.clone());
+        let can_race = racing.is_some();
         let popup = self
             .menus
             .is_open(&race)
@@ -275,7 +276,9 @@ impl Workbench {
                             }
                         }),
                     )
-                    .tooltip(hint("Right-click to race this prompt", palette))
+                    .when(can_race, |button| {
+                        button.tooltip(hint("Right-click to race this prompt", palette))
+                    })
                     .child(if stopping {
                         div()
                             .size(px(composer::STOP_SIZE))

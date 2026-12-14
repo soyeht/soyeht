@@ -80,8 +80,8 @@ pub struct State {
     /// The detail of each task the person opened.
     pub(crate) task_details: HashMap<String, TaskShowResult>,
     /// The panes of the race tasks being cancelled, which close once the engine says so
-    /// (`race`): the task and its pane.
-    pub(crate) race_closing: HashMap<String, String>,
+    /// (`race`): the workspace and task, and the pane.
+    pub(crate) race_closing: HashMap<(String, String), String>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
@@ -308,6 +308,8 @@ impl State {
     fn disconnected(&mut self, reason: String) -> Vec<Effect> {
         self.connection = Connection::Disconnected(reason);
         self.forget_requests();
+        // A cancel in flight is lost with the connection, and so is the pane it would close.
+        self.race_closing.clear();
         self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
@@ -337,6 +339,13 @@ impl State {
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
             Event::Task(update) => self.apply_task_update(update),
+            Event::TaskMoveFailed {
+                workspace_id,
+                task_id,
+            } => {
+                self.race_cancel_failed(&workspace_id, &task_id);
+                Vec::new()
+            }
             Event::TaskPane {
                 task,
                 ticket,

@@ -109,6 +109,11 @@ pub enum Event {
     },
     /// The request to set the trust of a folder failed.
     ProjectTrustFailed,
+    /// A request to move a task failed: nothing waits for its answer any more.
+    TaskMoveFailed {
+        workspace_id: String,
+        task_id: String,
+    },
     /// What the engine told an editor pane.
     Editor(EditorEvent),
     /// What the engine told the writing panes and the lists of their sections.

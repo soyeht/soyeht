@@ -387,6 +387,14 @@ impl Command {
                 .or_else(|| crate::editor::commands::failure(editor, &error.to_string())),
             Self::Writing(writing) => writing.failure(),
             Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed),
+            Self::MoveTask {
+                workspace_id,
+                task_id,
+                ..
+            } => Some(Event::TaskMoveFailed {
+                workspace_id: workspace_id.clone(),
+                task_id: task_id.clone(),
+            }),
             Self::Pairing(pairing) => Some(Event::Pairing(pairing.failure(error))),
             Self::Avatar(avatar) => Some(Event::Avatar(avatar.failure(error))),
             // Whatever the reason (a refusal, no answer in time, a connection that went, a queue

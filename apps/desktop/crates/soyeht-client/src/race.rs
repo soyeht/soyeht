@@ -158,12 +158,14 @@ impl State {
     /// only once the engine has cancelled its task (`race_closes`), so a task that could not be
     /// cancelled keeps its pane.
     pub fn keep_race(&mut self, plan: &KeepPlan) -> Vec<Command> {
-        self.race_closing.clear();
         plan.others
             .iter()
             .map(|(task_id, pane_id)| {
                 if let Some(pane_id) = pane_id {
-                    self.race_closing.insert(task_id.clone(), pane_id.clone());
+                    self.race_closing.insert(
+                        (plan.workspace_id.clone(), task_id.clone()),
+                        pane_id.clone(),
+                    );
                 }
                 Command::MoveTask {
                     workspace_id: plan.workspace_id.clone(),
@@ -175,10 +177,20 @@ impl State {
             .collect()
     }
 
+    /// The engine refused to cancel a race task: its pane stays, and nothing later closes it.
+    pub(crate) fn race_cancel_failed(&mut self, workspace_id: &str, task_id: &str) {
+        self.race_closing
+            .remove(&(workspace_id.to_owned(), task_id.to_owned()));
+    }
+
     /// The pane to close now that the engine moved `task`: the pane of a race task this client
     /// cancelled.
     pub(crate) fn race_closes(&mut self, task: &Task) -> Vec<Effect> {
-        match self.race_closing.remove(&task.task_id) {
+        // Task ids repeat across workspaces: the key is the pair.
+        match self
+            .race_closing
+            .remove(&(task.workspace_id.clone(), task.task_id.clone()))
+        {
             Some(pane_id) if task.state == TaskState::Cancelled => {
                 vec![Effect::Send(Command::ClosePane { pane_id })]
             }
@@ -305,6 +317,92 @@ mod tests {
             state.race_closes(&refused),
             [Effect::Send(Command::ClosePane {
                 pane_id: "p2".into()
+            })]
+        );
+    }
+
+    /// A race of two tasks in `workspace`: the first task's pane is `<tag>1`, the second's `<tag>2`.
+    fn raced(workspace: &str, tag: &str) -> Vec<Task> {
+        ["WS-1", "WS-2"]
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                task(&json!({
+                    "workspaceId": workspace, "taskId": id, "state": "in_progress",
+                    "ownerPaneId": format!("{tag}{}", index + 1), "raceId": format!("r-{workspace}"),
+                }))
+            })
+            .collect()
+    }
+
+    fn cancelled(workspace: &str, task_id: &str) -> Task {
+        task(
+            &json!({"workspaceId": workspace, "taskId": task_id, "state": "cancelled",
+            "raceId": format!("r-{workspace}")}),
+        )
+    }
+
+    #[test]
+    fn a_cancel_that_failed_closes_no_pane_when_the_same_task_number_is_cancelled_elsewhere() {
+        let mut state = State::default();
+        state.tasks = [raced("a", "p"), raced("b", "q")].concat();
+        let plan = state.race_keep_plan("p1").unwrap();
+        state.keep_race(&plan);
+        // The engine refused: the pane stays and nothing remembers it.
+        state.apply(crate::event::Event::TaskMoveFailed {
+            workspace_id: "a".into(),
+            task_id: "WS-2".into(),
+        });
+        // Task ids repeat across workspaces: the other workspace's WS-2 closes nothing of A's.
+        assert!(state.race_closes(&cancelled("b", "WS-2")).is_empty());
+        assert!(state.race_closes(&cancelled("a", "WS-2")).is_empty());
+    }
+
+    #[test]
+    fn a_race_task_of_another_workspace_with_the_same_number_does_not_close_the_pane() {
+        let mut state = State::default();
+        state.tasks = [raced("a", "p"), raced("b", "q")].concat();
+        let plan = state.race_keep_plan("p1").unwrap();
+        state.keep_race(&plan);
+        assert!(state.race_closes(&cancelled("b", "WS-2")).is_empty());
+        assert_eq!(
+            state.race_closes(&cancelled("a", "WS-2")),
+            [Effect::Send(Command::ClosePane {
+                pane_id: "p2".into()
+            })]
+        );
+    }
+
+    #[test]
+    fn a_connection_that_ends_forgets_the_cancels_in_flight() {
+        let mut state = State::default();
+        state.tasks = raced("a", "p");
+        let plan = state.race_keep_plan("p1").unwrap();
+        state.keep_race(&plan);
+        state.apply(crate::event::Event::Disconnected("gone".into()));
+        assert!(state.race_closes(&cancelled("a", "WS-2")).is_empty());
+    }
+
+    #[test]
+    fn two_races_kept_back_to_back_both_close_their_panes() {
+        let mut state = State::default();
+        state.tasks = [raced("a", "p"), raced("b", "q")].concat();
+        let first = state.race_keep_plan("p1").unwrap();
+        let second = state.race_keep_plan("q1").unwrap();
+        state.keep_race(&first);
+        state.keep_race(&second);
+        let closes =
+            |state: &mut State, workspace: &str| state.race_closes(&cancelled(workspace, "WS-2"));
+        assert_eq!(
+            closes(&mut state, "a"),
+            [Effect::Send(Command::ClosePane {
+                pane_id: "p2".into()
+            })]
+        );
+        assert_eq!(
+            closes(&mut state, "b"),
+            [Effect::Send(Command::ClosePane {
+                pane_id: "q2".into()
             })]
         );
     }
