@@ -110,12 +110,11 @@ impl Saved {
             return loaded;
         };
         for record in document.machines {
-            match serde_json::from_value(record.clone()) {
-                Ok(saved) => loaded.machines.push(saved),
-                Err(_) => {
-                    soyeht_platform::log::event("desktop.machine_record_invalid", &[]);
-                    loaded.foreign.push(record);
-                }
+            if let Ok(saved) = serde_json::from_value(record.clone()) {
+                loaded.machines.push(saved);
+            } else {
+                soyeht_platform::log::event("desktop.machine_record_invalid", &[]);
+                loaded.foreign.push(record);
             }
         }
         loaded
