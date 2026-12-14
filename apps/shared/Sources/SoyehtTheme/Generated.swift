@@ -260,6 +260,7 @@ public enum DesignTokens {
   }
 
   public enum Layout {
+    public static let raceSheetMinWidth: CGFloat = 360
     public static let railWidth: CGFloat = 56
     public static let railButtonSize: CGFloat = 36
     public static let railDividerWidth: CGFloat = 24

@@ -22,8 +22,18 @@ cancels a task, so every piece of a race exists except the shared label and the 
    `contracts/vectors/harness-race.json`), passed by every client's tests.
 3. **Keeping one cancels the others and closes their panes**, after a confirmation. Their worktrees and
    branches stay on disk, as for any cancelled task, so nothing the person might want is lost.
-4. **The entry point is the composer's send button menu**, "Race this prompt". It adds no control to the
-   composer row, so the row's width plan and the phone are unchanged.
+4. **The entry point is the composer's send button menu**, "Race this prompt", on the Mac. It adds no
+   control to the composer row, so the row's width plan is unchanged, and the phone's composer does not
+   offer it for now (the shared composer compiles the menu for the Mac only). The Windows and Linux app
+   opens the same choice from the secondary click of its send button.
+5. **A task leaves its race when it goes back to todo.** Closing a race pane by hand (or the executor
+   releasing the task) returns the task to the board with no pane, and the engine clears its `raceId`
+   in the same step. Otherwise an agent that claimed it later through `task_next` would look like a
+   race pane, and "Keep this one" on a sibling would close that agent's pane. A cancelled task keeps
+   the id for the record: its state already takes it out of the race. Dropping the id was chosen over
+   cancelling the task because the person closed a pane, not the work, and the task stays claimable.
+6. **The question counts what the person sees go.** It says how many panes close; when none of the
+   other tasks has a pane, it says how many tasks are cancelled.
 
 ## Why not an engine method
 

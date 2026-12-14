@@ -409,6 +409,7 @@ pub mod pane_layout {
     pub const NEW_PANE_COMPACT_FOOTER_HEIGHT: f32 = 64.0;
 }
 pub mod layout {
+    pub const RACE_SHEET_MIN_WIDTH: f32 = 360.0;
     pub const RAIL_WIDTH: f32 = 56.0;
     pub const RAIL_BUTTON_SIZE: f32 = 36.0;
     pub const RAIL_DIVIDER_WIDTH: f32 = 24.0;

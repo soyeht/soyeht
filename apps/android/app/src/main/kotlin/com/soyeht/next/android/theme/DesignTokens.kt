@@ -408,6 +408,7 @@ object PaneLayout {
 }
 
 object Layout {
+    const val raceSheetMinWidth: Float = 360.0f
     const val railWidth: Float = 56.0f
     const val railButtonSize: Float = 36.0f
     const val railDividerWidth: Float = 24.0f

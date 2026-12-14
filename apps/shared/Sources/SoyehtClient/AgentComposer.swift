@@ -34,7 +34,9 @@ struct AgentComposer<HarnessControl: View>: View {
     DictationEngineStore.shared.session()
   })
   @State private var slash = SlashCompletionState()
-  @State private var showingRace = false
+  #if os(macOS)
+    @State private var showingRace = false
+  #endif
   /// The control row is as tall as its text: at an accessibility text size it grows instead of
   /// clipping the chips.
   @ScaledMetric(relativeTo: .body) private var controlHeight = AgentComposerMetrics.controlHeight
@@ -77,13 +79,15 @@ struct AgentComposer<HarnessControl: View>: View {
     )
     .onAppear { dictation.onTranscript = insert }
     .onDisappear { dictation.cancel() }
-    .sheet(isPresented: $showingRace) {
-      if let workspaceId = pane?.workspaceId {
-        HarnessRaceSheet(
-          client: client, workspaceId: workspaceId, prompt: prompt, style: style,
-          started: { prompt = "" })
+    #if os(macOS)
+      .sheet(isPresented: $showingRace) {
+        if let workspaceId = pane?.workspaceId {
+          HarnessRaceSheet(
+            client: client, workspaceId: workspaceId, prompt: prompt, style: style,
+            started: { prompt = "" })
+        }
       }
-    }
+    #endif
   }
 
   private func controlRow(
@@ -171,14 +175,14 @@ struct AgentComposer<HarnessControl: View>: View {
     let button = AgentComposerActionButton(
       action: action, style: style, send: submit, stop: { client.cancelAgent(paneId) }
     )
-    .contextMenu {
-      Button("Race this prompt…") { showingRace = true }
-        .disabled(!connected || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
     #if os(iOS)
       button.keyboardShortcut(.return, modifiers: .command)
     #else
-      button
+      // Racing a prompt is the Mac's for now; the phone's composer is unchanged (contract 24).
+      button.contextMenu {
+        Button("Race this prompt…") { showingRace = true }
+          .disabled(!connected || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
     #endif
   }
 
