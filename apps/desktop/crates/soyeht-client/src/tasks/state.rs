@@ -103,8 +103,10 @@ impl State {
                     workspace_id: task.workspace_id.clone(),
                     task_id: task.task_id.clone(),
                 };
+                let mut effects = self.race_closes(&task);
                 self.upsert_task(task);
-                vec![reload]
+                effects.insert(0, reload);
+                effects
             }
         }
     }

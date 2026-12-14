@@ -449,7 +449,7 @@ fn confirm_button(
 }
 
 /// A full-width pill of `role` that runs `press` unless it is dimmed.
-fn action_pill(
+pub(super) fn action_pill(
     key: SharedString,
     role: Role,
     enabled: bool,

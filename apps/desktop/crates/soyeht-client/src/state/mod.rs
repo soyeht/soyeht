@@ -79,6 +79,9 @@ pub struct State {
     pub(crate) tasks: Vec<Task>,
     /// The detail of each task the person opened.
     pub(crate) task_details: HashMap<String, TaskShowResult>,
+    /// The panes of the race tasks being cancelled, which close once the engine says so
+    /// (`race`): the task and its pane.
+    pub(crate) race_closing: HashMap<String, String>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
@@ -146,6 +149,7 @@ impl Default for State {
             loops: HashMap::new(),
             tasks: Vec::new(),
             task_details: HashMap::new(),
+            race_closing: HashMap::new(),
             attention: HashMap::new(),
             usage: Vec::new(),
             avatars: Avatars::default(),

@@ -44,6 +44,7 @@ mod picture;
 mod pointer;
 mod popup_fit;
 mod prefs;
+mod race_flow;
 mod redock;
 mod rename;
 mod shortcuts;

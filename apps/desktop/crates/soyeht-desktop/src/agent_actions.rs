@@ -13,6 +13,7 @@ use soyeht_client::{
     agent::TAIL,
     cards::elicitation,
     composer::{Submission, returned_text},
+    race,
 };
 use std::time::Instant;
 
@@ -283,5 +284,70 @@ impl Workbench {
             request_id: request_id.to_owned(),
             option_id: option_id.to_owned(),
         });
+    }
+}
+
+impl Workbench {
+    /// The race popover of `pane_id` has just opened on what the composer holds now.
+    pub(crate) fn begin_race(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let prompt = self
+            .panes
+            .get(pane_id)
+            .and_then(|ui| ui.field.clone())
+            .map(|field| field.read(cx).draft().text().to_owned())
+            .unwrap_or_default();
+        self.race.begin(pane_id, prompt);
+        self.send(Command::LoadHarnesses { rescan: false });
+    }
+
+    /// Starts the race: one task for each harness chosen, each dispatched to a pane and a
+    /// worktree of its own. The composer's text goes with them.
+    pub(crate) fn start_race(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let Some((prompt, chosen)) = self
+            .race
+            .choices(pane_id)
+            .map(|(prompt, chosen)| (prompt.to_owned(), chosen.to_vec()))
+        else {
+            return;
+        };
+        let Some(workspace_id) = self
+            .state
+            .pane(pane_id)
+            .map(|pane| pane.workspace_id.clone())
+        else {
+            return;
+        };
+        let harnesses: Vec<_> = race::candidates(self.state.harnesses())
+            .into_iter()
+            .filter(|harness| chosen.contains(&harness.id))
+            .collect();
+        if !race::can_start(&prompt, harnesses.len()) {
+            return;
+        }
+        for task in race::tasks(&workspace_id, &prompt, &harnesses) {
+            let ticket = self.next_ticket();
+            self.send(Command::CreateTask {
+                task: Box::new(task),
+                ticket,
+            });
+        }
+        if let Some(field) = self.panes.get(pane_id).and_then(|ui| ui.field.clone()) {
+            field.update(cx, |field, cx| field.clear(cx));
+        }
+        self.race.end();
+        self.menus.close();
+        cx.notify();
+    }
+
+    /// The answer to the question "Keep this one" asked: the other tasks of the race are
+    /// cancelled, and their panes close as the engine confirms.
+    pub(crate) fn answer_keep_race(&mut self, pane_id: &str, keep: bool, cx: &mut Context<Self>) {
+        self.race.answered();
+        if keep && let Some(plan) = self.state.race_keep_plan(pane_id) {
+            for command in self.state.keep_race(&plan) {
+                self.send(command);
+            }
+        }
+        cx.notify();
     }
 }

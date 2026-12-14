@@ -1,6 +1,6 @@
 # Contract 24 · A harness race
 
-Status: v1, built on the Mac; the Windows and Linux app follows. Decision: ADR 0185. Built on contract 03
+Status: v1, built on the Mac and on the Windows and Linux app. Decision: ADR 0185. Built on contract 03
 (tasks, the worktree each dispatch makes, `task.move`), contract 08 (roles and the wire) and the
 harness picker (which harnesses are installed and ready).
 
@@ -24,7 +24,8 @@ two things done several times with one label, so the engine gains one optional f
 ## 2. Starting a race
 
 The person writes a prompt in an agent pane's composer and chooses "Race this prompt" from the send
-button's menu. The sheet lists the ready harnesses; the person picks `race.minHarnesses` to
+button's menu (the Mac's context menu; the Windows and Linux app opens the same choice with a click of
+the send button's secondary button). The sheet lists the ready harnesses; the person picks `race.minHarnesses` to
 `race.maxHarnesses` of them (`x-clientPolicy`). The client then makes one task for each, in turn:
 
 - `title`: the shared label, the separator and the harness name. The label is `race.labelPrefix` and the
@@ -43,7 +44,7 @@ dispatched pane does.
 
 ## 3. Keeping one
 
-Each pane of a race with another open pane shows "Keep this one". It asks first, naming what happens:
+Each pane of a race with another open pane shows "Keep this one" in its header. It asks first, naming what happens:
 the other tasks are cancelled and their panes closed; their worktrees and branches stay on disk (the
 person cleans them as any task's, contract 03). On confirm the client, for each other open task of the
 same `raceId` in the same workspace:
@@ -53,7 +54,7 @@ same `raceId` in the same workspace:
 2. `pane.close` on the pane, when the task has one.
 
 A task that cannot be cancelled keeps its pane: the failure is shown and nothing is closed under work that
-still counts. The kept pane and its task are not touched, and the label stays on it. A pane that is not in a
+still counts (the Windows and Linux app closes a pane when the engine answers that its task is cancelled). The kept pane and its task are not touched, and the label stays on it. A pane that is not in a
 race, or whose race has no other open task, shows no button.
 
 ## 4. Who may race
