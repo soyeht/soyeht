@@ -16,6 +16,9 @@ pub enum Event {
     Connected(Snapshot),
     /// The connection ended. The supervisor is already reconnecting.
     Disconnected(String),
+    /// A route to a machine ended, and why (contract 22, section 4.5). It comes before the
+    /// `Disconnected` of the same end.
+    RouteEnded(crate::machines::RouteEnd),
     /// No engine answered and the window is starting one (`autostart`).
     Starting,
     /// A notification the engine pushed after the snapshot.

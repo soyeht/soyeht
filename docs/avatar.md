@@ -23,13 +23,13 @@ no screen yet.
 | A screen to add a cloud speech provider or to enter its key | Not yet | Yes (Preferences, Voice, Cloud providers) |
 | A line under the stage that says what to do when the voice cannot start (microphone refused or missing, a missing system library, the voice runtime missing from the computer), with a button to open the page of settings where Windows has one | Yes, for the microphone | Yes, with no terminal |
 | A model download that fails | Not applicable | Said on the model's card in Preferences, Voice (what failed and what to check), with a Retry |
-| Making the face of an avatar from its picture | On the computer that runs the engine: the `soyeht avatar` commands, or the engine's own `avatar.frames.generate` call; no screen starts it yet | The same |
+| Making the face on the engine's computer from the picture (the "Face" section of the avatar screen: install the face models, choose an image service and give its key, press "Make the face" or "Try again") | Yes | Yes |
 | Drawing the avatar's face in the pane, with the progress and the reason when it was not made | Yes: it fetches the package the computer built and keeps it | The Windows and Linux app fetches the package and says how the build is going; see "The face and the picture" |
 | The Apple Watch app: the avatar's face, its voice, a reply by text, a stop and a tap | Yes, through the iPhone app ([Apple Watch](#apple-watch) below) | Not applicable |
 
 Giving an avatar to a workspace works, and the pane then opens with the voice and the conversation.
 The speaking face (the drawing the stage shows) is made on the computer that runs the engine, from
-the picture, and no screen of an app starts that build yet. Until a face has been made, the stage shows
+the picture, and the "Face" section of the avatar screen starts that build. Until a face has been made, the stage shows
 "This avatar has no face yet." (or "This avatar has no picture on this device yet" when the engine does not
 build faces), and the voice and the conversation work the same.
 
