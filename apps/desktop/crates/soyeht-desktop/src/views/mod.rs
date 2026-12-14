@@ -116,7 +116,7 @@ impl Render for Workbench {
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::create_task_key))
             .on_action(cx.listener(Self::create_and_dispatch_task_key));
-        let screen = crate::workbench::pane_key_handlers(root, cx)
+        let screen = crate::workbench::pane_key_handlers(root, self.pane_keys_enabled(), cx)
             .relative()
             .size_full()
             .flex()

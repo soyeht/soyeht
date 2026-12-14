@@ -46,6 +46,25 @@ import Testing
     #expect(try !chord(left, [.control, .shift]).isPaneArrowChord)
     #expect(try !chord("n", [.command, .shift]).isPaneArrowChord)
   }
+
+  @MainActor @Test func aComposerThatHoldsTextKeepsTheArrowsAndAnEmptyOneGivesThemToThePanes()
+    throws
+  {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: true)
+    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+    window.contentView = text
+    #expect(window.makeFirstResponder(text))
+    let left = try chord("\u{F702}", [.command, .shift])
+    #expect(!NSApplication.textKeepsPaneArrow(left, in: window), "empty: the arrows are the panes'")
+    text.string = "one two"
+    text.setSelectedRange(NSRange(location: 7, length: 0))
+    #expect(NSApplication.textKeepsPaneArrow(left, in: window))
+    #expect(!NSApplication.textKeepsPaneArrow(try chord("n", [.command, .shift]), in: window))
+    #expect(!NSApplication.textKeepsPaneArrow(nil, in: window))
+    #expect(!NSApplication.textKeepsPaneArrow(left, in: nil))
+  }
 #endif
 
 // MARK: Focus vector

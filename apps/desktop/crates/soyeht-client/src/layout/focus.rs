@@ -16,6 +16,11 @@ pub enum Direction {
     Down,
 }
 
+/// How far two edges may be apart and still touch. A split shares its room by weights, so the end
+/// of one child and the start of the next are computed by different sums and can differ by a
+/// rounding error (1e-16 of the board); the board is a few thousand units at most.
+const TOUCH: f64 = 1e-6;
+
 /// A pane's place on the board, y growing downward.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Region {
@@ -30,10 +35,10 @@ impl Region {
     /// Whether this region lies wholly on the `toward` side of `origin`.
     fn lies(&self, toward: Direction, origin: &Region) -> bool {
         match toward {
-            Direction::Left => self.x + self.width <= origin.x,
-            Direction::Right => self.x >= origin.x + origin.width,
-            Direction::Up => self.y + self.height <= origin.y,
-            Direction::Down => self.y >= origin.y + origin.height,
+            Direction::Left => self.x + self.width <= origin.x + TOUCH,
+            Direction::Right => self.x + TOUCH >= origin.x + origin.width,
+            Direction::Up => self.y + self.height <= origin.y + TOUCH,
+            Direction::Down => self.y + TOUCH >= origin.y + origin.height,
         }
     }
 
@@ -75,7 +80,7 @@ pub fn neighbor<'a>(regions: &'a [Region], from: &str, toward: Direction) -> Opt
         .filter(|region| region.pane_id != from && region.lies(toward, origin))
         .map(|region| (region, region.score(toward, origin)))
         .collect();
-    let beside: Vec<_> = beyond.iter().filter(|(_, score)| score.1 > 0.0).collect();
+    let beside: Vec<_> = beyond.iter().filter(|(_, score)| score.1 > TOUCH).collect();
     let candidates: Vec<_> = if beside.is_empty() {
         beyond.iter().collect()
     } else {
@@ -85,7 +90,7 @@ pub fn neighbor<'a>(regions: &'a [Region], from: &str, toward: Direction) -> Opt
     for candidate in candidates {
         let better = best.is_none_or(|(_, held)| {
             let (gap, shared) = candidate.1;
-            if gap == held.0 {
+            if (gap - held.0).abs() <= TOUCH {
                 shared > held.1
             } else {
                 gap < held.0

@@ -119,8 +119,12 @@ tooltips of the pane's header buttons on Windows and Linux).
 | Shift-Command-W / Ctrl+Shift+W | Close the pane (it asks first when it runs a process or holds unsaved text) |
 
 The bar is the key to the left of Return and the minus is the key next to 0, on a US keyboard.
-In a code editor and in a text, Shift-Command-arrow (Ctrl+Shift+arrow) keeps its meaning, which is to
-extend the selection; click the pane to leave it, or use the next and previous keys. A terminal gets
+In a code editor, in a text and in an agent's message box that holds text, Shift-Command-arrow
+(Ctrl+Shift+arrow) keeps its meaning, which is to extend the selection; click the pane to leave it,
+or use the next and previous keys (an empty message box gives the arrows to the focus). The pane
+keys act in the agents' place, the one that shows every pane. On Windows and Linux, Ctrl+Shift+minus
+takes Ctrl+_ (readline's undo) and Ctrl+Shift with an arrow takes the key some terminal programs
+use. A terminal gets
 every other key it had, Ctrl+B included: the pane keys always hold Shift together with the window
 key. These keys replace the Command-D, Shift-Command-D, Option-Command-arrow and Command-[ and ]
 of earlier builds on the Mac. The keys are `paneShortcuts` of `x-clientPolicy` in

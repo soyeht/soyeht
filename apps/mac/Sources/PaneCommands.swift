@@ -52,9 +52,13 @@ struct PaneCommands: Commands {
   private func item(
     _ title: String, _ shortcut: PaneShortcut, post name: Notification.Name, object: Any? = nil
   ) -> some View {
-    Button(title) { NotificationCenter.default.post(name: name, object: object) }
-      .keyboardShortcut(shortcut.keyEquivalent, modifiers: PaneShortcut.modifiers)
-      .disabled(active != true)
+    Button(title) {
+      // The composer keeps the arrows for its selection while it holds text.
+      if shortcut.focusDirection != nil, NSApp.textKeepsPaneArrow() { return }
+      NotificationCenter.default.post(name: name, object: object)
+    }
+    .keyboardShortcut(shortcut.keyEquivalent, modifiers: PaneShortcut.modifiers)
+    .disabled(active != true)
   }
 
   private func move(_ title: String, _ shortcut: PaneShortcut) -> some View {

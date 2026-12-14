@@ -58,4 +58,22 @@ extension PaneShortcut {
       return true
     }
   }
+
+  extension NSApplication {
+    /// A text that holds text keeps the pane arrow chord for its selection, as the agent composer
+    /// does while it has something typed in it (ADR 0183): the menu took the key before the text
+    /// saw it, so the chord is handed back to the text view that has the keyboard. An empty text
+    /// has nothing to select, and the arrows move the pane focus. True when the text took it.
+    @MainActor public func textKeepsPaneArrow() -> Bool {
+      Self.textKeepsPaneArrow(currentEvent, in: keyWindow)
+    }
+
+    @MainActor static func textKeepsPaneArrow(_ event: NSEvent?, in window: NSWindow?) -> Bool {
+      guard let event, event.isPaneArrowChord,
+        let text = window?.firstResponder as? NSTextView, !text.string.isEmpty
+      else { return false }
+      text.keyDown(with: event)
+      return true
+    }
+  }
 #endif
