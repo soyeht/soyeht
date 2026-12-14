@@ -86,6 +86,8 @@ pub struct State {
     pub(crate) avatars: Avatars,
     /// The avatar screen of a workspace, while it is open.
     pub(crate) avatar_sheet: Option<crate::avatar_settings::Sheet>,
+    /// What the engine says making a face needs: the image providers and the face models.
+    pub(crate) avatar_face: avatar_face::FaceReplica,
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
@@ -148,6 +150,7 @@ impl Default for State {
             usage: Vec::new(),
             avatars: Avatars::default(),
             avatar_sheet: None,
+            avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
             catalogues: HashMap::new(),
@@ -575,6 +578,8 @@ impl State {
             }
             EventName::AvatarChanged => self.avatar_changed(params)?,
             EventName::AvatarBuildProgress => self.avatar_build_progress(params)?,
+            EventName::AvatarModelsChanged => self.avatar_models_changed(params)?,
+            EventName::AvatarModelsProgress => self.avatar_models_progress(params)?,
             EventName::ProjectTrustChanged => {
                 let changed = serde_json::from_value::<ProjectTrustChangedEvent>(params)?;
                 self.trust.changed(changed.workspace_ids, changed.trust);
@@ -619,6 +624,7 @@ impl State {
     }
 }
 
+mod avatar_face;
 mod avatar_settings;
 mod avatars;
 mod editor;

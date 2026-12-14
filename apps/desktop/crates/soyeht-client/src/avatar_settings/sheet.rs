@@ -63,6 +63,8 @@ pub struct Sheet {
     /// Why the last save or addition did not happen.
     pub failure: Option<String>,
     pub(crate) saving: Saving,
+    /// The face section: the provider chosen and what is under "Advanced".
+    pub face: super::FaceDraft,
     /// The workspace had an avatar when the screen opened: it changes it instead of giving one.
     pub has_binding: bool,
 }
@@ -88,6 +90,7 @@ impl Sheet {
             intake: Intake::default(),
             failure: None,
             saving: Saving::No,
+            face: super::FaceDraft::default(),
             has_binding: binding.is_some(),
         }
     }
