@@ -112,9 +112,11 @@ impl Set {
     /// A set that holds only `engine`, whose events are `events`, and keeps nothing on disk: a
     /// window that replays a recorded state.
     pub fn replay(engine: Engine, events: async_channel::Receiver<Event>) -> Self {
+        // A folder nothing is kept in: no machine is saved, and one added is not remembered.
         let directory = std::env::temp_dir().join(format!("soyeht-replay-{}", std::process::id()));
+        let none = Saved::load(&directory);
         let shared = Arc::new(Shared {
-            registry: Mutex::new(Registry::new(directory, Vec::new())),
+            registry: Mutex::new(Registry::new(directory, none)),
             holders: Mutex::default(),
         });
         let mut set = Self {
