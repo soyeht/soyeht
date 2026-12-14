@@ -14,7 +14,7 @@ struct AppRail: View {
     VStack(spacing: MacTheme.Space.x6) {
       ScrollView(.vertical) {
         VStack(spacing: MacTheme.Space.x6) {
-          ForEach(items, id: \.destination) { item in
+          ForEach(items.filter(shown), id: \.destination) { item in
             AppRailButton(
               glyph: item.glyph,
               label: item.label,
@@ -43,6 +43,16 @@ struct AppRail: View {
     .frame(width: MacPaneLayoutMetrics.railWidth)
     .frame(maxHeight: .infinity)
     .accessibilityIdentifier("app-bar")
+  }
+
+  /// A machine reached by `ssh` has no pairing and draws no web page here (contract 22, section 3
+  /// and 7).
+  private func shown(_ item: AppRailItem) -> Bool {
+    switch item.destination {
+    case .phone: client.canOpenPairing
+    case .web: !client.remote.isRemote
+    default: true
+    }
   }
 
   private var items: [AppRailItem] {

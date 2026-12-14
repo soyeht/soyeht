@@ -236,6 +236,47 @@ extension EngineClient {
   }
 }
 
+extension EngineClient {
+  /// A web pane is drawn by the app on the machine of the engine, and this client asks a remote
+  /// engine for none in this version (contract 22, section 7).
+  func refuseOnRemote() throws {
+    guard remote.isRemote else { return }
+    throw ClientFailure.remote(
+      ErrorKind.web_host_unavailable.rawValue, ClientPolicy.machineNoWebPane)
+  }
+
+  /// Asks `engine.status` once after a connection to a remote engine, for what it says of the
+  /// logout. An engine that does not answer in time says nothing: the warning is not shown.
+  func checkLogoutBehaviour() async {
+    do {
+      let status = try await request(
+        .engineStatus, .object([:]), timeoutSeconds: 3, lane: .priority
+      )
+      .decoded(EngineStatusResult.self)
+      remote.keepsRunningAfterLogout = status.keepsRunningAfterLogout
+    } catch {
+      // The status is a courtesy of the machine's details; a failure of it is not the route's.
+    }
+  }
+
+  /// Why a link of this engine's text is not opened on this computer, when it is not: an address
+  /// of the machine itself (`localhost`, a loopback address) points at that machine, not here
+  /// (contract 22, section 7). A phone's engine is another computer too.
+  public func systemLinkRefusal(for url: URL) -> String? {
+    guard remote.isRemote || pairedDevice, RemoteMachineState.isMachineLocal(url) else {
+      return nil
+    }
+    return ClientPolicy.machineLocalAddress
+  }
+
+  /// The person asked again ("Check again"): one more `engine.status`, never a poll.
+  public func recheckLogoutBehaviour() { perform { await self.checkLogoutBehaviour() } }
+
+  /// The pairing sheet opens a window for another device at the engine's own computer; on a
+  /// machine reached by `ssh` the code is meant to be typed at that machine (contract 22, section 3).
+  public var canOpenPairing: Bool { route != .ssh }
+}
+
 extension Duration {
   fileprivate var seconds: Double {
     Double(components.seconds) + Double(components.attoseconds) / 1e18

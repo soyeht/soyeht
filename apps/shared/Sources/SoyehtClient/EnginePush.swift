@@ -21,6 +21,7 @@ extension EngineClient {
     connectionActor = Actor(role: welcome.role, client: client, deviceId: deviceId)
     engineCapabilities = Set(welcome.capabilities)
     machineName = welcome.machine.flatMap { Self.shown($0.name) }
+    if remote.isRemote { remote.user = welcome.machine?.user.flatMap(Self.shown) }
   }
 
   /// A name the engine sent, as it may be shown: a remote engine is not the client's own, so

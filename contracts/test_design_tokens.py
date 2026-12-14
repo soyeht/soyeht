@@ -32,6 +32,9 @@ ADDED_AFTER_GENERATION = {
     ("layout", "avatarStageHeight"),
     # The side of an avatar's picture in the picker of the avatar screen, on the Mac and the phone.
     ("layout", "avatarThumbnailSize"),
+    # The least width of the list of machines a window can show (contract 22), on the Mac.
+    ("layout", "machineListMinWidth"),
+    ("layout", "machineStripMaxWidth"),
     ("paneLayout", "terminalFontSizeMinimum"),
     ("paneLayout", "terminalFontSizeMaximum"),
     ("paneLayout", "terminalFontSizeStep"),

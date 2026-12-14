@@ -419,6 +419,8 @@ pub mod layout {
     pub const WORKSPACE_TAB_MAXIMUM_WIDTH: f32 = 216.0;
     pub const WORKSPACE_OVERFLOW_BUTTON_WIDTH: f32 = 44.0;
     pub const WORKSPACE_OVERFLOW_POPOVER_WIDTH: f32 = 340.0;
+    pub const MACHINE_LIST_MIN_WIDTH: f32 = 280.0;
+    pub const MACHINE_STRIP_MAX_WIDTH: f32 = 640.0;
     pub const WORKSPACE_OVERFLOW_POPOVER_MAXIMUM_HEIGHT: f32 = 420.0;
     pub const READINESS_WIDTH: f32 = 480.0;
     pub const READINESS_ROW_HEIGHT: f32 = 30.0;

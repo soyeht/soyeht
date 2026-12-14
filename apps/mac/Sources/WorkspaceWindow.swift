@@ -10,7 +10,9 @@ struct WorkspaceWindow: View {
   @Environment(WebLinkPreferences.self) private var webLinkPreferences
   @Environment(CrashNotice.self) private var crashNotice
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
   let webHost: MacWebHost
+  @State private var addingMachine = false
   @State private var navigation = WorkspaceNavigation()
   @State private var paneToClose: String?
   @State private var workspaceToClose: String?
@@ -35,6 +37,9 @@ struct WorkspaceWindow: View {
     )
     .environment(\.askToClosePane, askToClosePane)
     .sheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
+    .sheet(isPresented: $addingMachine) {
+      AddMachineSheet(machines: machines, close: { addingMachine = false })
+    }
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .avatarSettingsSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .modifier(
@@ -51,6 +56,17 @@ struct WorkspaceWindow: View {
       Button("OK") { client.problem = nil }
     } message: {
       Text(client.problem ?? "")
+    }
+    .overlay(alignment: .top) {
+      if case .machine(let id) = machines.selection,
+        let handle = machines.handles.first(where: { $0.id == id }),
+        handle.status.state != .connected || handle.client.remote.lingerWarning != nil
+      {
+        MachineStrip(machines: machines, handle: handle)
+          .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
+          .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
+          .zIndex(20)
+      }
     }
     .overlay(alignment: .top) {
       if let workspaceId = selectedTaskWorkspaceId,
@@ -131,21 +147,16 @@ struct WorkspaceWindow: View {
     }
     .onAppear {
       reconcileWebSessions()
-      attentionNotifications.observe(
-        client.agentAttentionRequests, workspaces: client.workspaces,
-        connected: client.connected)
+      observeAttention()
       openPendingAgentAttention()
     }
     .onChange(of: webPaneKeys) { _, _ in reconcileWebSessions() }
-    .onChange(of: client.connectionRevision) { _, _ in webHost.resynchronize() }
-    .onChange(of: client.agentAttentionRequests) { _, requests in
-      attentionNotifications.observe(
-        requests, workspaces: client.workspaces, connected: client.connected)
+    .onChange(of: client.connectionRevision) { _, _ in
+      if !client.remote.isRemote { webHost.resynchronize() }
     }
+    .onChange(of: client.agentAttentionRequests) { _, _ in observeAttention() }
     .onChange(of: client.connected) { _, _ in
-      attentionNotifications.observe(
-        client.agentAttentionRequests, workspaces: client.workspaces,
-        connected: client.connected)
+      observeAttention()
       openPendingAgentAttention()
     }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
@@ -171,8 +182,9 @@ struct WorkspaceWindow: View {
 
     return VStack(spacing: CGFloat(policy.paneVerticalInset)) {
       WorkspaceTopBar(
-        client: client, workspaceId: selectedTaskWorkspaceId,
-        onSelectWorkspace: selectWorkspace, onCloseWorkspace: askToCloseWorkspace,
+        client: client, machines: machines, workspaceId: selectedTaskWorkspaceId,
+        onAddMachine: { addingMachine = true }, onSelectWorkspace: selectWorkspace,
+        onCloseWorkspace: askToCloseWorkspace,
         onNewPane: presentNewPane,
         onTasks: showTasks, onToggleAppBar: { navigation.toggleAppBar() },
         leadingSpace: policy.topBarLeading(
@@ -455,7 +467,17 @@ struct WorkspaceWindow: View {
       destination: navigation.destination)
   }
 
+  /// Only the local engine raises this computer's notifications: another machine's questions say
+  /// which machine they are about, which is a later slice (contract 22, section 7).
+  private func observeAttention() {
+    guard !client.remote.isRemote else { return }
+    attentionNotifications.observe(
+      client.agentAttentionRequests, workspaces: client.workspaces, connected: client.connected)
+  }
+
   private func reconcileWebSessions() {
+    // A remote engine is shown, never obeyed: no web view is drawn on its word.
+    guard !client.remote.isRemote else { return }
     webHost.reconcile(
       client.panes(mode: .web), shownWorkspaceId: selectedTaskWorkspaceId,
       destination: navigation.destination)
@@ -521,11 +543,18 @@ struct WorkspaceWindow: View {
           navigation.select(.web)
         } catch { client.problem = error.localizedDescription }
       }
-    case .system(let target): NSWorkspace.shared.open(target)
+    case .system(let target):
+      if let refusal = client.systemLinkRefusal(for: target) {
+        client.problem = refusal
+      } else {
+        NSWorkspace.shared.open(target)
+      }
     case nil: client.problem = "Only HTTP and HTTPS links can be opened."
     }
   }
   private func selectDestination(_ destination: WorkspaceDestination) {
+    if destination == .phone && !client.canOpenPairing { return }
+    if destination == .web && client.remote.isRemote { return }
     navigation.select(destination)
     if destination != .agents { newPaneDraft = nil }
   }

@@ -92,6 +92,10 @@ public final class EngineClient {
   /// The name the engine's machine gave itself in `welcome`, as it may be shown; `nil` when it
   /// sent none (the route then names the machine).
   public internal(set) var machineName: String?
+  /// What is known of the machine this client is the window of, when it is not this computer's own.
+  public internal(set) var remote = RemoteMachineState()
+  /// The unsent prompts and staged files of this engine's panes: an id belongs to its machine.
+  public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
   @ObservationIgnored private let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
@@ -324,6 +328,7 @@ public final class EngineClient {
     avatarPackages.settle(in: self, listed: true)
     if route == .local { try await loadLocalServers() }
     try await settleConnection()
+    if remote.isRemote { await checkLogoutBehaviour() }
     await applier.value
   }
   func request(
@@ -338,11 +343,15 @@ public final class EngineClient {
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,
     lane requested: RequestLane = .normal, attachments: [WebHostAttachment] = []
   ) async throws -> EngineResponse {
-    if let stubbed = try await stubbedResponse(method, params) { return stubbed }
-    // A request given longer than the usual wait can hold its place for long: it is not counted.
-    let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
-    return try await channel.response(
-      method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
+    do {
+      if let stubbed = try await stubbedResponse(method, params) { return stubbed }
+      // A request given longer than the usual wait can hold its place for long: it is not counted.
+      let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
+      return try await channel.response(
+        method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
+    } catch  where remote.isRemote {
+      throw RemoteMachineState.shownRefusal(error)
+    }
   }
   func pendingResponse(
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double,

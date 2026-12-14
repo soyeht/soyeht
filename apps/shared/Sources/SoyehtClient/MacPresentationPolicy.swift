@@ -9,6 +9,7 @@ public enum MacSheetKind: String, CaseIterable, Equatable, Sendable {
   case reviewComment
   case captureDeletion
   case projectTrust
+  case addMachine
   case harnessEditor
   case avatarSettings
   case preferences
@@ -91,6 +92,7 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
     case .reviewComment: (480, nil)
     case .captureDeletion: (420, nil)
     case .projectTrust: (420, nil)
+    case .addMachine: (460, nil)
     case .harnessEditor: (560, nil)
     case .avatarSettings: (560, 720)
     case .preferences: (1080, 700)

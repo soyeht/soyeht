@@ -14,8 +14,13 @@ only, refuses a `web.command` of any other engine, sends nothing but the handsha
 it may not use, and dials a waiting route at once when the system wakes. `MachineRegistry` holds the saved machines
 (`SavedMachine`, kept by a `MachineStore`) and one engine handle for each, beside the local engine:
 it records the first engine id of a machine, asks about a changed one (`confirmChange`), refuses a
-second route into one engine, and shows a name an engine sent without what hides text. The paired
-route and the Mac's own screens are not built yet.
+second route into one engine, and shows a name an engine sent without what hides text. The Mac shows
+one engine at a time: a switcher beside the workspace tabs lists this Mac and each saved machine with
+its state, and choosing one swaps the window to that engine, with its own drafts and its own avatar
+faces. A machine that is not reachable, needs the person, or answered as another engine says so in
+a strip over the window with the command to run, `Try again` and `Remove`; a machine reached by
+`ssh` has no pairing and draws no web page, and a link to `localhost` on a remote machine is never
+opened on this computer. The paired route is not built yet.
 Nothing else of this contract is built yet; each section says which slice builds it, and section 9
 lists the slices.
 

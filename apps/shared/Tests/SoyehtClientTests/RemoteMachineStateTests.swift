@@ -1,0 +1,108 @@
+import Foundation
+import SoyehtProtocol
+import Testing
+
+@testable import SoyehtClient
+
+@MainActor @Suite struct RemoteMachineRules {
+  private func machine(_ id: String = "m1") -> EngineClient {
+    let client = EngineClient(socket: "")
+    client.remote = RemoteMachineState(scope: id)
+    return client
+  }
+
+  @Test func anAddressOfTheMachineItselfIsNotOpenedHere() throws {
+    for text in [
+      "http://localhost:3000", "http://127.0.0.1/x", "http://[::1]:80", "http://a.localhost",
+    ] {
+      #expect(RemoteMachineState.isMachineLocal(try #require(URL(string: text))), "\(text)")
+    }
+    for text in ["https://example.com", "http://192.168.1.4", "http://127.0.0.1.example.com"] {
+      #expect(!RemoteMachineState.isMachineLocal(try #require(URL(string: text))), "\(text)")
+    }
+    let loopback = try #require(URL(string: "http://localhost:8080"))
+    #expect(machine().systemLinkRefusal(for: loopback) == ClientPolicy.machineLocalAddress)
+    #expect(EngineClient(socket: "").systemLinkRefusal(for: loopback) == nil)
+  }
+
+  @Test func aWebPaneIsNeverAskedOfARemoteEngineAndARefusedRoleSaysWhoDoesIt() async throws {
+    let client = machine()
+    var asked: [RequestMethod] = []
+    client.requestStub = { method, _ in
+      asked.append(method)
+      throw ClientFailure.remote(ErrorKind.forbidden_role.rawValue, "role refused")
+    }
+    for call in [
+      { _ = try await client.openWeb(workspaceId: "w", url: "https://example.com") },
+      { _ = try await client.navigateWeb(paneId: "p", url: "https://example.com") },
+    ] {
+      do {
+        try await call()
+        Issue.record("a web pane was asked of a remote engine")
+      } catch ClientFailure.remote(_, let message, _) {
+        #expect(message == ClientPolicy.machineNoWebPane)
+      }
+    }
+    #expect(asked.isEmpty)
+    do {
+      _ = try await client.request(.engineStatus, .object([:]))
+    } catch ClientFailure.remote(_, let message, _) {
+      #expect(message == ClientPolicy.machineSignedAppOnly)
+    }
+    // The local engine's own refusal is shown as it is.
+    let own = EngineClient(socket: "")
+    own.requestStub = client.requestStub
+    do { _ = try await own.request(.engineStatus, .object([:])) } catch ClientFailure.remote(
+      _, let message, _)
+    {
+      #expect(message == "role refused")
+    }
+  }
+
+  @Test func theLogoutWarningNamesTheEnginesAccountOnlyWhenItIsAUser() async throws {
+    let client = machine()
+    client.remote.user = "ana"
+    client.requestStub = { _, _ in
+      .object([
+        "version": .string("1"), "generation": .integer(1),
+        "ptyd": .object([
+          "connected": .bool(true), "version": .integer(1), "generation": .integer(1),
+        ]),
+        "db": .object(["id": .string("d"), "schemaVersion": .integer(1)]),
+        "keepsRunningAfterLogout": .bool(false),
+      ])
+    }
+    #expect(client.remote.lingerWarning == nil)
+    await client.checkLogoutBehaviour()
+    let warning = try #require(client.remote.lingerWarning)
+    #expect(warning.text == ClientPolicy.machineLingerWarning)
+    #expect(warning.command == "\(ClientPolicy.machineLingerCommandFor) ana")
+    client.remote.user = "a b; rm"
+    #expect(client.remote.lingerWarning?.command == ClientPolicy.machineLingerCommand)
+    client.remote.keepsRunningAfterLogout = true
+    #expect(client.remote.lingerWarning == nil)
+  }
+
+  @Test func everythingKeptForAMachineIsItsOwnAndTheLocalFacesAreLeftAlone() {
+    let faces = AvatarFaces(root: URL(fileURLWithPath: "/tmp/data/avatar-faces"))
+    #expect(faces.scoped(to: nil).root == faces.root)
+    let scoped = faces.scoped(to: "m1").root.path
+    #expect(scoped == "/tmp/data/avatar-faces-machines/m1")
+    #expect(!scoped.hasPrefix(faces.root.path + "/"))
+    #expect(machine().drafts === AgentPromptDrafts.shared)
+    #expect(!EngineClient(socket: "").remote.isRemote && machine().remote.isRemote)
+  }
+
+  @Test func aPairedRouteDeclaresNoWebHostAndIsNotTheLocalRoute() throws {
+    let credential = DeviceCredential(
+      engineId: "engine", deviceId: "device",
+      address: try #require(URL(string: "ws://100.64.0.1:8291")),
+      token: "token", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+    let nonce = Data(repeating: 7, count: 32).base64EncodedString()
+    let (hello, _) = try credential.hello(
+      challenge: AuthChallengeEvent(nonce: nonce, engineId: "engine"))
+    #expect(hello.capabilities == nil)
+    // The handler of `web.command` answers on the local route only (`handleWebCommand`).
+    #expect(EngineClient(credential: credential).route == .paired)
+  }
+}

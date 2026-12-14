@@ -10,6 +10,7 @@ import os
 @main @MainActor
 struct SoyehtMacApp: App {
   @State private var client: EngineClient
+  @State private var machines: MachineRegistry
   @State private var themeStore = SoyehtThemeStore.shared
   @State private var attentionNotifications = AgentAttentionNotifications()
   @State private var editorInputPreferences = EditorInputPreferences()
@@ -27,9 +28,18 @@ struct SoyehtMacApp: App {
     host.bind(client)
     webHost = host
     _client = State(initialValue: client)
+    // The machines of this window are created once, here, with the one place the app starts `ssh`.
+    _machines = State(initialValue: Self.makeMachines(local: client))
     MacTheme.registerFonts()
     DictationEngineStore.shared.install(DictationCatalogue.registry)
     AvatarVoiceKit.installCatalogues()
+  }
+
+  private static func makeMachines(local: EngineClient) -> MachineRegistry {
+    MachineRegistry(
+      local: local,
+      store: FileMachineStore(url: ActiveProfile.dataDirectory.appending(path: "machines.json")),
+      launcher: SSHProcessLauncher())
   }
 
   var body: some Scene {
@@ -122,7 +132,7 @@ struct SoyehtMacApp: App {
   }
 
   private var workspaceContent: some View {
-    WorkspaceWindow(client: client, webHost: webHost)
+    MachineWindow(machines: machines, webHost: webHost)
       .ignoresSafeArea(.container, edges: .top)
       .frame(
         minWidth: MacPaneLayoutMetrics.minimumWindow.width,
@@ -139,6 +149,7 @@ struct SoyehtMacApp: App {
       .environment(crashNotice)
       .preferredColorScheme(themeStore.activeTheme.palette.isDark ? .dark : .light)
       .task { client.start() }
+      .task { machines.start() }
       .task { updateChecker.start() }
       .task { await engineService.refresh() }
       .task { await appRelocation.removeLeftovers() }

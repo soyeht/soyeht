@@ -25,7 +25,7 @@ struct AgentComposer<HarnessControl: View>: View {
   @State private var ownCaret = AgentComposerCaret()
   private var caret: AgentComposerCaret {
     #if os(macOS)
-      AgentPromptDrafts.shared.caret(for: paneId)
+      client.drafts.caret(for: paneId)
     #else
       ownCaret
     #endif

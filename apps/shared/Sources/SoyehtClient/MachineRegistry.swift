@@ -10,6 +10,12 @@ public enum MachineError: Error, Equatable {
   case sshUnavailable
 }
 
+/// Which engine a window shows: this computer's own, or a saved machine.
+public enum MachineSelection: Hashable, Sendable {
+  case local
+  case machine(String)
+}
+
 /// One saved machine and the one engine handle that is its own. A new handle's client reuses
 /// nothing of the one it replaces.
 @MainActor @Observable
@@ -33,8 +39,12 @@ public final class MachineHandle: Identifiable {
 public final class MachineRegistry {
   public let local: EngineClient
   public private(set) var handles: [MachineHandle] = []
+  public private(set) var selection = MachineSelection.local
   @ObservationIgnored private var identities = EngineIdentities()
-  @ObservationIgnored private let store: any MachineStore
+  @ObservationIgnored private var store: (any MachineStore)?
+  /// The file of saved machines could not be read: the window starts with none, and nothing is
+  /// written over the file.
+  public private(set) var loadFailed = false
   @ObservationIgnored private let launcher: (any ProgramLauncher)?
   /// Machines of a route this build cannot dial, kept in the file for the build that can.
   @ObservationIgnored private var unreachable: [SavedMachine] = []
@@ -45,7 +55,7 @@ public final class MachineRegistry {
   public init(
     local: EngineClient, store: any MachineStore, launcher: (any ProgramLauncher)?,
     makeId: @escaping () -> String = { UUID().uuidString }
-  ) throws {
+  ) {
     self.local = local
     self.store = store
     self.launcher = launcher
@@ -55,13 +65,31 @@ public final class MachineRegistry {
     // (`closes`), so the verdict does not depend on which of the two connects first.
     identities.add(.local, route: .local, recorded: nil)
     local.identityGate = { [weak self] id in self?.admit(id, holder: .local) ?? .admitted }
-    for machine in try store.load() {
+    let saved: [SavedMachine]
+    do { saved = try store.load() } catch {
+      clientLogger.error("machines_load_failed")
+      (saved, loadFailed, self.store) = ([], true, nil)
+    }
+    for machine in saved {
       if let handle = makeHandle(machine) {
         handles.append(handle)
       } else {
         unreachable.append(machine)
       }
     }
+  }
+
+  /// The engine the window shows. A machine that was removed leaves the window on the local one.
+  public var active: EngineClient {
+    if case .machine(let id) = selection, let handle = handles.first(where: { $0.id == id }) {
+      return handle.client
+    }
+    return local
+  }
+
+  public func select(_ selection: MachineSelection) {
+    if case .machine(let id) = selection, !handles.contains(where: { $0.id == id }) { return }
+    self.selection = selection
   }
 
   /// Dials every saved machine. The local engine is the app's own.
@@ -94,6 +122,7 @@ public final class MachineRegistry {
     handles[index].client.stop()
     handles.remove(at: index)
     identities.remove(.machine(id))
+    if selection == .machine(id) { selection = .local }
     try persist()
   }
 
@@ -122,6 +151,10 @@ public final class MachineRegistry {
   private func makeClient(_ machine: SavedMachine) -> EngineClient? {
     guard case .ssh(let target) = machine.route, let launcher else { return nil }
     let client = EngineClient(ssh: target, launcher: launcher)
+    // Everything this client keeps is kept for this machine, and goes with it.
+    client.remote = RemoteMachineState(scope: machine.id)
+    client.avatarPackages.scope = machine.id
+    client.drafts = AgentPromptDrafts()
     let holder = EngineIdentities.Holder.machine(machine.id)
     client.identityGate = { [weak self] id in self?.admit(id, holder: holder) ?? .admitted }
     return client
@@ -142,5 +175,5 @@ public final class MachineRegistry {
     return .admitted
   }
 
-  private func persist() throws { try store.save(handles.map(\.machine) + unreachable) }
+  private func persist() throws { try store?.save(handles.map(\.machine) + unreachable) }
 }

@@ -418,6 +418,8 @@ object Layout {
     const val workspaceTabMaximumWidth: Float = 216.0f
     const val workspaceOverflowButtonWidth: Float = 44.0f
     const val workspaceOverflowPopoverWidth: Float = 340.0f
+    const val machineListMinWidth: Float = 280.0f
+    const val machineStripMaxWidth: Float = 640.0f
     const val workspaceOverflowPopoverMaximumHeight: Float = 420.0f
     const val readinessWidth: Float = 480.0f
     const val readinessRowHeight: Float = 30.0f

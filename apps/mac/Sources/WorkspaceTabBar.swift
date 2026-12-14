@@ -36,7 +36,9 @@ private struct WorkspaceTabStripMeasurement: Equatable {
 /// sticky proxy at the edge it left from. The "+N" button lists every hidden workspace.
 struct WorkspaceTopBar: View {
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
   let workspaceId: String?
+  let onAddMachine: () -> Void
   let onSelectWorkspace: (String) -> Void
   let onCloseWorkspace: (String) -> Void
   let onNewPane: () -> Void
@@ -75,6 +77,7 @@ struct WorkspaceTopBar: View {
         .accessibilityLabel("Toggle app bar")
         .accessibilityIdentifier("toggle-app-bar")
 
+        MachineSwitcher(machines: machines, onAdd: onAddMachine)
         workspaceStrip(proxy)
 
         if showsOverflowControl, plan.hiddenCount > 0 {
