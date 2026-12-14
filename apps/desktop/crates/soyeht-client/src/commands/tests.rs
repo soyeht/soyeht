@@ -397,12 +397,14 @@ fn the_tasks_use_the_engines_methods() {
             create_worktree: true,
             dependencies: vec!["WS-1".into()],
             dispatch: true,
+            race_id: Some("race-1".into()),
         }),
         ticket: 4,
     });
     assert_eq!(created["method"], "task.create");
     assert_eq!(created["params"]["dispatch"], true);
     assert_eq!(created["params"]["priority"], "high");
+    assert_eq!(created["params"]["raceId"], "race-1");
     assert_eq!(
         created["params"]["dependencies"],
         serde_json::json!(["WS-1"])

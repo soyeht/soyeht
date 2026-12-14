@@ -66,6 +66,7 @@ fn task(id: &str, priority: TaskPriority) -> Task {
         created_by: "you".into(),
         version: 1,
         phrase: "available to claim".into(),
+        race_id: None,
         review_badge: None,
         summary: None,
         contract_changes: None,

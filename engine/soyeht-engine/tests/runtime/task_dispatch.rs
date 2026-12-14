@@ -762,3 +762,74 @@ fn task_authoring_is_durable_paged_versioned_and_closed_by_role() {
     assert_task_mutations_and_snapshot(&mut client, &workspace, &first, &second);
     assert_executor_cannot_read_unowned_tasks(&rig, &workspace, &first);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_race_starts_each_harness_in_its_own_worktree_and_keeping_one_leaves_it_running() {
+    let rig = Rig::new();
+    rig.install_fake_harness("config");
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Race", &rig.path, "race-workspace");
+    let started: Vec<Value> = ["one", "two"]
+        .iter()
+        .map(|name| {
+            client.call(
+                "task.create",
+                json!({
+                    "workspaceId":workspace,"title":format!("race: fix it \u{b7} {name}"),
+                    "description":"Fix it","mustNotChange":"Nothing outside the prompt",
+                    "executor":{"workspaceDefault":false,"harness":"test-agent"},
+                    "createWorktree":true,"dispatch":true,"raceId":"race-1",
+                    "idempotencyKey":format!("race-{name}")
+                }),
+            )
+        })
+        .collect();
+    let panes: Vec<&str> = started
+        .iter()
+        .map(|result| result["paneId"].as_str().unwrap())
+        .collect();
+    assert_ne!(panes[0], panes[1]);
+    for (result, pane) in started.iter().zip(&panes) {
+        assert_eq!(result["task"]["raceId"], "race-1", "{result}");
+        assert_eq!(result["task"]["ownerPaneId"], *pane);
+    }
+    let worktrees = eventually("both worktrees were not prepared", || {
+        let paths: Vec<Value> = started
+            .iter()
+            .map(|result| {
+                client.call(
+                    "task.show",
+                    json!({"workspaceId":workspace,"taskId":result["task"]["taskId"]}),
+                )["task"]["worktree"]["path"]
+                    .clone()
+            })
+            .collect();
+        if paths.iter().all(Value::is_string) && paths[0] != paths[1] {
+            Ok(paths)
+        } else {
+            Err(format!("{paths:?}"))
+        }
+    });
+    assert_eq!(worktrees.len(), 2);
+
+    // Keeping the first: the other task is cancelled and its pane closed; the kept one goes on.
+    let loser = &started[1]["task"];
+    let moved = client.call(
+        "task.move",
+        json!({"workspaceId":workspace,"taskId":loser["taskId"],"state":"cancelled",
+               "reason":"Another harness was kept.","idempotencyKey":"race-cancel"}),
+    );
+    assert_eq!(moved["task"]["state"], "cancelled", "{moved}");
+    assert_eq!(moved["task"]["raceId"], "race-1");
+    client.call(
+        "pane.close",
+        json!({"paneId":panes[1],"idempotencyKey":"race-close"}),
+    );
+    let kept = client.call(
+        "task.show",
+        json!({"workspaceId":workspace,"taskId":started[0]["task"]["taskId"]}),
+    );
+    assert_eq!(kept["task"]["state"], "in_progress", "{kept}");
+    assert_eq!(kept["task"]["ownerPaneId"], panes[0]);
+}

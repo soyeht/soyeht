@@ -70,6 +70,7 @@ pub fn new_task(
         created_by: actor,
         version: 1,
         phrase: "available to claim".into(),
+        race_id: params.race_id.clone(),
         review_badge: None,
         summary: None,
         contract_changes: None,
@@ -406,6 +407,7 @@ pub(crate) mod tests {
             created_by: "you".into(),
             version: 3,
             phrase: String::new(),
+            race_id: None,
             review_badge: None,
             summary: None,
             contract_changes: None,
@@ -426,8 +428,19 @@ pub(crate) mod tests {
             permission_mode: Some("ask".into()),
             dependencies: None,
             dispatch: None,
+            race_id: None,
             idempotency_key: "key-1".into(),
         }
+    }
+
+    #[test]
+    fn a_task_made_for_a_race_keeps_the_id_the_race_shares() {
+        let mut params = create_params();
+        params.race_id = Some("race-1".into());
+        let task = new_task(&params, "WS-1".into(), "you".into(), "now".into()).unwrap();
+        assert_eq!(task.race_id.as_deref(), Some("race-1"));
+        let plain = new_task(&create_params(), "WS-2".into(), "you".into(), "now".into()).unwrap();
+        assert_eq!(plain.race_id, None);
     }
 
     #[test]

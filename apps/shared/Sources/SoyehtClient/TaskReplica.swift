@@ -2,6 +2,9 @@ import Foundation
 import SoyehtProtocol
 
 extension EngineClient {
+  /// A dispatch waits for the worktree to be made, so it is given longer than a plain request.
+  static let dispatchRequestTimeout: Double = 95
+
   func applyTaskSnapshot(
     _ sections: [String: [JsonValue]], panes: [Pane]
   ) throws {
@@ -111,7 +114,7 @@ extension EngineClient {
     workspaceId: String, title: String, description: String, howToVerify: String?,
     mustNotChange: String, executor: TaskExecutor?, priority: TaskPriority,
     createWorktree: Bool, dependencies: [String],
-    dispatch: Bool
+    dispatch: Bool, raceId: String? = nil
   ) async throws -> TaskCreateResult {
     let result = try await mutation(
       .taskCreate,
@@ -119,8 +122,9 @@ extension EngineClient {
         workspaceId: workspaceId, title: title, description: description,
         howToVerify: howToVerify, mustNotChange: mustNotChange, executor: executor,
         priority: priority, createWorktree: createWorktree,
-        dependencies: dependencies, dispatch: dispatch,
-        idempotencyKey: UUID().uuidString)
+        dependencies: dependencies, dispatch: dispatch, raceId: raceId,
+        idempotencyKey: UUID().uuidString),
+      timeoutSeconds: dispatch ? Self.dispatchRequestTimeout : defaultRequestTimeout
     ).decoded(TaskCreateResult.self)
     upsertTask(result.task)
     if let paneId = result.paneId { select(paneId) }
@@ -148,7 +152,7 @@ extension EngineClient {
         TaskDispatchParams(
           workspaceId: task.workspaceId, taskId: task.taskId, preset: preset,
           idempotencyKey: UUID().uuidString),
-        timeoutSeconds: 95
+        timeoutSeconds: Self.dispatchRequestTimeout
       ).decoded(TaskDispatchResult.self)
       self.upsertTask(result.task)
       self.select(result.paneId)
@@ -211,7 +215,7 @@ extension EngineClient {
     tasks.append(contentsOf: loaded)
   }
 
-  private func upsertTask(_ task: TaskRecord) {
+  func upsertTask(_ task: TaskRecord) {
     tasks.removeAll { $0.taskId == task.taskId }
     tasks.append(task)
     if var detail = taskDetails[task.taskId] {

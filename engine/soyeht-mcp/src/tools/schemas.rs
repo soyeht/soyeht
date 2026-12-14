@@ -215,6 +215,7 @@ pub(super) fn create_schema() -> Value {
             ("permissionMode", id()),
             ("dependencies", strings()),
             ("dispatch", json!({"type":"boolean"})),
+            ("raceId", id()),
         ]),
         &["title", "mustNotChange"],
     )

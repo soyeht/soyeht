@@ -34,6 +34,7 @@ struct AgentComposer<HarnessControl: View>: View {
     DictationEngineStore.shared.session()
   })
   @State private var slash = SlashCompletionState()
+  @State private var showingRace = false
   /// The control row is as tall as its text: at an accessibility text size it grows instead of
   /// clipping the chips.
   @ScaledMetric(relativeTo: .body) private var controlHeight = AgentComposerMetrics.controlHeight
@@ -76,6 +77,13 @@ struct AgentComposer<HarnessControl: View>: View {
     )
     .onAppear { dictation.onTranscript = insert }
     .onDisappear { dictation.cancel() }
+    .sheet(isPresented: $showingRace) {
+      if let workspaceId = pane?.workspaceId {
+        HarnessRaceSheet(
+          client: client, workspaceId: workspaceId, prompt: prompt, style: style,
+          started: { prompt = "" })
+      }
+    }
   }
 
   private func controlRow(
@@ -161,7 +169,12 @@ struct AgentComposer<HarnessControl: View>: View {
   /// sends from a hardware keyboard. The Mac keeps Return to send.
   @ViewBuilder private func sendButton(_ action: AgentComposerAction) -> some View {
     let button = AgentComposerActionButton(
-      action: action, style: style, send: submit, stop: { client.cancelAgent(paneId) })
+      action: action, style: style, send: submit, stop: { client.cancelAgent(paneId) }
+    )
+    .contextMenu {
+      Button("Race this prompt…") { showingRace = true }
+        .disabled(!connected || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
     #if os(iOS)
       button.keyboardShortcut(.return, modifiers: .command)
     #else

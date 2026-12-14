@@ -290,6 +290,13 @@ pub const REMOTE_SSH_ALIVE_MISSES: u64 = 4;
 pub const REMOTE_BRIDGE_GREETING: &str = "soyeht-connect 1";
 pub const REMOTE_BRIDGE_COMMAND: &str =
     "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'";
+pub const RACE_PROMPT_CHARS: u64 = 40;
+pub const RACE_MIN_HARNESSES: u64 = 2;
+pub const RACE_MAX_HARNESSES: u64 = 4;
+pub const RACE_LABEL_PREFIX: &str = "race: ";
+pub const RACE_TITLE_SEPARATOR: &str = " · ";
+pub const RACE_MUST_NOT_CHANGE: &str = "Nothing outside what the prompt asks for.";
+pub const RACE_CANCEL_REASON: &str = "Another harness was kept.";
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

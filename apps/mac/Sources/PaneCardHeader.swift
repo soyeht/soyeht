@@ -13,6 +13,7 @@ struct PaneCardHeader: View {
   let dragConfiguration: PaneHeaderDragConfiguration?
   let capture: PaneExperimentCapture
   @Binding var showingAutomation: Bool
+  @State private var confirmingKeep = false
   let onTasks: () -> Void
   let onSplit: (String, PaneSplitAxis) -> Void
   let onClose: (String) -> Void
@@ -30,6 +31,15 @@ struct PaneCardHeader: View {
       .contentShape(Rectangle())
       .paneInteriorSeparator(MacTheme.border)
       .paneHeaderDrag(dragConfiguration)
+      .raceKeepConfirmation(isPresented: $confirmingKeep, plan: keepPlan) {
+        guard let plan = client.raceKeepPlan(for: pane.paneId) else { return }
+        Task { await client.keepRacePane(plan) }
+      }
+  }
+
+  /// What keeping this pane of a harness race does to the others; none for a pane that is not in one.
+  private var keepPlan: HarnessRace.KeepPlan? {
+    pane.mode == .agent ? client.raceKeepPlan(for: pane.paneId) : nil
   }
 
   private func content(plan: PaneHeaderLayoutPlan) -> some View {
@@ -67,6 +77,9 @@ struct PaneCardHeader: View {
           .foregroundStyle(needsYou ? MacTheme.accent : MacTheme.secondary)
           .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(4)
       }
+      if keepPlan != nil, plan.actionPlacement == .inline {
+        RaceKeepButton { confirmingKeep = true }.layoutPriority(4)
+      }
       if plan.actionPlacement == .inline {
         inlineActions
       } else {
@@ -101,6 +114,10 @@ struct PaneCardHeader: View {
 
   private var compactActions: some View {
     Menu {
+      if keepPlan != nil {
+        Button("Keep this one") { confirmingKeep = true }
+        Divider()
+      }
       #if DEBUG
         if recordsExperiments { captureMenuButton }
       #endif

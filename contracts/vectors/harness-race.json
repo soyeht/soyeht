@@ -1,0 +1,85 @@
+{
+  "description": "A harness race (contract 24, ADR 0185) sends one prompt to several installed harnesses side by side, each as a task with its own worktree, until the person keeps one pane. `labels` is the shared label of the race's panes (`race: ` and the first line of the prompt with its whitespace collapsed, cut to `race.promptChars` characters with an ellipsis that counts in the limit, the space before it dropped); `titles` the name of each pane (the label, a separator and the harness); `candidates` the harnesses a race can start, which are the installed ones that are ready, in the order of the harness picker; `start` when the prompt and the number of harnesses allow a race; `keep` what keeping one pane does to the others (the tasks of the same race that are still open are cancelled and their panes closed, a task with no pane is only cancelled, and a pane that is not in a race with another open pane has no plan) and the question the person is asked. The Mac and the desktop pass the whole file.",
+  "labels": [
+    { "prompt": "Fix the login bug", "label": "race: Fix the login bug" },
+    { "prompt": "\n  \n  refactor   the\tparser\nand more", "label": "race: refactor the parser" },
+    { "prompt": "Make the importer read every file of a folder in parallel", "label": "race: Make the importer read every file of a…" },
+    { "prompt": "0123456789012345678901234567890123456789", "label": "race: 0123456789012345678901234567890123456789" },
+    { "prompt": "01234567890123456789012345678901234567890", "label": "race: 012345678901234567890123456789012345678…" },
+    { "prompt": "   ", "label": "race: " }
+  ],
+  "titles": [
+    { "label": "race: Fix the login bug", "harness": "Harness A", "title": "race: Fix the login bug · Harness A" }
+  ],
+  "candidates": [
+    {
+      "name": "the ready ones, in the picker's order, and no other",
+      "harnesses": [
+        { "id": "c", "name": "Charlie", "available": true, "installed": true, "setupState": "ready" },
+        { "id": "n", "name": "Nobody", "available": false, "setupState": "not_installed" },
+        { "id": "a", "name": "Alpha", "available": true, "installed": true, "setupState": "ready" },
+        { "id": "s", "name": "Signed out", "available": true, "installed": true, "setupState": "sign_in" },
+        { "id": "r", "name": "Runner only", "available": true, "installed": false, "setupState": "not_checked" }
+      ],
+      "ids": ["a", "c"]
+    },
+    {
+      "name": "none ready",
+      "harnesses": [
+        { "id": "n", "name": "Nobody", "available": false, "setupState": "not_installed" }
+      ],
+      "ids": []
+    }
+  ],
+  "start": [
+    { "prompt": "Fix it", "selected": 2, "canStart": true },
+    { "prompt": "Fix it", "selected": 4, "canStart": true },
+    { "prompt": "Fix it", "selected": 1, "canStart": false },
+    { "prompt": "Fix it", "selected": 5, "canStart": false },
+    { "prompt": "  \n ", "selected": 3, "canStart": false }
+  ],
+  "keep": [
+    {
+      "name": "three panes: keeping one cancels and closes the other two",
+      "tasks": [
+        { "workspaceId": "w", "taskId": "WS-1", "state": "in_progress", "ownerPaneId": "p1", "raceId": "r1" },
+        { "workspaceId": "w", "taskId": "WS-2", "state": "in_progress", "ownerPaneId": "p2", "raceId": "r1" },
+        { "workspaceId": "w", "taskId": "WS-3", "state": "in_review", "ownerPaneId": "p3", "raceId": "r1" },
+        { "workspaceId": "w", "taskId": "WS-4", "state": "in_progress", "ownerPaneId": "p4", "raceId": "r2" },
+        { "workspaceId": "x", "taskId": "WS-1", "state": "in_progress", "ownerPaneId": "p5", "raceId": "r1" }
+      ],
+      "keeping": "p2",
+      "plan": { "raceId": "r1", "keptTaskId": "WS-2", "cancelTaskIds": ["WS-1", "WS-3"], "closePaneIds": ["p1", "p3"] },
+      "confirm": "Keep this one and close the other 2 panes?"
+    },
+    {
+      "name": "a task with no pane is cancelled and has none to close",
+      "tasks": [
+        { "workspaceId": "w", "taskId": "WS-1", "state": "in_progress", "ownerPaneId": "p1", "raceId": "r1" },
+        { "workspaceId": "w", "taskId": "WS-2", "state": "todo", "raceId": "r1" }
+      ],
+      "keeping": "p1",
+      "plan": { "raceId": "r1", "keptTaskId": "WS-1", "cancelTaskIds": ["WS-2"], "closePaneIds": [] },
+      "confirm": "Keep this one and close the other pane?"
+    },
+    {
+      "name": "a task that is already closed is left alone, so the last pane has nothing to keep over",
+      "tasks": [
+        { "workspaceId": "w", "taskId": "WS-1", "state": "in_progress", "ownerPaneId": "p1", "raceId": "r1" },
+        { "workspaceId": "w", "taskId": "WS-2", "state": "cancelled", "raceId": "r1" },
+        { "workspaceId": "w", "taskId": "WS-3", "state": "completed", "ownerPaneId": "p3", "raceId": "r1" }
+      ],
+      "keeping": "p1",
+      "plan": null
+    },
+    {
+      "name": "a pane that is not in a race has no plan",
+      "tasks": [
+        { "workspaceId": "w", "taskId": "WS-1", "state": "in_progress", "ownerPaneId": "p1" },
+        { "workspaceId": "w", "taskId": "WS-2", "state": "in_progress", "ownerPaneId": "p2", "raceId": "r1" }
+      ],
+      "keeping": "p1",
+      "plan": null
+    }
+  ]
+}
