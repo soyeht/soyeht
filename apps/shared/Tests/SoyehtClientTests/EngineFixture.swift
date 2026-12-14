@@ -36,7 +36,8 @@
         Issue.record("Build the Rust workspace before the native client integration test.")
         return nil
       }
-      directory = URL(fileURLWithPath: "/tmp/sn-sw-" + UUID().uuidString.prefix(8))
+      // "next" is in the name: the bridge refuses a data directory without it (ADR 0112).
+      directory = URL(fileURLWithPath: "/tmp/sn-next-sw-" + UUID().uuidString.prefix(8))
       log = directory.appendingPathComponent("test.log")
       do {
         try FileManager.default.createDirectory(

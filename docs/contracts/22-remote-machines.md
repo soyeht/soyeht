@@ -7,7 +7,11 @@ values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), 
 `contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
 the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
 and the bridge of section 4.1, `soyeht connect`. The shared Swift client holds the rules of the `ssh` route
-(`SSHTarget`, `BridgeGreetingReader`, `RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector.
+(`SSHTarget`, `BridgeGreetingReader`, `RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector,
+and `EngineClient` connects through it: `ssh` is started by `SSHProcessLauncher`, the one place the
+client starts a program, which exists on macOS only; the client sends `web_host` on the local route
+only, refuses a `web.command` of any other engine, sends nothing but the handshake to an engine id
+it may not use, and dials a waiting route at once when the system wakes.
 Nothing else of this contract is built yet; each section says which slice builds it, and section 9
 lists the slices.
 
