@@ -99,6 +99,8 @@ impl Core {
         let credential = device::pair(
             &link,
             &device_name,
+            // Whether this device is a phone or a tablet is the Android app's to say, when it asks.
+            None,
             &mut |progress| match progress {
                 device::Progress::Fingerprint(fingerprint) => {
                     // The short code the Mac shows too (ADR 0152); the whole fingerprint when it
