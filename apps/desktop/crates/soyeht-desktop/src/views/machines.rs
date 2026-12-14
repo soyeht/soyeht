@@ -10,7 +10,7 @@ use super::{
 use crate::{
     assets::Icon,
     open_menu::Menu,
-    theme::{Palette, desktop, glyph, radius, space, type_scale},
+    theme::{Palette, desktop, glyph, layout, radius, space, type_scale},
     workbench::{
         Workbench,
         machines::{self, Row},
@@ -45,6 +45,8 @@ pub(super) fn machines_button(
         .is_some_and(|presence| !presence.is_connected());
     let button = pill_button(palette)
         .id("machines")
+        .w_auto()
+        .min_w(px(layout::TOP_BAR_CONTROL_HEIGHT))
         .px(px(space::X12))
         .gap(px(space::X6))
         .cursor_pointer()
