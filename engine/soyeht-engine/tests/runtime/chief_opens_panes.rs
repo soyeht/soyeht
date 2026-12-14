@@ -32,6 +32,19 @@ impl Scene {
         }
     }
 
+    /// The person opens editors until the workspace holds as many panes as a chief may fill it to.
+    fn fill_the_workspace(&mut self, rig: &Rig) {
+        let open = self.human.section("panes").len();
+        for number in 0..limits::CHIEF_OPEN_PANES_CEILING - open {
+            fs::write(rig.path.join(format!("{number}.md")), "x").unwrap();
+            self.human.call(
+                "pane.create",
+                json!({"workspaceId":self.workspace,"mode":"editor","path":format!("{number}.md"),
+                    "idempotencyKey":format!("fill-{number}")}),
+            );
+        }
+    }
+
     /// The chief makes a task and dispatches it to a pane of its own, in the same step.
     fn dispatch(&mut self) -> Value {
         self.next += 1;
@@ -50,6 +63,13 @@ impl Scene {
         params["idempotencyKey"] = json!(format!("open-{}", self.next));
         binding_request(&mut self.socket, self.next, "agent.pane.open", params)
     }
+}
+
+/// The refusal of a chief that would make a pane in a workspace that is full.
+fn assert_pane_limit(refused: &Value) {
+    assert_eq!(kind(refused), "invalid_params", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains("pane limit"), "{refused}");
 }
 
 #[test]
@@ -192,24 +212,9 @@ fn a_chief_opens_a_few_panes_a_minute() {
 fn a_chief_adds_no_pane_to_a_workspace_that_is_full() {
     let rig = Rig::new();
     let mut scene = Scene::new(&rig);
-    let open = scene.human.section("panes").len();
-    for number in 0..limits::CHIEF_OPEN_PANES_CEILING - open {
-        fs::write(rig.path.join(format!("{number}.md")), "x").unwrap();
-        scene.human.call(
-            "pane.create",
-            json!({"workspaceId":scene.workspace,"mode":"editor","path":format!("{number}.md"),
-                "idempotencyKey":format!("fill-{number}")}),
-        );
-    }
+    scene.fill_the_workspace(&rig);
     let full = scene.open(json!({"mode":"terminal"}));
-    assert_eq!(kind(&full), "invalid_params", "{full}");
-    assert!(
-        full["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("pane limit"),
-        "{full}"
-    );
+    assert_pane_limit(&full);
 }
 
 #[test]
@@ -254,24 +259,9 @@ fn a_chief_that_dispatches_tasks_shares_the_few_panes_a_minute_of_opening_them()
 fn a_chief_dispatches_no_task_into_a_workspace_that_is_full() {
     let rig = Rig::new();
     let mut scene = Scene::new(&rig);
-    let open = scene.human.section("panes").len();
-    for number in 0..limits::CHIEF_OPEN_PANES_CEILING - open {
-        fs::write(rig.path.join(format!("{number}.md")), "x").unwrap();
-        scene.human.call(
-            "pane.create",
-            json!({"workspaceId":scene.workspace,"mode":"editor","path":format!("{number}.md"),
-                "idempotencyKey":format!("fill-{number}")}),
-        );
-    }
+    scene.fill_the_workspace(&rig);
     let full = scene.dispatch();
-    assert_eq!(kind(&full), "invalid_params", "{full}");
-    assert!(
-        full["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("pane limit"),
-        "{full}"
-    );
+    assert_pane_limit(&full);
     assert_eq!(
         scene.human.section("panes").len(),
         limits::CHIEF_OPEN_PANES_CEILING

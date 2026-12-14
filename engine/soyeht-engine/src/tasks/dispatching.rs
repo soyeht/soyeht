@@ -94,7 +94,6 @@ impl Core {
         // The mode the executor takes from its dispatcher is full access only if the
         // dispatcher is in full access, which is a person's decision to give, not an agent's.
         self.require_person_for_full_access(&actor.role, [preset.permission_mode.as_deref()])?;
-        // A chief makes a pane here as `agent.pane.open` does: the same ceiling and rate.
         if let (Role::Chief, Some(chief)) = (&actor.role, actor.pane_id.as_deref()) {
             crate::agents::chief_panes::admit(self, chief, &params.workspace_id)?;
         }
