@@ -1,0 +1,191 @@
+//! What this client does not do for an engine that is not on this computer (contract 22, section
+//! 7), against a scripted engine on the `ssh` route, and the same commands to the local engine for
+//! contrast.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use serde_json::json;
+use soyeht_client::{
+    Command, Engine, Event, PackageOutcome, autostart::Autostart, machines::Target,
+};
+use soyeht_protocol::{ErrorKind, ProjectTrustChoice, client_policy, error_code, method};
+use std::{
+    io::{Read, Write},
+    time::Duration,
+};
+
+#[path = "support/fake_engine.rs"]
+mod fake_engine;
+#[path = "support/fake_ssh.rs"]
+mod fake_ssh;
+use fake_engine::{FakeEngine, listen, wait_for};
+use fake_ssh::bridge;
+
+/// A connected engine on the `ssh` route, and the scripted engine behind it.
+fn remote(
+    name: &str,
+) -> (
+    Engine,
+    async_channel::Receiver<Event>,
+    FakeEngine<impl Read + Write>,
+    fake_ssh::Fake,
+) {
+    let (ssh, pipes) = bridge(name);
+    let target = Target::parse("ana@gpu-box").unwrap();
+    let (engine, inbox) = Engine::start_ssh(ssh.program.clone(), target, None);
+    let mut remote = FakeEngine::greeting(pipes.open(), "remote-1");
+    remote.handshake();
+    wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
+    (engine, inbox, remote, ssh)
+}
+
+fn problem(inbox: &async_channel::Receiver<Event>) -> String {
+    let Event::Problem { message, .. } =
+        wait_for(inbox, |event| matches!(event, Event::Problem { .. }))
+    else {
+        unreachable!();
+    };
+    message
+}
+
+/// A request the engine reads next, after one that the client must not have sent.
+fn nothing_but<S: Read + Write>(engine: &Engine, remote: &mut FakeEngine<S>) -> serde_json::Value {
+    engine
+        .send(Command::ClosePane {
+            pane_id: "p-after".to_owned(),
+        })
+        .unwrap();
+    remote.request()
+}
+
+#[test]
+fn a_web_pane_is_asked_of_no_remote_engine_and_the_words_say_why() {
+    let (engine, inbox, mut remote, ssh) = remote("web-pane");
+    engine
+        .send(Command::OpenWeb {
+            workspace_id: "w1".to_owned(),
+            url: None,
+            incognito: false,
+            ticket: 7,
+        })
+        .unwrap();
+    wait_for(&inbox, |event| {
+        matches!(event, Event::OpenFailed { ticket: 7 })
+    });
+    assert_eq!(problem(&inbox), client_policy::MACHINE_NO_WEB_PANE);
+    engine
+        .send(Command::NavigateWeb {
+            pane_id: "p1".to_owned(),
+            url: Some("https://example.com".to_owned()),
+            action: None,
+        })
+        .unwrap();
+    assert_eq!(problem(&inbox), client_policy::MACHINE_NO_WEB_PANE);
+    // Neither reached the engine: the next request it reads is the one sent after them.
+    let next = nothing_but(&engine, &mut remote);
+    assert_eq!(next["method"], method::PANE_CLOSE, "{next}");
+    drop(remote);
+    engine.stop();
+    std::fs::remove_dir_all(&ssh.directory).unwrap();
+}
+
+#[test]
+fn the_local_engine_is_asked_for_a_web_pane() {
+    let (listener, path) = listen("local-web");
+    let (engine, inbox) = Engine::start_with(path.clone(), Autostart::Off);
+    let mut local = FakeEngine::accept(&listener);
+    local.complete(&inbox);
+    engine
+        .send(Command::OpenWeb {
+            workspace_id: "w1".to_owned(),
+            url: None,
+            incognito: false,
+            ticket: 7,
+        })
+        .unwrap();
+    let asked = local.request();
+    assert_eq!(asked["method"], method::PANE_CREATE, "{asked}");
+    engine.stop();
+}
+
+/// The refusal a Mac's engine gives a client that is not its signed app.
+fn forbidden<S: Read + Write>(remote: &mut FakeEngine<S>, request: &serde_json::Value) {
+    remote.refuse(
+        request,
+        "forbidden_role",
+        error_code(&ErrorKind::ForbiddenRole),
+        "Only the signed app on this computer decides.",
+    );
+}
+
+fn trust() -> Command {
+    Command::SetProjectTrust {
+        workspace_id: "w1".to_owned(),
+        trust: ProjectTrustChoice::Trusted,
+    }
+}
+
+#[test]
+fn what_only_the_signed_app_of_a_machine_may_do_is_said_so_when_a_remote_engine_refuses_it() {
+    let (engine, inbox, mut remote, ssh) = remote("signed-app");
+    engine.send(trust()).unwrap();
+    let asked = remote.request();
+    assert_eq!(asked["method"], method::PROJECT_TRUST_SET, "{asked}");
+    forbidden(&mut remote, &asked);
+    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
+    assert_eq!(problem(&inbox), client_policy::MACHINE_SIGNED_APP_ONLY);
+    drop(remote);
+    engine.stop();
+    std::fs::remove_dir_all(&ssh.directory).unwrap();
+}
+
+#[test]
+fn the_local_engine_that_refuses_the_same_is_not_told_as_another_machines() {
+    let (listener, path) = listen("local-trust");
+    let (engine, inbox) = Engine::start_with(path.clone(), Autostart::Off);
+    let mut local = FakeEngine::accept(&listener);
+    local.complete(&inbox);
+    engine.send(trust()).unwrap();
+    let asked = local.request();
+    forbidden(&mut local, &asked);
+    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
+    // The choice is told in place; no problem says "on a Mac this is done in its own app".
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(event) = inbox.try_recv() {
+        assert!(!matches!(event, Event::Problem { .. }), "{event:?}");
+    }
+    engine.stop();
+}
+
+#[test]
+fn a_remote_engines_avatars_are_not_kept_here_and_cannot_prune_this_computers() {
+    let (engine, inbox, mut remote, ssh) = remote("avatars");
+    let avatar: soyeht_protocol::Avatar = serde_json::from_value(json!({
+        "avatarId": "face-1", "name": "Ana", "kind": "person", "sourceHash": "h",
+        "createdAt": "2030-01-01T00:00:00Z", "updatedAt": "2030-01-01T00:00:00Z"
+    }))
+    .unwrap();
+    engine
+        .send(Command::FetchAvatarPackage(Box::new(avatar)))
+        .unwrap();
+    let Event::AvatarPackage(report) =
+        wait_for(&inbox, |event| matches!(event, Event::AvatarPackage(_)))
+    else {
+        unreachable!();
+    };
+    assert_eq!(report.avatar_id, "face-1");
+    assert_eq!(report.outcome, PackageOutcome::Failed);
+    // The list of the engine's avatars decides what is kept: this engine's list keeps none of
+    // this computer's, so it is not applied.
+    engine
+        .send(Command::KeepAvatarPackages(Vec::new()))
+        .unwrap();
+    engine
+        .send(Command::ForgetAvatarPackage("face-1".to_owned()))
+        .unwrap();
+    let next = nothing_but(&engine, &mut remote);
+    assert_eq!(next["method"], method::PANE_CLOSE, "{next}");
+    drop(remote);
+    engine.stop();
+    std::fs::remove_dir_all(&ssh.directory).unwrap();
+}

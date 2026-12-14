@@ -3,6 +3,7 @@
 
 mod gate;
 mod greeting;
+mod own_address;
 mod paired;
 mod registry;
 mod revoke;
@@ -14,6 +15,7 @@ mod target;
 
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
+pub use own_address::remote_own_address;
 pub(crate) use paired::{dial_failed, reason as paired_reason};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};

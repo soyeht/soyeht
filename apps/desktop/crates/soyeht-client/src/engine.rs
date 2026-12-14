@@ -2,6 +2,7 @@
 //! alive, and a worker thread that carries out commands in the order they were issued.
 
 mod connect;
+mod remote;
 mod supervise;
 
 use self::connect::Target;
@@ -93,6 +94,9 @@ struct Shared {
     /// The engine of the last connection offered `pairing-code`: it asks for the person's code, and
     /// applies the rules that come with it (ADR 0164).
     asks_for_code: AtomicBool,
+    /// The engine is on another machine (`ssh` or paired): the window's own browser, the avatar
+    /// packages of this computer and its signed app are not that engine's (contract 22, section 7).
+    remote: bool,
 }
 
 impl Shared {
@@ -243,6 +247,7 @@ impl Engine {
         let shared = Arc::new(Shared {
             host,
             gate,
+            remote: !target.is_local(),
             ..Shared::default()
         });
         {
@@ -412,6 +417,14 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
         let command = commands::coalesce(next, queue, &mut carry);
         // The packages take turns on a lock that a fetch holds for the whole download, so none of
         // their commands runs on the thread that carries the person's typing: each has one of its own.
+        if shared.remote && remote::is_avatar_package(&command) {
+            let told = remote::package_refused(&command)
+                .is_none_or(|event| events.send_blocking(event).is_ok());
+            if told {
+                continue;
+            }
+            return;
+        }
         match &command {
             Command::FetchAvatarPackage(avatar) => {
                 fetch_package(shared.rpc(), avatar, events);
@@ -429,9 +442,14 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
             }
             _ => {}
         }
-        let outcome = match shared.rpc() {
-            Some(rpc) => execute(&rpc, &command),
-            None => Err(Error::Disconnected),
+        let refused = shared
+            .remote
+            .then(|| remote::not_offered(&command))
+            .flatten();
+        let outcome = match (refused, shared.rpc()) {
+            (Some(words), _) => Err(Error::NotOffered(words)),
+            (None, Some(rpc)) => execute(&rpc, &command),
+            (None, None) => Err(Error::Disconnected),
         };
         let delivered = match outcome {
             Ok(Some(event)) => events.send_blocking(event).is_ok(),
@@ -445,10 +463,17 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
                 let told = command
                     .failure(&error)
                     .is_none_or(|event| events.send_blocking(event).is_ok());
+                // What only the signed app of the engine's own machine may do is said as that,
+                // wherever the command would have shown its failure.
+                let signed_app_only = shared.remote && remote::signed_app_only(&error);
                 // A file the engine refused as text is told in its pane, not as a problem.
                 released
                     && told
-                    && (command.failure_is_shown_in_place(&error) || report(events, &error))
+                    && if signed_app_only {
+                        report_as(events, &error, client_policy::MACHINE_SIGNED_APP_ONLY)
+                    } else {
+                        command.failure_is_shown_in_place(&error) || report(events, &error)
+                    }
             }
         };
         if !delivered {
@@ -459,10 +484,15 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
 
 /// Tells the user. False when the application is gone and nobody can be told.
 fn report<E: Failure + Display>(events: &EventSink, error: &E) -> bool {
+    report_as(events, error, &error.to_string())
+}
+
+/// As [`report`], in `words` and not in the error's own.
+fn report_as<E: Failure>(events: &EventSink, error: &E, words: &str) -> bool {
     events
         .send_blocking(Event::Problem {
             cause: error.failure_kind(),
-            message: error.to_string(),
+            message: words.to_owned(),
         })
         .is_ok()
 }
