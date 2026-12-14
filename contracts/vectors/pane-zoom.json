@@ -3,7 +3,7 @@
  "sequences": [
   {
    "name": "zoom shows the focused pane and the key again leaves it",
-   "focused": null,
+   "focused": "a",
    "steps": [
     {
      "do": "toggle",

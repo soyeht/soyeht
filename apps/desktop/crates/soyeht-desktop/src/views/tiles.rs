@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, point, px,
 };
 use soyeht_client::{
-    layout::{Sizing, pane_span, reveal_offset},
+    layout::{Sizing, pane_span, reveal_offset, zoomed},
     transcript_rows,
 };
 use soyeht_protocol::{
@@ -48,6 +48,23 @@ pub(crate) fn sizing(project_panel: bool) -> Sizing {
 }
 
 impl Workbench {
+    /// The tree the stage draws: the focused pane alone while the zoom is on (ADR 0184), else
+    /// `tree`. The zoom ends with the workspace it was turned on in and outside the agents'
+    /// place, and follows the focus.
+    fn zoomed_tree(&mut self, tree: Node, workspace_id: &str, focused: Option<&str>) -> Node {
+        let editable = self.arrangement_editable();
+        let zoom = &mut self.stage.zoom;
+        if zoom.is_zoomed()
+            && (!editable || self.stage.zoom_workspace.as_deref() != Some(workspace_id))
+        {
+            zoom.leave();
+        }
+        zoom.focus_changed(focused);
+        zoom.shown(focused)
+            .and_then(|pane_id| zoomed(&tree, pane_id))
+            .unwrap_or(tree)
+    }
+
     pub(super) fn tiles(
         &mut self,
         palette: &'static Palette,
@@ -115,6 +132,7 @@ impl Workbench {
             return empty(palette, Some(place.icon()), message);
         };
         let focused = self.state.focused_pane().map(|pane| pane.pane_id.clone());
+        let tree = self.zoomed_tree(tree, &workspace_id, focused.as_deref());
         self.stage.layout_signature = transcript_rows::fingerprint(
             &(
                 &tree,

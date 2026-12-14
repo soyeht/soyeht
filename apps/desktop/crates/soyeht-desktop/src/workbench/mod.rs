@@ -39,7 +39,7 @@ mod text_input;
 mod web;
 pub(crate) use pane_keys::{
     ClosePane, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight, FocusUp, OpenNewPane,
-    SplitDown, SplitRight, bindings as pane_key_bindings, handlers as pane_key_handlers,
+    SplitDown, SplitRight, ZoomPane, bindings as pane_key_bindings, handlers as pane_key_handlers,
 };
 pub(crate) use text_input::input_surface;
 

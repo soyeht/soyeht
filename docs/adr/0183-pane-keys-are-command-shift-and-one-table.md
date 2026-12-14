@@ -51,8 +51,7 @@ key for a split, the focus or closing a pane at all.
 
 ## Not done
 
-- Zoom. The older app zoomed a pane to the window; the rewrite has no such pane state, and a key
-  for it needs the feature first.
+- Zoom: ADR 0184 adds it as one more entry of the table.
 - On Windows and Linux the scheme costs two keys a terminal program could use: Ctrl+Shift+minus is
   Ctrl+_ (readline's undo) and Ctrl+Shift with an arrow is a program's own in some of them.
 - The iPad's menu keeps Option-Command and an arrow (there are no splits there, and its hardware

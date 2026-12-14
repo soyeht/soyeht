@@ -12,6 +12,7 @@ struct WorkspaceWindow: View {
   @Bindable var client: EngineClient
   let webHost: MacWebHost
   @State private var navigation = WorkspaceNavigation()
+  @State private var zoom = PaneZoom()
   @State private var paneToClose: String?
   @State private var workspaceToClose: String?
   @State private var newPaneDraft: NewPaneDraft?
@@ -149,7 +150,11 @@ struct WorkspaceWindow: View {
       openPendingAgentAttention()
     }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
-    .onExitCommand { showPreferences = false }
+    .onExitCommand {
+      // Escape closes Preferences, else ends the zoom; a terminal and a text field that take
+      // Escape never let it reach here.
+      if showPreferences { showPreferences = false } else { zoom.escape(keyboardOwnsIt: false) }
+    }
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
   }
 
@@ -198,14 +203,23 @@ struct WorkspaceWindow: View {
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
     .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents)
+    .onChange(of: client.selectedPaneId) { _, paneId in zoom.focusChanged(to: paneId) }
+    .onChange(of: navigation.destination) { _, _ in zoom.leave() }
+    .onChange(of: taskWorkspaceId) { _, _ in zoom.leave() }
+    .onReceive(NotificationCenter.default.publisher(for: .zoomSoyehtPane)) { _ in
+      guard navigation.destination == .agents else { return }
+      zoom.toggle(focused: client.selectedPaneId)
+    }
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
       guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
         let paneId = client.selectedPaneId
       else { return }
+      zoom.leave()
       presentSplit(paneId, axis)
     }
     .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
       guard navigation.destination == .agents else { return }
+      zoom.leave()
       presentNewPane()
     }
     .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
@@ -252,7 +266,7 @@ struct WorkspaceWindow: View {
       PaneGrid(
         client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: nil,
         viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
-        newPane: newPanePresentation,
+        newPane: newPanePresentation, zoomedPaneId: zoom.shown(focused: client.selectedPaneId),
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .terminal:

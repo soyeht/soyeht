@@ -311,7 +311,7 @@ they never take keys a terminal program needs: New Terminal (`t`), Paste (`v`),
 Copy (`c`), Quit (`q`). The pane keys hold Command+Shift on macOS and Control+Shift elsewhere
 (`shortcuts::pane_binding`), from `x-clientPolicy.paneShortcuts`, the same as the Mac's
 (ADR 0183): split right (`|`) and down (`-`), the focus to the pane beside (the arrows) or the
-next and previous (`]`, `[`), the new pane menu (`n`) and close (`w`). They are in the Pane menu
+next and previous (`]`, `[`), the new pane menu (`n`), zoom (`z`, ADR 0184) and close (`w`). They are in the Pane menu
 and the tooltips of the pane header, and act in the agents' place only (the menu items are disabled
 elsewhere). Linux and Windows deliver Shift with a symbol as the character it makes, so those four
 are bound as `ctrl-|`, `ctrl-_`, `ctrl-}` and `ctrl-{`. In an editor, a text or a composer that

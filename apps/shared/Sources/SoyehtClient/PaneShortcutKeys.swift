@@ -75,5 +75,20 @@ extension PaneShortcut {
       text.keyDown(with: event)
       return true
     }
+
+    /// Shift-Command-Z is Redo in a text and Zoom Pane elsewhere (ADR 0184). The Edit menu's Redo
+    /// would take the key first and the Pane menu's item would never see it, so the window's Redo
+    /// item calls this: it redoes when whatever has the keyboard can, and says whether it did.
+    @MainActor public func redoWhereThereIsSomething() -> Bool {
+      Self.redo(in: keyWindow)
+    }
+
+    @MainActor static func redo(in window: NSWindow?) -> Bool {
+      guard let manager = window?.firstResponder?.undoManager, manager.canRedo else {
+        return false
+      }
+      manager.redo()
+      return true
+    }
   }
 #endif

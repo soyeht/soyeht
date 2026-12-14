@@ -65,6 +65,28 @@ import Testing
     #expect(!NSApplication.textKeepsPaneArrow(nil, in: window))
     #expect(!NSApplication.textKeepsPaneArrow(left, in: nil))
   }
+
+  @MainActor @Test func redoIsATextsAndAnEmptyUndoStackLeavesTheKeyToZoom() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: true)
+    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+    text.allowsUndo = true
+    window.contentView = text
+    #expect(window.makeFirstResponder(text))
+    #expect(!NSApplication.redo(in: window), "nothing was undone")
+    let manager = text.undoManager
+    manager?.groupsByEvent = false
+    manager?.beginUndoGrouping()
+    text.insertText("x", replacementRange: NSRange(location: 0, length: 0))
+    manager?.endUndoGrouping()
+    manager?.undo()
+    #expect(text.string.isEmpty)
+    #expect(NSApplication.redo(in: window))
+    #expect(text.string == "x")
+    #expect(!NSApplication.redo(in: window), "nothing left to redo")
+    #expect(!NSApplication.redo(in: nil))
+  }
 #endif
 
 // MARK: Focus vector

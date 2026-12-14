@@ -4,6 +4,7 @@
 
 use crate::layout_edit::Gestures;
 use gpui::ScrollHandle;
+use soyeht_client::pane_zoom::PaneZoom;
 
 pub(crate) struct Stage {
     /// The sideways scroll of the stage, when the panes need more room than the window has.
@@ -21,6 +22,10 @@ pub(crate) struct Stage {
     pub(crate) layout_signature: u64,
     /// The divider or the pane being dragged.
     pub(crate) gestures: Gestures,
+    /// The zoom of the panes (ADR 0184): the focused pane alone, the others running undrawn.
+    pub(crate) zoom: PaneZoom,
+    /// The workspace the zoom was turned on in; another one ends it.
+    pub(crate) zoom_workspace: Option<String>,
 }
 
 impl Stage {
@@ -33,6 +38,8 @@ impl Stage {
             reveal: None,
             layout_signature: 0,
             gestures: Gestures::default(),
+            zoom: PaneZoom::default(),
+            zoom_workspace: None,
         }
     }
 }

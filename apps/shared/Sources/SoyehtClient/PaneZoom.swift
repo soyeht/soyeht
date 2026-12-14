@@ -13,8 +13,12 @@ public struct PaneZoom: Equatable, Sendable {
   }
 
   /// Escape ends the zoom unless a terminal, a text field or a page has the keyboard and needs it.
-  public mutating func escape(keyboardOwnsIt: Bool) {
-    if !keyboardOwnsIt { isZoomed = false }
+  /// Returns whether the key ended the zoom, so the caller keeps it from going further.
+  @discardableResult
+  public mutating func escape(keyboardOwnsIt: Bool) -> Bool {
+    guard isZoomed, !keyboardOwnsIt else { return false }
+    isZoomed = false
+    return true
   }
 
   /// The focus moved. The zoom follows it, and ends when there is none.
