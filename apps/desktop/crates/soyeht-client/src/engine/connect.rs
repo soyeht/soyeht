@@ -136,7 +136,7 @@ fn open(
         let route = match target {
             // The engine could not be reached: this computer's own tailnet may be what is missing.
             Target::Device(credential) => Some(RouteEnd {
-                reason: machines::dial_failed(credential.socket_address().ok()),
+                reason: machines::dial_failed(credential),
                 kind: None,
             }),
             Target::Local(_) | Target::Ssh { .. } => None,

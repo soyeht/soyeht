@@ -2,7 +2,10 @@
 //! sees, from how the connection ended. The cases are `contracts/vectors/paired-route.json`.
 
 use super::route_end::Reason;
-use crate::{Error, device::PairingFailure};
+use crate::{
+    Error,
+    device::{Credential, PairingFailure},
+};
 use soyeht_protocol::ErrorKind;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 
@@ -25,12 +28,12 @@ pub(crate) fn reason(error: &Error) -> Reason {
     }
 }
 
-/// The reason no connection could be made to the engine at `peer`.
-pub(crate) fn dial_failed(peer: Option<SocketAddr>) -> Reason {
-    match peer {
-        Some(peer) => reason_of_dial(peer.ip(), source_of(peer)),
-        None => Reason::Unreachable,
-    }
+/// The reason no connection could be made to the engine `credential` names.
+pub(crate) fn dial_failed(credential: &Credential) -> Reason {
+    let Ok(peer) = credential.socket_address() else {
+        return Reason::Unreachable;
+    };
+    reason_of_dial(peer.ip(), source_of(peer))
 }
 
 /// This computer has no tailnet address when the engine is on the tailnet and the way to it does not
@@ -54,17 +57,24 @@ fn on_tailnet(address: IpAddr) -> bool {
     }
 }
 
-/// The address of this computer the way to `peer` starts from. A datagram socket that is connected
-/// sends nothing; it only asks the system.
+/// The address of this computer the way to `peer` starts from, none when the system has no way.
+/// A datagram socket that is connected sends nothing; it only asks the system.
 fn source_of(peer: SocketAddr) -> Option<IpAddr> {
     let any = if peer.is_ipv4() {
         "0.0.0.0:0"
     } else {
         "[::]:0"
     };
-    let socket = UdpSocket::bind(any).ok()?;
-    socket.connect(peer).ok()?;
-    socket.local_addr().ok().map(|local| local.ip())
+    let Ok(socket) = UdpSocket::bind(any) else {
+        return None;
+    };
+    if socket.connect(peer).is_err() {
+        return None;
+    }
+    let Ok(local) = socket.local_addr() else {
+        return None;
+    };
+    Some(local.ip())
 }
 
 #[cfg(test)]
@@ -122,9 +132,11 @@ mod tests {
             );
         }
         // The loopback of a test engine is no tailnet engine, so there is no tailnet to miss.
-        let local = Some("127.0.0.1:9".parse().unwrap());
-        assert_eq!(dial_failed(local), Reason::Unreachable);
-        assert_eq!(dial_failed(None), Reason::Unreachable);
+        let local: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        assert_eq!(
+            reason_of_dial(local.ip(), source_of(local)),
+            Reason::Unreachable
+        );
     }
 
     #[test]
@@ -133,15 +145,13 @@ mod tests {
         let all = [Reason::NoTailnet, Reason::NotPairedEngine, Reason::Revoked];
         let names: Vec<String> = all.iter().map(|reason| reason.name()).collect();
         assert_eq!(names, strings(&file["states"]));
-        let mut retried: Vec<String> = all
+        let every: Vec<Reason> = all
             .iter()
             .chain([Reason::Unreachable, Reason::Ended, Reason::Version].iter())
-            .filter(|reason| reason.retried_by_timer())
-            .map(|reason| reason.name())
+            .copied()
             .collect();
-        retried.sort_unstable();
-        let mut wanted = strings(&file["retried"]);
-        wanted.sort_unstable();
+        let retried = super::super::route_end::retried_names(&every);
+        let wanted = super::super::route_end::sorted(strings(&file["retried"]));
         assert_eq!(retried, wanted);
     }
 }
