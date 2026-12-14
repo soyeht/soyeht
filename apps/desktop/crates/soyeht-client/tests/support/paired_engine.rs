@@ -52,6 +52,8 @@ pub enum Revoke {
     /// The close with no answer: an engine that closes the device's connections before the answer
     /// is queued (the answer may or may not arrive).
     ClosesFirst,
+    /// The close with no answer, and the engine is gone: nothing answers the next dial.
+    ClosesFirstAndGoesAway,
     /// An error that is not a refusal of the device: the device stays.
     Fails,
 }
@@ -91,6 +93,9 @@ pub fn paired_engine_that(engine_id: &str, revoke: Revoke) -> Paired {
                 revoked: &revoked,
             };
             script(&mut socket, &engine);
+            if revoke == Revoke::ClosesFirstAndGoesAway && revoked.load(Ordering::Acquire) {
+                return;
+            }
         }
     });
     Paired {
@@ -156,7 +161,7 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
                 let _ = engine.tell.send(request.clone());
                 engine.revoked.store(true, Ordering::Release);
                 match engine.revoke {
-                    Revoke::ClosesFirst => return,
+                    Revoke::ClosesFirst | Revoke::ClosesFirstAndGoesAway => return,
                     Revoke::Fails => {
                         engine.revoked.store(false, Ordering::Release);
                         send(

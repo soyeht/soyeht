@@ -15,9 +15,10 @@ use crate::{
 use soyeht_protocol::{DeviceRevokeParams, ErrorKind, Request, client_policy};
 use std::time::Duration;
 
-/// How many times more a connection that ended after the request was written is dialled: the first
-/// dial after the end settles it unless it ended again.
-const REDIALS: usize = 1;
+/// The most new connections made after the first request ended with no answer. The first one
+/// either is refused as `unauthorized` (the revocation was done) or asks again; if that request
+/// also ends with no answer, the second one is the check.
+const REDIALS: usize = 2;
 
 /// Whether this computer's device is no longer on the paired machine `credential` names. Only a
 /// genuine failure says it is: an engine that cannot be reached, or that answered with an error
@@ -35,7 +36,7 @@ pub(super) fn own_device(engine: Option<&Engine>, credential: &Credential) -> bo
     if let Some(done) = settled(&first) {
         return done;
     }
-    for _ in 0..=REDIALS {
+    for _ in 0..REDIALS {
         match redial(credential, &request, deadline) {
             Attempt::Done => return true,
             Attempt::Failed => return false,

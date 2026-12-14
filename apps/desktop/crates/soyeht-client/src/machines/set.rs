@@ -144,10 +144,12 @@ impl Set {
 
     /// Forgets a machine: its engine is stopped and nothing is kept for it. A paired machine is
     /// first asked to revoke this computer's device (contract 22, section 5); one that cannot be
-    /// reached, or that answers with an error, is forgotten all the same, and the answer says that this computer stays in that
-    /// machine's list of devices (`machineRemoveStillListed`). It waits for the engine for no
-    /// longer than `machineProbeMs`, so it is not for the interface's own thread. The local engine
-    /// is not a machine that is removed ([`Removal::NotRemovable`]).
+    /// reached, or that answers with an error, is forgotten all the same, and the answer says
+    /// that this computer stays in that machine's list of devices (`machineRemoveStillListed`).
+    /// It waits for the engine: up to `machineProbeMs` for the answer, and when the connection
+    /// ends with none, for each of up to two new connections too, so a machine that is slow to
+    /// answer can take tens of seconds. It is not for the interface's own thread. The local
+    /// engine is not a machine that is removed ([`Removal::NotRemovable`]).
     pub fn remove(&mut self, id: &MachineId) -> Removal {
         if id == &MachineId::local() {
             return Removal::NotRemovable;

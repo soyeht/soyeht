@@ -159,6 +159,14 @@ fn an_engine_that_closes_before_it_answers_has_still_revoked_the_device() {
 }
 
 #[test]
+fn an_engine_that_closes_before_it_answers_and_is_gone_for_the_next_dial_leaves_the_device_listed()
+{
+    let (removal, revoke) = removal_with("paired-gone", Revoke::ClosesFirstAndGoesAway);
+    assert_eq!(removal, Removal::StillListed);
+    assert_eq!(revoke["params"]["deviceId"], DEVICE_ID);
+}
+
+#[test]
 fn an_engine_that_answers_with_an_error_leaves_the_device_listed() {
     let (removal, _) = removal_with("paired-error", Revoke::Fails);
     assert_eq!(removal, Removal::StillListed);
