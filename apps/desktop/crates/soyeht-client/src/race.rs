@@ -193,24 +193,27 @@ mod tests {
     use crate::testing::{cases, strings, text};
     use serde_json::{Value, json};
 
-    fn harness(entry: &Value) -> HarnessInfo {
-        let mut full = json!({"capabilities": [], "options": [], "authMethods": []});
+    /// What a vector entry says, over the fields every such record has.
+    fn filled(defaults: Value, entry: &Value) -> Value {
+        let mut full = defaults;
         for (key, value) in entry.as_object().unwrap() {
             full[key] = value.clone();
         }
-        serde_json::from_value(full).unwrap()
+        full
+    }
+
+    fn harness(entry: &Value) -> HarnessInfo {
+        let defaults = json!({"capabilities": [], "options": [], "authMethods": []});
+        serde_json::from_value(filled(defaults, entry)).unwrap()
     }
 
     fn task(entry: &Value) -> Task {
-        let mut full = json!({
+        let defaults = json!({
             "title": "", "description": "", "mustNotChange": "", "priority": "medium",
             "dependencies": [], "currentAttempt": 0, "prContract": false, "createdAt": "",
             "createdBy": "you", "version": 1, "phrase": "",
         });
-        for (key, value) in entry.as_object().unwrap() {
-            full[key] = value.clone();
-        }
-        serde_json::from_value(full).unwrap()
+        serde_json::from_value(filled(defaults, entry)).unwrap()
     }
 
     #[test]

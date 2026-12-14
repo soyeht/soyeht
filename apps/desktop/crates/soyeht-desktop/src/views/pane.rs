@@ -143,7 +143,7 @@ impl Workbench {
             .get(&pane.pane_id)
             .and_then(|ui| ui.closing.clone())
             .map(|closing| self.close_question(&pane.pane_id, &closing, palette, cx));
-        let keep_question = self.keep_race_question(&pane.pane_id, palette, cx);
+        let keep_question = self.keep_race_question(pane, cx);
         let card = pane_card_shell(palette)
             .id(id("pane", &pane.pane_id))
             .on_mouse_down(
@@ -176,15 +176,9 @@ impl Workbench {
 
     /// The question "Keep this one" asks, in a line under the header, while it waits for the
     /// answer. It names what happens to the other panes of the race.
-    fn keep_race_question(
-        &mut self,
-        pane_id: &str,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.race.is_asking_about(pane_id) {
-            return None;
-        }
+    fn keep_race_question(&mut self, pane: &Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (pane_id, palette) = (pane.pane_id.as_str(), self.theme.palette());
+        self.race.is_asking_about(pane_id).then_some(())?;
         let Some(plan) = self.state.race_keep_plan(pane_id) else {
             // The race ended meanwhile: there is nothing to ask.
             self.race.answered();
@@ -205,12 +199,8 @@ impl Workbench {
     }
 
     /// "Keep this one", on each pane of a harness race that has another open pane.
-    fn keep_race_button(
-        &mut self,
-        pane_id: &str,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn keep_race_button(&mut self, pane: &Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (pane_id, palette) = (pane.pane_id.as_str(), self.theme.palette());
         self.state.race_keep_plan(pane_id)?;
         let pane = pane_id.to_owned();
         let connected = self.state.connection == soyeht_client::Connection::Connected;
@@ -281,9 +271,7 @@ impl Workbench {
             .filter(|_| pane.state.is_turn_running())
             .and_then(|view| view.turn.elapsed(Instant::now()))
             .map(elapsed_text);
-        let keep = is_agent
-            .then(|| self.keep_race_button(&pane.pane_id, palette, cx))
-            .flatten();
+        let keep = is_agent.then(|| self.keep_race_button(pane, cx)).flatten();
         let buttons: Vec<AnyElement> = actions(&pane.mode)
             .into_iter()
             .map(|action| self.header_button(pane, action, palette, cx))
