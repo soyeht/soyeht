@@ -319,7 +319,11 @@ the rule for it.
 
 ## 5. The `paired` route for a computer
 
-Built in slices F3 to F5. The engine already keeps the kind a device sends.
+Built in slices F3 to F5. The engine already keeps the kind a device sends. The Rust client sends
+it (`device::pair`), and its approval and list of devices say it, in the words `deviceKindPhone`,
+`deviceKindTablet` and `deviceKindComputer` of `x-clientPolicy.texts`, with `pairingFullControl`
+(the line of the last rule below) on the question: "Allow access for the computer ..." when the
+device says a kind, "Allow ..." as before when it says none.
 
 A computer pairs with a remote engine as a phone does (contract 08, section 2.2): the remote
 computer opens the pairing window and shows the link, the computer takes the link as text, both show

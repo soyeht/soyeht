@@ -152,6 +152,11 @@ fn a_pending_prompt_too_long_for_the_package_stays_queued_and_runs_whole_after_t
         json!({"paneId":pane,"text":"slow","idempotencyKey":"continuation-active"}),
     );
     client.wait_state(&pane, "working");
+    let short = "short-pending-prompt";
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":short,"idempotencyKey":"continuation-short"}),
+    );
     let oversized = format!("pending-start {} pending-end", "x".repeat(20_000));
     client.call(
         "pane.prompt",
@@ -164,6 +169,8 @@ fn a_pending_prompt_too_long_for_the_package_stays_queued_and_runs_whole_after_t
     assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
     let new_session = result["newSessionId"].as_str().unwrap();
     let package = super::harness_switch::continuation_package(&rig, new_session);
+    // The short prompt left the queue inside the package; the long one stays and runs whole.
+    assert!(package.contains(short));
     assert!(!package.contains("pending-start") && !package.contains("omitted"));
     let path = rig
         .path
@@ -180,6 +187,16 @@ fn a_pending_prompt_too_long_for_the_package_stays_queued_and_runs_whole_after_t
             });
         if delivered > 0 {
             assert_eq!(delivered, 1, "the long prompt was delivered more than once");
+            let history = fs::read(&path).unwrap();
+            let history = serde_json::from_slice::<Value>(&history).unwrap();
+            assert!(
+                history["history"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|turn| turn[0] != short),
+                "the short prompt ran again after the package carried it"
+            );
             break;
         }
         assert!(

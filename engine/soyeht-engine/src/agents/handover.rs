@@ -20,9 +20,9 @@ pub(super) const TEMPLATE: &str =
     include_str!("../../../../docs/contracts/prompts/harness-switch.en.md");
 
 /// The package and the ids of the queued prompts it carries (they leave the queue), or `None`
-/// when the pane has said nothing yet or only prompts too long to carry whole are left (they stay
-/// queued). `with_queue` adds the prompts still queued as pending messages: a switch carries them in the
-/// package; a lost session leaves them queued, to run after it.
+/// when the pane has said nothing yet or nothing comes before the first queued prompt the package
+/// leaves out (it, and every queued prompt after it, stay queued). `with_queue` adds the prompts still queued as pending messages: a switch carries
+/// them in the package; a lost session leaves them queued, to run after it.
 pub(super) fn package(
     store: &(impl StorePort + TaskStorePort),
     pane: &str,
