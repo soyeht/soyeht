@@ -101,11 +101,19 @@ pub struct KeepPlan {
 }
 
 impl KeepPlan {
-    /// The question the person is asked.
+    /// The question the person is asked. It counts what the person sees go: the panes that
+    /// close, or, when none of the other tasks has a pane, the tasks that are cancelled.
     pub fn question(&self) -> String {
-        match self.others.len() {
-            1 => "Keep this one and close the other pane?".to_owned(),
-            count => format!("Keep this one and close the other {count} panes?"),
+        let panes = self
+            .others
+            .iter()
+            .filter(|(_, pane)| pane.is_some())
+            .count();
+        match (panes, self.others.len()) {
+            (1, _) => "Keep this one and close the other pane?".to_owned(),
+            (0, 1) => "Keep this one and cancel the other task?".to_owned(),
+            (0, tasks) => format!("Keep this one and cancel the other {tasks} tasks?"),
+            (panes, _) => format!("Keep this one and close the other {panes} panes?"),
         }
     }
 
