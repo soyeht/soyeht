@@ -262,11 +262,16 @@ extension EngineClient {
   /// Why a link of this engine's text is not opened on this computer, when it is not: an address
   /// of the machine itself (`localhost`, a loopback address) points at that machine, not here
   /// (contract 22, section 7). A phone's engine is another computer too.
-  public func systemLinkRefusal(for url: URL) -> String? {
+  func systemLinkRefusal(for url: URL) -> String? {
     guard remote.isRemote || pairedDevice, RemoteMachineState.isMachineLocal(url) else {
       return nil
     }
     return ClientPolicy.machineLocalAddress
+  }
+
+  /// Opens a link on this computer through `open`, or says why it is not (`systemLinkRefusal`).
+  public func openSystemLink(_ url: URL, using open: (URL) -> Void) {
+    if let refusal = systemLinkRefusal(for: url) { problem = refusal } else { open(url) }
   }
 
   /// The person asked again ("Check again"): one more `engine.status`, never a poll.

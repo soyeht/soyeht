@@ -544,11 +544,7 @@ struct WorkspaceWindow: View {
         } catch { client.problem = error.localizedDescription }
       }
     case .system(let target):
-      if let refusal = client.systemLinkRefusal(for: target) {
-        client.problem = refusal
-      } else {
-        NSWorkspace.shared.open(target)
-      }
+      client.openSystemLink(target) { NSWorkspace.shared.open($0) }
     case nil: client.problem = "Only HTTP and HTTPS links can be opened."
     }
   }

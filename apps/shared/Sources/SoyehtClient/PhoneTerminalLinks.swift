@@ -21,11 +21,7 @@
           } catch { client.problem = error.localizedDescription }
         }
       case .system(let target):
-        if let refusal = client.systemLinkRefusal(for: target) {
-          client.problem = refusal
-        } else {
-          UIApplication.shared.open(target)
-        }
+        client.openSystemLink(target) { UIApplication.shared.open($0) }
       case nil:
         client.problem = "Only HTTP and HTTPS links can be opened."
       }
