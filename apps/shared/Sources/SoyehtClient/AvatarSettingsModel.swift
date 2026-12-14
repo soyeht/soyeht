@@ -17,6 +17,9 @@ import SoyehtVoice
   /// picture is heavy, so it is added at once and not with the rest.
   public let intake: AvatarPictureIntake
   public let voiceTest: AvatarVoiceTest
+  /// Making the avatar's face: the image provider, its key, the face models and the button.
+  @ObservationIgnored public private(set) lazy var face = AvatarFaceModel(
+    client: client, selectedAvatar: { [unowned self] in self.selectedAvatar })
   /// Why the last save or addition did not happen, or what the screen could not do.
   public private(set) var failure: String?
   public private(set) var isSaving = false

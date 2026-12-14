@@ -98,6 +98,12 @@ impl Session {
         })
     }
 
+    /// The engine id of the greeting: what the engine says it is, which a client checks and never
+    /// keeps anything under (contract 22, section 3).
+    pub fn engine_id(&self) -> &str {
+        &self.challenge.engine_id
+    }
+
     /// `hello`, then the full state. Afterwards [`Session::subscribe_events`] starts the feed.
     pub fn handshake(&self, client: &str) -> Result<Snapshot> {
         let mut hello = handshake::hello(client, env!("CARGO_PKG_VERSION"), None);
@@ -253,9 +259,17 @@ impl Router {
 
     /// Runs the engine's `web.command` on a thread of its own: the page may take a while, and
     /// the reader must go on taking what the engine sends. A connection that claimed no host
-    /// role is never asked.
+    /// role is never asked, and one that is, by an engine that is not the local one, is refused
+    /// and nothing is drawn: a remote engine is shown, never obeyed (contract 22, section 7).
     fn web_command(&self, name: &str, id: &Value, message: &Value) {
-        let (Some(host), true) = (&self.host, name == method::WEB_COMMAND) else {
+        if name != method::WEB_COMMAND {
+            return;
+        }
+        let Some(host) = &self.host else {
+            let refusal = Host::refusal("This connection does not host web panes.");
+            if let Err(error) = self.rpc.respond(id, refusal) {
+                soyeht_platform::log::failure("desktop.web_command_refusal_failed", &error);
+            }
             return;
         };
         let (host, rpc, id) = (Arc::clone(host), Arc::clone(&self.rpc), id.clone());
