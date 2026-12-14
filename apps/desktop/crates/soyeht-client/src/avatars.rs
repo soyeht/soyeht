@@ -84,6 +84,11 @@ impl Avatars {
             .is_some_and(|build| build.state == "building")
     }
 
+    /// The last step the engine reported for `avatar_id`, while it is being built.
+    pub fn step_of(&self, avatar_id: &str) -> Option<&BuildStep> {
+        self.steps.get(avatar_id)
+    }
+
     /// What a pane says in place of the face of `avatar_id`, which this device does not have.
     pub fn face_caption(&self, avatar_id: &str) -> String {
         let avatar = self.avatar(avatar_id);

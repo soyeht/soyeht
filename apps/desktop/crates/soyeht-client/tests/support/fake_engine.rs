@@ -6,10 +6,15 @@ use serde_json::{Value, json};
 use soyeht_client::{CLIENT_NAME, Event};
 use soyeht_platform::local::{Listener, Stream};
 use soyeht_protocol::frame::{read_json, write_json};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    time::Duration,
+};
 
-/// The engine side of one connection.
-pub struct FakeEngine(pub Stream);
+/// The engine side of one connection: a local endpoint's stream, or another that carries the same
+/// frames (the `ssh` route's pipes).
+pub struct FakeEngine<S = Stream>(pub S);
 
 impl FakeEngine {
     pub fn accept(listener: &Listener) -> Self {
@@ -17,9 +22,16 @@ impl FakeEngine {
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
+        Self::greeting(stream, "e1")
+    }
+}
+
+impl<S: Read + Write> FakeEngine<S> {
+    /// An engine on `stream` that greets with `engine_id`.
+    pub fn greeting(stream: S, engine_id: &str) -> Self {
         let mut engine = Self(stream);
         engine.send(&json!({"jsonrpc": "2.0", "method": "auth.challenge",
-            "params": {"nonce": "AAAA", "engineId": "e1"}}));
+            "params": {"nonce": "AAAA", "engineId": engine_id}}));
         engine
     }
 
