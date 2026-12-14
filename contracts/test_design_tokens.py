@@ -29,6 +29,7 @@ MAC = "apps/mac/Sources/"
 ADDED_AFTER_GENERATION = {
     # The rim of `accent` round the pane that received a message from another agent (ADR 0184).
     ("paneShell", "flowRimWidth"),
+    ("paneShell", "flowRimFadeSeconds"),
     ("paneLayout", "headerTickerMinimumWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),

@@ -202,6 +202,7 @@ public enum DesignTokens {
     public static let shadowOffset: CGFloat = 5
     public static let shadowBlur: CGFloat = 10
     public static let flowRimWidth: CGFloat = 2
+    public static let flowRimFadeSeconds: CGFloat = 0.3
   }
 
   public enum PaneLayout {

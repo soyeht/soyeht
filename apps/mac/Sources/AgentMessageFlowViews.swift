@@ -22,25 +22,6 @@ struct AgentMessageFlowChip: View {
   }
 }
 
-/// The header chip of one pane. It reads this pane's cell of the store alone, so a message
-/// redraws the two headers it is about and no other of the 60 on the screen.
-struct AgentMessageFlowHeaderChip: View {
-  let flows: AgentMessageFlowStore
-  let paneId: String
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  var body: some View {
-    let flow = flows.flow(for: paneId)
-    ZStack {
-      if let flow {
-        AgentMessageFlowChip(flow: flow)
-          .transition(reduceMotion ? .identity : .opacity)
-      }
-    }
-    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: flow)
-  }
-}
-
 /// A rim of `accent` around the pane that received a message, over the card and under the person's
 /// hands: it takes no hit and no focus, and the pane stays flat inside.
 struct AgentMessageFlowGlow: View {
@@ -53,7 +34,9 @@ struct AgentMessageFlowGlow: View {
     RoundedRectangle(cornerRadius: PaneShellMetrics.cornerRadius, style: .continuous)
       .strokeBorder(MacTheme.accent, lineWidth: PaneShellMetrics.flowRimWidth)
       .opacity(lit ? 1 : 0)
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: lit)
+      .animation(
+        reduceMotion ? nil : .easeOut(duration: PaneShellMetrics.flowRimFadeSeconds), value: lit
+      )
       .allowsHitTesting(false)
       .accessibilityHidden(true)
   }
