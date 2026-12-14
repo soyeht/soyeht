@@ -3,20 +3,26 @@
 
 mod gate;
 mod greeting;
+mod names;
+mod presence;
 mod registry;
 mod route_end;
 mod saved;
 mod set;
 mod ssh;
 mod target;
+mod wake;
 
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
+pub use names::scrub;
+pub use presence::{Named, Presence, Status};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
 pub use set::{Machine, Set};
 pub use ssh::{RouteEnd, Ssh, connect, program};
 pub use target::Target;
+pub use wake::Clock;
 
 #[cfg(test)]
 mod tests;

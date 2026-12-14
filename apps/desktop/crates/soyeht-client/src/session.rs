@@ -14,10 +14,10 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AttachmentRef, AuthChallengeEvent, ClientCapability, EventName, EventsSubscribeParams,
-    HelloParams, PaneClosedEvent, Request, RpcError, StateSnapshotParams, StateSnapshotResult,
-    StreamInfo, WebCommandParams, Welcome, attachment::attachment_header, client_policy,
-    frame::Frame, handshake, method, snapshot::SnapshotAssembler,
+    AttachmentRef, AuthChallengeEvent, ClientCapability, EngineMachine, EventName,
+    EventsSubscribeParams, HelloParams, PaneClosedEvent, Request, RpcError, StateSnapshotParams,
+    StateSnapshotResult, StreamInfo, WebCommandParams, Welcome, attachment::attachment_header,
+    client_policy, frame::Frame, handshake, method, snapshot::SnapshotAssembler,
 };
 use std::{
     io::Read,
@@ -48,6 +48,8 @@ pub struct Session {
     /// the requests and drops everything else the other end sends, so a server that has not proved
     /// itself cannot put state in the replica.
     accepted: Arc<AtomicBool>,
+    /// What the engine called its machine in `welcome`, when it did.
+    machine: Mutex<Option<EngineMachine>>,
 }
 
 impl Session {
@@ -95,6 +97,7 @@ impl Session {
             hosting,
             challenge,
             accepted,
+            machine: Mutex::new(None),
         })
     }
 
@@ -102,6 +105,14 @@ impl Session {
     /// keeps anything under (contract 22, section 3).
     pub fn engine_id(&self) -> &str {
         &self.challenge.engine_id
+    }
+
+    /// The machine the engine named in `welcome`, once the handshake has passed.
+    pub fn machine(&self) -> Option<EngineMachine> {
+        self.machine
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// `hello`, then the full state. Afterwards [`Session::subscribe_events`] starts the feed.
@@ -131,6 +142,7 @@ impl Session {
     /// The welcome passed every check: the engine may now push events.
     fn accept(&self, welcome: &Welcome, client: &str) {
         self.rpc.identify(welcome.role.clone(), client);
+        *self.machine.lock().unwrap_or_else(PoisonError::into_inner) = welcome.machine.clone();
         self.accepted.store(true, Ordering::Release);
     }
 

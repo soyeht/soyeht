@@ -20,6 +20,7 @@ use soyeht_client::{
     attachments::{Draft, Rejection, Source, Staged, decode_base64},
     catalogue::Catalogue,
     editor::EditorEvent,
+    machines::Set,
     preferences::Preferences,
     streams::StreamOutput,
     tasks::TaskUpdate,
@@ -377,8 +378,7 @@ pub fn run(
         }
         Setup {
             app_id: soyeht_protocol::profile::DEV.linux_app_id,
-            engine,
-            inbox,
+            set: Set::replay(engine, inbox),
             theme,
             preferences: None,
             menu,

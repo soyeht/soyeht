@@ -50,6 +50,7 @@ impl Workbench {
         } else {
             window_controls::visible(window)
         };
+        let machines = self.machines_button(palette, cx);
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
         let connected = self.state.connection == Connection::Connected;
@@ -63,6 +64,7 @@ impl Workbench {
             .pl(px(leading))
             .pr(px(space::X12))
             .child(self.rail_toggle(palette, cx))
+            .children(machines)
             .child(strip.element)
             .child(window_controls::drag_area(
                 spacer().min_w(px(MINIMUM_DRAG)),

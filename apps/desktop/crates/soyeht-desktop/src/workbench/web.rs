@@ -56,7 +56,13 @@ impl Workbench {
     /// Makes the page of each web pane that has none and drops the pages of closed panes. It runs
     /// after the events are applied: a pane the batch brought is in the state only by then.
     pub(super) fn sync_web(&mut self) {
-        let Some(registry) = &self.web else {
+        // The pages are this computer's: a machine that is not in view must not take them away, and
+        // a remote machine has no web pane here (contract 22, section 7).
+        let Some(registry) = self
+            .web
+            .as_ref()
+            .filter(|_| self.machines.in_view_is_local())
+        else {
             return;
         };
         registry.sync(

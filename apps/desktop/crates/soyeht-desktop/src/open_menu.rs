@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 pub enum Menu {
     /// "+" in the top bar: what to open in the workspace.
     NewPane,
+    /// The machine button of the top bar: the machines and their workspaces.
+    Machines,
     /// "+N" in the top bar: the workspaces that did not fit.
     Overflow,
     /// The harness chip of an agent pane's composer.

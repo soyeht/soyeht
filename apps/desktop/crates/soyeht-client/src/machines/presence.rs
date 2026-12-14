@@ -1,0 +1,233 @@
+//! What the person is told about one machine (contract 22, sections 4.5 and 6): whether it is
+//! connected, why it is not, what it calls itself and whether its programs survive a logout. It is
+//! built from the events of that machine's own engine handle, in the order they happened, so the
+//! window shows it beside the machine's name without owning any rule of it.
+
+use super::{Held, Reason, RouteEnd, Target, scrub};
+use crate::event::Event;
+use soyeht_protocol::client_policy as policy;
+
+/// Where a machine stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Status {
+    /// No answer yet, or none since the route was asked to dial again.
+    #[default]
+    Connecting,
+    Connected,
+    /// The route to the machine ended, and why. Only a lost line is dialled again by a timer;
+    /// every other reason waits for the person.
+    Away(RouteEnd),
+    /// The connection was closed, with nothing said to the engine, because of which engine
+    /// answered. The person decides.
+    Held(Held),
+    /// The connection ended with no reason of a route (the engine of this computer, or a paired
+    /// one): the text is the connection's own.
+    Down(String),
+}
+
+/// The machine as its engine named it, scrubbed of what a remote machine may not make the window
+/// draw (contract 22, section 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub name: String,
+    pub user: Option<String>,
+}
+
+/// The state the window shows of one machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Presence {
+    status: Status,
+    /// How the route ended, until the `Disconnected` that closes the end arrives.
+    ending: Option<RouteEnd>,
+    /// What held the connection, until that same `Disconnected`.
+    holding: Option<Held>,
+    named: Option<Named>,
+}
+
+impl Presence {
+    /// Takes in what happened to the machine's connection.
+    pub fn apply(&mut self, event: &Event) {
+        match event {
+            Event::Connected(_) => {
+                self.status = Status::Connected;
+                self.ending = None;
+                self.holding = None;
+            }
+            Event::Starting => self.status = Status::Connecting,
+            Event::RouteEnded(end) => self.ending = Some(end.clone()),
+            Event::Held(held) => self.holding = Some(held.clone()),
+            Event::Disconnected(text) => {
+                self.status = match (self.holding.take(), self.ending.take()) {
+                    (Some(held), _) => Status::Held(held),
+                    (None, Some(end)) => Status::Away(end),
+                    (None, None) => Status::Down(text.clone()),
+                };
+            }
+            Event::Machine(machine) => {
+                self.named = Some(Named {
+                    name: scrub(&machine.name),
+                    user: machine.user.as_deref().map(scrub),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The person asked to dial again: it is no longer the answer of the last try.
+    pub fn trying_again(&mut self) {
+        self.status = Status::Connecting;
+        self.ending = None;
+        self.holding = None;
+    }
+
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.status == Status::Connected
+    }
+
+    /// What the machine calls itself, when its engine said.
+    pub fn named(&self) -> Option<&Named> {
+        self.named.as_ref()
+    }
+
+    /// The words that say why the machine is not usable, from the contract's texts; none while it
+    /// is connected or merely connecting.
+    pub fn words(&self) -> Option<&'static str> {
+        match &self.status {
+            Status::Away(end) => Some(end.reason.text()),
+            Status::Held(Held::Changed { .. }) => Some(policy::MACHINE_ENGINE_CHANGED),
+            Status::Held(Held::SameEngine) => Some(policy::MACHINE_SAME_ENGINE),
+            Status::Connecting | Status::Connected | Status::Down(_) => None,
+        }
+    }
+
+    /// The kind of the bridge's own log line, when it wrote one: said beside `machineFailed`.
+    pub fn kind(&self) -> Option<&str> {
+        match &self.status {
+            Status::Away(end) => end.kind.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Whether nothing dials again until the person says so: a reason that needs them, or a held
+    /// connection. The window then offers "Try again" (and, for a changed engine, to use it).
+    pub fn waits_for_person(&self) -> bool {
+        match &self.status {
+            Status::Away(end) => !end.reason.retried_by_timer(),
+            Status::Held(_) => true,
+            Status::Connecting | Status::Connected | Status::Down(_) => false,
+        }
+    }
+
+    /// The engine id the person is asked to accept in place of the one recorded.
+    pub fn changed_to(&self) -> Option<&str> {
+        match &self.status {
+            Status::Held(Held::Changed { answered, .. }) => Some(answered),
+            _ => None,
+        }
+    }
+
+    /// The command the person runs once, beside the words: a sign-in or a host key is settled in a
+    /// terminal with the target's own `ssh` command, and a machine whose services are not
+    /// registered is told the command that registers them.
+    pub fn command(&self, target: Option<&Target>) -> Option<String> {
+        let Status::Away(end) = &self.status else {
+            return None;
+        };
+        match end.reason {
+            Reason::NeedsLogin | Reason::HostKey => target.map(Target::command),
+            Reason::NotRegistered => Some(policy::MACHINE_NOT_REGISTERED_COMMAND.to_owned()),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Snapshot;
+    use soyeht_protocol::{EngineMachine, MachineSystem};
+
+    fn end(reason: Reason) -> RouteEnd {
+        RouteEnd { reason, kind: None }
+    }
+
+    fn lost(presence: &mut Presence, reason: Reason) {
+        presence.apply(&Event::RouteEnded(end(reason)));
+        presence.apply(&Event::Disconnected("ended".into()));
+    }
+
+    fn machine(name: &str, user: Option<&str>) -> Event {
+        Event::Machine(EngineMachine {
+            name: name.into(),
+            system: MachineSystem::Linux,
+            architecture: None,
+            user: user.map(str::to_owned),
+        })
+    }
+
+    #[test]
+    fn a_route_that_ended_is_shown_with_its_reason_and_waits_only_when_the_person_must_act() {
+        let mut presence = Presence::default();
+        assert_eq!(presence.status(), &Status::Connecting);
+        presence.apply(&Event::Connected(Snapshot::default()));
+        assert!(presence.is_connected() && presence.words().is_none());
+        lost(&mut presence, Reason::Unreachable);
+        assert_eq!(presence.words(), Some(policy::MACHINE_UNREACHABLE));
+        assert!(!presence.waits_for_person(), "a timer dials it again");
+        lost(&mut presence, Reason::NotInstalled);
+        assert_eq!(presence.words(), Some(policy::MACHINE_NOT_INSTALLED));
+        assert!(presence.waits_for_person());
+        presence.apply(&Event::Connected(Snapshot::default()));
+        assert!(presence.words().is_none() && !presence.waits_for_person());
+    }
+
+    #[test]
+    fn a_held_connection_wins_over_the_route_that_ended_with_it() {
+        let mut presence = Presence::default();
+        presence.apply(&Event::RouteEnded(end(Reason::Ended)));
+        presence.apply(&Event::Held(Held::Changed {
+            recorded: "a".into(),
+            answered: "b".into(),
+        }));
+        presence.apply(&Event::Disconnected("held".into()));
+        assert_eq!(presence.words(), Some(policy::MACHINE_ENGINE_CHANGED));
+        assert_eq!(presence.changed_to(), Some("b"));
+        assert!(presence.waits_for_person());
+        presence.apply(&Event::Held(Held::SameEngine));
+        presence.apply(&Event::Disconnected("held".into()));
+        assert_eq!(presence.words(), Some(policy::MACHINE_SAME_ENGINE));
+        assert_eq!(presence.changed_to(), None);
+    }
+
+    #[test]
+    fn the_command_beside_a_reason_is_the_one_the_person_runs_once() {
+        let target = Target::parse("ana@box:2222").unwrap();
+        let mut presence = Presence::default();
+        lost(&mut presence, Reason::NeedsLogin);
+        assert_eq!(
+            presence.command(Some(&target)).as_deref(),
+            Some("ssh -p 2222 ana@box")
+        );
+        lost(&mut presence, Reason::NotRegistered);
+        assert_eq!(
+            presence.command(Some(&target)).as_deref(),
+            Some(policy::MACHINE_NOT_REGISTERED_COMMAND)
+        );
+        lost(&mut presence, Reason::Refused);
+        assert_eq!(presence.command(Some(&target)), None);
+    }
+
+    #[test]
+    fn what_a_machine_calls_itself_is_shown_without_what_hides_text() {
+        let mut presence = Presence::default();
+        assert!(presence.named().is_none());
+        presence.apply(&machine("gpu\u{202e}box", Some("an\u{200b}a")));
+        let named = presence.named().unwrap();
+        assert_eq!(named.name, "gpubox");
+        assert_eq!(named.user.as_deref(), Some("ana"));
+    }
+}

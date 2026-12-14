@@ -3,7 +3,7 @@
 //! cursor and reconnect; the set only keeps the client's record of them and answers, before
 //! anything is said to an engine, which engine it is.
 
-use super::{Gate, Held, MachineId, Route, Saved, registry::Registry};
+use super::{Gate, Held, MachineId, Route, Saved, Target, registry::Registry};
 use crate::{
     autostart::Autostart,
     engine::{CLIENT_NAME, Engine, Holder},
@@ -108,6 +108,23 @@ impl Set {
         set
     }
 
+    /// A set that holds only `engine`, whose events are `events`, and keeps nothing on disk: a
+    /// window that replays a recorded state.
+    pub fn replay(engine: Engine, events: async_channel::Receiver<Event>) -> Self {
+        let directory = std::env::temp_dir().join(format!("soyeht-replay-{}", std::process::id()));
+        let shared = Arc::new(Shared {
+            registry: Mutex::new(Registry::new(directory, Vec::new())),
+            holders: Mutex::default(),
+        });
+        let mut set = Self {
+            shared,
+            machines: Vec::new(),
+            ssh: PathBuf::new(),
+        };
+        set.attach(MachineId::local(), "", engine, events);
+        set
+    }
+
     /// The local machine first, then the others in the order they were added.
     pub fn machines(&self) -> &[Machine] {
         &self.machines
@@ -120,6 +137,18 @@ impl Set {
     /// The machines the device keeps, as the file holds them.
     pub fn saved(&self) -> Vec<Saved> {
         lock(&self.shared.registry).saved().cloned().collect()
+    }
+
+    /// The target of a machine reached by `ssh`: what the person runs once in a terminal when its
+    /// route needs a sign-in or a host key.
+    pub fn target(&self, id: &MachineId) -> Option<Target> {
+        lock(&self.shared.registry)
+            .saved()
+            .find(|record| &record.id == id)
+            .and_then(|record| match &record.route {
+                Route::Ssh { target } => Some(target.clone()),
+                Route::Paired { .. } => None,
+            })
     }
 
     /// Keeps a machine the person adds and starts its route.
