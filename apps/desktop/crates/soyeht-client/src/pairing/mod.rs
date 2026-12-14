@@ -22,7 +22,7 @@ pub use qr::{Matrix, QUIET_ZONE};
 use crate::{Error, timestamp};
 use serde_json::Value;
 use soyeht_protocol::{
-    Device, DevicePairPending, DevicePairRequestedEvent, DevicePairStartResult,
+    Device, DeviceKind, DevicePairPending, DevicePairRequestedEvent, DevicePairStartResult,
     DevicePairTailnetChangedEvent, DevicePairedEvent, DeviceRevokedEvent, EngineCapability,
     ErrorKind, PairResultEvent, Pane, approval_code, limits, pairing_link,
 };
@@ -130,6 +130,9 @@ pub struct Request {
     pub request_id: String,
     pub device_name: String,
     pub fingerprint: String,
+    /// What the device says it is; none when it says nothing (a phone paired before the engine kept
+    /// a kind). Nothing is granted or refused by it (ADR 0180).
+    pub kind: Option<DeviceKind>,
     /// The short code both screens show (ADR 0152); none when the fingerprint has none, and such
     /// a request can only be denied.
     pub comparison: Option<String>,
@@ -142,12 +145,18 @@ pub struct Request {
 }
 
 impl Request {
-    fn new(request_id: String, device_name: String, fingerprint: String) -> Self {
+    fn new(
+        request_id: String,
+        device_name: String,
+        fingerprint: String,
+        kind: Option<DeviceKind>,
+    ) -> Self {
         Self {
             comparison: pairing_link::comparison_code(&fingerprint),
             request_id,
             device_name,
             fingerprint,
+            kind,
             deciding: false,
             note: None,
             closed: false,
@@ -363,6 +372,7 @@ impl Pairing {
                     pending.request_id,
                     pending.device_name,
                     pending.fingerprint,
+                    pending.device_kind,
                 ));
             }
         }
@@ -386,6 +396,7 @@ impl Pairing {
                     event.request_id,
                     event.device_name,
                     event.fingerprint,
+                    event.device_kind,
                 ));
             }
             EventName::DevicePaired => {
