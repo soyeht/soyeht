@@ -4,6 +4,7 @@
 use soyeht_protocol::AvatarPackageFile;
 use std::{
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Instant,
 };
 
@@ -15,7 +16,7 @@ pub struct BuildJob {
     pub frames: PathBuf,
     pub out: PathBuf,
     pub progress_file: PathBuf,
-    /// When the whole job has to be over (`retry::JOB_DEADLINE` after it started): a program that
+    /// When the whole job has to be over (`retry::JOB_DEADLINE` after it started, from what each part may take): a program that
     /// would run past it is ended there.
     pub ends_at: Instant,
 }
@@ -35,6 +36,8 @@ pub struct FramesJob {
     pub model: Option<String>,
     /// When the whole job has to be over, as `BuildJob::ends_at`.
     pub ends_at: Instant,
+    /// Whether the provider takes a seed, read once for the job.
+    pub takes_seed: OnceLock<bool>,
 }
 
 /// One step of a build.
