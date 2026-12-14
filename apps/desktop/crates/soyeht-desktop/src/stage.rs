@@ -29,6 +29,15 @@ pub(crate) struct Stage {
 }
 
 impl Stage {
+    /// Ends the zoom when it no longer applies: outside the agents' place (`editable` is false
+    /// there) and in a workspace other than the one it was turned on in. Called every frame,
+    /// whatever the place draws, so that leaving the grid and coming back finds the panes again.
+    pub(crate) fn settle_zoom(&mut self, editable: bool, workspace: Option<&str>) {
+        if self.zoom.is_zoomed() && (!editable || self.zoom_workspace.as_deref() != workspace) {
+            self.zoom.leave();
+        }
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             scroll: ScrollHandle::new(),
@@ -41,5 +50,44 @@ impl Stage {
             zoom: PaneZoom::default(),
             zoom_workspace: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zoomed_in(workspace: &str) -> Stage {
+        let mut stage = Stage::new();
+        stage.zoom.toggle(Some("a"));
+        stage.zoom_workspace = Some(workspace.to_owned());
+        stage
+    }
+
+    #[test]
+    fn the_zoom_ends_when_the_place_or_the_workspace_changes() {
+        let mut stage = zoomed_in("w");
+        stage.settle_zoom(true, Some("w"));
+        assert!(
+            stage.zoom.is_zoomed(),
+            "the agents' place, the same workspace"
+        );
+        stage.settle_zoom(false, Some("w"));
+        assert!(
+            !stage.zoom.is_zoomed(),
+            "another place ends it, drawn or not"
+        );
+        stage.settle_zoom(true, Some("w"));
+        assert!(
+            !stage.zoom.is_zoomed(),
+            "and it does not come back with the place"
+        );
+
+        let mut stage = zoomed_in("w");
+        stage.settle_zoom(true, Some("other"));
+        assert!(!stage.zoom.is_zoomed(), "another workspace");
+        let mut stage = zoomed_in("w");
+        stage.settle_zoom(true, None);
+        assert!(!stage.zoom.is_zoomed(), "no workspace");
     }
 }

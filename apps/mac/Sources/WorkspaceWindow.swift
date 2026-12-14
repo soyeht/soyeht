@@ -202,24 +202,22 @@ struct WorkspaceWindow: View {
     .padding(.bottom, CGFloat(policy.paneVerticalInset))
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
-    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents)
+    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents && !sheetShown)
     .onChange(of: client.selectedPaneId) { _, paneId in zoom.focusChanged(to: paneId) }
     .onChange(of: navigation.destination) { _, _ in zoom.leave() }
     .onChange(of: taskWorkspaceId) { _, _ in zoom.leave() }
     .onReceive(NotificationCenter.default.publisher(for: .zoomSoyehtPane)) { _ in
-      guard navigation.destination == .agents else { return }
+      guard navigation.destination == .agents, !sheetShown else { return }
       zoom.toggle(focused: client.selectedPaneId)
     }
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
       guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
         let paneId = client.selectedPaneId
       else { return }
-      zoom.leave()
       presentSplit(paneId, axis)
     }
     .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
       guard navigation.destination == .agents else { return }
-      zoom.leave()
       presentNewPane()
     }
     .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
@@ -368,7 +366,14 @@ struct WorkspaceWindow: View {
     client.beginPairing()
     showPairing = true
   }
+  /// A sheet, an alert or a question is over the window: the pane keys wait for it.
+  private var sheetShown: Bool {
+    showPairing || showPreferences || paneToClose != nil || workspaceToClose != nil
+      || deviceToRevoke != nil
+  }
+
   private func presentNewPane() {
+    zoom.leave()
     do {
       let workspaceId = selectedTaskWorkspaceId
       let snapshot = try workspaceId.map(layoutSnapshot)
@@ -387,6 +392,7 @@ struct WorkspaceWindow: View {
   /// A split opens a pane beside the pane at once, as tmux does (`PaneSplitPolicy`); only a
   /// writing pane asks what its companion is.
   private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis) {
+    zoom.leave()
     guard let anchor = client.panes.first(where: { $0.paneId == paneId }) else { return }
     guard PaneSplitPolicy.kind(splitting: anchor) != .chooser else {
       presentSplitChooser(anchor, axis)

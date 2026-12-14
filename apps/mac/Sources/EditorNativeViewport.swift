@@ -483,7 +483,7 @@ struct EditorNativeViewport: NSViewRepresentable {
       return true
     }
 
-    func replayHistory(_ direction: EditorHistoryDirection) {
+    func replayHistory(_ direction: EditorHistoryDirection, zoomWhenNothingToRedo: Bool = false) {
       guard !replayingHistory else { return }
       replayingHistory = true
       let fileId = parent.view.file.fileId
@@ -498,6 +498,9 @@ struct EditorNativeViewport: NSViewRepresentable {
           replayRendersAfterRevision = before
         } else {
           replayingHistory = false
+        }
+        if !applied, zoomWhenNothingToRedo {
+          NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
         }
       }
     }

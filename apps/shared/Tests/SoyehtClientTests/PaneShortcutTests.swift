@@ -72,6 +72,27 @@ import Testing
     #expect(!NSApplication.textKeepsPaneArrow(left, in: nil))
   }
 
+  /// A view that keeps its own history, as the code editor does: a `redo:` and no undo manager.
+  @MainActor private final class OwnRedoView: NSView {
+    var redone = 0
+    override var acceptsFirstResponder: Bool { true }
+    @objc func redo(_ sender: Any?) { redone += 1 }
+  }
+
+  @MainActor @Test func aResponderWithItsOwnRedoTakesIt() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: true)
+    let editor = OwnRedoView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+    let inner = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+    editor.addSubview(inner)
+    window.contentView = editor
+    #expect(window.makeFirstResponder(editor))
+    #expect(NSApplication.redo(in: window))
+    #expect(editor.redone == 1)
+    #expect(editor.undoManager?.canRedo != true, "it has nothing for the undo manager")
+  }
+
   @MainActor @Test func redoIsATextsAndAnEmptyUndoStackLeavesTheKeyToZoom() {
     let (window, text) = windowWithTextInFront()
     text.allowsUndo = true

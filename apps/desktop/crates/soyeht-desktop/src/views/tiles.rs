@@ -49,16 +49,10 @@ pub(crate) fn sizing(project_panel: bool) -> Sizing {
 
 impl Workbench {
     /// The tree the stage draws: the focused pane alone while the zoom is on (ADR 0184), else
-    /// `tree`. The zoom ends with the workspace it was turned on in and outside the agents'
-    /// place, and follows the focus.
-    fn zoomed_tree(&mut self, tree: Node, workspace_id: &str, focused: Option<&str>) -> Node {
-        let editable = self.arrangement_editable();
+    /// `tree`. The zoom follows the focus; the place and the workspace end it
+    /// (`Stage::settle_zoom`, each frame).
+    fn zoomed_tree(&mut self, tree: Node, focused: Option<&str>) -> Node {
         let zoom = &mut self.stage.zoom;
-        if zoom.is_zoomed()
-            && (!editable || self.stage.zoom_workspace.as_deref() != Some(workspace_id))
-        {
-            zoom.leave();
-        }
         zoom.focus_changed(focused);
         zoom.shown(focused)
             .and_then(|pane_id| zoomed(&tree, pane_id))
@@ -132,7 +126,7 @@ impl Workbench {
             return empty(palette, Some(place.icon()), message);
         };
         let focused = self.state.focused_pane().map(|pane| pane.pane_id.clone());
-        let tree = self.zoomed_tree(tree, &workspace_id, focused.as_deref());
+        let tree = self.zoomed_tree(tree, focused.as_deref());
         self.stage.layout_signature = transcript_rows::fingerprint(
             &(
                 &tree,

@@ -16,7 +16,8 @@ import Testing
       case "focus":
         focused = step["pane"].string
         zoom.focusChanged(to: focused)
-      default: zoom.leave()
+      case "leave": zoom.leave()
+      default: Issue.record("the vector has a step this test does not know: \(step["do"])")
       }
       #expect(
         zoom.shown(focused: focused) == step["shown"].string,

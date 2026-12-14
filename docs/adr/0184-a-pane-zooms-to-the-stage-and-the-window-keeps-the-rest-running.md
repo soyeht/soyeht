@@ -31,12 +31,26 @@ zoom with Escape. The rewrite had no such state, so ADR 0183 left the key out.
 5. **It works where the other pane keys do**: in the agents' place, which shows every pane, and
    not under a sheet. The Pane menu item is disabled elsewhere.
 6. **Shift-Command-Z is Redo in a text.** The Edit menu's Redo takes the key before the Pane menu's
-   item sees it, so on the Mac the window replaces the Undo and Redo items: Redo redoes when what
-   has the keyboard can, and zooms when it cannot. On Windows and Linux the zoom key takes
-   Ctrl+Shift+Z from the editors and the text fields; Ctrl+Y still redoes.
+   item sees it, so on the Mac the window replaces the Undo and Redo items: Redo goes to the first
+   responder of the chain that has a `redo:` of its own (the code editor, which keeps the engine's
+   history and no undo manager), else to the undo manager of what has the keyboard when it has
+   something to redo, and zooms when neither can. The code editor's own key handling runs before the
+   menu: Shift-Command-Z redoes there while the engine has something to redo and zooms when it has
+   not, so the key still leaves a zoom from an editor pane. The cost is that the replaced Undo and
+   Redo items no longer carry the stock titles ("Undo Typing") or the greyed-out state. On Windows
+   and Linux the zoom key takes Ctrl+Shift+Z from the editors and the text fields; Ctrl+Y still
+   redoes.
+7. **Anything that opens a pane ends the zoom**, the key or the mouse: the "+" and the header's
+   split buttons as well as the pane keys. The desktop ends it on any frame that is not the agents'
+   place of the workspace it was turned on in; the Mac ends it on a change of place or workspace.
+   The Mac's pane keys, the zoom included, wait while a sheet, an alert or a question is over the
+   window.
 
 ## Not done
 
+- Escape in the Mac's agent composer reaches `onExitCommand` only if the text field passes
+  `cancelOperation:` up, which has not been tried on a Mac. If it does not, the zoom key (or the
+  Pane menu) leaves the zoom from there.
 - A mark on the zoomed pane or in the Pane menu that says the zoom is on. The one pane filling the
   stage is the sign, and the same key or Escape leaves it.
 - A zoom on the iPad, whose menu keeps its own pane keys.

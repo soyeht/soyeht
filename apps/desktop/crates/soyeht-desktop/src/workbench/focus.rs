@@ -56,11 +56,7 @@ impl Workbench {
     }
 
     pub(super) fn split_focused(&mut self, axis: Axis, cx: &mut Context<Self>) {
-        self.on_focused_pane(cx, |this, pane_id, cx| {
-            // A new pane is opened beside the others, which are shown again.
-            this.stage.zoom.leave();
-            this.split_pane(pane_id, axis, cx);
-        });
+        self.on_focused_pane(cx, |this, pane_id, cx| this.split_pane(pane_id, axis, cx));
     }
 
     /// The zoom key: the focused pane alone on the stage, or all of them again (ADR 0184).
@@ -135,7 +131,6 @@ impl Workbench {
 
     pub(super) fn open_new_pane_menu(&mut self, cx: &mut Context<Self>) {
         if !self.sheet_is_modal() {
-            self.stage.zoom.leave();
             self.toggle_menu(crate::open_menu::Menu::NewPane, cx);
         }
     }

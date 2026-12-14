@@ -83,7 +83,18 @@ extension PaneShortcut {
       Self.redo(in: keyWindow)
     }
 
+    /// A responder of the chain that has a `redo:` of its own (the code editor, which keeps the
+    /// engine's history and no undo manager) takes it; otherwise the undo manager of what has the
+    /// keyboard does, when it has something to redo.
     @MainActor static func redo(in window: NSWindow?) -> Bool {
+      let redo = Selector(("redo:"))
+      var responder = window?.firstResponder
+      while let current = responder, !(current is NSWindow) {
+        if current.responds(to: redo) {
+          return NSApp.sendAction(redo, to: current, from: nil)
+        }
+        responder = current.nextResponder
+      }
       guard let manager = window?.firstResponder?.undoManager, manager.canRedo else {
         return false
       }
