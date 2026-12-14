@@ -120,10 +120,11 @@ impl Workbench {
         state: TaskState,
         cx: &mut Context<Self>,
     ) {
-        let Some(task) = self.state.task(workspace_id, task_id) else {
-            return;
-        };
-        if task.state == state {
+        let moves = self
+            .state
+            .task(workspace_id, task_id)
+            .is_some_and(|task| task.state != state);
+        if !moves {
             return;
         }
         self.send(Command::MoveTask {
