@@ -32,6 +32,19 @@ impl Scene {
         }
     }
 
+    /// The chief makes a task and dispatches it to a pane of its own, in the same step.
+    fn dispatch(&mut self) -> Value {
+        self.next += 1;
+        let params = json!({
+            "workspaceId":self.workspace,"title":format!("Task {}", self.next),
+            "mustNotChange":"Nothing outside the task",
+            "executor":{"workspaceDefault":false,"harness":"test-agent"},
+            "createWorktree":false,"dispatch":true,
+            "idempotencyKey":format!("dispatch-{}", self.next)
+        });
+        binding_request(&mut self.socket, self.next, "task.create", params)
+    }
+
     fn open(&mut self, mut params: Value) -> Value {
         self.next += 1;
         params["idempotencyKey"] = json!(format!("open-{}", self.next));
@@ -213,4 +226,62 @@ fn a_chief_starts_no_harness_in_a_terminal_where_no_mode_ceiling_reaches() {
         let opened = scene.open(json!({"mode":"terminal"}));
         assert!(opened["result"]["paneId"].is_string(), "{number}: {opened}");
     }
+}
+
+#[test]
+fn a_chief_that_dispatches_tasks_shares_the_few_panes_a_minute_of_opening_them() {
+    let rig = Rig::new();
+    fs::write(rig.path.join("notes.md"), "# Notes\n").unwrap();
+    let mut scene = Scene::new(&rig);
+    let opened = limits::AGENT_MESSAGES_PER_WINDOW / 2;
+    for number in 0..opened {
+        let pane = scene.open(json!({"mode":"editor","path":"notes.md"}));
+        assert!(pane["result"]["paneId"].is_string(), "{number}: {pane}");
+    }
+    for number in opened..limits::AGENT_MESSAGES_PER_WINDOW {
+        let task = scene.dispatch();
+        assert!(task["result"]["paneId"].is_string(), "{number}: {task}");
+    }
+    let flooded = scene.dispatch();
+    assert_eq!(kind(&flooded), "rate_limited", "{flooded}");
+    assert!(flooded["error"]["data"]["retryAfterSec"].is_number());
+    // Opening is held by the same window.
+    let refused = scene.open(json!({"mode":"editor","path":"notes.md"}));
+    assert_eq!(kind(&refused), "rate_limited", "{refused}");
+}
+
+#[test]
+fn a_chief_dispatches_no_task_into_a_workspace_that_is_full() {
+    let rig = Rig::new();
+    let mut scene = Scene::new(&rig);
+    let open = scene.human.section("panes").len();
+    for number in 0..limits::CHIEF_OPEN_PANES_CEILING - open {
+        fs::write(rig.path.join(format!("{number}.md")), "x").unwrap();
+        scene.human.call(
+            "pane.create",
+            json!({"workspaceId":scene.workspace,"mode":"editor","path":format!("{number}.md"),
+                "idempotencyKey":format!("fill-{number}")}),
+        );
+    }
+    let full = scene.dispatch();
+    assert_eq!(kind(&full), "invalid_params", "{full}");
+    assert!(
+        full["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("pane limit"),
+        "{full}"
+    );
+    assert_eq!(
+        scene.human.section("panes").len(),
+        limits::CHIEF_OPEN_PANES_CEILING
+    );
+    // The person is not held to the chief's ceiling: their dispatch still opens a pane.
+    let task = scene.human.call(
+        "task.create",
+        json!({"workspaceId":scene.workspace,"title":"Person's","mustNotChange":"Nothing",
+            "executor":{"workspaceDefault":false,"harness":"test-agent"},
+            "createWorktree":false,"dispatch":true,"idempotencyKey":"person-dispatch"}),
+    );
+    assert!(task["paneId"].is_string(), "{task}");
 }

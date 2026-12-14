@@ -67,6 +67,12 @@ recorded and recovered like theirs.
    `rate_limited` and the time to wait. A call counts once it passed the checks that need no process,
    whether or not the pane then opens. A repeat of a request by its key does not count again.
 
+Points 3 and 4 hold for every way a chief makes a pane, not for `agent.pane.open` alone: a task it
+dispatches (`task.dispatch`, or `task.create` with `dispatch`) opens a pane too, and is refused the same
+way when the workspace is full or the window is used up. Both doors count in the same key, so a chief
+that opens three panes and dispatches three tasks has used six calls of the window. A person's dispatch
+is not held to either limit.
+
 ## 5. What the clients see
 
 A chief-opened pane is announced by `pane.created`, the event every client draws for any new pane, and
