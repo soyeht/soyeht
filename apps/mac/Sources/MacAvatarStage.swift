@@ -7,12 +7,14 @@ import SwiftUI
 struct MacAvatarStage: View {
   let session: AvatarPaneSession
   let isVisible: Bool
+  /// The height of the pane's body: the stage shrinks when the pane is short.
+  let bodyHeight: CGFloat
   @State private var covered = false
 
   var body: some View {
     AvatarPaneStage(
       session: session, style: MacTheme.agentConversation, background: MacTheme.canvas,
-      visible: !covered
+      visible: !covered, bodyHeight: bodyHeight
     )
     .background(WindowCover(covered: $covered))
     .onChange(of: isVisible, initial: true) { _, shown in session.setStageShown(shown) }
