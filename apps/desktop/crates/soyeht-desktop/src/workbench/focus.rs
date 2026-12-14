@@ -1,6 +1,10 @@
 //! Which pane has the keyboard, and moving it.
 
-use super::{Workbench, input::KeyTarget, pane_keys::Move};
+use super::{
+    Workbench,
+    input::KeyTarget,
+    pane_keys::{Move, keeps_arrows_for_text},
+};
 use crate::{composer_field::ComposerField, destination::Destination};
 use gpui::{Context, Entity, FocusHandle, Focusable, Window};
 use soyeht_client::{
@@ -31,8 +35,14 @@ impl Workbench {
         self.state.focused_pane().map(|pane| pane.pane_id.clone())
     }
 
+    /// Whether the pane keys act: the agents' place, which shows every pane, with no sheet over
+    /// it. Elsewhere a key that closed or split a pane would act on one that is not on screen.
+    pub(crate) fn pane_keys_enabled(&self) -> bool {
+        !self.sheet_is_modal() && self.arrangement_editable()
+    }
+
     pub(super) fn split_focused(&mut self, axis: Axis, cx: &mut Context<Self>) {
-        if self.sheet_is_modal() || !self.arrangement_editable() {
+        if !self.pane_keys_enabled() {
             return;
         }
         if let Some(pane_id) = self.focused_pane_id() {
@@ -41,7 +51,7 @@ impl Workbench {
     }
 
     pub(super) fn move_focus(&mut self, step: Move, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet_is_modal() || !self.arrangement_editable() {
+        if !self.pane_keys_enabled() {
             cx.propagate();
             return;
         }
@@ -51,7 +61,14 @@ impl Workbench {
         // A text that is edited keeps the arrows: they move its selection.
         let editing_text = matches!(self.keys_target(window, cx), Some(KeyTarget::Editor(_)))
             || self.is_document(&from);
-        if editing_text && matches!(step, Move::Toward(_)) {
+        let composer_is_empty = self
+            .panes
+            .get(&from)
+            .and_then(|ui| ui.field.as_ref())
+            .map(|field| field.read(cx).draft().text().is_empty());
+        if (editing_text && matches!(step, Move::Toward(_)))
+            || keeps_arrows_for_text(step, composer_is_empty)
+        {
             cx.propagate();
             return;
         }
@@ -74,7 +91,7 @@ impl Workbench {
     }
 
     pub(super) fn close_focused(&mut self, cx: &mut Context<Self>) {
-        if self.sheet_is_modal() {
+        if !self.pane_keys_enabled() {
             return;
         }
         if let Some(pane_id) = self.focused_pane_id() {

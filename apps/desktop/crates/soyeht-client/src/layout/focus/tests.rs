@@ -94,3 +94,30 @@ fn the_keys_move_through_a_tree_and_step_through_it_in_drawing_order() {
     assert_eq!(pane_after(&tree, None, -1).as_deref(), Some("c"));
     assert_eq!(pane_after(&tree, Some("gone"), 1).as_deref(), Some("a"));
 }
+
+#[test]
+fn panes_whose_edges_differ_by_rounding_still_touch() {
+    // The thirds of a third: the end of `d` and the start of `e` are different sums that are
+    // one ulp apart, and `d` must still have `e` below it.
+    let tree = tree(json!({"axis": "vertical", "children": [
+        {"weight": 1.0, "node": leaf("a")},
+        {"weight": 2.0, "node": {"axis": "horizontal", "children": [
+            {"weight": 1.0, "node": leaf("b")},
+            {"weight": 1.0, "node": {"axis": "vertical", "children": [
+                {"weight": 1.0, "node": leaf("c")},
+                {"weight": 1.0, "node": leaf("d")},
+                {"weight": 1.0, "node": leaf("e")},
+            ]}},
+        ]}},
+    ]}));
+    assert_eq!(
+        pane_toward(&tree, "d", Direction::Down).as_deref(),
+        Some("e")
+    );
+    assert_eq!(pane_toward(&tree, "e", Direction::Up).as_deref(), Some("d"));
+    assert_eq!(pane_toward(&tree, "e", Direction::Down), None);
+    assert_eq!(
+        pane_toward(&tree, "c", Direction::Left).as_deref(),
+        Some("b")
+    );
+}
