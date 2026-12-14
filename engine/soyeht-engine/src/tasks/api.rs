@@ -271,10 +271,11 @@ impl Core {
         )?;
         if should_dispatch {
             // Nothing is stored for a call the dispatch would refuse (contract 03, R24).
-            self.dispatch_preflight(
+            super::dispatch_checks::preflight(
+                self,
                 &actor,
                 &template,
-                &super::dispatching::dispatch_preset(&template),
+                &super::dispatch_checks::dispatch_preset(&template),
             )?;
             if let (Role::Chief, Some(chief)) = (&actor.role, actor.pane_id.as_deref()) {
                 crate::agents::chief_panes::require_room(self, chief, &params.workspace_id)?;
@@ -304,7 +305,7 @@ impl Core {
     ) -> Result<Outcome> {
         let created: TaskCreateResult = serde_json::from_value(result)
             .map_err(|_| errors::internal("Stored task creation result is invalid"))?;
-        let preset = super::dispatching::dispatch_preset(&created.task);
+        let preset = super::dispatch_checks::dispatch_preset(&created.task);
         let key = URL_SAFE_NO_PAD.encode(crate::auth::token_hash(create_key));
         let request = TaskDispatchParams {
             workspace_id: created.task.workspace_id,
