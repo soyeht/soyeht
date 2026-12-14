@@ -11,7 +11,11 @@ and the bridge of section 4.1, `soyeht connect`. The shared Swift client holds t
 and `EngineClient` connects through it: `ssh` is started by `SSHProcessLauncher`, the one place the
 client starts a program, which exists on macOS only; the client sends `web_host` on the local route
 only, refuses a `web.command` of any other engine, sends nothing but the handshake to an engine id
-it may not use, and dials a waiting route at once when the system wakes.
+it may not use, and dials a waiting route at once when the system wakes. `MachineRegistry` holds the saved machines
+(`SavedMachine`, kept by a `MachineStore`) and one engine handle for each, beside the local engine:
+it records the first engine id of a machine, asks about a changed one (`confirmChange`), refuses a
+second route into one engine, and shows a name an engine sent without what hides text. The paired
+route and the Mac's own screens are not built yet.
 Nothing else of this contract is built yet; each section says which slice builds it, and section 9
 lists the slices.
 

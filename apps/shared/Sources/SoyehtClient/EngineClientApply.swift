@@ -163,6 +163,15 @@ extension EngineClient {
     }
   }
 
+  /// Stops the route for a reason that waits for the person, and sends the engine nothing more.
+  func endRoute(with failure: ClientFailure) {
+    lifecycle?.cancel()
+    lifecycle = nil
+    routeProblem = failure
+    connectionText = failure.localizedDescription
+    disconnect()
+  }
+
   /// "Try again": dials a route that stopped for a reason of its own, once.
   public func retry() {
     guard routeProblem != nil else { return }
