@@ -1,0 +1,48 @@
+@preconcurrency import AVFoundation
+import Foundation
+import SoyehtVoice
+
+/// One speech played by a player that opens nothing but the speaker. The audio engine of
+/// `VoiceAudioSession` is the loop's microphone as much as its speaker (one engine owns both), and
+/// a Mac asks for the microphone when it starts one: a person who only wants the replies read
+/// aloud is not asked for it, so that mode plays through this player.
+@MainActor final class SpeakerPlayback: NSObject, @preconcurrency AVAudioPlayerDelegate {
+  private let player: AVAudioPlayer
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var finished = false
+
+  init(_ speech: SynthesizedSpeech) throws {
+    guard speech.sampleRate > 0, !speech.samples.isEmpty else {
+      throw VoiceAudioError.unsupportedAudio
+    }
+    player = try AVAudioPlayer(
+      data: WaveAudio.encode(speech.samples, sampleRate: speech.sampleRate))
+    super.init()
+    player.delegate = self
+    player.prepareToPlay()
+  }
+
+  /// Seconds of the speech that have been played.
+  var position: Double { player.currentTime }
+
+  /// Plays the speech and returns when it ends or `finish` cuts it short.
+  func play() async {
+    guard !finished else { return }
+    await withCheckedContinuation { continuation in
+      self.continuation = continuation
+      if !player.play() { finish() }
+    }
+  }
+
+  func finish() {
+    finished = true
+    player.stop()
+    let waiting = continuation
+    continuation = nil
+    waiting?.resume()
+  }
+
+  func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { finish() }
+
+  func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) { finish() }
+}

@@ -355,7 +355,7 @@ phone draw a stage (`MacAvatarStage`, `PhoneAvatarStage`) and `AvatarPaneControl
   audio leaves the button off and says why under the stage. Replies are spoken whether the words came by voice or by
   keyboard.
 - **Speak replies** (the speaker button), voice off: the replies are read aloud and nothing is heard
-  (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing). It
+  (`VoiceLoopController.startSpeaking`: the speaker alone, no microphone, no permission, no voice processing; on the Apple clients the speech plays through an `AVAudioPlayer` and never starts the audio engine, which is the microphone's too). It
   is a preference of the workspace on this device, not a wire value. A stage that is not shown (the pane's tab is
   behind another, or the screen is not showing it) is muted: nothing is read aloud for it.
 - **Neither**: the avatar only shows what the agent does (thinking while a turn runs).
