@@ -1,0 +1,130 @@
+{
+ "description": "The zoom of a window: while it is on, the pane that has the focus is shown at the size of the stage and the others are not drawn (they keep running). The zoom follows the focus, ends when there is no focused pane, when a pane is opened, when the workspace changes, and on Escape unless the keyboard needs Escape (a terminal, a text field or a page). The same key toggles it again. Shared by the Mac (PaneZoom) and the desktop client (soyeht_client::pane_zoom). `shown` is the pane drawn alone after the step, null when the panes are all drawn.",
+ "sequences": [
+  {
+   "name": "zoom shows the focused pane and the key again leaves it",
+   "focused": null,
+   "steps": [
+    {
+     "do": "toggle",
+     "shown": "a"
+    },
+    {
+     "do": "toggle",
+     "shown": null
+    }
+   ]
+  },
+  {
+   "name": "nothing to zoom without a focused pane",
+   "focused": null,
+   "steps": [
+    {
+     "do": "toggle",
+     "shown": null
+    },
+    {
+     "do": "focus",
+     "pane": "a",
+     "shown": null
+    }
+   ]
+  },
+  {
+   "name": "the zoom follows the focus",
+   "focused": "a",
+   "steps": [
+    {
+     "do": "toggle",
+     "shown": "a"
+    },
+    {
+     "do": "focus",
+     "pane": "b",
+     "shown": "b"
+    },
+    {
+     "do": "focus",
+     "pane": "c",
+     "shown": "c"
+    },
+    {
+     "do": "toggle",
+     "shown": null
+    }
+   ]
+  },
+  {
+   "name": "losing the focus leaves the zoom for good",
+   "focused": "a",
+   "steps": [
+    {
+     "do": "toggle",
+     "shown": "a"
+    },
+    {
+     "do": "focus",
+     "pane": null,
+     "shown": null
+    },
+    {
+     "do": "focus",
+     "pane": "b",
+     "shown": null
+    }
+   ]
+  },
+  {
+   "name": "escape leaves the zoom unless the keyboard needs it",
+   "focused": "a",
+   "steps": [
+    {
+     "do": "escape",
+     "owned": false,
+     "shown": null
+    },
+    {
+     "do": "toggle",
+     "shown": "a"
+    },
+    {
+     "do": "escape",
+     "owned": true,
+     "shown": "a"
+    },
+    {
+     "do": "escape",
+     "owned": false,
+     "shown": null
+    },
+    {
+     "do": "escape",
+     "owned": false,
+     "shown": null
+    }
+   ]
+  },
+  {
+   "name": "opening a pane or changing the workspace leaves the zoom",
+   "focused": "a",
+   "steps": [
+    {
+     "do": "toggle",
+     "shown": "a"
+    },
+    {
+     "do": "leave",
+     "shown": null
+    },
+    {
+     "do": "toggle",
+     "shown": "a"
+    },
+    {
+     "do": "leave",
+     "shown": null
+    }
+   ]
+  }
+ ]
+}
