@@ -274,6 +274,18 @@ extension EngineClient {
   /// Whether any agent works.
   public var agentWorking: Bool { connected && attentionTracker.anyWorking }
 
+  /// How many agent panes need the person, in every workspace (the top bar's badge).
+  public var needsYouCount: Int { connected ? attentionTracker.needsYouTotal : 0 }
+
+  /// The rows of the needs-you inbox. A view that reads them runs again when a state, a name or a
+  /// line changes; `NeedsYouPolicy.shown` orders and filters them.
+  public func needsYouRows() -> [NeedsYouRow] {
+    guard connected else { return [] }
+    return NeedsYouPolicy.rows(
+      workspaces: workspaces, panes: panes(mode: .agent), states: attentionTracker.inboxStates,
+      view: { self.agentPanes[$0] })
+  }
+
   /// What the tab of `workspaceId` shows of its agents.
   public func agentAttention(in workspaceId: String) -> WorkspaceAttention {
     connected ? attentionTracker.workspace(workspaceId) : .none

@@ -198,17 +198,3 @@ extension NeedsYouPolicy {
     }
   }
 }
-
-extension EngineClient {
-  /// How many agent panes need the person, in every workspace (the top bar's badge).
-  public var needsYouCount: Int { connected ? attentionTracker.needsYouTotal : 0 }
-
-  /// The rows of the inbox. A view that reads them runs again when a state, a name or a line
-  /// changes; `NeedsYouPolicy.shown` orders and filters them.
-  public func needsYouRows() -> [NeedsYouRow] {
-    guard connected else { return [] }
-    return NeedsYouPolicy.rows(
-      workspaces: workspaces, panes: panes(mode: .agent), states: attentionTracker.inboxStates,
-      view: { self.agentPanes[$0] })
-  }
-}

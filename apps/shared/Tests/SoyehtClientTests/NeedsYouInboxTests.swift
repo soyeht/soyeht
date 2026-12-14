@@ -52,12 +52,6 @@ private func name(_ item: JsonValue) -> String { item["name"].string ?? "" }
   }
 }
 
-private func running(_ id: String) -> Pane {
-  Pane(
-    paneId: id, workspaceId: "w", name: id, cwd: "/tmp", mode: .agent, state: .working,
-    source: .protocol, confidence: 1, phrase: "", generation: 1, cols: 80, rows: 24, record: true)
-}
-
 @MainActor @Test func theMarksOfAPaneFollowTheSharedVector() throws {
   var viewers: [AgentPaneViewer] = []
   for item in ContractVector.cases(try vector(), "marks") {
@@ -78,7 +72,7 @@ private func running(_ id: String) -> Pane {
         viewers.append(AgentPaneViewer())
         _ = store.setViewer(viewers[viewers.count - 1], "p", shown: true)
       default:
-        store.noteTurn(of: running("p"))
+        store.noteTurn(of: agentPane("p", workspaceId: "w", state: .working))
       }
       #expect(
         store.unseenOutcome(of: "p") == unseen(step["unseen"]), "\(name(item)), step \(index)")
@@ -130,13 +124,6 @@ private func running(_ id: String) -> Pane {
 
 // MARK: - The client
 
-private func agent(_ id: String, _ workspaceId: String, state: PaneState = .working) -> Pane {
-  var pane = running(id)
-  pane.workspaceId = workspaceId
-  pane.state = state
-  return pane
-}
-
 @MainActor private func turnEnded(
   _ client: EngineClient, _ paneId: String, _ reason: TurnStopReason
 ) throws {
@@ -151,11 +138,11 @@ private func agent(_ id: String, _ workspaceId: String, state: PaneState = .work
 @MainActor @Test func aReplyNobodyReadCountsUntilThePaneIsShown() throws {
   let client = EngineClient(socket: "/tmp/sn-needs-you/engine.sock")
   client.connected = true
-  client.upsertPane(agent("a", "left"))
-  client.upsertPane(agent("b", "right"))
+  client.upsertPane(agentPane("a", workspaceId: "left", state: .working))
+  client.upsertPane(agentPane("b", workspaceId: "right", state: .working))
   #expect(client.needsYouCount == 0)
 
-  client.upsertPane(agent("a", "left", state: .idle))
+  client.upsertPane(agentPane("a", workspaceId: "left", state: .idle))
   try turnEnded(client, "a", .end_turn)
   #expect(client.needsYouCount == 1)
   #expect(client.attentionTracker.inboxStates["a"] == .needsYou)
@@ -170,9 +157,9 @@ private func agent(_ id: String, _ workspaceId: String, state: PaneState = .work
 @MainActor @Test func aTurnThatEndsInFrontOfThePersonIsRead() throws {
   let client = EngineClient(socket: "/tmp/sn-needs-you-shown/engine.sock")
   client.connected = true
-  client.upsertPane(agent("a", "left"))
+  client.upsertPane(agentPane("a", workspaceId: "left", state: .working))
   showPane(client, "a")
-  client.upsertPane(agent("a", "left", state: .idle))
+  client.upsertPane(agentPane("a", workspaceId: "left", state: .idle))
   try turnEnded(client, "a", .end_turn)
   #expect(client.needsYouCount == 0)
   #expect(client.attentionTracker.inboxStates["a"] == .done)
@@ -187,7 +174,10 @@ private func agent(_ id: String, _ workspaceId: String, state: PaneState = .work
     Workspace(workspaceId: "left", name: "Left", path: "/tmp", layout: .object([:])),
     Workspace(workspaceId: "right", name: "Right", path: "/tmp", layout: .object([:])),
   ]
-  let panes = [agent("b", "right"), agent("a", "left", state: .idle)]
+  let panes = [
+    agentPane("b", workspaceId: "right", state: .working),
+    agentPane("a", workspaceId: "left", state: .idle),
+  ]
   let states = AgentAttentionPolicy.summarize(
     panes: panes, attention: { AgentPaneAttention($0 == "b" ? asking : nil) }, unseen: { _ in nil }
   ).inboxStates

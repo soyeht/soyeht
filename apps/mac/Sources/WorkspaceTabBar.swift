@@ -100,17 +100,10 @@ struct WorkspaceTopBar: View {
             }
         }
 
-        Button(action: onNewPane) {
-          Image(systemName: "plus")
-            .font(.system(size: WorkspaceTabBarGlyph.newPane, weight: .semibold))
-            .frame(
-              width: MacPaneLayoutMetrics.topBarControlHeight,
-              height: MacPaneLayoutMetrics.topBarControlHeight
-            ).neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
-        }
-        .help("Open a terminal or agent pane").disabled(!client.connected)
-        .accessibilityLabel("Open a terminal or agent pane")
-        .accessibilityIdentifier("new-pane")
+        Button(action: onNewPane) { TopBarGlyph(name: "plus") }
+          .help("Open a terminal or agent pane").disabled(!client.connected)
+          .accessibilityLabel("Open a terminal or agent pane")
+          .accessibilityIdentifier("new-pane")
         NeedsYouButton(count: client.needsYouCount)
         if !client.connected {
           HStack(spacing: MacTheme.Space.x6) {
@@ -732,13 +725,7 @@ private struct NeedsYouButton: View {
     Button {
       NotificationCenter.default.post(name: .showSoyehtNeedsYou, object: nil)
     } label: {
-      Image(systemName: "tray")
-        .font(.system(size: WorkspaceTabBarGlyph.newPane, weight: .semibold))
-        .frame(
-          width: MacPaneLayoutMetrics.topBarControlHeight,
-          height: MacPaneLayoutMetrics.topBarControlHeight
-        )
-        .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
+      TopBarGlyph(name: "tray")
         .overlay(alignment: .topTrailing) {
           if count > 0 {
             AgentAttentionBadge(
@@ -749,5 +736,20 @@ private struct NeedsYouButton: View {
     .help("Needs you")
     .accessibilityLabel("Needs you")
     .accessibilityIdentifier("needs-you")
+  }
+}
+
+/// The raised round glyph of a top bar button.
+private struct TopBarGlyph: View {
+  let name: String
+
+  var body: some View {
+    Image(systemName: name)
+      .font(.system(size: WorkspaceTabBarGlyph.newPane, weight: .semibold))
+      .frame(
+        width: MacPaneLayoutMetrics.topBarControlHeight,
+        height: MacPaneLayoutMetrics.topBarControlHeight
+      )
+      .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
   }
 }
