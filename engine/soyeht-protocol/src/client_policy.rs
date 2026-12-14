@@ -129,6 +129,33 @@ pub const PROJECT_TRUST_RESTRICT: &str = "Keep restricted";
 pub const PROJECT_TRUST_RESTRICTED_NOTE: &str =
     "This folder is restricted: language servers run with code execution off, or do not start.";
 pub const PROJECT_TRUST_FAILED: &str = "Soyeht could not save this choice.";
+pub const PROJECT_TRUST_STATE_TRUSTED: &str = "Trusted";
+pub const PROJECT_TRUST_STATE_RESTRICTED: &str = "Restricted";
+pub const PROJECT_TRUST_TRUSTED_NOTE: &str =
+    "This folder is trusted: language servers may run its build files.";
+pub const PROJECT_TRUST_CHIP_HELP: &str = "Click to review whether this folder is trusted.";
+pub const PERMISSION_CHIP_HELP: &str =
+    "Permission mode: how much the agent may do without asking. Click to change it.";
+pub const PERMISSION_FULL_ACCESS_NOTE: &str =
+    "Full access: the agent runs every action without asking.";
+pub const PRIVACY_TITLE: &str = "Privacy";
+pub const PRIVACY_NO_TELEMETRY: &str =
+    "Soyeht sends no telemetry. It has no account, no analytics and no advertising.";
+pub const PRIVACY_LOCAL: &str = "Your workspaces, terminals, conversations and settings stay on this computer, in Soyeht's own data folder.";
+pub const PRIVACY_LISTENING: &str = "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet.";
+pub const PRIVACY_NETWORK_HEADING: &str = "What uses the network";
+pub const PRIVACY_NETWORK_UPDATES: &str = "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences.";
+pub const PRIVACY_NETWORK_MODELS: &str =
+    "Models: voice and dictation models are downloaded only after you press Install.";
+pub const PRIVACY_NETWORK_USAGE: &str = "Usage meters: each agent's own usage page is asked with the sign-in that agent already keeps on this computer.";
+pub const PRIVACY_NETWORK_AGENTS: &str = "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it.";
+pub const PRIVACY_NETWORK_PROVIDERS: &str = "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in.";
+pub const PRIVACY_NETWORK_WEB: &str = "Web panes load the pages you open.";
+pub const PRIVACY_CRASHES: &str = "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue.";
+pub const PRIVACY_LICENCE: &str = "Soyeht is open source under the Apache License 2.0.";
+pub const PRIVACY_PLATFORMS: &str = "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht.";
+pub const PRIVACY_POLICY_POINTER: &str =
+    "The full policy is PRIVACY.md in github.com/soyeht/soyeht.";
 pub const UPDATE_SOYEHT: &str =
     "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one.";
 pub const PAIRING_CODE_TITLE: &str = "Type this code on your computer";
@@ -290,6 +317,7 @@ pub const REMOTE_SSH_ALIVE_MISSES: u64 = 4;
 pub const REMOTE_BRIDGE_GREETING: &str = "soyeht-connect 1";
 pub const REMOTE_BRIDGE_COMMAND: &str =
     "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'";
+pub const PERMISSION_FULL_ACCESS_KIND: &str = "full_access";
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];

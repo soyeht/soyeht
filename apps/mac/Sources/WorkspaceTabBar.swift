@@ -111,6 +111,7 @@ struct WorkspaceTopBar: View {
         .help("Open a terminal or agent pane").disabled(!client.connected)
         .accessibilityLabel("Open a terminal or agent pane")
         .accessibilityIdentifier("new-pane")
+        WorkspaceTrustChip(client: client, workspaceId: workspaceId)
         if !client.connected {
           HStack(spacing: MacTheme.Space.x6) {
             Circle().fill(MacTheme.warning).frame(width: 7, height: 7)

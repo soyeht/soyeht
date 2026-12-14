@@ -28,6 +28,8 @@ MAC = "apps/mac/Sources/"
 # them against, so the contract is their only source. Add one only for a rule that is new.
 ADDED_AFTER_GENERATION = {
     ("paneLayout", "headerTickerMinimumWidth"),
+    # The widest the permission mode chip of an agent pane header grows before its name truncates.
+    ("paneLayout", "headerModeChipWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
     # The side of an avatar's picture in the picker of the avatar screen, on the Mac and the phone.

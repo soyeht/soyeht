@@ -75,12 +75,17 @@ public struct PermissionModeChoices: View {
   }
 }
 
-/// The items of the composer's permission menu.
-struct AgentPermissionModeItems: View {
+/// The items of the permission menu, in the composer and in the header of an agent pane.
+public struct AgentPermissionModeItems: View {
   let modes: AgentPermissionModes
   let select: (String) -> Void
 
-  var body: some View {
+  public init(modes: AgentPermissionModes, select: @escaping (String) -> Void) {
+    self.modes = modes
+    self.select = select
+  }
+
+  public var body: some View {
     ForEach(modes.modes) { mode in
       Button {
         select(mode.id)
