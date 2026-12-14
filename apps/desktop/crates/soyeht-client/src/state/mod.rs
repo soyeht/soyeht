@@ -324,7 +324,7 @@ impl State {
             }
             // The reason a machine's route ended is the machine's, shown with its name where the
             // machines are listed (contract 22, slice F4); this engine's state is the same.
-            Event::RouteEnded(_) => Vec::new(),
+            Event::RouteEnded(_) | Event::Held(_) => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
                 self.terminal_output(output);
