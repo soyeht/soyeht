@@ -420,10 +420,12 @@ The one thing the owner must have before starting: the Apple Developer Program m
 the Apple Distribution certificate in the Mac's keychain, and an App Store Connect API key
 (`docs/release.md`, "What you must have").
 
-1. **Certificates, Identifiers and Profiles.** Register the App ID `com.soyeht.next.ios` with the
-   **Push Notifications** capability on (the app is signed with `aps-environment`, so a profile
-   without it fails the export; finding F5), then make the App Store profile named
-   `Soyeht Next iOS App Store` (or set `SOYEHT_IOS_PROFILE`).
+1. **Certificates, Identifiers and Profiles.** Register two App IDs: `com.soyeht.next.ios` and, for
+   the watch app embedded in it, `com.soyeht.next.ios.watchkitapp`. Neither needs a capability in
+   0.1.0 (the Release entitlements declare none; push notifications are off). Then make two App
+   Store profiles: `Soyeht Next iOS App Store` for the first and `Soyeht Next iOS Watch App Store` for
+   the second (or set `SOYEHT_IOS_PROFILE` and `SOYEHT_IOS_WATCH_PROFILE`). Both names are in
+   `apps/ios/ExportOptions.plist`; the export fails for a missing one.
 2. **Build.** On the release Mac, `uv run python scripts/package_ios.py --validate` (the environment
    variables are in `docs/release.md`). It stops with a validated `.ipa` and does not upload.
 3. **App Store Connect, Apps, "+", New App.** Platform iOS; Name (section 1); English (U.S.);
@@ -486,7 +488,7 @@ request):
 | F2 | High | Guideline 4.2.7 (remote desktop clients) may be applied: the app connects over Tailscale rather than a LAN. | `DeviceIdentity.swift:96-107`, `PhoneHome.swift:137-170` | The argument in the notes; re-read the live clause; Beta App Review as an early signal. |
 | F3 | Medium | `NSAllowsArbitraryLoads` is set for a connection that is to an IP literal, where ATS likely does not apply, so it may be removable and removing it removes a review question. | `apps/ios/Info.plist:39-43`, `docs/contracts/06-mobile.md` section 1 | Test a build without it on a device and a Mac; if it connects, remove it (and the contract text). Otherwise keep the justification in the notes. |
 | F4 | Medium | Two usage strings are weak: speech recognition (does not disclose Apple's possible server processing) and local network (understates the use). | `apps/ios/Info.plist:35,37` | The strings in section 7. |
-| F5 | Low | `aps-environment` is in the entitlements while push is off. It does no harm to the review, but the App ID needs Push Notifications on or the export fails, and the packager sets it to `production`. | `apps/ios/SoyehtPhone.entitlements:6`, `scripts/package_ios.py` | Enable the capability on the App ID (checklist 1), or remove the entitlement for 0.1.0 and add it back with push. |
+| F5 | Resolved | `aps-environment` was in the entitlements while push is off. The Release file (`apps/ios/SoyehtPhone.Release.entitlements`) now declares no capability, so the App ID needs no Push Notifications; the Debug file keeps the development push entitlement. | `apps/ios/SoyehtPhone.Release.entitlements`, `scripts/package_ios.py` | When push ships, add `aps-environment` to the Release file and the capability to the App ID. |
 | F6 | Low | `docs/apps-iphone.md` says the app "has no encryption of its own". Accurate for confidentiality, but the code uses CryptoKit signatures, hashes and an HMAC for authentication. | `docs/apps-iphone.md`, `DeviceIdentity.swift:151-229` | The wording of section 3 is the precise one; align the sentence when the doc is next touched. |
 | F7 | Low | PRIVACY.md does not say that the device's name is sent to the person's Mac at pairing. It stays on the person's own computer and is not "collected", but the policy lists everything that leaves the device. | `PhoneModel.swift:66`, PRIVACY.md | Add one sentence to "What stays on your devices". |
 | F8 | Low | The composer shows the logos of four providers (Lobe Icons, MIT licence; the marks belong to their owners). It is a possible 5.2 question. README.md and THIRD-PARTY-NOTICES.txt already credit the icons. | `apps/shared/Sources/SoyehtClient/AgentComposerControlViews.swift:118`, `THIRD-PARTY-NOTICES.txt` | Keep out of the listing (done); answer in the notes if asked. |
