@@ -39,7 +39,7 @@ fn row(id: &str, usable: bool) -> ProviderRow {
     }
 }
 
-fn choices() -> Choices {
+pub(super) fn choices() -> Choices {
     Choices {
         hearing: vec![
             HearingOption {
@@ -76,7 +76,7 @@ fn choices() -> Choices {
 }
 
 /// A replica that is connected, holds the library, the agents, and the binding of `w` when asked.
-fn replica(bound: bool) -> State {
+pub(super) fn replica(bound: bool) -> State {
     let mut state = testing::connected(&[]);
     state.apply(crate::Event::Harnesses(vec![
         harness("claude", true),
@@ -98,7 +98,7 @@ fn edit(state: &mut State, change: impl FnOnce(&mut Sheet, &Facts)) {
     state.edit_avatar_settings(&choices(), change);
 }
 
-fn sheet(state: &State) -> &Sheet {
+pub(super) fn sheet(state: &State) -> &Sheet {
     state.avatar_settings().unwrap()
 }
 
@@ -112,7 +112,7 @@ fn blocker(state: &State) -> Option<Blocker> {
     sheet(state).blocker(&state.avatar_facts(&choices))
 }
 
-fn sent(effects: &[Effect]) -> Vec<&Command> {
+pub(super) fn sent(effects: &[Effect]) -> Vec<&Command> {
     effects
         .iter()
         .filter_map(|effect| match effect {

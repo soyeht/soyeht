@@ -5,7 +5,7 @@
 
 use crate::{
     avatar_voice_test::VoiceTestRun,
-    composer_field::{ComposerEvent, ComposerField, new_form_field},
+    composer_field::{ComposerEvent, ComposerField, new_form_field, new_secret_field},
     workbench::Workbench,
 };
 use gpui::{AppContext, Context, Entity, Focusable, Window, actions};
@@ -25,6 +25,8 @@ pub(crate) enum Choice {
     Effort,
     Language,
     Voice,
+    /// The image service that makes the face.
+    Provider,
 }
 
 /// What the text fields held when the sheet last read them: a field is read when the person typed,
@@ -34,6 +36,8 @@ struct Synced {
     name: String,
     persona: String,
     upload_name: String,
+    endpoint: String,
+    model: String,
 }
 
 /// What the window keeps of the open avatar screen.
@@ -41,6 +45,11 @@ pub(crate) struct AvatarSheetUi {
     pub(crate) name: Entity<ComposerField>,
     pub(crate) persona: Entity<ComposerField>,
     pub(crate) upload_name: Entity<ComposerField>,
+    /// The address and model of the image service, under "Advanced", and its key. The key lives
+    /// in its field until it is sent and is not part of the draft.
+    pub(crate) endpoint: Entity<ComposerField>,
+    pub(crate) model: Entity<ComposerField>,
+    pub(crate) key: Entity<ComposerField>,
     synced: Synced,
     pub(crate) choice: Option<Choice>,
     /// The "Upload" form is open.
@@ -120,8 +129,12 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
     let palette = wb.theme.palette();
     let field = |cx: &mut Context<Workbench>, multiline: bool| {
         let field = new_form_field(palette, cx);
+        watch(cx, &field, multiline);
+        field
+    };
+    fn watch(cx: &mut Context<Workbench>, field: &Entity<ComposerField>, multiline: bool) {
         cx.subscribe(
-            &field,
+            field,
             move |this, field, event: &ComposerEvent, cx| match event {
                 // Return adds a line to the persona, and ends the name where the person is.
                 ComposerEvent::Submit if multiline => {
@@ -132,12 +145,16 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
             },
         )
         .detach();
-        field
-    };
+    }
+    let key = new_secret_field(palette, cx);
+    watch(cx, &key, false);
     AvatarSheetUi {
         name: field(cx, false),
         persona: field(cx, true),
         upload_name: field(cx, false),
+        endpoint: field(cx, false),
+        model: field(cx, false),
+        key,
         synced: Synced::default(),
         choice: None,
         uploading: false,
@@ -213,11 +230,33 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let choices = choices(wb);
     let effects = wb.state.settle_avatar_settings(&choices);
     wb.run_effects(effects);
+    // A key typed for one provider is never stored under another: the field is emptied when the
+    // provider in use changes (with `clear`, so that undo cannot bring the key back).
+    let key_stale = wb.state.avatar_face_key_field_stale();
     let Some(ui) = wb.avatar_ui.as_mut() else {
         return;
     };
-    let typed = [&ui.name, &ui.persona, &ui.upload_name]
-        .map(|field| field.read(cx).draft().text().to_owned());
+    if key_stale {
+        ui.key.update(cx, |field, cx| field.clear(cx));
+    }
+    let typed = [
+        &ui.name,
+        &ui.persona,
+        &ui.upload_name,
+        &ui.endpoint,
+        &ui.model,
+    ]
+    .map(|field| field.read(cx).draft().text().to_owned());
+    // What an empty address or model means: the entry's own, which the fields show filled in.
+    let (default_endpoint, default_model) =
+        wb.state
+            .avatar_face_provider()
+            .map_or_else(Default::default, |provider| {
+                (
+                    provider.endpoint.clone().unwrap_or_default(),
+                    provider.model.clone().unwrap_or_default(),
+                )
+            });
     let mut writes: Vec<(Entity<ComposerField>, String)> = Vec::new();
     wb.state.edit_avatar_settings(&choices, |sheet, facts| {
         let synced = &mut ui.synced;
@@ -242,6 +281,34 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
             |text| text.clone_into(&mut sheet.intake.name),
             |text| writes.push((ui.upload_name.clone(), text)),
         );
+        let own = |text: &str, default: &str| {
+            if text == default {
+                String::new()
+            } else {
+                text.to_owned()
+            }
+        };
+        let shown = |draft: &str, default: &str| {
+            if draft.is_empty() {
+                default.to_owned()
+            } else {
+                draft.to_owned()
+            }
+        };
+        sync_text(
+            &mut synced.endpoint,
+            &typed[3],
+            shown(&sheet.face.endpoint, &default_endpoint),
+            |text| sheet.face.endpoint = own(text, &default_endpoint),
+            |text| writes.push((ui.endpoint.clone(), text)),
+        );
+        sync_text(
+            &mut synced.model,
+            &typed[4],
+            shown(&sheet.face.model, &default_model),
+            |text| sheet.face.model = own(text, &default_model),
+            |text| writes.push((ui.model.clone(), text)),
+        );
     });
     for (field, text) in writes {
         field.update(cx, |field, cx| field.replace(&text, cx));
@@ -253,6 +320,45 @@ pub(crate) fn save(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     sync_fields(wb, cx);
     let effects = wb.state.save_avatar_settings(&choices(wb));
     wb.run_effects(effects);
+    cx.notify();
+}
+
+/// The person pressed the button the face section offers.
+pub(crate) fn face_perform(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    sync_fields(wb, cx);
+    let effects = wb.state.avatar_face_perform();
+    wb.run_effects(effects);
+    cx.notify();
+}
+
+/// "Save the key": the key goes in one request and the field is emptied at once.
+pub(crate) fn face_save_key(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    sync_fields(wb, cx);
+    let Some(ui) = wb.avatar_ui.as_ref() else {
+        return;
+    };
+    let key = ui.key.read(cx).draft().text().to_owned();
+    let effects = wb.state.avatar_face_save_key(key);
+    if !effects.is_empty() {
+        // `clear`, not a replace by nothing: a replace is an undo step that holds the key.
+        ui.key.update(cx, |field, cx| field.clear(cx));
+    }
+    wb.run_effects(effects);
+    cx.notify();
+}
+
+pub(crate) fn face_clear_key(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    sync_fields(wb, cx);
+    let effects = wb.state.avatar_face_clear_key();
+    wb.run_effects(effects);
+    cx.notify();
+}
+
+/// "Advanced" opens or closes.
+pub(crate) fn face_toggle_advanced(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    wb.state.edit_avatar_settings(&choices(wb), |sheet, _| {
+        sheet.face.advanced = !sheet.face.advanced
+    });
     cx.notify();
 }
 
