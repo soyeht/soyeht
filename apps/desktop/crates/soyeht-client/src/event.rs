@@ -104,8 +104,10 @@ pub enum Event {
         workspace_ids: Vec<String>,
         trust: ProjectTrust,
     },
-    /// The request to set the trust of a folder failed.
-    ProjectTrustFailed,
+    /// The request to set the trust of a folder failed. `refusal` is the engine's own sentence when
+    /// it refused the role: it could not tell this app from another program, so the answer is never
+    /// kept, and the person is told why.
+    ProjectTrustFailed { refusal: Option<String> },
     /// What the engine told an editor pane.
     Editor(EditorEvent),
     /// What the engine told the writing panes and the lists of their sections.

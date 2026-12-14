@@ -183,17 +183,34 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
   #expect(Set(keys).count == 2)
 }
 
-@MainActor @Test func aRefusedAnswerShowsThePolicyTextAndDoesNotAskAgain() async {
+@MainActor @Test func aFailedAnswerShowsThePolicyTextAndDoesNotAskAgain() async {
   let client = EngineClient(socket: "/tmp/project-trust-refused.sock")
   client.projectTrust.load([entry("a", .undecided)])
   client.requestStub = { _, _ in
-    throw ClientFailure.remote(ErrorKind.forbidden_role.rawValue, "no")
+    throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "database is locked")
   }
 
   let accepted = await client.setProjectTrust(workspaceId: "a", to: .trusted)
 
   #expect(!accepted)
   #expect(client.problem == ClientPolicy.projectTrustFailed)
+  #expect(client.projectTrust.trust(for: "a") == .undecided)
+  #expect(!client.projectTrust.needsDecision("a"))
+}
+
+@MainActor @Test func aRefusedRoleSaysWhyInTheEnginesWordsAndDoesNotAskAgain() async {
+  let words =
+    "This engine does not carry the Soyeht signature, so it cannot tell the Soyeht app from other programs and takes no trust answer; install the signed engine (docs/dev-local.md)"
+  let client = EngineClient(socket: "/tmp/project-trust-role.sock")
+  client.projectTrust.load([entry("a", .undecided)])
+  client.requestStub = { _, _ in
+    throw ClientFailure.remote(ErrorKind.forbidden_role.rawValue, words)
+  }
+
+  let accepted = await client.setProjectTrust(workspaceId: "a", to: .trusted)
+
+  #expect(!accepted)
+  #expect(client.problem == words)
   #expect(client.projectTrust.trust(for: "a") == .undecided)
   #expect(!client.projectTrust.needsDecision("a"))
 }

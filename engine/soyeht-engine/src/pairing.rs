@@ -82,13 +82,25 @@ fn active_pending<S: StorePort, C: Clock + ?Sized>(
         .ok_or_else(|| errors::unauthorized("Pairing request missing or expired"))
 }
 
+/// Says, once for the process, that this engine does not carry our signature and so cannot tell
+/// the signed app from another program: the one line the log has for it, whichever refusal found
+/// it out first (a pairing or the trust of a folder). Its kind only, never a message.
+pub(crate) fn log_engine_not_signed() {
+    static LOGGED: Once = Once::new();
+    LOGGED.call_once(|| {
+        log::event(
+            "engine.attestation_unavailable",
+            &[("reason", "engine_not_signed")],
+        );
+    });
+}
+
 /// The refusal of a window, a decision or a revocation. When a local human is refused because this engine
 /// does not carry our signature, it cannot tell the signed app from any other program, so even the
 /// app is refused: say so, and log it once with its kind only (docs/dev-local.md says how to sign
 /// the engine). On a system that attests nothing the app cannot be told from a shell either, and
 /// the refusal says that the app cannot yet prove itself there (ADR 0162).
 fn refusal(local_human: bool, approval: Approval) -> errors::Error {
-    static LOGGED: Once = Once::new();
     // No signature to blame and nothing to log: this is the system's rule, not an engine fault.
     if local_human && (approval == Approval::Refused || !ui_attestation::available()) {
         return errors::forbidden_role(
@@ -96,12 +108,7 @@ fn refusal(local_human: bool, approval: Approval) -> errors::Error {
         );
     }
     if local_human && ui_attestation::engine_cannot_attest() {
-        LOGGED.call_once(|| {
-            log::event(
-                "engine.attestation_unavailable",
-                &[("reason", "engine_not_signed")],
-            );
-        });
+        log_engine_not_signed();
         return errors::forbidden_role(
             "This engine does not carry the Soyeht signature, so it cannot tell the Soyeht app from other programs and starts no pairing, approves none and revokes no device; install the signed engine (docs/dev-local.md)",
         );
