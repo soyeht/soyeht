@@ -67,8 +67,42 @@ pub fn paired_engine(engine_id: &str) -> Paired {
 /// As [`paired_engine`], ending a self-revocation as `revoke` says. It takes connections one after
 /// the other, up to a few.
 pub fn paired_engine_that(engine_id: &str, revoke: Revoke) -> Paired {
+    serving(engine_id, revoke, &[0x11; 32], &[0x11; 32], &[])
+}
+
+/// An engine that asks for the person's code to pair a device (`pairing-code`), as on Linux.
+pub fn paired_engine_asking_for_a_code(engine_id: &str) -> Paired {
+    serving(
+        engine_id,
+        Revoke::AnswersThenCloses,
+        &[0x11; 32],
+        &[0x11; 32],
+        &["pairing-code"],
+    )
+}
+
+/// An engine that greets as `engine_id` but signs with another key than the pairing link named: not
+/// the engine the device paired with.
+pub fn impostor(engine_id: &str) -> Paired {
+    serving(
+        engine_id,
+        Revoke::AnswersThenCloses,
+        &[0x11; 32],
+        &[0x22; 32],
+        &[],
+    )
+}
+
+/// An engine that signs with the key `signing` while the credential names the key `named`.
+fn serving(
+    engine_id: &str,
+    revoke: Revoke,
+    named: &[u8; 32],
+    signing: &[u8; 32],
+    capabilities: &'static [&'static str],
+) -> Paired {
     let (engine, device) = (
-        SigningKey::from_bytes(&[0x11; 32]),
+        SigningKey::from_bytes(signing),
         SigningKey::from_bytes(&[7; 32]),
     );
     let (tell, asked) = channel();
@@ -91,6 +125,7 @@ pub fn paired_engine_that(engine_id: &str, revoke: Revoke) -> Paired {
                 tell: &tell,
                 revoke,
                 revoked: &revoked,
+                capabilities,
             };
             script(&mut socket, &engine);
             if revoke == Revoke::ClosesFirstAndGoesAway && revoked.load(Ordering::Acquire) {
@@ -99,7 +134,12 @@ pub fn paired_engine_that(engine_id: &str, revoke: Revoke) -> Paired {
         }
     });
     Paired {
-        credential: credential(engine_id, &address.to_string(), &engine, &device),
+        credential: credential(
+            engine_id,
+            &address.to_string(),
+            &SigningKey::from_bytes(named),
+            &device,
+        ),
         asked,
     }
 }
@@ -125,6 +165,7 @@ struct Engine<'a> {
     tell: &'a Sender<Value>,
     revoke: Revoke,
     revoked: &'a AtomicBool,
+    capabilities: &'a [&'a str],
 }
 
 fn script(socket: &mut Socket, engine: &Engine<'_>) {
@@ -155,7 +196,9 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
     );
     while let Some(request) = read(socket) {
         let result = match request["method"].as_str().unwrap() {
-            method::STATE_SNAPSHOT | method::EVENTS_SUBSCRIBE => answered_state(socket, &request),
+            method::STATE_SNAPSHOT | method::EVENTS_SUBSCRIBE => {
+                answered_state_with(socket, &request, engine.capabilities)
+            }
             method::DEVICE_REVOKE => {
                 // ignored: a test that no longer listens has nothing to be told.
                 let _ = engine.tell.send(request.clone());
@@ -215,14 +258,26 @@ pub fn verified_hello(
 
 /// What the engine answers the snapshot and the subscription with: one workspace, at cursor 7.
 pub fn answered_state(socket: &mut Socket, request: &Value) -> Value {
+    answered_state_with(socket, request, &[])
+}
+
+/// As [`answered_state`], with the engine offering `capabilities`.
+pub fn answered_state_with(socket: &mut Socket, request: &Value, capabilities: &[&str]) -> Value {
     if request["method"] != method::STATE_SNAPSHOT {
         return json!({"subscriptionId": "sub", "through": "7"});
     }
+    let part = |index: u32, section: &str, data: Value| {
+        json!({"jsonrpc": "2.0", "method": "state.snapshot_part", "params": {
+        "snapshotId": "s1", "index": index, "of": 2, "section": section, "data": data}})
+    };
     send(
         socket,
-        &json!({"jsonrpc": "2.0", "method": "state.snapshot_part", "params": {
-        "snapshotId": "s1", "index": 0, "of": 1, "section": "workspaces",
-        "data": [{"workspaceId": "w1", "name": "api", "path": "/work", "layout": {}}]}}),
+        &part(
+            0,
+            "workspaces",
+            json!([{"workspaceId": "w1", "name": "api", "path": "/work", "layout": {}}]),
+        ),
     );
-    json!({"snapshotId": "s1", "cursor": "7", "parts": 1})
+    send(socket, &part(1, "capabilities", json!(capabilities)));
+    json!({"snapshotId": "s1", "cursor": "7", "parts": 2})
 }

@@ -50,6 +50,15 @@ pub enum Reason {
     /// The other end is a later version.
     Version,
     NotSoyeht,
+    /// This computer has no tailnet address: the paired machine is dialled again when one comes
+    /// back (contract 22, section 5).
+    NoTailnet,
+    /// The engine that answered is not the one the pairing named: dialled again, and only the
+    /// paired engine's own refusal stops the route.
+    NotPairedEngine,
+    /// The paired engine refuses this computer's access, or this computer's saved access cannot
+    /// check it: the person pairs again.
+    Revoked,
 }
 
 impl Reason {
@@ -67,11 +76,15 @@ impl Reason {
         name
     }
 
-    /// Whether a timer dials again: only a lost line is. Every other reason waits for the
-    /// person, who sees it with a "Try again" action, so that a machine whose services are not
-    /// registered is asked to start them once and not at every wait.
+    /// Whether a timer dials again: a lost line is, and so is a paired route that waits for an
+    /// address or an engine. Every other reason waits for the person, who sees it with a "Try
+    /// again" action, so that a machine whose services are not registered is asked to start them
+    /// once and not at every wait.
     pub fn retried_by_timer(self) -> bool {
-        matches!(self, Self::Ended | Self::Unreachable)
+        matches!(
+            self,
+            Self::Ended | Self::Unreachable | Self::NoTailnet | Self::NotPairedEngine
+        )
     }
 
     /// The words the person sees (`x-clientPolicy`). A route that ended is shown as the machine
@@ -89,6 +102,9 @@ impl Reason {
             Self::Failed => policy::MACHINE_FAILED,
             Self::Version => policy::MACHINE_VERSION,
             Self::NotSoyeht => policy::MACHINE_NOT_SOYEHT,
+            Self::NoTailnet => policy::MACHINE_NO_TAILNET,
+            Self::NotPairedEngine => policy::MACHINE_NOT_PAIRED_ENGINE,
+            Self::Revoked => policy::MACHINE_REVOKED,
         }
     }
 }
