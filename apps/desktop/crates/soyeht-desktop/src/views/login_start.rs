@@ -15,7 +15,8 @@ impl Workbench {
     /// services, "Not now" is remembered. Nothing is registered unasked, since a system lists
     /// every background program (contract 13, section 3).
     pub(super) fn login_start_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.login_start.should_ask() {
+        // Starting at login is of this computer, whatever machine is in view.
+        if !self.machines.in_view_is_local() || !self.login_start.should_ask() {
             return None;
         }
         let palette = self.theme.palette();
@@ -56,7 +57,8 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.login_start.needs_repair().then(|| {
+        // `service install` runs on this computer: not beside a line about another machine.
+        (self.machines.in_view_is_local() && self.login_start.needs_repair()).then(|| {
             ui::pressable(
                 pill_button(palette, "login-start-repair".into(), None, text::REPAIR),
                 true,

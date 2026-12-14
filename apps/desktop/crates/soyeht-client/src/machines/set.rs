@@ -3,7 +3,7 @@
 //! cursor and reconnect; the set only keeps the client's record of them and answers, before
 //! anything is said to an engine, which engine it is.
 
-use super::{Gate, Held, MachineId, Route, Saved, Target, registry::Registry};
+use super::{Gate, Held, MachineId, Route, Saved, Target, registry::Registry, saved::Loaded};
 use crate::{
     autostart::Autostart,
     engine::{CLIENT_NAME, Engine, Holder},
@@ -112,11 +112,15 @@ impl Set {
     /// A set that holds only `engine`, whose events are `events`, and keeps nothing on disk: a
     /// window that replays a recorded state.
     pub fn replay(engine: Engine, events: async_channel::Receiver<Event>) -> Self {
-        // A folder nothing is kept in: no machine is saved, and one added is not remembered.
-        let directory = std::env::temp_dir().join(format!("soyeht-replay-{}", std::process::id()));
-        let none = Saved::load(&directory);
+        // Nothing is kept: the empty record says its file could not be read, which is never written
+        // over, so no machine added in a replay is saved and no path is read or made.
+        let none = Loaded {
+            machines: Vec::new(),
+            foreign: Vec::new(),
+            intact: false,
+        };
         let shared = Arc::new(Shared {
-            registry: Mutex::new(Registry::new(directory, none)),
+            registry: Mutex::new(Registry::new(PathBuf::new(), none)),
             holders: Mutex::default(),
         });
         let mut set = Self {

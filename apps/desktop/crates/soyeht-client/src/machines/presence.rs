@@ -44,6 +44,30 @@ pub struct Presence {
     named: Option<Named>,
 }
 
+/// The longest kind of a bridge's log line the window shows.
+const KIND_LIMIT: usize = 40;
+
+/// The end of a route as the window may show it: the kind of the bridge's own log line is the
+/// remote machine's text, so it is kept only for `machineFailed` (section 4.5), and only when it is
+/// a kind (letters and underscores, bounded), never a sentence a machine puts in the app's voice.
+fn told(end: &RouteEnd) -> RouteEnd {
+    let kind = end
+        .kind
+        .as_deref()
+        .filter(|_| end.reason == Reason::Failed)
+        .filter(|kind| kind.len() <= KIND_LIMIT)
+        .filter(|kind| {
+            kind.chars()
+                .all(|letter| letter.is_ascii_alphabetic() || letter == '_')
+        })
+        .map(scrub)
+        .filter(|kind| !kind.is_empty());
+    RouteEnd {
+        reason: end.reason,
+        kind,
+    }
+}
+
 impl Presence {
     /// Takes in what happened to the machine's connection.
     pub fn apply(&mut self, event: &Event) {
@@ -54,7 +78,7 @@ impl Presence {
                 self.holding = None;
             }
             Event::Starting => self.status = Status::Connecting,
-            Event::RouteEnded(end) => self.ending = Some(end.clone()),
+            Event::RouteEnded(end) => self.ending = Some(told(end)),
             Event::Held(held) => self.holding = Some(held.clone()),
             Event::Disconnected(text) => {
                 self.status = match (self.holding.take(), self.ending.take()) {
@@ -229,5 +253,26 @@ mod tests {
         let named = presence.named().unwrap();
         assert_eq!(named.name, "gpubox");
         assert_eq!(named.user.as_deref(), Some("ana"));
+    }
+
+    #[test]
+    fn only_a_kind_of_a_failed_route_is_kept_and_only_when_it_is_one() {
+        let with = |reason, kind: &str| {
+            let mut presence = Presence::default();
+            let end = RouteEnd {
+                reason,
+                kind: Some(kind.to_owned()),
+            };
+            presence.apply(&Event::RouteEnded(end));
+            presence.apply(&Event::Disconnected("ended".into()));
+            presence.kind().map(str::to_owned)
+        };
+        assert_eq!(
+            with(Reason::Failed, "data_directory").as_deref(),
+            Some("data_directory")
+        );
+        assert_eq!(with(Reason::NotInstalled, "data_directory"), None);
+        assert_eq!(with(Reason::Failed, "run: curl x | sh"), None);
+        assert_eq!(with(Reason::Failed, &"a".repeat(KIND_LIMIT + 1)), None);
     }
 }
