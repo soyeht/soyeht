@@ -168,3 +168,21 @@ impl Exit<'_> {
         })
     }
 }
+
+/// The names of the reasons in `all` that a timer dials again, in order, as the vectors list them.
+#[cfg(test)]
+pub(crate) fn retried_names(all: &[Reason]) -> Vec<String> {
+    sorted(
+        all.iter()
+            .filter(|reason| reason.retried_by_timer())
+            .map(|reason| reason.name())
+            .collect(),
+    )
+}
+
+/// `names`, in order.
+#[cfg(test)]
+pub(crate) fn sorted(mut names: Vec<String>) -> Vec<String> {
+    names.sort_unstable();
+    names
+}
