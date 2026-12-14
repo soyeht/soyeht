@@ -77,8 +77,8 @@ pub struct State {
     pub(crate) loops: HashMap<String, LoopConfig>,
     /// The tasks of every workspace, in the order they arrived.
     pub(crate) tasks: Vec<Task>,
-    /// The detail of each task the person opened.
-    pub(crate) task_details: HashMap<String, TaskShowResult>,
+    /// The detail of each task the person opened, by workspace and task id.
+    pub(crate) task_details: HashMap<(String, String), TaskShowResult>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
