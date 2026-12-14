@@ -636,6 +636,12 @@ class ServerInstallTests(unittest.TestCase):
         self.home = self.folder / "home"
         self.home.mkdir()
         self.record = self.folder / "record"
+        # The tools the installer calls, and no `loginctl`: a test never changes the lingering of the
+        # account that runs it.
+        self.tools = self.folder / "tools"
+        self.tools.mkdir()
+        for tool in ("sh", "cp", "chmod", "mv", "ln", "mkdir", "basename", "dirname", "id", "uname", "grep"):
+            (self.tools / tool).symlink_to(shutil.which(tool))
 
     def stub(self, name, text):
         """A program of the archive, executable as the packager makes it."""
@@ -644,7 +650,7 @@ class ServerInstallTests(unittest.TestCase):
         path.chmod(0o755)
 
     def install(self, *arguments, path=None):
-        environment = {"HOME": str(self.home), "RECORD": str(self.record), "PATH": path or "/usr/bin:/bin"}
+        environment = {"HOME": str(self.home), "RECORD": str(self.record), "PATH": path or str(self.tools)}
         return subprocess.run(
             ["sh", str(self.unpacked / "install.sh"), *arguments], capture_output=True, text=True, env=environment
         )
@@ -714,14 +720,13 @@ class ServerInstallTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "the lingering of an account is a systemd rule")
     def test_an_account_that_cannot_linger_is_told_the_command_and_the_install_goes_on(self):
-        tools = self.folder / "tools"
-        tools.mkdir()
+        tools = self.tools
         (tools / "loginctl").write_text('#!/bin/sh\necho "$@" >> "$(dirname "$0")/calls"\n[ "$1" = show-user ] && echo Linger=no\n[ "$1" = enable-linger ] && exit 1\nexit 0\n')
         (tools / "loginctl").chmod(0o755)
-        result = self.install(path=f"{tools}:/usr/bin:/bin")
+        result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('sudo loginctl enable-linger "$USER"', result.stderr)
         self.assertIn("--no-ask-password", (tools / "calls").read_text())
         (tools / "calls").unlink()
-        self.assertEqual(self.install("--no-service", path=f"{tools}:/usr/bin:/bin").returncode, 0)
+        self.assertEqual(self.install("--no-service").returncode, 0)
         self.assertFalse((tools / "calls").exists())  # nothing registered, so no lingering asked for
