@@ -99,6 +99,17 @@ impl Parked {
         );
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
         window.alerts.exchange_seen(&mut self.seen);
+        // What is open about a machine's ids (a harness whose status is explained, a skill being
+        // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
+        // machine that was in view: it is closed, not carried over to one it does not belong to.
+        let prefs = &mut window.prefs;
+        prefs.status_open = None;
+        prefs.mode_menu = None;
+        prefs.skill_form = None;
+        prefs.skill_to_delete = None;
+        window.avatar_ui = None;
+        window.preedit = None;
+        window.field_request = None;
     }
 }
 
@@ -157,6 +168,12 @@ impl Roster {
         self.set
             .machine(&MachineId::local())
             .map(|machine| &machine.engine)
+    }
+
+    /// The machine in view. Work that finishes later (a picker, files being read) says for which
+    /// machine it was begun and is dropped when another is in view by then.
+    pub(crate) fn in_view(&self) -> &MachineId {
+        &self.current
     }
 
     /// Whether the machine in view is the one this window runs on.
@@ -346,9 +363,11 @@ pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<W
         if let Some(presence) = window.machines.presences.get_mut(id) {
             presence.trying_again();
         }
-        // What was kept for the old engine is dropped with its replica.
+        // What was kept for the old engine is dropped with its replica, in view or parked.
         if let Some(parked) = window.machines.parked.get_mut(id) {
             *parked = Parked::new();
+        } else if id == &window.machines.current {
+            Parked::new().exchange(window);
         }
     }
     cx.notify();
@@ -446,5 +465,18 @@ mod tests {
         assert!(rows[0].in_view && rows[0].target.is_none());
         assert_eq!(rows[0].presence.status(), &Status::Connecting);
         assert!(roster.engine().is_some() && roster.local_engine().is_some());
+    }
+
+    #[test]
+    fn what_belongs_to_this_computer_goes_to_its_engine_whichever_machine_is_in_view() {
+        let mut roster = alone();
+        let target = Target::parse("ana@box").unwrap();
+        let id = roster
+            .set
+            .add("box", soyeht_client::machines::Route::Ssh { target });
+        roster.current = id;
+        let (in_view, local) = (roster.engine().unwrap(), roster.local_engine().unwrap());
+        assert!(!std::ptr::eq(in_view, local));
+        assert!(!roster.in_view_is_local());
     }
 }
