@@ -75,6 +75,16 @@ impl Session {
     }
 }
 
+/// The local engine, answering with the id `shared`, once the client has reported it connected.
+fn local_answers_as_shared(session: &Session) -> FakeEngine {
+    let mut local = FakeEngine::accept_as(&session.listener, "shared");
+    local.handshake();
+    wait_for(&session.events(&MachineId::local()), |e| {
+        matches!(e, Event::Connected(_))
+    });
+    local
+}
+
 fn type_into(session: &Session, id: &MachineId, text: &str) {
     let command = Command::Input {
         pane_id: "t1".into(),
@@ -157,11 +167,7 @@ fn a_second_route_to_one_engine_is_refused_whichever_connects_first() {
     });
 
     // The local engine answering with the same id displaces the one that was connected.
-    let mut local = FakeEngine::accept_as(&session.listener, "shared");
-    local.handshake();
-    wait_for(&session.events(&MachineId::local()), |e| {
-        matches!(e, Event::Connected(_))
-    });
+    let _local = local_answers_as_shared(&session);
     assert!(
         read_json::<serde_json::Value>(&mut one.0)
             .unwrap()
@@ -171,6 +177,32 @@ fn a_second_route_to_one_engine_is_refused_whichever_connects_first() {
     wait_for(&first_events, |e| {
         matches!(e, Event::Held(Held::SameEngine))
     });
+    session.finish();
+}
+
+#[test]
+fn a_hold_that_comes_while_the_handshake_is_under_way_ends_the_route_before_its_snapshot() {
+    let mut session = session("midway", &["a-box"]);
+    let ssh_id = session.add("a-box");
+    let ssh_events = session.events(&ssh_id);
+    // The ssh machine greets as `shared`, is admitted, and its `hello` is not answered yet.
+    let mut one = FakeEngine::greeting(session.pipes[0].open(), "shared");
+    let hello = one.expect(method::HELLO);
+    // The local engine answers with the same id and displaces it.
+    let _local = local_answers_as_shared(&session);
+    // The answer to `hello` comes late: the route is already closed and asks for nothing more.
+    one.reply(
+        &hello,
+        json!({"engineVersion": "0", "protocolVersion": 1, "connectionId": "c1",
+        "role": "human_local", "capabilities": [], "dbId": "db"}),
+    );
+    assert!(
+        read_json::<serde_json::Value>(&mut one.0)
+            .unwrap()
+            .is_none()
+    );
+    drop(one);
+    wait_for(&ssh_events, |e| matches!(e, Event::Held(Held::SameEngine)));
     session.finish();
 }
 

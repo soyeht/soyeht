@@ -88,9 +88,10 @@ impl Set {
         ssh: PathBuf,
     ) -> Self {
         let directory = crate::local_preferences::directory(&socket);
-        let saved = Saved::load(&directory);
+        let loaded = Saved::load(&directory);
+        let saved = loaded.machines.clone();
         let shared = Arc::new(Shared {
-            registry: Mutex::new(Registry::new(directory, saved.clone())),
+            registry: Mutex::new(Registry::new(directory, loaded)),
             holders: Mutex::default(),
         });
         let mut set = Self {

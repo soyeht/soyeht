@@ -79,9 +79,17 @@ struct Shared {
     /// A change ended since the supervisor last looked: the uninstall record it left is the
     /// person's own doing, not another's.
     service_changed: AtomicBool,
-    /// The person asked to dial again, or the system woke: the wait for the next try ends and
+    /// The person asked to dial again: the wait for the next try ends, whatever it waits for, and
     /// its waits start over.
     again: AtomicBool,
+    /// The system woke: only a wait for a timer ends. A route that waits for the person is not
+    /// dialled by it (contract 22, section 4.5).
+    nudged: AtomicBool,
+    /// A connection is open, or being opened, and none of the requests above means anything to it.
+    connected: AtomicBool,
+    /// The connection being opened or served, which a hold closes at any point of it, the
+    /// handshake included.
+    closer: Mutex<Option<Arc<Rpc>>>,
 }
 
 impl Shared {
@@ -94,6 +102,24 @@ impl Shared {
 
     fn set(&self, rpc: Option<Arc<Rpc>>) {
         *self.rpc.lock().unwrap_or_else(PoisonError::into_inner) = rpc;
+    }
+
+    /// Makes `rpc` the connection a hold closes. A hold that came before is acted on now: the
+    /// hold and this publish meet in one of the two orders, and either way one sees the other.
+    fn arm(&self, rpc: &Arc<Rpc>) {
+        *self.closer.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(rpc));
+        if self
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+        {
+            rpc.close();
+        }
+    }
+
+    fn disarm(&self) {
+        *self.closer.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The hold the set of machines put on this engine, if any, which is then over.
@@ -117,7 +143,7 @@ fn probe(rpc: &Rpc, shared: &Shared) {
         Ok(_) | Err(Error::Remote(_))
     );
     if !answered {
-        shared.again.store(true, Ordering::Relaxed);
+        shared.nudged.store(true, Ordering::Relaxed);
         rpc.close();
     }
 }
@@ -258,20 +284,26 @@ impl Engine {
         }
     }
 
-    /// Dials again now, whatever wait the supervisor is in, and starts its waits over: for a
-    /// route that waits for the person and for a system that woke.
+    /// Dials again now, whatever wait the supervisor is in, and starts its waits over: the
+    /// person's own request, which also ends a hold. A connection that is open needs none.
     pub fn try_again(&self) {
+        if self.shared.connected.load(Ordering::Relaxed) {
+            return;
+        }
         self.shared.take_hold();
         self.shared.again.store(true, Ordering::Relaxed);
     }
 
     /// The client's system woke, or says that its network path changed (contract 22, section 8).
-    /// A route that is waiting to be dialled is dialled at once and its waits start over. A route
-    /// that is live is asked one cheap request and given `machineProbeMs` to answer: an answer
-    /// leaves it alone, and none ends it and dials at once.
+    /// A route that is waiting for a timer is dialled at once and its waits start over; one that
+    /// waits for the person (a sign-in, a host key, a hold) stays as it is. A route that is live
+    /// is asked one cheap request and given `machineProbeMs` to answer: an answer leaves it
+    /// alone, and none ends it and dials at once.
     pub fn wake(&self) {
         let Some(rpc) = self.shared.rpc() else {
-            self.try_again();
+            if !self.shared.connected.load(Ordering::Relaxed) {
+                self.shared.nudged.store(true, Ordering::Relaxed);
+            }
             return;
         };
         let shared = Arc::clone(&self.shared);
@@ -309,7 +341,13 @@ pub struct Holder(Arc<Shared>);
 impl Holder {
     pub fn hold(&self, held: Held) {
         *self.0.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(held);
-        if let Some(rpc) = self.0.rpc() {
+        let closer = self
+            .0
+            .closer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(rpc) = closer {
             rpc.close();
         }
     }
