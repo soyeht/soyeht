@@ -72,6 +72,24 @@ pub fn top_bar_button(palette: &Palette, radius: f32, elevation: Elevation, widt
         .justify_center()
 }
 
+/// A pill of the top bar, as tall as the bar's controls and `width` wide.
+pub fn pill_button(palette: &Palette) -> Div {
+    top_bar_button(
+        palette,
+        radius::PILL,
+        elevation::PILL,
+        layout::TOP_BAR_CONTROL_HEIGHT,
+    )
+}
+
+/// The dot that marks something not as it should be: a connection that is not up.
+pub fn status_dot(palette: &Palette) -> Div {
+    div()
+        .size(px(desktop::STATUS_DOT))
+        .rounded_full()
+        .bg(rgb(palette.warning()))
+}
+
 /// A block of window text: Nunito at `weight` and `size` points.
 pub fn chrome_text(weight: FontWeight, size: f32) -> Div {
     div().chrome().font_weight(weight).text_size(px(size))

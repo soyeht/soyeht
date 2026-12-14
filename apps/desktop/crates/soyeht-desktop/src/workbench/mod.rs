@@ -140,7 +140,7 @@ impl Workbench {
             loop {
                 cx.background_executor().timer(loops::CLOCK_BEAT).await;
                 let repaint = this.update(cx, |this, cx| {
-                    this.check_wake();
+                    machines::check_wake(this);
                     this.beat_drafts(cx);
                     if this.state.pairing.counting() {
                         crate::pairing_ui::settle(this, cx);
@@ -210,7 +210,7 @@ impl Workbench {
             _web_signals: None,
             _clock: clock,
         };
-        workbench.listen_to_machines(cx);
+        machines::listen(&mut workbench, cx);
         workbench
     }
 

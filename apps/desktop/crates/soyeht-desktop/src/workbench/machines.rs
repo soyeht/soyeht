@@ -10,9 +10,7 @@ use crate::{
     destination::Destination,
     pairing_ui::PairingUi,
     pane_ui::{PaneUis, ProjectPanels},
-    rename::Rename,
     stage::Stage,
-    start_flow::StartUi,
     switch_flow::SwitchDraft,
     tasks_ui::TasksUi,
     views::Replies,
@@ -36,13 +34,13 @@ pub(crate) struct Parked {
     panes: PaneUis,
     tasks_ui: TasksUi,
     markdown: Replies,
-    start: Option<StartUi>,
+    start: Option<crate::start_flow::StartUi>,
     stage: Stage,
     panels: ProjectPanels,
     places: Places,
     destination: Destination,
     closing_workspace: Option<String>,
-    rename: Option<Rename>,
+    rename: Option<crate::rename::Rename>,
     switch: Option<SwitchDraft>,
     web_shown: HashSet<String>,
     focus_request: Option<String>,
@@ -56,11 +54,11 @@ impl Parked {
     fn new() -> Self {
         Self {
             state: State::default().with_sizing(crate::views::sizing),
-            panes: PaneUis::default(),
-            tasks_ui: TasksUi::default(),
-            markdown: Replies::default(),
-            start: None,
             stage: Stage::new(),
+            start: None,
+            panes: PaneUis::default(),
+            markdown: Replies::default(),
+            tasks_ui: TasksUi::default(),
             panels: ProjectPanels::default(),
             places: Places::default(),
             destination: Destination::default(),
@@ -109,7 +107,7 @@ pub(crate) struct Roster {
     parked: HashMap<MachineId, Parked>,
     clock: Clock,
     /// What reads the events of each machine into the window.
-    _listeners: HashMap<MachineId, Task<()>>,
+    listeners: HashMap<MachineId, Task<()>>,
 }
 
 /// One machine as the list of machines shows it.
@@ -137,7 +135,7 @@ impl Roster {
             presences,
             parked,
             clock: Clock::starting(SystemTime::now()),
-            _listeners: HashMap::new(),
+            listeners: HashMap::new(),
         }
     }
 
@@ -206,124 +204,122 @@ impl Roster {
     }
 }
 
-impl Workbench {
-    /// Starts reading the events of every machine of the roster into the window.
-    pub(crate) fn listen_to_machines(&mut self, cx: &mut Context<Self>) {
-        let machines: Vec<_> = self
-            .machines
-            .set
-            .machines()
+/// Starts reading the events of every machine of the roster into the window.
+pub(super) fn listen(window: &mut Workbench, cx: &mut Context<Workbench>) {
+    let machines: Vec<_> = window
+        .machines
+        .set
+        .machines()
+        .iter()
+        .map(|machine| (machine.id.clone(), machine.events.clone()))
+        .collect();
+    for (id, inbox) in machines {
+        let task = machine_task(id.clone(), inbox, cx);
+        window.machines.listeners.insert(id, task);
+    }
+}
+
+/// What the machine `id` told the window.
+fn apply_from(
+    window: &mut Workbench,
+    id: &MachineId,
+    events: Vec<Event>,
+    cx: &mut Context<Workbench>,
+) {
+    let Some(presence) = window.machines.presences.get_mut(id) else {
+        // A machine that was removed while its events were on the way.
+        return;
+    };
+    for event in &events {
+        presence.apply(event);
+    }
+    if id == &window.machines.current {
+        window.apply(events, cx);
+        return;
+    }
+    let Roster { set, parked, .. } = &mut window.machines;
+    if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
+        let shown = events
             .iter()
-            .map(|machine| (machine.id.clone(), machine.events.clone()))
-            .collect();
-        for (id, inbox) in machines {
-            let task = machine_task(id.clone(), inbox, cx);
-            self.machines._listeners.insert(id, task);
+            .any(|event| !matches!(event, Event::Terminal(_)));
+        for event in events {
+            let effects = parked.state.apply(event);
+            carry_out(&machine.engine, &mut parked.state, effects);
+        }
+        // Only the list of machines and its marks can have changed on screen.
+        if shown {
+            cx.notify();
         }
     }
+}
 
-    /// What the machine `id` told the window.
-    pub(super) fn apply_from(
-        &mut self,
-        id: &MachineId,
-        events: Vec<Event>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(presence) = self.machines.presences.get_mut(id) else {
-            // A machine that was removed while its events were on the way.
-            return;
-        };
-        for event in &events {
-            presence.apply(event);
-        }
-        if id == &self.machines.current {
-            self.apply(events, cx);
-            return;
-        }
-        let Roster { set, parked, .. } = &mut self.machines;
-        if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
-            let shown = events
-                .iter()
-                .any(|event| !matches!(event, Event::Terminal(_)));
-            for event in events {
-                let effects = parked.state.apply(event);
-                carry_out(&machine.engine, &mut parked.state, effects);
-            }
-            // Only the list of machines and its marks can have changed on screen.
-            if shown {
-                cx.notify();
-            }
-        }
+/// Puts `id` in view: its workspaces, panes and everything the window keeps for them take the
+/// place of the machine that was.
+pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    if id == &window.machines.current {
+        return;
     }
+    let Some(mut incoming) = window.machines.parked.remove(id) else {
+        return;
+    };
+    incoming.exchange(window);
+    let left = std::mem::replace(&mut window.machines.current, id.clone());
+    window.machines.parked.insert(left, incoming);
+    window.menus.close();
+    window.sync_web();
+    window.forget_closed_panes();
+    window.restore_returned_prompts(cx);
+    window.restore_failed_start(cx);
+    cx.notify();
+}
 
-    /// Puts `id` in view: its workspaces, panes and everything the window keeps for them take the
-    /// place of the machine that was.
-    pub(crate) fn switch_machine(&mut self, id: &MachineId, cx: &mut Context<Self>) {
-        if id == &self.machines.current {
-            return;
-        }
-        let Some(mut incoming) = self.machines.parked.remove(id) else {
-            return;
-        };
-        incoming.exchange(self);
-        let left = std::mem::replace(&mut self.machines.current, id.clone());
-        self.machines.parked.insert(left, incoming);
-        self.menus.close();
-        self.sync_web();
-        self.forget_closed_panes();
-        self.restore_returned_prompts(cx);
-        self.restore_failed_start(cx);
-        cx.notify();
+/// Opens a workspace of a machine, which brings the machine into view.
+pub(crate) fn open_workspace(
+    window: &mut Workbench,
+    id: &MachineId,
+    workspace_id: &str,
+    cx: &mut Context<Workbench>,
+) {
+    switch(window, id, cx);
+    window.select_workspace(workspace_id, cx);
+}
+
+/// "Try again": dials the machine now, whatever wait it is in.
+pub(crate) fn try_again(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    if let Some(machine) = window.machines.set.machine(id) {
+        machine.engine.try_again();
     }
-
-    /// Opens a workspace of a machine, which brings the machine into view.
-    pub(crate) fn select_machine_workspace(
-        &mut self,
-        id: &MachineId,
-        workspace_id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        self.switch_machine(id, cx);
-        self.select_workspace(workspace_id, cx);
+    if let Some(presence) = window.machines.presences.get_mut(id) {
+        presence.trying_again();
     }
+    cx.notify();
+}
 
-    /// "Try again": dials the machine now, whatever wait it is in.
-    pub(crate) fn try_machine_again(&mut self, id: &MachineId, cx: &mut Context<Self>) {
-        if let Some(machine) = self.machines.set.machine(id) {
-            machine.engine.try_again();
-        }
-        if let Some(presence) = self.machines.presences.get_mut(id) {
+/// The person accepts the engine that answered in place of the one the machine had
+/// (`machineEngineChangedConfirm`): nothing kept for the old one is used, and it is dialled.
+pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    let answered = window
+        .machines
+        .presences
+        .get(id)
+        .and_then(|presence| presence.changed_to().map(str::to_owned));
+    if let Some(answered) = answered {
+        window.machines.set.confirm(id, &answered);
+        if let Some(presence) = window.machines.presences.get_mut(id) {
             presence.trying_again();
         }
-        cx.notify();
-    }
-
-    /// The person accepts the engine that answered in place of the one the machine had
-    /// (`machineEngineChangedConfirm`): nothing kept for the old one is used, and it is dialled.
-    pub(crate) fn confirm_machine(&mut self, id: &MachineId, cx: &mut Context<Self>) {
-        let answered = self
-            .machines
-            .presences
-            .get(id)
-            .and_then(|presence| presence.changed_to().map(str::to_owned));
-        if let Some(answered) = answered {
-            self.machines.set.confirm(id, &answered);
-            if let Some(presence) = self.machines.presences.get_mut(id) {
-                presence.trying_again();
-            }
-            // What was kept for the old engine is dropped with its replica.
-            if let Some(parked) = self.machines.parked.get_mut(id) {
-                *parked = Parked::new();
-            }
+        // What was kept for the old engine is dropped with its replica.
+        if let Some(parked) = window.machines.parked.get_mut(id) {
+            *parked = Parked::new();
         }
-        cx.notify();
     }
+    cx.notify();
+}
 
-    /// The system woke: every route follows the rule of contract 22, section 8.
-    pub(super) fn check_wake(&mut self) {
-        if self.machines.clock.woke(SystemTime::now()) {
-            self.machines.set.wake();
-        }
+/// The system woke: every route follows the rule of contract 22, section 8.
+pub(super) fn check_wake(window: &mut Workbench) {
+    if window.machines.clock.woke(SystemTime::now()) {
+        window.machines.set.wake();
     }
 }
 
@@ -345,7 +341,7 @@ fn machine_task(
                 }
             }
             if this
-                .update(cx, |this, cx| this.apply_from(&id, batch, cx))
+                .update(cx, |this, cx| apply_from(this, &id, batch, cx))
                 .is_err()
             {
                 break;

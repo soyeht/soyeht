@@ -1,51 +1,49 @@
 //! The machines of the window (contract 22): the button of the top bar that names the machine in
-//! view and opens the list of machines with their workspaces, and the stage a machine shows while
-//! it has no workspace to show. What each state says is `soyeht_client::machines::Presence`.
+//! view and opens the list of machines with their workspaces and what each one is told. What each
+//! state says is `soyeht_client::machines::Presence`.
 
 use super::{
     menus,
-    ui::{ChromeBold, Typeface, column, hint, icon, id, top_bar_button},
+    top_bar::with_list,
+    ui::{ChromeBold, Typeface, hint, icon, id, pill_button, status_dot},
 };
 use crate::{
     assets::Icon,
     open_menu::Menu,
-    theme::{Palette, desktop, elevation, glyph, layout, radius, space, type_scale},
-    workbench::{Workbench, machines::Row},
+    theme::{Palette, desktop, glyph, radius, space, type_scale},
+    workbench::{
+        Workbench,
+        machines::{self, Row},
+    },
 };
 use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
+    SharedString, StatefulInteractiveElement, Styled, px, rgb,
 };
 use soyeht_protocol::client_policy::{MACHINE_ENGINE_CHANGED_CONFIRM, TRY_AGAIN};
 
-impl Workbench {
-    /// The button that names the machine in view and opens the list of machines. A window with no
-    /// machine but this computer looks as it always did: it has none.
-    pub(super) fn machines_button(
-        &mut self,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.machines.has_remote() {
-            return None;
-        }
-        let open = self.menus.is_open(&Menu::Machines);
-        let rows = if open {
-            self.machine_rows(palette, cx)
-        } else {
-            Vec::new()
-        };
-        let name = self.machines.in_view_name();
-        let away = self
-            .machines
-            .presence()
-            .is_some_and(|presence| !presence.is_connected());
-        let button = top_bar_button(
-            palette,
-            radius::PILL,
-            elevation::PILL,
-            layout::TOP_BAR_CONTROL_HEIGHT,
-        )
+/// The button that names the machine in view and opens the list of machines. A window with no
+/// machine but this computer looks as it always did: it has none.
+pub(super) fn machines_button(
+    palette: &'static Palette,
+    window: &mut Workbench,
+    cx: &mut Context<Workbench>,
+) -> Option<AnyElement> {
+    if !window.machines.has_remote() {
+        return None;
+    }
+    let open = window.menus.is_open(&Menu::Machines);
+    let rows = if open {
+        machine_rows(window, cx, palette)
+    } else {
+        Vec::new()
+    };
+    let name = window.machines.in_view_name();
+    let away = window
+        .machines
+        .presence()
+        .is_some_and(|presence| !presence.is_connected());
+    let button = pill_button(palette)
         .id("machines")
         .px(px(space::X12))
         .gap(px(space::X6))
@@ -57,84 +55,60 @@ impl Workbench {
         .child(icon(Icon::Cpu, glyph::TOP_BAR_NEW_PANE, palette.ink))
         .child(SharedString::from(name))
         .children(away.then(|| status_dot(palette)));
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .child(button)
-                .when(open, |slot| {
-                    slot.child(menus::popup_up_to(
-                        palette,
-                        Anchor::TopLeft,
-                        (0.0, layout::TOP_BAR_CONTROL_HEIGHT + space::X6),
-                        desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
-                        menus::list(rows),
-                        cx,
-                    ))
-                })
-                .into_any_element(),
-        )
-    }
+    let anchor = Anchor::TopLeft;
+    let size = (0.0, desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT);
+    Some(with_list(palette, open, anchor, size, rows, cx, button))
+}
 
-    /// Each machine as a heading, then its workspaces to open, or why it has none to offer.
-    fn machine_rows(
-        &mut self,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut rows = Vec::new();
-        for row in self.machines.rows() {
-            let title = format!(
-                "{}{}",
-                row.name,
-                if row.in_view { " \u{b7} in view" } else { "" }
-            );
-            rows.push(menus::heading(palette, &title).into_any_element());
-            let workspaces = self.workspaces_of(&row);
-            if row.presence.is_connected() || !workspaces.is_empty() {
-                for (workspace_id, name) in workspaces {
-                    let machine = row.id.clone();
-                    let key = id("machine-workspace", &workspace_id);
-                    let chosen = row.in_view
-                        && self.state.selected_workspace_id().as_deref() == Some(&workspace_id);
-                    rows.push(menus::on_pick(
-                        menus::item(palette, &key, name, chosen),
-                        cx,
-                        move |this, cx| this.select_machine_workspace(&machine, &workspace_id, cx),
-                    ));
-                }
-            }
-            rows.extend(machine_notes(&row, palette, cx));
+/// Each machine as a heading, then its workspaces to open, or why it has none to offer.
+fn machine_rows(
+    window: &Workbench,
+    cx: &mut Context<Workbench>,
+    palette: &Palette,
+) -> Vec<AnyElement> {
+    let mut rows = Vec::new();
+    for row in window.machines.rows() {
+        let title = format!(
+            "{}{}",
+            row.name,
+            if row.in_view { " \u{b7} in view" } else { "" }
+        );
+        rows.push(menus::heading(palette, &title).into_any_element());
+        for (workspace_id, name) in workspaces_of(window, &row) {
+            let machine = row.id.clone();
+            let chosen = row.in_view
+                && window.state.selected_workspace_id().as_deref() == Some(&workspace_id);
+            let open = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+                machines::open_workspace(this, &machine, &workspace_id, cx)
+            };
+            rows.push(pick(palette, "workspace", &row, name, chosen, cx, open));
         }
-        rows
+        rows.extend(machine_notes(&row, cx, palette));
     }
+    rows
+}
 
-    /// The workspaces the list shows for a machine: those of the one in view, and what a machine
-    /// that is not in view last told.
-    fn workspaces_of(&self, row: &Row<'_>) -> Vec<(String, String)> {
-        let state = if row.in_view {
-            Some(&self.state)
-        } else {
-            self.machines.parked_state(&row.id)
-        };
-        state
-            .map(|state| {
-                state
-                    .workspaces()
-                    .iter()
-                    .map(|workspace| (workspace.workspace_id.clone(), workspace.name.clone()))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
+/// The workspaces the list shows for a machine: those of the one in view, and what a machine
+/// that is not in view last told.
+fn workspaces_of(window: &Workbench, row: &Row<'_>) -> Vec<(String, String)> {
+    let state = if row.in_view {
+        Some(&window.state)
+    } else {
+        window.machines.parked_state(&row.id)
+    };
+    state
+        .map(|state| {
+            state
+                .workspaces()
+                .iter()
+                .map(|workspace| (workspace.workspace_id.clone(), workspace.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// What the person is told of a machine that is not usable, and what they can do about it.
-fn machine_notes(
-    row: &Row<'_>,
-    palette: &'static Palette,
-    cx: &mut Context<Workbench>,
-) -> Vec<AnyElement> {
+fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) -> Vec<AnyElement> {
     let mut notes = Vec::new();
     if let Some(words) = row.presence.words() {
         notes.push(menus::note(palette, words).into_any_element());
@@ -147,53 +121,41 @@ fn machine_notes(
     }
     if row.presence.waits_for_person() {
         let machine = row.id.clone();
-        notes.push(menus::on_pick(
-            menus::item(
-                palette,
-                &id("machine-again", row.id.as_str()),
-                TRY_AGAIN,
-                false,
-            ),
-            cx,
-            move |this, cx| this.try_machine_again(&machine, cx),
-        ));
+        let again = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            machines::try_again(this, &machine, cx)
+        };
+        notes.push(pick(palette, "again", row, TRY_AGAIN, false, cx, again));
     }
     if row.presence.changed_to().is_some() {
         let machine = row.id.clone();
-        notes.push(menus::on_pick(
-            menus::item(
-                palette,
-                &id("machine-confirm", row.id.as_str()),
-                MACHINE_ENGINE_CHANGED_CONFIRM,
-                false,
-            ),
-            cx,
-            move |this, cx| this.confirm_machine(&machine, cx),
-        ));
+        let confirm = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            machines::confirm(this, &machine, cx)
+        };
+        let text = MACHINE_ENGINE_CHANGED_CONFIRM;
+        notes.push(pick(palette, "confirm", row, text, false, cx, confirm));
     }
     notes
 }
 
-/// A command the person runs once, in the mono face, selectable text in a well of its own.
-fn command_line(palette: &Palette, command: &str) -> Div {
-    column().child(
-        div()
-            .mono()
-            .px(px(space::X10))
-            .py(px(space::X6))
-            .rounded(px(radius::COMPACT))
-            .bg(rgb(palette.well))
-            .text_size(px(type_scale::CAPTION))
-            .text_color(rgb(palette.ink))
-            .child(SharedString::from(command.to_owned())),
-    )
+/// A row of a machine's list that runs `run` when it is picked.
+fn pick(
+    palette: &Palette,
+    kind: &str,
+    row: &Row<'_>,
+    text: impl Into<SharedString>,
+    chosen: bool,
+    cx: &mut Context<Workbench>,
+    run: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+) -> AnyElement {
+    let key = id(&format!("machine-{kind}"), row.id.as_str());
+    menus::on_pick(menus::item(palette, &key, text, chosen), cx, run)
 }
 
-/// The mark beside a machine that is not connected.
-fn status_dot(palette: &Palette) -> AnyElement {
-    div()
-        .size(px(desktop::STATUS_DOT))
-        .rounded_full()
-        .bg(rgb(palette.warning()))
-        .into_any_element()
+/// A command the person runs once, in the mono face, in a well of its own.
+fn command_line(palette: &Palette, command: &str) -> Div {
+    menus::note(palette, SharedString::from(command.to_owned()))
+        .mono()
+        .rounded(px(radius::COMPACT))
+        .bg(rgb(palette.well))
+        .text_color(rgb(palette.ink))
 }

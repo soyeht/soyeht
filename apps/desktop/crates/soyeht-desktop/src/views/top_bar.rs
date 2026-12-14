@@ -7,7 +7,7 @@ use super::{
     menus,
     ui::{
         ChromeBold, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row, spacer,
-        text_width, top_bar_button, waiting_badge, working_dot,
+        status_dot, text_width, top_bar_button, waiting_badge, working_dot,
     },
     window_controls,
 };
@@ -50,7 +50,7 @@ impl Workbench {
         } else {
             window_controls::visible(window)
         };
-        let machines = self.machines_button(palette, cx);
+        let machines = super::machines::machines_button(palette, self, cx);
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
         let connected = self.state.connection == Connection::Connected;
@@ -365,6 +365,7 @@ impl Workbench {
         with_list(
             palette,
             open,
+            Anchor::TopRight,
             (
                 layout::WORKSPACE_OVERFLOW_BUTTON_WIDTH,
                 layout::WORKSPACE_OVERFLOW_POPOVER_MAXIMUM_HEIGHT,
@@ -404,6 +405,7 @@ impl Workbench {
         with_list(
             palette,
             open,
+            Anchor::TopRight,
             (
                 layout::TOP_BAR_CONTROL_HEIGHT,
                 desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
@@ -533,10 +535,12 @@ impl Workbench {
 }
 
 /// A button of the top bar and, while `open`, the list of `rows` under its right edge, as tall as
-/// `max_height` at most. `width` is the button's width, which puts the list's corner under it.
-fn with_list(
+/// `max_height` at most. `width` is the button's width, which puts a right-anchored list's corner
+/// under it.
+pub(super) fn with_list(
     palette: &'static Palette,
     open: bool,
+    anchor: Anchor,
     (width, max_height): (f32, f32),
     rows: Vec<AnyElement>,
     cx: &mut Context<Workbench>,
@@ -549,7 +553,7 @@ fn with_list(
         .when(open, |slot| {
             slot.child(menus::popup_up_to(
                 palette,
-                Anchor::TopRight,
+                anchor,
                 (width, layout::TOP_BAR_CONTROL_HEIGHT + space::X6),
                 max_height,
                 menus::list(rows),
@@ -599,12 +603,7 @@ fn reconnecting_note(palette: &Palette) -> AnyElement {
     row()
         .flex_none()
         .gap(px(space::X6))
-        .child(
-            div()
-                .size(px(desktop::STATUS_DOT))
-                .rounded_full()
-                .bg(rgb(palette.warning())),
-        )
+        .child(status_dot(palette))
         .child(
             div()
                 .mono()
