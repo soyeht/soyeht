@@ -4,6 +4,7 @@
 //! Command on the Mac, Control elsewhere.
 
 use gpui::Modifiers;
+use soyeht_protocol::client_policy::PaneShortcut;
 
 /// Whether this is the Mac, where Command is the command key and a text field moves with
 /// Control+A and Control+E.
@@ -113,6 +114,38 @@ impl Shortcut {
             format!("Ctrl+{}{key}", if self.shifted() { "Shift+" } else { "" })
         }
     }
+}
+
+/// The keystroke of a pane action, as GPUI spells it: Command and Shift on the Mac, Control and
+/// Shift elsewhere (`x-clientPolicy.paneShortcuts`, ADR 0183).
+pub(crate) fn pane_binding(shortcut: PaneShortcut) -> String {
+    format!(
+        "{}-shift-{}",
+        if ON_MAC { "cmd" } else { "ctrl" },
+        shortcut.key()
+    )
+}
+
+/// What the interface shows for a pane action: `\u{21e7}\u{2318}|` on the Mac, `Ctrl+Shift+|`
+/// elsewhere. An arrow is its glyph on the Mac and its name elsewhere.
+pub(crate) fn pane_label(shortcut: PaneShortcut) -> String {
+    let key = shortcut.label();
+    if !ON_MAC {
+        return format!("Ctrl+Shift+{key}");
+    }
+    let key = match key {
+        "Left" => "\u{2190}",
+        "Right" => "\u{2192}",
+        "Up" => "\u{2191}",
+        "Down" => "\u{2193}",
+        other => other,
+    };
+    format!("\u{21e7}\u{2318}{key}")
+}
+
+/// A control's tooltip with the key of its pane action: `Close this pane (Ctrl+Shift+W)`.
+pub(crate) fn with_key(title: &str, shortcut: PaneShortcut) -> String {
+    format!("{title} ({})", pane_label(shortcut))
 }
 
 #[cfg(test)]

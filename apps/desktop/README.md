@@ -308,7 +308,11 @@ started from a menu, or a Windows release build, has no terminal to show them.
 
 Shortcuts use Command on macOS and Control+Shift on Linux and Windows, so that
 they never take keys a terminal program needs: New Terminal (`t`), Paste (`v`),
-Copy (`c`), Quit (`q`).
+Copy (`c`), Quit (`q`). The pane keys hold Command+Shift on macOS and Control+Shift elsewhere
+(`shortcuts::pane_binding`), from `x-clientPolicy.paneShortcuts`, the same as the Mac's
+(ADR 0183): split right (`|`) and down (`-`), the focus to the pane beside (the arrows) or the
+next and previous (`]`, `[`), the new pane menu (`n`) and close (`w`). They are in the Pane menu
+and the tooltips of the pane header. In an editor or a text the arrows keep moving the selection.
 
 GPUI needs the platform SDKs: Xcode with the Metal toolchain on macOS; Vulkan
 drivers and the Wayland or X11 development libraries on Linux; the Windows SDK
