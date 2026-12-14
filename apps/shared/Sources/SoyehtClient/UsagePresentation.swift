@@ -184,11 +184,19 @@ public struct ProviderGlyph: View {
     self.provider = provider
   }
 
+  /// The glyph is the foreground style filled through the icon's alpha, not a template image:
+  /// macOS 27 draws a template image lighter than its tint (a dark palette's ink came out
+  /// near white), and the mask paints exactly the palette role the caller sets. The icons are
+  /// square, so the fill takes the square the template image fitted.
   public var body: some View {
-    Image(provider.resourceName, bundle: .module)
-      .resizable()
-      .renderingMode(.template)
-      .aspectRatio(contentMode: .fit)
+    Rectangle()
+      .fill(.foreground)
+      .aspectRatio(1, contentMode: .fit)
+      .mask {
+        Image(provider.resourceName, bundle: .module)
+          .resizable()
+          .aspectRatio(contentMode: .fit)
+      }
   }
 }
 
