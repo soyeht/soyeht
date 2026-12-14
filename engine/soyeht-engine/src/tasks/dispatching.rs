@@ -83,17 +83,9 @@ impl Core {
         }
         let actor = self.task_actor(connection)?;
         require_dispatch_role(&actor)?;
-        self.require_person_for_full_access(
-            &actor.role,
-            [params.preset.permission_mode.as_deref()],
-        )?;
         let current = super::api::task(&self.store, &params.workspace_id, &params.task_id)?;
-        ensure_dependencies_closed(self, &current)?;
-        let mut preset = self.resolve_new_preset(&params.preset)?;
-        let ceiling = self.cap_preset_mode(&actor, &mut preset)?;
-        // The mode the executor takes from its dispatcher is full access only if the
-        // dispatcher is in full access, which is a person's decision to give, not an agent's.
-        self.require_person_for_full_access(&actor.role, [preset.permission_mode.as_deref()])?;
+        let (preset, ceiling) = self.dispatch_preflight(&actor, &current, &params.preset)?;
+        // The chief's call counts once it passed every check that needs no process.
         if let (Role::Chief, Some(chief)) = (&actor.role, actor.pane_id.as_deref()) {
             crate::agents::chief_panes::admit(self, chief, &params.workspace_id)?;
         }
@@ -111,6 +103,30 @@ impl Core {
             },
         )?;
         self.continue_dispatch(&params.workspace_id, &params.task_id, result)
+    }
+
+    /// Every check of a dispatch that needs no process and stores nothing, in the order a person
+    /// would meet them: what the task allows, then what the preset resolves to and the ceiling
+    /// puts on it. `task.create` with `dispatch` runs it on the task it is about to store, so a
+    /// refusal leaves no task behind (contract 03, R24). Returns the preset the pane takes and
+    /// the ceiling of its dispatcher.
+    pub(super) fn dispatch_preflight(
+        &self,
+        actor: &Actor,
+        task: &Task,
+        requested: &TaskExecutor,
+    ) -> Result<(TaskExecutor, Option<ModeCeiling>)> {
+        self.require_person_for_full_access(&actor.role, [requested.permission_mode.as_deref()])?;
+        ensure_dependencies_closed(self, task)?;
+        ensure_dispatchable(task)?;
+        let mut preset = self.resolve_new_preset(requested)?;
+        let ceiling = self.cap_preset_mode(actor, &mut preset)?;
+        // The mode the executor takes from its dispatcher is full access only if the
+        // dispatcher is in full access, which is a person's decision to give, not an agent's.
+        self.require_person_for_full_access(&actor.role, [preset.permission_mode.as_deref()])?;
+        required_harness(&preset)?;
+        model::workspace(&self.store, &task.workspace_id)?;
+        Ok((preset, ceiling))
     }
 
     /// Creates this task's worktree off the Core lock when it still needs
@@ -193,19 +209,6 @@ impl Core {
             actor,
             ceiling,
         } = executor;
-        if current.owner_pane_id.is_some() {
-            return Err(errors::task_has_owner("Task is unavailable for dispatch"));
-        }
-        if current.blocking.is_some() {
-            return Err(errors::transition_refused(
-                "Blocked task cannot be dispatched",
-            ));
-        }
-        if !matches!(current.state, TaskState::Todo | TaskState::InReview) {
-            return Err(errors::transition_refused(
-                "Task state cannot be dispatched",
-            ));
-        }
         let workspace = current.workspace_id.clone();
         let task_id = current.task_id.clone();
         let prior_state = current.state.clone();
@@ -411,6 +414,35 @@ fn require_dispatch_role(actor: &Actor) -> Result<()> {
             "Executor agents cannot dispatch tasks",
         ))
     }
+}
+
+/// A task a dispatch may take: no owner, not blocked, still to do or back in review.
+fn ensure_dispatchable(task: &Task) -> Result<()> {
+    if task.owner_pane_id.is_some() {
+        return Err(errors::task_has_owner("Task is unavailable for dispatch"));
+    }
+    if task.blocking.is_some() {
+        return Err(errors::transition_refused(
+            "Blocked task cannot be dispatched",
+        ));
+    }
+    if !matches!(task.state, TaskState::Todo | TaskState::InReview) {
+        return Err(errors::transition_refused(
+            "Task state cannot be dispatched",
+        ));
+    }
+    Ok(())
+}
+
+/// The preset a created task dispatches with: its own, else the workspace default.
+pub(super) fn dispatch_preset(task: &Task) -> TaskExecutor {
+    task.executor.clone().unwrap_or(TaskExecutor {
+        workspace_default: true,
+        harness: None,
+        model: None,
+        effort: None,
+        permission_mode: None,
+    })
 }
 
 fn ensure_dependencies_closed(core: &Core, task: &Task) -> Result<()> {

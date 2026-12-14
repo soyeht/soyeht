@@ -58,6 +58,15 @@ impl Scene {
         binding_request(&mut self.socket, self.next, "task.create", params)
     }
 
+    /// The tasks of the workspace, as the person sees them.
+    fn tasks(&mut self) -> usize {
+        let page = self.human.call(
+            "task.list",
+            json!({"workspaceId":self.workspace,"limit":100}),
+        );
+        page["items"].as_array().map_or(0, Vec::len)
+    }
+
     fn open(&mut self, mut params: Value) -> Value {
         self.next += 1;
         params["idempotencyKey"] = json!(format!("open-{}", self.next));
@@ -247,9 +256,15 @@ fn a_chief_that_dispatches_tasks_shares_the_few_panes_a_minute_of_opening_them()
         let task = scene.dispatch();
         assert!(task["result"]["paneId"].is_string(), "{number}: {task}");
     }
+    let stored = scene.tasks();
     let flooded = scene.dispatch();
     assert_eq!(kind(&flooded), "rate_limited", "{flooded}");
     assert!(flooded["error"]["data"]["retryAfterSec"].is_number());
+    assert_eq!(
+        scene.tasks(),
+        stored,
+        "a refused create stores no task (R24)"
+    );
     // Opening is held by the same window.
     let refused = scene.open(json!({"mode":"editor","path":"notes.md"}));
     assert_eq!(kind(&refused), "rate_limited", "{refused}");
@@ -266,6 +281,7 @@ fn a_chief_dispatches_no_task_into_a_workspace_that_is_full() {
         scene.human.section("panes").len(),
         limits::CHIEF_OPEN_PANES_CEILING
     );
+    assert_eq!(scene.tasks(), 0, "a refused create stores no task (R24)");
     // The person is not held to the chief's ceiling: their dispatch still opens a pane.
     let task = scene.human.call(
         "task.create",
@@ -274,4 +290,35 @@ fn a_chief_dispatches_no_task_into_a_workspace_that_is_full() {
             "createWorktree":false,"dispatch":true,"idempotencyKey":"person-dispatch"}),
     );
     assert!(task["paneId"].is_string(), "{task}");
+}
+
+#[test]
+fn a_dispatch_the_task_refuses_uses_none_of_the_few_panes_a_minute() {
+    let rig = Rig::new();
+    let mut scene = Scene::new(&rig);
+    let first = scene.dispatch();
+    let task = first["result"]["task"]["taskId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The task has an owner now: every dispatch of it is refused before anything is counted.
+    for number in 0..limits::AGENT_MESSAGES_PER_WINDOW {
+        scene.next += 1;
+        let refused = binding_request(
+            &mut scene.socket,
+            scene.next,
+            "task.dispatch",
+            json!({"workspaceId":scene.workspace,"taskId":task,
+                "preset":{"workspaceDefault":false,"harness":"test-agent"},
+                "idempotencyKey":format!("again-{number}")}),
+        );
+        assert_eq!(kind(&refused), "task_has_owner", "{number}: {refused}");
+    }
+    // The window holds the first dispatch only: the rest of it is still free.
+    for number in 1..limits::AGENT_MESSAGES_PER_WINDOW {
+        let next = scene.dispatch();
+        assert!(next["result"]["paneId"].is_string(), "{number}: {next}");
+    }
+    let flooded = scene.dispatch();
+    assert_eq!(kind(&flooded), "rate_limited", "{flooded}");
 }

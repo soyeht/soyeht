@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use soyeht_protocol::{
     Actor, Comment, Role, Subitem, SubitemState, Task, TaskCommentParams, TaskCommentsParams,
     TaskCommentsResult, TaskCreateParams, TaskCreateResult, TaskDispatchParams, TaskDispatchResult,
-    TaskExecutor, TaskListParams, TaskListResult, TaskShowParams, TaskSubitemAddParams,
-    TaskSubitemDoneParams, TaskUpdateParams, method,
+    TaskListParams, TaskListResult, TaskShowParams, TaskSubitemAddParams, TaskSubitemDoneParams,
+    TaskUpdateParams, method,
 };
 use soyeht_store::database::Error as StoreError;
 use uuid::Uuid;
@@ -269,6 +269,17 @@ impl Core {
             &template.task_id,
             &template.dependencies,
         )?;
+        if should_dispatch {
+            // Nothing is stored for a call the dispatch would refuse (contract 03, R24).
+            self.dispatch_preflight(
+                &actor,
+                &template,
+                &super::dispatching::dispatch_preset(&template),
+            )?;
+            if let (Role::Chief, Some(chief)) = (&actor.role, actor.pane_id.as_deref()) {
+                crate::agents::chief_panes::require_room(self, chief, &params.workspace_id)?;
+            }
+        }
         let workspace = params.workspace_id.clone();
         let mutation = self.mutate(connection, method::TASK_CREATE, raw, move |change| {
             let mut created = template;
@@ -293,13 +304,7 @@ impl Core {
     ) -> Result<Outcome> {
         let created: TaskCreateResult = serde_json::from_value(result)
             .map_err(|_| errors::internal("Stored task creation result is invalid"))?;
-        let preset = created.task.executor.clone().unwrap_or(TaskExecutor {
-            workspace_default: true,
-            harness: None,
-            model: None,
-            effort: None,
-            permission_mode: None,
-        });
+        let preset = super::dispatching::dispatch_preset(&created.task);
         let key = URL_SAFE_NO_PAD.encode(crate::auth::token_hash(create_key));
         let request = TaskDispatchParams {
             workspace_id: created.task.workspace_id,
