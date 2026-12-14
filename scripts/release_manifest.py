@@ -53,7 +53,7 @@ sys.path.insert(0, str(ROOT / "contracts"))
 import ed25519  # noqa: E402  (the contracts directory is on the path just above)
 import product_version  # noqa: E402
 import update_manifest as manifest  # noqa: E402
-from package_common import readable_by_others  # noqa: E402
+from package_common import SERVER_EXTENSION, readable_by_others  # noqa: E402
 
 KEY_ENVIRONMENT = "SOYEHT_UPDATE_SIGNING_KEY"
 KEY_FILE_ENVIRONMENT = "SOYEHT_UPDATE_SIGNING_KEY_FILE"
@@ -144,6 +144,8 @@ def package_files(dist, version):
         match = PACKAGE.fullmatch(path.name)
         if not match or not path.is_file() or path.name.endswith(SIDECAR_SUFFIXES):
             continue
+        if match["extension"] == SERVER_EXTENSION:
+            continue  # installed by hand on a server, never offered as an update
         if match["version"] != version:
             raise Refused(f"{path.name} is a package of another version than {version}; clear dist/ first")
         system = match["system"]

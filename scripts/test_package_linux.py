@@ -1,10 +1,12 @@
 import hashlib
 import io
+import json
 import lzma
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -547,3 +549,149 @@ class ResearchToolsDoNotShipTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServerArchiveTests(unittest.TestCase):
+    """The archive for a machine with no screen, and the installer inside it (contract 22)."""
+
+    installer = package.SERVER_INSTALLER
+
+    def build(self, directory, content=b"program"):
+        programs = fake_programs(directory, content)
+        out = directory / "out"
+        out.mkdir(exist_ok=True)
+        return package.build_server(make_plan(programs), out)
+
+    def test_the_archive_is_named_like_a_package_and_unpacks_into_one_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.build(Path(folder))
+            self.assertEqual(path.name, "soyeht-0.1.0-linux-x86_64.server.tar.xz")
+            names = {m.name: m for m in read_tar(path.read_bytes()).getmembers()}
+            top = "./soyeht-server-0.1.0-linux-x86_64"
+            self.assertTrue(all(n == "." or n.startswith(top) for n in names), sorted(names))
+            self.assertEqual(names[f"{top}/install.sh"].mode, 0o755)
+            for program in package.SERVER_PROGRAMS:
+                self.assertEqual(names[f"{top}/programs/{program}"].mode, 0o755)
+            for document in package.LICENSE_DOCUMENTS:
+                self.assertIn(f"{top}/{document}", names)
+            self.assertTrue(all(m.uid == 0 and m.uname == "root" and m.mtime == 1_700_000_000 for m in names.values()))
+
+    def test_the_window_and_the_avatar_build_stay_out_and_the_archive_is_reproducible(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.build(Path(folder))
+            first = path.read_bytes()
+            listed = " ".join(m.name for m in read_tar(first).getmembers())
+            for left_out in ("soyeht-desktop", "soyeht-avatar-build", ".desktop", "icons"):
+                self.assertNotIn(left_out, listed)
+            self.assertEqual(self.build(Path(folder)).read_bytes(), first)
+            self.assertEqual([p.name for p in (Path(folder) / "out").iterdir()], [path.name])
+
+    def test_a_server_build_needs_only_the_engines_programs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in package.SERVER_PROGRAMS:
+                (Path(folder) / "release").mkdir(exist_ok=True)
+                (Path(folder) / "release" / name).write_bytes(b"x")
+            found = package.built_programs(folder, None, server_only=True)
+            self.assertEqual(sorted(found), sorted(package.SERVER_PROGRAMS))
+            with self.assertRaisesRegex(package.PackagingError, "soyeht-avatar-build is missing"):
+                package.built_programs(folder, folder)
+
+    def test_the_server_archive_is_a_release_package_the_update_manifest_never_offers(self):
+        import release_checks
+        import release_manifest
+        from package_common import size_ceiling
+
+        for architecture in ("x86_64", "aarch64"):
+            self.assertIn(("linux", architecture, package.SERVER_EXTENSION), release_checks.REQUIRED)
+        with tempfile.TemporaryDirectory() as folder:
+            name = f"soyeht-0.1.0-linux-x86_64.{package.SERVER_EXTENSION}"
+            image = "soyeht-0.1.0-linux-x86_64.AppImage"
+            for file in (name, image):
+                (Path(folder) / file).write_bytes(b"archive")
+            self.assertTrue(release_manifest.PACKAGE.fullmatch(name))
+            offered = release_manifest.package_files(Path(folder), "0.1.0")
+            self.assertEqual({key: path.name for key, path in offered.items()}, {("linux", "x86_64"): image})
+            self.assertEqual(size_ceiling(name, {"linux-x86_64.deb": 3, "linux-x86_64.server.tar.xz": 5})[1], 5)
+
+    def test_the_installer_is_valid_shell_and_names_the_contracts_linger_command(self):
+        subprocess.run(["sh", "-n", str(self.installer)], check=True)
+        policy = json.loads((package.ROOT / "contracts/protocol.json").read_text())
+        command = policy["x-clientPolicy"]["texts"]["machineLingerCommand"]
+        self.assertIn(command, self.installer.read_text())
+
+
+class ServerInstallTests(unittest.TestCase):
+    """`install.sh` run as a person would, with stand-in programs that record how they were called."""
+
+    program = '#!/bin/sh\necho "$0 $*" >> "$RECORD"\n'
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.unpacked = self.folder / "soyeht-server"
+        (self.unpacked / "programs").mkdir(parents=True)
+        shutil.copy(package.SERVER_INSTALLER, self.unpacked / "install.sh")
+        for name in package.SERVER_PROGRAMS:
+            (self.unpacked / "programs" / name).write_text(self.program)
+        self.home = self.folder / "home"
+        self.home.mkdir()
+        self.record = self.folder / "record"
+
+    def install(self, *arguments, path=None):
+        environment = {"HOME": str(self.home), "RECORD": str(self.record), "PATH": path or "/usr/bin:/bin"}
+        return subprocess.run(
+            ["sh", str(self.unpacked / "install.sh"), *arguments], capture_output=True, text=True, env=environment
+        )
+
+    def recorded(self):
+        return self.record.read_text().splitlines() if self.record.exists() else []
+
+    def test_it_copies_the_programs_links_soyeht_and_registers_the_login_services(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        programs = self.home / ".local/lib/soyeht-next"
+        for name in package.SERVER_PROGRAMS:
+            self.assertTrue(os.access(programs / name, os.X_OK))
+        link = self.home / ".local/bin/soyeht"
+        self.assertEqual(os.readlink(link), "../lib/soyeht-next/soyeht")
+        self.assertEqual(
+            [line.split(" ", 1)[1] for line in self.recorded()],
+            ["version", f"service install --programs {programs}"],
+        )
+        self.assertEqual([p.name for p in programs.iterdir() if p.name.startswith(".")], [])
+
+    def test_no_service_registers_nothing_and_a_prefix_moves_everything(self):
+        prefix = self.folder / "opt"
+        self.assertEqual(self.install("--no-service", "--prefix", str(prefix)).returncode, 0)
+        self.assertTrue((prefix / "lib/soyeht-next/soyeht-engine").is_file())
+        self.assertEqual([line.split(" ", 1)[1] for line in self.recorded()], ["version"])
+        self.assertFalse((self.home / ".local").exists())
+
+    def test_a_second_run_replaces_the_programs(self):
+        self.install("--no-service")
+        (self.unpacked / "programs/soyeht-engine").write_text(self.program + "# new\n")
+        self.assertEqual(self.install("--no-service").returncode, 0)
+        self.assertIn("# new", (self.home / ".local/lib/soyeht-next/soyeht-engine").read_text())
+
+    def test_it_refuses_a_relative_prefix_an_unknown_option_and_a_bare_script(self):
+        for arguments in (("--prefix", "here"), ("--prefix",), ("--root",)):
+            self.assertEqual(self.install(*arguments).returncode, 1, arguments)
+        shutil.rmtree(self.unpacked / "programs")
+        self.assertIn("unpack the whole archive", self.install().stderr)
+        self.assertEqual(self.recorded(), [])
+
+    def test_a_program_that_does_not_start_stops_the_install_before_it_registers_anything(self):
+        (self.unpacked / "programs/soyeht").write_text("#!/bin/sh\nexit 127\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("do not run on this machine", result.stderr)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the lingering of an account is a systemd rule")
+    def test_an_account_that_cannot_linger_is_told_the_command_and_the_install_goes_on(self):
+        tools = self.folder / "tools"
+        tools.mkdir()
+        (tools / "loginctl").write_text('#!/bin/sh\n[ "$1" = show-user ] && echo Linger=no\n[ "$1" = enable-linger ] && exit 1\nexit 0\n')
+        (tools / "loginctl").chmod(0o755)
+        result = self.install(path=f"{tools}:/usr/bin:/bin")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('sudo loginctl enable-linger "$USER"', result.stderr)

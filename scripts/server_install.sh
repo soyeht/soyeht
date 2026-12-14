@@ -1,0 +1,85 @@
+#!/bin/sh
+# Installs the engine programs of Soyeht on a machine with no screen (contract 22, ADR 0121).
+#
+#   ./install.sh [--prefix DIR] [--no-service]
+#
+# It needs no root and no window. It copies the programs into DIR/lib/soyeht-next (default DIR:
+# ~/.local), links `soyeht` into DIR/bin, and registers the engine and the supervisor to start at
+# login (`soyeht service install`, ADR 0114). On Linux it also asks for the account to linger, so
+# that they keep running after the last logout; when the system wants an administrator for that, it
+# prints the one command to run and goes on. Run it again to upgrade: the programs are replaced
+# beside the old ones, and a running engine keeps the file it has until it is restarted.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+prefix="${HOME:?HOME is not set}/.local"
+register=yes
+
+fail() {
+    echo "soyeht install: $*" >&2
+    exit 1
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --prefix)
+        [ $# -ge 2 ] || fail "--prefix needs a folder"
+        prefix="$2"
+        shift 2
+        ;;
+    --no-service)
+        register=no
+        shift
+        ;;
+    -h | --help)
+        sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+    *) fail "unknown option $1 (see --help)" ;;
+    esac
+done
+
+case "$prefix" in
+/*) ;;
+*) fail "--prefix must be an absolute folder" ;;
+esac
+[ -d "$here/programs" ] || fail "no programs folder beside this script: unpack the whole archive"
+
+programs="$prefix/lib/soyeht-next"
+mkdir -p "$programs" "$prefix/bin"
+for source in "$here"/programs/*; do
+    name=$(basename "$source")
+    # Written under a name of its own and renamed over the old one, so a program that runs is
+    # never half replaced.
+    cp "$source" "$programs/.$name.new"
+    chmod 755 "$programs/.$name.new"
+    mv -f "$programs/.$name.new" "$programs/$name"
+done
+ln -sf "../lib/soyeht-next/soyeht" "$prefix/bin/soyeht"
+
+# The programs must start here (an older C library than the build's is the usual reason they do not).
+"$programs/soyeht" version >/dev/null || fail "the programs do not run on this machine"
+echo "Installed the programs in $programs and linked $prefix/bin/soyeht"
+
+if [ "$register" = yes ]; then
+    "$programs/soyeht" service install --programs "$programs" >/dev/null ||
+        fail "the login services were not registered; run '$prefix/bin/soyeht service install' in a login session of this account"
+    echo "Registered the engine and the supervisor to start at login, and started them."
+fi
+
+if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
+    user=$(id -un)
+    if ! loginctl show-user "$user" --property=Linger 2>/dev/null | grep -qx 'Linger=yes'; then
+        if ! loginctl enable-linger "$user" 2>/dev/null; then
+            echo "The programs stop when this account's last session ends. To keep them running, an" >&2
+            echo "administrator runs this once:" >&2
+            echo '    sudo loginctl enable-linger "$USER"' >&2
+        fi
+    fi
+fi
+
+case ":$PATH:" in
+*":$prefix/bin:"*) ;;
+*) echo "Note: $prefix/bin is not on this login's PATH; a client finds soyeht there anyway (soyeht connect)." ;;
+esac
+echo "Done. From the computer you work on, add this machine in Soyeht (docs/server.md)."

@@ -6,7 +6,8 @@ device). What is built: the wire fields of section 6, their generated types and 
 values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
 `contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
 the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
-and the bridge of section 4.1, `soyeht connect`. Nothing else of this contract is built yet; each section says which slice builds it, and section 9
+the bridge of section 4.1, `soyeht connect`, and the archive of the engine programs for a server
+(`docs/server.md`). Nothing else of this contract is built yet; each section says which slice builds it, and section 9
 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
