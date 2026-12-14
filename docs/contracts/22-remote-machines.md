@@ -461,6 +461,10 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 5. **An address of the machine's own is not the client's.** A link to `localhost` or a loopback
    address in a remote terminal or a remote agent's reply points at that machine. The client does
    not open it on its own computer; it says where the address is (`machineLocalAddress`).
+   The rule is `machines::remote_own_address`, and its cases are `contracts/vectors/own-address.json`,
+   which every client passes: the host is read after the credentials and before the port, `localhost`
+   and `*.localhost`, `127.0.0.0/8`, `0.0.0.0`, `::1` and `::ffff:127.0.0.1` are the machine's own,
+   and a host that only looks like one (a path, a query, `notlocalhost`) is not.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
@@ -484,6 +488,15 @@ word alone the client does none of these:
 5. **Start, change or update the client.** The update of the app is the app's own (contract 15).
 6. **Choose a credential.** Which token or key the client presents is decided by the saved machine
    (section 3), never by an id or a name the other side sends.
+
+Where each is proved in the Rust client (`apps/desktop/crates/soyeht-client/tests/`): 1 by
+`ssh_route.rs` (and the paired route's own hello carries no `web_host`); a web pane command that the
+person gives a remote machine is refused with `machineNoWebPane` before it is sent, and a refusal for
+the role (`forbidden_role`) is shown as `machineSignedAppOnly`, both in `remote_refusals.rs`; the
+avatar packages of this computer are kept for the local engine only (`remote_refusals.rs`: a remote
+engine's list of avatars cannot prune them); 2 for an address of the machine's own by
+`own-address.json`; 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+`hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine
 keeps what it keeps per local client (the focused workspace and pane) in the scope it gives every
