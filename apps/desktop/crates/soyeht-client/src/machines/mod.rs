@@ -4,6 +4,7 @@
 mod gate;
 mod greeting;
 mod registry;
+mod revoke;
 mod route_end;
 mod saved;
 mod set;

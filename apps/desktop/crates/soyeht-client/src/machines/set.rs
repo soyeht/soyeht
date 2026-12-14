@@ -3,19 +3,17 @@
 //! cursor and reconnect; the set only keeps the client's record of them and answers, before
 //! anything is said to an engine, which engine it is.
 
-use super::{Gate, Held, MachineId, Route, Saved, registry::Registry};
+use super::{Gate, Held, MachineId, Route, Saved, registry::Registry, revoke};
 use crate::{
     autostart::Autostart,
     engine::{CLIENT_NAME, Engine, Holder},
     event::Event,
     web_host::Host,
 };
-use soyeht_protocol::{DeviceRevokeParams, Request, client_policy};
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
 };
 
 /// One machine of the session: its engine handle and the events that engine alone produces. A
@@ -67,6 +65,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Removal {
     Removed,
+    /// This computer's own engine is not a machine that is removed: nothing was done.
+    NotRemovable,
     /// A paired machine that could not be asked to revoke this computer: the device stays in
     /// that machine's list until it is revoked there.
     StillListed,
@@ -144,12 +144,13 @@ impl Set {
 
     /// Forgets a machine: its engine is stopped and nothing is kept for it. A paired machine is
     /// first asked to revoke this computer's device (contract 22, section 5); one that cannot be
-    /// reached is forgotten all the same, and the answer says that this computer stays in that
+    /// reached, or that answers with an error, is forgotten all the same, and the answer says that this computer stays in that
     /// machine's list of devices (`machineRemoveStillListed`). It waits for the engine for no
-    /// longer than `machineProbeMs`, so it is not for the interface's own thread.
+    /// longer than `machineProbeMs`, so it is not for the interface's own thread. The local engine
+    /// is not a machine that is removed ([`Removal::NotRemovable`]).
     pub fn remove(&mut self, id: &MachineId) -> Removal {
         if id == &MachineId::local() {
-            return Removal::Removed;
+            return Removal::NotRemovable;
         }
         let revoked = self.revoke_own_device(id);
         if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
@@ -176,13 +177,7 @@ impl Set {
         let Some(Route::Paired { credential }) = route else {
             return true;
         };
-        let request = Request::DeviceRevoke(DeviceRevokeParams {
-            device_id: credential.device_id().to_owned(),
-            idempotency_key: uuid::Uuid::new_v4().to_string(),
-        });
-        let deadline = Duration::from_millis(client_policy::MACHINE_PROBE_MS);
-        self.machine(id)
-            .is_some_and(|machine| machine.engine.ask(&request, deadline).is_ok())
+        revoke::own_device(self.machine(id).map(|machine| &machine.engine), &credential)
     }
 
     /// The person confirms the machine that answered `answered` (`machineEngineChangedConfirm`):

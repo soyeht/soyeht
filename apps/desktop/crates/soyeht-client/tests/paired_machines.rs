@@ -22,7 +22,7 @@ mod session_support;
 #[path = "support/mod.rs"]
 mod support;
 use fake_engine::{FakeEngine, wait_for};
-use paired_engine::{DEVICE_ID, dead_credential, paired_engine};
+use paired_engine::{DEVICE_ID, Revoke, dead_credential, paired_engine, paired_engine_that};
 use session_support::{Session, local_answers_as, session};
 
 fn connected(session: &Session, id: &MachineId) {
@@ -129,5 +129,48 @@ fn a_paired_machine_that_cannot_be_reached_is_forgotten_and_still_listed_there()
     );
     assert_eq!(session.set.remove(&paired), Removal::StillListed);
     assert!(session.set.machine(&paired).is_none() && session.set.saved().is_empty());
+    session.finish();
+}
+
+/// Removes a paired machine whose engine ends a self-revocation as `revoke` says.
+fn removal_with(name: &str, revoke: Revoke) -> (Removal, serde_json::Value) {
+    let mut session = session(name, &[]);
+    let engine = paired_engine_that("mac", revoke);
+    let paired = session.set.add(
+        "mac",
+        Route::Paired {
+            credential: engine.credential,
+        },
+    );
+    connected(&session, &paired);
+    let removal = session.set.remove(&paired);
+    let revoke = engine.asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(session.set.saved().is_empty());
+    session.finish();
+    (removal, revoke)
+}
+
+#[test]
+fn an_engine_that_closes_before_it_answers_has_still_revoked_the_device() {
+    // The connection ends with the request written; the next `hello` is refused as `unauthorized`.
+    let (removal, revoke) = removal_with("paired-closes-first", Revoke::ClosesFirst);
+    assert_eq!(removal, Removal::Removed);
+    assert_eq!(revoke["params"]["deviceId"], DEVICE_ID);
+}
+
+#[test]
+fn an_engine_that_answers_with_an_error_leaves_the_device_listed() {
+    let (removal, _) = removal_with("paired-error", Revoke::Fails);
+    assert_eq!(removal, Removal::StillListed);
+}
+
+#[test]
+fn the_local_engine_is_not_a_machine_that_is_removed() {
+    let mut session = session("paired-local-removal", &[]);
+    assert_eq!(
+        session.set.remove(&MachineId::local()),
+        Removal::NotRemovable
+    );
+    assert!(session.set.machine(&MachineId::local()).is_some());
     session.finish();
 }
