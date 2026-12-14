@@ -1,11 +1,11 @@
 //! Web panes: the pages the window shows, kept in step with the panes the engine holds, and what
 //! the person asks of them (an address, back, forward, reload, a new pane).
 
-use super::Workbench;
+use super::{Workbench, machines};
 use crate::web_page::{Signal, WebRegistry};
 use gpui::{Context, Entity, Focusable};
 use soyeht_client::{Command, Event};
-use soyeht_protocol::{PaneMode, WebNavigationAction};
+use soyeht_protocol::{PaneMode, WebNavigationAction, client_policy::MACHINE_NO_WEB_PANE};
 use std::sync::Arc;
 
 impl Workbench {
@@ -156,6 +156,12 @@ impl Workbench {
         else {
             return;
         };
+        // A web pane is drawn by the app on the engine's machine (contract 22, section 7): none is
+        // asked of another machine.
+        if !self.machines.in_view_is_local() {
+            machines::limits::refuse(self, MACHINE_NO_WEB_PANE, cx);
+            return;
+        }
         let ticket = self.next_ticket();
         self.state.expect_open(ticket, &workspace_id);
         let open = Command::OpenWeb {

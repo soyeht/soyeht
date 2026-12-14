@@ -5,6 +5,9 @@
 //! such an id changes with it, as one piece, and a request is sent on the connection of the
 //! machine in view and on no other.
 
+pub(crate) mod form;
+pub(crate) mod limits;
+
 use super::Workbench;
 use crate::{
     destination::Destination,
@@ -108,6 +111,8 @@ pub(crate) struct Roster {
     clock: Clock,
     /// What reads the events of each machine into the window.
     listeners: HashMap<MachineId, Task<()>>,
+    /// The sheet that adds a machine, while it is open.
+    adding: Option<form::AddForm>,
 }
 
 /// One machine as the list of machines shows it.
@@ -136,6 +141,7 @@ impl Roster {
             parked,
             clock: Clock::starting(SystemTime::now()),
             listeners: HashMap::new(),
+            adding: None,
         }
     }
 
@@ -206,17 +212,38 @@ impl Roster {
 
 /// Starts reading the events of every machine of the roster into the window.
 pub(super) fn listen(window: &mut Workbench, cx: &mut Context<Workbench>) {
-    let machines: Vec<_> = window
+    let ids: Vec<_> = window
         .machines
         .set
         .machines()
         .iter()
-        .map(|machine| (machine.id.clone(), machine.events.clone()))
+        .map(|machine| machine.id.clone())
         .collect();
-    for (id, inbox) in machines {
-        let task = machine_task(id.clone(), inbox, cx);
-        window.machines.listeners.insert(id, task);
+    for id in ids {
+        attach(window, &id, cx);
     }
+}
+
+/// Starts reading the events of the machine `id`, which the set holds, into the window.
+fn attach(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    let Some(inbox) = window
+        .machines
+        .set
+        .machine(id)
+        .map(|machine| machine.events.clone())
+    else {
+        return;
+    };
+    window.machines.presences.entry(id.clone()).or_default();
+    if id != &MachineId::local() {
+        window
+            .machines
+            .parked
+            .entry(id.clone())
+            .or_insert_with(Parked::new);
+    }
+    let task = machine_task(id.clone(), inbox, cx);
+    window.machines.listeners.insert(id.clone(), task);
 }
 
 /// What the machine `id` told the window.
@@ -291,6 +318,17 @@ pub(crate) fn try_again(window: &mut Workbench, id: &MachineId, cx: &mut Context
     }
     if let Some(presence) = window.machines.presences.get_mut(id) {
         presence.trying_again();
+    }
+    cx.notify();
+}
+
+/// "Check again" beside the notice that the machine's programs stop at logout: asks the machine's
+/// engine how it runs now, and its answer updates what the list says.
+pub(crate) fn check_again(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    if let Some(machine) = window.machines.set.machine(id)
+        && let Err(failure) = machine.engine.send(Command::LoadSupervisor)
+    {
+        soyeht_platform::log::failure("desktop.machine_check_failed", &failure);
     }
     cx.notify();
 }

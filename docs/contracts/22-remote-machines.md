@@ -187,9 +187,8 @@ a character that hides text, or anything else outside the grammar is not a targe
 The client starts the `ssh` program of its system, never a library, so the person's SSH
 configuration, keys, agent, jump hosts and host keys are the ones they already use.
 
-- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `OpenSSH\ssh.exe` in the system directory the
-  system reports (slice F4 starts it there: until then the client finds none on Windows, and the
-  route ends as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
+- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `System32\OpenSSH\ssh.exe` in the system directory (`SystemRoot`, an absolute path; a
+  machine without that program ends the route as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
   path, taking only directories with an absolute path, so never the current directory. The program
   is started directly, with an argument list, and no shell on the client reads the target.
 - **The arguments**, in this order, with nothing else:
@@ -232,8 +231,8 @@ configuration, keys, agent, jump hosts and host keys are the ones they already u
   `ProxyJump` and `ProxyCommand`, `HostKeyAlias`, `StrictHostKeyChecking` and the known hosts files,
   `Compression`: they are how the person reaches and trusts the machine, which is the reason to use
   their `ssh`. The route needs OpenSSH 7.6 or later on the client, for `RemoteCommand`. The
-  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked by the
-  slice that starts it there (F4).
+  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked on a Windows machine
+  by hand until the client has a test there.
 - **The remote command** is the one text `bridgeCommand`:
 
   ```

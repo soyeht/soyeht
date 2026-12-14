@@ -3,7 +3,7 @@
 //! built from the events of that machine's own engine handle, in the order they happened, so the
 //! window shows it beside the machine's name without owning any rule of it.
 
-use super::{Held, Reason, RouteEnd, Target, scrub};
+use super::{Held, Reason, RouteEnd, Target, linger_command, scrub};
 use crate::event::Event;
 use soyeht_protocol::client_policy as policy;
 
@@ -42,6 +42,9 @@ pub struct Presence {
     /// What held the connection, until that same `Disconnected`.
     holding: Option<Held>,
     named: Option<Named>,
+    /// Whether the engine and what it holds go on after the last logout (`engine.status`): none
+    /// while the engine has not said, or has no answer for its system.
+    keeps_running: Option<bool>,
 }
 
 impl Presence {
@@ -52,6 +55,8 @@ impl Presence {
                 self.status = Status::Connected;
                 self.ending = None;
                 self.holding = None;
+                // Asked again at every connection: the answer of the last one is not this one's.
+                self.keeps_running = None;
             }
             Event::Starting => self.status = Status::Connecting,
             Event::RouteEnded(end) => self.ending = Some(end.clone()),
@@ -69,6 +74,10 @@ impl Presence {
                     user: machine.user.as_deref().map(scrub),
                 });
             }
+            Event::Supervisor {
+                keeps_running_after_logout,
+                ..
+            } => self.keeps_running = *keeps_running_after_logout,
             _ => {}
         }
     }
@@ -143,6 +152,20 @@ impl Presence {
             _ => None,
         }
     }
+
+    /// The warning that programs stop at the last logout and the command an administrator runs
+    /// once there, while the engine says it does not keep running (section 6).
+    pub fn linger(&self) -> Option<Linger> {
+        (self.is_connected() && self.keeps_running == Some(false)).then(|| Linger {
+            command: linger_command(self.named.as_ref().and_then(|named| named.user.as_deref())),
+        })
+    }
+}
+
+/// The warning that the machine's programs stop when its account logs out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Linger {
+    pub command: String,
 }
 
 #[cfg(test)]
@@ -219,6 +242,33 @@ mod tests {
         );
         lost(&mut presence, Reason::Refused);
         assert_eq!(presence.command(Some(&target)), None);
+    }
+
+    #[test]
+    fn the_linger_warning_names_the_account_of_the_engine_only_while_it_says_it_stops() {
+        let mut presence = Presence::default();
+        presence.apply(&Event::Connected(Snapshot::default()));
+        presence.apply(&machine("gpu\u{202e}box", Some("ana")));
+        assert_eq!(
+            presence.named().map(|named| named.name.as_str()),
+            Some("gpubox")
+        );
+        let says = |keeps| Event::Supervisor {
+            connected: true,
+            keeps_running_after_logout: keeps,
+        };
+        presence.apply(&says(Some(true)));
+        assert_eq!(presence.linger(), None);
+        presence.apply(&says(Some(false)));
+        let command = presence.linger().map(|linger| linger.command);
+        assert_eq!(
+            command.as_deref(),
+            Some("sudo loginctl enable-linger -- ana")
+        );
+        // The next connection has not been asked yet.
+        presence.apply(&Event::Disconnected("ended".into()));
+        presence.apply(&Event::Connected(Snapshot::default()));
+        assert_eq!(presence.linger(), None);
     }
 
     #[test]

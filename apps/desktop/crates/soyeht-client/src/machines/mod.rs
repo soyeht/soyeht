@@ -15,8 +15,8 @@ mod wake;
 
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
-pub use names::scrub;
-pub use presence::{Named, Presence, Status};
+pub use names::{is_local_address, linger_command, scrub};
+pub use presence::{Linger, Named, Presence, Status};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
 pub use set::{Machine, Set};

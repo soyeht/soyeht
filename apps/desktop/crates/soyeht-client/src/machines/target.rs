@@ -81,6 +81,12 @@ impl Target {
         format!("ssh{port} {}", self.destination())
     }
 
+    /// Whether `user` is a user of the target's grammar: what may be put in a command the person
+    /// runs as an administrator.
+    pub fn is_user(user: &str) -> bool {
+        is_user(user)
+    }
+
     /// The text the person typed, as the saved machine keeps it: `[user@]host[:port]`.
     pub fn text(&self) -> String {
         let host = if self.host.contains(':') {

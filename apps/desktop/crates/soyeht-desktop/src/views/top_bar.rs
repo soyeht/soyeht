@@ -18,7 +18,7 @@ use crate::{
     rename::RenameTarget,
     shortcuts,
     theme::{Palette, desktop, elevation, glyph, layout, pane_interior, radius, space, type_scale},
-    workbench::Workbench,
+    workbench::{Workbench, machines},
 };
 use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
@@ -481,11 +481,17 @@ impl Workbench {
             cx,
             Workbench::open_start,
         );
+        let machine = menus::on_pick(
+            menus::item(palette, "add-machine", "Add a machine\u{2026}", false),
+            cx,
+            machines::form::open,
+        );
         let mut rows = vec![
             menus::heading(palette, "Start").into_any_element(),
             start,
             menus::heading(palette, "Open a workspace").into_any_element(),
             folder,
+            machine,
         ];
         let recent = menus::folder_rows(
             ("recent-folder", ""),

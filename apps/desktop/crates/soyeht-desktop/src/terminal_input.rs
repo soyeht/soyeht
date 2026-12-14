@@ -276,7 +276,7 @@ impl Workbench {
     /// there, so that the click is an ordinary one.
     fn open_link(&mut self, pane_id: &str, link: &Link, cx: &mut Context<Self>) -> bool {
         let Some(reference) = &link.file else {
-            cx.open_url(&link.url);
+            crate::workbench::machines::limits::open_address(self, &link.url, cx);
             return true;
         };
         let Some(files) = self.terminal_files(pane_id, cx) else {

@@ -22,6 +22,8 @@ fn unavailable_message(error: &Error) -> String {
     }
 }
 
+use soyeht_protocol::client_policy::MACHINE_NO_WEB_PANE;
+
 impl Workbench {
     pub(super) fn web_body(
         &mut self,
@@ -30,6 +32,9 @@ impl Workbench {
         context: &mut Context<Self>,
     ) -> AnyElement {
         let (palette, cx) = (colors, context);
+        if !self.machines.in_view_is_local() {
+            return super::pane::notice_body(palette, MACHINE_NO_WEB_PANE);
+        }
         let Some(registry) = self.web.clone() else {
             return super::pane::notice_body(palette, &super::ui::not_available("Web panes"));
         };

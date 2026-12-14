@@ -2,7 +2,7 @@
 //! folder already has or a new one. The rules (its name, the workspace it reuses) are
 //! `soyeht_client::state::FolderOpening`, the ones the Mac applies to a folder chosen for a pane.
 
-use crate::workbench::Workbench;
+use crate::workbench::{Workbench, machines::limits};
 use gpui::{Context, PathPromptOptions, Window, actions};
 use soyeht_client::state::problem::kind;
 use soyeht_client::{Command, Connection, state::FolderOpening};
@@ -55,6 +55,16 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.menus.close();
+        // The platform's picker lists this computer's folders, and a path is a path on the engine's
+        // machine (contract 22, section 7): the folders of another machine are not chosen with it.
+        if !self.machines.in_view_is_local() {
+            limits::refuse(
+                self,
+                "Choosing a folder on another machine is not available in this window yet.",
+                cx,
+            );
+            return;
+        }
         if !self.require_connection(cx) {
             return;
         }

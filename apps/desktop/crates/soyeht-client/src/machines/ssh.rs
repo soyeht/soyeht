@@ -50,7 +50,8 @@ impl RouteEnd {
 
 /// The `ssh` program of this system (section 4.3), or none when there is none to start. On
 /// macOS it is `/usr/bin/ssh`; on Linux the first executable `ssh` in a directory of the search
-/// path that has an absolute path, never the current directory. Windows starts it in slice F4.
+/// path that has an absolute path, never the current directory. On Windows it is
+/// `System32\OpenSSH\ssh.exe` in the system directory.
 pub fn program() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -66,7 +67,12 @@ pub fn program() -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        None
+        // The OpenSSH client that ships with the system, in the system directory (`SystemRoot`):
+        // never one found on the search path, which may be a program of a folder the person does
+        // not own.
+        let root = PathBuf::from(std::env::var_os("SystemRoot")?);
+        let path = root.join("System32").join("OpenSSH").join("ssh.exe");
+        (root.is_absolute() && path.is_file()).then_some(path)
     }
 }
 

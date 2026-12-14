@@ -20,7 +20,9 @@ use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, px, rgb,
 };
-use soyeht_protocol::client_policy::{MACHINE_ENGINE_CHANGED_CONFIRM, TRY_AGAIN};
+use soyeht_protocol::client_policy::{
+    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, TRY_AGAIN,
+};
 
 /// The button that names the machine in view and opens the list of machines. A window with no
 /// machine but this computer looks as it always did: it has none.
@@ -127,6 +129,38 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
             machines::try_again(this, &machine, cx)
         };
         notes.push(pick(palette, "again", row, TRY_AGAIN, false, cx, again));
+    }
+    if let Some(linger) = row.presence.linger() {
+        notes.push(menus::note(palette, MACHINE_LINGER_WARNING).into_any_element());
+        notes.push(command_line(palette, &linger.command).into_any_element());
+        let machine = row.id.clone();
+        let check = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            machines::check_again(this, &machine, cx)
+        };
+        notes.push(pick(
+            palette,
+            "linger",
+            row,
+            "Check again",
+            false,
+            cx,
+            check,
+        ));
+    }
+    if row.target.is_some() {
+        let machine = row.id.clone();
+        let remove = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            machines::form::remove(this, &machine, cx)
+        };
+        notes.push(pick(
+            palette,
+            "remove",
+            row,
+            "Remove this machine",
+            false,
+            cx,
+            remove,
+        ));
     }
     if row.presence.changed_to().is_some() {
         let machine = row.id.clone();
