@@ -240,7 +240,7 @@ notarization with a banner, and writes to `dist/ad-hoc/` so it cannot be taken f
 `--release` fails unless all three variables are set; `--reuse-build` skips the two compiles of an
 earlier run. The run ends with checks that open nothing: `codesign --verify --deep --strict`, the
 identifier, team and runtime flag of every program, the entitlements (exactly
-`com.apple.security.device.audio-input` on the app, none on a program), `lipo -archs`, the bundle's
+`com.apple.security.device.audio-input` on the app, none on a program except `cs.disable-library-validation` on `soyeht-avatar-build`, ADR 0120), `lipo -archs`, the bundle's
 version, a read-only `hdiutil attach -nobrowse` of the image, and `spctl --assess` of the app and
 the image (an ad-hoc build is rejected there, as it should be). The script's exit status is
 non-zero when any check found a problem.

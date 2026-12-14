@@ -257,6 +257,18 @@ hdiutil detach "$MOUNT"
 `collect` repeats the signing, staple and Gatekeeper checks, so an image that fails any of them is
 never put in the release.
 
+A dry run of everything but the notarization needs only the first two variables, with no notary
+variable: `uv run python scripts/package_mac.py` then builds, signs (hardened runtime, secure
+timestamp, the entitlements of ADR 0120) and wraps the image under `dist/`, prints that the build is
+not notarized and runs every check. `spctl` then accepts the app as it stands on disk and rejects the image with
+`source=Unnotarized Developer ID`, which is the one thing the notarization changes. When the agreement and the credentials are in place, the same command with
+`--release` and the notary variable (or key) notarizes and staples; `--reuse-build` skips the two
+compiles when the programs and the app of an earlier run are still in this checkout. To see the
+engine attest the app without opening it, start the bundled `soyeht-ptyd` and `soyeht-engine` with
+`--data-dir` pointing at a scratch folder (and a scratch `HOME`), and send `device.pair.start`: a
+program of another identity is refused with `forbidden_role` and a program signed with the app's
+identifier and team is answered with a pairing code.
+
 ### The iPhone and iPad app
 
 The app is delivered through the App Store, not through the GitHub release, so `release_flow.py` does

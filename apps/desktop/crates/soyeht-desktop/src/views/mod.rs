@@ -24,6 +24,7 @@ mod login_start;
 mod loop_panel;
 mod markdown;
 pub(crate) use markdown::Replies;
+mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;
 pub(crate) mod menus;
