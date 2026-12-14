@@ -47,15 +47,21 @@ import Testing
     #expect(try !chord("n", [.command, .shift]).isPaneArrowChord)
   }
 
-  @MainActor @Test func aComposerThatHoldsTextKeepsTheArrowsAndAnEmptyOneGivesThemToThePanes()
-    throws
-  {
+  /// A window whose text view has the keyboard.
+  @MainActor private func windowWithTextInFront() -> (NSWindow, NSTextView) {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
       backing: .buffered, defer: true)
     let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
     window.contentView = text
-    #expect(window.makeFirstResponder(text))
+    window.makeFirstResponder(text)
+    return (window, text)
+  }
+
+  @MainActor @Test func aComposerThatHoldsTextKeepsTheArrowsAndAnEmptyOneGivesThemToThePanes()
+    throws
+  {
+    let (window, text) = windowWithTextInFront()
     let left = try chord("\u{F702}", [.command, .shift])
     #expect(!NSApplication.textKeepsPaneArrow(left, in: window), "empty: the arrows are the panes'")
     text.string = "one two"
@@ -67,13 +73,8 @@ import Testing
   }
 
   @MainActor @Test func redoIsATextsAndAnEmptyUndoStackLeavesTheKeyToZoom() {
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
-      backing: .buffered, defer: true)
-    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+    let (window, text) = windowWithTextInFront()
     text.allowsUndo = true
-    window.contentView = text
-    #expect(window.makeFirstResponder(text))
     #expect(!NSApplication.redo(in: window), "nothing was undone")
     let manager = text.undoManager
     manager?.groupsByEvent = false
