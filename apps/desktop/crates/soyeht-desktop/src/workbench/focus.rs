@@ -41,13 +41,22 @@ impl Workbench {
         !self.sheet_is_modal() && self.arrangement_editable()
     }
 
-    pub(super) fn split_focused(&mut self, axis: Axis, cx: &mut Context<Self>) {
+    /// Runs `act` on the focused pane, when the pane keys act.
+    fn on_focused_pane(
+        &mut self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Self, &str, &mut Context<Self>),
+    ) {
         if !self.pane_keys_enabled() {
             return;
         }
         if let Some(pane_id) = self.focused_pane_id() {
-            self.split_pane(&pane_id, axis, cx);
+            act(self, &pane_id, cx);
         }
+    }
+
+    pub(super) fn split_focused(&mut self, axis: Axis, cx: &mut Context<Self>) {
+        self.on_focused_pane(cx, |this, pane_id, cx| this.split_pane(pane_id, axis, cx));
     }
 
     pub(super) fn move_focus(&mut self, step: Move, window: &mut Window, cx: &mut Context<Self>) {
@@ -91,12 +100,7 @@ impl Workbench {
     }
 
     pub(super) fn close_focused(&mut self, cx: &mut Context<Self>) {
-        if !self.pane_keys_enabled() {
-            return;
-        }
-        if let Some(pane_id) = self.focused_pane_id() {
-            self.request_close_pane(&pane_id, cx);
-        }
+        self.on_focused_pane(cx, |this, pane_id, cx| this.request_close_pane(pane_id, cx));
     }
 
     /// Moves keyboard focus to where `pane_id` takes its input: the composer of an agent, the
