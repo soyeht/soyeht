@@ -335,6 +335,16 @@ mod tests {
             .collect()
     }
 
+    /// Two workspaces whose races have the same task numbers, and the person keeping the first
+    /// pane of workspace a's race.
+    fn kept_in_a() -> State {
+        let mut state = State::default();
+        state.tasks = [raced("a", "p"), raced("b", "q")].concat();
+        let plan = state.race_keep_plan("p1").unwrap();
+        state.keep_race(&plan);
+        state
+    }
+
     fn cancelled(workspace: &str, task_id: &str) -> Task {
         task(
             &json!({"workspaceId": workspace, "taskId": task_id, "state": "cancelled",
@@ -344,10 +354,7 @@ mod tests {
 
     #[test]
     fn a_cancel_that_failed_closes_no_pane_when_the_same_task_number_is_cancelled_elsewhere() {
-        let mut state = State::default();
-        state.tasks = [raced("a", "p"), raced("b", "q")].concat();
-        let plan = state.race_keep_plan("p1").unwrap();
-        state.keep_race(&plan);
+        let mut state = kept_in_a();
         // The engine refused: the pane stays and nothing remembers it.
         state.apply(crate::event::Event::TaskMoveFailed {
             workspace_id: "a".into(),
@@ -360,10 +367,7 @@ mod tests {
 
     #[test]
     fn a_race_task_of_another_workspace_with_the_same_number_does_not_close_the_pane() {
-        let mut state = State::default();
-        state.tasks = [raced("a", "p"), raced("b", "q")].concat();
-        let plan = state.race_keep_plan("p1").unwrap();
-        state.keep_race(&plan);
+        let mut state = kept_in_a();
         assert!(state.race_closes(&cancelled("b", "WS-2")).is_empty());
         assert_eq!(
             state.race_closes(&cancelled("a", "WS-2")),
