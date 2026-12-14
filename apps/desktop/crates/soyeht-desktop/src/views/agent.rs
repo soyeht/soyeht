@@ -4,7 +4,7 @@
 
 use super::{
     attachments::sent_chips,
-    avatar::avatar_strip,
+    avatar::{avatar_strip, transcript_floor},
     cards::{Role, Windowing, button, caption},
     copy_button::copyable,
     markdown::{Opens, Replies},
@@ -128,10 +128,12 @@ impl Workbench {
             cx.notify();
         }
         let dropped = pane.pane_id.clone();
+        let strip = avatar_strip(self, &pane.pane_id, palette, cx).unwrap_or_default();
+        let floor = transcript_floor(&strip);
         column()
             .flex_1()
             .min_h_0()
-            .children(avatar_strip(self, &pane.pane_id, palette, cx))
+            .children(strip)
             // Files dropped anywhere on the conversation attach to the composer, and the pane
             // shows it will take them with an accent border, as the Mac's does.
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
@@ -147,7 +149,7 @@ impl Workbench {
                 div()
                     .id(id("transcript", &pane.pane_id))
                     .flex_1()
-                    .min_h_0()
+                    .min_h(floor)
                     .pane_scroll_y()
                     .track_scroll(&scroll)
                     .px(px(pane_interior::CARD_PADDING))
