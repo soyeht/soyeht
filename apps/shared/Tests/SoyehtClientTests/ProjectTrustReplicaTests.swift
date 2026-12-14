@@ -183,36 +183,31 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
   #expect(Set(keys).count == 2)
 }
 
-@MainActor @Test func aFailedAnswerShowsThePolicyTextAndDoesNotAskAgain() async {
-  let client = EngineClient(socket: "/tmp/project-trust-refused.sock")
+/// A client whose engine fails the answer to "Trust this folder?" with `failure`, after the
+/// answer was given: what the person is told, and whether the question stays off.
+@MainActor private func refusedAnswer(_ failure: ClientFailure) async -> EngineClient {
+  let socket = "/tmp/project-trust-refused-\(UUID().uuidString.prefix(8)).sock"
+  let client = EngineClient(socket: socket)
   client.projectTrust.load([entry("a", .undecided)])
-  client.requestStub = { _, _ in
-    throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "database is locked")
-  }
-
+  client.requestStub = { _, _ in throw failure }
   let accepted = await client.setProjectTrust(workspaceId: "a", to: .trusted)
-
   #expect(!accepted)
-  #expect(client.problem == ClientPolicy.projectTrustFailed)
   #expect(client.projectTrust.trust(for: "a") == .undecided)
   #expect(!client.projectTrust.needsDecision("a"))
+  return client
 }
 
-@MainActor @Test func aRefusedRoleSaysWhyInTheEnginesWordsAndDoesNotAskAgain() async {
+@MainActor @Test func aFailedAnswerShowsThePolicyText() async {
+  let client = await refusedAnswer(
+    .remote(ErrorKind.internal_error.rawValue, "database is locked"))
+  #expect(client.problem == ClientPolicy.projectTrustFailed)
+}
+
+@MainActor @Test func aRefusedRoleSaysWhyInTheEnginesWords() async {
   let words =
     "This engine does not carry the Soyeht signature, so it cannot tell the Soyeht app from other programs and takes no trust answer; install the signed engine (docs/dev-local.md)"
-  let client = EngineClient(socket: "/tmp/project-trust-role.sock")
-  client.projectTrust.load([entry("a", .undecided)])
-  client.requestStub = { _, _ in
-    throw ClientFailure.remote(ErrorKind.forbidden_role.rawValue, words)
-  }
-
-  let accepted = await client.setProjectTrust(workspaceId: "a", to: .trusted)
-
-  #expect(!accepted)
+  let client = await refusedAnswer(.remote(ErrorKind.forbidden_role.rawValue, words))
   #expect(client.problem == words)
-  #expect(client.projectTrust.trust(for: "a") == .undecided)
-  #expect(!client.projectTrust.needsDecision("a"))
 }
 
 @Test func theSheetSaysWhatTheClientPolicySays() {

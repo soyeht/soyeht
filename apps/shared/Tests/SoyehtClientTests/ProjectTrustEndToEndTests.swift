@@ -43,24 +43,18 @@
     // The app starts over: a new client, with no memory of what was put off or answered.
     first.stop()
     relaunched.start()
-    try await until { relaunched.connected && relaunched.workspaces.count == ids.count }
-    try await until { ids.allSatisfy { relaunched.projectTrust.trust(for: $0) != nil } }
-    expectRemembered(relaunched, ids)
+    try await expectRemembered(relaunched, ids)
 
     // The engine starts over, with the same data directory: the client reconnects and is told again.
     fixture.engine?.terminate()
     fixture.engine?.waitUntilExit()
     try await until { !relaunched.connected }
     fixture.engine = try fixture.launch(fixture.engineProgram)
-    try await until { relaunched.connected && relaunched.workspaces.count == ids.count }
-    try await until { ids.allSatisfy { relaunched.projectTrust.trust(for: $0) != nil } }
-    expectRemembered(relaunched, ids)
+    try await expectRemembered(relaunched, ids)
 
     // A third client, as a second window or a phone would be, reads the same answers.
     another.start()
-    try await until { another.connected && another.workspaces.count == ids.count }
-    try await until { ids.allSatisfy { another.projectTrust.trust(for: $0) != nil } }
-    expectRemembered(another, ids)
+    try await expectRemembered(another, ids)
 
     // Another workspace over a folder that was trusted shares the answer and asks nothing.
     let again = try await another.createWorkspace(path: folders[0], name: "Again")
@@ -69,9 +63,12 @@
     #expect(!another.projectTrust.needsDecision(again.workspaceId))
   }
 
-  /// The three answers as the first client left them: trusted, kept restricted, and never answered,
-  /// which is asked about again and is never trusted by what its neighbours said.
-  @MainActor private func expectRemembered(_ client: EngineClient, _ ids: [String]) {
+  /// Waits for the client to be connected and told the answers, then expects the three of them as
+  /// the first client left them: trusted, kept restricted, and never answered, which is asked about
+  /// again and is never trusted by what its neighbours said.
+  @MainActor private func expectRemembered(_ client: EngineClient, _ ids: [String]) async throws {
+    try await until { client.connected && client.workspaces.count == ids.count }
+    try await until { ids.allSatisfy { client.projectTrust.trust(for: $0) != nil } }
     #expect(client.projectTrust.trust(for: ids[0]) == .trusted)
     #expect(client.projectTrust.trust(for: ids[1]) == .restricted)
     #expect(client.projectTrust.trust(for: ids[2]) == .undecided)
