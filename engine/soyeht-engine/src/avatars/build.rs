@@ -232,6 +232,7 @@ fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
                 provider,
                 endpoint,
                 model,
+                takes_seed: Default::default(),
             };
             (out, Some(job))
         }
@@ -313,9 +314,9 @@ fn run(
     avatar_id: &str,
     posts: &crate::offload::Posts,
 ) -> Finished {
-    // The package of an earlier build goes at once: the state says `building`, and a build that
-    // fails leaves none. So does the folder an earlier build left when the engine stopped.
-    remove(&directory.join(PACKAGE));
+    // The folder an earlier build left when the engine stopped goes at once. The package of an
+    // earlier build goes when the job knows it can run (the models are installed): the state says
+    // `building`, and a build that fails leaves none.
     sweep(directory);
     remove(&job.progress_file);
     let posted = std::sync::atomic::AtomicU32::new(0);
@@ -340,7 +341,9 @@ fn run(
     };
     // The frames are made first when the build asked for them, and are not kept: they are only what
     // the package is built from.
-    let outcome = retry::produce(builder, job, made, &post);
+    let outcome = retry::produce(builder, job, made, &post, &|| {
+        remove(&directory.join(PACKAGE))
+    });
     if made.is_some() {
         remove(&job.frames);
     }
