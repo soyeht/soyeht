@@ -94,6 +94,53 @@
       client.stop()
     }
 
+    @Test func aHeldRouteIsDialledByTryAgainAloneAndByOneLoop() async throws {
+      let (client, launcher) = client({
+        ScriptedPipe(standardError: "ana@gpu-box: Permission denied (publickey).", status: 255)
+      })
+      client.start()
+      #expect(await settles(within: 3000) { client.routeProblem != nil })
+      // Stopping and starting a held route does not dial it, and it stays held.
+      client.stop()
+      client.start()
+      try await Task.sleep(for: .milliseconds(300))
+      #expect(launcher.launches.count == 1)
+      #expect(client.routeProblem != nil)
+      client.retry()
+      #expect(await settles(within: 3000) { launcher.launches.count == 2 })
+      #expect(await settles(within: 3000) { client.routeProblem != nil })
+      try await Task.sleep(for: .milliseconds(300))
+      #expect(launcher.launches.count == 2)
+      client.stop()
+    }
+
+    @Test func aHelloOfAnotherVersionEndsTheRouteAndWaitsForThePerson() async throws {
+      let pipe = ScriptedPipe(
+        output: [Greeting.line + (try Greeting.challenge(engineId: "e1"))], ends: false)
+      let (client, launcher) = client({ pipe })
+      client.start()
+      #expect(await settles(within: 3000) { !pipe.written.isEmpty })
+      let hello = try #require(try Greeting.messages(in: pipe.written).first)
+      #expect(hello["method"].string == RequestMethod.hello.rawValue)
+      let refusal = JsonValue.object([
+        "jsonrpc": .string("2.0"), "id": hello["id"],
+        "error": .object([
+          "code": .integer(-32000), "message": .string("later"),
+          "data": .object(["kind": .string(ErrorKind.protocol_version_unsupported.rawValue)]),
+        ]),
+      ])
+      pipe.push(try Frame(kind: FrameKind.json, payload: JSONEncoder().encode(refusal)).encode())
+      #expect(await settles(within: 3000) { client.routeProblem != nil })
+      #expect(client.connectionText.hasPrefix(ClientPolicy.machineVersion))
+      if case .route(.version, _)? = client.routeProblem {
+      } else {
+        Issue.record("not held as version")
+      }
+      try await Task.sleep(for: .milliseconds(300))
+      #expect(launcher.launches.count == 1)
+      client.stop()
+    }
+
     @Test func aLostLineIsDialledAgainByTheTimerAndAtOnceWhenTheSystemWakes() async throws {
       let (client, launcher) = client({ ScriptedPipe(status: 255) })
       client.start()

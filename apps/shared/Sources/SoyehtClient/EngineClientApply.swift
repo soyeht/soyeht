@@ -137,8 +137,16 @@ extension EngineClient {
 
   /// Applies the owner's verdict on the engine id the engine claimed in `auth.challenge`.
   func admit(claim params: JsonValue) throws {
-    guard let engineId = params["engineId"].string else { throw ClientFailure.invalidFrame }
-    try admit(engineId: engineId)
+    try admit(engineId: params.decoded(AuthChallengeEvent.self).engineId)
+  }
+
+  /// A `hello` that an engine of another version refuses ends an `ssh` route with the reason
+  /// `version`, which waits for the person (contract 22, section 4.5): it would be refused again.
+  func routeFailure(_ error: Error) -> Error {
+    guard route == .ssh, case ClientFailure.remote(let kind, _, _) = error,
+      kind == ErrorKind.protocol_version_unsupported.rawValue
+    else { return error }
+    return ClientFailure.route(.version, kind: kind)
   }
 
   func admit(engineId: String) throws {
@@ -167,6 +175,7 @@ extension EngineClient {
   public func retry() {
     guard routeProblem != nil else { return }
     routeProblem = nil
+    lifecycle?.cancel()
     lifecycle = nil
     start()
   }
@@ -189,10 +198,14 @@ extension EngineClient {
         _ = try await self.request(
           ReconnectBackoff.liveProbe.method, .object([:]), timeoutSeconds: probe.seconds,
           lane: .priority)
-      } catch {
+      } catch ClientFailure.requestTimeout {
+        // Only an answer that does not come ends the line; an error the engine sent is an answer.
         guard self.connected, self.connectionRevision == revision else { return }
         self.wakeRequested = true
         self.wire?.close()
+      } catch {
+        // The engine answered, with an error or a lost line the connection loop already handles:
+        // the line is not silent, so there is nothing to end.
       }
     }
   }
