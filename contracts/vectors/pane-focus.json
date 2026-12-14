@@ -1,0 +1,247 @@
+{
+  "description": "Where the pane keys move the focus: among the panes of a board that lie wholly on the side of the focused one the key points to, the nearest; a pane that shares part of the focused pane's extent is preferred to one that lies only diagonally, and the one that shares most of it wins a tie. Shared by the Mac and iPad (PaneBoard.neighbor) and the desktop client (soyeht_client::layout::focus). A rectangle is in the board's coordinates, y growing downward.",
+  "neighbor": [
+    {
+      "name": "side by side",
+      "regions": [
+        {
+          "paneId": "a",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        },
+        {
+          "paneId": "b",
+          "x": 100,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        }
+      ],
+      "moves": [
+        {
+          "from": "a",
+          "toward": "right",
+          "expected": "b"
+        },
+        {
+          "from": "b",
+          "toward": "left",
+          "expected": "a"
+        },
+        {
+          "from": "a",
+          "toward": "left",
+          "expected": null
+        },
+        {
+          "from": "a",
+          "toward": "up",
+          "expected": null
+        },
+        {
+          "from": "a",
+          "toward": "down",
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "a tall pane beside two stacked ones",
+      "regions": [
+        {
+          "paneId": "a",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 200
+        },
+        {
+          "paneId": "b",
+          "x": 100,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        },
+        {
+          "paneId": "c",
+          "x": 100,
+          "y": 100,
+          "width": 100,
+          "height": 100
+        }
+      ],
+      "moves": [
+        {
+          "from": "a",
+          "toward": "right",
+          "expected": "b"
+        },
+        {
+          "from": "c",
+          "toward": "left",
+          "expected": "a"
+        },
+        {
+          "from": "b",
+          "toward": "down",
+          "expected": "c"
+        },
+        {
+          "from": "c",
+          "toward": "up",
+          "expected": "b"
+        },
+        {
+          "from": "b",
+          "toward": "up",
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "a pane that only lies diagonally is still reached",
+      "regions": [
+        {
+          "paneId": "a",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        },
+        {
+          "paneId": "b",
+          "x": 200,
+          "y": 200,
+          "width": 100,
+          "height": 100
+        }
+      ],
+      "moves": [
+        {
+          "from": "a",
+          "toward": "right",
+          "expected": "b"
+        },
+        {
+          "from": "a",
+          "toward": "down",
+          "expected": "b"
+        },
+        {
+          "from": "b",
+          "toward": "left",
+          "expected": "a"
+        },
+        {
+          "from": "b",
+          "toward": "up",
+          "expected": "a"
+        }
+      ]
+    },
+    {
+      "name": "the nearest pane wins",
+      "regions": [
+        {
+          "paneId": "a",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        },
+        {
+          "paneId": "b",
+          "x": 100,
+          "y": 0,
+          "width": 50,
+          "height": 100
+        },
+        {
+          "paneId": "c",
+          "x": 200,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        }
+      ],
+      "moves": [
+        {
+          "from": "a",
+          "toward": "right",
+          "expected": "b"
+        },
+        {
+          "from": "c",
+          "toward": "left",
+          "expected": "b"
+        }
+      ]
+    },
+    {
+      "name": "the pane that shares most of the extent wins a tie",
+      "regions": [
+        {
+          "paneId": "a",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        },
+        {
+          "paneId": "b",
+          "x": 100,
+          "y": 0,
+          "width": 100,
+          "height": 30
+        },
+        {
+          "paneId": "c",
+          "x": 100,
+          "y": 30,
+          "width": 100,
+          "height": 70
+        }
+      ],
+      "moves": [
+        {
+          "from": "a",
+          "toward": "right",
+          "expected": "c"
+        },
+        {
+          "from": "b",
+          "toward": "left",
+          "expected": "a"
+        }
+      ]
+    },
+    {
+      "name": "a pane the board does not have has no neighbor",
+      "regions": [
+        {
+          "paneId": "a",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        },
+        {
+          "paneId": "b",
+          "x": 100,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        }
+      ],
+      "moves": [
+        {
+          "from": "gone",
+          "toward": "right",
+          "expected": null
+        }
+      ]
+    }
+  ]
+}

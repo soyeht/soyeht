@@ -26,6 +26,27 @@ class ClientPolicyTests(unittest.TestCase):
         )
         self.assertIn('"requestTimeoutMs"', outputs[TS_OUTPUT])
 
+    def test_every_pane_action_has_one_key_and_the_clients_get_it(self):
+        outputs = render_client_policy(SCHEMA, HEADER)
+        shortcuts = SCHEMA["x-clientPolicy"]["paneShortcuts"]
+        self.assertIn("pub enum PaneShortcut", outputs[RUST_OUTPUT])
+        self.assertIn("public enum PaneShortcut", outputs[SWIFT_OUTPUT])
+        self.assertIn('case .splitRight: "|"', outputs[SWIFT_OUTPUT])
+        self.assertEqual(shortcuts["splitDown"]["key"], "-")
+        for bad in (
+            lambda s: s.pop("closePane"),
+            lambda s: s["newPane"].update(key="w"),
+            lambda s: s["newPane"].update(key="N"),
+            lambda s: s["newPane"].update(key="nn"),
+            lambda s: s["splitRight"].update(typed="\\"),
+            lambda s: s["newPane"].update(label=" "),
+            lambda s: s["newPane"].update(extra=1),
+        ):
+            changed = copy.deepcopy(SCHEMA["x-clientPolicy"])
+            bad(changed["paneShortcuts"])
+            with self.assertRaises(ValueError):
+                validate(changed, SCHEMA)
+
     def test_a_debug_build_name_is_the_release_name_and_dev(self):
         names = SCHEMA["x-clientPolicy"]["clientName"]
         self.assertEqual(names["macDev"], "mac-dev")
