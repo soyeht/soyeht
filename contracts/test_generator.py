@@ -456,6 +456,7 @@ class SchemaTests(unittest.TestCase):
             ],
             "avatarImageEndpointChars": [
                 ("AvatarImageProvider", "endpoint"),
+                ("AvatarFramesGenerateParams", "endpoint"),
                 ("AvatarProviderKeySetParams", "endpoint"),
                 ("AvatarProviderKeyClearParams", "endpoint"),
             ],

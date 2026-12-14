@@ -385,11 +385,18 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
 - **Checked before the first picture.** The engine reads the face models (section 9, off the Core lock, in the job)
   before it asks the provider for anything, so that a person is not made to wait for sixteen pictures and then told the
   build cannot run: a model that is not installed fails the job at once with `model_missing`, one that cannot be
-  installed here with its reason (`unsupported`), and a status that cannot be read with the kind of why.
-- **One deadline for the whole job: two hours.** The pictures, the pictures made again and the builds together may take
-  two hours from the start of the job. Each program also has its own deadline (twenty minutes for a picture, ten for a
-  build), and none runs past the end of the job: a program that would is ended there, and a job whose time is over
-  starts none. It fails with `timed_out`, like an edit that took too long.
+  installed here with its reason (`unsupported`), and a status that cannot be read with the kind of why. The package of
+  an earlier build is not touched until this check has passed: a job that is refused leaves it.
+- **One deadline for the whole job, made of the deadlines of its parts.** A picture has twenty minutes (the slowest
+  provider of the catalogue takes fifteen, and a catalogue entry may not take longer), a build ten, and the job has
+  `(F + 6) x 20 + (1 + 6) x 10` minutes, with `F` the most frames a frame spec may list (24; a list with more is not
+  the frames): a picture of each frame, the six that may be made again, and a build after the first and after each
+  remake. That is the time a job in which every part is within its own deadline can take, so a slow provider that works
+  does not fail the job; a part that hangs is ended by its own deadline. None runs past the end of the job: a program
+  that would is ended there, and a job whose time is over starts none. It fails with `timed_out`, like an edit that took
+  too long.
+- **A frame id** is at most `avatarBuildStageChars` less the seven characters of `remake:` long, so that the stage of a
+  remake is within the event's limit; the providers are read once for a job, not before every picture.
 - **Progress** is `avatar.build.progress` (section 7): first `generate`, with `done` pictures of `total` (the number of
   frames, 16 today), then the build's own steps (`source` to `package`, 28). A screen shows the two as two phases.
 - **A frame made again.** A model that redraws a face sometimes draws a mouth the build cannot use. When the build
@@ -410,7 +417,7 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
   does not take), `provider_key` (the key is not stored, is for another address, or was refused), `provider_unreachable`,
   `provider_failed` (it answered with an error, asked to slow down, or sent something unreadable) and `picture_size` (the
   provider needs a picture whose sides are a multiple of a size the source is not). `timed_out` is an edit that took too
-  long or a job that took longer than its two hours, `build_program_missing` the `soyeht` program that is not next to
+  long or a job that took longer than its deadline, `build_program_missing` the `soyeht` program that is not next to
   the engine, and the build's own kinds are the build's. The words are `soyeht_image::Error::kind`, which `soyeht avatar frame` prints on standard error as `kind`,
   and a kind that is not in the list is `build_failed`: a failure is a kind and never a message.
 - **Not done here.** The engine does not look at the frames it made: the build does (`no_face`, `lips_outside`,
@@ -418,9 +425,6 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
   several tries of one frame (`soyeht avatar check`) is left until the thresholds of `check` have been tuned on real
   outputs (`docs/avatar-image-catalogue.md`). The picture is sent to the provider: a screen says what the provider
   receives before the first use, as the catalogue's `sends` and `license` say.
-
-A word the program says that is not in the list of section 7 is `build_failed`: a failure is a kind and never a
-message.
 
 ## 11. The image providers and their keys (slice 10)
 
@@ -462,3 +466,29 @@ failure logs its kind, and the engine holds the key as a `Secret`, which prints 
 key twice is the same call. A client keeps nothing of it after the call: the key is typed into a secure field, sent, and
 forgotten, and `keySet` is what the screen shows afterwards. The engine passes it to no program: the build's and the
 frames' programs read the vault themselves, so the key is on a command line or in an environment nowhere.
+
+## 12. The face on the avatar screen (slice 10)
+
+The avatar screen of every client has a "Face" section after the picture, which makes a face without a
+terminal. What it says and offers is one rule, and both clients pass the same cases
+(`contracts/vectors/avatar-face.json`; the words of a step and of a failure are `avatar-build.json`):
+
+- It says one line and offers at most one action. In order: no avatar saved yet says to choose a picture; an
+  engine that reports no build cannot make a face; a build that runs says its step with a progress bar (the
+  pictures, a picture made again as "Making picture A again (2 of 3)", then the build's own steps); an install of the
+  face models says its step; models known not to be installed offer **"Install the face models"** with their size
+  (or the sentence of the kind the last install failed with); a ready build says the face is made and offers
+  "Make the face again"; no image service chosen says to choose one; a service that needs a key and has none for the
+  address in use says so and offers "Make the face" disabled; a failed build offers **"Try again"** with its
+  sentence; a build never made offers **"Make the face"**. A call in flight disables the action.
+- The image service is a choice among `avatar.providers`. It names what the service receives and its terms before
+  the first use. A service that needs a key shows a hidden field with "Save the key" (`avatar.provider.key.set`) and,
+  when the engine holds one, "Remove the key": the field is emptied as the key is sent, the client keeps nothing of it,
+  and what stays is whether the engine holds it for the address. The address and the model are under a collapsed
+  **"Advanced"** with the catalogue's own filled in; one the person leaves as it is is not sent. A key is found by the
+  `host:port` of the address (`hostKeys` in the vector).
+- Unlike the rest of the screen these are not a draft: each asks the engine at once, because a key is stored where
+  it is typed and a face takes minutes. Making the face is `avatar.frames.generate`; its steps are
+  `avatar.build.progress` and its end `avatar.changed`. The install is `avatar.models.install`; its steps and its end
+  are `avatar.models.progress` and `avatar.models.changed`.
+
