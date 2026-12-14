@@ -106,7 +106,10 @@ permissionMode?, path?}`, which calls the method, and `list_harnesses {limit?, c
 calls `harness.list` so the chief names a harness that is ready. Neither is offered to a plain agent or to a terminal
 pane. Their descriptions are what the chief reads about when to use them; `engine/soyeht-skills/skills/
 chief-panes/SKILL.md` is the longer guidance, for the harnesses that load skill folders (ADR 0075). The
-guidance is text, not rules: the engine decides nothing about when a chief should open a pane.
+guidance is text, not rules: the engine decides nothing about when a chief should open a pane. The
+server's own instructions, which a harness shows its model whatever it does with tool lists and skills,
+name `open_pane` and `list_harnesses` for a chief and for no other pane, so a chief does not conclude it
+has no tool for it.
 
 ## 7. Not decided
 
