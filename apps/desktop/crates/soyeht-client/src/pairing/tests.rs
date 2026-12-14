@@ -570,3 +570,38 @@ fn an_offer_reads_the_engines_answer_and_names_why_a_phone_cannot_reach_the_comp
 }
 
 mod notice;
+
+#[test]
+fn a_request_and_a_device_say_what_they_are_and_one_that_says_nothing_reads_as_before() {
+    let mut pairing = adopted(true);
+    let notified = pairing
+        .notified(
+            &EventName::DevicePairRequested,
+            json!({"eventId": "9", "at": "now", "requestId": "r1", "deviceKind": "computer",
+                "deviceName": "Laptop", "fingerprint": FINGERPRINT}),
+        )
+        .unwrap();
+    assert!(notified);
+    requested(&mut pairing, "r2", "other-print");
+    let [computer, unnamed] = pairing.requests() else {
+        panic!("two requests");
+    };
+    assert_eq!(computer.kind, Some(DeviceKind::Computer));
+    assert_eq!(unnamed.kind, None);
+    assert_eq!(
+        copy::allow_question(&computer.device_name, computer.kind.as_ref()),
+        "Allow access for the computer \u{201C}Laptop\u{201D}?"
+    );
+    assert_eq!(
+        copy::allow_question("Caio's phone", unnamed.kind.as_ref()),
+        "Allow \u{201C}Caio's phone\u{201D}?"
+    );
+    // A kind this build does not know is no kind: the question reads as before.
+    let unknown: DeviceKind = serde_json::from_value(json!("watch")).unwrap();
+    assert_eq!(copy::kind_word(Some(&unknown)), None);
+    assert_eq!(
+        copy::with_kind(Some(&DeviceKind::Tablet), "Added".to_owned()),
+        "tablet \u{b7} Added"
+    );
+    assert_eq!(copy::with_kind(None, "Added".to_owned()), "Added");
+}

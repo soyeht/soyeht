@@ -16,6 +16,7 @@ use soyeht_protocol::{Task, TaskState};
 /// A card on its way to another column: the key of the task.
 #[derive(Clone)]
 pub(super) struct TaskDrag {
+    pub workspace_id: String,
     pub task_id: String,
     pub palette: &'static Palette,
 }
@@ -96,7 +97,7 @@ impl Workbench {
                     .rounded(px(pane_interior::CARD_RADIUS))
             })
             .on_drop(cx.listener(move |this, drag: &TaskDrag, _, cx| {
-                this.move_task(&drag.task_id, target.clone(), cx)
+                this.move_task(&drag.workspace_id, &drag.task_id, target.clone(), cx)
             }))
             .into_any_element()
     }
@@ -109,7 +110,12 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (owner, comments) = self.task_facts(task);
-        let (opened, dragged) = (task.task_id.clone(), task.task_id.clone());
+        let (workspace, opened, dragged) = (
+            task.workspace_id.clone(),
+            task.task_id.clone(),
+            task.task_id.clone(),
+        );
+        let opened_in = workspace.clone();
         column()
             .id(id("task-card", &task.task_id))
             .gap(px(space::X7))
@@ -118,9 +124,12 @@ impl Workbench {
             .rounded(px(pane_interior::CARD_RADIUS))
             .bg(rgb(palette.canvas))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_task(&opened, cx)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.open_task(&opened_in, &opened, cx)
+            }))
             .on_drag(
                 TaskDrag {
+                    workspace_id: workspace,
                     task_id: dragged,
                     palette,
                 },
@@ -163,7 +172,12 @@ impl Workbench {
                     .child(comment_count(comments, palette)),
             )
             .when(
-                self.tasks_ui.selected.as_deref() == Some(task.task_id.as_str()),
+                self.tasks_ui
+                    .selected
+                    .as_ref()
+                    .is_some_and(|(workspace, id)| {
+                        *workspace == task.workspace_id && *id == task.task_id
+                    }),
                 |card| card.bg(rgb(palette.well)),
             )
             .into_any_element()
@@ -173,7 +187,7 @@ impl Workbench {
     pub(super) fn task_facts(&self, task: &Task) -> (Option<String>, usize) {
         let comments = self
             .state
-            .task_detail(&task.task_id)
+            .task_detail(&task.workspace_id, &task.task_id)
             .map_or(0, |detail| detail.comments.len());
         (self.owner_name(task), comments)
     }
