@@ -13,7 +13,8 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        if self.crash_notice.is_empty() {
+        // A crash report is this computer's: the program that wrote it is not the machine in view.
+        if self.crash_notice.is_empty() || !self.machines.in_view_is_local() {
             return None;
         }
         let copy =

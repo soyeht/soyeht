@@ -24,11 +24,15 @@ const SUMMARY: &str =
 
 impl Workbench {
     pub(super) fn setup_page(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
-        let content = self
-            .readiness_list(palette, cx)
-            .child(self.login_start_section(palette, cx))
-            .child(self.updates_section(palette, cx))
-            .child(self.diagnostics_section(palette, cx));
+        let mut content = self.readiness_list(palette, cx);
+        // Starting at login, the app's updates and the diagnostics are of this computer, whatever
+        // machine is in view.
+        if self.machines.in_view_is_local() {
+            content = content
+                .child(self.login_start_section(palette, cx))
+                .child(self.updates_section(palette, cx))
+                .child(self.diagnostics_section(palette, cx));
+        }
         page(palette, "Setup", Some(SUMMARY), None, content)
     }
 
