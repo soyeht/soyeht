@@ -98,6 +98,12 @@ impl Session {
         })
     }
 
+    /// The engine id of the greeting: what the engine says it is, which a client checks and never
+    /// keeps anything under (contract 22, section 3).
+    pub fn engine_id(&self) -> &str {
+        &self.challenge.engine_id
+    }
+
     /// `hello`, then the full state. Afterwards [`Session::subscribe_events`] starts the feed.
     pub fn handshake(&self, client: &str) -> Result<Snapshot> {
         let mut hello = handshake::hello(client, env!("CARGO_PKG_VERSION"), None);
