@@ -58,11 +58,23 @@ pub(crate) fn queued(
     state: &super::state::State,
     now_ms: i64,
 ) -> Result<(String, Value)> {
-    crate::model::pane_queued(
+    queued_from(pane, state, now_ms, None)
+}
+
+/// `queued` for a message another pane sent: the event names the sender and the recipient, so a
+/// client shows the message flowing between the two panes (ADR 0184).
+fn queued_from(
+    pane: &str,
+    state: &super::state::State,
+    now_ms: i64,
+    sender: Option<(AgentMessageSource, String)>,
+) -> Result<(String, Value)> {
+    crate::model::pane_queued_from(
         pane,
         state.queue.len(),
         state.queue.iter().map(|p| p.prompt_id.clone()).collect(),
         state.draft_until_ms > now_ms,
+        sender,
     )
 }
 
@@ -273,12 +285,18 @@ impl Core {
             .iter_mut()
             .find(|item| item.prompt_id == prompt.prompt_id)
             .ok_or_else(|| errors::internal("Accepted agent message disappeared from queue"))?;
-        item.agent_message = Some(source);
+        item.agent_message = Some(source.clone());
         let mut changes = Changes {
             message_rate: Some((sender_id, target_id.to_owned(), now_ms, since_ms)),
             ..Changes::default()
         };
-        changes.events.push(queued(target_id, &state, now_ms)?);
+        let target_name = text_reduction::name(&target.pane.name);
+        changes.events.push(queued_from(
+            target_id,
+            &state,
+            now_ms,
+            Some((source, target_name)),
+        )?);
         let result = json!({
             "promptId":prompt.prompt_id,
             "queued":true,

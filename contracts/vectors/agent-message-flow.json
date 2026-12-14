@@ -1,0 +1,65 @@
+{
+  "description": "A message one agent pane sends another is shown for a moment on both headers (ADR 0184, `x-clientPolicy.timeouts.messageFlowMs`): the sender's reads `→ <recipient>` and the recipient's reads `← <sender>`, and the recipient's pane is lit without taking the focus. The engine tells both clients with the `pane.queued` event of the recipient, which names the sender in `agentMessage` and the recipient in `paneName`. `ends` gives the chip of each pane for such an event (the sender's own name is its `name`, or its `harness` when the name is empty; a recipient without a name reads `agent`); an event that carries no sender, or a pane that wrote to itself, shows nothing. `freshness` says whether an event is news: one published as long ago as the chips stay is a reconnect replaying old events and shows nothing. Mac and desktop pass the whole file.",
+  "ends": [
+    {
+      "name": "a message between two agents",
+      "event": {
+        "paneId": "pane-b",
+        "paneName": "Builder",
+        "agentMessage": { "paneId": "pane-a", "name": "Planner", "harness": "Claude Code" }
+      },
+      "sender": { "paneId": "pane-a", "text": "→ Builder" },
+      "receiver": { "paneId": "pane-b", "text": "← Planner" }
+    },
+    {
+      "name": "a sender with no name reads as its harness",
+      "event": {
+        "paneId": "pane-b",
+        "paneName": "Builder",
+        "agentMessage": { "paneId": "pane-a", "name": "  ", "harness": "OpenCode" }
+      },
+      "sender": { "paneId": "pane-a", "text": "→ Builder" },
+      "receiver": { "paneId": "pane-b", "text": "← OpenCode" }
+    },
+    {
+      "name": "a recipient with no name reads as agent",
+      "event": {
+        "paneId": "pane-b",
+        "agentMessage": { "paneId": "pane-a", "name": "Planner", "harness": "Claude Code" }
+      },
+      "sender": { "paneId": "pane-a", "text": "→ agent" },
+      "receiver": { "paneId": "pane-b", "text": "← Planner" }
+    },
+    {
+      "name": "a terminal pane that writes to an agent",
+      "event": {
+        "paneId": "pane-b",
+        "paneName": "Reviewer",
+        "agentMessage": { "paneId": "pane-t", "name": "shell", "harness": "Terminal", "kind": "terminal" }
+      },
+      "sender": { "paneId": "pane-t", "text": "→ Reviewer" },
+      "receiver": { "paneId": "pane-b", "text": "← shell" }
+    },
+    {
+      "name": "a prompt of the person shows nothing",
+      "event": { "paneId": "pane-b", "paneName": "Builder" },
+      "none": true
+    },
+    {
+      "name": "a pane that wrote to itself shows nothing",
+      "event": {
+        "paneId": "pane-a",
+        "paneName": "Planner",
+        "agentMessage": { "paneId": "pane-a", "name": "Planner", "harness": "Claude Code" }
+      },
+      "none": true
+    }
+  ],
+  "freshness": [
+    { "name": "just published", "at": "2026-12-14T10:00:00Z", "now": "2026-12-14T10:00:00Z", "current": true },
+    { "name": "a moment before the chips end", "at": "2026-12-14T10:00:00.000Z", "now": "2026-12-14T10:00:03.900Z", "current": true },
+    { "name": "as old as the chips stay", "at": "2026-12-14T10:00:00Z", "now": "2026-12-14T10:00:04Z", "current": false },
+    { "name": "replayed after a reconnect", "at": "2026-12-14T09:00:00Z", "now": "2026-12-14T10:00:00Z", "current": false },
+    { "name": "a time nobody can read", "at": "yesterday", "now": "2026-12-14T10:00:00Z", "current": false }
+  ]
+}

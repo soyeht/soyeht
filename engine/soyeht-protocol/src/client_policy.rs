@@ -12,6 +12,7 @@ pub const AGENT_PARTIAL_FLUSH_MS: u64 = 16;
 pub const APPLY_BUDGET_MS: u64 = 4;
 pub const DIAGNOSTICS_MS: u64 = 30000;
 pub const COPIED_FEEDBACK_MS: u64 = 1500;
+pub const MESSAGE_FLOW_MS: u64 = 4000;
 pub const SERVICE_COMMAND_MS: u64 = 60000;
 pub const BRIDGE_START_MS: u64 = 20000;
 pub const BRIDGE_GREETING_MS: u64 = 45000;

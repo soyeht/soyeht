@@ -27,6 +27,8 @@ MAC = "apps/mac/Sources/"
 # Tokens added after the tokens were generated: no pre-generation Mac literal exists to prove
 # them against, so the contract is their only source. Add one only for a rule that is new.
 ADDED_AFTER_GENERATION = {
+    # The rim of `accent` round the pane that received a message from another agent (ADR 0184).
+    ("paneShell", "flowRimWidth"),
     ("paneLayout", "headerTickerMinimumWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),

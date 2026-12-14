@@ -40,6 +40,8 @@ struct PaneCardHeader: View {
         .foregroundStyle(MacTheme.ink)
         .lineLimit(1).truncationMode(.tail).layoutPriority(3)
         .help(pane.name)
+      AgentMessageFlowHeaderChip(flows: client.messageFlows, paneId: pane.paneId)
+        .layoutPriority(2)
       if companionLinked {
         Image(systemName: "link")
           .help("Linked writing companion")

@@ -7,6 +7,8 @@ public enum PaneShellMetrics {
   public static let cornerRadius: CGFloat = DesignTokens.PaneShell.cornerRadius
   public static let shadowOffset: CGFloat = DesignTokens.PaneShell.shadowOffset
   public static let shadowBlur: CGFloat = DesignTokens.PaneShell.shadowBlur
+  /// The width of the `accent` rim round a pane that was just sent a message by another agent.
+  public static let flowRimWidth: CGFloat = DesignTokens.PaneShell.flowRimWidth
   /// How far the shell's shadows reach past the card (offset plus blur). The approved frames
   /// draw this whole halo, so nothing around a pane may clip it.
   public static var halo: CGFloat { shadowOffset + shadowBlur }

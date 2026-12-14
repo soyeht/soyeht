@@ -62,6 +62,11 @@ struct PaneCard: View {
       }
     }
     .contentShape(RoundedRectangle(cornerRadius: MacTheme.Radius.card))
+    .overlay {
+      if pane.mode == .agent {
+        AgentMessageFlowGlow(flows: client.messageFlows, paneId: pane.paneId)
+      }
+    }
     .task(
       id: AgentPaneHydrationTaskKey(
         connectionRevision: client.connectionRevision, isVisible: isVisible

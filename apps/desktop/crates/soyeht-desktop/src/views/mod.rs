@@ -23,6 +23,7 @@ mod harness_menu;
 mod login_start;
 mod loop_panel;
 mod markdown;
+mod message_flow;
 pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;

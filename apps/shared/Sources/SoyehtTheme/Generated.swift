@@ -201,6 +201,7 @@ public enum DesignTokens {
     public static let cornerRadius: CGFloat = 20
     public static let shadowOffset: CGFloat = 5
     public static let shadowBlur: CGFloat = 10
+    public static let flowRimWidth: CGFloat = 2
   }
 
   public enum PaneLayout {

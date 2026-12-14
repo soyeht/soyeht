@@ -5431,6 +5431,14 @@
         },
         "draft": {
           "type": "boolean"
+        },
+        "agentMessage": {
+          "$ref": "#/$defs/AgentMessageSource",
+          "description": "Present when the prompt is a message another pane sent with `agent.message` (contract 04 R17, ADR 0184): the sender. A client shows the message flowing from that pane to this one for `messageFlowMs` of `x-clientPolicy`."
+        },
+        "paneName": {
+          "type": "string",
+          "description": "The name of the pane the prompt was queued in, reduced to one line like the sender's. Present with `agentMessage`, so the sender's header can say where its message went."
         }
       },
       "required": [
@@ -16851,6 +16859,7 @@
       "applyBudgetMs": 4,
       "diagnosticsMs": 30000,
       "copiedFeedbackMs": 1500,
+      "messageFlowMs": 4000,
       "serviceCommandMs": 60000,
       "bridgeStartMs": 20000,
       "bridgeGreetingMs": 45000,

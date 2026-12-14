@@ -3529,7 +3529,9 @@ public struct PaneQueuedEvent: Codable, Sendable {
     public var `n`: UInt32
     public var `promptIds`: [Id]
     public var `draft`: Bool
-    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `n`: UInt32, `promptIds`: [Id], `draft`: Bool) {
+    public var `agentMessage`: AgentMessageSource?
+    public var `paneName`: String?
+    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `n`: UInt32, `promptIds`: [Id], `draft`: Bool, `agentMessage`: AgentMessageSource? = nil, `paneName`: String? = nil) {
         self.`eventId` = `eventId`
         self.`at` = `at`
         self.`actor` = `actor`
@@ -3537,6 +3539,8 @@ public struct PaneQueuedEvent: Codable, Sendable {
         self.`n` = `n`
         self.`promptIds` = `promptIds`
         self.`draft` = `draft`
+        self.`agentMessage` = `agentMessage`
+        self.`paneName` = `paneName`
     }
 }
 
