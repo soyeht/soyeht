@@ -52,8 +52,8 @@ pub(crate) struct NewTaskForm {
 #[derive(Default)]
 pub(crate) struct TasksUi {
     pub view: TaskView,
-    /// The task whose detail is open.
-    pub selected: Option<String>,
+    /// The task whose detail is open: its workspace and its id.
+    pub selected: Option<(String, String)>,
     pub form: Option<NewTaskForm>,
     /// The list of what needs the person is open.
     pub attention: bool,
@@ -84,14 +84,13 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(crate) fn open_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
-        if let Some(task) = self.state.task(task_id) {
-            let (workspace_id, task_id) = (task.workspace_id.clone(), task.task_id.clone());
+    pub(crate) fn open_task(&mut self, workspace_id: &str, task_id: &str, cx: &mut Context<Self>) {
+        if self.state.task(workspace_id, task_id).is_some() {
             self.send(Command::LoadTask {
-                workspace_id,
-                task_id: task_id.clone(),
+                workspace_id: workspace_id.to_owned(),
+                task_id: task_id.to_owned(),
             });
-            self.tasks_ui.selected = Some(task_id);
+            self.tasks_ui.selected = Some((workspace_id.to_owned(), task_id.to_owned()));
             cx.notify();
         }
     }
@@ -114,16 +113,21 @@ impl Workbench {
     }
 
     /// A card was dropped on a column: the task moves there.
-    pub(crate) fn move_task(&mut self, task_id: &str, state: TaskState, cx: &mut Context<Self>) {
-        let Some(task) = self.state.task(task_id) else {
+    pub(crate) fn move_task(
+        &mut self,
+        workspace_id: &str,
+        task_id: &str,
+        state: TaskState,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = self.state.task(workspace_id, task_id) else {
             return;
         };
         if task.state == state {
             return;
         }
-        let workspace_id = task.workspace_id.clone();
         self.send(Command::MoveTask {
-            workspace_id,
+            workspace_id: workspace_id.to_owned(),
             task_id: task_id.to_owned(),
             state,
             reason: client_policy::TASK_MOVE_REASON.to_owned(),
@@ -132,8 +136,13 @@ impl Workbench {
     }
 
     /// Hands a task to an agent in a new pane, which takes the keyboard when it arrives.
-    pub(crate) fn dispatch_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
-        let Some(task) = self.state.task(task_id) else {
+    pub(crate) fn dispatch_task(
+        &mut self,
+        workspace_id: &str,
+        task_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = self.state.task(workspace_id, task_id) else {
             return;
         };
         let (workspace_id, preset) = (
