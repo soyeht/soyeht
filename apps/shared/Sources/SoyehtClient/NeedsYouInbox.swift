@@ -1,0 +1,214 @@
+import Foundation
+import SoyehtProtocol
+
+/// The state of an agent pane in the needs-you inbox (contract 24).
+public enum NeedsYouState: String, Sendable, CaseIterable {
+  case needsYou = "needs_you"
+  case error
+  case working
+  case done
+
+  /// The word of the state, which a row says to a screen reader and a line falls back to.
+  public var label: String {
+    switch self {
+    case .needsYou: "Needs you"
+    case .error: "Error"
+    case .working: "Working"
+    case .done: "Done"
+    }
+  }
+
+  /// The palette role of the state's dot.
+  public var dot: StateDot {
+    switch self {
+    case .needsYou: .accent
+    case .error: .warning
+    case .working: .success
+    case .done: .muted
+    }
+  }
+}
+
+/// What the person has not seen of the last turn of an agent pane.
+public enum UnseenTurnOutcome: String, Equatable, Sendable {
+  case reply
+  case failure
+}
+
+public enum NeedsYouFilter: String, CaseIterable, Sendable {
+  case all
+  case needsYou = "needs_you"
+  case working
+
+  public var title: String {
+    switch self {
+    case .all: "All"
+    case .needsYou: NeedsYouState.needsYou.label
+    case .working: NeedsYouState.working.label
+    }
+  }
+}
+
+/// One agent pane of the inbox.
+public struct NeedsYouRow: Equatable, Identifiable, Sendable {
+  public let paneId: String
+  public let workspaceId: String
+  public let workspaceName: String
+  public let paneName: String
+  public let state: NeedsYouState
+  public let summary: String
+
+  public var id: String { paneId }
+
+  public init(
+    paneId: String, workspaceId: String, workspaceName: String, paneName: String,
+    state: NeedsYouState, summary: String
+  ) {
+    self.paneId = paneId
+    self.workspaceId = workspaceId
+    self.workspaceName = workspaceName
+    self.paneName = paneName
+    self.state = state
+    self.summary = summary
+  }
+}
+
+/// What a row's line is made from: what the pane asks, its phrase and its messages.
+public struct NeedsYouLineSource: Sendable {
+  public let requestTitle: String?
+  public let phrase: String
+  public let messages: [TranscriptMessage]
+
+  public init(requestTitle: String?, phrase: String, messages: [TranscriptMessage]) {
+    self.requestTitle = requestTitle
+    self.phrase = phrase
+    self.messages = messages
+  }
+}
+
+public enum NeedsYouPolicy {
+  /// The letter of the picker's shortcut, held with Shift and the command key.
+  public static let shortcutKey: Character = "i"
+
+  /// The first rule that holds decides (contract 24, section 1).
+  public static func state(
+    of paneState: PaneState, hasRequest: Bool, unseen: UnseenTurnOutcome?
+  ) -> NeedsYouState {
+    if hasRequest || paneState == .waiting_for_you { return .needsYou }
+    switch paneState {
+    case .dead, .no_signal: return .error
+    case .starting, .working, .cancelling, .recovering: return .working
+    default: break
+    }
+    switch unseen {
+    case .failure: return .error
+    case .reply: return .needsYou
+    case nil: return .done
+    }
+  }
+
+  /// What a turn that ended leaves unseen when no view shows its pane (section 2).
+  public static func unseen(after stopReason: TurnStopReason) -> UnseenTurnOutcome? {
+    switch stopReason {
+    case .cancelled: nil
+    case .error: .failure
+    default: .reply
+    }
+  }
+
+  /// The one line of a row (section 3).
+  public static func line(of state: NeedsYouState, from source: NeedsYouLineSource) -> String {
+    let phrase = source.phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+    let reply = lastReplyLine(source.messages)
+    let title = source.requestTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let lines: [String?] =
+      state == .working || state == .error ? [title, phrase, reply] : [title, reply, phrase]
+    let chosen = lines.compactMap { $0 }.first { !$0.isEmpty }
+    return clipped(chosen ?? state.label)
+  }
+
+  /// The last non-empty line of the newest reply of the agent.
+  static func lastReplyLine(_ messages: [TranscriptMessage]) -> String? {
+    for message in messages.reversed() where message.role == .assistant && message.kind == .message
+    {
+      let line = message.text.split(whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .last { !$0.isEmpty }
+      if let line { return line }
+    }
+    return nil
+  }
+
+  static func clipped(_ text: String) -> String {
+    let limit = ClientPolicy.capsInboxSummaryChars
+    guard text.count > limit else { return text }
+    return String(text.prefix(limit - 1)) + "\u{2026}"
+  }
+
+  /// The rows in the order the picker lists them: by state, then as they came, which is the
+  /// order of the workspaces and of their panes.
+  public static func ordered(_ rows: [NeedsYouRow]) -> [NeedsYouRow] {
+    let rank = Dictionary(
+      uniqueKeysWithValues: NeedsYouState.allCases.enumerated().map { ($1, $0) })
+    return rows.enumerated().sorted {
+      let (left, right) = (rank[$0.element.state] ?? 0, rank[$1.element.state] ?? 0)
+      return left == right ? $0.offset < $1.offset : left < right
+    }.map(\.element)
+  }
+
+  /// The rows the picker shows for a filter and what the person typed (section 4).
+  public static func shown(
+    _ rows: [NeedsYouRow], filter: NeedsYouFilter, query: String
+  ) -> [NeedsYouRow] {
+    let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    return ordered(rows).filter { row in
+      switch filter {
+      case .all: break
+      case .needsYou: if row.state != .needsYou { return false }
+      case .working: if row.state != .working { return false }
+      }
+      let text = "\(row.workspaceName) \(row.paneName) \(row.summary)".lowercased()
+      return words.allSatisfy { text.contains($0) }
+    }
+  }
+
+  public static func needsYouCount(_ rows: [NeedsYouRow]) -> Int {
+    rows.count { $0.state == .needsYou }
+  }
+}
+
+extension NeedsYouPolicy {
+  /// The rows of the inbox, in the order of the workspaces and of their panes.
+  static func rows(
+    workspaces: [Workspace], panes: [Pane], states: [String: NeedsYouState],
+    view: (String) -> AgentPaneView?
+  ) -> [NeedsYouRow] {
+    workspaces.flatMap { workspace in
+      panes.filter { $0.workspaceId == workspace.workspaceId }.compactMap { pane in
+        guard let state = states[pane.paneId] else { return nil }
+        let held = view(pane.paneId)
+        let source = NeedsYouLineSource(
+          requestTitle: held?.permission?.title ?? held?.elicitation?.title,
+          phrase: pane.phrase, messages: held?.messages ?? [])
+        return NeedsYouRow(
+          paneId: pane.paneId, workspaceId: workspace.workspaceId,
+          workspaceName: workspace.name, paneName: pane.name, state: state,
+          summary: line(of: state, from: source))
+      }
+    }
+  }
+}
+
+extension EngineClient {
+  /// How many agent panes need the person, in every workspace (the top bar's badge).
+  public var needsYouCount: Int { connected ? attentionTracker.needsYouTotal : 0 }
+
+  /// The rows of the inbox. A view that reads them runs again when a state, a name or a line
+  /// changes; `NeedsYouPolicy.shown` orders and filters them.
+  public func needsYouRows() -> [NeedsYouRow] {
+    guard connected else { return [] }
+    return NeedsYouPolicy.rows(
+      workspaces: workspaces, panes: panes(mode: .agent), states: attentionTracker.inboxStates,
+      view: { self.agentPanes[$0] })
+  }
+}

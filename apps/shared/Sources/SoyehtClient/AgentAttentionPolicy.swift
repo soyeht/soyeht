@@ -19,6 +19,20 @@ public struct AgentAttentionSummary: Equatable, Sendable {
 
   public let requests: [AgentAttentionRequest]
   public let workingPaneIdsByWorkspace: [String: Set<String>]
+  /// The state of each agent pane in the needs-you inbox (contract 24).
+  public let inboxStates: [String: NeedsYouState]
+
+  public init(
+    requests: [AgentAttentionRequest], workingPaneIdsByWorkspace: [String: Set<String>],
+    inboxStates: [String: NeedsYouState] = [:]
+  ) {
+    self.requests = requests
+    self.workingPaneIdsByWorkspace = workingPaneIdsByWorkspace
+    self.inboxStates = inboxStates
+  }
+
+  /// How many agent panes need the person: more than the requests, which a reply not read adds to.
+  public var needsYouCount: Int { inboxStates.values.count { $0 == .needsYou } }
 
   public var totalWaitingCount: Int { requests.count }
 
@@ -57,12 +71,17 @@ public enum AgentAttentionPolicy {
   }
 
   static func summarize(
-    panes: [Pane], attention: (String) -> AgentPaneAttention
+    panes: [Pane], attention: (String) -> AgentPaneAttention,
+    unseen: (String) -> UnseenTurnOutcome?
   ) -> AgentAttentionSummary {
     var requests: [AgentAttentionRequest] = []
     var working: [String: Set<String>] = [:]
+    var states: [String: NeedsYouState] = [:]
     for pane in panes where pane.mode == .agent {
       let asks = attention(pane.paneId)
+      states[pane.paneId] = NeedsYouPolicy.state(
+        of: pane.state, hasRequest: asks.permission != nil || asks.elicitation != nil,
+        unseen: unseen(pane.paneId))
       if pane.state == .working {
         working[pane.workspaceId, default: []].insert(pane.paneId)
       }
@@ -83,7 +102,7 @@ public enum AgentAttentionPolicy {
     }
     requests.sort { $0.identity < $1.identity }
     return AgentAttentionSummary(
-      requests: requests, workingPaneIdsByWorkspace: working)
+      requests: requests, workingPaneIdsByWorkspace: working, inboxStates: states)
   }
 }
 
@@ -194,6 +213,9 @@ final class AgentAttentionTracker {
   private(set) var requests: [AgentAttentionRequest] = []
   private(set) var totalWaiting = 0
   private(set) var anyWorking = false
+  /// The state of each agent pane of the inbox, and how many need the person.
+  private(set) var inboxStates: [String: NeedsYouState] = [:]
+  private(set) var needsYouTotal = 0
   @ObservationIgnored private(set) var summary = AgentAttentionSummary.empty
   @ObservationIgnored private var boxes: [String: WorkspaceAttentionBox] = [:]
   @ObservationIgnored private let compute: () -> AgentAttentionSummary
@@ -214,6 +236,8 @@ final class AgentAttentionTracker {
     if next.requests != requests { requests = next.requests }
     if next.totalWaitingCount != totalWaiting { totalWaiting = next.totalWaitingCount }
     if next.hasWorkingAgent != anyWorking { anyWorking = next.hasWorkingAgent }
+    if next.inboxStates != inboxStates { inboxStates = next.inboxStates }
+    if next.needsYouCount != needsYouTotal { needsYouTotal = next.needsYouCount }
     let workspaceIds = Set(boxes.keys).union(next.workingPaneIdsByWorkspace.keys).union(
       next.requests.map(\.workspaceId))
     for workspaceId in workspaceIds {
