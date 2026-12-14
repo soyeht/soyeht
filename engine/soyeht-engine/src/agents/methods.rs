@@ -530,6 +530,8 @@ impl Core {
             retire_instance: instance.clone().zip(saved.supervisor_id.clone()),
             clear_replay: true,
             task_owner_loss,
+            // Closing a pane is the person's choice, not a fault of its harness.
+            setup_unaffected: true,
             ..Changes::default()
         };
         super::questions::decide_open_as_system(
