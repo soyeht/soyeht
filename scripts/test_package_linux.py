@@ -632,10 +632,16 @@ class ServerInstallTests(unittest.TestCase):
         (self.unpacked / "programs").mkdir(parents=True)
         shutil.copy(package.SERVER_INSTALLER, self.unpacked / "install.sh")
         for name in package.SERVER_PROGRAMS:
-            (self.unpacked / "programs" / name).write_text(self.program)
+            self.stub(name, self.program)
         self.home = self.folder / "home"
         self.home.mkdir()
         self.record = self.folder / "record"
+
+    def stub(self, name, text):
+        """A program of the archive, executable as the packager makes it."""
+        path = self.unpacked / "programs" / name
+        path.write_text(text)
+        path.chmod(0o755)
 
     def install(self, *arguments, path=None):
         environment = {"HOME": str(self.home), "RECORD": str(self.record), "PATH": path or "/usr/bin:/bin"}
@@ -656,7 +662,7 @@ class ServerInstallTests(unittest.TestCase):
         self.assertEqual(os.readlink(link), "../lib/soyeht-next/soyeht")
         self.assertEqual(
             [line.split(" ", 1)[1] for line in self.recorded()],
-            ["version", f"service install --programs {programs}"],
+            ["version", "version", f"service install --programs {programs}"],
         )
         self.assertEqual([p.name for p in programs.iterdir() if p.name.startswith(".")], [])
 
@@ -664,12 +670,12 @@ class ServerInstallTests(unittest.TestCase):
         prefix = self.folder / "opt"
         self.assertEqual(self.install("--no-service", "--prefix", str(prefix)).returncode, 0)
         self.assertTrue((prefix / "lib/soyeht-next/soyeht-engine").is_file())
-        self.assertEqual([line.split(" ", 1)[1] for line in self.recorded()], ["version"])
+        self.assertEqual([line.split(" ", 1)[1] for line in self.recorded()], ["version", "version"])
         self.assertFalse((self.home / ".local").exists())
 
     def test_a_second_run_replaces_the_programs(self):
         self.install("--no-service")
-        (self.unpacked / "programs/soyeht-engine").write_text(self.program + "# new\n")
+        self.stub("soyeht-engine", self.program + "# new\n")
         self.assertEqual(self.install("--no-service").returncode, 0)
         self.assertIn("# new", (self.home / ".local/lib/soyeht-next/soyeht-engine").read_text())
 
@@ -681,17 +687,41 @@ class ServerInstallTests(unittest.TestCase):
         self.assertEqual(self.recorded(), [])
 
     def test_a_program_that_does_not_start_stops_the_install_before_it_registers_anything(self):
-        (self.unpacked / "programs/soyeht").write_text("#!/bin/sh\nexit 127\n")
+        self.stub("soyeht", "#!/bin/sh\nexit 127\n")
         result = self.install()
         self.assertEqual(result.returncode, 1)
         self.assertIn("do not run on this machine", result.stderr)
+        self.assertEqual(self.recorded(), [])
+
+    def test_a_second_run_that_cannot_start_leaves_the_first_install_whole(self):
+        self.assertEqual(self.install().returncode, 0)
+        programs = self.home / ".local/lib/soyeht-next"
+        before = {path.name: path.read_text() for path in programs.iterdir()}
+        link = self.home / ".local/bin/soyeht"
+        for name in package.SERVER_PROGRAMS:
+            self.stub(name, "#!/bin/sh\nexit 126\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("nothing was changed", result.stderr)
+        self.assertEqual({path.name: path.read_text() for path in programs.iterdir()}, before)
+        self.assertEqual(os.readlink(link), "../lib/soyeht-next/soyeht")
+        self.assertTrue(os.access(link, os.X_OK))
+
+    def test_an_upgrade_says_how_to_restart_the_services_and_a_first_install_does_not(self):
+        self.assertNotIn("Upgrade", self.install().stdout)
+        self.assertIn("service stop && soyeht service start", self.install().stdout)
+        self.assertEqual([p.name for p in (self.home / ".local/bin").iterdir()], ["soyeht"])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "the lingering of an account is a systemd rule")
     def test_an_account_that_cannot_linger_is_told_the_command_and_the_install_goes_on(self):
         tools = self.folder / "tools"
         tools.mkdir()
-        (tools / "loginctl").write_text('#!/bin/sh\n[ "$1" = show-user ] && echo Linger=no\n[ "$1" = enable-linger ] && exit 1\nexit 0\n')
+        (tools / "loginctl").write_text('#!/bin/sh\necho "$@" >> "$(dirname "$0")/calls"\n[ "$1" = show-user ] && echo Linger=no\n[ "$1" = enable-linger ] && exit 1\nexit 0\n')
         (tools / "loginctl").chmod(0o755)
         result = self.install(path=f"{tools}:/usr/bin:/bin")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('sudo loginctl enable-linger "$USER"', result.stderr)
+        self.assertIn("--no-ask-password", (tools / "calls").read_text())
+        (tools / "calls").unlink()
+        self.assertEqual(self.install("--no-service", path=f"{tools}:/usr/bin:/bin").returncode, 0)
+        self.assertFalse((tools / "calls").exists())  # nothing registered, so no lingering asked for

@@ -39,9 +39,11 @@ cd soyeht-server-<version>-linux-<arch>
 2. runs the programs once, so a build that cannot start on this machine is reported now;
 3. registers the engine and the supervisor to start at login and starts them
    (`soyeht service install`; `--no-service` skips this and leaves the registration to you);
-4. asks for the account to linger, so they keep running after the last logout (next section).
+4. when it registered them, asks for the account to linger, so they keep running after the last
+   logout (next section).
 
-Run it again from a newer archive to upgrade. A running engine keeps the file it started from; restart
+Run it again from a newer archive to upgrade; a build that does not start on this machine is refused
+before anything installed is touched. A running engine keeps the file it started from; restart
 the services to use the new programs: `soyeht service stop`, then `soyeht service start`.
 
 ### Keep it running after you log out
@@ -58,6 +60,11 @@ sudo loginctl enable-linger "$USER"
 The engine knows whether the account lingers and says so to a client, which shows the same command.
 The terminals and agents you start on the server are held by the supervisor and survive the window,
 your laptop sleeping and the SSH connection ending; with lingering they survive a logout too.
+
+The login units carry the same names whichever package registered them (`soyeht-next-*.service`). If
+the window's `.deb` is also installed on this machine and its `soyeht service install` is run, the
+units are re-pointed at `/usr/lib/soyeht`, and the installer here points them back at
+`~/.local/lib/soyeht-next`; keep one of the two.
 
 ## Check that a client can reach it
 

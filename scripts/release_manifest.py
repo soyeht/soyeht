@@ -144,10 +144,10 @@ def package_files(dist, version):
         match = PACKAGE.fullmatch(path.name)
         if not match or not path.is_file() or path.name.endswith(SIDECAR_SUFFIXES):
             continue
-        if match["extension"] == SERVER_EXTENSION:
-            continue  # installed by hand on a server, never offered as an update
         if match["version"] != version:
             raise Refused(f"{path.name} is a package of another version than {version}; clear dist/ first")
+        if match["extension"] == SERVER_EXTENSION:
+            continue  # installed by hand on a server, never offered as an update
         system = match["system"]
         architecture = ARCHITECTURE_ALIASES.get(match["architecture"], match["architecture"])
         if system not in POLICY["systems"] or architecture not in POLICY["architectures"]:

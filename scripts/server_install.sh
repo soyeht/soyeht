@@ -5,7 +5,7 @@
 #
 # It needs no root and no window. It copies the programs into DIR/lib/soyeht-next (default DIR:
 # ~/.local), links `soyeht` into DIR/bin, and registers the engine and the supervisor to start at
-# login (`soyeht service install`, ADR 0114). On Linux it also asks for the account to linger, so
+# login (`soyeht service install`, ADR 0114). On Linux it then asks for the account to linger, so
 # that they keep running after the last logout; when the system wants an administrator for that, it
 # prints the one command to run and goes on. Run it again to upgrade: the programs are replaced
 # beside the old ones, and a running engine keeps the file it has until it is restarted.
@@ -45,7 +45,13 @@ case "$prefix" in
 esac
 [ -d "$here/programs" ] || fail "no programs folder beside this script: unpack the whole archive"
 
+# The programs must start here before anything installed is touched: a build for another
+# architecture, or one that needs a newer C library, must not replace a working install.
+"$here/programs/soyeht" version >/dev/null || fail "the programs do not run on this machine; nothing was changed"
+
 programs="$prefix/lib/soyeht-next"
+upgrade=no
+[ -e "$programs/soyeht-engine" ] && upgrade=yes
 mkdir -p "$programs" "$prefix/bin"
 for source in "$here"/programs/*; do
     name=$(basename "$source")
@@ -55,25 +61,28 @@ for source in "$here"/programs/*; do
     chmod 755 "$programs/.$name.new"
     mv -f "$programs/.$name.new" "$programs/$name"
 done
-ln -sf "../lib/soyeht-next/soyeht" "$prefix/bin/soyeht"
+ln -s "../lib/soyeht-next/soyeht" "$prefix/bin/.soyeht.new"
+mv -f "$prefix/bin/.soyeht.new" "$prefix/bin/soyeht"
 
-# The programs must start here (an older C library than the build's is the usual reason they do not).
-"$programs/soyeht" version >/dev/null || fail "the programs do not run on this machine"
+"$programs/soyeht" version >/dev/null || fail "the installed programs do not run on this machine"
 echo "Installed the programs in $programs and linked $prefix/bin/soyeht"
 
 if [ "$register" = yes ]; then
     "$programs/soyeht" service install --programs "$programs" >/dev/null ||
         fail "the login services were not registered; run '$prefix/bin/soyeht service install' in a login session of this account"
     echo "Registered the engine and the supervisor to start at login, and started them."
-fi
-
-if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
-    user=$(id -un)
-    if ! loginctl show-user "$user" --property=Linger 2>/dev/null | grep -qx 'Linger=yes'; then
-        if ! loginctl enable-linger "$user" 2>/dev/null; then
-            echo "The programs stop when this account's last session ends. To keep them running, an" >&2
-            echo "administrator runs this once:" >&2
-            echo '    sudo loginctl enable-linger "$USER"' >&2
+    if [ "$upgrade" = yes ]; then
+        echo "Upgrade: a running engine keeps its old build until: soyeht service stop && soyeht service start"
+    fi
+    # Lingering keeps what was just registered running after the last logout.
+    if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
+        user=$(id -un)
+        if ! loginctl show-user "$user" --property=Linger 2>/dev/null | grep -qx 'Linger=yes'; then
+            if ! loginctl enable-linger --no-ask-password "$user" 2>/dev/null; then
+                echo "The programs stop when this account's last session ends. To keep them running, an" >&2
+                echo "administrator runs this once:" >&2
+                echo '    sudo loginctl enable-linger "$USER"' >&2
+            fi
         fi
     fi
 fi
