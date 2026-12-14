@@ -30,6 +30,8 @@ ADDED_AFTER_GENERATION = {
     ("paneLayout", "headerTickerMinimumWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
+    # The narrowest the sheet "Race this prompt" is drawn, on the Mac (contract 24).
+    ("layout", "raceSheetMinWidth"),
     # The side of an avatar's picture in the picker of the avatar screen, on the Mac and the phone.
     ("layout", "avatarThumbnailSize"),
     ("paneLayout", "terminalFontSizeMinimum"),

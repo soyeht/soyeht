@@ -57,8 +57,8 @@ private func task(_ entry: JsonValue) throws -> TaskRecord {
   let vector = try ContractVector.load("harness-race")
   for entry in ContractVector.cases(vector, "keep") {
     let tasks = try need(entry["tasks"].array, "tasks").map(task)
-    let plan = HarnessRace.keepPlan(
-      tasks: tasks, keeping: try need(entry["keeping"].string, "keeping"))
+    let plan = HarnessRace.Index(tasks).keepPlan(
+      keeping: try need(entry["keeping"].string, "keeping"))
     let name = entry["name"].string ?? "?"
     guard case .object = entry["plan"] else {
       #expect(plan == nil, "\(name)")

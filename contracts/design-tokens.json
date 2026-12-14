@@ -341,6 +341,7 @@
     "newPaneCompactFooterHeight": 64
   },
   "layout": {
+    "raceSheetMinWidth": 360,
     "railWidth": 56,
     "railButtonSize": 36,
     "railDividerWidth": 24,

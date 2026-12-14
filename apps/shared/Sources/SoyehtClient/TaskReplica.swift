@@ -282,7 +282,7 @@ extension EngineClient {
 
   /// The plan for keeping the race pane `paneId`, when it is one with another open pane.
   public func raceKeepPlan(for paneId: String) -> HarnessRace.KeepPlan? {
-    HarnessRace.keepPlan(tasks: tasks, keeping: paneId)
+    raceIndex.keepPlan(keeping: paneId)
   }
 
   /// Keeps one pane of a race: the other tasks are cancelled and their panes closed. A task that

@@ -70,3 +70,33 @@ fn a_race_starts_each_harness_in_its_own_worktree_and_keeping_one_leaves_it_runn
     assert_eq!(kept["task"]["state"], "in_progress", "{kept}");
     assert_eq!(kept["task"]["ownerPaneId"], panes[0]);
 }
+
+#[cfg(unix)]
+#[test]
+fn closing_a_race_pane_by_hand_takes_its_task_out_of_the_race() {
+    let rig = Rig::new();
+    rig.install_fake_harness("config");
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Race", &rig.path, "race-workspace");
+    let started = client.call(
+        "task.create",
+        json!({
+            "workspaceId":workspace,"title":"race: by hand","mustNotChange":"Nothing",
+            "executor":{"workspaceDefault":false,"harness":"test-agent"},
+            "createWorktree":false,"dispatch":true,"raceId":"race-1","idempotencyKey":"by-hand"
+        }),
+    );
+    assert_eq!(started["task"]["raceId"], "race-1");
+    let pane = started["paneId"].as_str().unwrap();
+    client.call(
+        "pane.close",
+        json!({"paneId":pane,"idempotencyKey":"by-hand-close"}),
+    );
+    let shown = client.call(
+        "task.show",
+        json!({"workspaceId":workspace,"taskId":started["task"]["taskId"]}),
+    );
+    // It is back on the board, and an agent that claims it later is not in a race.
+    assert_eq!(shown["task"]["state"], "todo", "{shown}");
+    assert!(shown["task"]["raceId"].is_null(), "{shown}");
+}

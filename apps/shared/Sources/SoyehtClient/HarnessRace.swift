@@ -51,11 +51,18 @@ public enum HarnessRace {
     public var cancelTaskIds: [String] { others.map(\.taskId) }
     public var closePaneIds: [String] { others.compactMap(\.paneId) }
 
+    /// The question names what the person sees go: the panes that close, or, when none has a
+    /// pane, the tasks that are cancelled.
     public var confirmTitle: String {
-      let others = self.others.count
-      return others == 1
-        ? "Keep this one and close the other pane?"
-        : "Keep this one and close the other \(others) panes?"
+      let panes = closePaneIds.count
+      if panes > 0 {
+        return panes == 1
+          ? "Keep this one and close the other pane?"
+          : "Keep this one and close the other \(panes) panes?"
+      }
+      return others.count == 1
+        ? "Keep this one and cancel the other task?"
+        : "Keep this one and cancel the other \(others.count) tasks?"
     }
 
     public var confirmDetail: String {
@@ -63,24 +70,40 @@ public enum HarnessRace {
     }
   }
 
-  /// The plan for keeping the race pane `paneId`, or none when it is not a pane of a race that
-  /// still has another open one.
-  public static func keepPlan(tasks: [TaskRecord], keeping paneId: String) -> KeepPlan? {
-    guard
-      let kept = tasks.first(where: { $0.ownerPaneId == paneId && $0.raceId != nil && isOpen($0) }),
-      let raceId = kept.raceId
-    else { return nil }
-    let others = tasks.filter {
-      $0.raceId == raceId && $0.workspaceId == kept.workspaceId && $0.taskId != kept.taskId
-        && isOpen($0)
+  /// The open tasks of the races, found once whenever the tasks change, so a header asks in one
+  /// lookup whether its pane is in a race.
+  struct Index: Sendable {
+    private var raceOfPane: [String: String] = [:]
+    private var openByRace: [String: [TaskRecord]] = [:]
+
+    init(_ tasks: [TaskRecord] = []) {
+      for task in tasks where isOpen(task) {
+        guard let raceId = task.raceId else { continue }
+        openByRace[raceId, default: []].append(task)
+        if let pane = task.ownerPaneId { raceOfPane[pane] = raceId }
+      }
     }
-    guard !others.isEmpty else { return nil }
-    return KeepPlan(
-      raceId: raceId, workspaceId: kept.workspaceId, keptTaskId: kept.taskId,
-      others: others.map { KeepPlan.Other(taskId: $0.taskId, paneId: $0.ownerPaneId) })
+
+    /// The plan for keeping the race pane `paneId`, or none when it is not a pane of a race that
+    /// still has another open task.
+    func keepPlan(keeping paneId: String) -> KeepPlan? {
+      guard
+        let raceId = raceOfPane[paneId],
+        let group = openByRace[raceId],
+        let kept = group.first(where: { $0.ownerPaneId == paneId })
+      else { return nil }
+      let others = group.filter {
+        $0.workspaceId == kept.workspaceId && $0.taskId != kept.taskId
+      }
+      guard !others.isEmpty else { return nil }
+      return KeepPlan(
+        raceId: raceId, workspaceId: kept.workspaceId, keptTaskId: kept.taskId,
+        others: others.map { KeepPlan.Other(taskId: $0.taskId, paneId: $0.ownerPaneId) })
+    }
   }
 
-  private static func isOpen(_ task: TaskRecord) -> Bool {
-    task.state != .completed && task.state != .cancelled
-  }
+}
+
+private func isOpen(_ task: TaskRecord) -> Bool {
+  task.state != .completed && task.state != .cancelled
 }

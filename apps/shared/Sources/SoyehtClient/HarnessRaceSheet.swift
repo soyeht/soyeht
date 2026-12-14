@@ -48,7 +48,7 @@ struct HarnessRaceSheet: View {
       }
     }
     .padding(PaneInteriorMetrics.cardPadding)
-    .frame(minWidth: 360)
+    .frame(minWidth: DesignTokens.Layout.raceSheetMinWidth)
     .background(style.face)
   }
 

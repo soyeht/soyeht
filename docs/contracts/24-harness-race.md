@@ -44,7 +44,8 @@ dispatched pane does.
 ## 3. Keeping one
 
 Each pane of a race with another open pane shows "Keep this one". It asks first, naming what happens:
-the other tasks are cancelled and their panes closed; their worktrees and branches stay on disk (the
+the other tasks are cancelled and their panes closed (the question counts the panes that close, or, when
+none of the other tasks has a pane, the tasks that are cancelled); their worktrees and branches stay on disk (the
 person cleans them as any task's, contract 03). On confirm the client, for each other open task of the
 same `raceId` in the same workspace:
 
@@ -56,6 +57,10 @@ A task that cannot be cancelled keeps its pane: the failure is shown and nothing
 still counts. The kept pane and its task are not touched, and the label stays on it. A pane that is not in a
 race, or whose race has no other open task, shows no button.
 
+A task that goes back to todo (its pane closed by hand, or released by its executor) leaves the race: the
+engine clears its `raceId`. An agent that claims it later is an ordinary one, and "Keep this one" on a
+sibling never closes its pane. A cancelled or completed task is out of the race by its state.
+
 ## 4. Who may race
 
 A person starts and keeps a race. A chief may create tasks with a `raceId` (the `task_create` tool takes
@@ -66,4 +71,4 @@ only the person keeps one.
 
 `contracts/vectors/harness-race.json` holds the cases both clients pass: the label and the pane title, the
 harnesses a race may use, when a race may start, and the plan of "Keep this one" with its question.
-The numbers and texts are `x-clientPolicy.race`.
+The numbers and texts are `x-clientPolicy.race`. The phone's composer does not offer a race for now.
