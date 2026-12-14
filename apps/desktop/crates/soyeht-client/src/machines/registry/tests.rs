@@ -1,5 +1,14 @@
 use super::*;
-use crate::{machines::Target, testing::scratch};
+use crate::{machines::Target, machines::saved::Loaded, testing::scratch};
+use serde_json::json;
+
+fn loaded(machines: Vec<Saved>) -> Loaded {
+    Loaded {
+        machines,
+        foreign: Vec::new(),
+        intact: true,
+    }
+}
 
 fn ssh(name: &str, host: &str) -> Saved {
     let route = Route::Ssh {
@@ -25,12 +34,12 @@ fn the_first_answer_is_recorded_and_the_same_one_is_admitted_after() {
     let directory = scratch("registry-first");
     let machine = ssh("box", "ana@box");
     let id = machine.id.clone();
-    let mut registry = Registry::new(directory.clone(), vec![machine]);
+    let mut registry = Registry::new(directory.clone(), loaded(vec![machine]));
     assert!(admitted(&registry.admit(&id, "e1")));
     assert!(admitted(&registry.admit(&id, "e1")));
     // A later start of the client reads the id from the file.
     let kept = Saved::load(&directory);
-    assert_eq!(kept[0].engine_id.as_deref(), Some("e1"));
+    assert_eq!(kept.machines[0].engine_id.as_deref(), Some("e1"));
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -40,7 +49,7 @@ fn another_engine_at_a_saved_machine_is_held_as_changed_until_the_person_confirm
     let mut machine = ssh("box", "box");
     machine.engine_id = Some("old".into());
     let id = machine.id.clone();
-    let mut registry = Registry::new(directory.clone(), vec![machine]);
+    let mut registry = Registry::new(directory.clone(), loaded(vec![machine]));
     let verdict = registry.admit(&id, "new");
     assert_eq!(
         verdict.admission,
@@ -56,7 +65,10 @@ fn another_engine_at_a_saved_machine_is_held_as_changed_until_the_person_confirm
     );
     assert_eq!(registry.confirm(&id, "new").as_deref(), Some("old"));
     assert!(admitted(&registry.admit(&id, "new")));
-    assert_eq!(Saved::load(&directory)[0].engine_id.as_deref(), Some("new"));
+    assert_eq!(
+        Saved::load(&directory).machines[0].engine_id.as_deref(),
+        Some("new")
+    );
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -65,7 +77,7 @@ fn a_machine_that_answers_with_the_local_engines_id_is_the_one_closed() {
     let directory = scratch("registry-local");
     let machine = ssh("box", "box");
     let id = machine.id.clone();
-    let mut registry = Registry::new(directory.clone(), vec![machine]);
+    let mut registry = Registry::new(directory.clone(), loaded(vec![machine]));
     assert!(admitted(&registry.admit(&MachineId::local(), "mine")));
     assert_eq!(
         registry.admit(&id, "mine").admission,
@@ -74,6 +86,7 @@ fn a_machine_that_answers_with_the_local_engines_id_is_the_one_closed() {
     // The id the refused route claimed is not kept for it.
     assert_eq!(
         Saved::load(&directory)
+            .machines
             .first()
             .and_then(|m| m.engine_id.clone()),
         None
@@ -82,23 +95,27 @@ fn a_machine_that_answers_with_the_local_engines_id_is_the_one_closed() {
 }
 
 #[test]
-fn an_ssh_route_that_was_first_is_displaced_by_the_local_engine_and_by_a_paired_one() {
+fn an_ssh_route_yields_to_the_local_engine_and_to_the_engine_a_paired_link_named() {
     let directory = scratch("registry-displaced");
     let (via_ssh, via_pairing) = (ssh("box", "box"), paired("mac"));
-    let (ssh_id, paired_id) = (via_ssh.id.clone(), via_pairing.id.clone());
-    let mut registry = Registry::new(directory.clone(), vec![via_ssh, via_pairing]);
-    assert!(admitted(&registry.admit(&ssh_id, "same")));
-    let verdict = registry.admit(&paired_id, "same");
-    assert!(admitted(&verdict));
-    assert_eq!(verdict.displaced, vec![ssh_id.clone()]);
-    // When it dials again it is refused, whichever came first.
+    let ssh_id = via_ssh.id.clone();
+    let mut registry = Registry::new(directory.clone(), loaded(vec![via_ssh, via_pairing]));
+    // The paired machine holds the engine its link named from the start, so an ssh route that
+    // answers with it is the one closed.
     assert_eq!(
-        registry.admit(&ssh_id, "same").admission,
+        registry.admit(&ssh_id, "x").admission,
         Admission::Hold(Held::SameEngine)
     );
-    let verdict = registry.admit(&MachineId::local(), "same");
-    assert_eq!(verdict.displaced.len(), 2);
-    assert!(verdict.displaced.contains(&paired_id) && verdict.displaced.contains(&ssh_id));
+    // The local engine displaces an ssh route that was connected first, and the route is refused
+    // when it dials again.
+    assert!(admitted(&registry.admit(&ssh_id, "y")));
+    let verdict = registry.admit(&MachineId::local(), "y");
+    assert!(admitted(&verdict));
+    assert_eq!(verdict.displaced, vec![ssh_id.clone()]);
+    assert_eq!(
+        registry.admit(&ssh_id, "y").admission,
+        Admission::Hold(Held::SameEngine)
+    );
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -107,14 +124,60 @@ fn of_two_ssh_routes_to_one_engine_the_later_is_closed_until_the_first_is_remove
     let directory = scratch("registry-two");
     let (first, second) = (ssh("a", "a-box"), ssh("b", "b-box"));
     let (first_id, second_id) = (first.id.clone(), second.id.clone());
-    let mut registry = Registry::new(directory.clone(), vec![first, second]);
-    assert!(admitted(&registry.admit(&first_id, "same")));
+    let mut registry = Registry::new(directory.clone(), loaded(vec![first, second]));
+    assert!(admitted(&registry.admit(&first_id, "x")));
     assert_eq!(
-        registry.admit(&second_id, "same").admission,
+        registry.admit(&second_id, "x").admission,
         Admission::Hold(Held::SameEngine)
     );
     registry.remove(&first_id);
-    assert!(admitted(&registry.admit(&second_id, "same")));
-    assert_eq!(Saved::load(&directory).len(), 1);
+    assert!(admitted(&registry.admit(&second_id, "x")));
+    assert_eq!(Saved::load(&directory).machines.len(), 1);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn an_engine_at_a_paired_address_is_compared_with_the_link_and_never_recorded_or_displacing() {
+    let directory = scratch("registry-paired");
+    let (via_ssh, via_pairing) = (ssh("box", "box"), paired("mac"));
+    let (ssh_id, paired_id) = (via_ssh.id.clone(), via_pairing.id.clone());
+    let mut registry = Registry::new(directory.clone(), loaded(vec![via_ssh, via_pairing]));
+    assert!(admitted(&registry.admit(&ssh_id, "evil")));
+    // The link named `x`: another engine answering is held as changed, before any proof, and the
+    // ssh route that holds `evil` is left alone.
+    let verdict = registry.admit(&paired_id, "evil");
+    assert!(matches!(
+        verdict.admission,
+        Admission::Hold(Held::Changed { .. })
+    ));
+    assert!(verdict.displaced.is_empty());
+    assert_eq!(registry.confirm(&paired_id, "evil"), None);
+    assert!(admitted(&registry.admit(&paired_id, "x")));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn records_this_version_cannot_read_are_written_back_and_an_unreadable_file_is_not_written_over() {
+    let directory = scratch("registry-foreign");
+    let unknown = json!({"id": "x", "name": "n", "route": "carrier-pigeon"});
+    let mut registry = Registry::new(
+        directory.clone(),
+        Loaded {
+            machines: Vec::new(),
+            foreign: vec![unknown],
+            intact: true,
+        },
+    );
+    registry.add(ssh("box", "box"));
+    let kept = Saved::load(&directory);
+    assert_eq!((kept.machines.len(), kept.foreign.len()), (1, 1));
+
+    std::fs::write(directory.join("machines.json"), "{not json").unwrap();
+    let mut registry = Registry::new(directory.clone(), Saved::load(&directory));
+    registry.add(ssh("other", "other-box"));
+    assert_eq!(
+        std::fs::read_to_string(directory.join("machines.json")).unwrap(),
+        "{not json"
+    );
     std::fs::remove_dir_all(directory).unwrap();
 }

@@ -3,7 +3,7 @@
 //! one; two machines are never one engine. The answer is an [`Admission`] before anything is said
 //! to the engine.
 
-use super::{Admission, Held, MachineId, Route, Saved};
+use super::{Admission, Held, MachineId, Route, Saved, saved::Loaded};
 use std::{cmp::Reverse, path::PathBuf};
 
 /// What a connection stands on, in the order the contract settles a clash: the client's own engine
@@ -54,15 +54,21 @@ pub struct Registry {
     members: Vec<Member>,
     next_order: u64,
     directory: PathBuf,
+    /// Records of the file this version cannot read, written back with the others.
+    foreign: Vec<serde_json::Value>,
+    /// Whether the file could be read when it was loaded: one that could not is not written over.
+    intact: bool,
 }
 
 impl Registry {
-    /// The local engine, then the machines `saved` holds in the order the person added them.
-    pub fn new(directory: PathBuf, saved: Vec<Saved>) -> Self {
+    /// The local engine, then the machines `loaded` holds in the order the person added them.
+    pub fn new(directory: PathBuf, loaded: Loaded) -> Self {
         let mut registry = Self {
             members: Vec::new(),
             next_order: 0,
             directory,
+            foreign: loaded.foreign,
+            intact: loaded.intact,
         };
         registry.members.push(Member {
             id: MachineId::local(),
@@ -70,16 +76,22 @@ impl Registry {
             saved: None,
             claim: None,
         });
-        for record in saved {
+        for record in loaded.machines {
             registry.push(record);
         }
         registry
     }
 
-    fn push(&mut self, record: Saved) {
-        let standing = match record.route {
+    fn push(&mut self, mut record: Saved) {
+        let standing = match &record.route {
             Route::Ssh { .. } => Standing::Ssh,
-            Route::Paired { .. } => Standing::Paired,
+            // The pairing link named the engine, and it proves itself with the key the link gave:
+            // what an engine at the address says it is, before that proof, is compared with this
+            // and never recorded.
+            Route::Paired { credential } => {
+                record.engine_id = Some(credential.engine_id().to_owned());
+                Standing::Paired
+            }
         };
         let claim = record.engine_id.clone().map(|engine_id| Claim {
             engine_id,
@@ -172,14 +184,25 @@ impl Registry {
     pub fn confirm(&mut self, id: &MachineId, answered: &str) -> Option<String> {
         let order = self.take_order();
         let member = self.members.iter_mut().find(|member| &member.id == id)?;
+        // A paired engine is the one its link named; another that answers fails the proof, and the
+        // person pairs again.
+        if member.standing == Standing::Paired {
+            return None;
+        }
         let old = member.record(answered, order);
         self.persist();
         old.map(|claim| claim.engine_id)
     }
 
     fn persist(&self) {
+        if !self.intact {
+            // The file held something this version could not read at all; the machines of this
+            // session are not written over it.
+            soyeht_platform::log::event("desktop.machines_not_saved", &[]);
+            return;
+        }
         let saved: Vec<Saved> = self.saved().cloned().collect();
-        if let Err(error) = Saved::store(&self.directory, &saved) {
+        if let Err(error) = Saved::store(&self.directory, &saved, &self.foreign) {
             soyeht_platform::log::failure("desktop.machines_unsaved", &error);
         }
     }

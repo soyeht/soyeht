@@ -83,6 +83,15 @@ fn a_route_that_needs_the_person_is_dialled_again_only_when_they_ask() {
         "a timer dialled a route that needs the person"
     );
 
+    // The system waking is not the person: the route stays as it is.
+    engine.wake();
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(
+        ssh.starts(),
+        1,
+        "a wake dialled a route that needs the person"
+    );
+
     engine.try_again();
     wait_until("the route was not dialled again", || ssh.starts() == 2);
     engine.stop();
