@@ -74,6 +74,7 @@ impl Workbench {
                     .trust_marker()
                     .map(|note| self.trust_shield(note, palette, cx)),
             )
+            .child(self.inbox_button(connected, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
@@ -388,6 +389,66 @@ impl Workbench {
             )
             .child(format!("+{}", hidden.len())),
         )
+    }
+
+    /// The tray that opens the needs-you picker, with the count of the agents that wait for the
+    /// person on it (contract 24).
+    fn inbox_button(
+        &mut self,
+        connected: bool,
+        palette: &'static Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.menus.is_open(&Menu::Inbox);
+        let waiting = self.state.needs_you_count();
+        let popover = open.then(|| self.inbox_popover(palette, cx));
+        let button = top_bar_button(
+            palette,
+            radius::PILL,
+            elevation::PILL,
+            layout::TOP_BAR_CONTROL_HEIGHT,
+        )
+        .id("needs-you")
+        .relative()
+        .when(!connected, |button| {
+            button.opacity(pane_interior::DISABLED_OPACITY)
+        })
+        .when(connected, |button| button.cursor_pointer())
+        .tooltip(hint(
+            format!("Needs you ({})", shortcuts::NEEDS_YOU.label()),
+            palette,
+        ))
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if connected {
+                this.toggle_menu(Menu::Inbox, cx);
+            }
+        }))
+        .child(icon(Icon::Inbox, glyph::TOP_BAR_NEW_PANE, palette.ink))
+        .children((waiting > 0).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .child(waiting_badge(waiting, palette))
+        }));
+        div()
+            .relative()
+            .flex_none()
+            .child(button)
+            .children(popover.map(|body| {
+                menus::popup_up_to(
+                    palette,
+                    Anchor::TopRight,
+                    (
+                        layout::TOP_BAR_CONTROL_HEIGHT,
+                        layout::TOP_BAR_CONTROL_HEIGHT + space::X6,
+                    ),
+                    desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
+                    body,
+                    cx,
+                )
+            }))
+            .into_any_element()
     }
 
     fn new_pane_button(

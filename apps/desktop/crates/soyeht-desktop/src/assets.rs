@@ -100,6 +100,7 @@ icons! {
     Quote => "text-quote",
     Play => "play",
     Info => "info",
+    Inbox => "inbox",
 }
 
 macro_rules! logo {

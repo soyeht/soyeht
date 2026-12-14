@@ -719,7 +719,7 @@ mod tests {
         // `permission.rs` scrolls both ways and keeps every turn with `keep_every_wheel`.
         // `tiles.rs` is the stage itself and `top_bar.rs` the workspace tabs; the sheets (the avatar
         // screen, `sheet.rs`, the trust question) are over the window, not in a pane.
-        const OUTSIDE_PANES: [&str; 12] = [
+        const OUTSIDE_PANES: [&str; 13] = [
             "views/ui.rs",
             "views/permission.rs",
             "views/tiles.rs",
@@ -729,6 +729,7 @@ mod tests {
             "views/rail.rs",
             "views/menus.rs",
             "views/switch_popover.rs",
+            "views/inbox_popover.rs",
             "views/trust_prompt.rs",
             "views/sheet.rs",
             "views/avatar_settings.rs",

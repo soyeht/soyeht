@@ -121,6 +121,9 @@ impl AgentView {
     pub fn set_shown(&mut self, shown: bool) {
         if self.shown != shown {
             self.shown = shown;
+            if shown {
+                self.unseen = None;
+            }
             self.refilled = false;
             self.trim(Limits::default(), true);
         }
@@ -192,6 +195,25 @@ impl AgentView {
         if self.viewing.as_deref() != viewing {
             self.viewing = viewing.map(str::to_owned);
         }
+    }
+
+    /// What the person has not seen of the last turn that ended in this pane.
+    pub fn unseen(&self) -> Option<crate::needs_you::Unseen> {
+        self.unseen
+    }
+
+    /// A turn ended: the person has not seen it unless the pane is shown (contract 24, section 2).
+    pub(crate) fn note_turn_ended(&mut self, reason: &soyeht_protocol::TurnStopReason) {
+        self.unseen = if self.shown {
+            None
+        } else {
+            crate::needs_you::unseen_after(reason)
+        };
+    }
+
+    /// The pane's state says a turn runs: what an earlier one left unseen no longer matters.
+    pub(crate) fn note_turn_running(&mut self) {
+        self.unseen = None;
     }
 
     /// A turn ended while the pane was not shown: it reads the newest page when it is shown.

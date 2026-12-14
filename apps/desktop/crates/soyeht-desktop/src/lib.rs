@@ -30,6 +30,7 @@ mod fonts;
 #[cfg(feature = "dev-tools")]
 mod gallery;
 mod graphics;
+mod inbox_flow;
 mod layout_edit;
 mod logging;
 mod loop_form;

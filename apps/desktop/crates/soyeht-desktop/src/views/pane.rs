@@ -533,7 +533,12 @@ fn mode_notice(pane: &Pane) -> String {
 /// The color of the state dot: the palette role the contract gives the state (`x-clientPolicy`,
 /// `paneStates`, which the Mac's pane header resolves too).
 fn state_color(state: &PaneState, palette: &Palette) -> u32 {
-    match state.dot() {
+    dot_color(state.dot(), palette)
+}
+
+/// The palette color of the role of a dot.
+pub(super) fn dot_color(dot: StateDot, palette: &Palette) -> u32 {
+    match dot {
         StateDot::Success => palette.success(),
         StateDot::Accent => palette.accent,
         StateDot::Warning => palette.warning(),

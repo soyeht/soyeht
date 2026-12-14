@@ -20,6 +20,7 @@ mod editor_tabs;
 mod editor_tree;
 mod form_fields;
 mod harness_menu;
+mod inbox_popover;
 mod login_start;
 mod loop_panel;
 mod markdown;
@@ -87,6 +88,7 @@ impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hold_trust_keys(window, cx);
         self.apply_focus_request(window, cx);
+        self.open_inbox_choice(window, cx);
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
         self.window.height = f32::from(window.viewport_size().height);
@@ -107,6 +109,7 @@ impl Render for Workbench {
             .on_mouse_up_out(MouseButton::Left, pane_drag::ended(cx))
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::open_folder_action))
+            .on_action(cx.listener(Self::toggle_inbox))
             .on_action(
                 cx.listener(|this, action: &OpenAvatarSettings, window, cx| {
                     avatar_settings_ui::open_action(this, action, window, cx);

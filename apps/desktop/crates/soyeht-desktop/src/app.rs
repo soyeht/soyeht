@@ -9,7 +9,7 @@ use crate::{
     theme::{ThemeName, desktop},
     web_page::{Signal, WebRegistry},
     window_size::{self, opening_size},
-    workbench::{CopySelection, NewTerminal, Paste, Quit, Workbench},
+    workbench::{CopySelection, NewTerminal, Paste, Quit, ToggleInbox, Workbench},
 };
 use gpui::{
     App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PlatformDisplay, TitlebarOptions,
@@ -146,6 +146,11 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 NewTerminal,
                 Some("Workbench"),
             ),
+            KeyBinding::new(
+                &shortcuts::NEEDS_YOU.binding(),
+                ToggleInbox,
+                Some("Workbench"),
+            ),
             KeyBinding::new(&shortcuts::PASTE.binding(), Paste, Some("Workbench")),
             KeyBinding::new(&shortcuts::COPY.binding(), CopySelection, Some("Workbench")),
             KeyBinding::new(
@@ -162,10 +167,10 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
             Menu::new("File").items([MenuItem::action("Open Folder\u{2026}", OpenFolder)]),
-            Menu::new("View").items([MenuItem::action(
-                "Avatar of This Workspace\u{2026}",
-                OpenAvatarSettings,
-            )]),
+            Menu::new("View").items([
+                MenuItem::action("Needs You", ToggleInbox),
+                MenuItem::action("Avatar of This Workspace\u{2026}", OpenAvatarSettings),
+            ]),
             Menu::new("Terminal").items([
                 MenuItem::action("New Terminal", NewTerminal),
                 MenuItem::action("Copy", CopySelection),

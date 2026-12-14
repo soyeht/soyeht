@@ -229,7 +229,7 @@ fn caption(palette: &Palette, text: &str) -> Div {
 }
 
 /// The well that holds the search line.
-fn search_field(search: gpui::Entity<ComposerField>, palette: &Palette) -> Div {
+pub(super) fn search_field(search: gpui::Entity<ComposerField>, palette: &Palette) -> Div {
     focus_on_press(
         well_row(palette)
             .flex_1()
