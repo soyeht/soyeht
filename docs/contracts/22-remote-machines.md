@@ -6,23 +6,33 @@ device). What is built: the wire fields of section 6, their generated types and 
 values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
 `contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
 the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
-and the bridge of section 4.1, `soyeht connect`. The shared Swift client holds the rules of the `ssh` route
-(`SSHTarget`, `BridgeGreetingReader`, `RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector,
-and `EngineClient` connects through it: `ssh` is started by `SSHProcessLauncher`, the one place the
+the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
+section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
+end, and `Engine::start_ssh`) and the refusal of `web.command` on a connection that hosts no web
+view (section 7). The shared Swift client holds the rules of the `ssh` route (`SSHTarget`,
+`BridgeGreetingReader`, `RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector, and
+`EngineClient` connects through it: `ssh` is started by `SSHProcessLauncher`, the one place the
 client starts a program, which exists on macOS only; the client sends `web_host` on the local route
 only, refuses a `web.command` of any other engine, sends nothing but the handshake to an engine id
-it may not use, and dials a waiting route at once when the system wakes. `MachineRegistry` holds the saved machines
-(`SavedMachine`, kept by a `MachineStore`) and one engine handle for each, beside the local engine:
-it records the first engine id of a machine, asks about a changed one (`confirmChange`), refuses a
-second route into one engine, and shows a name an engine sent without what hides text. The Mac shows
-one engine at a time: a switcher beside the workspace tabs lists this Mac and each saved machine with
-its state, and choosing one swaps the window to that engine, with its own drafts and its own avatar
-faces. A machine that is not reachable, needs the person, or answered as another engine says so in
-a strip over the window with the command to run, `Try again` and `Remove`; a machine reached by
-`ssh` has no pairing and draws no web page, and a link to `localhost` on a remote machine is never
-opened on this computer. The paired route is not built yet.
-Nothing else of this contract is built yet; each section says which slice builds it, and section 9
-lists the slices.
+the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
+section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
+end, and `Engine::start_ssh`) and the refusal of `web.command` on a connection that hosts no web
+view (section 7). The shared Swift client holds the rules of the `ssh` route (`SSHTarget`,
+`BridgeGreetingReader`, `RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector, and
+`EngineClient` connects through it: `ssh` is started by `SSHProcessLauncher`, the one place the
+client starts a program, which exists on macOS only; the client sends `web_host` on the local route
+only, refuses a `web.command` of any other engine, sends nothing but the handshake to an engine id
+it may not use, and dials a waiting route at once when the system wakes. `MachineRegistry` holds
+the saved machines (`SavedMachine`, kept by a `MachineStore`) and one engine handle for each, beside
+the local engine: it records the first engine id of a machine, asks about a changed one
+(`confirmChange`), refuses a second route into one engine, and shows a name an engine sent without
+what hides text. The Mac shows one engine at a time: a switcher beside the workspace tabs lists this Mac and each
+saved machine with its state, and choosing one swaps the window to that engine, with its own drafts
+and its own avatar faces. A machine that is not reachable, needs the person, or answered as another
+engine says so in a strip over the window with the command to run, `Try again` and `Remove`; a
+machine reached by `ssh` has no pairing and draws no web page, and a link to `localhost` on a remote
+machine is never opened on this computer. The paired route is not built yet. Nothing else of this
+contract is built yet; each section says which slice builds it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -197,7 +207,8 @@ The client starts the `ssh` program of its system, never a library, so the perso
 configuration, keys, agent, jump hosts and host keys are the ones they already use.
 
 - **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `OpenSSH\ssh.exe` in the system directory the
-  system reports. On Linux the first `ssh` that is an executable file in a directory of the search
+  system reports (slice F4 starts it there: until then the client finds none on Windows, and the
+  route ends as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
   path, taking only directories with an absolute path, so never the current directory. The program
   is started directly, with an argument list, and no shell on the client reads the target.
 - **The arguments**, in this order, with nothing else:
@@ -258,8 +269,9 @@ The client reads standard output in lines until the greeting. A line is the byte
 a carriage return just before it is not part of the line.
 
 - A line equal to `bridgeGreeting` is the greeting: every byte after its line feed is a frame.
-- A line that is `soyeht-connect ` and a number other than 1 is a bridge of a later version: the
-  client ends the route with the reason `version` (`machineVersion`).
+- A line that is `soyeht-connect ` and a number other than 1, written as the bridge writes a
+  number (digits, with no leading zero), is a bridge of a later version: the client ends the route
+  with the reason `version` (`machineVersion`). `soyeht-connect 01` is a line of the login.
 - Every other line is what a login printed, and is dropped.
 - The preamble is what comes before the greeting line: the lines dropped, each with its line feed,
   and a line still unfinished once it is longer than the greeting can be. A preamble of more than
@@ -325,7 +337,11 @@ the rule for it.
 
 ## 5. The `paired` route for a computer
 
-Built in slices F3 to F5. The engine already keeps the kind a device sends.
+Built in slices F3 to F5. The engine already keeps the kind a device sends. The Rust client sends
+it (`device::pair`), and its approval and list of devices say it, in the words `deviceKindPhone`,
+`deviceKindTablet` and `deviceKindComputer` of `x-clientPolicy.texts`, with `pairingFullControl`
+(the line of the last rule below) on the question: "Allow access for the computer ..." when the
+device says a kind, "Allow ..." as before when it says none.
 
 A computer pairs with a remote engine as a phone does (contract 08, section 2.2): the remote
 computer opens the pairing window and shows the link, the computer takes the link as text, both show

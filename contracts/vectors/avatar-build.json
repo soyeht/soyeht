@@ -156,6 +156,18 @@
       "text": "Putting the face together (28 of 28)"
     },
     {
+      "stage": "remake:A",
+      "done": 2,
+      "total": 3,
+      "text": "Making picture A again (2 of 3)"
+    },
+    {
+      "stage": "remake:",
+      "done": 2,
+      "total": 3,
+      "text": "Making the face (2 of 3)"
+    },
+    {
       "stage": "a stage of a later engine",
       "done": 1,
       "total": 2,

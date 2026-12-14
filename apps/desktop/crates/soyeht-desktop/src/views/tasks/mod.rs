@@ -400,7 +400,7 @@ impl Workbench {
         let rows: Vec<AnyElement> = ready
             .iter()
             .map(|task| {
-                let task_id = task.task_id.clone();
+                let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
                 crate::views::menus::on_pick(
                     crate::views::menus::item(
                         palette,
@@ -409,7 +409,7 @@ impl Workbench {
                         false,
                     ),
                     cx,
-                    move |this, cx| this.dispatch_task(&task_id, cx),
+                    move |this, cx| this.dispatch_task(&workspace, &task_id, cx),
                 )
             })
             .collect();
