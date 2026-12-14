@@ -10,10 +10,12 @@ use crate::{
     event::Event,
     web_host::Host,
 };
+use soyeht_protocol::{DeviceRevokeParams, Request, client_policy};
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 /// One machine of the session: its engine handle and the events that engine alone produces. A
@@ -59,6 +61,15 @@ impl Holders {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What removing a machine left behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    Removed,
+    /// A paired machine that could not be asked to revoke this computer: the device stays in
+    /// that machine's list until it is revoked there.
+    StillListed,
 }
 
 pub struct Set {
@@ -131,11 +142,16 @@ impl Set {
         record.id
     }
 
-    /// Forgets a machine: its engine is stopped and nothing is kept for it.
-    pub fn remove(&mut self, id: &MachineId) {
+    /// Forgets a machine: its engine is stopped and nothing is kept for it. A paired machine is
+    /// first asked to revoke this computer's device (contract 22, section 5); one that cannot be
+    /// reached is forgotten all the same, and the answer says that this computer stays in that
+    /// machine's list of devices (`machineRemoveStillListed`). It waits for the engine for no
+    /// longer than `machineProbeMs`, so it is not for the interface's own thread.
+    pub fn remove(&mut self, id: &MachineId) -> Removal {
         if id == &MachineId::local() {
-            return;
+            return Removal::Removed;
         }
+        let revoked = self.revoke_own_device(id);
         if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
             self.machines.remove(position).engine.stop();
         }
@@ -143,6 +159,30 @@ impl Set {
         let mut holders = lock(&self.shared.holders);
         holders.live.remove(id);
         holders.pending.remove(id);
+        if revoked {
+            Removal::Removed
+        } else {
+            Removal::StillListed
+        }
+    }
+
+    /// Whether this computer's device is no longer on the paired machine `id`: always so for a
+    /// machine that was not paired.
+    fn revoke_own_device(&self, id: &MachineId) -> bool {
+        let route = lock(&self.shared.registry)
+            .saved()
+            .find(|record| &record.id == id)
+            .map(|record| record.route.clone());
+        let Some(Route::Paired { credential }) = route else {
+            return true;
+        };
+        let request = Request::DeviceRevoke(DeviceRevokeParams {
+            device_id: credential.device_id().to_owned(),
+            idempotency_key: uuid::Uuid::new_v4().to_string(),
+        });
+        let deadline = Duration::from_millis(client_policy::MACHINE_PROBE_MS);
+        self.machine(id)
+            .is_some_and(|machine| machine.engine.ask(&request, deadline).is_ok())
     }
 
     /// The person confirms the machine that answered `answered` (`machineEngineChangedConfirm`):
