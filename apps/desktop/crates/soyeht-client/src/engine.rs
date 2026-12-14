@@ -1,26 +1,28 @@
 //! The engine handle the application holds: a supervisor thread that keeps one connection
 //! alive, and a worker thread that carries out commands in the order they were issued.
 
+mod connect;
+
+use self::connect::{Ended, Target, run_connection};
 use crate::{
     Error, Result,
     autostart::{self, Autostart, Watch},
     avatar_package::{Kept, Packages},
     avatar_settings, catalogue,
     commands::{self, Command, INPUT_CHUNK_BYTES},
-    device::{self, Credential},
+    device::Credential,
     editor,
     event::{Event, PackageOutcome, PackageReport},
-    paging, pairing, preferences,
+    machines, paging, pairing, preferences,
     reconnect::Backoff,
     rpc::Rpc,
-    session::{EventSink, Session},
-    transport,
+    session::EventSink,
     web_host::Host,
     writing,
 };
 use soyeht_platform::log::Failure;
 use soyeht_protocol::{
-    ErrorKind, PaneInputResult,
+    PaneInputResult,
     client_policy::{self, CLIENT_NAME_DESKTOP, CLIENT_NAME_DESKTOP_DEV},
 };
 use std::{
@@ -51,12 +53,6 @@ const EVENT_QUEUE: usize = 1024;
 /// has stopped answering.
 const COMMAND_QUEUE: usize = 1024;
 
-/// Where the connection goes: the engine on this computer, or the one a paired device dials.
-enum Target {
-    Local(PathBuf),
-    Device(Credential),
-}
-
 #[derive(Default)]
 struct Shared {
     rpc: Mutex<Option<Arc<Rpc>>>,
@@ -73,6 +69,9 @@ struct Shared {
     /// A change ended since the supervisor last looked: the uninstall record it left is the
     /// person's own doing, not another's.
     service_changed: AtomicBool,
+    /// The person asked to dial again, or the system woke: the wait for the next try ends and
+    /// its waits start over.
+    again: AtomicBool,
 }
 
 impl Shared {
@@ -130,6 +129,28 @@ impl Engine {
         Self::spawn(Target::Device(credential), Autostart::Off, None, client)
     }
 
+    /// Starts connecting to the engine of the machine `target` names, through the system's `ssh`
+    /// (contract 22, section 4). The window's browser is never offered on this route. A route
+    /// that needs the person (a sign-in, a host key, an install) is not dialled again until
+    /// [`try_again`](Self::try_again).
+    pub fn start_ssh(target: machines::Target) -> (Self, async_channel::Receiver<Event>) {
+        // No `ssh` is a program that cannot start: the route ends as `ssh_unusable`.
+        Self::start_ssh_with(machines::program().unwrap_or_default(), target)
+    }
+
+    /// [`start_ssh`](Self::start_ssh) with the program to start in place of the system's `ssh`.
+    pub fn start_ssh_with(
+        program: PathBuf,
+        target: machines::Target,
+    ) -> (Self, async_channel::Receiver<Event>) {
+        Self::spawn(
+            Target::Ssh { program, target },
+            Autostart::Off,
+            None,
+            CLIENT_NAME,
+        )
+    }
+
     fn spawn(
         target: Target,
         autostart: Autostart,
@@ -183,6 +204,12 @@ impl Engine {
         if let Some(rpc) = self.shared.rpc() {
             rpc.close();
         }
+    }
+
+    /// Dials again now, whatever wait the supervisor is in, and starts its waits over: for a
+    /// route that waits for the person and for a system that woke.
+    pub fn try_again(&self) {
+        self.shared.again.store(true, Ordering::Relaxed);
     }
 
     /// Marks the start of a change of the login service, which the person asked for in this
@@ -246,7 +273,10 @@ fn supervise(
     // (`autostart::ensure`).
     let mut watch = Watch::begin(autostart);
     while !shared.stopped.load(Ordering::Relaxed) {
-        let ended = run_connection(target, client, events, shared);
+        let Ended {
+            error: ended,
+            route,
+        } = run_connection(target, client, events, shared);
         note_connection(
             shared.rpc().is_some(),
             &mut backoff,
@@ -254,6 +284,15 @@ fn supervise(
             &mut watch,
         );
         shared.set(None);
+        if let Some(end) = &route {
+            soyeht_platform::log::event("desktop.route_ended", &[("reason", &end.reason.name())]);
+            if events
+                .send_blocking(Event::RouteEnded(end.clone()))
+                .is_err()
+            {
+                return;
+            }
+        }
         if events
             .send_blocking(Event::Disconnected(ended.to_string()))
             .is_err()
@@ -279,7 +318,14 @@ fn supervise(
                 Started::Gone => return,
             }
         }
-        wait(shared, backoff.next());
+        // A route that needs the person waits for them, not for a timer.
+        let delay = match &route {
+            Some(end) if !end.reason.retried_by_timer() => None,
+            _ => Some(backoff.next()),
+        };
+        if wait(shared, delay) {
+            backoff.reset();
+        }
     }
 }
 
@@ -288,6 +334,7 @@ fn supervise(
 /// not it.
 fn connection_opened(shared: &Shared) {
     shared.service_changed.store(false, Ordering::Relaxed);
+    shared.again.store(false, Ordering::Relaxed);
 }
 
 /// Waits while the person is changing the login service, or until the application stops, and
@@ -366,68 +413,27 @@ fn start_engine(
     }
 }
 
-/// Waits for `delay`, or until the application stops the engine.
-fn wait(shared: &Shared, delay: Duration) {
-    let deadline = Instant::now() + delay;
+/// Waits for `delay`, or for the person when there is none, until the application stops the engine
+/// or a dial is asked for. True when a dial was asked for, which starts the waits over.
+fn wait(shared: &Shared, delay: Option<Duration>) -> bool {
+    let deadline = delay.map(|delay| Instant::now() + delay);
     while !shared.stopped.load(Ordering::Relaxed) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return;
+        if shared.again.swap(false, Ordering::Relaxed) {
+            return true;
         }
-        std::thread::sleep(left.min(WAIT_SLICE));
-    }
-}
-
-/// Connects, hands the application its state, and returns why the connection ended.
-fn run_connection(target: &Target, client: &str, events: &EventSink, shared: &Shared) -> Error {
-    let link = match target {
-        Target::Local(socket) => transport::connect(socket),
-        Target::Device(credential) => credential.socket_address().and_then(device::connect),
-    };
-    let link = match link {
-        Ok(link) => link,
-        Err(error) => return error,
-    };
-    connection_opened(shared);
-    // The role is claimed unless the engine refused it to the last connection, and the claim is
-    // tried again once that connection is over: the window that held the role may have gone.
-    let host = shared
-        .host
-        .clone()
-        .filter(|_| !shared.host_refused.swap(false, Ordering::Relaxed));
-    let session = match Session::open(link, events.clone(), host) {
-        Ok(session) => session,
-        Err(error) => return error,
-    };
-    let handshake = match target {
-        Target::Local(_) => session.handshake(client),
-        Target::Device(credential) => session.handshake_device(client, credential),
-    };
-    let started = handshake.and_then(|snapshot| {
-        shared.set(Some(Arc::clone(&session.rpc)));
-        let since = snapshot.cursor;
-        events
-            .send_blocking(Event::Connected(snapshot))
-            .map_err(|_| Error::Disconnected)?;
-        session.subscribe_events(since)
-    });
-    match started {
-        Ok(()) => session.wait(),
-        Err(error) => {
-            session.rpc.close();
-            let reader = session.wait();
-            if matches!(&error, Error::Remote(refusal) if refusal.data.kind == ErrorKind::WebHostUnavailable)
-            {
-                shared.host_refused.store(true, Ordering::Relaxed);
+        let slice = match deadline {
+            Some(deadline) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return false;
+                }
+                left.min(WAIT_SLICE)
             }
-            // A handshake cut short by the connection ending is explained by how it ended.
-            if matches!(error, Error::Disconnected) {
-                reader
-            } else {
-                error
-            }
-        }
+            None => WAIT_SLICE,
+        };
+        std::thread::sleep(slice);
     }
+    false
 }
 
 fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
