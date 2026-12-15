@@ -44,7 +44,9 @@ zoom with Escape. The rewrite had no such state, so ADR 0183 left the key out.
    split buttons as well as the pane keys. The desktop ends it on any frame that is not the agents'
    place of the workspace it was turned on in; the Mac ends it on a change of place or workspace.
    The Mac's pane keys, the zoom included, wait while a sheet, an alert or a question is over the
-   window.
+   window. That list is the window's own (pairing, Preferences and the close and revoke questions):
+   the sheets a pane presents itself (the editor's history, the conflict and the diff, the project
+   trust, the writing sheets) are not in it, so the zoom key still works under them.
 
 ## Not done
 

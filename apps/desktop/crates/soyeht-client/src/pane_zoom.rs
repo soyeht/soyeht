@@ -67,7 +67,8 @@ mod tests {
                         focused = step["pane"].as_str().map(str::to_owned);
                         zoom.focus_changed(focused.as_deref());
                     }
-                    _ => zoom.leave(),
+                    "leave" => zoom.leave(),
+                    other => panic!("the vector has a step this test does not know: {other}"),
                 }
                 assert_eq!(
                     zoom.shown(focused.as_deref()),
