@@ -10,8 +10,8 @@ use soyeht_client::needs_you::{Filter, Row};
 
 /// The body of the picker's popup.
 pub(super) fn inbox_popover(
-    workbench: &mut Workbench,
     palette: &'static Palette,
+    workbench: &mut Workbench,
     cx: &mut Context<Workbench>,
 ) -> Div {
     let state = &workbench.state;

@@ -75,7 +75,7 @@ impl Workbench {
                     .trust_marker()
                     .map(|note| self.trust_shield(note, palette, cx)),
             )
-            .child(self.inbox_button(connected, palette, cx))
+            .child(self.inbox_button(palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
@@ -394,15 +394,11 @@ impl Workbench {
 
     /// The tray that opens the needs-you picker, with the count of the agents that wait for the
     /// person on it (contract 24).
-    fn inbox_button(
-        &mut self,
-        connected: bool,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn inbox_button(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> AnyElement {
+        let connected = self.state.connection == Connection::Connected;
         let open = self.menus.is_open(&Menu::Inbox);
         let waiting = self.state.needs_you_count();
-        let popover = open.then(|| inbox_popover(self, palette, cx));
+        let popover = open.then(|| inbox_popover(palette, self, cx));
         let button = popup_button(
             palette,
             ("needs-you", Menu::Inbox, Icon::Inbox),
