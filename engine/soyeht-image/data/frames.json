@@ -4,6 +4,7 @@
     "block": 16,
     "activeShare": 0.1
   },
+  "style": "Keep the exact art style of the picture. If it is a hand-drawn illustration, the changed part is drawn by the same hand, with the same outlines, the same soft painted colours and the same brush texture, and it never looks like a photograph, a 3D render or a realistic face: no skin pores, no glossy highlights, no lifelike teeth. If it is a photograph, it stays a photograph.",
   "groups": {
     "mouth": {
       "template": "Change only the mouth of the person in the image so that {change}. {keep} The lips keep the same colour and the same style as the original lips.",

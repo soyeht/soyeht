@@ -125,17 +125,63 @@ one and when to stop. It holds no list of frames (the command prints it). The bu
 slices 1 and 2 puts it where the avatar's helper pane loads it; nothing places it yet, and a test
 keeps it a valid skill that names the commands it relies on.
 
+## The style of the avatars
+
+The owner decided on 2026-12-15 that Soyeht's avatars are **hand-drawn illustrations in the style of the
+lab's avatar "Sábio"**, not photo-like faces. The Sábio is a warm storybook illustration of a woman with
+round glasses and a cardigan, drawn in soft painted colours with clean brown outlines, on a soft painted
+background. It is the one face the animation was validated on (ADR 0166, "Which animation is the validated
+one"), and `docs/avatar-build.md` shows that the build reads a drawn face. A person can still upload any
+picture of their own, a photograph included; the style is what the project makes and shows: the presets, the
+examples, the screenshots and the documents.
+
+**The style description.** The presets and every example follow it, word for word, as the style part of the
+portrait prompt:
+
+> A hand-drawn storybook illustration of one adult character, head and shoulders, centred, facing the
+> camera, with a warm, gentle expression, the lips closed in a small smile and the eyes open. Soft painted
+> colours in a warm, slightly muted palette, clean thin brown outlines, a light watercolour and pencil
+> texture, gentle painted shading. A soft, blurred, painted background of a room, low in contrast, so the
+> face is what the eye finds first. It is not a photograph, not a 3D render and not a flat icon.
+
+What a picture needs so that the build and the animation work (from the Sábio, and from the build's limits):
+
+- one face, a person or a character, looking at the camera and upright; hair, glasses and a hand-drawn
+  background are fine, a hand or an object over the face or the mouth is not;
+- the face about a third of the picture's width, so that the lips are about 100 to 150 pixels wide in 1024
+  (the build takes lips of 40 to 270 pixels); the head and the shoulders fit inside the picture with room
+  around them;
+- the lips closed and relaxed, the eyes open, the teeth not shown: every frame is this picture with one
+  feature changed;
+- 1024 by 1024 pixels, square, the sides a multiple of 16;
+- no text, no watermark, no logo, and no real person: the presets are imagined characters, and never a
+  portrait of a real or a famous person.
+
+The presets differ in the person (age, hair, glasses, clothes, the room), never in the style.
+
+**The frames keep the style.** An image model asked to change a mouth in a drawing may repaint the whole face
+as a photograph. The instruction `soyeht avatar frame` sends therefore ends with the sentence of `style` in
+`soyeht-image/data/frames.json`: "Keep the exact art style of the picture. If it is a hand-drawn
+illustration, the changed part is drawn by the same hand, with the same outlines, the same soft painted
+colours and the same brush texture, and it never looks like a photograph, a 3D render or a realistic face: no
+skin pores, no glossy highlights, no lifelike teeth. If it is a photograph, it stays a photograph." The test
+`every_prompt_keeps_the_art_style_of_the_picture_and_asks_for_no_photograph` pins it, and that no other part
+of an instruction names a photograph or a realistic look. The agent's look at each frame
+(`avatar-builder` skill) checks that the frame is still the same drawing.
+
 ## The preset pack
 
 Not generated yet: the GPU host's driver was not loaded when slice 9a was written. When it is, for
 each of the 6 to 8 presets:
 
-1. Make the portrait with Qwen-Image 2.1 on the project's ComfyUI: one synthetic person (no real
-   person), photo-like, one face looking at the camera, centred and large, lips closed, eyes open,
-   1024 by 1024 pixels, a plain background. Keep it as `source.png` in a folder of its own.
+1. Make the portrait with Qwen-Image 2.1 on the project's ComfyUI: an imagined character (no real
+   person), in the style description above, with the person of this preset (age, hair, glasses,
+   clothes, room) written after it, 1024 by 1024 pixels. Look at it next to the Sábio: the same hand,
+   the same kind of line and colour. Keep it as `source.png` in a folder of its own.
 2. In a Soyeht pane, ask an agent: "Use the avatar-builder skill with the picture `PRESET/source.png`,
    the provider `qwen-image-2.1-comfyui` and the server at `http://HOST:8188`, and write the frames
-   to `PRESET/frames`." The agent runs `soyeht avatar frame` and `check` for each frame. The
+   to `PRESET/frames`." The agent runs `soyeht avatar frame` and `check` for each frame, and
+   rejects a frame that stopped being a drawing. The
    lab measured about seven tries per frame and 14 seconds per try on an RTX 4090, so about 35 GPU
    minutes per preset.
 3. Build the package from `PRESET/frames` with `soyeht avatar build` (`docs/avatar-build.md`).

@@ -68,3 +68,38 @@ fn an_unknown_frame_is_named() {
         Err(Error::UnknownFrame(id)) if id == "zzz"
     ));
 }
+
+/// The avatars are hand-drawn illustrations (ADR 0166). Every instruction ends with the sentence
+/// that keeps the art style, and nothing else in the spec asks for a photograph.
+#[test]
+fn every_prompt_keeps_the_art_style_of_the_picture_and_asks_for_no_photograph() {
+    let spec = spec().unwrap();
+    assert!(
+        spec.style
+            .starts_with("Keep the exact art style of the picture."),
+        "{}",
+        spec.style
+    );
+    for needle in [
+        "hand-drawn",
+        "never looks like a photograph",
+        "stays a photograph",
+    ] {
+        assert!(spec.style.contains(needle), "{needle}");
+    }
+    for frame in &spec.frames {
+        let prompt = spec.prompt(frame, None).unwrap();
+        assert!(prompt.contains(&spec.style), "{}", frame.id);
+        let with_extra = spec.prompt(frame, Some("The head stays put.")).unwrap();
+        assert!(
+            with_extra.ends_with(&format!("{} The head stays put.", spec.style)),
+            "{}",
+            frame.id
+        );
+        // Outside the style sentence no instruction names a photograph or a realistic look.
+        let rest = prompt.replace(&spec.style, "").to_lowercase();
+        for word in ["photo", "realistic", "lifelike", "real person", "camera"] {
+            assert!(!rest.contains(word), "{}: {word}", frame.id);
+        }
+    }
+}

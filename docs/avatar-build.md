@@ -117,8 +117,10 @@ with `model_download`; a mirror under the project's control is a follow-up for t
 
 ## How good is it
 
-Judged on the lab's avatar A (rebuilt from the lab's own frames) and the spike's three photo-like
-faces (rebuilt from their accepted frames), 1024 by 1024 pixels, release build:
+Judged on the lab's avatar A, the Sábio (a hand-drawn illustration, rebuilt from the lab's own frames), and the
+spike's three photo-like faces (rebuilt from their accepted frames), 1024 by 1024 pixels, release build. The
+Sábio is the style of the avatars the product ships (ADR 0166, decision of 2026-12-15); the photo-like faces
+are an earlier experiment that is kept as a test of the build, not as a goal:
 
 | Check | Result |
 | --- | --- |
@@ -131,11 +133,32 @@ faces (rebuilt from their accepted frames), 1024 by 1024 pixels, release build:
 | Mouth model of avatar A against the lab's own mouth mesh | same triangulation and vertex order; lips and inner mouth within 1 px on average at rest, the skin's far ring within 4.5 px (the lab set its boundary by hand) |
 | Time | 3.2 to 4.7 s for a face in a release build, with the runtime and the models loaded (under a second of it); a debug build takes about 35 s |
 
-What this does not prove: faces the three spike faces do not look like (glasses, a beard, a head
-turned, a hand), a frame set from a real image model that was not already composited (the compositing
-was proved on shifted and noisy copies of good frames, not on a model's actual redrawing), the look on a
-phone or on Windows and Linux, and the owner's look test of the photo-like faces (the spike's open
-question, ADR 0166 section 6).
+What this does not prove: faces the three spike faces do not look like (a beard, a head turned, a hand), a
+frame set from a real image model that was not already composited (the compositing was proved on shifted and
+noisy copies of good frames, not on a model's actual redrawing), and the look on a phone or on Windows and
+Linux. The Sábio has glasses and builds, so glasses are proved on a drawing.
+
+### A drawn face (the Sábio)
+
+The build reads a drawn face as it reads any other: the two networks find the face, its 478 points and its
+lips on a hand-drawn illustration without a setting. Measured on 2026-12-15 on the lab's Sábio (a woman with
+round glasses and a cardigan, soft painted background; `rest.png` and the lab's nine mouth frames, its blink
+and its seven eye frames, each 1024 by 1024), with `soyeht avatar build --source rest.png --frames DIR --out
+DIR` in a scratch data folder, a debug build of the program:
+
+- the build was accepted at the first try, in 5.6 s, with no `no_face`, `face_too_small`, `face_too_large`,
+  `face_near_edge` or `lips_outside`; the 16 frames moved by 0.0 pixels (the lab composited them) and
+  differed from the picture in 7,900 to 18,200 pixels each;
+- `soyeht avatar check` on a Sábio frame says `face.found: true`;
+- the outer lip contour the build derived from `rest.png` matches the lab's own landmarks of the Sábio
+  (`tests/data/lab_avatar_landmarks.json`, the numbers the lab's landmark model gave) within 1.2 pixels on
+  average and 2.4 at most, over its 20 points;
+- the face is about 300 pixels wide in the 1024 and the lips about 120: well inside the 40 to 270 pixel
+  range of the lips that builds.
+
+What this does not prove: a frame set that an image model redrew from a drawing (`lips_outside` is the failure
+that a model's wide mouths cause, `docs/avatar-image-catalogue.md`), which needs a run on the GPU host, and
+the other presets, which are not drawn yet.
 
 ## The engine's side (part 2)
 
