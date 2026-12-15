@@ -520,6 +520,55 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(self.programs.parent.stat().st_mode & 0o777, 0o700)
 
 
+def engine_programs():
+    """The programs the engine crates build for a person (the binaries of `engine/*/Cargo.toml`
+    that are not test helpers): a crate's own name when it has a `src/main.rs`, each `[[bin]]`
+    whose source is not under `tests/`, and the files of `src/bin`."""
+    import tomllib
+
+    import package_common
+
+    found = set()
+    for manifest in sorted((package_common.ROOT / "engine").glob("*/Cargo.toml")):
+        crate = manifest.parent
+        declared = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        bins = declared.get("bin", [])
+        if (crate / "src/main.rs").exists() and not any(b["path"] == "src/main.rs" for b in bins):
+            found.add(declared["package"]["name"])
+        found.update(b["name"] for b in bins if not b["path"].startswith("tests/"))
+        found.update(path.stem for path in (crate / "src/bin").glob("*.rs"))
+    return found
+
+
+class EveryProgramTheEngineBuildsShipsTests(unittest.TestCase):
+    """A program the engine or the command line starts beside itself (`soyeht-avatar-build`, ADR 0166)
+    must be in every package, or the feature answers `build_program_missing` on that system. The
+    lists the packagers hold are typed by hand, so this reads the manifests."""
+
+    # The Windows service host runs the engine and the supervisor for the login tasks (ADR 0114);
+    # launchd and systemd do that on the other systems.
+    WINDOWS_ONLY = {"soyeht-service-host"}
+
+    def test_the_manifests_name_the_programs_this_test_expects(self):
+        self.assertEqual(
+            engine_programs(),
+            {"soyeht", "soyeht-engine", "soyeht-ptyd", "soyeht-mcp", "soyeht-avatar-build"} | self.WINDOWS_ONLY,
+        )
+
+    def test_the_linux_packages_ship_each_of_them(self):
+        self.assertEqual(set(package.ENGINE_PROGRAMS), engine_programs() - self.WINDOWS_ONLY)
+
+    def test_the_windows_installer_ships_each_of_them(self):
+        import package_windows
+
+        self.assertEqual(set(package_windows.ENGINE_PROGRAMS), engine_programs())
+
+    def test_the_mac_bundle_ships_each_of_them(self):
+        import package_mac
+
+        self.assertEqual({name for name, _ in package_mac.PROGRAMS}, engine_programs() - self.WINDOWS_ONLY)
+
+
 class ResearchToolsDoNotShipTests(unittest.TestCase):
     """The screen recorder (docs/research/terminal-screen-recorder.md) is an example of
     soyeht-client, which `cargo build` never builds, and no packager names it."""

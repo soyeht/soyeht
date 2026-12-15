@@ -122,18 +122,18 @@ pub(crate) fn pane_binding(shortcut: PaneShortcut) -> String {
     pane_binding_on(shortcut, ON_MAC)
 }
 
-/// `pane_binding` for either family of systems. Linux and Windows deliver Shift with a symbol key
-/// as the character it makes and drop the Shift (`Ctrl+Shift+\` arrives as `ctrl` and `|`), so the
-/// binding of a symbol is `ctrl-|`: the letters and the arrows keep their Shift.
+/// `pane_binding` for either family of systems. GPUI delivers Shift with a symbol key as the
+/// character it makes, with the Shift dropped, on every system (`gpui_linux`, `gpui_windows` and
+/// `gpui_macos` alike: `Shift+\` arrives as `|`), so the binding of a symbol is the typed
+/// character with the window key alone (`ctrl-|`, `cmd-|`); the letters and the arrows keep their
+/// Shift.
 pub(crate) fn pane_binding_on(shortcut: PaneShortcut, on_mac: bool) -> String {
-    if on_mac {
-        return format!("cmd-shift-{}", shortcut.key());
-    }
+    let window_key = if on_mac { "cmd" } else { "ctrl" };
     let typed = shortcut.typed();
     if typed.chars().count() == 1 && typed != shortcut.key() {
-        format!("ctrl-{typed}")
+        format!("{window_key}-{typed}")
     } else {
-        format!("ctrl-shift-{}", shortcut.key())
+        format!("{window_key}-shift-{}", shortcut.key())
     }
 }
 
