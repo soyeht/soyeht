@@ -41,7 +41,7 @@ import java.util.concurrent.Executors
 fun ColumnScope.ScanScreen(model: AppModel) {
     val roles = LocalRoles.current
     TopBar("Scan the code", PAIRING_ON_COMPUTER, onBack = model::stopScanning)
-    Box(Modifier.weight(1f).fillMaxWidth().background(roles.well)) {
+    Box(Modifier.weight(1f).fillMaxWidth().background(roles.track)) {
         CameraPreview(onText = model::scanned, onFailure = model::cameraFailed)
     }
     Text(
@@ -148,7 +148,7 @@ fun CameraNotice(problem: CameraProblem) {
         fontSize = TypeScale.caption.sp,
         modifier = Modifier
             .fillMaxWidth()
-            .background(roles.well, RoundedCornerShape(Radius.control.dp))
+            .background(roles.track, RoundedCornerShape(Radius.control.dp))
             .padding(PaneInterior.cardPadding.dp),
     )
 }

@@ -1,6 +1,7 @@
 //! The neumorphic surfaces of the window chrome: the raised card, pill and button, the inset
-//! well, and the pane shell. Only chrome and the pane shell are raised or inset; everything
-//! inside a pane is flat.
+//! well, and the pane shell. Only the pane shell and the active rail item (`elevation::RAIL`) are
+//! raised by default; `elevation::FLAT` draws the face alone, and everything inside a pane is
+//! flat (ADR 0189).
 
 use crate::theme::{Palette, desktop, elevation::Elevation, pane_shell};
 use gpui::{BoxShadow, Div, Hsla, Styled, div, point, px, rgb};
@@ -27,8 +28,17 @@ fn drop_shadow(color: u32, opacity: f32, offset: f32, sigma: f32) -> BoxShadow {
     }
 }
 
-/// A `face` surface lifted off the canvas: `shadow_light` up and left, `shadow_dark` down and
-/// right (`neoRaised`).
+/// Whether an elevation draws no shadow: `elevation::FLAT`, the default of a surface that is not
+/// one of the two raised ones (the pane shell and the active rail item, ADR 0189).
+fn is_flat(elevation: Elevation) -> bool {
+    elevation.light_offset == 0.0
+        && elevation.light_blur == 0.0
+        && elevation.dark_offset == 0.0
+        && elevation.dark_blur == 0.0
+}
+
+/// The shadows of a raised surface: `shadow_light` up and left, `shadow_dark` down and right
+/// (`neoRaised`), none for a flat elevation.
 ///
 /// The Mac stacks `.shadow(light).shadow(dark)`, so its dark shadow is also cast by the light
 /// halo, over it, and SwiftUI blurs a little narrower than the radius it is given. Three GPUI
@@ -36,11 +46,14 @@ fn drop_shadow(color: u32, opacity: f32, offset: f32, sigma: f32) -> BoxShadow {
 /// over the light. The scales (`desktop::SHADOW_*`) were fitted against the Mac's renders of every
 /// elevation on five face sizes, for the light palette; they hold, with half the error of a plain
 /// offset pair, for the dark ones.
-pub fn raised(palette: &Palette, radius: f32, elevation: Elevation) -> Div {
+pub fn raised_shadows(palette: &Palette, elevation: Elevation) -> Vec<BoxShadow> {
+    if is_flat(elevation) {
+        return Vec::new();
+    }
     let light = elevation.light_blur / 2.0;
     let dark = elevation.dark_blur / 2.0;
     let halo = light.hypot(dark);
-    div().bg(rgb(palette.face)).rounded(px(radius)).shadow(vec![
+    vec![
         drop_shadow(
             palette.shadow_dark,
             desktop::SHADOW_DARK_OPACITY,
@@ -59,7 +72,15 @@ pub fn raised(palette: &Palette, radius: f32, elevation: Elevation) -> Div {
             halo * desktop::SHADOW_HALO_OFFSET_SCALE,
             halo * desktop::SHADOW_HALO_SIGMA_SCALE,
         ),
-    ])
+    ]
+}
+
+/// A `face` surface lifted off its ground by `elevation`; a flat elevation draws the face alone.
+pub fn raised(palette: &Palette, radius: f32, elevation: Elevation) -> Div {
+    div()
+        .bg(rgb(palette.face))
+        .rounded(px(radius))
+        .shadow(raised_shadows(palette, elevation))
 }
 
 /// A `well` surface pressed into the canvas: the selected tab (`neoWell`). The design tool's
@@ -79,16 +100,58 @@ pub fn well(palette: &Palette, radius: f32, depth: f32) -> Div {
 /// `PaneShellMetrics.halo`. Nothing around a pane may clip it.
 pub const PANE_HALO: f32 = pane_shell::SHADOW_OFFSET + pane_shell::SHADOW_BLUR;
 
+/// The shadows of the pane shell, exactly the approved frames' (`paneShell`): `shadow_dark` at
+/// (offset, offset) and `shadow_light` at (-offset, -offset), both blurred by the token's blur,
+/// each at full strength and cast by the card alone. The three-shadow stand-in of
+/// [`raised_shadows`] adds a dark halo that made this shell deeper and wider than the approved
+/// 5/10.
+fn pane_shell_shadows(palette: &Palette) -> Vec<BoxShadow> {
+    let sigma = pane_shell::SHADOW_BLUR / 2.0;
+    vec![
+        drop_shadow(palette.shadow_dark, 1.0, pane_shell::SHADOW_OFFSET, sigma),
+        drop_shadow(palette.shadow_light, 1.0, -pane_shell::SHADOW_OFFSET, sigma),
+    ]
+}
+
 /// The pane shell of the approved frames: the only raised surface a pane draws.
 pub fn pane_shell(palette: &Palette) -> Div {
-    raised(
-        palette,
-        pane_shell::CORNER_RADIUS,
-        Elevation {
-            light_offset: pane_shell::SHADOW_OFFSET,
-            light_blur: pane_shell::SHADOW_BLUR,
-            dark_offset: pane_shell::SHADOW_OFFSET,
-            dark_blur: pane_shell::SHADOW_BLUR,
-        },
-    )
+    div()
+        .bg(rgb(palette.face))
+        .rounded(px(pane_shell::CORNER_RADIUS))
+        .shadow(pane_shell_shadows(palette))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{ThemeName, elevation};
+
+    #[test]
+    fn the_pane_shell_casts_the_approved_two_shadows_for_every_theme() {
+        for theme in ThemeName::ALL {
+            let palette = theme.palette();
+            let shadows = pane_shell_shadows(palette);
+            assert_eq!(shadows.len(), 2, "{}", theme.display_name());
+            let (dark, light) = (&shadows[0], &shadows[1]);
+            assert_eq!(dark.offset, point(px(5.0), px(5.0)));
+            assert_eq!(light.offset, point(px(-5.0), px(-5.0)));
+            for shadow in &shadows {
+                assert_eq!(shadow.blur_radius, px(5.0));
+                assert_eq!(shadow.spread_radius, px(0.0));
+                assert!(!shadow.inset);
+                assert_eq!(shadow.color.a, 1.0);
+            }
+        }
+        assert_eq!(pane_shell::SHADOW_OFFSET, 5.0);
+        assert_eq!(pane_shell::SHADOW_BLUR, 10.0);
+    }
+
+    #[test]
+    fn a_flat_surface_casts_no_shadow_and_a_raised_one_does() {
+        let palette = ThemeName::DEFAULT.palette();
+        assert!(raised_shadows(palette, elevation::FLAT).is_empty());
+        for raised in [elevation::RAIL, elevation::PANEL, elevation::BALLOON] {
+            assert_eq!(raised_shadows(palette, raised).len(), 3);
+        }
+    }
 }
