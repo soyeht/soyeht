@@ -199,7 +199,7 @@ private fun PaneSwitch(model: AppModel, panes: List<PaneRow>, shown: PaneRow?) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = PaneLayout.screenPadding.dp, vertical = PaneInterior.compactSpacing.dp)
-            .panel(roles.well, RoundedCornerShape(Radius.control.dp))
+            .panel(roles.track, RoundedCornerShape(Radius.control.dp))
             .padding(PaneInterior.tightSpacing.dp),
     ) {
         panes.forEach { row ->

@@ -194,7 +194,7 @@ impl Workbench {
             .min_w_0()
             .h(px(layout::WORKSPACE_TAB_HEIGHT + 2.0 * clearance))
             .child(strip)
-            .children(edge_fades(&self.stage.tab_scroll, palette))
+            .children(edge_fades(&self.stage.tab_scroll, palette.window))
             .children(left.then(|| chevron("tabs-scroll-left", Icon::ChevronLeft, first_hidden)))
             .children(right.then(|| chevron("tabs-scroll-right", Icon::ChevronRight, last_hidden)))
             .into_any_element();
@@ -215,7 +215,7 @@ impl Workbench {
         top_bar_button(
             palette,
             radius::PILL,
-            elevation::PILL,
+            elevation::FLAT,
             layout::TOP_BAR_CONTROL_HEIGHT,
         )
         .id("trust-marker")
@@ -230,7 +230,7 @@ impl Workbench {
         top_bar_button(
             palette,
             radius::CONTROL,
-            elevation::CARD,
+            elevation::FLAT,
             layout::TOP_BAR_CONTROL_HEIGHT,
         )
         .id("toggle-rail")
@@ -259,10 +259,12 @@ impl Workbench {
         let current_name = name.to_owned();
         let target = RenameTarget::Workspace(workspace_id.to_owned());
         let editing = self.rename_field(&target);
+        // Flat chrome (ADR 0189): the selected tab is a plate of the pane's color on the window,
+        // the others sit on the window itself.
         let surface = if selected {
-            neo::well(palette, radius::PILL, desktop::WELL_DEPTH)
+            neo::raised(palette, radius::PILL, elevation::FLAT)
         } else {
-            neo::raised(palette, radius::PILL, elevation::PILL)
+            div().rounded(px(radius::PILL))
         };
         let label = div()
             .chrome()
@@ -373,7 +375,7 @@ impl Workbench {
             top_bar_button(
                 palette,
                 radius::PILL,
-                elevation::PILL,
+                elevation::FLAT,
                 layout::WORKSPACE_OVERFLOW_BUTTON_WIDTH,
             )
             .id("workspace-tabs-overflow")
@@ -416,7 +418,7 @@ impl Workbench {
             top_bar_button(
                 palette,
                 radius::PILL,
-                elevation::PILL,
+                elevation::FLAT,
                 layout::TOP_BAR_CONTROL_HEIGHT,
             )
             .id("new-pane")
@@ -594,7 +596,7 @@ fn name_is_cut(name: &str, waiting: usize, working: bool, window: &Window) -> bo
 /// How far a raised pill's shadow reaches past its edge: the room a strip that clips its tabs
 /// leaves around them.
 fn shadow_clearance() -> f32 {
-    let pill = elevation::PILL;
+    let pill = elevation::FLAT;
     (pill.light_offset + pill.light_blur).max(pill.dark_offset + pill.dark_blur)
 }
 

@@ -78,19 +78,19 @@ public struct AvatarPaneStage: View {
   let style: AgentConversationStyle
   let background: Color
   let visible: Bool
-  let bodyHeight: CGFloat?
+  let shrinks: Bool
 
-  /// `bodyHeight` is the height of the pane's body, when the host knows it: a short pane shrinks
-  /// the stage so the conversation keeps its room (`AvatarPaneRule.stageHeight`).
+  /// `shrinks` lets the host's column give the stage less than its full height, down to the
+  /// collapsed one, when the pane is short (`AgentPaneFit`); otherwise the stage is always full.
   public init(
     session: AvatarPaneSession, style: AgentConversationStyle, background: Color,
-    visible: Bool = true, bodyHeight: CGFloat? = nil
+    visible: Bool = true, shrinks: Bool = false
   ) {
     self.session = session
     self.style = style
     self.background = background
     self.visible = visible
-    self.bodyHeight = bodyHeight
+    self.shrinks = shrinks
   }
 
   public var body: some View {
@@ -103,7 +103,7 @@ public struct AvatarPaneStage: View {
       }
     }
     .frame(maxWidth: .infinity)
-    .frame(height: AvatarPaneRule.stageHeight(bodyHeight: bodyHeight))
+    .modifier(AvatarStageHeight(shrinks: shrinks))
     .background(background)
     .contentShape(Rectangle())
     .onTapGesture { session.interrupt() }
@@ -116,5 +116,22 @@ public struct AvatarPaneStage: View {
       .foregroundStyle(style.secondary)
       .multilineTextAlignment(.center)
       .padding(PaneInteriorMetrics.cardPadding)
+  }
+}
+
+/// The height of the avatar's stage: the full one, or any between the collapsed one and the full
+/// one when the pane's column may shrink it, which asks for the full one first.
+private struct AvatarStageHeight: ViewModifier {
+  let shrinks: Bool
+
+  func body(content: Content) -> some View {
+    if shrinks {
+      content.frame(
+        minHeight: DesignTokens.Layout.avatarStageCollapsedHeight,
+        idealHeight: DesignTokens.Layout.avatarStageHeight,
+        maxHeight: DesignTokens.Layout.avatarStageHeight)
+    } else {
+      content.frame(height: DesignTokens.Layout.avatarStageHeight)
+    }
   }
 }

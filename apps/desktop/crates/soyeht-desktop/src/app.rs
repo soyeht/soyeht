@@ -4,7 +4,7 @@ use crate::{
     assets::Assets,
     avatar_settings_ui::OpenAvatarSettings,
     folder::OpenFolder,
-    fonts, graphics, logging, notices, shortcuts,
+    fonts, graphics, logging, shortcuts,
     tasks_ui::{CreateAndDispatchTask, CreateTask},
     theme::{ThemeName, desktop},
     web_page::{Signal, WebRegistry},
@@ -76,8 +76,9 @@ pub(crate) struct Setup {
 }
 
 /// Where the application prints what it tells the person (the program's `main` owns the
-/// terminal): advice such as which driver to install. The same text is a log line too
-/// ([`logging::announce`]), since a program with no terminal prints it nowhere.
+/// terminal): what stops the window, such as which driver to install. The same text reaches the
+/// person through [`logging::announce_fatal`] too, since a program with no terminal prints it
+/// nowhere.
 pub type Notice = fn(&str);
 
 /// Opens the window and runs until the application quits.
@@ -297,13 +298,7 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         let focus = workbench.read(cx).focus.clone();
         window.focus(&focus, cx);
         workbench.update(cx, |workbench, cx| workbench.listen_for_alerts(window, cx));
-        if let Some(note) = graphics::software_note(window.gpu_specs().as_ref()) {
-            logging::announce(notice, &note);
-            // The window shows it too, in a line a connection does not clear.
-            workbench.update(cx, |workbench, _| {
-                workbench.show_notice(notices::SOFTWARE_RENDERER, note)
-            });
-        }
+        graphics::log_software_renderer(window.gpu_specs().as_ref());
         workbench
     });
     if let Err(error) = opened {
