@@ -86,9 +86,10 @@
       let p = SoyehtThemeColors.palette
       return SoyehtThemePalette(
         screen: p.screen, canvas: p.canvas, face: p.face, hover: p.hover, well: p.well,
-        ink: "#FF00FF", secondary: p.secondary, muted: p.muted, accent: p.accent,
+        window: p.window, ink: "#FF00FF", secondary: p.secondary, muted: p.muted, accent: p.accent,
         onAccent: p.onAccent, shadowDark: p.shadowDark, shadowLight: p.shadowLight,
-        wellShadow: p.wellShadow, wellRim: p.wellRim, wellLip: p.wellLip,
+        wellShadow: p.wellShadow, wellRim: p.wellRim, track: p.track,
+        wellLip: p.wellLip,
         selection: p.selection, agentPlates: p.agentPlates, ansi: p.ansi,
         syntaxType: p.syntaxType, diffAdded: p.diffAdded,
         presentationLetterbox: p.presentationLetterbox)
