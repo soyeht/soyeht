@@ -13,11 +13,11 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
   let ends = ContractVector.cases(try paired(), "ends")
   for entry in ends {
     let name = try need(entry["cause"].string, "cause")
-    let cause = try #require(PairedRouteCause(rawValue: name), "\(name)")
+    let cause = try #require(PairedRouteCause.allCases.first { $0.name == name }, "\(name)")
     #expect(PairedRouteEnd.reason(for: cause).vectorName == entry["reason"].string, "\(name)")
   }
   #expect(
-    Set(PairedRouteCause.allCases.map(\.rawValue))
+    Set(PairedRouteCause.allCases.map(\.name))
       == Set(try ends.map { try need($0["cause"].string, "cause") }))
 }
 

@@ -4,15 +4,29 @@ import SoyehtProtocol
 
 /// How a connection to a paired machine ended, in the terms every client has (contract 22,
 /// section 5). The cases are `contracts/vectors/paired-route.json`.
-enum PairedRouteCause: String, CaseIterable, Sendable {
-  case connectionLost = "connection_lost"
-  case engineNotProved = "engine_not_proved"
-  case engineSentNoProof = "engine_sent_no_proof"
+enum PairedRouteCause: CaseIterable, Sendable {
+  case connectionLost
+  case engineNotProved
+  case engineSentNoProof
   case unauthorized
-  case engineIdentityChanged = "engine_identity_changed"
-  case savedAccessCannotCheck = "saved_access_cannot_check"
-  case protocolVersionUnsupported = "protocol_version_unsupported"
-  case protocolVersionGreeted = "protocol_version_greeted"
+  case engineIdentityChanged
+  case savedAccessCannotCheck
+  case protocolVersionUnsupported
+  case protocolVersionGreeted
+
+  /// The name the vector gives the cause: the error code for a refusal of the engine's.
+  var name: String {
+    switch self {
+    case .connectionLost: "connection_lost"
+    case .engineNotProved: "engine_not_proved"
+    case .engineSentNoProof: EngineVerification.noProof
+    case .unauthorized: ErrorKind.unauthorized.rawValue
+    case .engineIdentityChanged: ErrorKind.engine_identity_changed.rawValue
+    case .savedAccessCannotCheck: "saved_access_cannot_check"
+    case .protocolVersionUnsupported: ErrorKind.protocol_version_unsupported.rawValue
+    case .protocolVersionGreeted: "protocol_version_greeted"
+    }
+  }
 }
 
 /// What the person is told when the route to a paired machine ends, and which ends are dialled
