@@ -150,6 +150,7 @@ struct WorkspaceWindow: View {
     }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
     .onExitCommand { showPreferences = false }
+    .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
   }
 
@@ -486,6 +487,12 @@ struct WorkspaceWindow: View {
     navigation.select(.agents)
   }
 
+  private func openNeedsYouRow(_ row: NeedsYouRow) {
+    taskWorkspaceId = row.workspaceId
+    navigation.select(.agents)
+    client.select(row.paneId)
+  }
+
   private func openPendingAgentAttention() {
     guard let route = attentionNotifications.pendingRoute else { return }
     guard client.connected else { return }
@@ -690,6 +697,8 @@ private struct PairedPhoneRow: View {
 
 struct AgentAttentionBadge: View {
   let count: Int
+  /// What a screen reader says; the requests waiting unless the badge counts something else.
+  var label: String?
 
   var body: some View {
     Text(count, format: .number)
@@ -698,7 +707,7 @@ struct AgentAttentionBadge: View {
       .padding(.horizontal, MacTheme.Space.x6)
       .padding(.vertical, MacTheme.Space.x2)
       .background(MacTheme.warning, in: Capsule())
-      .accessibilityLabel(AgentAttentionPolicy.waitingLabel(count: count))
+      .accessibilityLabel(label ?? AgentAttentionPolicy.waitingLabel(count: count))
   }
 }
 
