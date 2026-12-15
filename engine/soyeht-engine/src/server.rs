@@ -646,7 +646,14 @@ mod tests {
     #[tokio::test]
     async fn the_answer_of_a_request_that_failed_takes_the_close_armed_for_it_too() {
         assert!(closes_after(Err(errors::not_found("Device not found"))).await);
-        assert!(closes_after(Ok(Outcome::Reply(serde_json::json!({})))).await);
+        // A result the contract accepts: with `contract-checks` a result that does not match
+        // `DeviceRevokeResult` is not an answer at all.
+        assert!(
+            closes_after(Ok(Outcome::Reply(
+                serde_json::json!({"deviceId": "device-1"})
+            )))
+            .await
+        );
     }
 
     #[test]
