@@ -256,7 +256,10 @@ private struct EnclosingScrollerHider: NSViewRepresentable {
       if axis == .horizontal {
         scrollView.hasHorizontalScroller = false
       } else {
+        // A legacy scroller also takes its width from the content: take that away with it.
+        scrollView.scrollerStyle = .overlay
         scrollView.hasVerticalScroller = false
+        scrollView.tile()
       }
     }
   }

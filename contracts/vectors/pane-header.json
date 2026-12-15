@@ -1,5 +1,5 @@
 {
-  "description": "The rules of the redesigned agent and terminal panes that every client passes (the desktop client's soyeht_client::pane_header; the Mac follows them). `cwd` is how a terminal's header names its working directory: the user's home folder is written \"~\" and kept as the start of a path inside it (the separator after it is the path's own), and any other path is shown as it is. A folder that only starts with the home folder's characters (`/home/ana` and `/home/anabel`) is not inside it. `home` null is a system that says nothing of where home is. `modelLabel` is how the composer's model chip names the model: without the provider that lists it, when the name starts with one word and a slash and has something after it. `avatarDock` says which side of an avatar pane the avatar is on, from the size of the pane's body (under its header): left of the conversation when the body is wider than it is tall, above it otherwise (a square body is above). The avatar is a rounded square of `layout.avatarDockSide` points at most, smaller when the pane has no more room than that, and its voice buttons (talk, read aloud, settings) sit under it.",
+  "description": "The rules of the redesigned agent and terminal panes that every client passes (the desktop client's soyeht_client::pane_header; the Mac follows them). `cwd` is how a terminal's header names its working directory: the user's home folder is written \"~\" and kept as the start of a path inside it (the separator after it is the path's own), and any other path is shown as it is. A folder that only starts with the home folder's characters (`/home/ana` and `/home/anabel`) is not inside it. `home` null is a system that says nothing of where home is. `modelLabel` is how the composer's model chip names the model: without the provider that lists it, when the name starts with one word and a slash and has something after it. `avatarPlace` says where the avatar of an avatar pane is, from the size of the pane's body (under its header) and what the conversation needs (`needs`: the width and the height it keeps, the height under the avatar's square for its line and buttons, the insets and the largest and smallest side; each client passes its own numbers to the rule). In a body wider than tall the avatar is left of the conversation (`dock` left) as big as the room beside it allows once the conversation has its width; when even the smallest does not fit there, or the body is square or tall, it is above (`dock` top) as big as the height allows once the conversation has its height; and when that does not fit either it is the smallest side with its buttons beside it (`compact`). The side is `layout.avatarDockSide` at most and `layout.avatarStageCollapsedHeight` at least. A pane too short for the conversation even so (`conversationShort`) is not the avatar's to give room.",
   "cwd": [
     {
       "name": "a path inside home",
@@ -82,30 +82,161 @@
       "label": "qwen/coder"
     }
   ],
-  "avatarDock": [
+  "avatarPlace": [
     {
-      "name": "a wide pane",
+      "name": "a wide pane gives the avatar its largest side",
       "width": 1100,
       "height": 430,
-      "dock": "left"
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 200,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "left",
+      "side": 296,
+      "compact": false
     },
     {
-      "name": "a tall pane",
+      "name": "a tall pane puts the avatar above",
       "width": 420,
       "height": 800,
-      "dock": "top"
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 200,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "top",
+      "side": 296,
+      "compact": false
     },
     {
-      "name": "a square pane",
+      "name": "a square pane puts the avatar above, as big as the height allows",
       "width": 500,
       "height": 500,
-      "dock": "top"
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 200,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "top",
+      "side": 232,
+      "compact": false
     },
     {
-      "name": "one point wider than tall",
+      "name": "one point wider than tall is beside, as big as the width allows",
       "width": 501,
       "height": 500,
-      "dock": "left"
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 200,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "left",
+      "side": 187,
+      "compact": false
+    },
+    {
+      "name": "a short wide pane gives the avatar the height it has, under its line and buttons",
+      "width": 1000,
+      "height": 150,
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 200,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "left",
+      "side": 70,
+      "compact": false,
+      "conversationShort": true
+    },
+    {
+      "name": "the conversation keeps its width beside the avatar",
+      "width": 420,
+      "height": 280,
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 200,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "left",
+      "side": 106,
+      "compact": false
+    },
+    {
+      "name": "a wide pane with no room beside goes above when the height allows",
+      "width": 310,
+      "height": 300,
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 100,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "top",
+      "side": 132,
+      "compact": false
+    },
+    {
+      "name": "a pane at the agent's floor has the smallest avatar and its buttons beside it",
+      "width": 340,
+      "height": 305,
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 200,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "top",
+      "side": 56,
+      "compact": true
+    },
+    {
+      "name": "a body too short for the conversation still gets the smallest avatar",
+      "width": 330,
+      "height": 150,
+      "needs": {
+        "conversationWidth": 300,
+        "conversationHeight": 200,
+        "under": 56,
+        "insetX": 14,
+        "insetY": 12,
+        "largest": 296,
+        "smallest": 56
+      },
+      "dock": "top",
+      "side": 56,
+      "compact": true,
+      "conversationShort": true
     }
   ]
 }

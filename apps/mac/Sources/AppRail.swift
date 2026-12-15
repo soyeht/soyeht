@@ -27,6 +27,9 @@ struct AppRail: View {
             spacing: Double(MacTheme.Space.x6), inset: Double(shadowReach)))
         ScrollView(.vertical) {
           column
+            // The rail's own width, whatever the scroll view leaves of it (a legacy scroller's
+            // room, off to one side): the items and the rings stand in the column the gear does.
+            .frame(width: MacPaneLayoutMetrics.railWidth)
             // The active item's shadow reaches past its button: the list keeps that room inside
             // its clip, so an item that scrolls away never draws over the gear or the top bar.
             .padding(.vertical, shadowReach)
