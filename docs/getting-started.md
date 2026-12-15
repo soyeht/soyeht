@@ -165,6 +165,66 @@ save; the avatar pane then has a microphone button, to talk, and a speaker butto
 aloud. [docs/avatar.md](avatar.md) says what each part does, what works on each system and what each
 sends, and [PRIVACY.md](../PRIVACY.md) says what leaves your devices.
 
+## Use the Apple Watch
+
+The Apple Watch app is a companion of the iPhone app, not a second app to pair. It shows the avatar of a
+workspace on your wrist, speaks its replies in the avatar's own voice and takes your answer. It
+needs watchOS 11 or later, the iPhone app installed and paired with a Mac (see "Pair an iPhone or
+iPad"), and a workspace that has an avatar (see "Talk to a workspace's avatar"). It is installed on the
+watch that is paired with the iPhone, with the iPhone app or from the Watch app on the iPhone.
+
+1. Open Soyeht on the watch. It shows the face of the workspace you looked at last, its name under the
+   face and a line of what the avatar says or is reading.
+2. To change workspace, press the icon at the top right. It lists the workspaces that have an avatar.
+3. To answer, press "Reply". The watch's own text input opens: dictate, scribble or use the keyboard. Your
+   words go to the iPhone, which sends them to the agent as your next message, as if you had typed them.
+   If it could not be sent, the text stays with a "Send again" button.
+4. While the avatar speaks or the agent works, "Stop" stops it. When the agent asks you something (a
+   permission request, for instance), the question shows with one button for each answer it offers.
+5. A line under the face says when the conversation cannot go on: "iPhone not reachable" (the iPhone is
+   out of reach: the face stays still and shows the last state), "The computer is not reachable" (the
+   iPhone cannot reach your Mac), "Open Soyeht on the iPhone to pair", or "Update Soyeht on the iPhone" or
+   "Update Soyeht on the watch" when the two versions do not speak the same relay.
+
+The watch holds no key to your Mac and cannot reach it: everything it shows comes from the iPhone, and
+everything you do on it goes back the same way, so the iPhone must be near and the app installed.
+Anyone who can use your unlocked watch can type to your agents and answer their questions, as with an
+unlocked iPhone, so the watch's passcode and wrist detection are the lock. When the watch dims (Always
+On), what was said is hidden. Forgetting the Mac on the iPhone or revoking the iPhone on the Mac cuts the
+watch off too. The watch app has no microphone of its own and asks for no permission; the text input is
+the system's. [docs/avatar.md](avatar.md) says what the avatar does, [contract 21](contracts/21-watch-relay.md)
+how the two apps talk, and [PRIVACY.md](../PRIVACY.md) what the watch keeps. How the app looks and runs
+on a real watch is not yet checked.
+
+## Work on another machine
+
+A window will show the workspaces of an engine on another computer, such as a Linux server or another
+Mac, next to the ones on this computer. The terminals and agents of such a workspace run on that
+machine and keep running when your laptop sleeps. The route is your own `ssh`, so your keys, your agent,
+your jump hosts and your known hosts are the ones you already use ([contract 22](contracts/22-remote-machines.md),
+section 4; [SECURITY.md](../SECURITY.md) says what it means that an SSH sign-in reaches the engine).
+
+**What exists today** is the bridge on the machine, `soyeht connect`. It joins its standard input and output
+to the engine's local endpoint of that account and prints one greeting line first, so a client can find the
+start of the engine's bytes after anything a login prints. `soyeht connect --start` also starts the
+engine and the supervisor through the login services (`soyeht service install` registers them) when no
+engine answers. Its exit status says why it ended:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The connection ended, on either side, after the greeting. |
+| 1 | A failure; the log line carries its kind, never its text. A `soyeht` older than this command also answers this way. |
+| 3 | No engine answered, and `--start` was not given. |
+| 4 | The endpoint refused this program (its permissions, or a socket another account bound). |
+| 5 | `--start`: the login services are not registered on this machine. |
+| 6 | `--start`: the service manager refused, or no engine answered in time. |
+
+**What does not exist yet** is the part you would click: adding a machine by its `[user@]host[:port]`, the
+machines in the workspace list and the remote folder tree, in the Windows and Linux app and in the Mac app,
+and a package of the engine for a server with no screen. Until they are built, `soyeht connect` is a
+building block and not a way to use another machine. A phone or tablet with several machines, and
+approving a pairing on a server with no screen, come after.
+
 ## Logs and diagnostics
 
 When something goes wrong, use "Copy diagnostics". It puts a report of this Soyeht and its recent

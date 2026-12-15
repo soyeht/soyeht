@@ -573,14 +573,21 @@ impl Core {
                 Ok((revoked, vec![event]))
             })?
             .result;
-        for client in self
+        for (key, client) in self
             .clients
-            .values()
-            .filter(|c| c.actor.as_ref().and_then(|a| a.device_id.as_deref()) == Some(id))
+            .iter()
+            .filter(|(_, c)| c.actor.as_ref().and_then(|a| a.device_id.as_deref()) == Some(id))
         {
-            client
-                .outbox
-                .close(crate::outbox::CloseReason::DeviceRevoked);
+            // A device that revokes itself reads the answer first: its connection closes after it.
+            if key == connection {
+                client
+                    .outbox
+                    .close_after_answer(crate::outbox::CloseReason::DeviceRevoked);
+            } else {
+                client
+                    .outbox
+                    .close(crate::outbox::CloseReason::DeviceRevoked);
+            }
         }
         Ok(result)
     }

@@ -15,13 +15,16 @@ struct PaneCardBody: View {
       WebPaneSurface(client: client, host: webHost, pane: pane)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if pane.mode == .agent {
-      agentBody
+      GeometryReader { geometry in
+        agentBody(height: geometry.size.height)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      }
     } else {
       terminalBody
     }
   }
 
-  private var agentBody: some View {
+  private func agentBody(height: CGFloat) -> some View {
     VStack(spacing: MacTheme.Space.x12) {
       if let task = client.tasks.first(where: { $0.ownerPaneId == pane.paneId }) {
         HStack(spacing: MacTheme.Space.x8) {
@@ -51,7 +54,8 @@ struct PaneCardBody: View {
       if let session = client.avatarPanes.session(for: pane, in: client) {
         // Keyed on the session: a session made again, for another avatar or the same, is another stage,
         // which is told it is shown.
-        MacAvatarStage(session: session, isVisible: isVisible).id(ObjectIdentifier(session))
+        MacAvatarStage(session: session, isVisible: isVisible, bodyHeight: height)
+          .id(ObjectIdentifier(session))
         AvatarPaneControls(session: session, style: MacTheme.agentConversation) {
           NotificationCenter.default.post(
             name: .showSoyehtAvatarSettings, object: pane.workspaceId)

@@ -24,12 +24,14 @@ no screen yet.
 | A line under the stage that says what to do when the voice cannot start (microphone refused or missing, a missing system library, the voice runtime missing from the computer), with a button to open the page of settings where Windows has one | Yes, for the microphone | Yes, with no terminal |
 | A model download that fails | Not applicable | Said on the model's card in Preferences, Voice (what failed and what to check), with a Retry |
 | Making the face on the engine's computer from the picture (the "Face" section of the avatar screen: install the face models, choose an image service and give its key, press "Make the face" or "Try again") | Yes | Yes |
-| Drawing the avatar's speaking face from its picture | Not yet | Not yet |
+| Drawing the avatar's face in the pane, with the progress and the reason when it was not made | Yes: it fetches the package the computer built and keeps it | The Windows and Linux app fetches the package and says how the build is going; see "The face and the picture" |
+| The Apple Watch app: the avatar's face, its voice, a reply by text, a stop and a tap | Yes, through the iPhone app ([Apple Watch](#apple-watch) below) | Not applicable |
 
 Giving an avatar to a workspace works, and the pane then opens with the voice and the conversation.
-Building the speaking face (the drawing the stage shows) from the picture is not in this version, so
-the stage shows "This avatar has no picture on this device yet" and the voice and the conversation
-work the same.
+The speaking face (the drawing the stage shows) is made on the computer that runs the engine, from
+the picture, and the "Face" section of the avatar screen starts that build. Until a face has been made, the stage shows
+"This avatar has no face yet." (or "This avatar has no picture on this device yet" when the engine does not
+build faces), and the voice and the conversation work the same.
 
 ## Give a workspace an avatar
 
@@ -146,8 +148,8 @@ Each model's licence is in `scripts/third_party/models.json`.
 ## The face and the picture
 
 An avatar is one picture of a face. The engine keeps the avatar library on the computer that runs it, and
-the picture is a PNG. The engine has no call that sends the picture back to a device. To draw it speaking, the stage needs a package built from the picture and 18
-edited copies of it (eight mouth shapes, a blink and the eyes). The edits are made by an image
+the picture is a PNG. The engine does not send that picture back to a device. To draw it speaking, the stage needs a package built from the picture and 16
+edited copies of it (the mouth shapes, a blink and the eyes). The edits are made by an image
 provider you choose, with the `soyeht avatar` command, which an agent drives with the
 `avatar-builder` skill ([docs/avatar-image-catalogue.md](avatar-image-catalogue.md)). That page
 also says what is not proven: the commands have not yet met a real image service.
@@ -159,8 +161,11 @@ also says what is not proven: the commands have not yet met a real image service
   charge for each image. Store a key with `soyeht avatar key set PROVIDER --endpoint ADDRESS` in a
   terminal pane; it is kept on the engine's computer, for that address only.
 
-The package is read from the device's own data folder, in `avatar-faces/`. Until a build puts one
-there, the stage shows the "no picture" line above.
+When a package is ready, each device that has the avatar in a workspace fetches it from the engine over the
+private connection, checks every file by size and SHA-256 and keeps it in its own data folder, in
+`avatar-faces/` ([contract 19](contracts/19-avatar.md), section 8); the pane then draws it, and the iPhone
+sends it on to the Apple Watch. The face models the build needs are installed on the computer, and only when
+you ask ([docs/avatar-build.md](avatar-build.md)). Until a package is there, the stage shows the line above.
 
 ## What works on each system
 
@@ -190,7 +195,15 @@ there, the stage shows the "no picture" line above.
   ADR 0166). Until a replacement exists, a Portuguese avatar speaks with the system's voices (on
   Apple) or with a cloud voice you add. ADR 0166 assumes that Windows and Linux do not need local
   Portuguese speech at launch.
-- **Apple Watch:** the watch app shows the face of a workspace's avatar, speaks its replies in the avatar's own
-  voice (rendered on the iPhone) and takes your answer through the watch's text input, a stop and a tap. It needs the
-  iPhone app near and paired, and it has no microphone of its own ([contract 21](contracts/21-watch-relay.md),
-  [PRIVACY.md](../PRIVACY.md)). How it looks and runs on a real watch is not yet checked.
+
+## Apple Watch
+
+The Apple Watch app shows the face of a workspace's avatar, speaks its replies in the avatar's own voice
+(rendered on the iPhone, in the voice the workspace chose) and takes your answer through the watch's own text
+input (dictation, scribble or keyboard), a stop and a tap on the answer to a question the agent asks. It
+works through the iPhone app and nothing else: the iPhone keeps the pairing with your computer, the
+connection and the face package, and the watch holds no key to your computer, has no network code and
+has no microphone of its own. It needs the iPhone near and paired, and watchOS 11 or later.
+[docs/getting-started.md](getting-started.md) ("Use the Apple Watch") says how to use it,
+[contract 21](contracts/21-watch-relay.md) how the two apps talk and [PRIVACY.md](../PRIVACY.md) what the
+watch keeps. How it looks and runs on a real watch is not yet checked.

@@ -8,7 +8,7 @@ use soyeht_client::{
     Error,
     device::{Cancel, Credential, PairingFailure, Progress, pair},
 };
-use soyeht_protocol::device_auth;
+use soyeht_protocol::{DeviceKind, device_auth};
 use support::{read, send, serve};
 
 mod support;
@@ -34,6 +34,15 @@ fn engine(
     signer: SigningKey,
     decision: Decision,
 ) -> (std::net::SocketAddr, std::thread::JoinHandle<bool>) {
+    engine_expecting(signer, decision, None)
+}
+
+/// As [`engine`], and the `deviceKind` of `pair.begin` has to be `kind`.
+fn engine_expecting(
+    signer: SigningKey,
+    decision: Decision,
+    kind: Option<&'static str>,
+) -> (std::net::SocketAddr, std::thread::JoinHandle<bool>) {
     serve(move |mut socket| {
         send(
             &mut socket,
@@ -44,6 +53,8 @@ fn engine(
         assert_eq!(begin["method"], "pair.begin");
         let params = &begin["params"];
         assert_eq!(params["code"], CODE);
+        // A device that sends no kind sends no field: the engine shows it as before.
+        assert_eq!(params["deviceKind"].as_str(), kind);
         let device_key: [u8; 32] = STANDARD
             .decode(params["devicePublicKey"].as_str().unwrap())
             .unwrap()
@@ -106,6 +117,7 @@ fn a_device_pairs_with_the_engine_whose_key_the_link_names() {
     let credential = pair(
         &link(address, &engine_key.verifying_key()),
         "Phone",
+        None,
         &mut |progress| seen.push(progress),
         &Cancel::default(),
     )
@@ -119,6 +131,27 @@ fn a_device_pairs_with_the_engine_whose_key_the_link_names() {
 }
 
 #[test]
+fn a_device_says_what_it_is_and_one_that_says_nothing_sends_no_field() {
+    let engine_key = SigningKey::from_bytes(&[0x11; 32]);
+    for (kind, sent) in [
+        (Some(DeviceKind::Computer), Some("computer")),
+        (Some(DeviceKind::Tablet), Some("tablet")),
+        (None, None),
+    ] {
+        let (address, server) = engine_expecting(engine_key.clone(), Decision::Allows, sent);
+        pair(
+            &link(address, &engine_key.verifying_key()),
+            "Laptop",
+            kind,
+            &mut |_| {},
+            &Cancel::default(),
+        )
+        .unwrap();
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn an_engine_that_does_not_hold_the_key_of_the_link_is_not_paired_with() {
     let impostor = SigningKey::from_bytes(&[0x22; 32]);
     let named = SigningKey::from_bytes(&[0x11; 32]);
@@ -126,6 +159,7 @@ fn an_engine_that_does_not_hold_the_key_of_the_link_is_not_paired_with() {
     let result = pair(
         &link(address, &named.verifying_key()),
         "Phone",
+        None,
         &mut |_| {},
         &Cancel::default(),
     );
@@ -144,6 +178,7 @@ fn a_refusal_on_the_computer_is_told_in_the_computers_words() {
     let result = pair(
         &link(address, &engine_key.verifying_key()),
         "Phone",
+        None,
         &mut |_| {},
         &Cancel::default(),
     );
@@ -166,6 +201,7 @@ fn a_pairing_that_is_cancelled_ends_at_once_and_never_returns_the_access_the_com
     let result = pair(
         &link,
         "Phone",
+        None,
         &mut |progress| {
             if progress == Progress::WaitingForApproval {
                 // From another thread, as a person's tap is: the pairing is blocked reading.
@@ -190,7 +226,7 @@ fn a_pairing_that_is_cancelled_ends_at_once_and_never_returns_the_access_the_com
     // A pairing that is stopped before it starts connects to nothing.
     let stopped = Cancel::default();
     stopped.stop();
-    let result = pair(&link, "Phone", &mut |_| {}, &stopped);
+    let result = pair(&link, "Phone", None, &mut |_| {}, &stopped);
     assert!(
         matches!(result, Err(Error::Pairing(PairingFailure::Cancelled))),
         "{result:?}"
@@ -207,6 +243,7 @@ fn a_pairing_stopped_after_the_computer_already_allowed_access_returns_no_creden
     let result = pair(
         &link(address, &engine_key.verifying_key()),
         "Phone",
+        None,
         &mut |progress| {
             if progress == Progress::WaitingForApproval {
                 cancel.stop();
