@@ -362,6 +362,9 @@
     "taskSheetWidth": 460,
     "taskSheetHeight": 826,
     "attentionPopoverWidth": 340,
+    "needsYouPickerWidth": 560,
+    "needsYouRowHeight": 48,
+    "needsYouListMaximumHeight": 336,
     "switchPopoverWidth": 448,
     "harnessPickerWidth": 420,
     "harnessListHeight": 260,
@@ -383,6 +386,7 @@
     "taskFieldHeight": 40,
     "taskToolbarHeight": 34,
     "avatarStageHeight": 168,
+    "avatarStageCollapsedHeight": 56,
     "avatarThumbnailSize": 72
   },
   "glyph": {

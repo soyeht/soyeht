@@ -13,7 +13,8 @@ func agentPane(
 }
 
 private func summaryOf(_ panes: [Pane], _ views: [String: AgentPaneView]) -> AgentAttentionSummary {
-  AgentAttentionPolicy.summarize(panes: panes, attention: { AgentPaneAttention(views[$0]) })
+  AgentAttentionPolicy.summarize(
+    panes: panes, attention: { AgentPaneAttention(views[$0]) }, unseen: { _ in nil })
 }
 
 @Test func attentionAggregatesWorkingAndWaitingAcrossWorkspaces() {

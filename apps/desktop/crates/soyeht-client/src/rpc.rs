@@ -128,7 +128,24 @@ impl Rpc {
         Ok((answer.result, bytes))
     }
 
+    /// As [`Rpc::call`], waiting `deadline` for the answer instead of the usual time: the probe of a
+    /// route after the system woke (contract 22, section 8).
+    pub fn call_within(&self, request: &Request, deadline: Duration) -> Result<Value> {
+        self.exchange_within(request, &[], Kind::Plain, deadline)
+            .map(|answer| answer.result)
+    }
+
     fn exchange(&self, request: &Request, uploads: &[Upload], plain: Kind) -> Result<Answer> {
+        self.exchange_within(request, uploads, plain, REQUEST_TIMEOUT)
+    }
+
+    fn exchange_within(
+        &self,
+        request: &Request,
+        uploads: &[Upload],
+        plain: Kind,
+        deadline: Duration,
+    ) -> Result<Answer> {
         let mut frames = Vec::new();
         for upload in uploads {
             frames.extend(attachment_frames(&upload.reference, &upload.bytes)?);
@@ -144,7 +161,7 @@ impl Rpc {
             self.lock_pending().remove(&id);
             return Err(error);
         }
-        match answer.recv_timeout(REQUEST_TIMEOUT) {
+        match answer.recv_timeout(deadline) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.lock_pending().remove(&id);

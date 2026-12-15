@@ -281,6 +281,9 @@ public enum DesignTokens {
     public static let taskSheetWidth: CGFloat = 460
     public static let taskSheetHeight: CGFloat = 826
     public static let attentionPopoverWidth: CGFloat = 340
+    public static let needsYouPickerWidth: CGFloat = 560
+    public static let needsYouRowHeight: CGFloat = 48
+    public static let needsYouListMaximumHeight: CGFloat = 336
     public static let switchPopoverWidth: CGFloat = 448
     public static let harnessPickerWidth: CGFloat = 420
     public static let harnessListHeight: CGFloat = 260
@@ -302,6 +305,7 @@ public enum DesignTokens {
     public static let taskFieldHeight: CGFloat = 40
     public static let taskToolbarHeight: CGFloat = 34
     public static let avatarStageHeight: CGFloat = 168
+    public static let avatarStageCollapsedHeight: CGFloat = 56
     public static let avatarThumbnailSize: CGFloat = 72
   }
 

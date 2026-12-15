@@ -33,8 +33,14 @@ ADDED_AFTER_GENERATION = {
     ("paneLayout", "headerTickerMinimumWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
+    # The least the avatar's stage shrinks to when its pane is short, on the Mac and the phone.
+    ("layout", "avatarStageCollapsedHeight"),
     # The side of an avatar's picture in the picker of the avatar screen, on the Mac and the phone.
     ("layout", "avatarThumbnailSize"),
+    # The needs-you picker (contract 24): its width, a row's height and how tall the list grows.
+    ("layout", "needsYouPickerWidth"),
+    ("layout", "needsYouRowHeight"),
+    ("layout", "needsYouListMaximumHeight"),
     ("paneLayout", "terminalFontSizeMinimum"),
     ("paneLayout", "terminalFontSizeMaximum"),
     ("paneLayout", "terminalFontSizeStep"),

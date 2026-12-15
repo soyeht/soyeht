@@ -9,7 +9,10 @@ use crate::{
     theme::{ThemeName, desktop},
     web_page::{Signal, WebRegistry},
     window_size::{self, opening_size},
-    workbench::{CopySelection, NewTerminal, Paste, Quit, Workbench},
+    workbench::{
+        ClosePane, CopySelection, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight,
+        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, Workbench,
+    },
 };
 use gpui::{
     App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PlatformDisplay, TitlebarOptions,
@@ -159,6 +162,7 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 Some("Workbench"),
             ),
         ]);
+        cx.bind_keys(crate::workbench::pane_key_bindings());
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
             Menu::new("File").items([MenuItem::action("Open Folder\u{2026}", OpenFolder)]),
@@ -166,6 +170,21 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 "Avatar of This Workspace\u{2026}",
                 OpenAvatarSettings,
             )]),
+            Menu::new("Pane").items([
+                MenuItem::action("New Pane", OpenNewPane),
+                MenuItem::separator(),
+                MenuItem::action("Split Right", SplitRight),
+                MenuItem::action("Split Down", SplitDown),
+                MenuItem::separator(),
+                MenuItem::action("Focus Pane to the Left", FocusLeft),
+                MenuItem::action("Focus Pane to the Right", FocusRight),
+                MenuItem::action("Focus Pane Above", FocusUp),
+                MenuItem::action("Focus Pane Below", FocusDown),
+                MenuItem::action("Focus Next Pane", FocusNext),
+                MenuItem::action("Focus Previous Pane", FocusPrevious),
+                MenuItem::separator(),
+                MenuItem::action("Close Pane", ClosePane),
+            ]),
             Menu::new("Terminal").items([
                 MenuItem::action("New Terminal", NewTerminal),
                 MenuItem::action("Copy", CopySelection),
@@ -262,7 +281,10 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
             if let Some(start) = setup.tasks {
                 workbench.destination = crate::destination::Destination::Tasks;
                 workbench.tasks_ui.view = start.view;
-                workbench.tasks_ui.selected = start.task;
+                workbench.tasks_ui.selected = start
+                    .task
+                    .zip(workbench.tasks_workspace())
+                    .map(|(task, workspace)| (workspace, task));
                 if start.new_task {
                     workbench.open_new_task(cx);
                 }

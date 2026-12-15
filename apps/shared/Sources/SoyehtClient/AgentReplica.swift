@@ -358,6 +358,7 @@ extension EngineClient {
       refreshHarnesses()
     case .paneTurnEnded:
       let event = try params.decoded(PaneTurnEndedEvent.self)
+      agentPanes.noteTurnEnded(event.paneId, stopReason: event.stopReason)
       // A pane that is not shown is read again when it is shown.
       if agentPanes.isShown(event.paneId) {
         refreshAgent(event.paneId, replacing: false)
