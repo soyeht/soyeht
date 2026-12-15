@@ -11,10 +11,14 @@ struct AppRail: View {
   let onUsageDetails: (UsageProvider) -> Void
   /// How tall the items' content is when nothing is scrolled: it decides whether the list fits.
   @State private var contentHeight: CGFloat = 0
-  private var shadowReach: CGFloat { AppRailScrollMetrics.shadowReach(of: activeElevation) }
+  /// How far the list is scrolled: an item that scrolled out of it draws no raised surface.
+  @State private var scrollOffset: CGFloat = 0
+  private var shadowReach: CGFloat {
+    AppRailScrollMetrics.shadowReach(of: AppRailScrollMetrics.activeElevation)
+  }
 
   var body: some View {
-    VStack(spacing: MacTheme.Space.x6) {
+    VStack(spacing: CGFloat(AppRailScrollMetrics.columnSpacing)) {
       // Only the destinations scroll. In a window too short for all of them the list ends on a
       // whole item, and the usage rings and the gear below it keep their place at every height.
       GeometryReader { viewport in
@@ -22,9 +26,9 @@ struct AppRail: View {
           AppRailScrollMetrics.listHeight(
             available: Double(viewport.size.height), content: Double(contentHeight),
             itemCount: items.count, itemHeight: Double(MacPaneLayoutMetrics.railButtonSize),
-            spacing: Double(MacTheme.Space.x6), inset: Double(shadowReach)))
+            spacing: AppRailScrollMetrics.columnSpacing, inset: Double(shadowReach)))
         ScrollView(.vertical) {
-          itemColumn
+          itemColumn(listHeight: listHeight)
             // The rail's own width, whatever the scroll view leaves of it: the items stand in
             // the column the rings and the gear stand in.
             .frame(width: MacPaneLayoutMetrics.railWidth)
@@ -38,6 +42,11 @@ struct AppRail: View {
             }
         }
         .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: CGFloat.self) {
+          $0.contentOffset.y
+        } action: { _, offset in
+          scrollOffset = offset
+        }
         // "Show scroll bars: Always" ignores `scrollIndicators`: the scroller is taken off.
         .overlayScrollersWithin(hiding: .vertical)
         .frame(height: listHeight)
@@ -45,8 +54,11 @@ struct AppRail: View {
       if !client.usage.readings.isEmpty {
         Rectangle()
           .fill(MacTheme.border)
-          .frame(width: DesignTokens.Layout.railDividerWidth, height: 1)
-          .padding(.vertical, MacTheme.Space.x2)
+          .frame(
+            width: DesignTokens.Layout.railDividerWidth,
+            height: CGFloat(AppRailScrollMetrics.dividerHeight)
+          )
+          .padding(.vertical, CGFloat(AppRailScrollMetrics.dividerPadding))
         ForEach(client.usage.readings, id: \.provider) { reading in
           UsageRing(reading: reading, onDetails: onUsageDetails)
         }
@@ -55,19 +67,23 @@ struct AppRail: View {
         glyph: .system("gearshape"), label: "Settings", selected: false,
         hasUpdate: updates.presentation.badge, action: onSettings)
     }
-    .padding(.vertical, MacTheme.Space.x12)
+    .padding(.vertical, CGFloat(AppRailScrollMetrics.verticalPadding))
     .frame(width: MacPaneLayoutMetrics.railWidth)
     .frame(maxHeight: .infinity)
     .accessibilityIdentifier("app-bar")
   }
 
-  private var itemColumn: some View {
-    VStack(spacing: MacTheme.Space.x6) {
-      ForEach(items, id: \.destination) { item in
+  private func itemColumn(listHeight: CGFloat) -> some View {
+    VStack(spacing: CGFloat(AppRailScrollMetrics.columnSpacing)) {
+      ForEach(Array(items.enumerated()), id: \.element.destination) { index, item in
         AppRailButton(
           glyph: item.glyph,
           label: item.label,
           selected: destination == item.destination,
+          raised: AppRailScrollMetrics.showsRaisedSurface(
+            itemIndex: index, scrollOffset: Double(scrollOffset), listHeight: Double(listHeight),
+            itemHeight: Double(MacPaneLayoutMetrics.railButtonSize),
+            spacing: AppRailScrollMetrics.columnSpacing, inset: Double(shadowReach)),
           badgeCount: item.destination == .agents ? client.agentWaitingTotal : 0,
           isWorking: item.destination == .agents && client.agentWorking,
           action: { onSelect(item.destination) })
@@ -93,9 +109,6 @@ struct AppRail: View {
   }
 }
 
-/// The raised surface of the active item.
-private let activeElevation = DesignTokens.Elevation.pill
-
 private struct AppRailItem {
   let destination: WorkspaceDestination
   let glyph: AppRailGlyph
@@ -111,6 +124,8 @@ private struct AppRailButton: View {
   let glyph: AppRailGlyph
   let label: String
   let selected: Bool
+  /// False for an item the list scrolled out of sight: its shadows would still show at the edge.
+  var raised = true
   var badgeCount = 0
   var isWorking = false
   /// A newer Soyeht is published (ADR 0122): the dot of a working agent, in the same corner.
@@ -134,9 +149,10 @@ private struct AppRailButton: View {
         .background {
           // The active item is one of the two raised surfaces of the chrome (the pane shells are
           // the other); every other item is flat.
-          if selected {
+          if selected && raised {
             Color.clear.neoRaised(
-              radius: MacTheme.Radius.control, elevation: MacTheme.Elevation(activeElevation))
+              radius: MacTheme.Radius.control,
+              elevation: MacTheme.Elevation(AppRailScrollMetrics.activeElevation))
           }
         }
         .contentShape(Rectangle())

@@ -345,12 +345,14 @@ public struct PaneLayoutWindowPolicy: Equatable, Sendable {
   public var topBarHeight: Double
   public var paneVerticalInset: Double
   public var railWidth: Double
+  /// The shortest the open rail can be drawn in without its children overlapping.
+  public var railMinimumHeight: Double
 
   public init(
     minimumExercisedViewport: PaneLayoutSize, largestPaneFootprintWidth: Double,
     smallestPaneFootprintHeight: Double = 0,
     standardHorizontalInset: Double, topInset: Double, topBarHeight: Double,
-    paneVerticalInset: Double, railWidth: Double
+    paneVerticalInset: Double, railWidth: Double, railMinimumHeight: Double = 0
   ) {
     self.minimumExercisedViewport = minimumExercisedViewport
     self.largestPaneFootprintWidth = largestPaneFootprintWidth
@@ -360,6 +362,7 @@ public struct PaneLayoutWindowPolicy: Equatable, Sendable {
     self.topBarHeight = topBarHeight
     self.paneVerticalInset = paneVerticalInset
     self.railWidth = railWidth
+    self.railMinimumHeight = railMinimumHeight
   }
 
   public var verticalOverhead: Double {
@@ -373,10 +376,10 @@ public struct PaneLayoutWindowPolicy: Equatable, Sendable {
     largestPaneFootprintWidth + railWidth + 2 * standardHorizontalInset
   }
 
-  /// The shortest window that shows the top bar and the shortest pane whole. A taller pane
-  /// scrolls in a window this short.
+  /// The shortest window that shows the top bar and the shortest pane whole, with room beside
+  /// it for the rail's list, rings and gear. A taller pane scrolls in a window this short.
   public var minimumWindowHeight: Double {
-    verticalOverhead + smallestPaneFootprintHeight
+    verticalOverhead + max(smallestPaneFootprintHeight, railMinimumHeight)
   }
 
   /// The top bar's leading space, measured from the content's edge so the first control starts

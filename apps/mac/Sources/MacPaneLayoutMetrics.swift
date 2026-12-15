@@ -79,7 +79,9 @@ import SoyehtProtocol
     smallestPaneFootprintHeight: sizing.foldedFloors.values.map(\.height).min() ?? 0,
     standardHorizontalInset: PaneLayoutSpacing.outerMargin,
     topInset: Double(MacTheme.Space.x8), topBarHeight: topBarHeight,
-    paneVerticalInset: PaneLayoutSpacing.outerMargin, railWidth: railWidth)
+    paneVerticalInset: PaneLayoutSpacing.outerMargin, railWidth: railWidth,
+    railMinimumHeight: AppRailScrollMetrics.minimumHeight(
+      ringCount: UsageProvider.allCases.count))
 
   /// The smallest window the chrome fits: the open rail beside the widest folded pane, and the
   /// top bar over the shortest one. `minimumExercisedViewport` is the floor report's own.
