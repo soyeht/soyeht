@@ -94,9 +94,9 @@ public final class EngineClient {
   /// The name the engine's machine gave itself in `welcome`, as it may be shown; `nil` when it
   /// sent none (the route then names the machine).
   public internal(set) var machineName: String?
-  /// What is known of the machine this client is the window of, when it is not this computer's own.
+  /// What is known of the machine this client shows, when it is not this computer's own.
   public internal(set) var remote = RemoteMachineState()
-  /// The unsent prompts and staged files of this engine's panes: an id belongs to its machine.
+  /// The unsent prompts and staged files of this engine's panes (an id belongs to its machine).
   public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
   @ObservationIgnored private let terminalSinks = TerminalOutputSinks()
@@ -275,6 +275,7 @@ public final class EngineClient {
     connectionActor = nil
     terminalStreams.removeAll()
     responseAttachments.reset()
+    channel.closeDialling()
     wire?.close()
     channel.attach(nil)
     pending.failAll(ClientFailure.disconnected)
@@ -283,6 +284,13 @@ public final class EngineClient {
   private func session() async throws {
     wakeRequested = false
     let wire = makeWire()
+    channel.dial(wire)
+    // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).
+    defer {
+      wire.close()
+      channel.dial(nil)
+    }
+    try Task.checkCancellation()
     try await wire.open()
     let challenge = try await wire.next()
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
@@ -293,7 +301,9 @@ public final class EngineClient {
     if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
     // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
     // only once it is attached here.
+    try Task.checkCancellation()
     channel.attach(wire)
+    channel.dial(nil)
     // The reader runs on no actor; this actor applies what it queues (ADR 0173).
     let queue = IncomingQueue(limitBytes: incomingQueueBytes)
     let pending = pending
@@ -346,14 +356,12 @@ public final class EngineClient {
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,
     lane requested: RequestLane = .normal, attachments: [WebHostAttachment] = []
   ) async throws -> EngineResponse {
-    do {
+    try await refusalsShown {
       if let stubbed = try await stubbedResponse(method, params) { return stubbed }
       // A request given longer than the usual wait can hold its place for long: it is not counted.
       let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
       return try await channel.response(
         method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
-    } catch  where remote.isRemote {
-      throw RemoteMachineState.shownRefusal(error)
     }
   }
   func pendingResponse(

@@ -114,6 +114,30 @@
       client.stop()
     }
 
+    @Test func aRouteTheGateRefusesIsEndedAndNothingIsLeftRunning() async throws {
+      let pipe = ScriptedPipe(
+        output: [Greeting.line + (try Greeting.challenge(engineId: "e2"))], ends: false)
+      let (client, _) = client({ pipe }, verdict: .changed)
+      client.start()
+      #expect(await settles(within: 3000) { client.routeProblem != nil })
+      #expect(await settles(within: 1000) { pipe.terminations >= 1 })
+      client.stop()
+    }
+
+    @Test func aClientStoppedWhileItDialsSendsNothingAndLeavesNothingRunning() async throws {
+      let pipe = ScriptedPipe(ends: false)
+      let (client, launcher) = client({ pipe })
+      client.start()
+      #expect(await settles(within: 3000) { launcher.launches.count == 1 })
+      client.stop()
+      #expect(await settles(within: 1000) { pipe.terminations >= 1 })
+      // The greeting arrives after the stop: nothing answers it.
+      pipe.push(Greeting.line + (try Greeting.challenge(engineId: "e1")))
+      try await Task.sleep(for: .milliseconds(300))
+      #expect(pipe.written.isEmpty)
+      #expect(!client.connected && launcher.launches.count == 1)
+    }
+
     @Test func aHelloOfAnotherVersionEndsTheRouteAndWaitsForThePerson() async throws {
       let pipe = ScriptedPipe(
         output: [Greeting.line + (try Greeting.challenge(engineId: "e1"))], ends: false)

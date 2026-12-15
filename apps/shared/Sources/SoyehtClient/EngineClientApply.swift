@@ -270,6 +270,13 @@ extension EngineClient {
     return ClientPolicy.machineLocalAddress
   }
 
+  /// Runs a request and shows a refusal of a remote engine in the client's words (`shownRefusal`).
+  func refusalsShown<T>(_ body: () async throws -> T) async throws -> T {
+    do { return try await body() } catch  where remote.isRemote {
+      throw RemoteMachineState.shownRefusal(error)
+    }
+  }
+
   /// Opens a link on this computer through `open`, or says why it is not (`systemLinkRefusal`).
   public func openSystemLink(_ url: URL, using open: (URL) -> Void) {
     if let refusal = systemLinkRefusal(for: url) { problem = refusal } else { open(url) }

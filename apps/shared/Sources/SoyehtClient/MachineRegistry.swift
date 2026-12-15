@@ -140,12 +140,13 @@ public final class MachineRegistry {
       removal = await revokeOwnDevice(of: handles[index])
     }
     guard let index = handles.firstIndex(where: { $0.id == id }) else { return removal }
+    // The file is written first, so a write that fails leaves the machine where it was.
+    try persist(without: id)
     handles[index].client.stop()
     handles.remove(at: index)
     identities.remove(.machine(id))
     if selection == .machine(id) { selection = .local }
     try vault?.forget(machineId: id)
-    try persist()
     return removal
   }
 
@@ -216,5 +217,7 @@ public final class MachineRegistry {
     return .admitted
   }
 
-  func persist() throws { try store?.save(handles.map(\.machine) + unreachable) }
+  func persist(without id: String? = nil) throws {
+    try store?.save(handles.filter { $0.id != id }.map(\.machine) + unreachable)
+  }
 }
