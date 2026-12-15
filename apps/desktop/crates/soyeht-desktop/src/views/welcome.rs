@@ -61,7 +61,12 @@ fn action(
     } else {
         palette.ink
     };
+    // A secondary button sits on the window, where the hairline is the window's own color: it gets
+    // the canvas fill that tells it from the window.
     role_button(palette, key.into(), role)
+        .when(role == Role::Secondary, |button| {
+            button.bg(rgb(palette.canvas))
+        })
         .on_click(on_click)
         .child(icon(glyph, desktop::INLINE_GLYPH, ink))
         .child(label)

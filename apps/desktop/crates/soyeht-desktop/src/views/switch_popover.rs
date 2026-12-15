@@ -123,7 +123,7 @@ impl Workbench {
                     .max_h(px(layout::HARNESS_LIST_HEIGHT))
                     .flex_none()
                     .overflow_y_scroll()
-                    .child(menus::list(rows)),
+                    .child(menus::stack(rows)),
             )
             .child(rule(palette.well, desktop::HAIRLINE))
             .child(configuration)
@@ -320,7 +320,7 @@ fn model_choices(
             move |this, cx| this.choose_switch_model(Some(picked.clone()), cx),
         )
     });
-    menus::list(std::iter::once(default).chain(models).collect())
+    menus::stack(std::iter::once(default).chain(models).collect())
 }
 
 /// What the model list says besides its choices: that loading failed (with a retry), that the

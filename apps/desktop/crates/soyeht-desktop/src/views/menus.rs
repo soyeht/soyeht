@@ -357,12 +357,14 @@ pub fn note(palette: &Palette, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// Items in a column, two points apart, as wide as what holds them (a popover's content).
+pub fn stack(items: Vec<AnyElement>) -> Div {
+    column().gap(px(space::X2)).children(items)
+}
+
 /// Items in a column, two points apart, no wider than a menu is.
 pub fn list(items: Vec<AnyElement>) -> Div {
-    column()
-        .gap(px(space::X2))
-        .max_w(px(menu::MAX_WIDTH - 2.0 * menu::PADDING))
-        .children(items)
+    stack(items).max_w(px(menu::MAX_WIDTH - 2.0 * menu::PADDING))
 }
 
 /// Runs `on_pick` when the item is clicked, then closes nothing itself: the handler decides.

@@ -54,6 +54,7 @@ impl Workbench {
             Some(Icon::Refresh),
             "Check again",
         )
+        .bg(rgb(palette.canvas))
         .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
             this.send(Command::LoadReadiness);
         }));
