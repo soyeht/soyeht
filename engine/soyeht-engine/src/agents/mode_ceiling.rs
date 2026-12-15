@@ -30,10 +30,15 @@ fn announced_kind<'a>(options: &'a Options, mode: &str) -> Option<&'a str> {
 pub(crate) struct ModeCeiling {
     /// The rank of the starting agent's mode; a mode that cannot be ranked counts as the lowest.
     rank: usize,
-    /// The harness and the mode of the starting agent: at its own rank, a pane may run only the
-    /// very same mode on the very same harness, since a rank groups modes that differ.
+    /// The harness and the mode of the starting agent: at its own rank, a pane on the same harness
+    /// may run only the very same mode, since a rank groups modes that differ.
     harness: String,
     mode: Option<String>,
+    /// An equal rank counts on another harness: the ceiling of a pane a chief opens (contract 23)
+    /// whose own mode has a rank its harness announced. A task's executor keeps the stricter
+    /// rule of contract 03, R24.
+    #[serde(default)]
+    across_harnesses: bool,
     /// Whether any mode at the starting agent's rank is allowed. A reviewer reads what its
     /// executor wrote, so it may run at the executor's rank, never above it.
     same_rank_ok: bool,
@@ -48,13 +53,24 @@ pub(crate) struct ModeCeiling {
 impl ModeCeiling {
     /// The ceiling the mode `state` is in puts on a pane it starts.
     pub(crate) fn of(state: &State, same_rank_ok: bool) -> Self {
+        Self::build(state, same_rank_ok, false)
+    }
+
+    /// The ceiling the mode `state` is in puts on a pane its chief opens with no task: a mode
+    /// at the same rank on another harness is within it (contract 23), since the same rank is the
+    /// same level of trust and no mode of the chief's is being compared there.
+    pub(crate) fn of_opened_pane(state: &State) -> Self {
+        Self::build(state, false, true)
+    }
+
+    fn build(state: &State, same_rank_ok: bool, across_harnesses: bool) -> Self {
         let current = state.options.current_mode();
+        let rank = current.and_then(|mode| mode_kind_rank(announced_kind(&state.options, mode)));
         Self {
-            rank: current
-                .and_then(|mode| mode_kind_rank(announced_kind(&state.options, mode)))
-                .unwrap_or(0),
+            rank: rank.unwrap_or(0),
             harness: state.launch.id.clone(),
             mode: current.map(str::to_owned),
+            across_harnesses: across_harnesses && rank.is_some(),
             same_rank_ok,
             checked: false,
             corrected: false,
@@ -67,6 +83,7 @@ impl ModeCeiling {
             rank: 0,
             harness: String::new(),
             mode: None,
+            across_harnesses: false,
             same_rank_ok: false,
             checked: false,
             corrected: false,
@@ -74,9 +91,9 @@ impl ModeCeiling {
     }
 
     /// Whether the mode `mode` of `harness`, which the harness announces with `kind`, stays
-    /// within the ceiling: below its rank, or the very same mode on the very same harness.
-    /// Full access is never within it, and a mode with no rank only for a ceiling that is
-    /// full access already.
+    /// within the ceiling: below its rank; at its rank on another harness, for the ceiling of a
+    /// pane a chief opens; or the very same mode on the very same harness. Full access is never within it, and a mode with no rank only for a
+    /// ceiling that is full access already.
     pub(crate) fn allows(&self, harness: &str, mode: &str, kind: Option<&str>) -> bool {
         let Some(rank) = mode_kind_rank(kind) else {
             return self.rank >= highest_rank();
@@ -84,9 +101,11 @@ impl ModeCeiling {
         if rank >= highest_rank() {
             return false;
         }
+        let other_harness = self.across_harnesses && harness != self.harness;
         rank < self.rank
             || (rank == self.rank
                 && (self.same_rank_ok
+                    || other_harness
                     || (harness == self.harness && Some(mode) == self.mode.as_deref())))
     }
 

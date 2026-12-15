@@ -593,6 +593,7 @@ impl Core {
         let scope = self.authenticated_scope(connection, method)?;
         // Before any stored result is looked up: a replay is matched by a scope with no signed-app bit.
         self.authorize_before_replay(connection, method, &params)?;
+        self.refuse_chief_rescan(connection, method, &params)?;
         let attachments =
             crate::request_attachments::prepare(self, connection, method, &mut params)?;
         if let Some(outcome) =

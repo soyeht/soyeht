@@ -104,8 +104,32 @@ Why not rank by the person's default mode, or let the chief ask for any mode and
 harness drops or renames modes, and a default the person set for one harness says nothing of another. The
 ceiling at session open is the only check that sees the mode the harness really runs.
 
-Consequence to know: a rank groups modes that differ, so a chief in a standard mode (Claude `default`
-or `acceptEdits`) can open no other harness, whose modes rank the same at best; the pane would stop. A
-chief in a higher mode (`auto`, or a mode the person gave that approves everything) opens the ready
-harnesses in their modes below it. That is the existing rule of contract 03, not a new one; relaxing it
-would be a decision of its own.
+Consequence to know, reversed by the next amendment: with the rank rule of contract 03 a chief in a
+standard mode could open no other harness.
+
+## Amendment 2026-12-14 (second): an equal rank counts on another harness
+
+The avatar's chief starts in its harness default, a standard mode. The first amendment's rule, that an
+equal rank is allowed only as the very same mode of the very same harness, left that chief unable to open
+a reviewer on any other harness: the request was refused, or the pane opened and stopped when its
+session opened, having used a place in the chief's rate. The owner needs the default chief to open a
+reviewer on another harness, so this is decided on the product side (and the owner can reverse it):
+
+1. **A pane a chief opens may run, on another harness, in any mode whose announced kind is at or below the
+   chief's own rank.** An equal rank counts there. A rank groups modes that differ on one harness, which
+   is why the chief's own harness keeps the strict rule (the very same mode, or below); on another
+   harness no mode of the chief's is being compared. A chief in a standard mode opens another harness in
+   its standard modes and in any plan or read-only mode below them.
+2. **Full access still never comes from a chief that is not itself full access**, and a mode with no
+   announced kind stays as contract 03, R24 has it. A chief whose own mode has no announced kind has no
+   rank to match, so the new rule does not apply to it.
+3. **Task dispatch is unchanged.** The new rule belongs to the ceiling of a pane a chief opens
+   (`ModeCeiling::of_opened_pane`); a task's executor keeps R24 as it was. Moving R24 the same way is its own
+   decision.
+4. **A refusal comes before anything is counted whenever the mode can be known**, which is the case
+   when a running agent of the harness, or a pane of it the person closed, announced its modes. A harness
+   with no such agent cannot be ranked until its session opens; that is the only case where a pane can
+   still stop at session open, and it counts.
+5. **The refusal says what to do.** It lists the modes of the harness the chief may give, and says to
+   leave `permissionMode` out only when the chief named one. A rescan of `harness.list` is the person's: a
+   chief that asks for one is refused.

@@ -250,6 +250,7 @@ fn install_harnesses(rig: &Rig) {
         fake("second-agent", &["--modes", "config"]),
         fake("restricted-agent", &["--modes", "restricted"]),
         fake("bare-agent", &["--modes", "none"]),
+        fake("ranked-agent", &["--modes", "ranked"]),
         named("my-codex", "Codex", &["--modes", "config"]),
         named("my-claude", "Claude Agent", &["--modes", "config"]),
         fake("login-agent", &["--require-login"]),
@@ -370,22 +371,63 @@ fn a_chief_opens_no_harness_that_is_not_installed_or_not_ready() {
 }
 
 #[test]
-fn a_chief_opens_no_harness_in_a_mode_above_its_own() {
+fn a_chief_in_the_harness_default_opens_another_harness_in_a_mode_of_its_own_rank_or_below() {
+    let rig = Rig::new();
+    let mut scene = Scene::with_harnesses(&rig);
+    scene.person_sets_up("ranked-agent", "ready");
+    // Not raised: the chief runs in its harness default, `ask`, a standard mode. The other
+    // harness announces a plan mode and the same standard modes; an equal rank counts there.
+    let chief = scene.chief.clone();
+    assert_eq!(current_mode(&mut scene.human, &chief), "ask");
+    for (named, runs) in [
+        (None, "ask"),
+        (Some("accept_edits"), "accept_edits"),
+        (Some("read_only"), "read_only"),
+    ] {
+        let mut request = json!({"mode":"agent","harness":"ranked-agent"});
+        if let Some(mode) = named {
+            request["permissionMode"] = json!(mode);
+        }
+        let opened = scene.open(request);
+        let pane = opened["result"]["paneId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{named:?}: {opened}"))
+            .to_owned();
+        scene.human.wait_state(&pane, "idle");
+        // The mode the pane asks for is applied once its session is open.
+        wait_until("the pane runs in the mode asked for", || {
+            current_mode(&mut scene.human, &pane) == runs
+        });
+    }
+}
+
+#[test]
+fn a_chief_opens_no_harness_in_full_access_and_the_refusal_names_the_modes_it_may_give() {
     let rig = Rig::new();
     let mut scene = Scene::with_harnesses(&rig);
     scene.person_sets_up("second-agent", "ready");
-    // The chief runs in `ask`, a standard mode, and the harness's modes rank no lower.
-    assert_eq!(current_mode(&mut scene.human, &scene.chief.clone()), "ask");
+    scene.person_sets_up("ranked-agent", "ready");
     let before = scene.pane_count();
-    let refused = scene.open(json!({"mode":"agent","harness":"second-agent"}));
-    assert_eq!(kind(&refused), "forbidden_role", "{refused}");
     // A mode that approves everything is the person's to give, by the name the engine knows.
-    for mode in ["allow_all", "bypassPermissions"] {
-        let refused =
-            scene.open(json!({"mode":"agent","harness":"second-agent","permissionMode":mode}));
+    for (harness, mode) in [
+        ("second-agent", "allow_all"),
+        ("ranked-agent", "allow_all"),
+        ("second-agent", "bypassPermissions"),
+    ] {
+        let refused = scene.open(json!({"mode":"agent","harness":harness,"permissionMode":mode}));
         assert_eq!(kind(&refused), "forbidden_role", "{mode}: {refused}");
     }
+    let refused =
+        scene.open(json!({"mode":"agent","harness":"ranked-agent","permissionMode":"allow_all"}));
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("Modes you may give: read_only, ask"),
+        "{message}"
+    );
+    assert!(!message.contains("leave permissionMode out"), "{message}");
+    // Nothing was made, and the refusals counted nothing against the chief's rate.
     assert_eq!(scene.pane_count(), before);
+    scene.assert_nothing_was_counted();
 }
 
 #[test]
@@ -415,6 +457,14 @@ fn a_chief_reads_which_harnesses_are_ready_and_a_plain_agent_cannot() {
     let rig = Rig::new();
     let mut scene = Scene::with_harnesses(&rig);
     scene.person_sets_up("second-agent", "ready");
+    // A rescan reads the computer's environment again: the person's to ask, not the chief's.
+    let rescan = binding_request(
+        &mut scene.socket,
+        599,
+        "harness.list",
+        json!({"rescan":true}),
+    );
+    assert_eq!(kind(&rescan), "forbidden_role", "{rescan}");
     let listed = binding_request(&mut scene.socket, 600, "harness.list", json!({"limit":64}));
     let items = listed["result"]["items"].as_array().expect("a catalogue");
     let state = |id: &str| {

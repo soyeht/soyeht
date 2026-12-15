@@ -27,7 +27,7 @@ fn is_refused(result: Result<Option<ModeCeiling>>) -> bool {
 #[test]
 fn a_harness_no_agent_runs_keeps_the_ceiling_to_rank_its_modes_when_the_session_opens() {
     let rig = Rig::new("claude", "plan");
-    let ceiling = Some(ModeCeiling::of(&agent("claude", "plan"), false));
+    let ceiling = Some(ModeCeiling::of_opened_pane(&agent("claude", "plan")));
     // A task cannot be dispatched there: no running agent announces what a mode ranks.
     assert!(!rig.allows("stub", "plan"));
     // A chief's pane can, with or without a mode: the session ranks what the harness runs.
@@ -37,13 +37,18 @@ fn a_harness_no_agent_runs_keeps_the_ceiling_to_rank_its_modes_when_the_session_
 
 #[test]
 fn a_harness_a_running_agent_announces_is_ranked_before_the_pane_exists() {
-    // (the chief's mode, the codex mode named, whether the pane may open)
+    // (the chief's mode, the codex mode named, whether the pane may open): a mode at or below the
+    // chief's rank opens, equal rank counting on another harness; full access never does.
     let cases = [
         ("auto", Some("read-only"), true),
-        ("auto", Some("agent"), false),
+        ("auto", Some("agent"), true),
         ("auto", None, true),
-        ("default", Some("read-only"), false),
-        ("default", None, false),
+        ("auto", Some("agent-full-access"), false),
+        ("default", Some("read-only"), true),
+        ("default", Some("workspace-write"), true),
+        ("default", Some("agent"), false),
+        ("default", None, true),
+        ("plan", Some("read-only"), false),
         ("plan", None, false),
         ("bypassPermissions", Some("agent"), true),
         ("bypassPermissions", Some("agent-full-access"), false),
@@ -99,4 +104,20 @@ fn a_pane_the_ceiling_stops_leaves_its_harness_set_up() {
     // The ceiling stopped the pane, not the harness: `harness.list` still says it is set up.
     let setup = rig.core.store.harness_readiness("codex").unwrap().unwrap();
     assert_eq!(setup.state, soyeht_protocol::HarnessSetupState::Ready);
+}
+
+#[test]
+fn the_refusal_lists_the_modes_to_give_and_says_to_leave_the_mode_out_only_when_one_was_named() {
+    let rig = Rig::new("claude", "default");
+    let text = |result: Result<Option<ModeCeiling>>| result.unwrap_err().to_string();
+    let named = text(opened(&rig, "codex", Some("agent")));
+    assert!(
+        named.contains("Modes you may give: read-only, workspace-write"),
+        "{named}"
+    );
+    assert!(!named.contains("leave permissionMode out"), "{named}");
+    // A chief with no mode within reach is told to ask the person, not to leave the mode out.
+    let plan = Rig::new("claude", "plan");
+    let none = text(opened(&plan, "codex", None));
+    assert!(none.contains("tell the person"), "{none}");
 }
