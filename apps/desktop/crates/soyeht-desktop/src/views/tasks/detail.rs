@@ -1,10 +1,10 @@
 //! The detail of a task: a panel at the side of the surface with what the engine knows of it.
 
-use super::chips::{capsule, flat_block, owner_chip, priority_chip, role_color, state_chip};
+use super::chips::{capsule, owner_chip, priority_chip, role_color, state_chip};
 use crate::{
     neo::{self, Float},
     theme::{Palette, desktop, layout, radius, space, type_scale},
-    views::prelude::*,
+    views::{controls::flat_block, prelude::*},
 };
 use soyeht_client::tasks;
 use soyeht_protocol::Task;

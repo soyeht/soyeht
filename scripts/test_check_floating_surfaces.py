@@ -33,9 +33,12 @@ class FloatingSurfaceGateTests(unittest.TestCase):
                 "let f = view.neoWell(radius: 3)",
                 "let g = neo::floating(palette, Float::Menu, radius::CONTROL);",
                 "let h = neo::raised_shadows(palette, elevation::RAIL);",
+                "let i = raised(palette, radius::CARD, elevation::PANEL);",
+                "use crate::neo::{self, raised};",
+                "use crate::neo::{floating, well as inset};",
             ]
         )
-        self.assertEqual(violations(source), [1, 2, 3, 4, 5, 6, 8])
+        self.assertEqual(violations(source), [1, 2, 3, 4, 5, 6, 8, 9, 10, 11])
 
     def test_ignores_comments(self) -> None:
         source = "// Was neo::raised and field_well.\n/// raised_chip\nlet x = 1;\n"
@@ -65,6 +68,22 @@ class FloatingSurfaceGateTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("is flat now; remove it from ALLOWED", problems[0])
 
+    def test_a_function_allowed_in_a_file_does_not_allow_the_rest_of_it(self) -> None:
+        source = (
+            "pub fn top_bar_button() -> Div {\n    neo::raised(palette)\n}\n\n"
+            "fn popover() -> Div {\n    neo::raised(palette)\n}\n"
+        )
+        root = tree({"ui.rs": source})
+        allowed = {f"{VIEWS}/ui.rs::top_bar_button": "the top bar's button"}
+        with mock.patch.dict(check_floating_surfaces.ALLOWED, allowed, clear=True):
+            self.assertEqual(
+                scan(root),
+                [f"{VIEWS}/ui.rs:6: raised or inset surface in a floating surface"],
+            )
+        flat = tree({"ui.rs": "pub fn top_bar_button() -> Div {\n    face(palette)\n}\n"})
+        with mock.patch.dict(check_floating_surfaces.ALLOWED, allowed, clear=True):
+            self.assertIn("is flat now", scan(flat)[0])
+
     def test_a_missing_allowed_file_fails(self) -> None:
         root = tree({})
         allowed = {f"{VIEWS}/gone.rs": "was a resting surface"}
@@ -74,7 +93,7 @@ class FloatingSurfaceGateTests(unittest.TestCase):
     def test_the_repository_is_clean_and_every_allowed_file_has_a_reason(self) -> None:
         self.assertEqual(scan(ROOT), [])
         for relative, reason in ALLOWED.items():
-            self.assertTrue((ROOT / relative).is_file(), relative)
+            self.assertTrue((ROOT / relative.split("::")[0]).is_file(), relative)
             self.assertTrue(reason.strip(), relative)
 
 

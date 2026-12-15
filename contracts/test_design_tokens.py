@@ -71,8 +71,11 @@ ADDED_AFTER_GENERATION = {
 }
 # Floating surfaces (proposal C, ADR 0191): the menu, popover, tooltip, sheet and Preferences share one
 # flat look. Their shadows, sizes and rows are new, so the contract is their only source.
-# `layout.switchPopoverWidth` was 448 on the Mac; the spec's width for a form popover is 380.
-ADDED_AFTER_GENERATION |= {("layout", "switchPopoverWidth")}
+ADDED_AFTER_GENERATION |= {
+    # Its value changed on purpose (448 on the pre-generation Mac, 380 in proposal C: the width of a
+    # popover with a form), so the old Mac literal no longer proves it.
+    ("layout", "switchPopoverWidth"),
+}
 ADDED_AFTER_GENERATION |= {
     (section, key)
     for section, keys in {

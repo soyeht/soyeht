@@ -111,7 +111,8 @@ class CastRoleTests(unittest.TestCase):
     def test_it_is_the_ink_on_a_light_palette_and_the_well_on_a_dark_one(self):
         for name, palette in RAW["palettes"].items():
             self.assertNotIn("cast", palette, name)
-        for name, palette in tokens()["palettes"].items():
+        every = {**tokens()["palettes"], "eink": tokens()["einkPalette"]}
+        for name, palette in every.items():
             dark = luma(palette["ink"]) >= luma(palette["face"])
             self.assertEqual(palette["cast"], palette["well"] if dark else palette["ink"], name)
             # The clients tell a dark palette by `cast != ink`, so ink and well must differ.

@@ -55,6 +55,10 @@ raw-window-handle = "0.6"
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 notify-rust.workspace = true
 
+# GPUI's test platform, to prove the keyboard order of the fields of a form in a real window.
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
 
