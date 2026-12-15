@@ -167,10 +167,11 @@ pub(super) fn comment_count(count: usize, palette: &Palette) -> Div {
         .child(count.to_string())
 }
 
-/// A well that holds a few lines: a declaration list, what must not change, who needs you.
-pub(super) fn well_card(palette: &Palette) -> Div {
+/// A flat block that holds a few lines: a declaration list, what must not change, who needs you. A
+/// hairline sets it off from what is above it; there is no card, no fill.
+pub(super) fn flat_block(palette: &Palette) -> Div {
     div()
-        .p(px(space::X12))
-        .rounded(px(crate::theme::radius::COMPACT))
-        .bg(rgb(palette.well))
+        .py(px(space::X12))
+        .border_t_1()
+        .border_color(rgb(palette.well))
 }

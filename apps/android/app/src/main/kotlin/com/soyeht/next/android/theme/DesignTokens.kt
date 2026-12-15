@@ -19,6 +19,8 @@ class Palette(
     val shadowLight: Long,
     val wellShadow: Long,
     val wellRim: Long,
+    val track: Long,
+    val cast: Long,
     val selection: Long,
     val presentationLetterbox: Long,
     val wellLip: Long?,
@@ -49,6 +51,8 @@ object Palettes {
         shadowLight = 0xFFFFFFFF,
         wellShadow = 0xFFA6B4C8,
         wellRim = 0xFFFFFFFF,
+        track = 0xFFFFFFFF,
+        cast = 0xFF3E4A66,
         selection = 0xFFC9D6EE,
         presentationLetterbox = 0xFF151A24,
         wellLip = null,
@@ -77,6 +81,8 @@ object Palettes {
         shadowLight = 0xFFD1D9DB,
         wellShadow = 0xFF8C9395,
         wellRim = 0xFFD1D9DB,
+        track = 0xFFD1D9DB,
+        cast = 0xFF25363B,
         selection = 0xFF99B2CC,
         presentationLetterbox = 0xFF172226,
         wellLip = null,
@@ -105,6 +111,8 @@ object Palettes {
         shadowLight = 0xFF93B7C5,
         wellShadow = 0xFF517480,
         wellRim = 0xFF93B7C5,
+        track = 0xFF93B7C5,
+        cast = 0xFF0C1012,
         selection = 0xFF6691AE,
         presentationLetterbox = 0xFF0B151A,
         wellLip = null,
@@ -133,6 +141,8 @@ object Palettes {
         shadowLight = 0xFFECE77F,
         wellShadow = 0xFFA2A13C,
         wellRim = 0xFFECE77F,
+        track = 0xFFECE77F,
+        cast = 0xFF3E3D28,
         selection = 0xFFD3BD58,
         presentationLetterbox = 0xFF242315,
         wellLip = null,
@@ -161,6 +171,8 @@ object Palettes {
         shadowLight = 0xFFFFCA73,
         wellShadow = 0xFFB38531,
         wellRim = 0xFFFFCA73,
+        track = 0xFFFFCA73,
+        cast = 0xFF362E22,
         selection = 0xFFDE9F4E,
         presentationLetterbox = 0xFF241D14,
         wellLip = null,
@@ -189,6 +201,8 @@ object Palettes {
         shadowLight = 0xFF4A4C35,
         wellShadow = 0xFF131400,
         wellRim = 0xFF3F412A,
+        track = 0xFF4A4C35,
+        cast = 0xFF242711,
         selection = 0xFF736631,
         presentationLetterbox = 0xFF11120B,
         wellLip = 0xFF060700,
@@ -217,6 +231,8 @@ object Palettes {
         shadowLight = 0xFF324C32,
         wellShadow = 0xFF001200,
         wellRim = 0xFF264126,
+        track = 0xFF324C32,
+        cast = 0xFF0D270E,
         selection = 0xFF4D6A31,
         presentationLetterbox = 0xFF071008,
         wellLip = 0xFF000100,
@@ -245,6 +261,8 @@ object Palettes {
         shadowLight = 0xFF1A3746,
         wellShadow = 0xFF000104,
         wellRim = 0xFF0B2A39,
+        track = 0xFF1A3746,
+        cast = 0xFF001019,
         selection = 0xFF2A4D72,
         presentationLetterbox = 0xFF000B10,
         wellLip = 0xFF000104,
@@ -273,6 +291,8 @@ object Palettes {
         shadowLight = 0xFF3B5861,
         wellShadow = 0xFF001E26,
         wellRim = 0xFF304D56,
+        track = 0xFF3B5861,
+        cast = 0xFF13313A,
         selection = 0xFF266885,
         presentationLetterbox = 0xFF0B161A,
         wellLip = 0xFF00151B,
@@ -302,6 +322,8 @@ object Palettes {
         shadowLight = 0xFFFFFFFF,
         wellShadow = 0xFF8C9395,
         wellRim = 0xFFFFFFFF,
+        track = 0xFFB8C0C2,
+        cast = 0xFF0C1012,
         selection = 0xFF99B2CC,
         presentationLetterbox = 0xFF0B151A,
         wellLip = null,
@@ -442,6 +464,7 @@ object Layout {
     const val needsYouPickerWidth: Float = 560.0f
     const val needsYouRowHeight: Float = 48.0f
     const val needsYouListMaximumHeight: Float = 336.0f
+    const val switchPopoverWidth: Float = 380.0f
     const val harnessPickerWidth: Float = 420.0f
     const val harnessListHeight: Float = 260.0f
     const val searchFieldHeight: Float = 32.0f
@@ -565,6 +588,10 @@ object Floating {
     const val sheetBlur: Float = 48.0f
     const val sheetOpacity: Float = 0.28f
     const val scrimOpacity: Float = 0.24f
+    const val darkAmbientOpacity: Float = 0.3f
+    const val darkMenuOpacity: Float = 0.5f
+    const val darkSheetOpacity: Float = 0.6f
+    const val darkScrimOpacity: Float = 0.5f
     const val hairlineWidth: Float = 1.0f
 }
 
@@ -576,7 +603,6 @@ object Menu {
     const val rowRadius: Float = 8.0f
     const val minWidth: Float = 220.0f
     const val maxWidth: Float = 320.0f
-    const val popoverWidth: Float = 380.0f
     const val iconSize: Float = 16.0f
     const val checkSize: Float = 16.0f
     const val chevronSize: Float = 14.0f
@@ -588,7 +614,7 @@ object Menu {
 object Control {
     const val height: Float = 32.0f
     const val radius: Float = 8.0f
-    const val focusBorderWidth: Float = 1.5f
+    const val focusWidth: Float = 1.5f
     const val toggleWidth: Float = 40.0f
     const val toggleHeight: Float = 22.0f
     const val toggleKnobSize: Float = 16.0f

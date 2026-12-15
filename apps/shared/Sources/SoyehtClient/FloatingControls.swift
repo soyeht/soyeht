@@ -63,7 +63,7 @@ private struct FloatingButton<Label: View>: View {
 
 extension View {
   /// The box of a text field, a search field or a select: 32 high, `canvas` under a hairline of
-  /// `well`, which becomes an `accent` border of `control.focusBorderWidth` while the field has the focus. The caller pads
+  /// `well`, which becomes an `accent` border of `control.focusWidth` while the field has the focus. The caller pads
   /// what it holds. A text area passes `minimumHeight` instead of the fixed height.
   public func floatingField(focused: Bool = false, textArea: Bool = false) -> some View {
     modifier(FloatingField(focused: focused, textArea: textArea))
@@ -85,7 +85,7 @@ private struct FloatingField: ViewModifier {
       .background(colors.canvas, in: shape)
       .floatingHairline(
         in: shape, color: focused ? colors.accent : nil,
-        width: focused ? DesignTokens.Control.focusBorderWidth : DesignTokens.Floating.hairlineWidth
+        width: focused ? DesignTokens.Control.focusWidth : DesignTokens.Floating.hairlineWidth
       )
   }
 }

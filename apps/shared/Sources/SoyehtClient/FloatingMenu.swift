@@ -63,7 +63,7 @@ public struct FloatingMenuChoice {
 }
 
 /// A menu of `choices`: a column that is `menu.padding` from the edge, between `menu.minWidth` and
-/// `menu.maxWidth` wide (a popover with a form passes `popoverWidth`), inside the floating surface
+/// `menu.maxWidth` wide (a popover with a form passes a width), inside the floating surface
 /// of a menu. A column taller than `menu.maxHeight` scrolls and follows the highlight. One row is
 /// highlighted, with the `hover` fill, by the pointer or the arrows, as in a system menu; Return
 /// chooses it and Escape closes the menu. A list that has a check reserves its slot so values line

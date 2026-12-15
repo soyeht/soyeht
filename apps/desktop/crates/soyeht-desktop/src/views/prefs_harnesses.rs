@@ -71,7 +71,7 @@ impl Workbench {
                 if self.state.harnesses_loaded() {
                     "No agents available. Rescan after installing or configuring an agent."
                 } else {
-                    "Loading harnesses\u{2026}"
+                    soyeht_protocol::client_policy::HARNESSES_LOADING
                 },
             ))
         } else {

@@ -16,6 +16,9 @@ public struct SoyehtThemePalette: Equatable, Sendable {
   public let shadowLight: String
   public let wellShadow: String
   public let wellRim: String
+  public let track: String
+  /// What a floating surface casts and the scrim dims with: `ink` on a light palette, `well` on a dark one.
+  public let cast: String
   public let wellLip: String?
   public let selection: String
   public let agentPlates: [String]
@@ -28,14 +31,6 @@ public struct SoyehtThemePalette: Equatable, Sendable {
   public var success: String { ansi[2] }
   public var warning: String { ansi[3] }
   public var isDark: Bool { ThemeLabColorMath.lightness(of: canvas) < 50 }
-
-  /// What a floating surface casts and its scrim darkens with: the ink where the ink is darker
-  /// than the face (every light palette), the palette's own `well` where it is not (a dark
-  /// palette's ink is a light text colour, and a light shadow would read as a glow). The rule of
-  /// `neo::cast_color` on the Windows and Linux app (ADR 0191).
-  public var cast: String {
-    ThemeHexColorMath.brightness(of: ink) < ThemeHexColorMath.brightness(of: face) ? ink : well
-  }
 }
 
 extension SoyehtThemePalette {
@@ -44,7 +39,7 @@ extension SoyehtThemePalette {
     screen: String, canvas: String, face: String, hover: String, well: String,
     window: String, ink: String, secondary: String, muted: String, accent: String,
     onAccent: String, shadowDark: String, shadowLight: String, wellShadow: String, wellRim: String,
-    wellLip: String?, selection: String, presentationLetterbox: String,
+    track: String, cast: String, wellLip: String?, selection: String, presentationLetterbox: String,
     agents: [String], ansi: [String],
     syntaxType: String? = nil, diffAdded: String? = nil
   ) -> SoyehtThemePalette {
@@ -52,7 +47,8 @@ extension SoyehtThemePalette {
       screen: screen, canvas: canvas, face: face, hover: hover, well: well, window: window,
       ink: ink, secondary: secondary, muted: muted, accent: accent, onAccent: onAccent,
       shadowDark: shadowDark, shadowLight: shadowLight, wellShadow: wellShadow,
-      wellRim: wellRim, wellLip: wellLip, selection: selection, agentPlates: agents, ansi: ansi,
+      wellRim: wellRim, track: track, cast: cast, wellLip: wellLip, selection: selection,
+      agentPlates: agents, ansi: ansi,
       syntaxType: syntaxType ?? ansi[13], diffAdded: diffAdded ?? ansi[10],
       presentationLetterbox: presentationLetterbox)
   }
@@ -62,12 +58,6 @@ enum ThemeHexColorMath {
   static func isCanonicalHex(_ value: String) -> Bool {
     guard value.count == 7, value.first == "#" else { return false }
     return value.dropFirst().allSatisfy { $0.isHexDigit && !$0.isLowercase }
-  }
-
-  /// The weighted sum of the three channels, as they are written (no gamma step).
-  static func brightness(of hex: String) -> Double {
-    guard let rgb = rgb8(hex) else { return 0 }
-    return 0.2126 * Double(rgb.0) + 0.7152 * Double(rgb.1) + 0.0722 * Double(rgb.2)
   }
 
   static func rgb8(_ hex: String) -> (UInt8, UInt8, UInt8)? {

@@ -7,7 +7,7 @@ import Testing
 /// same as the Windows and Linux app's `neo::floating`.
 @Test func aFloatingSurfaceCastsTwoInkShadowsBelowAndNoLightHalo() {
   for kind in [FloatingSurfaceKind.menu, .sheet] {
-    let shadows = kind.shadows
+    let shadows = kind.shadows(dark: false)
     #expect(shadows.count == 2)
     for shadow in shadows {
       #expect(shadow.offset > 0)
@@ -18,10 +18,15 @@ import Testing
     #expect(shadows[1].offset > shadows[0].offset)
     #expect(shadows[1].blur > shadows[0].blur)
   }
-  #expect(FloatingSurfaceKind.sheet.shadows[1].offset > FloatingSurfaceKind.menu.shadows[1].offset)
-  #expect(FloatingSurfaceKind.menu.shadows[1].opacity == Double(DesignTokens.Floating.menuOpacity))
   #expect(
-    FloatingSurfaceKind.sheet.shadows[1].opacity == Double(DesignTokens.Floating.sheetOpacity))
+    FloatingSurfaceKind.sheet.shadows(dark: false)[1].offset
+      > FloatingSurfaceKind.menu.shadows(dark: false)[1].offset)
+  #expect(
+    FloatingSurfaceKind.menu.shadows(dark: false)[1].opacity
+      == Double(DesignTokens.Floating.menuOpacity))
+  #expect(
+    FloatingSurfaceKind.sheet.shadows(dark: false)[1].opacity
+      == Double(DesignTokens.Floating.sheetOpacity))
 }
 
 @Test func aMenuIsRoundedAsAControlAndASheetAsAPanel() {
@@ -76,4 +81,21 @@ import Testing
   #expect(FloatingMenuKey(keyCode: 36) == .choose)
   #expect(FloatingMenuKey(keyCode: 76) == .choose)
   #expect(FloatingMenuKey(keyCode: 0) == nil)
+}
+
+/// A dark palette casts its `well`, and the shadows and the scrim are stronger for it, as the
+/// Windows and Linux app's `neo::floating` and `neo::scrim` (ADR 0191).
+@Test func aDarkPaletteCastsStrongerShadowsAndAStrongerScrim() {
+  for kind in [FloatingSurfaceKind.menu, .sheet] {
+    let light = kind.shadows(dark: false)
+    let dark = kind.shadows(dark: true)
+    #expect(dark[0].opacity == Double(DesignTokens.Floating.darkAmbientOpacity))
+    #expect(dark[0].opacity > light[0].opacity)
+    #expect(dark[1].opacity > light[1].opacity)
+    #expect(dark[1].offset == light[1].offset && dark[1].blur == light[1].blur)
+  }
+  #expect(floatingScrimOpacity(dark: true) > floatingScrimOpacity(dark: false))
+  for theme in TerminalColorTheme.allCases {
+    #expect(theme.palette.castsWell == theme.palette.isDark, "\(theme.rawValue)")
+  }
 }

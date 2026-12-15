@@ -116,18 +116,19 @@ fn provider_rows(
         }
         section = section
             .child(small(palette, if stored { KEY_STORED } else { KEY_ASKED }))
-            .child(single_line(palette, &ui.key))
+            .child(single_line(palette, &ui.key, cx))
             .child(buttons);
     }
     section = section.child(advanced_toggle(palette, sheet.face.advanced, cx));
     if sheet.face.advanced {
-        section = section
-            .child(small(palette, ADDRESS))
-            .child(single_line(palette, &ui.endpoint));
+        section =
+            section
+                .child(small(palette, ADDRESS))
+                .child(single_line(palette, &ui.endpoint, cx));
         if provider.takes_model {
             section = section
                 .child(small(palette, MODEL))
-                .child(single_line(palette, &ui.model));
+                .child(single_line(palette, &ui.model, cx));
         }
     }
     section

@@ -31,6 +31,9 @@ class Roles(val palette: Palette) {
 
     /** The window and its chrome: the deeper ground the panes (`face`) stand on; on the e-ink page, its canvas. */
     val window = Color(palette.window)
+
+    /** The groove of a gauge or a segmented control on the window, where `well` would vanish. */
+    val track = Color(palette.track)
     val ink = Color(palette.ink)
     val secondary = Color(palette.secondary)
     val muted = Color(palette.muted)

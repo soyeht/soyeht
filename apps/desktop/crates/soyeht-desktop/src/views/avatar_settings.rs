@@ -117,7 +117,7 @@ fn picture_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     if selected.is_some() {
         section = section
             .child(small(palette, "Name"))
-            .child(single_line(palette, &ui.name));
+            .child(single_line(palette, &ui.name, cx));
     }
     section
 }
@@ -369,7 +369,7 @@ fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
         .gap(px(space::X8))
         .child(row().gap(px(space::X10)).children(face).child(choose))
         .child(small(palette, "Name of the new avatar"))
-        .child(single_line(palette, &ui.upload_name))
+        .child(single_line(palette, &ui.upload_name, cx))
         .child(row().gap(px(space::X10)).child(add).children(why))
         .children(
             intake
@@ -399,8 +399,8 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
         .child(editor(
             palette,
             "Persona",
-            &ui.persona,
-            layout::TASK_EDITOR_HEIGHT,
+            (&ui.persona, layout::TASK_EDITOR_HEIGHT),
+            cx,
         ))
         .child(
             row()
@@ -434,7 +434,7 @@ fn bar(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let save = action_button(
         palette,
         "avatar-settings-save",
-        ("Save", can_save, can_save),
+        ("Save", true, can_save),
         cx,
         ui_state::save,
     );

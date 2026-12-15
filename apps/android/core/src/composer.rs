@@ -311,7 +311,7 @@ mod tests {
         );
         assert_eq!(choices.more[0].id, "registry.gemini");
         assert!(!choices.more[0].available);
-        assert_eq!(choices.more_title, "More harnesses");
+        assert_eq!(choices.more_title, harness_picker::MORE_TITLE);
         assert!(
             choices
                 .handover

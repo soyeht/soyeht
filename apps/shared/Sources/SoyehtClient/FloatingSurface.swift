@@ -25,28 +25,42 @@ extension FloatingSurfaceKind {
   }
 
   /// The tight ambient shadow, then the soft key one below it: all a floating surface casts, and
-  /// never a light halo.
-  public var shadows: [FloatingShadow] {
+  /// never a light halo. A dark palette casts its `well`, which lifts a surface less than ink does
+  /// a light one, so it has stronger opacities (`floating.dark*Opacity`).
+  public func shadows(dark: Bool) -> [FloatingShadow] {
     let ambient = FloatingShadow(
-      opacity: DesignTokens.Floating.ambientOpacity, offset: DesignTokens.Floating.ambientOffset,
-      blur: DesignTokens.Floating.ambientBlur)
+      opacity: dark
+        ? DesignTokens.Floating.darkAmbientOpacity : DesignTokens.Floating.ambientOpacity,
+      offset: DesignTokens.Floating.ambientOffset, blur: DesignTokens.Floating.ambientBlur)
     switch self {
     case .menu:
       return [
         ambient,
         FloatingShadow(
-          opacity: DesignTokens.Floating.menuOpacity, offset: DesignTokens.Floating.menuOffset,
-          blur: DesignTokens.Floating.menuBlur),
+          opacity: dark ? DesignTokens.Floating.darkMenuOpacity : DesignTokens.Floating.menuOpacity,
+          offset: DesignTokens.Floating.menuOffset, blur: DesignTokens.Floating.menuBlur),
       ]
     case .sheet:
       return [
         ambient,
         FloatingShadow(
-          opacity: DesignTokens.Floating.sheetOpacity, offset: DesignTokens.Floating.sheetOffset,
-          blur: DesignTokens.Floating.sheetBlur),
+          opacity: dark
+            ? DesignTokens.Floating.darkSheetOpacity : DesignTokens.Floating.sheetOpacity,
+          offset: DesignTokens.Floating.sheetOffset, blur: DesignTokens.Floating.sheetBlur),
       ]
     }
   }
+}
+
+extension SoyehtThemePalette {
+  /// Whether the palette casts its `well` and not its `ink`: the generated `cast` role is the ink
+  /// on a light palette, and a palette's ink is never its well (`neo::is_dark` on the desktop).
+  var castsWell: Bool { cast != ink }
+}
+
+/// The opacity of the scrim behind a sheet (`floating.scrimOpacity`, stronger on a dark palette).
+func floatingScrimOpacity(dark: Bool) -> Double {
+  Double(dark ? DesignTokens.Floating.darkScrimOpacity : DesignTokens.Floating.scrimOpacity)
 }
 
 extension View {
@@ -79,6 +93,7 @@ private struct FloatingSurface: ViewModifier {
 
   func body(content: Content) -> some View {
     let colors = SoyehtThemeColors.active
+    let shadows = kind.shadows(dark: SoyehtThemeColors.palette.castsWell)
     let shape = RoundedRectangle(cornerRadius: kind.radius, style: .continuous)
     content
       .clipShape(shape)
@@ -86,12 +101,12 @@ private struct FloatingSurface: ViewModifier {
         let base = shape.fill(colors.face)
         if casts {
           base.shadow(
-            color: colors.cast.opacity(kind.shadows[0].opacity),
-            radius: kind.shadows[0].blur / 2, x: 0, y: kind.shadows[0].offset
+            color: colors.cast.opacity(shadows[0].opacity),
+            radius: shadows[0].blur / 2, x: 0, y: shadows[0].offset
           )
           .shadow(
-            color: colors.cast.opacity(kind.shadows[1].opacity),
-            radius: kind.shadows[1].blur / 2, x: 0, y: kind.shadows[1].offset)
+            color: colors.cast.opacity(shadows[1].opacity),
+            radius: shadows[1].blur / 2, x: 0, y: shadows[1].offset)
         } else {
           base
         }
@@ -102,6 +117,8 @@ private struct FloatingSurface: ViewModifier {
 
 private struct FloatingScrim: ViewModifier {
   func body(content: Content) -> some View {
-    content.background(SoyehtThemeColors.cast.opacity(DesignTokens.Floating.scrimOpacity))
+    content.background(
+      SoyehtThemeColors.cast.opacity(
+        floatingScrimOpacity(dark: SoyehtThemeColors.palette.castsWell)))
   }
 }

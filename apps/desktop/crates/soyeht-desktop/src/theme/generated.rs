@@ -94,6 +94,8 @@ pub(super) static MILK: Palette = Palette {
     shadow_light: 0xFFFFFF,
     well_shadow: 0xA6B4C8,
     well_rim: 0xFFFFFF,
+    track: 0xFFFFFF,
+    cast: 0x3E4A66,
     selection: 0xC9D6EE,
     presentation_letterbox: 0x151A24,
     well_lip: None,
@@ -121,6 +123,8 @@ pub(super) static PALE_MIST: Palette = Palette {
     shadow_light: 0xD1D9DB,
     well_shadow: 0x8C9395,
     well_rim: 0xD1D9DB,
+    track: 0xD1D9DB,
+    cast: 0x25363B,
     selection: 0x99B2CC,
     presentation_letterbox: 0x172226,
     well_lip: None,
@@ -148,6 +152,8 @@ pub(super) static MISTY_BLUE: Palette = Palette {
     shadow_light: 0x93B7C5,
     well_shadow: 0x517480,
     well_rim: 0x93B7C5,
+    track: 0x93B7C5,
+    cast: 0x0C1012,
     selection: 0x6691AE,
     presentation_letterbox: 0x0B151A,
     well_lip: None,
@@ -175,6 +181,8 @@ pub(super) static SUNLIT_CHARTREUSE: Palette = Palette {
     shadow_light: 0xECE77F,
     well_shadow: 0xA2A13C,
     well_rim: 0xECE77F,
+    track: 0xECE77F,
+    cast: 0x3E3D28,
     selection: 0xD3BD58,
     presentation_letterbox: 0x242315,
     well_lip: None,
@@ -202,6 +210,8 @@ pub(super) static SUNRISE_GOLD: Palette = Palette {
     shadow_light: 0xFFCA73,
     well_shadow: 0xB38531,
     well_rim: 0xFFCA73,
+    track: 0xFFCA73,
+    cast: 0x362E22,
     selection: 0xDE9F4E,
     presentation_letterbox: 0x241D14,
     well_lip: None,
@@ -229,6 +239,8 @@ pub(super) static DEEP_VINE: Palette = Palette {
     shadow_light: 0x4A4C35,
     well_shadow: 0x131400,
     well_rim: 0x3F412A,
+    track: 0x4A4C35,
+    cast: 0x242711,
     selection: 0x736631,
     presentation_letterbox: 0x11120B,
     well_lip: Some(0x060700),
@@ -256,6 +268,8 @@ pub(super) static DEEP_FOREST: Palette = Palette {
     shadow_light: 0x324C32,
     well_shadow: 0x001200,
     well_rim: 0x264126,
+    track: 0x324C32,
+    cast: 0x0D270E,
     selection: 0x4D6A31,
     presentation_letterbox: 0x071008,
     well_lip: Some(0x000100),
@@ -283,6 +297,8 @@ pub(super) static MIDNIGHT_TEAL: Palette = Palette {
     shadow_light: 0x1A3746,
     well_shadow: 0x000104,
     well_rim: 0x0B2A39,
+    track: 0x1A3746,
+    cast: 0x001019,
     selection: 0x2A4D72,
     presentation_letterbox: 0x000B10,
     well_lip: Some(0x000104),
@@ -310,6 +326,8 @@ pub(super) static DEEP_HARBOR: Palette = Palette {
     shadow_light: 0x3B5861,
     well_shadow: 0x001E26,
     well_rim: 0x304D56,
+    track: 0x3B5861,
+    cast: 0x13313A,
     selection: 0x266885,
     presentation_letterbox: 0x0B161A,
     well_lip: Some(0x00151B),
@@ -441,6 +459,7 @@ pub mod layout {
     pub const NEEDS_YOU_PICKER_WIDTH: f32 = 560.0;
     pub const NEEDS_YOU_ROW_HEIGHT: f32 = 48.0;
     pub const NEEDS_YOU_LIST_MAXIMUM_HEIGHT: f32 = 336.0;
+    pub const SWITCH_POPOVER_WIDTH: f32 = 380.0;
     pub const HARNESS_PICKER_WIDTH: f32 = 420.0;
     pub const HARNESS_LIST_HEIGHT: f32 = 260.0;
     pub const SEARCH_FIELD_HEIGHT: f32 = 32.0;
@@ -558,6 +577,10 @@ pub mod floating {
     pub const SHEET_BLUR: f32 = 48.0;
     pub const SHEET_OPACITY: f32 = 0.28;
     pub const SCRIM_OPACITY: f32 = 0.24;
+    pub const DARK_AMBIENT_OPACITY: f32 = 0.3;
+    pub const DARK_MENU_OPACITY: f32 = 0.5;
+    pub const DARK_SHEET_OPACITY: f32 = 0.6;
+    pub const DARK_SCRIM_OPACITY: f32 = 0.5;
     pub const HAIRLINE_WIDTH: f32 = 1.0;
 }
 pub mod menu {
@@ -568,7 +591,6 @@ pub mod menu {
     pub const ROW_RADIUS: f32 = 8.0;
     pub const MIN_WIDTH: f32 = 220.0;
     pub const MAX_WIDTH: f32 = 320.0;
-    pub const POPOVER_WIDTH: f32 = 380.0;
     pub const ICON_SIZE: f32 = 16.0;
     pub const CHECK_SIZE: f32 = 16.0;
     pub const CHEVRON_SIZE: f32 = 14.0;
@@ -579,7 +601,7 @@ pub mod menu {
 pub mod control {
     pub const HEIGHT: f32 = 32.0;
     pub const RADIUS: f32 = 8.0;
-    pub const FOCUS_BORDER_WIDTH: f32 = 1.5;
+    pub const FOCUS_WIDTH: f32 = 1.5;
     pub const TOGGLE_WIDTH: f32 = 40.0;
     pub const TOGGLE_HEIGHT: f32 = 22.0;
     pub const TOGGLE_KNOB_SIZE: f32 = 16.0;

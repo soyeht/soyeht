@@ -13,6 +13,7 @@ from design_tokens import (
     NUMERIC_SECTIONS,
     RUST_OUTPUT,
     SWIFT_OUTPUT,
+    expand_roles,
     render_tokens,
     validate_tokens,
 )
@@ -26,7 +27,7 @@ SHARED = "apps/shared/Sources/SoyehtClient/"
 MAC = "apps/mac/Sources/"
 # Palette roles and elevations added after the tokens were generated (ADR 0189): the pre-generation
 # Mac has no value to prove them against, so the contract is their only source.
-ADDED_ROLES = {"window"}
+ADDED_ROLES = {"window", "track", "cast"}
 ADDED_ELEVATIONS = {"rail", "flat"}
 # Tokens added after the tokens were generated: no pre-generation Mac literal exists to prove
 # them against, so the contract is their only source. Add one only for a rule that is new.
@@ -70,14 +71,17 @@ ADDED_AFTER_GENERATION = {
 }
 # Floating surfaces (proposal C, ADR 0191): the menu, popover, tooltip, sheet and Preferences share one
 # flat look. Their shadows, sizes and rows are new, so the contract is their only source.
+# `layout.switchPopoverWidth` was 448 on the Mac; the spec's width for a form popover is 380.
+ADDED_AFTER_GENERATION |= {("layout", "switchPopoverWidth")}
 ADDED_AFTER_GENERATION |= {
     (section, key)
     for section, keys in {
         "floating": "ambientOffset ambientBlur ambientOpacity menuOffset menuBlur menuOpacity "
-        "sheetOffset sheetBlur sheetOpacity scrimOpacity hairlineWidth",
+        "sheetOffset sheetBlur sheetOpacity scrimOpacity darkAmbientOpacity darkMenuOpacity "
+        "darkSheetOpacity darkScrimOpacity hairlineWidth",
         "menu": "rowHeight rowHeightDetail rowHeightCommand padding rowRadius minWidth maxWidth "
-        "popoverWidth iconSize checkSize chevronSize maxHeight iconGlyphSize checkGlyphSize",
-        "control": "height radius focusBorderWidth toggleWidth toggleHeight toggleKnobSize",
+        "iconSize checkSize chevronSize maxHeight iconGlyphSize checkGlyphSize",
+        "control": "height radius focusWidth toggleWidth toggleHeight toggleKnobSize",
         "sheet": "width rowHeight closeSize",
         "preferences": "width height sidebarWidth",
     }.items()
@@ -86,7 +90,8 @@ ADDED_AFTER_GENERATION |= {
 
 
 def tokens():
-    return json.loads((ROOT / "contracts/design-tokens.json").read_bytes())
+    """The token file with its derived roles (`window`, `track`) filled in, as the generator reads it."""
+    return expand_roles(json.loads((ROOT / "contracts/design-tokens.json").read_bytes()))
 
 
 def git(*arguments):
@@ -151,7 +156,7 @@ def swift_palettes(source):
 
 PALETTE_ROLES = (
     "screen canvas face hover well window ink secondary muted accent onAccent shadowDark shadowLight "
-    "wellShadow wellRim selection presentationLetterbox"
+    "wellShadow wellRim track cast selection presentationLetterbox"
 ).split()
 
 

@@ -18,6 +18,8 @@ extension LocalizedStringKey.StringInterpolation {
   static var canvas: Color { SoyehtThemeColors.canvas }
   /// The window and its chrome: the deeper ground the panes (`face`) stand on (ADR 0189).
   static var window: Color { SoyehtThemeColors.window }
+  /// The groove of a gauge or a segmented control on the window, where `well` would vanish.
+  static var track: Color { SoyehtThemeColors.track }
   static var face: Color { SoyehtThemeColors.face }
   static var well: Color { SoyehtThemeColors.well }
   static var hover: Color { SoyehtThemeColors.hover }
@@ -120,7 +122,7 @@ extension LocalizedStringKey.StringInterpolation {
     static let balloon = Elevation(DesignTokens.Elevation.balloon)
     /// The active rail item: with the pane shell, the only raised surface of the window chrome.
     static let rail = Elevation(DesignTokens.Elevation.rail)
-    /// No shadow. A surface raised by default is the exception, so the helpers start here.
+    /// No shadow: the plate of a flat chrome control, passed where the design is flat.
     static let flat = Elevation(DesignTokens.Elevation.flat)
 
     var isFlat: Bool { lightOffset == 0 && lightBlur == 0 && darkOffset == 0 && darkBlur == 0 }
@@ -382,7 +384,7 @@ extension View {
 
   func neoRaised(
     radius: CGFloat = MacTheme.Radius.card,
-    elevation: MacTheme.Elevation = .flat
+    elevation: MacTheme.Elevation = .card
   ) -> some View {
     modifier(NeoRaised(radius: radius, elevation: elevation))
   }
@@ -408,7 +410,7 @@ extension View {
 
 struct NeoPillButtonStyle: ButtonStyle {
   var accent = false
-  var elevation = MacTheme.Elevation.flat
+  var elevation = MacTheme.Elevation.pill
 
   @ViewBuilder
   func makeBody(configuration: Configuration) -> some View {

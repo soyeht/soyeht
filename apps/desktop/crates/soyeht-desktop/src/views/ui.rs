@@ -3,6 +3,7 @@
 pub use super::controls::{
     field_box, field_row, hairline_box, segment, segments_box, select_box, switch,
 };
+use super::ground::Ground;
 pub use super::hint::hint;
 use crate::{
     assets::Icon,
@@ -514,18 +515,24 @@ pub fn sideways_scroller_of(
             .track_scroll(handle),
     );
     scroller.style().restrict_scroll_to_axis = Some(true);
-    fade_frame(scroller, handle, palette)
+    fade_frame(scroller, handle, palette, Ground::Canvas)
 }
 
-/// `scroller` in a frame that fills the room it is given and draws its end fades over it.
-pub fn fade_frame(scroller: gpui::Stateful<Div>, handle: &ScrollHandle, palette: &Palette) -> Div {
+/// `scroller` in a frame that fills the room it is given and draws its end fades over it, in the
+/// color of the `ground` behind it.
+pub fn fade_frame(
+    scroller: gpui::Stateful<Div>,
+    handle: &ScrollHandle,
+    palette: &Palette,
+    ground: Ground,
+) -> Div {
     div()
         .relative()
         .flex()
         .flex_1()
         .min_w_0()
         .child(scroller)
-        .children(edge_fades(handle, palette.canvas))
+        .children(edge_fades(handle, ground.color(palette)))
 }
 
 /// What a scroller inside a pane does with the wheel. The stage scrolls too when the window is

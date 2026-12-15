@@ -4,7 +4,7 @@
 use super::{form_fields::row_label, menus, prelude::*, ui::select_box};
 use crate::{
     avatar_settings_ui::{self as ui_state, Choice},
-    theme::{Palette, space},
+    theme::{Palette, sheet, space},
 };
 use soyeht_client::avatar_settings::Sheet;
 
@@ -33,6 +33,7 @@ pub(super) fn choice_row(
     cx: &mut Context<Workbench>,
 ) -> Div {
     row()
+        .min_h(px(sheet::ROW_HEIGHT))
         .gap(px(space::X10))
         .child(row_label(palette, title).flex_1())
         .child(

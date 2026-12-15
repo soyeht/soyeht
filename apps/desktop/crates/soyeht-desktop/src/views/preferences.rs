@@ -3,13 +3,17 @@
 //! inset: rows have a hairline between them and buttons are ink or hairline.
 
 use super::sheet;
-use super::ui::{OwnPress, Typeface, UiSemibold, caption, column, hairline_box, icon, id, row};
+use super::ui::{
+    OwnPress, Typeface, UiSemibold, caption, close_button, column, hairline_box, icon, id, row,
+};
 use crate::{
     assets::Icon,
     build_info,
     neo::{self, Float},
     prefs::{Section, page_width, sheet_extent},
-    theme::{Palette, control, desktop, preferences, radius, space, type_scale},
+    theme::{
+        Palette, control, desktop, preferences, radius, sheet as sheet_tokens, space, type_scale,
+    },
     workbench::Workbench,
 };
 use gpui::{
@@ -42,6 +46,7 @@ impl Workbench {
             .child(
                 neo::floating(palette, Float::Sheet, radius::PANEL)
                     .id("preferences")
+                    .relative()
                     .w(px(width))
                     .h(px(height))
                     .flex()
@@ -61,6 +66,18 @@ impl Workbench {
                             .h_full()
                             .overflow_y_scroll()
                             .child(detail),
+                    )
+                    .child(
+                        // At the right of the title's line, where a sheet's header has it.
+                        close_button("preferences-close", palette)
+                            .absolute()
+                            .top(px(
+                                space::X16 + (control::HEIGHT - sheet_tokens::CLOSE_SIZE) / 2.0
+                            ))
+                            .right(px(desktop::PREFERENCES_SIDE_PADDING))
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_menu(cx)),
+                            ),
                     ),
             )
             .into_any_element()
@@ -176,6 +193,8 @@ pub(super) fn page(
         .child(
             row()
                 .gap(px(space::X10))
+                // The close button is drawn over the end of this line.
+                .pr(px(sheet_tokens::CLOSE_SIZE + space::X10))
                 .child(
                     div()
                         .flex_1()
