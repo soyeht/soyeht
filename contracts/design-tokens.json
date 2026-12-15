@@ -298,6 +298,7 @@
     "headerHeight": 26,
     "headerStateDot": 8,
     "headerActionWidth": 24,
+    "headerModeChipWidth": 112,
     "headerTickerMinimumWidth": 80,
     "terminalFontSize": 13,
     "terminalFontSizeMinimum": 8,
