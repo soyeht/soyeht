@@ -12,36 +12,19 @@ struct AppRail: View {
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x6) {
-      ScrollView(.vertical) {
-        VStack(spacing: MacTheme.Space.x6) {
-          ForEach(items, id: \.destination) { item in
-            AppRailButton(
-              glyph: item.glyph,
-              label: item.label,
-              selected: destination == item.destination,
-              badgeCount: item.destination == .agents ? client.agentWaitingTotal : 0,
-              isWorking: item.destination == .agents && client.agentWorking,
-              action: { onSelect(item.destination) })
-          }
+      // The items, then the usage rings: in a window tall enough the rings rest at the bottom,
+      // above the gear; in a short one the whole column scrolls, so neither the items nor the
+      // rings are ever out of reach, and the gear keeps its place.
+      GeometryReader { viewport in
+        ScrollView(.vertical) {
+          column
+            // The active item's shadow reaches past its button: the list keeps that room inside
+            // its clip, so an item that scrolls away never draws over the gear or the top bar.
+            .padding(.vertical, AppRailScrollMetrics.shadowReach(of: activeElevation))
+            .frame(minHeight: viewport.size.height)
         }
-        // The active item's shadow reaches past its button: the list keeps that room inside its
-        // clip, so an item that scrolls away never draws over the rings, the gear or the top bar.
-        .padding(.vertical, AppRailScrollMetrics.shadowReach(of: activeElevation))
-      }
-      // The scroller would sit over the rings: the column is as wide as a ring.
-      .scrollIndicators(.hidden)
-      // The usage rings sit together at the bottom, above the gear, and keep their place while
-      // the items scroll.
-      if !client.usage.readings.isEmpty {
-        Rectangle()
-          .fill(MacTheme.border)
-          .frame(width: DesignTokens.Layout.railDividerWidth, height: 1)
-          .padding(.vertical, MacTheme.Space.x2)
-        VStack(spacing: MacTheme.Space.x6) {
-          ForEach(client.usage.readings, id: \.provider) { reading in
-            UsageRing(reading: reading, onDetails: onUsageDetails)
-          }
-        }
+        // The scroller would sit over the rings: the column is as wide as a ring.
+        .scrollIndicators(.hidden)
       }
       AppRailButton(
         glyph: .system("gearshape"), label: "Settings", selected: false,
@@ -51,6 +34,30 @@ struct AppRail: View {
     .frame(width: MacPaneLayoutMetrics.railWidth)
     .frame(maxHeight: .infinity)
     .accessibilityIdentifier("app-bar")
+  }
+
+  private var column: some View {
+    VStack(spacing: MacTheme.Space.x6) {
+      ForEach(items, id: \.destination) { item in
+        AppRailButton(
+          glyph: item.glyph,
+          label: item.label,
+          selected: destination == item.destination,
+          badgeCount: item.destination == .agents ? client.agentWaitingTotal : 0,
+          isWorking: item.destination == .agents && client.agentWorking,
+          action: { onSelect(item.destination) })
+      }
+      Spacer(minLength: MacTheme.Space.x6)
+      if !client.usage.readings.isEmpty {
+        Rectangle()
+          .fill(MacTheme.border)
+          .frame(width: DesignTokens.Layout.railDividerWidth, height: 1)
+          .padding(.vertical, MacTheme.Space.x2)
+        ForEach(client.usage.readings, id: \.provider) { reading in
+          UsageRing(reading: reading, onDetails: onUsageDetails)
+        }
+      }
+    }
   }
 
   private var items: [AppRailItem] {
