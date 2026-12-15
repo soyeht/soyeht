@@ -165,7 +165,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
 }
 
 /// Where this device keeps the pictures of its avatars, when the profile has a data directory.
-fn faces_folder() -> Option<PathBuf> {
+pub(crate) fn faces_folder() -> Option<PathBuf> {
     match profile::data_directory_of_profile() {
         Ok(folder) => Some(folder),
         Err(error) => {

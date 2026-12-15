@@ -454,7 +454,11 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
 - `contracts/vectors/avatar-pane.json` also holds `reread` (a pane read again), `mode` (voice, reading aloud and the stage shown against the
   mode of the loop) and `caption` (the line under the stage).
 - The strip is the stage (`layout.avatarStageHeight`, which the Apple clients shrink down to `layout.avatarStageCollapsedHeight` in a short pane so the conversation keeps the room the agent floor measures) over a line with the avatar's state and, when there is
-  a loop, the two buttons. The conversation is the agent pane's own below it. Whether the avatar reads
+  a loop, the two buttons. The conversation is the agent pane's own below it.
+  The Windows and Linux client draws the stage as a rounded square of `layout.avatarDockSide` points at
+  most, to the left of the conversation when the pane's body is wider than it is tall and above it
+  otherwise (`avatarDock` of `contracts/vectors/pane-header.json`), with the voice buttons and the
+  settings button under it. Whether the avatar reads
   its replies aloud is a preference of the workspace on this device (`read_aloud` of the device's own
   preferences file). The stage is shown while the workspace is selected, and a pane that wants its
   replies keeps the agent followed (`State::follow_agent`) when it is not.

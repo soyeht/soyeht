@@ -21,6 +21,8 @@ pub(crate) struct Stage {
     pub(crate) layout_signature: u64,
     /// The divider or the pane being dragged.
     pub(crate) gestures: Gestures,
+    /// Where this device keeps the faces of its avatars, for the workspace tabs.
+    pub(crate) faces_folder: Option<std::path::PathBuf>,
 }
 
 impl Stage {
@@ -33,6 +35,7 @@ impl Stage {
             reveal: None,
             layout_signature: 0,
             gestures: Gestures::default(),
+            faces_folder: crate::avatar_settings_ui::faces_folder(),
         }
     }
 }

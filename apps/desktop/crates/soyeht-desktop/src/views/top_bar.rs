@@ -6,26 +6,25 @@ use super::{
     harness_menu::{Pick, Picker},
     menus,
     ui::{
-        ChromeBold, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row, spacer,
-        text_width, top_bar_button, waiting_badge, working_dot,
+        ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
+        spacer, text_width, top_bar_button, waiting_badge, working_dot,
     },
     window_controls,
 };
 use crate::{
     assets::Icon,
-    neo,
     open_menu::Menu,
     rename::RenameTarget,
     shortcuts,
-    theme::{Palette, desktop, elevation, glyph, layout, pane_interior, radius, space, type_scale},
+    theme::{Palette, desktop, glyph, layout, pane_interior, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
-    prelude::FluentBuilder, px, rgb,
+    ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
+    Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::Connection;
+use soyeht_client::{Connection, avatar_settings::face_file};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -95,6 +94,10 @@ impl Workbench {
             .iter()
             .map(|w| (w.workspace_id.clone(), w.name.clone()))
             .collect();
+        let folders: Vec<String> = workspaces
+            .iter()
+            .map(|w| folder_name(&w.path).to_owned())
+            .collect();
         let selected = self
             .state
             .selected_workspace()
@@ -116,7 +119,7 @@ impl Workbench {
             && viewport.size.width > px(0.0)
             && let Some(tab) = active.and_then(|index| self.stage.tab_scroll.bounds_for_item(index))
         {
-            let clearance = px(shadow_clearance());
+            let clearance = px(TAB_CLEARANCE);
             let shift = if tab.left() < viewport.left() + clearance {
                 viewport.left() + clearance - tab.left()
             } else if tab.right() > viewport.right() - clearance {
@@ -153,10 +156,18 @@ impl Workbench {
             .iter()
             .enumerate()
             .map(|(index, (id, name))| {
-                self.tab(id, name, Some(index) == active, palette, window, cx)
+                let folder = folders.get(index).map_or("", String::as_str);
+                self.tab(
+                    id,
+                    (name, folder),
+                    Some(index) == active,
+                    palette,
+                    window,
+                    cx,
+                )
             })
             .collect();
-        let clearance = shadow_clearance();
+        let clearance = TAB_CLEARANCE;
         let chevron = |key: &'static str, glyph: Icon, target: Option<usize>| {
             row()
                 .id(key)
@@ -212,39 +223,34 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        top_bar_button(
-            palette,
-            radius::PILL,
-            elevation::PILL,
-            layout::TOP_BAR_CONTROL_HEIGHT,
-        )
-        .id("trust-marker")
-        .cursor_pointer()
-        .tooltip(hint(note, palette))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
-        .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, palette.ink))
-        .into_any_element()
+        top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
+            .id("trust-marker")
+            .cursor_pointer()
+            .hover_fill(palette)
+            .tooltip(hint(note, palette))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
+            .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, palette.ink))
+            .into_any_element()
     }
 
     fn rail_toggle(&self, palette: &'static Palette, cx: &mut Context<Self>) -> AnyElement {
-        top_bar_button(
-            palette,
-            radius::CONTROL,
-            elevation::CARD,
-            layout::TOP_BAR_CONTROL_HEIGHT,
-        )
-        .id("toggle-rail")
-        .cursor_pointer()
-        .tooltip(hint("Toggle app bar", palette))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_rail(cx)))
-        .child(icon(Icon::Grid, glyph::TOP_BAR_TOGGLE, palette.ink))
-        .into_any_element()
+        top_bar_button(radius::CONTROL, layout::TOP_BAR_CONTROL_HEIGHT)
+            .id("toggle-rail")
+            .bg(rgb(palette.face))
+            .cursor_pointer()
+            .tooltip(hint("Toggle app bar", palette))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_rail(cx)))
+            .child(icon(Icon::Grid, glyph::TOP_BAR_TOGGLE, palette.ink))
+            .into_any_element()
     }
 
+    /// A workspace's tab, flat: the selected one on the pane's own `face`, the others on the
+    /// window. A workspace with an avatar shows the avatar's face and name with the folder's name
+    /// under it, in ink; one without shows its own name.
     fn tab(
         &self,
         workspace_id: &str,
-        name: &str,
+        (name, folder): (&str, &str),
         selected: bool,
         palette: &'static Palette,
         window: &Window,
@@ -259,11 +265,8 @@ impl Workbench {
         let current_name = name.to_owned();
         let target = RenameTarget::Workspace(workspace_id.to_owned());
         let editing = self.rename_field(&target);
-        let surface = if selected {
-            neo::well(palette, radius::PILL, desktop::WELL_DEPTH)
-        } else {
-            neo::raised(palette, radius::PILL, elevation::PILL)
-        };
+        let avatar = self.state.workspace_avatar(workspace_id);
+        let shown = avatar.map_or(name, |(_, avatar_name)| avatar_name);
         let label = div()
             .chrome()
             .font_weight(FontWeight::SEMIBOLD)
@@ -278,24 +281,51 @@ impl Workbench {
             None => label
                 .min_w_0()
                 .truncate()
-                .text_color(rgb(if selected {
-                    palette.accent
-                } else {
-                    palette.ink
-                }))
-                .child(SharedString::from(name.to_owned())),
+                .text_color(rgb(palette.ink))
+                .child(SharedString::from(shown.to_owned())),
         };
-        surface
+        let titles = div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(
+                row()
+                    .min_w_0()
+                    .gap(px(space::X8))
+                    .child(label)
+                    .children((waiting > 0).then(|| waiting_badge(waiting, palette)))
+                    .children((waiting == 0 && working).then(|| working_dot(palette))),
+            )
+            .children(avatar.filter(|_| !folder.is_empty()).map(|_| {
+                div()
+                    .chrome()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(type_scale::SMALL))
+                    .text_color(rgb(palette.secondary))
+                    .child(SharedString::from(folder.to_owned()))
+            }));
+        let face =
+            avatar.map(|(avatar_id, avatar_name)| self.tab_face(avatar_id, avatar_name, palette));
+        div()
             .id(id("workspace-tab", workspace_id))
+            .rounded(px(radius::PILL))
             .h(px(layout::WORKSPACE_TAB_HEIGHT))
             .max_w(px(layout::WORKSPACE_TAB_MAXIMUM_WIDTH))
             .flex_none()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(space::X6))
-            .px(px(space::X12))
+            .gap(px(space::X8))
+            .pl(px(if face.is_some() {
+                space::X4
+            } else {
+                space::X12
+            }))
+            .pr(px(space::X12))
             .cursor_pointer()
+            .when(selected, |tab| tab.bg(rgb(palette.face)))
+            .when(!selected, |tab| tab.hover_fill(palette))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 // The name is a field while it is edited: a click in it is the caret's.
                 if this.rename_field(&target).is_some() {
@@ -312,17 +342,11 @@ impl Workbench {
             }))
             // The name is in the tooltip only when the tab cuts it short, as the Mac's `.help(name)`
             // is of use only then: a name that is all in view needs no second reading.
-            .when(name_is_cut(name, waiting, working, window), |tab| {
-                tab.tooltip(hint(name.to_owned(), palette))
+            .when(name_is_cut(shown, waiting, working, window), |tab| {
+                tab.tooltip(hint(shown.to_owned(), palette))
             })
-            .child(
-                row()
-                    .min_w_0()
-                    .gap(px(space::X8))
-                    .child(label)
-                    .children((waiting > 0).then(|| waiting_badge(waiting, palette)))
-                    .children((waiting == 0 && working).then(|| working_dot(palette))),
-            )
+            .children(face)
+            .child(titles)
             .child(
                 div()
                     .id(id("workspace-close", workspace_id))
@@ -338,6 +362,44 @@ impl Workbench {
                     .child(icon(Icon::Close, glyph::TAB_CLOSE, palette.muted)),
             )
             .into_any_element()
+    }
+
+    /// The avatar's face in a round frame: its picture when this device keeps one, else its
+    /// initial on the well.
+    fn tab_face(&self, avatar_id: &str, name: &str, palette: &Palette) -> AnyElement {
+        let side = layout::WORKSPACE_TAB_FACE;
+        let file = self
+            .stage
+            .faces_folder
+            .as_deref()
+            .and_then(|folder| face_file(folder, avatar_id))
+            .filter(|file| file.is_file());
+        match file {
+            Some(file) => img(file)
+                .size(px(side))
+                .flex_none()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+            None => div()
+                .size(px(side))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(rgb(palette.canvas))
+                .chrome()
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(type_scale::CONTROL))
+                .text_color(rgb(palette.secondary))
+                .child(
+                    name.chars()
+                        .next()
+                        .map_or(String::new(), |c| c.to_uppercase().collect()),
+                )
+                .into_any_element(),
+        }
     }
 
     fn overflow(
@@ -370,24 +432,20 @@ impl Workbench {
             ),
             rows,
             cx,
-            top_bar_button(
-                palette,
-                radius::PILL,
-                elevation::PILL,
-                layout::WORKSPACE_OVERFLOW_BUTTON_WIDTH,
-            )
-            .id("workspace-tabs-overflow")
-            .cursor_pointer()
-            .chrome_bold(type_scale::CAPTION)
-            .text_color(rgb(palette.accent))
-            .tooltip(hint(
-                format!("Show {} more workspaces", hidden.len()),
-                palette,
-            ))
-            .on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Overflow, cx)),
-            )
-            .child(format!("+{}", hidden.len())),
+            top_bar_button(radius::PILL, layout::WORKSPACE_OVERFLOW_BUTTON_WIDTH)
+                .id("workspace-tabs-overflow")
+                .bg(rgb(palette.face))
+                .cursor_pointer()
+                .chrome_bold(type_scale::CAPTION)
+                .text_color(rgb(palette.accent))
+                .tooltip(hint(
+                    format!("Show {} more workspaces", hidden.len()),
+                    palette,
+                ))
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Overflow, cx)),
+                )
+                .child(format!("+{}", hidden.len())),
         )
     }
 
@@ -413,24 +471,20 @@ impl Workbench {
             ),
             rows,
             cx,
-            top_bar_button(
-                palette,
-                radius::PILL,
-                elevation::PILL,
-                layout::TOP_BAR_CONTROL_HEIGHT,
-            )
-            .id("new-pane")
-            .when(!connected, |button| {
-                button.opacity(pane_interior::DISABLED_OPACITY)
-            })
-            .when(connected, |button| button.cursor_pointer())
-            .tooltip(hint(new_pane_tip, palette))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if connected {
-                    this.toggle_menu(Menu::NewPane, cx);
-                }
-            }))
-            .child(icon(Icon::Plus, glyph::TOP_BAR_NEW_PANE, palette.ink)),
+            top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
+                .id("new-pane")
+                .hover_fill(palette)
+                .when(!connected, |button| {
+                    button.opacity(pane_interior::DISABLED_OPACITY)
+                })
+                .when(connected, |button| button.cursor_pointer())
+                .tooltip(hint(new_pane_tip, palette))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if connected {
+                        this.toggle_menu(Menu::NewPane, cx);
+                    }
+                }))
+                .child(icon(Icon::Plus, glyph::TOP_BAR_NEW_PANE, palette.ink)),
         )
     }
 }
@@ -591,11 +645,15 @@ fn name_is_cut(name: &str, waiting: usize, working: bool, window: &Window) -> bo
     text_width(window, name, type_scale::CAPTION, FontWeight::SEMIBOLD) > room
 }
 
-/// How far a raised pill's shadow reaches past its edge: the room a strip that clips its tabs
-/// leaves around them.
-fn shadow_clearance() -> f32 {
-    let pill = elevation::PILL;
-    (pill.light_offset + pill.light_blur).max(pill.dark_offset + pill.dark_blur)
+/// The room a strip that clips its tabs leaves around them.
+const TAB_CLEARANCE: f32 = space::X2;
+
+/// The last folder of a workspace's path.
+fn folder_name(path: &str) -> &str {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
 }
 
 fn reconnecting_note(palette: &Palette) -> AnyElement {

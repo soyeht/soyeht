@@ -4,9 +4,8 @@ use crate::{
     assets::Icon,
     neo,
     theme::{
-        Palette, desktop,
-        elevation::{self, Elevation},
-        fonts, layout, pane_interior, pane_layout, radius, space, type_scale,
+        Palette, desktop, elevation, fonts, layout, pane_interior, pane_layout, radius, space,
+        type_scale,
     },
     workbench::Workbench,
 };
@@ -60,16 +59,32 @@ pub trait Typeface: Styled + Sized {
 
 impl<T: Styled> Typeface for T {}
 
-/// A raised button of the top bar, `width` wide and as tall as the bar's controls, its content
-/// centered. The caller says what a click does.
-pub fn top_bar_button(palette: &Palette, radius: f32, elevation: Elevation, width: f32) -> Div {
-    neo::raised(palette, radius, elevation)
+/// A flat button of the top bar, `width` wide and as tall as the bar's controls, its content
+/// centered. The caller says what a click does, and a fill goes on with `.bg`.
+pub fn top_bar_button(radius: f32, width: f32) -> Div {
+    div()
+        .rounded(px(radius))
         .w(px(width))
         .h(px(layout::TOP_BAR_CONTROL_HEIGHT))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
+}
+
+/// The fill of a flat button under the pointer.
+pub trait HoverFill: StatefulInteractiveElement + Styled + Sized {
+    fn hover_fill(self, palette: &Palette) -> Self {
+        let fill = rgb(palette.hover);
+        self.hover(move |style| style.bg(fill))
+    }
+}
+
+impl<T: StatefulInteractiveElement + Styled> HoverFill for T {}
+
+/// The color of the window behind its panes: the role that is deeper than a pane's `face`.
+pub fn window_color(palette: &Palette) -> u32 {
+    palette.well
 }
 
 /// A block of window text: Nunito at `weight` and `size` points.
@@ -646,7 +661,7 @@ pub fn hidden_above_below(handle: &ScrollHandle) -> (bool, bool) {
 pub fn edge_fades(handle: &ScrollHandle, palette: &Palette) -> Vec<AnyElement> {
     let (left, right) = hidden_ends(handle);
     let (above, below) = hidden_above_below(handle);
-    let solid: Hsla = rgb(palette.canvas).into();
+    let solid: Hsla = rgb(window_color(palette)).into();
     let clear = Hsla { a: 0.0, ..solid };
     let fade = |angle: f32, from: Hsla, to: Hsla| {
         div().absolute().bg(linear_gradient(

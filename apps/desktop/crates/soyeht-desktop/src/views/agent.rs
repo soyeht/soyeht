@@ -4,16 +4,19 @@
 
 use super::{
     attachments::sent_chips,
-    avatar::avatar_strip,
+    avatar::avatar_dock,
     cards::{Role, Windowing, button, caption},
     copy_button::copyable,
     markdown::{Opens, Replies},
     selectable::Selectable,
-    ui::{PaneScroll, Typeface, code_well, column, disclosure_chevron, grow, icon, id, row},
+    ui::{
+        PaneScroll, Typeface, bounds_probe, code_well, column, disclosure_chevron, grow, icon, id,
+        row,
+    },
 };
 use crate::{
     assets::Icon,
-    theme::{Palette, desktop, pane_interior, space, type_scale},
+    theme::{Palette, composer, desktop, layout, pane_interior, pane_layout, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -21,8 +24,9 @@ use gpui::{
     IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_client::{
-    agent::{owner_of, terminal_text},
+    agent::{action, owner_of, terminal_text},
     markdown::{EARLIER_HIDDEN, SHOW_MORE, Shown, text_weight},
+    pane_header::{Dock, avatar_dock as avatar_dock_side},
     transcript_rows::Viewport,
 };
 use soyeht_protocol::{
@@ -128,10 +132,70 @@ impl Workbench {
             cx.notify();
         }
         let dropped = pane.pane_id.clone();
-        column()
+        let (dock, side) = self.avatar_place(&pane.pane_id);
+        let avatar = avatar_dock(self, &pane.pane_id, side, palette, cx);
+        let transcript = div()
+            .id(id("transcript", &pane.pane_id))
             .flex_1()
             .min_h_0()
-            .children(avatar_strip(self, &pane.pane_id, palette, cx))
+            .pane_scroll_y()
+            .track_scroll(&scroll)
+            .px(px(pane_interior::CARD_PADDING))
+            .py(px(pane_interior::CARD_VERTICAL_PADDING))
+            .child(
+                column()
+                    .gap(px(pane_interior::STACK_SPACING))
+                    // The sizes the rows were laid out at tell the next frame which of
+                    // them it can stand a spacer in for.
+                    .on_children_prepainted(move |bounds, _, _| {
+                        let sizes: Vec<(f32, f32)> = bounds
+                            .iter()
+                            .map(|bounds| {
+                                (f32::from(bounds.size.width), f32::from(bounds.size.height))
+                            })
+                            .collect();
+                        measured.borrow_mut().absorb(&sizes);
+                    })
+                    .children(load_earlier)
+                    .children(notice.as_deref().map(|text| notice_line(text, palette)))
+                    .children(rows),
+            );
+        let conversation = column()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(transcript)
+            .children(self.cards_under_transcript(pane, palette, cx))
+            .child(self.composer(pane, palette, cx));
+        // The avatar is at the left of the conversation in a pane that is wider than it is tall,
+        // above it otherwise.
+        let body = match dock {
+            Dock::Left => row()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex_none()
+                        .pl(px(pane_interior::CARD_PADDING))
+                        .pt(px(pane_interior::CARD_VERTICAL_PADDING))
+                        .children(avatar),
+                )
+                .child(conversation),
+            Dock::Top => column()
+                .flex_1()
+                .min_h_0()
+                .children(avatar.map(|avatar| {
+                    row()
+                        .flex_none()
+                        .justify_center()
+                        .pt(px(pane_interior::CARD_VERTICAL_PADDING))
+                        .child(avatar)
+                }))
+                .child(conversation),
+        };
+        let workbench = cx.entity();
+        let measured_pane = pane.pane_id.clone();
+        body.relative()
             // Files dropped anywhere on the conversation attach to the composer, and the pane
             // shows it will take them with an accent border, as the Mac's does.
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
@@ -143,40 +207,62 @@ impl Workbench {
                     .border_color(rgb(palette.accent))
                     .rounded(px(pane_interior::CARD_RADIUS))
             })
-            .child(
-                div()
-                    .id(id("transcript", &pane.pane_id))
-                    .flex_1()
-                    .min_h_0()
-                    .pane_scroll_y()
-                    .track_scroll(&scroll)
-                    .px(px(pane_interior::CARD_PADDING))
-                    .py(px(pane_interior::CARD_VERTICAL_PADDING))
-                    .child(
-                        column()
-                            .gap(px(pane_interior::STACK_SPACING))
-                            // The sizes the rows were laid out at tell the next frame which of
-                            // them it can stand a spacer in for.
-                            .on_children_prepainted(move |bounds, _, _| {
-                                let sizes: Vec<(f32, f32)> = bounds
-                                    .iter()
-                                    .map(|bounds| {
-                                        (
-                                            f32::from(bounds.size.width),
-                                            f32::from(bounds.size.height),
-                                        )
-                                    })
-                                    .collect();
-                                measured.borrow_mut().absorb(&sizes);
-                            })
-                            .children(load_earlier)
-                            .children(notice.as_deref().map(|text| notice_line(text, palette)))
-                            .children(rows),
-                    ),
-            )
-            .children(self.cards_under_transcript(pane, palette, cx))
-            .child(self.composer(pane, palette, cx))
+            // The size of the body decides the side the avatar is on: the next frame is drawn
+            // with it.
+            .child(bounds_probe(move |bounds, cx| {
+                let body = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                workbench.update(cx, |this, cx| {
+                    if this.set_body_size(&measured_pane, body) {
+                        cx.notify();
+                    }
+                });
+            }))
             .into_any_element()
+    }
+
+    /// Which side the avatar is on and how big it is: its square at most, and smaller when the
+    /// pane has no more room than that for it beside, or over, the conversation. A pane that has
+    /// not been laid out yet is taken as wide.
+    fn avatar_place(&self, pane_id: &str) -> (Dock, f32) {
+        let body = self.panes.get(pane_id).and_then(|ui| ui.body);
+        let Some((width, height)) = body else {
+            return (Dock::Left, layout::AVATAR_DOCK_SIDE);
+        };
+        // What stands under the avatar's square: its line and its buttons.
+        let under =
+            composer::CONTROL_HEIGHT + 2.0 * pane_interior::COMPACT_SPACING + type_scale::CAPTION;
+        let dock = avatar_dock_side(width, height);
+        let room = match dock {
+            Dock::Left => height - 2.0 * pane_interior::CARD_VERTICAL_PADDING - under,
+            Dock::Top => (width - 2.0 * pane_interior::CARD_PADDING).min(
+                height
+                    - pane_layout::AGENT_TRANSCRIPT_FIXTURE_HEIGHT
+                    - pane_layout::AGENT_COMPOSER_FIXTURE_HEIGHT
+                    - under,
+            ),
+        };
+        (
+            dock,
+            room.clamp(
+                layout::AVATAR_STAGE_COLLAPSED_HEIGHT,
+                layout::AVATAR_DOCK_SIDE,
+            ),
+        )
+    }
+
+    /// Notes the size of a pane's body, as the last frame laid it out. Whether it is not what was
+    /// known.
+    pub(crate) fn set_body_size(&mut self, pane_id: &str, size: (f32, f32)) -> bool {
+        let Some(ui) = self.panes.get_mut(pane_id) else {
+            return false;
+        };
+        let moved = ui.body.is_none_or(|(width, height)| {
+            (width - size.0).abs() >= 1.0 || (height - size.1).abs() >= 1.0
+        });
+        if moved {
+            ui.body = Some(size);
+        }
+        moved
     }
 }
 
@@ -416,58 +502,32 @@ fn status_text(status: &ToolStatus, palette: &'static Palette) -> (&'static str,
     }
 }
 
-/// A tool call as a plain row: kind, title and paths in mono, the status at the trailing edge,
-/// a thin line under it.
+/// A tool call as a plain row between two thin lines: the kind in bold, then what it works on
+/// and the lines its diff added and removed in mono ("Edit calc.py . +3 -0"), the status at the
+/// trailing edge.
 fn tool_row(tool: &ToolCall, palette: &'static Palette) -> AnyElement {
     let (status, color) = status_text(&tool.status, palette);
-    let locations = tool.locations.iter().map(|location| {
-        let text = match location.line {
-            Some(line) => format!("{}:{}", location.path, u64::from(line) + 1),
-            None => location.path.clone(),
-        };
-        div()
-            .mono()
-            .text_size(px(pane_interior::MONO_SMALL_POINT_SIZE))
-            .text_color(rgb(palette.secondary))
-            .child(SharedString::from(text))
-    });
+    let told = action::line(tool);
     row()
         .items_start()
         .gap(px(pane_interior::ROW_SPACING))
         .py(px(pane_interior::ROW_VERTICAL_PADDING))
-        .border_b_1()
+        .border_y_1()
         .border_color(rgb(palette.well))
         .mono()
         .text_size(px(pane_interior::MONO_POINT_SIZE))
+        .children(told.kind.as_deref().map(|kind| {
+            div()
+                .flex_none()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(palette.ink))
+                .child(SharedString::from(capitalized(kind)))
+        }))
         .child(
-            column()
-                .flex_1()
-                .min_w_0()
-                .gap(px(pane_interior::TIGHT_SPACING))
-                .child(
-                    row()
-                        .items_start()
-                        .gap(px(pane_interior::ROW_SPACING))
-                        .children(
-                            tool.kind
-                                .as_ref()
-                                .filter(|kind| !kind.is_empty())
-                                .map(|kind| {
-                                    div()
-                                        .flex_none()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(palette.ink))
-                                        .child(SharedString::from(capitalized(kind)))
-                                }),
-                        )
-                        .child(
-                            grow()
-                                .line_clamp(2)
-                                .text_color(rgb(palette.secondary))
-                                .child(SharedString::from(tool.title.clone())),
-                        ),
-                )
-                .children(locations),
+            grow()
+                .line_clamp(2)
+                .text_color(rgb(palette.secondary))
+                .child(SharedString::from(told.detail())),
         )
         .child(
             div()

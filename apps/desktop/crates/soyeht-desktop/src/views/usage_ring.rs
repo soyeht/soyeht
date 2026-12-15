@@ -1,4 +1,4 @@
-//! A usage ring of the rail: the provider's logo in a disc, a band-colored arc for the share
+//! A usage ring of the rail: the provider's logo in a flat ring, a band-colored arc for the share
 //! used, and the percentage under it.
 
 use super::ui::{Typeface, column, logo};
@@ -32,7 +32,6 @@ pub fn ring(reading: &UsageReading, palette: &Palette) -> AnyElement {
     });
     let name = reading.provider.display_name();
     let diameter = usage_ring::DIAMETER;
-    let track = usage_ring::FACE_DIAMETER + usage_ring::TRACK_WIDTH;
     column()
         .id(super::ui::id("usage-ring", name))
         .w(px(diameter))
@@ -45,27 +44,13 @@ pub fn ring(reading: &UsageReading, palette: &Palette) -> AnyElement {
                 .relative()
                 .size(px(diameter))
                 .flex_none()
-                .child(
-                    div()
-                        .absolute()
-                        .top(px((diameter - track) / 2.0))
-                        .left(px((diameter - track) / 2.0))
-                        .size(px(track))
-                        .rounded_full()
-                        .bg(rgb(palette.well)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px((diameter - usage_ring::FACE_DIAMETER) / 2.0
-                            + usage_ring::TRACK_WIDTH / 2.0))
-                        .left(px((diameter - usage_ring::FACE_DIAMETER) / 2.0
-                            + usage_ring::TRACK_WIDTH / 2.0))
-                        .size(px(usage_ring::FACE_DIAMETER - usage_ring::TRACK_WIDTH))
-                        .rounded_full()
-                        .bg(rgb(palette.face)),
-                )
-                .child(ring_canvas(arc, None, diameter, usage_ring::ARC_WIDTH))
+                // A flat ring: its track is the pane's face on the window, its arc the band.
+                .child(ring_canvas(
+                    arc,
+                    Some(rgb(palette.face).into()),
+                    diameter,
+                    usage_ring::ARC_WIDTH,
+                ))
                 .children(assets::logo_path(name).map(|path| {
                     div()
                         .absolute()

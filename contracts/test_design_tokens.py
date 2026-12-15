@@ -30,8 +30,13 @@ ADDED_AFTER_GENERATION = {
     ("paneLayout", "headerTickerMinimumWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
+    # The side of the avatar's square at the left of, or above, its conversation, on the Mac and in
+    # the Windows and Linux app.
+    ("layout", "avatarDockSide"),
     # The least the avatar's stage shrinks to when its pane is short, on the Mac and the phone.
     ("layout", "avatarStageCollapsedHeight"),
+    # The avatar's face in a workspace's tab, on the Mac and in the Windows and Linux app.
+    ("layout", "workspaceTabFace"),
     # The side of an avatar's picture in the picker of the avatar screen, on the Mac and the phone.
     ("layout", "avatarThumbnailSize"),
     # The needs-you picker (contract 24): its width, a row's height and how tall the list grows.

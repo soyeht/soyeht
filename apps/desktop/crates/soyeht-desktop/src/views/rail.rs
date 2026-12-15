@@ -1,21 +1,21 @@
-//! The rail down the left of the Mac window: the places, then the usage rings with their
-//! percentages, then settings at the bottom.
+//! The rail down the left of the Mac window: the places, flat but for the selected one, which is
+//! raised; then, grouped at the bottom, the usage rings with their percentages above settings.
 
 use super::{
-    ui::{column, hint, icon, id, waiting_badge, working_dot},
+    ui::{HoverFill, column, hint, icon, id, waiting_badge, working_dot},
     usage_ring,
 };
 use crate::{
     assets::Icon,
     destination::Destination,
+    neo,
     open_menu::Menu,
-    theme::{Palette, desktop, layout, pane_layout, radius, space},
+    theme::{Palette, elevation, layout, pane_layout, radius, space},
     workbench::Workbench,
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
-    rgb,
 };
 
 impl Workbench {
@@ -66,15 +66,14 @@ impl Workbench {
                     .items_center()
                     .gap(px(space::X6))
                     .overflow_y_scroll()
-                    .children(places)
-                    .child(
-                        div()
-                            .w(px(layout::RAIL_DIVIDER_WIDTH))
-                            .h(px(desktop::HAIRLINE))
-                            .flex_none()
-                            .my(px(space::X2))
-                            .bg(rgb(palette.shadow_dark)),
-                    )
+                    .children(places),
+            )
+            // The rings are grouped at the bottom, above the gear.
+            .child(
+                column()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(space::X6))
                     .children(rings),
             )
             .child(self.settings_button(palette, cx))
@@ -106,7 +105,7 @@ impl Workbench {
                 place.icon(),
                 crate::theme::glyph::RAIL,
                 if selected {
-                    palette.accent
+                    palette.ink
                 } else {
                     palette.secondary
                 },
@@ -162,20 +161,20 @@ fn corner_dot(palette: &Palette) -> Div {
         .child(working_dot(palette))
 }
 
-/// A square button of the rail: on the well while it is the selected one, on the hover color
-/// under the pointer otherwise.
+/// A square button of the rail: raised on the `face` while it is the selected one, flat on the
+/// window, and on the hover color under the pointer.
 fn rail_slot(key: SharedString, selected: bool, palette: &Palette) -> Stateful<Div> {
-    div()
-        .id(key)
+    let slot = if selected {
+        neo::raised(palette, radius::CONTROL, elevation::TOGGLE)
+    } else {
+        div().rounded(px(radius::CONTROL))
+    };
+    slot.id(key)
         .size(px(layout::RAIL_BUTTON_SIZE))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(radius::COMPACT))
         .cursor_pointer()
-        .when(selected, |button| button.bg(rgb(palette.well)))
-        .when(!selected, |button| {
-            button.hover(|style| style.bg(rgb(palette.hover)))
-        })
+        .when(!selected, |button| button.hover_fill(palette))
 }
