@@ -36,6 +36,7 @@ export const clientPolicy = {
     "webLinks": 128,
     "modelPages": 32,
     "tickerHistory": 3,
+    "inboxSummaryChars": 120,
     "heldMessages": 300,
     "offscreenMessages": 50,
     "followedReadTries": 3,
@@ -294,7 +295,11 @@ export const clientPolicy = {
     "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
     "machineLocalAddress": "This address is on that machine, not on this computer.",
     "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
-    "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours."
+    "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
+    "deviceKindPhone": "phone",
+    "deviceKindTablet": "tablet",
+    "deviceKindComputer": "computer",
+    "pairingFullControl": "This device will be able to do everything you can do at this computer."
   },
   "inlineImageTypes": [
     "image/png",
@@ -384,5 +389,51 @@ export const clientPolicy = {
     "punctuation": "ink",
     "constant": "warning",
     "variable": "ink"
+  },
+  "paneShortcuts": {
+    "splitRight": {
+      "key": "\\",
+      "typed": "|",
+      "label": "|"
+    },
+    "splitDown": {
+      "key": "-",
+      "typed": "_",
+      "label": "-"
+    },
+    "focusLeft": {
+      "key": "left",
+      "label": "Left"
+    },
+    "focusRight": {
+      "key": "right",
+      "label": "Right"
+    },
+    "focusUp": {
+      "key": "up",
+      "label": "Up"
+    },
+    "focusDown": {
+      "key": "down",
+      "label": "Down"
+    },
+    "nextPane": {
+      "key": "]",
+      "typed": "}",
+      "label": "]"
+    },
+    "previousPane": {
+      "key": "[",
+      "typed": "{",
+      "label": "["
+    },
+    "newPane": {
+      "key": "n",
+      "label": "N"
+    },
+    "closePane": {
+      "key": "w",
+      "label": "W"
+    }
   }
 } as const;

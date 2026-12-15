@@ -1,5 +1,6 @@
 import Foundation
 import SoyehtProtocol
+import SoyehtTheme
 
 /// The pure rules of an avatar pane (ADR 0166 section 7): which pane is the avatar's, what the
 /// avatar is doing, what the agent is told when the person talks over it, and which of the agent's
@@ -32,6 +33,22 @@ public enum AvatarPaneRule {
   /// outranks reading aloud, and a stage that is not shown is muted.
   public static func mode(voiceOn: Bool, speakReplies: Bool, stageShown: Bool) -> AvatarPaneMode {
     voiceOn ? .listening : (speakReplies && stageShown ? .speaking : .off)
+  }
+
+  /// The height of the avatar's stage in a pane whose body is `bodyHeight` tall, or its full
+  /// height when the host does not know it. The picture gives way first: the transcript, the
+  /// controls and the composer keep what the agent pane's floor measures for them, and the stage
+  /// takes what is left, never more than its full height and never less than the collapsed one,
+  /// a small face above the conversation.
+  public static func stageHeight(bodyHeight: CGFloat?) -> CGFloat {
+    let full = DesignTokens.Layout.avatarStageHeight
+    guard let bodyHeight else { return full }
+    let kept = CGFloat(
+      PaneLayoutContentMetrics.agentControlsFixtureHeight
+        + PaneLayoutContentMetrics.agentDividerHeight
+        + PaneLayoutContentMetrics.agentTranscriptFixtureHeight
+        + PaneLayoutContentMetrics.agentComposerFixtureHeight)
+    return min(full, max(DesignTokens.Layout.avatarStageCollapsedHeight, bodyHeight - kept))
   }
 
   /// The words that go to the agent for a turn the person spoke. When the person talked over a
