@@ -384,6 +384,7 @@
     "taskFieldHeight": 40,
     "taskToolbarHeight": 34,
     "avatarStageHeight": 168,
+    "avatarStageCollapsedHeight": 56,
     "avatarThumbnailSize": 72
   },
   "glyph": {
