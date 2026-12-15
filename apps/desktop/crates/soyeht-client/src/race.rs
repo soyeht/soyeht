@@ -1,4 +1,4 @@
-//! A harness race (contract 24): one prompt on several installed harnesses side by side, each as
+//! A harness race (contract 27): one prompt on several installed harnesses side by side, each as
 //! a task with a worktree of its own, until the person keeps one pane. The cases are
 //! `contracts/vectors/harness-race.json`, which the Mac passes too (`HarnessRace`).
 

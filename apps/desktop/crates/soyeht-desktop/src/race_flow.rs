@@ -1,4 +1,4 @@
-//! What the window keeps of a harness race (contract 24): the choices of the popover the send
+//! What the window keeps of a harness race (contract 27): the choices of the popover the send
 //! button's secondary click opens, and the pane whose "Keep this one" waits for an answer. The
 //! rules are `soyeht_client::race`; what the person's choices send is in `agent_actions`.
 
