@@ -2,19 +2,23 @@
 //! alive, and a worker thread that carries out commands in the order they were issued.
 
 mod connect;
+mod supervise;
 
-use self::connect::{Ended, Target, run_connection};
+use self::connect::Target;
+use self::supervise::supervise;
+#[cfg(test)]
+use self::supervise::{connection_opened, note_connection, settle_service_change};
 use crate::{
     Error, Result,
-    autostart::{self, Autostart, Watch},
+    autostart::Autostart,
     avatar_package::{Kept, Packages},
     avatar_settings, catalogue,
     commands::{self, Command, INPUT_CHUNK_BYTES},
     device::Credential,
     editor,
     event::{Event, PackageOutcome, PackageReport},
-    machines, paging, pairing, preferences,
-    reconnect::Backoff,
+    machines::{self, Gate, Held},
+    paging, pairing, preferences,
     rpc::Rpc,
     session::EventSink,
     web_host::Host,
@@ -22,18 +26,18 @@ use crate::{
 };
 use soyeht_platform::log::Failure;
 use soyeht_protocol::{
-    PaneInputResult,
+    EngineStatusParams, PaneInputResult, Request,
     client_policy::{self, CLIENT_NAME_DESKTOP, CLIENT_NAME_DESKTOP_DEV},
 };
 use std::{
     fmt::Display,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The `client` name sent in `hello`: `desktop` in a release build, `desktop-dev` in a debug one,
@@ -66,6 +70,12 @@ struct Shared {
     /// The person is changing whether Soyeht starts at login, and turning it off ends the engine
     /// (`soyeht service uninstall`): the supervisor starts none until the change is over.
     service_changing: AtomicBool,
+    /// Asked which engine answered, before anything is said to it; none for an engine whose
+    /// identity nothing checks.
+    gate: Option<Gate>,
+    /// The set of machines held this engine's connection: the next end of it, or the next
+    /// connection, is a hold.
+    held: Mutex<Option<Held>>,
     /// A change ended since the supervisor last looked: the uninstall record it left is the
     /// person's own doing, not another's.
     service_changed: AtomicBool,
@@ -84,6 +94,31 @@ impl Shared {
 
     fn set(&self, rpc: Option<Arc<Rpc>>) {
         *self.rpc.lock().unwrap_or_else(PoisonError::into_inner) = rpc;
+    }
+
+    /// The hold the set of machines put on this engine, if any, which is then over.
+    fn take_hold(&self) -> Option<Held> {
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
+/// Asks a live route one cheap request after a wake, and ends it when nothing answers. An
+/// engine that answers with a refusal has answered.
+fn probe(rpc: &Rpc, shared: &Shared) {
+    let status = Request::EngineStatus(EngineStatusParams {});
+    let answered = matches!(
+        rpc.call_within(
+            &status,
+            Duration::from_millis(client_policy::MACHINE_PROBE_MS)
+        ),
+        Ok(_) | Err(Error::Remote(_))
+    );
+    if !answered {
+        shared.again.store(true, Ordering::Relaxed);
+        rpc.close();
     }
 }
 
@@ -116,7 +151,19 @@ impl Engine {
         autostart: Autostart,
         host: Option<Arc<Host>>,
     ) -> (Self, async_channel::Receiver<Event>) {
-        Self::spawn(Target::Local(socket), autostart, host, CLIENT_NAME)
+        Self::start_gated(socket, autostart, host, None)
+    }
+
+    /// [`start_hosted`](Self::start_hosted), asking `gate` which engine answered before anything is
+    /// said to it (contract 22, section 3): the local engine's id is what a machine that answers
+    /// with the same one is compared with.
+    pub fn start_gated(
+        socket: PathBuf,
+        autostart: Autostart,
+        host: Option<Arc<Host>>,
+        gate: Option<Gate>,
+    ) -> (Self, async_channel::Receiver<Event>) {
+        Self::spawn(Target::Local(socket), autostart, host, CLIENT_NAME, gate)
     }
 
     /// Starts connecting as a paired device (ADR 0134) to the engine the credential names, as the
@@ -126,28 +173,39 @@ impl Engine {
         credential: Credential,
         client: &'static str,
     ) -> (Self, async_channel::Receiver<Event>) {
-        Self::spawn(Target::Device(credential), Autostart::Off, None, client)
+        Self::spawn(
+            Target::Device(credential),
+            Autostart::Off,
+            None,
+            client,
+            None,
+        )
     }
 
     /// Starts connecting to the engine of the machine `target` names, through the system's `ssh`
     /// (contract 22, section 4). The window's browser is never offered on this route. A route
     /// that needs the person (a sign-in, a host key, an install) is not dialled again until
     /// [`try_again`](Self::try_again).
-    pub fn start_ssh(target: machines::Target) -> (Self, async_channel::Receiver<Event>) {
+    pub fn start_ssh(
+        target: machines::Target,
+        gate: Option<Gate>,
+    ) -> (Self, async_channel::Receiver<Event>) {
         // No `ssh` is a program that cannot start: the route ends as `ssh_unusable`.
-        Self::start_ssh_with(machines::program().unwrap_or_default(), target)
+        Self::start_ssh_with(machines::program().unwrap_or_default(), target, gate)
     }
 
     /// [`start_ssh`](Self::start_ssh) with the program to start in place of the system's `ssh`.
     pub fn start_ssh_with(
         program: PathBuf,
         target: machines::Target,
+        gate: Option<Gate>,
     ) -> (Self, async_channel::Receiver<Event>) {
         Self::spawn(
             Target::Ssh { program, target },
             Autostart::Off,
             None,
             CLIENT_NAME,
+            gate,
         )
     }
 
@@ -156,12 +214,14 @@ impl Engine {
         autostart: Autostart,
         host: Option<Arc<Host>>,
         client: &'static str,
+        gate: Option<Gate>,
     ) -> (Self, async_channel::Receiver<Event>) {
         let (events, inbox) = async_channel::bounded(EVENT_QUEUE);
         let (commands, queue) = mpsc::sync_channel(COMMAND_QUEUE);
         let (fetches, fetch_queue) = mpsc::sync_channel(COMMAND_QUEUE);
         let shared = Arc::new(Shared {
             host,
+            gate,
             ..Shared::default()
         });
         {
@@ -209,7 +269,33 @@ impl Engine {
     /// Dials again now, whatever wait the supervisor is in, and starts its waits over: for a
     /// route that waits for the person and for a system that woke.
     pub fn try_again(&self) {
+        self.shared.take_hold();
         self.shared.again.store(true, Ordering::Relaxed);
+    }
+
+    /// The client's system woke, or says that its network path changed (contract 22, section 8).
+    /// A route that is waiting to be dialled is dialled at once and its waits start over. A route
+    /// that is live is asked one cheap request and given `machineProbeMs` to answer: an answer
+    /// leaves it alone, and none ends it and dials at once.
+    pub fn wake(&self) {
+        let Some(rpc) = self.shared.rpc() else {
+            self.try_again();
+            return;
+        };
+        let shared = Arc::clone(&self.shared);
+        std::thread::spawn(move || probe(&rpc, &shared));
+    }
+
+    /// Closes the connection and holds this engine until the person asks to dial again: the
+    /// set of machines found that another connection reaches the same engine (contract 22,
+    /// section 3). A connection that comes before the person asks is refused the same way.
+    pub fn hold(&self, held: Held) {
+        *self
+            .shared
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(held);
+        self.resync();
     }
 
     /// Marks the start of a change of the login service, which the person asked for in this
@@ -254,186 +340,6 @@ impl Drop for Engine {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-fn supervise(
-    target: &Target,
-    client: &str,
-    autostart: &Autostart,
-    events: &EventSink,
-    shared: &Shared,
-) {
-    let mut backoff = Backoff::default();
-    // An engine is started once for each time none answers; a connection that was made allows
-    // the next start, so an engine that ends later is started again but a start that fails is
-    // not repeated at every retry.
-    let mut may_start = true;
-    // What an uninstall left before this window began, and whether an engine ever answered it: an
-    // uninstall that ends the engine must not be answered by starting it again
-    // (`autostart::ensure`).
-    let mut watch = Watch::begin(autostart);
-    while !shared.stopped.load(Ordering::Relaxed) {
-        let Ended {
-            error: ended,
-            route,
-        } = run_connection(target, client, events, shared);
-        note_connection(
-            shared.rpc().is_some(),
-            &mut backoff,
-            &mut may_start,
-            &mut watch,
-        );
-        shared.set(None);
-        if let Some(end) = &route {
-            soyeht_platform::log::event("desktop.route_ended", &[("reason", &end.reason.name())]);
-            if events
-                .send_blocking(Event::RouteEnded(end.clone()))
-                .is_err()
-            {
-                return;
-            }
-        }
-        if events
-            .send_blocking(Event::Disconnected(ended.to_string()))
-            .is_err()
-        {
-            return;
-        }
-        if settle_service_change(shared) {
-            watch.accept_current();
-        }
-        // Access the engine refuses is not retried: the person has to pair again.
-        if Credential::refused_by(&ended) {
-            report(events, &ended);
-            return;
-        }
-        if let (Autostart::On(plan), Target::Local(socket)) = (autostart, target)
-            && may_start
-            && engine_absent(&ended)
-        {
-            may_start = false;
-            match start_engine(plan, socket, events, shared, &watch) {
-                Started::Up => continue,
-                Started::Failed => {}
-                Started::Gone => return,
-            }
-        }
-        // A route that needs the person waits for them, not for a timer.
-        let delay = match &route {
-            Some(end) if !end.reason.retried_by_timer() => None,
-            _ => Some(backoff.next()),
-        };
-        if wait(shared, delay) {
-            backoff.reset();
-        }
-    }
-}
-
-/// An engine answers: an uninstall that was flagged as the person's own and not yet looked at (the
-/// engine was not connected when it ended) is behind this connection, and the next one ending is
-/// not it.
-fn connection_opened(shared: &Shared) {
-    shared.service_changed.store(false, Ordering::Relaxed);
-    shared.again.store(false, Ordering::Relaxed);
-}
-
-/// Waits while the person is changing the login service, or until the application stops, and
-/// says whether a change ended since the last look.
-fn settle_service_change(shared: &Shared) -> bool {
-    while shared.service_changing.load(Ordering::Relaxed) && !shared.stopped.load(Ordering::Relaxed)
-    {
-        std::thread::sleep(WAIT_SLICE);
-    }
-    shared.service_changed.swap(false, Ordering::Relaxed)
-}
-
-/// What a finished connection changes: one that was made resets the wait, allows the next start
-/// of an engine and is an engine that answered this window.
-fn note_connection(made: bool, backoff: &mut Backoff, may_start: &mut bool, watch: &mut Watch) {
-    if made {
-        backoff.reset();
-        *may_start = true;
-        watch.engine_answered();
-    }
-}
-
-/// Whether the connection failed because nothing listens at the endpoint.
-fn engine_absent(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Io(error) if matches!(
-            error.kind(),
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-        )
-    )
-}
-
-enum Started {
-    /// An engine answers.
-    Up,
-    /// It could not be started; the person was told.
-    Failed,
-    /// The application is gone or stopping.
-    Gone,
-}
-
-/// Starts an engine and says so. The start waits for the engine to answer, on this thread: until
-/// then there is nothing to connect to.
-fn start_engine(
-    plan: &autostart::Plan,
-    socket: &Path,
-    events: &EventSink,
-    shared: &Shared,
-    watch: &Watch,
-) -> Started {
-    if events.send_blocking(Event::Starting).is_err() {
-        return Started::Gone;
-    }
-    let stopped = || shared.stopped.load(Ordering::Relaxed);
-    let host = autostart::Local {
-        plan,
-        socket,
-        stopped: &stopped,
-        watch,
-    };
-    match autostart::ensure(plan, &host) {
-        Ok(()) => {
-            soyeht_platform::log::event("desktop.engine_ready", &[]);
-            Started::Up
-        }
-        Err(autostart::StartError::Stopped) => Started::Gone,
-        Err(error) => {
-            soyeht_platform::log::failure("desktop.engine_start_failed", &error);
-            let told = report(events, &error)
-                && events
-                    .send_blocking(Event::Disconnected(error.to_string()))
-                    .is_ok();
-            if told { Started::Failed } else { Started::Gone }
-        }
-    }
-}
-
-/// Waits for `delay`, or for the person when there is none, until the application stops the engine
-/// or a dial is asked for. True when a dial was asked for, which starts the waits over.
-fn wait(shared: &Shared, delay: Option<Duration>) -> bool {
-    let deadline = delay.map(|delay| Instant::now() + delay);
-    while !shared.stopped.load(Ordering::Relaxed) {
-        if shared.again.swap(false, Ordering::Relaxed) {
-            return true;
-        }
-        let slice = match deadline {
-            Some(deadline) => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return false;
-                }
-                left.min(WAIT_SLICE)
-            }
-            None => WAIT_SLICE,
-        };
-        std::thread::sleep(slice);
-    }
-    false
 }
 
 fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
@@ -615,7 +521,10 @@ fn send_input(rpc: &Rpc, pane_id: &str, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::autostart::Plan;
+    use crate::{
+        autostart::{Plan, Watch},
+        reconnect::Backoff,
+    };
 
     fn absent_socket(name: &str) -> (PathBuf, PathBuf) {
         let directory =

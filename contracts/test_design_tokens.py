@@ -32,8 +32,14 @@ ADDED_AFTER_GENERATION = {
     ("layout", "avatarStageHeight"),
     # The narrowest the sheet "Race this prompt" is drawn, on the Mac (contract 27).
     ("layout", "raceSheetMinWidth"),
+    # The least the avatar's stage shrinks to when its pane is short, on the Mac and the phone.
+    ("layout", "avatarStageCollapsedHeight"),
     # The side of an avatar's picture in the picker of the avatar screen, on the Mac and the phone.
     ("layout", "avatarThumbnailSize"),
+    # The needs-you picker (contract 24): its width, a row's height and how tall the list grows.
+    ("layout", "needsYouPickerWidth"),
+    ("layout", "needsYouRowHeight"),
+    ("layout", "needsYouListMaximumHeight"),
     ("paneLayout", "terminalFontSizeMinimum"),
     ("paneLayout", "terminalFontSizeMaximum"),
     ("paneLayout", "terminalFontSizeStep"),

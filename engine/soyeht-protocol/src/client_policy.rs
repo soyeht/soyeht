@@ -31,6 +31,7 @@ pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
 pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
+pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_OFFSCREEN_MESSAGES: usize = 50;
 pub const CAPS_FOLLOWED_READ_TRIES: usize = 3;
@@ -168,6 +169,11 @@ pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
+pub const DEVICE_KIND_PHONE: &str = "phone";
+pub const DEVICE_KIND_TABLET: &str = "tablet";
+pub const DEVICE_KIND_COMPUTER: &str = "computer";
+pub const PAIRING_FULL_CONTROL: &str =
+    "This device will be able to do everything you can do at this computer.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";
 pub const CLIENT_NAME_IPHONE: &str = "iphone";
@@ -351,6 +357,86 @@ impl PaneState {
             Self::Recovering => StateDot::Secondary,
             Self::Dead => StateDot::Muted,
             Self::Unknown => StateDot::Muted,
+        }
+    }
+}
+
+/// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the
+/// Mac, Control and Shift elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneShortcut {
+    SplitRight,
+    SplitDown,
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
+    NextPane,
+    PreviousPane,
+    NewPane,
+    ClosePane,
+}
+
+impl PaneShortcut {
+    /// Every shortcut, in the order a menu lists them.
+    pub const ALL: [Self; 10] = [
+        Self::SplitRight,
+        Self::SplitDown,
+        Self::FocusLeft,
+        Self::FocusRight,
+        Self::FocusUp,
+        Self::FocusDown,
+        Self::NextPane,
+        Self::PreviousPane,
+        Self::NewPane,
+        Self::ClosePane,
+    ];
+
+    /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::SplitRight => "\\",
+            Self::SplitDown => "-",
+            Self::FocusLeft => "left",
+            Self::FocusRight => "right",
+            Self::FocusUp => "up",
+            Self::FocusDown => "down",
+            Self::NextPane => "]",
+            Self::PreviousPane => "[",
+            Self::NewPane => "n",
+            Self::ClosePane => "w",
+        }
+    }
+
+    /// The character the key types with Shift held (the key itself when Shift changes nothing).
+    pub fn typed(&self) -> &'static str {
+        match self {
+            Self::SplitRight => "|",
+            Self::SplitDown => "_",
+            Self::FocusLeft => "left",
+            Self::FocusRight => "right",
+            Self::FocusUp => "up",
+            Self::FocusDown => "down",
+            Self::NextPane => "}",
+            Self::PreviousPane => "{",
+            Self::NewPane => "n",
+            Self::ClosePane => "w",
+        }
+    }
+
+    /// The key as a menu names it: `|`, `-`, `Left`, `N`.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::SplitRight => "|",
+            Self::SplitDown => "-",
+            Self::FocusLeft => "Left",
+            Self::FocusRight => "Right",
+            Self::FocusUp => "Up",
+            Self::FocusDown => "Down",
+            Self::NextPane => "]",
+            Self::PreviousPane => "[",
+            Self::NewPane => "N",
+            Self::ClosePane => "W",
         }
     }
 }

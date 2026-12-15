@@ -13,7 +13,8 @@ public final class EngineClient {
   let paneStore = PaneStore()
   @ObservationIgnored lazy var attentionTracker = AgentAttentionTracker { [unowned self] in
     AgentAttentionPolicy.summarize(
-      panes: self.paneStore.allUntracked, attention: { self.agentPanes.attention(for: $0) })
+      panes: self.paneStore.allUntracked, attention: { self.agentPanes.attention(for: $0) },
+      unseen: { self.agentPanes.unseenOutcome(of: $0) })
   }
   public private(set) var workspaces: [Workspace] = []
   public internal(set) var devices: [Device] = []
