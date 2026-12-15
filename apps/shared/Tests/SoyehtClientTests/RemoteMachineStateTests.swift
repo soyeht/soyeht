@@ -106,10 +106,7 @@ func savedAccess(
   }
 
   @Test func aRedialSaysTheDeviceIsGoneOnlyWhenTheEngineRefusesItAsUnauthorized() throws {
-    let credential = DeviceCredential(
-      engineId: "engine", deviceId: "device",
-      address: try #require(URL(string: "ws://100.64.0.1:8291")),
-      token: "token", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+    let credential = try savedAccess()
     let redial = EngineClient(credential: credential)
     redial.credentialRejection = ErrorKind.unauthorized.rawValue
     #expect(MachineRegistry.removal(after: redial) == .removed)
