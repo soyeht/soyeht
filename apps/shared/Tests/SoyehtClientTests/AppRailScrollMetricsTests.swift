@@ -117,3 +117,21 @@ private func railChildrenEnd(height: Double, ringCount: Int) -> Double {
   for index in 4..<9 { #expect(shows(index, at: end), "\(index)") }
   for index in 0..<3 { #expect(!shows(index, at: end), "\(index)") }
 }
+
+/// The floor of the four-ring rail, added up from its parts by hand and not from the metrics'
+/// own constants, so dropping or double-counting one child (the gear, a gap, the divider) fails.
+@Test func theFourRingRailsFloorIsTheSumOfItsChildren() {
+  let padding = 2.0 * 12  // the room above and below everything
+  let divider = 1.0 + 2 * 2  // the hairline and the room around it
+  let rings = 4.0 * 55  // a ring and its percentage
+  let gear = 36.0
+  let gaps = 6.0 * 6  // seven children: list, divider, four rings, gear
+  let shadowRoom = 11.0  // the active item's shadow above the one whole item the list keeps
+  let oneItem = 36.0 + 6  // an item and the gap after it
+  #expect(
+    AppRailScrollMetrics.fixedHeight(ringCount: 4) == padding + divider + rings + gear + gaps)
+  #expect(
+    AppRailScrollMetrics.minimumHeight(ringCount: 4)
+      == padding + divider + rings + gear + gaps + shadowRoom + oneItem)
+  #expect(AppRailScrollMetrics.minimumHeight(ringCount: 4) == 374)
+}

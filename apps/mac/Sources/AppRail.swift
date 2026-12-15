@@ -27,29 +27,39 @@ struct AppRail: View {
             available: Double(viewport.size.height), content: Double(contentHeight),
             itemCount: items.count, itemHeight: Double(MacPaneLayoutMetrics.railButtonSize),
             spacing: AppRailScrollMetrics.columnSpacing, inset: Double(shadowReach)))
-        ScrollView(.vertical) {
-          itemColumn(listHeight: listHeight)
-            // The rail's own width, whatever the scroll view leaves of it: the items stand in
-            // the column the rings and the gear stand in.
-            .frame(width: MacPaneLayoutMetrics.railWidth)
-            // The active item's shadow reaches past its button: the list keeps that room inside
-            // its clip, so an item that scrolls away never draws over the rings or the top bar.
-            .padding(.vertical, shadowReach)
-            .onGeometryChange(for: CGFloat.self) {
-              $0.size.height
-            } action: {
-              contentHeight = $0
-            }
+        ScrollViewReader { proxy in
+          ScrollView(.vertical) {
+            itemColumn(listHeight: listHeight)
+              // The rail's own width, whatever the scroll view leaves of it: the items stand in
+              // the column the rings and the gear stand in.
+              .frame(width: MacPaneLayoutMetrics.railWidth)
+              // The active item's shadow reaches past its button: the list keeps that room inside
+              // its clip, so an item that scrolls away never draws over the rings or the top bar.
+              .padding(.vertical, shadowReach)
+              .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+              } action: {
+                contentHeight = $0
+              }
+          }
+          .scrollIndicators(.hidden)
+          .onScrollGeometryChange(for: CGFloat.self) {
+            $0.contentOffset.y
+          } action: { _, offset in
+            scrollOffset = offset
+          }
+          // "Show scroll bars: Always" ignores `scrollIndicators`: the scroller is taken off.
+          .overlayScrollersWithin(hiding: .vertical)
+          .frame(height: listHeight)
+          // The list's last `shadowReach` points fade out, so the shadow of the active item that
+          // the clip cuts there ends softly and not on a hard line.
+          .mask(shadowFade(listHeight: listHeight))
+          // The active item is always in view: choosing a destination by keyboard or resizing
+          // the window to a height that hid it scrolls the list to it.
+          .onAppear { reveal(destination, in: proxy) }
+          .onChange(of: destination) { _, now in reveal(now, in: proxy) }
+          .onChange(of: listHeight) { reveal(destination, in: proxy) }
         }
-        .scrollIndicators(.hidden)
-        .onScrollGeometryChange(for: CGFloat.self) {
-          $0.contentOffset.y
-        } action: { _, offset in
-          scrollOffset = offset
-        }
-        // "Show scroll bars: Always" ignores `scrollIndicators`: the scroller is taken off.
-        .overlayScrollersWithin(hiding: .vertical)
-        .frame(height: listHeight)
       }
       if !client.usage.readings.isEmpty {
         Rectangle()
@@ -73,6 +83,21 @@ struct AppRail: View {
     .accessibilityIdentifier("app-bar")
   }
 
+  private func reveal(_ destination: WorkspaceDestination, in proxy: ScrollViewProxy) {
+    proxy.scrollTo(destination)
+  }
+
+  /// Opaque down to the last `shadowReach` points of the list, then clear at its edge.
+  private func shadowFade(listHeight: CGFloat) -> some View {
+    let start = listHeight > shadowReach ? 1 - shadowReach / listHeight : 1
+    return LinearGradient(
+      stops: [
+        .init(color: MacTheme.ink, location: start),
+        .init(color: MacTheme.ink.opacity(0), location: 1),
+      ],
+      startPoint: .top, endPoint: .bottom)
+  }
+
   private func itemColumn(listHeight: CGFloat) -> some View {
     VStack(spacing: CGFloat(AppRailScrollMetrics.columnSpacing)) {
       ForEach(Array(items.enumerated()), id: \.element.destination) { index, item in
@@ -86,7 +111,9 @@ struct AppRail: View {
             spacing: AppRailScrollMetrics.columnSpacing, inset: Double(shadowReach)),
           badgeCount: item.destination == .agents ? client.agentWaitingTotal : 0,
           isWorking: item.destination == .agents && client.agentWorking,
-          action: { onSelect(item.destination) })
+          action: { onSelect(item.destination) }
+        )
+        .id(item.destination)
       }
     }
   }
