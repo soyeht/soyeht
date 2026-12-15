@@ -30,10 +30,11 @@ pub(crate) fn reason(error: &Error) -> Reason {
 
 /// The reason no connection could be made to the engine `credential` names.
 pub(crate) fn dial_failed(credential: &Credential) -> Reason {
-    let Ok(peer) = credential.socket_address() else {
-        return Reason::Unreachable;
-    };
-    reason_of_dial(peer.ip(), source_of(peer))
+    // A saved access that names no address cannot be dialled until the person pairs again.
+    match credential.socket_address() {
+        Ok(peer) => reason_of_dial(peer.ip(), source_of(peer)),
+        Err(error) => reason(&error),
+    }
 }
 
 /// This computer has no tailnet address when the engine is on the tailnet and the way to it does not
@@ -153,5 +154,19 @@ mod tests {
         let retried = super::super::route_end::retried_names(&every);
         let wanted = super::super::route_end::sorted(strings(&file["retried"]));
         assert_eq!(retried, wanted);
+    }
+
+    #[test]
+    fn a_saved_access_that_names_no_address_is_revoked_not_unreachable() {
+        let credential = |address: &str| {
+            Credential::from_json(
+                &serde_json::json!({"engine_id": "e", "device_id": "d", "address": address,
+                    "token": "t", "key": "k", "engine_key": "k"})
+                .to_string(),
+            )
+            .unwrap()
+        };
+        assert_eq!(dial_failed(&credential("not an address")), Reason::Revoked);
+        assert_eq!(dial_failed(&credential("127.0.0.1:9")), Reason::Unreachable);
     }
 }
