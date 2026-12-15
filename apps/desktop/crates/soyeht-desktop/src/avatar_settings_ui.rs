@@ -8,7 +8,7 @@ use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field, new_secret_field},
     workbench::Workbench,
 };
-use gpui::{AppContext, Context, Entity, Focusable, Window, actions};
+use gpui::{AppContext, Context, Entity, Focusable, ScrollAnchor, ScrollHandle, Window, actions};
 use soyeht_client::{
     avatar_settings::{AvatarPicture, Choices, FILE_LIMIT_BYTES, PictureFailure, Sheet, face_file},
     profile,
@@ -27,6 +27,29 @@ pub(crate) enum Choice {
     Voice,
     /// The image service that makes the face.
     Provider,
+}
+
+impl Choice {
+    /// Every choice, in the order the sheet keeps their scroll anchors.
+    const ALL: [Choice; 6] = [
+        Choice::Agent,
+        Choice::Model,
+        Choice::Effort,
+        Choice::Language,
+        Choice::Voice,
+        Choice::Provider,
+    ];
+
+    /// Where the sheet keeps the scroll anchor of this choice's row.
+    const fn slot(self) -> usize {
+        self as usize
+    }
+}
+
+/// The list of choices after `clicked` was pressed while `open` was: the same pill closes its list,
+/// any other opens its own.
+fn toggled(open: Option<Choice>, clicked: Choice) -> Option<Choice> {
+    (open != Some(clicked)).then_some(clicked)
 }
 
 /// What the text fields held when the sheet last read them: a field is read when the person typed,
@@ -52,6 +75,11 @@ pub(crate) struct AvatarSheetUi {
     pub(crate) key: Entity<ComposerField>,
     synced: Synced,
     pub(crate) choice: Option<Choice>,
+    /// The sheet's scroller.
+    pub(crate) scroll: ScrollHandle,
+    /// One anchor per choice, on the row that holds the pill and its list (`Choice::slot`): a list
+    /// that opens under a row near the edge brings that row, not its section, into view.
+    anchors: [ScrollAnchor; Choice::ALL.len()],
     /// The "Upload" form is open.
     pub(crate) uploading: bool,
     /// The avatars this device keeps a picture of, found when the sheet opened.
@@ -63,6 +91,11 @@ pub(crate) struct AvatarSheetUi {
 }
 
 impl AvatarSheetUi {
+    /// The anchor the row of `choice` carries: the target of the scroll when its list opens.
+    pub(crate) fn anchor(&self, choice: Choice) -> ScrollAnchor {
+        self.anchors[choice.slot()].clone()
+    }
+
     /// The file that holds the picture of `avatar_id` when this device has one.
     pub(crate) fn face_of(&self, avatar_id: &str) -> Option<PathBuf> {
         let folder = self.face_folder.as_ref()?;
@@ -148,6 +181,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
     }
     let key = new_secret_field(palette, cx);
     watch(cx, &key, false);
+    let scroll = ScrollHandle::new();
     AvatarSheetUi {
         name: field(cx, false),
         persona: field(cx, true),
@@ -157,6 +191,8 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
         key,
         synced: Synced::default(),
         choice: None,
+        anchors: Choice::ALL.map(|_| ScrollAnchor::for_handle(scroll.clone())),
+        scroll,
         uploading: false,
         faces: HashSet::new(),
         face_folder: faces_folder(),
@@ -369,10 +405,28 @@ pub(crate) fn choose_agent(wb: &mut Workbench, id: &str, cx: &mut Context<Workbe
     close_choice(wb, cx);
 }
 
-/// Opens the list of `choice` under its row, or closes it when it is open.
-pub(crate) fn toggle_choice(wb: &mut Workbench, choice: Choice, cx: &mut Context<Workbench>) {
+/// Opens the list of `choice` under its row, or closes it when it is open. An opened list may land
+/// near the bottom of what the sheet shows: the sheet scrolls to the row that holds it, so the
+/// pill and its list are in view, or the row is at the top when they do not fit together.
+pub(crate) fn toggle_choice(
+    wb: &mut Workbench,
+    choice: Choice,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) {
     if let Some(ui) = wb.avatar_ui.as_mut() {
-        ui.choice = (ui.choice != Some(choice)).then_some(choice);
+        ui.choice = toggled(ui.choice, choice);
+        if let Some(open) = ui.choice {
+            // The anchor remembers where its row was drawn last, and a list that closes above the
+            // row (another pill was open) moves it: the scroll is asked for after the frame that
+            // draws the new lists, so it reads the row's place there, and a redraw follows it.
+            // (`request_animation_frame` is for a view being drawn: from a click it panics.)
+            let (anchor, sheet) = (ui.anchor(open), cx.entity_id());
+            window.on_next_frame(move |window, cx| {
+                anchor.scroll_to(window, cx);
+                window.on_next_frame(move |_, cx| cx.notify(sheet));
+            });
+        }
     }
     cx.notify();
 }
@@ -523,6 +577,30 @@ mod tests {
         assert!(closes_sheet("escape"));
         for key in ["enter", "tab", "backspace", "a", "left", "space"] {
             assert!(!closes_sheet(key), "{key}");
+        }
+    }
+
+    /// A list opens under its row and the sheet scrolls to that row, not to its section: the
+    /// Voice and Language rows are the last of their sections, below the provider cards, so a scroll
+    /// to the section would leave the pill and its list below the fold. Each choice has its own
+    /// anchor slot (two rows sharing one would scroll to whichever was drawn last), and pressing a
+    /// pill scrolls to the pill that was pressed.
+    #[test]
+    fn the_scroll_goes_to_the_row_of_the_choice_that_was_pressed() {
+        let slots: HashSet<usize> = Choice::ALL.into_iter().map(Choice::slot).collect();
+        assert_eq!(slots.len(), Choice::ALL.len());
+        for (place, choice) in Choice::ALL.into_iter().enumerate() {
+            assert_eq!(choice.slot(), place, "{choice:?}");
+        }
+        for open in [None, Some(Choice::Agent), Some(Choice::Voice)] {
+            for clicked in Choice::ALL {
+                let after = toggled(open, clicked);
+                if open == Some(clicked) {
+                    assert_eq!(after, None, "{clicked:?} closes its own list");
+                } else {
+                    assert_eq!(after, Some(clicked), "{clicked:?} opens its list");
+                }
+            }
         }
     }
 }

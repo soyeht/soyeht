@@ -10,7 +10,7 @@ use super::{
     form_fields::{editor, label, single_line},
     harness_menu::{Pick, Picker},
     menus,
-    option_row::{Detail, choice_row, detail_rows},
+    option_row::{Detail, choice_block, choice_row, detail_rows},
     prelude::*,
     sheet,
     ui::caption,
@@ -78,6 +78,7 @@ pub(super) fn sheet(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&drawing.ui.scroll)
                 .child(body),
         )
         .child(bar(&drawing, cx));
@@ -126,7 +127,7 @@ fn agent_section(wb: &Workbench, drawing: &Drawing, cx: &mut Context<Workbench>)
     let (palette, sheet, ui) = (drawing.palette, drawing.sheet, drawing.ui);
     let harness = sheet.draft.harness.as_str();
     let agent_name = wb.state.harness_name(harness).unwrap_or("Choose an agent");
-    let mut section = group(palette, "Agent").child(choice_row(
+    let row = choice_row(
         palette,
         "avatar-agent",
         (Icon::Cpu, "Thinks with"),
@@ -134,15 +135,22 @@ fn agent_section(wb: &Workbench, drawing: &Drawing, cx: &mut Context<Workbench>)
         ui.choice == Some(Choice::Agent),
         Choice::Agent,
         cx,
-    ));
-    if ui.choice == Some(Choice::Agent) {
+    );
+    let list = (ui.choice == Some(Choice::Agent)).then(|| {
         let pick: Pick = Rc::new(ui_state::choose_agent);
         let picker = Picker {
             chosen: Some(harness),
             ..Picker::default()
         };
-        section = section.child(menus::list(wb.harness_rows(picker, palette, &pick, cx)));
-    }
+        menus::list(wb.harness_rows(picker, palette, &pick, cx))
+    });
+    let mut section = group(palette, "Agent").child(choice_block(
+        drawing,
+        "avatar-agent",
+        Choice::Agent,
+        row,
+        list,
+    ));
     let Some(catalogue) = wb.state.catalogue(harness) else {
         return section;
     };
