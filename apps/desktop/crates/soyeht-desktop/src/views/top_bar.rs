@@ -291,27 +291,12 @@ impl Workbench {
                 .text_color(rgb(palette.ink))
                 .child(SharedString::from(shown.to_owned())),
         };
-        let titles = div()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(
-                row()
-                    .min_w_0()
-                    .gap(px(space::X8))
-                    .child(label)
-                    .children((waiting > 0).then(|| waiting_badge(waiting, palette)))
-                    .children((waiting == 0 && working).then(|| working_dot(palette))),
-            )
-            .children(avatar.filter(|_| !folder.is_empty()).map(|_| {
-                div()
-                    .chrome()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(type_scale::SMALL))
-                    .text_color(rgb(palette.secondary))
-                    .child(SharedString::from(folder.to_owned()))
-            }));
+        let titles = tab_titles(
+            label,
+            (waiting, waiting == 0 && working),
+            avatar.filter(|_| !folder.is_empty()).map(|_| folder),
+            palette,
+        );
         let face =
             avatar.map(|(avatar_id, avatar_name)| self.tab_face(avatar_id, avatar_name, palette));
         let beside = if waiting > 0 {
@@ -322,15 +307,12 @@ impl Workbench {
             Beside::Nothing
         };
         let (name_cut, folder_cut) = tab_text_cut((shown, folder), beside, face.is_some(), window);
-        div()
+        row()
             .id(id("workspace-tab", workspace_id))
             .rounded(px(radius::PILL))
             .h(px(layout::WORKSPACE_TAB_HEIGHT))
             .max_w(px(layout::WORKSPACE_TAB_MAXIMUM_WIDTH))
             .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
             .gap(px(space::X8))
             .pl(px(if face.is_some() {
                 space::X4
@@ -395,14 +377,12 @@ impl Workbench {
                 .rounded_full()
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
-            None => div()
+            None => row()
                 .size(px(side))
                 .flex_none()
-                .flex()
-                .items_center()
                 .justify_center()
-                .rounded_full()
                 .bg(rgb(palette.canvas))
+                .rounded_full()
                 .chrome()
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(type_scale::CONTROL))
@@ -630,6 +610,37 @@ fn with_list(
 struct TabStrip {
     element: AnyElement,
     hidden: Vec<(String, String)>,
+}
+
+/// The two lines of a tab: the name with the badge of what waits or the dot of what works beside
+/// it, and under it the folder when there is one to show.
+fn tab_titles(
+    label: Div,
+    (waiting, working): (usize, bool),
+    folder: Option<&str>,
+    palette: &Palette,
+) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            row()
+                .min_w_0()
+                .gap(px(space::X8))
+                .child(label)
+                .children((waiting > 0).then(|| waiting_badge(waiting, palette)))
+                .children(working.then(|| working_dot(palette))),
+        )
+        .children(folder.map(|folder| {
+            div()
+                .min_w_0()
+                .text_size(px(type_scale::SMALL))
+                .chrome()
+                .truncate()
+                .text_color(rgb(palette.secondary))
+                .child(SharedString::from(folder.to_owned()))
+        }))
 }
 
 /// Whether a tab cuts its name, and whether it cuts the folder under it, short. The tab is as

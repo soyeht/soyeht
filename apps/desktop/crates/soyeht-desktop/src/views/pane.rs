@@ -546,9 +546,9 @@ fn folder_line(cwd: &str, palette: &Palette) -> AnyElement {
         .flex_1()
         .min_w_0()
         .truncate()
+        .text_color(rgb(palette.secondary))
         .mono()
         .text_size(px(type_scale::SMALL))
-        .text_color(rgb(palette.secondary))
         .child(SharedString::from(label))
         .into_any_element()
 }

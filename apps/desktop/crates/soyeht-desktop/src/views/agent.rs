@@ -270,28 +270,20 @@ fn with_avatar(dock: Dock, avatar: Option<AnyElement>, conversation: Div) -> Div
     let Some(avatar) = avatar else {
         return conversation;
     };
+    let holder = div()
+        .flex_none()
+        .pt(px(pane_interior::CARD_VERTICAL_PADDING))
+        .child(avatar);
     match dock {
         Dock::Left => row()
             .flex_1()
             .min_h_0()
-            .child(
-                div()
-                    .flex_none()
-                    .pl(px(pane_interior::CARD_PADDING))
-                    .pt(px(pane_interior::CARD_VERTICAL_PADDING))
-                    .child(avatar),
-            )
+            .child(holder.pl(px(pane_interior::CARD_PADDING)))
             .child(conversation),
         Dock::Top => column()
             .flex_1()
             .min_h_0()
-            .child(
-                row()
-                    .flex_none()
-                    .justify_center()
-                    .pt(px(pane_interior::CARD_VERTICAL_PADDING))
-                    .child(avatar),
-            )
+            .child(row().flex_none().justify_center().child(holder))
             .child(conversation),
     }
 }

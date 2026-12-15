@@ -74,9 +74,6 @@ pub(super) fn avatar_dock(
     };
     let notice = caption.as_ref().is_some_and(|(_, notice)| *notice);
     let caption_line = caption.map(|(text, _)| text);
-    let button = |name: &str, glyph: Icon, lit: bool, tip: &'static str| {
-        round_frame(&format!("{name}:{pane_id}"), glyph, lit, palette).tooltip(hint(tip, palette))
-    };
     let stage = div()
         .id(id("avatar-stage", pane_id))
         .size(px(side))
@@ -107,48 +104,7 @@ pub(super) fn avatar_dock(
             )
             .children(remedy.map(|remedy| remedy_button(remedy, pane_id, palette, cx)))
     });
-    let controls =
-        row()
-            .gap(px(pane_interior::COMPACT_SPACING))
-            .justify_center()
-            .when(can_talk, |controls| {
-                controls
-                    .child(
-                        button(
-                            "avatar-voice",
-                            Icon::Mic,
-                            voice_on,
-                            if voice_on {
-                                "End the voice conversation"
-                            } else {
-                                "Talk by voice"
-                            },
-                        )
-                        .on_click(acting::<ClickEvent>(
-                            cx,
-                            pane_id,
-                            avatar_actions::toggle_avatar_voice,
-                        )),
-                    )
-                    .child(
-                        button(
-                            "avatar-speak",
-                            if aloud { Icon::Volume } else { Icon::VolumeOff },
-                            aloud,
-                            "Read replies aloud",
-                        )
-                        .on_click(acting::<ClickEvent>(
-                            cx,
-                            pane_id,
-                            avatar_actions::toggle_read_aloud,
-                        )),
-                    )
-            })
-            .child(
-                button("avatar-settings", Icon::Sliders, false, "Avatar settings").on_click(
-                    acting::<ClickEvent>(cx, pane_id, avatar_actions::open_avatar_settings_of),
-                ),
-            );
+    let controls = voice_buttons(pane_id, (can_talk, voice_on, aloud), palette, cx);
     let gap = px(pane_interior::COMPACT_SPACING);
     Some(if compact {
         row()
@@ -174,6 +130,65 @@ pub(super) fn avatar_dock(
             .child(controls)
             .into_any_element()
     })
+}
+
+/// The voice buttons of an avatar: talk and read aloud when this build has a voice loop, and
+/// always the avatar's settings.
+fn voice_buttons(
+    pane_id: &str,
+    (can_talk, voice_on, aloud): (bool, bool, bool),
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    let button = |name: &str, glyph: Icon, lit: bool, tip: &'static str| {
+        round_frame(&format!("{name}:{pane_id}"), glyph, lit, palette).tooltip(hint(tip, palette))
+    };
+    row()
+        .gap(px(pane_interior::COMPACT_SPACING))
+        .justify_center()
+        .when(can_talk, |controls| {
+            controls
+                .child(
+                    button(
+                        "avatar-voice",
+                        Icon::Mic,
+                        voice_on,
+                        if voice_on {
+                            "End the voice conversation"
+                        } else {
+                            "Talk by voice"
+                        },
+                    )
+                    .on_click(acting::<ClickEvent>(
+                        cx,
+                        pane_id,
+                        avatar_actions::toggle_avatar_voice,
+                    )),
+                )
+                .child(
+                    button(
+                        "avatar-speak",
+                        if aloud { Icon::Volume } else { Icon::VolumeOff },
+                        aloud,
+                        "Read replies aloud",
+                    )
+                    .on_click(acting::<ClickEvent>(
+                        cx,
+                        pane_id,
+                        avatar_actions::toggle_read_aloud,
+                    )),
+                )
+        })
+        .child(
+            button("avatar-settings", Icon::Sliders, false, "Avatar settings").on_click(acting::<
+                ClickEvent,
+            >(
+                cx,
+                pane_id,
+                avatar_actions::open_avatar_settings_of,
+            )),
+        )
+        .into_any_element()
 }
 
 /// A line in the middle of the stage's place.
