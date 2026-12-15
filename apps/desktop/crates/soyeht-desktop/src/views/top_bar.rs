@@ -274,6 +274,14 @@ impl Workbench {
         let editing = self.rename_field(&target);
         let avatar = self.state.workspace_avatar(workspace_id);
         let shown = avatar.map_or(name, |(_, avatar_name)| avatar_name);
+        let beside = if waiting > 0 {
+            Beside::Waiting(waiting)
+        } else if working {
+            Beside::Working
+        } else {
+            Beside::Nothing
+        };
+        let text = tab_text((shown, folder), beside, avatar.is_some(), window);
         let label = div()
             .chrome()
             .font_weight(FontWeight::SEMIBOLD)
@@ -285,28 +293,18 @@ impl Workbench {
                     .min_w(px(desktop::RENAME_FIELD_MIN_WIDTH))
                     .child(field)
             }
-            None => label
-                .min_w_0()
-                .truncate()
-                .text_color(rgb(palette.ink))
-                .child(SharedString::from(shown.to_owned())),
+            None => name_label(label, shown, text.name_width, palette),
         };
         let titles = tab_titles(
             label,
             (waiting, waiting == 0 && working),
-            avatar.filter(|_| !folder.is_empty()).map(|_| folder),
+            avatar
+                .filter(|_| !folder.is_empty())
+                .map(|_| (folder, text.folder_width)),
             palette,
         );
         let face =
             avatar.map(|(avatar_id, avatar_name)| self.tab_face(avatar_id, avatar_name, palette));
-        let beside = if waiting > 0 {
-            Beside::Waiting(waiting)
-        } else if working {
-            Beside::Working
-        } else {
-            Beside::Nothing
-        };
-        let (name_cut, folder_cut) = tab_text_cut((shown, folder), beside, face.is_some(), window);
         row()
             .id(id("workspace-tab", workspace_id))
             .rounded(px(radius::PILL))
@@ -339,13 +337,13 @@ impl Workbench {
             }))
             // The name is in the tooltip only when the tab cuts it short, as the Mac's `.help(name)`
             // is of use only then: a name that is all in view needs no second reading.
-            .when(name_cut || folder_cut, |tab| {
-                let text = if folder_cut {
+            .when(text.name_cut || text.folder_cut, |tab| {
+                let tip = if text.folder_cut {
                     format!("{shown}\n{folder}")
                 } else {
                     shown.to_owned()
                 };
-                tab.tooltip(hint(text, palette))
+                tab.tooltip(hint(tip, palette))
             })
             .children(face)
             .child(titles)
@@ -612,12 +610,23 @@ struct TabStrip {
     hidden: Vec<(String, String)>,
 }
 
+/// The name of a tab: as wide as its text (`TabText::name_width`), whatever the columns around it
+/// are sized by, and cut with an ellipsis only where the text is wider than the room.
+pub(super) fn name_label(label: Div, name: &str, width: f32, palette: &Palette) -> Div {
+    label
+        .w(px(width))
+        .min_w_0()
+        .truncate()
+        .text_color(rgb(palette.ink))
+        .child(SharedString::from(name.to_owned()))
+}
+
 /// The two lines of a tab: the name with the badge of what waits or the dot of what works beside
 /// it, and under it the folder when there is one to show.
-fn tab_titles(
+pub(super) fn tab_titles(
     label: Div,
     (waiting, working): (usize, bool),
-    folder: Option<&str>,
+    folder: Option<(&str, f32)>,
     palette: &Palette,
 ) -> Div {
     div()
@@ -632,8 +641,9 @@ fn tab_titles(
                 .children((waiting > 0).then(|| waiting_badge(waiting, palette)))
                 .children(working.then(|| working_dot(palette))),
         )
-        .children(folder.map(|folder| {
+        .children(folder.map(|(folder, width)| {
             div()
+                .w(px(width))
                 .min_w_0()
                 .text_size(px(type_scale::SMALL))
                 .chrome()
@@ -643,16 +653,20 @@ fn tab_titles(
         }))
 }
 
-/// Whether a tab cuts its name, and whether it cuts the folder under it, short. The tab is as
-/// wide as `WORKSPACE_TAB_MAXIMUM_WIDTH` at most; what is left for text is that less its padding,
-/// the avatar's face and the gaps beside it, the close button and, for the name only, the badge
-/// or the dot beside it.
-fn tab_text_cut(
-    (name, folder): (&str, &str),
-    beside: Beside,
-    face: bool,
-    window: &Window,
-) -> (bool, bool) {
+/// What a tab's text takes: the width of the name and of the folder line, as wide as the text but
+/// no wider than the room the tab leaves it, and whether either is cut short. The widths are given
+/// to the lines, so that a line is as wide as its text however the columns around it are sized.
+struct TabText {
+    name_width: f32,
+    folder_width: f32,
+    name_cut: bool,
+    folder_cut: bool,
+}
+
+/// The tab is as wide as `WORKSPACE_TAB_MAXIMUM_WIDTH` at most; what is left for text is that less
+/// its padding, the avatar's face and the gaps beside it, the close button and, for the name only,
+/// the badge or the dot beside it.
+fn tab_text((name, folder): (&str, &str), beside: Beside, face: bool, window: &Window) -> TabText {
     let beside_name = match beside {
         Beside::Waiting(count) => {
             space::X8
@@ -676,12 +690,18 @@ fn tab_text_cut(
     let left = if face { space::X4 } else { space::X12 };
     let room =
         layout::WORKSPACE_TAB_MAXIMUM_WIDTH - left - space::X12 - face_room - space::X8 - close;
-    let name_cut =
-        text_width(window, name, type_scale::CAPTION, FontWeight::SEMIBOLD) > room - beside_name;
-    let folder_cut = face
-        && !folder.is_empty()
-        && text_width(window, folder, type_scale::SMALL, FontWeight::NORMAL) > room;
-    (name_cut, folder_cut)
+    let name_text = text_width(window, name, type_scale::CAPTION, FontWeight::SEMIBOLD);
+    let folder_text = if face && !folder.is_empty() {
+        text_width(window, folder, type_scale::SMALL, FontWeight::NORMAL)
+    } else {
+        0.0
+    };
+    TabText {
+        name_width: name_text.min(room - beside_name).ceil(),
+        folder_width: folder_text.min(room).ceil(),
+        name_cut: name_text > room - beside_name,
+        folder_cut: folder_text > room,
+    }
 }
 
 /// What stands beside a tab's name.

@@ -77,8 +77,8 @@ pub fn describe(tool: &ToolCall) -> String {
 
 /// The lines a call added and removed, from the diffs its content carries; none when it carries no
 /// diff, and none when any of its diffs is too long to read (`permission_preview`): a count is
-/// never told of some of the diffs as if it were of all. A replica keeps only these two numbers of the content (`kept_counts`), so they are also
-/// read from what that leaves.
+/// never told of some of the diffs as if it were of all. A replica keeps only these two numbers of
+/// the content (`kept_counts`), so they are also read from what that leaves.
 pub fn diff_counts(tool: &ToolCall) -> Option<(usize, usize)> {
     let content = tool.content.as_ref()?;
     if let (Some(added), Some(removed)) = (content["added"].as_u64(), content["removed"].as_u64()) {

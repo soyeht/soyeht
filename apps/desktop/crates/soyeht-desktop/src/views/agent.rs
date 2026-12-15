@@ -151,13 +151,11 @@ impl Workbench {
             ),
             rows,
         );
-        let conversation = column()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(transcript)
-            .children(self.cards_under_transcript(pane, palette, cx))
-            .child(self.composer(pane, palette, cx));
+        let conversation = conversation_column(
+            transcript,
+            self.cards_under_transcript(pane, palette, cx),
+            self.composer(pane, palette, cx),
+        );
         let body = with_avatar(place.dock, avatar, conversation);
         let workbench = cx.entity();
         let measured_pane = pane.pane_id.clone();
@@ -206,7 +204,7 @@ impl Workbench {
             // What stands under the avatar's square: its line and its buttons.
             under: composer::CONTROL_HEIGHT
                 + 2.0 * pane_interior::COMPACT_SPACING
-                + type_scale::CAPTION,
+                + type_scale::CAPTION * desktop::LINE_HEIGHT_UI,
             inset_x: pane_interior::CARD_PADDING,
             inset_y: pane_interior::CARD_VERTICAL_PADDING,
             largest: layout::AVATAR_DOCK_SIDE,
@@ -233,7 +231,7 @@ impl Workbench {
 
 /// The scrolling transcript: the button for earlier messages, the notice and the rows. The sizes
 /// the rows were laid out at tell the next frame which of them it can stand a spacer in for.
-fn transcript_view(
+pub(super) fn transcript_view(
     pane_id: &str,
     (scroll, measured): (&ScrollHandle, Rc<RefCell<Rows>>),
     (load_earlier, notice): (Option<AnyElement>, Option<AnyElement>),
@@ -263,9 +261,25 @@ fn transcript_view(
         )
 }
 
+/// The conversation of an agent pane: the transcript, which takes the room and scrolls, and under
+/// it what waits for an answer and the composer, which keep their height.
+pub(super) fn conversation_column(
+    transcript: impl IntoElement,
+    cards: impl IntoIterator<Item = AnyElement>,
+    composer: impl IntoElement,
+) -> Div {
+    column()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(transcript)
+        .children(cards)
+        .child(composer)
+}
+
 /// The conversation with the avatar at its left in a pane that is wider than it is tall, above
 /// it otherwise.
-fn with_avatar(dock: Dock, avatar: Option<AnyElement>, conversation: Div) -> Div {
+pub(super) fn with_avatar(dock: Dock, avatar: Option<AnyElement>, conversation: Div) -> Div {
     // A pane that is not an avatar's is its conversation, with nothing around it.
     let Some(avatar) = avatar else {
         return conversation;
@@ -275,7 +289,9 @@ fn with_avatar(dock: Dock, avatar: Option<AnyElement>, conversation: Div) -> Div
         .pt(px(pane_interior::CARD_VERTICAL_PADDING))
         .child(avatar);
     match dock {
+        // The conversation is as tall as the body and no taller: its transcript is what scrolls.
         Dock::Left => row()
+            .items_stretch()
             .flex_1()
             .min_h_0()
             .child(holder.pl(px(pane_interior::CARD_PADDING)))

@@ -55,6 +55,10 @@ raw-window-handle = "0.6"
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 notify-rust.workspace = true
 
+# The layout tests lay views out in GPUI's test window, with no display (`views::layout_tests`).
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
 

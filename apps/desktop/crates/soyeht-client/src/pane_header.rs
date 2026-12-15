@@ -38,25 +38,23 @@ pub struct Place {
     pub compact: bool,
 }
 
-/// Where a pane body of `width` by `height` points puts the avatar. In a body wider than it is
-/// tall the avatar is left of the conversation, as big as the room beside it allows once the
-/// conversation has its width; if even the smallest does not fit there, or the body is as tall as
-/// it is wide or taller, it is above the conversation, as big as the height allows once the
-/// conversation has its height; and when it does not fit there either it is the smallest, with
-/// its buttons beside it. The conversation never has less than it needs.
+/// Where a pane body of `width` by `height` points puts the avatar. Beside the conversation wins
+/// whenever the pane can give the conversation the width its composer needs: the avatar is left of
+/// it, as big as the room beside it allows. Only when even the smallest avatar does not fit there
+/// is it above the conversation, as big as the height allows once the conversation has its
+/// height; and when it does not fit there either it is the smallest, with its buttons beside it.
+/// The conversation never has less than it needs.
 pub fn avatar_place(width: f32, height: f32, needs: &Needs) -> Place {
-    if width > height {
-        let side = needs
-            .largest
-            .min(width - needs.conversation_width - needs.inset_x)
-            .min(height - 2.0 * needs.inset_y - needs.under);
-        if side >= needs.smallest {
-            return Place {
-                dock: Dock::Left,
-                side,
-                compact: false,
-            };
-        }
+    let side = needs
+        .largest
+        .min(width - needs.conversation_width - needs.inset_x)
+        .min(height - 2.0 * needs.inset_y - needs.under);
+    if side >= needs.smallest {
+        return Place {
+            dock: Dock::Left,
+            side,
+            compact: false,
+        };
     }
     let side = needs
         .largest

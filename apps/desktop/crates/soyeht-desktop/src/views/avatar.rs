@@ -94,6 +94,7 @@ pub(super) fn avatar_dock(
             .child(
                 div()
                     .min_w_0()
+                    .truncate()
                     .text_size(px(type_scale::CAPTION))
                     .text_color(rgb(if notice {
                         palette.warning()
