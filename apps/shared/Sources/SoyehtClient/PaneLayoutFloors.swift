@@ -97,6 +97,11 @@ public enum PaneLayoutContentMetrics {
   /// layout folds it away and lays the editor out at its compact floor.
   public static let editorProjectPanelWidth = Double(DesignTokens.Editor.projectPanelWidth)
 
+  /// The space between the rows of an agent pane's body: the task row, a banner, the avatar's
+  /// stage and controls, the conversation.
+  public static let agentBodySpacing = Double(DesignTokens.Space.x12)
+  /// The room an agent pane's body keeps on each side of its rows.
+  public static let agentBodyHorizontalInset = 4.0
   public static let agentTaskHeight = Double(DesignTokens.PaneLayout.agentTaskHeight)
   public static let agentBodyTopInset = Double(DesignTokens.PaneLayout.agentBodyTopInset)
   public static let agentControlsFixtureHeight = Double(

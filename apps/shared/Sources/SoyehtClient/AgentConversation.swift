@@ -199,32 +199,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
   }
 
   public var body: some View {
-    VStack(spacing: 0) {
+    AgentConversationLayout {
       transcript
-      if let silentSince = pane?.agent?.silentSince {
-        noOutput(since: silentSince, state: pane?.state)
-      }
-      if signIn != .hidden {
-        AgentSignInCard(
-          client: client, paneId: paneId, state: signIn, style: style, inset: inset)
-      }
-      if let permission = view.permission {
-        AgentPermissionCard(client: client, request: permission, style: style)
-          .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
-      }
-      if let elicitation = view.elicitation {
-        AgentElicitationCard(client: client, request: elicitation, style: style)
-          .id(elicitation.requestId)
-          .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
-      }
-      if AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused) { queue }
-      if let draft = client.agentWebDrafts[paneId] {
-        AgentWebElementAttachmentCard(
-          draft: draft, style: style,
-          remove: { client.discardWebAttachmentDraft(paneId) }
-        )
-        .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
-      }
+      attention
       composer
       if showsConfiguration,
         let options = pane?.agent?.options.filter({ !AgentComposerControls.isComposerOption($0) }),
@@ -269,6 +246,53 @@ extension AgentConversationView where HarnessControl == EmptyView {
         AgentPromptDrafts.shared.caret(for: paneId).reset()
       #endif
       if !prompt.isEmpty { client.setDraft(paneId, active: false) }
+    }
+  }
+
+  /// Whether a row waits between the transcript and the composer.
+  private var hasAttention: Bool {
+    pane?.agent?.silentSince != nil || signIn != .hidden || view.permission != nil
+      || view.elicitation != nil
+      || AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused)
+      || client.agentWebDrafts[paneId] != nil
+  }
+
+  /// What waits for the person or tells of the agent, between the transcript and the composer.
+  /// These rows are as tall as they are, and a short pane cannot hold them and the composer:
+  /// they scroll in the room the composer leaves (`AgentConversationLayout`), and never push the
+  /// composer out of the pane.
+  @ViewBuilder private var attention: some View {
+    if hasAttention {
+      ScrollView {
+        VStack(spacing: 0) {
+          if let silentSince = pane?.agent?.silentSince {
+            noOutput(since: silentSince, state: pane?.state)
+          }
+          if signIn != .hidden {
+            AgentSignInCard(
+              client: client, paneId: paneId, state: signIn, style: style, inset: inset)
+          }
+          if let permission = view.permission {
+            AgentPermissionCard(client: client, request: permission, style: style)
+              .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
+          }
+          if let elicitation = view.elicitation {
+            AgentElicitationCard(client: client, request: elicitation, style: style)
+              .id(elicitation.requestId)
+              .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
+          }
+          if AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused) { queue }
+          if let draft = client.agentWebDrafts[paneId] {
+            AgentWebElementAttachmentCard(
+              draft: draft, style: style,
+              remove: { client.discardWebAttachmentDraft(paneId) }
+            )
+            .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
+          }
+        }
+      }
+    } else {
+      Color.clear.frame(height: 0)
     }
   }
 

@@ -153,6 +153,14 @@ interior is flat. `scripts/check_mac_view_colors.py`, `check_pane_interior.py` a
   which is the honest first step: ship the engine and the Mac, then the desktop view, and
   say so in the contract. Logic that both clients share is a vector both pass.
 
+A pane draws inside its slot: the grid tells every pane shell the size of the card the layout
+gave it (`paneSlot`), and the shell takes that size and clips its content to it (ADR 0184). That
+contains a pane whose body asks for more than its floor; it does not make the floor right. Put
+the body in a shared view when you can and add a case to `PaneContentFloorTests` that lays it
+out in each state that changes its height and asserts it needs no more than the floor of its
+kind (`PaneLayoutFloorFormula`). A view that is Mac-only has no such test, so say which states
+you measured by hand.
+
 ## 8. Check it
 
 ```sh
