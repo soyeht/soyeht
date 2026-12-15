@@ -224,6 +224,17 @@ pub fn rows<'a>(
         .collect()
 }
 
+/// The row the picker has chosen after `step` rows down (negative: up), stopping at both ends: the
+/// current one when it is listed, else the first. The picker clears `current` when the query or
+/// the filter changes, so the first row is chosen then (contract 24, section 4).
+pub fn choice<'a>(ids: &[&'a str], current: Option<&str>, step: isize) -> Option<&'a str> {
+    let last = ids.len().checked_sub(1)?;
+    let at = current
+        .and_then(|current| ids.iter().position(|id| *id == current))
+        .unwrap_or(0);
+    ids.get(at.saturating_add_signed(step).min(last)).copied()
+}
+
 /// How many agent panes need the person.
 pub fn count<'a>(panes: &[Pane], view: impl Fn(&str) -> Option<&'a AgentView>) -> usize {
     panes

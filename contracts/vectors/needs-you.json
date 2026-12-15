@@ -134,5 +134,15 @@
       ],
       "filter": "all", "query": "zebra", "ids": [], "needsYou": 0
     }
+  ],
+  "choice": [
+    {"name": "the first row is chosen when nothing is", "ids": ["a", "b", "c"], "current": null, "step": 0, "chosen": "a"},
+    {"name": "a choice that is still listed stays", "ids": ["a", "b", "c"], "current": "b", "step": 0, "chosen": "b"},
+    {"name": "a choice that is no longer listed gives the first", "ids": ["x", "y"], "current": "b", "step": 0, "chosen": "x"},
+    {"name": "a change of the query clears the choice, so the first row is chosen", "ids": ["x", "y"], "current": null, "step": 0, "chosen": "x"},
+    {"name": "down moves to the next row", "ids": ["a", "b", "c"], "current": "a", "step": 1, "chosen": "b"},
+    {"name": "down stops at the last row", "ids": ["a", "b", "c"], "current": "c", "step": 1, "chosen": "c"},
+    {"name": "up stops at the first row", "ids": ["a", "b", "c"], "current": "a", "step": -1, "chosen": "a"},
+    {"name": "no rows choose nothing", "ids": [], "current": "a", "step": 1, "chosen": null}
   ]
 }

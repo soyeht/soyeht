@@ -16,9 +16,10 @@ struct NeedsYouPicker: View {
     NeedsYouPolicy.shown(client.needsYouRows(), filter: filter, query: query)
   }
 
-  /// The chosen row; the first when the choice is no longer listed.
-  private func chosen(in rows: [NeedsYouRow]) -> NeedsYouRow? {
-    rows.first { $0.paneId == chosenPaneId } ?? rows.first
+  /// The chosen row, `step` rows further; the first when the choice is no longer listed.
+  private func chosen(in rows: [NeedsYouRow], step: Int = 0) -> NeedsYouRow? {
+    let id = NeedsYouPolicy.choice(in: rows.map(\.paneId), from: chosenPaneId, step: step)
+    return rows.first { $0.paneId == id }
   }
 
   var body: some View {
@@ -32,6 +33,10 @@ struct NeedsYouPicker: View {
         .frame(height: DesignTokens.Layout.searchFieldHeight)
         .paneWell(radius: MacTheme.Radius.control)
         .focused($queryFocused)
+        // The keys are the field's own: it has the focus, and its parent would not see them.
+        .onKeyPress(.upArrow) { move(-1, in: rows) }
+        .onKeyPress(.downArrow) { move(1, in: rows) }
+        .onKeyPress(.tab) { cycleFilter() }
         .onSubmit { if let row = chosen(in: rows) { onOpen(row) } }
         .accessibilityIdentifier("needs-you-search")
       list(rows)
@@ -44,9 +49,8 @@ struct NeedsYouPicker: View {
       await Task.yield()
       queryFocused = true
     }
-    .onKeyPress(.upArrow) { move(-1, in: rows) }
-    .onKeyPress(.downArrow) { move(1, in: rows) }
-    .onKeyPress(.tab) { cycleFilter() }
+    .onChange(of: query) { chosenPaneId = nil }
+    .onChange(of: filter) { chosenPaneId = nil }
     .onExitCommand(perform: onClose)
     .accessibilityIdentifier("needs-you-picker")
   }
@@ -99,10 +103,8 @@ struct NeedsYouPicker: View {
   }
 
   private func move(_ step: Int, in rows: [NeedsYouRow]) -> KeyPress.Result {
-    guard let current = chosen(in: rows), let index = rows.firstIndex(of: current) else {
-      return .ignored
-    }
-    chosenPaneId = rows[min(max(index + step, 0), rows.count - 1)].paneId
+    guard let next = chosen(in: rows, step: step) else { return .ignored }
+    chosenPaneId = next.paneId
     return .handled
   }
 

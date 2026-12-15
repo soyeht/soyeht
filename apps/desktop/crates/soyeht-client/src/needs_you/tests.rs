@@ -197,6 +197,24 @@ fn the_list_is_ordered_filtered_and_searched_as_the_shared_vector_says() {
 }
 
 #[test]
+fn the_choice_follows_the_shared_vector() {
+    for case in cases("needs-you", "choice") {
+        let ids = strings(&case["ids"]);
+        let listed: Vec<&str> = ids.iter().map(String::as_str).collect();
+        assert_eq!(
+            choice(
+                &listed,
+                case["current"].as_str(),
+                case["step"].as_i64().unwrap() as isize
+            ),
+            case["chosen"].as_str(),
+            "{}",
+            text(&case["name"])
+        );
+    }
+}
+
+#[test]
 fn the_filter_key_cycles_through_the_filters() {
     assert_eq!(Filter::All.next(), Filter::NeedsYou);
     assert_eq!(Filter::NeedsYou.next(), Filter::Working);

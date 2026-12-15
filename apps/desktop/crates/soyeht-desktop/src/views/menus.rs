@@ -197,7 +197,12 @@ fn card(
 /// The frame of a row of the approved menus: a rounded row that fills with the well while it is
 /// the chosen one and with the hover color under the pointer. `enabled` false draws it dimmed and
 /// without hover or a pointer.
-fn row_frame(palette: &Palette, key: &str, checked: bool, enabled: bool) -> Stateful<Div> {
+pub(super) fn row_frame(
+    palette: &Palette,
+    key: &str,
+    checked: bool,
+    enabled: bool,
+) -> Stateful<Div> {
     row()
         .id(id("menu-item", key))
         .gap(px(space::X8))

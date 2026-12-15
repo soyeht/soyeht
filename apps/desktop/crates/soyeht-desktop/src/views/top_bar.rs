@@ -22,7 +22,7 @@ use crate::{
 };
 use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, point,
     prelude::FluentBuilder, px, rgb,
 };
 use soyeht_client::Connection;
@@ -402,53 +402,35 @@ impl Workbench {
         let open = self.menus.is_open(&Menu::Inbox);
         let waiting = self.state.needs_you_count();
         let popover = open.then(|| self.inbox_popover(palette, cx));
-        let button = top_bar_button(
-            palette,
-            radius::PILL,
-            elevation::PILL,
-            layout::TOP_BAR_CONTROL_HEIGHT,
-        )
-        .id("needs-you")
-        .relative()
-        .when(!connected, |button| {
-            button.opacity(pane_interior::DISABLED_OPACITY)
-        })
-        .when(connected, |button| button.cursor_pointer())
-        .tooltip(hint(
-            format!("Needs you ({})", shortcuts::NEEDS_YOU.label()),
-            palette,
-        ))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if connected {
-                this.toggle_menu(Menu::Inbox, cx);
-            }
-        }))
-        .child(icon(Icon::Inbox, glyph::TOP_BAR_NEW_PANE, palette.ink))
-        .children((waiting > 0).then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .child(waiting_badge(waiting, palette))
-        }));
-        div()
+        let button = popup_button(palette, "needs-you", connected)
             .relative()
-            .flex_none()
-            .child(button)
-            .children(popover.map(|body| {
-                menus::popup_up_to(
-                    palette,
-                    Anchor::TopRight,
-                    (
-                        layout::TOP_BAR_CONTROL_HEIGHT,
-                        layout::TOP_BAR_CONTROL_HEIGHT + space::X6,
-                    ),
-                    desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
-                    body,
-                    cx,
-                )
+            .tooltip(hint(
+                format!("Needs you ({})", shortcuts::NEEDS_YOU.label()),
+                palette,
+            ))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if connected {
+                    this.toggle_menu(Menu::Inbox, cx);
+                }
             }))
-            .into_any_element()
+            .child(icon(Icon::Inbox, glyph::TOP_BAR_NEW_PANE, palette.ink))
+            .children((waiting > 0).then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .child(waiting_badge(waiting, palette))
+            }));
+        with_body(
+            palette,
+            popover,
+            (
+                layout::TOP_BAR_CONTROL_HEIGHT,
+                desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
+            ),
+            cx,
+            button,
+        )
     }
 
     fn new_pane_button(
@@ -469,24 +451,14 @@ impl Workbench {
             ),
             rows,
             cx,
-            top_bar_button(
-                palette,
-                radius::PILL,
-                elevation::PILL,
-                layout::TOP_BAR_CONTROL_HEIGHT,
-            )
-            .id("new-pane")
-            .when(!connected, |button| {
-                button.opacity(pane_interior::DISABLED_OPACITY)
-            })
-            .when(connected, |button| button.cursor_pointer())
-            .tooltip(hint("Open a terminal, editor or agent pane", palette))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if connected {
-                    this.toggle_menu(Menu::NewPane, cx);
-                }
-            }))
-            .child(icon(Icon::Plus, glyph::TOP_BAR_NEW_PANE, palette.ink)),
+            popup_button(palette, "new-pane", connected)
+                .tooltip(hint("Open a terminal, editor or agent pane", palette))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if connected {
+                        this.toggle_menu(Menu::NewPane, cx);
+                    }
+                }))
+                .child(icon(Icon::Plus, glyph::TOP_BAR_NEW_PANE, palette.ink)),
         )
     }
 }
@@ -596,8 +568,19 @@ impl Workbench {
 fn with_list(
     palette: &'static Palette,
     open: bool,
-    (width, max_height): (f32, f32),
+    size: (f32, f32),
     rows: Vec<AnyElement>,
+    cx: &mut Context<Workbench>,
+    button: impl IntoElement,
+) -> AnyElement {
+    with_body(palette, open.then(|| menus::list(rows)), size, cx, button)
+}
+
+/// `button` with the popup of `body` beside it while there is one.
+fn with_body(
+    palette: &'static Palette,
+    body: Option<Div>,
+    (width, max_height): (f32, f32),
     cx: &mut Context<Workbench>,
     button: impl IntoElement,
 ) -> AnyElement {
@@ -605,17 +588,33 @@ fn with_list(
         .relative()
         .flex_none()
         .child(button)
-        .when(open, |slot| {
-            slot.child(menus::popup_up_to(
+        .children(body.map(|body| {
+            menus::popup_up_to(
                 palette,
                 Anchor::TopRight,
                 (width, layout::TOP_BAR_CONTROL_HEIGHT + space::X6),
                 max_height,
-                menus::list(rows),
+                body,
                 cx,
-            ))
-        })
+            )
+        }))
         .into_any_element()
+}
+
+/// The round button of the top bar that opens a popup: dimmed and without a pointer while the
+/// engine is out of reach.
+fn popup_button(palette: &'static Palette, key: &'static str, connected: bool) -> Stateful<Div> {
+    top_bar_button(
+        palette,
+        radius::PILL,
+        elevation::PILL,
+        layout::TOP_BAR_CONTROL_HEIGHT,
+    )
+    .id(key)
+    .when(!connected, |button| {
+        button.opacity(pane_interior::DISABLED_OPACITY)
+    })
+    .when(connected, |button| button.cursor_pointer())
 }
 
 /// The strip of tabs and the workspaces whose tabs are not wholly in view.

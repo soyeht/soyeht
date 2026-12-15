@@ -14,9 +14,10 @@ use soyeht_client::{
 pub struct InboxDraft {
     pub search: Entity<ComposerField>,
     pub filter: Filter,
-    /// The place in the shown rows of the chosen one.
-    pub chosen: usize,
-    /// What the search held when the choice was last placed, so that typing starts it over.
+    /// The pane of the chosen row; cleared when the query or the filter changes, which chooses
+    /// the first row (`needs_you::choice`).
+    chosen: Option<String>,
+    /// What the search held when the choice was last settled, to tell a change of the query.
     typed: String,
     /// Return or Tab asked to open the chosen row; the next frame has the window to do it with.
     open_requested: bool,
@@ -40,35 +41,41 @@ impl Workbench {
         self.inbox = Some(InboxDraft {
             search,
             filter: Filter::All,
-            chosen: 0,
+            chosen: None,
             typed: String::new(),
             open_requested: false,
         });
     }
 
-    /// The rows the open picker shows, for its filter and what is typed.
-    pub(crate) fn inbox_rows(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
+    /// The rows the open picker shows, for its filter and what is typed, and the pane of the
+    /// chosen one.
+    pub(crate) fn inbox_rows(&mut self, cx: &mut Context<Self>) -> (Vec<Row>, Option<String>) {
         let Some(draft) = self.inbox.as_mut() else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let query = draft.search.read(cx).draft().text().to_owned();
         if draft.typed != query {
             draft.typed.clone_from(&query);
-            draft.chosen = 0;
+            draft.chosen = None;
         }
         let rows = needs_you::shown(&self.state.needs_you_rows(), draft.filter, &query);
-        draft.chosen = draft.chosen.min(rows.len().saturating_sub(1));
-        rows
+        let chosen = Self::step_choice(&rows, draft.chosen.as_deref(), 0);
+        draft.chosen.clone_from(&chosen);
+        (rows, chosen)
+    }
+
+    fn step_choice(rows: &[Row], current: Option<&str>, step: isize) -> Option<String> {
+        let ids: Vec<&str> = rows.iter().map(|row| row.pane_id.as_str()).collect();
+        needs_you::choice(&ids, current, step).map(str::to_owned)
     }
 
     /// Up and Down move the choice, Return and Tab open it.
     fn complete_inbox(&mut self, key: Completion, cx: &mut Context<Self>) {
-        let rows = self.inbox_rows(cx);
         match key {
             Completion::Step(by) => {
+                let (rows, chosen) = self.inbox_rows(cx);
                 if let Some(draft) = self.inbox.as_mut() {
-                    let last = rows.len().saturating_sub(1) as isize;
-                    draft.chosen = (draft.chosen as isize + by).clamp(0, last) as usize;
+                    draft.chosen = Self::step_choice(&rows, chosen.as_deref(), by);
                 }
             }
             Completion::Accept => {
@@ -89,7 +96,7 @@ impl Workbench {
     pub(crate) fn choose_inbox_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         if let Some(draft) = self.inbox.as_mut() {
             draft.filter = filter;
-            draft.chosen = 0;
+            draft.chosen = None;
         }
         cx.notify();
     }
@@ -104,10 +111,8 @@ impl Workbench {
         if !requested {
             return;
         }
-        let rows = self.inbox_rows(cx);
-        let chosen = self.inbox.as_ref().map_or(0, |draft| draft.chosen);
-        if let Some(row) = rows.get(chosen) {
-            self.open_inbox_row(&row.pane_id.clone(), window, cx);
+        if let (_, Some(pane_id)) = self.inbox_rows(cx) {
+            self.open_inbox_row(&pane_id, window, cx);
         }
     }
 

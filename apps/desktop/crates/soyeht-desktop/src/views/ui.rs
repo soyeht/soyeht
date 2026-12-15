@@ -185,13 +185,18 @@ pub fn waiting_badge(count: usize, palette: &Palette) -> Div {
         .child(count.to_string())
 }
 
-/// The dot that says an agent is working: the accent, seven points wide.
-pub fn working_dot(palette: &Palette) -> Div {
+/// A dot of `color`, seven points wide: the mark of a state.
+pub fn dot(color: u32) -> Div {
     div()
         .flex_none()
         .size(px(space::X7))
         .rounded_full()
-        .bg(rgb(palette.accent))
+        .bg(rgb(color))
+}
+
+/// The dot that says an agent is working: the accent.
+pub fn working_dot(palette: &Palette) -> Div {
+    dot(palette.accent)
 }
 
 /// A line of small mono type in the muted ink that is cut short when it does not fit: a status,
