@@ -410,51 +410,47 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// The rows of the "..." menu: the controls a header leaves out of its own buttons.
+    /// The rows of the "..." menu: the controls a header leaves out of its own buttons. A row
+    /// closes the menu, then does what its action says.
     fn more_list(&mut self, pane: &Pane, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
+        let pane_id = pane.pane_id.clone();
+        let mut row =
+            |action: Action, key: &str, act: Box<dyn Fn(&mut Self, &mut Context<Self>)>| {
+                menus::on_pick(
+                    menus::item(
+                        palette,
+                        &format!("more-{key}-{pane_id}"),
+                        action.title(),
+                        false,
+                    ),
+                    cx,
+                    move |this, cx| {
+                        this.close_menu(cx);
+                        act(this, cx);
+                    },
+                )
+            };
         let mut rows = Vec::new();
         if pane.mode == PaneMode::Agent {
             let loop_menu = Menu::Loop(pane.pane_id.clone());
-            rows.push(menus::on_pick(
-                menus::item(
-                    palette,
-                    &format!("more-loop-{}", pane.pane_id),
-                    Action::Loop.title(),
-                    false,
-                ),
-                cx,
-                move |this, cx| {
-                    this.close_menu(cx);
-                    this.toggle_menu(loop_menu.clone(), cx);
-                },
+            rows.push(row(
+                Action::Loop,
+                "loop",
+                Box::new(move |this, cx| this.toggle_menu(loop_menu.clone(), cx)),
             ));
         }
         let split = pane.pane_id.clone();
-        rows.push(menus::on_pick(
-            menus::item(
-                palette,
-                &format!("more-rows-{}", pane.pane_id),
-                Action::SplitRows.title(),
-                false,
-            ),
-            cx,
-            move |this, cx| {
-                this.close_menu(cx);
+        rows.push(row(
+            Action::SplitRows,
+            "rows",
+            Box::new(move |this, cx| {
                 this.split_pane(&split, WorkspacePaneLayoutAxis::Vertical, cx);
-            },
+            }),
         ));
-        rows.push(menus::on_pick(
-            menus::item(
-                palette,
-                &format!("more-tasks-{}", pane.pane_id),
-                Action::Tasks.title(),
-                false,
-            ),
-            cx,
-            |this, cx| {
-                this.close_menu(cx);
-                this.open_tasks(cx);
-            },
+        rows.push(row(
+            Action::Tasks,
+            "tasks",
+            Box::new(|this, cx| this.open_tasks(cx)),
         ));
         menus::list(rows)
     }

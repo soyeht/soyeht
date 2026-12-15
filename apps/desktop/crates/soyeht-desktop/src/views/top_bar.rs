@@ -24,7 +24,10 @@ use gpui::{
     ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
     Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::{Connection, avatar_settings::face_file};
+use soyeht_client::{
+    Connection,
+    avatar_settings::{face_file, initial},
+};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -393,11 +396,7 @@ impl Workbench {
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(type_scale::CONTROL))
                 .text_color(rgb(palette.secondary))
-                .child(
-                    name.chars()
-                        .next()
-                        .map_or(String::new(), |c| c.to_uppercase().collect()),
-                )
+                .child(initial(name))
                 .into_any_element(),
         }
     }
