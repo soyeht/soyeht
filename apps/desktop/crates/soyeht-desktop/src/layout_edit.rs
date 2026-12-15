@@ -142,7 +142,7 @@ impl Workbench {
     }
 
     /// The selected workspace and the arrangement of all its panes on screen.
-    fn arrangement(&self) -> Option<(String, Node)> {
+    pub(crate) fn arrangement(&self) -> Option<(String, Node)> {
         let workspace_id = self.workspace_id()?;
         let tree = self.state.layout(&workspace_id, |_| true)?;
         Some((workspace_id, tree))
