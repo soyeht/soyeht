@@ -87,7 +87,7 @@ impl Workbench {
             .map(|actions| account_section(&pane_id, &actions, palette, cx));
 
         column()
-            .w(px(menu::POPOVER_WIDTH - 2.0 * menu::PADDING))
+            .w(px(layout::SWITCH_POPOVER_WIDTH - 2.0 * menu::PADDING))
             .gap(px(space::X12))
             .child(header(palette))
             .child(

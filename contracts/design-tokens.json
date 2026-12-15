@@ -368,7 +368,7 @@
     "needsYouPickerWidth": 560,
     "needsYouRowHeight": 48,
     "needsYouListMaximumHeight": 336,
-    "switchPopoverWidth": 448,
+    "switchPopoverWidth": 380,
     "harnessPickerWidth": 420,
     "harnessListHeight": 260,
     "searchFieldHeight": 32,
@@ -485,7 +485,11 @@
     "sheetOffset": 16,
     "sheetBlur": 48,
     "sheetOpacity": 0.28,
-    "scrimOpacity": 0.24
+    "scrimOpacity": 0.24,
+    "darkAmbientOpacity": 0.3,
+    "darkMenuOpacity": 0.5,
+    "darkSheetOpacity": 0.6,
+    "darkScrimOpacity": 0.5
   },
   "menu": {
     "rowHeight": 32,
@@ -495,14 +499,14 @@
     "rowRadius": 8,
     "minWidth": 220,
     "maxWidth": 320,
-    "popoverWidth": 380,
     "iconSize": 16,
     "checkSize": 16,
     "chevronSize": 14
   },
   "control": {
     "height": 32,
-    "radius": 8
+    "radius": 8,
+    "focusWidth": 1.5
   },
   "sheet": {
     "width": 560,

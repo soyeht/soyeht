@@ -3,13 +3,14 @@
 
 use super::{
     cards::Role,
+    form_fields::single_line,
     preferences::{flat_row, hairline_button, page},
     sheet::role_button,
     ui::{OwnPress, Typeface, column, id, row, ui_text},
 };
 use crate::{
-    composer_field::{ComposerField, focus_on_press},
-    theme::{Palette, layout, pane_interior, radius, space, type_scale},
+    composer_field::ComposerField,
+    theme::{Palette, pane_interior, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -223,7 +224,7 @@ pub(super) fn form_buttons(
 /// What a button of a form does to the window.
 pub(super) type WorkbenchAct = fn(&mut Workbench, &mut Context<Workbench>);
 
-/// A well that holds one text field, with `hint` while it is empty.
+/// A box that holds one text field, with `hint` while it is empty.
 pub(super) fn well_field(
     field: Entity<ComposerField>,
     hint: &str,
@@ -231,19 +232,5 @@ pub(super) fn well_field(
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
     field.update(cx, |field, _| field.style(palette, hint));
-    focus_on_press(
-        div()
-            .w_full()
-            .min_h(px(layout::SEARCH_FIELD_HEIGHT))
-            .flex()
-            .items_center()
-            .px(px(space::X10))
-            .py(px(space::X6))
-            .rounded(px(radius::COMPACT))
-            .bg(rgb(palette.well))
-            .text_size(px(type_scale::CONTROL)),
-        &field,
-    )
-    .child(div().flex_1().min_w_0().child(field))
-    .into_any_element()
+    single_line(palette, &field, cx).w_full().into_any_element()
 }

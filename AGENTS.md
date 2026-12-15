@@ -461,9 +461,12 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   have a fixed height, hover is the `hover` fill and the chosen row has one signal, a check; one
   ink-filled primary button per surface, the others hairline; section headers are sentence case in
   `secondary`; menus and sheets speak Inter. Neumorphic surfaces are only those that rest on the
-  window: the pane shell and the active rail item. `check_floating_surfaces.py` rejects `neo::raised`,
-  `neo::well`, `raised_chip` and `field_well` in the files of a floating surface; its `ALLOWED` list
-  names the files not moved over yet and shrinks to empty.
+  window: the pane shell, the top bar and the active rail item. `check_floating_surfaces.py` reads
+  every file of the desktop's `views/` and rejects `neo::raised`, `neo::well`, `raised_chip` and
+  `field_well` in it, so a new popover file is covered the day it is added; its `ALLOWED` list names
+  the few files of a resting surface, each with its reason. A focused field has a 1.5 px `accent`
+  border (`control.focusWidth`); the shadows and the scrim have a stronger variant for dark palettes
+  (`floating.dark*`).
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).

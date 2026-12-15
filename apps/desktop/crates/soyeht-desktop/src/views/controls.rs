@@ -7,22 +7,40 @@ use crate::{
     theme::{Palette, control, desktop, menu, space, type_scale},
 };
 use gpui::{
-    Div, ElementId, InteractiveElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px, rgb,
+    AbsoluteLength, App, Div, ElementId, Focusable, InteractiveElement, ParentElement,
+    SharedString, StyleRefinement, Styled, div, prelude::FluentBuilder, px, rgb,
 };
 
 /// The box of a text field, a search field and a select: `canvas` under a 1 px hairline, as tall as
 /// a control and rounded as one, with nothing raised or inset. A press anywhere in it gives `field`
-/// the keyboard, whatever the text inside is tall. The caller pads it and says what it holds.
+/// the keyboard, whatever the text inside is tall. While `field` has the keyboard its border is
+/// `control::FOCUS_WIDTH` of `accent` and nothing else changes. The caller pads it and says what it
+/// holds.
 pub fn field_box(
     palette: &Palette,
     field: &gpui::Entity<crate::composer_field::ComposerField>,
     height: f32,
+    cx: &App,
 ) -> Div {
+    let accent = palette.accent;
     crate::composer_field::focus_on_press(
-        control_box(palette).h(px(height)).overflow_hidden(),
+        control_box(palette)
+            .h(px(height))
+            .overflow_hidden()
+            .track_focus(&field.focus_handle(cx))
+            .focus(move |style| focus_ring(style, accent)),
         field,
     )
+}
+
+/// The border of a field that has the keyboard: wider, and the accent.
+fn focus_ring(mut style: StyleRefinement, accent: u32) -> StyleRefinement {
+    let width = Some(AbsoluteLength::from(px(control::FOCUS_WIDTH)));
+    style.border_widths.top = width;
+    style.border_widths.right = width;
+    style.border_widths.bottom = width;
+    style.border_widths.left = width;
+    style.border_color(rgb(accent))
 }
 
 /// A line of a field's box: its content centered, the padding of a field, the face of a field's text.

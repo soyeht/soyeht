@@ -14,7 +14,7 @@ use crate::{
         ui::{close_button, select_box, switch},
     },
 };
-use gpui::Entity;
+use gpui::{App, Entity};
 use soyeht_client::tasks;
 use soyeht_protocol::TaskPriority;
 
@@ -87,7 +87,7 @@ impl Workbench {
                 .mx_auto()
                 .w(px(layout::NEW_TASK_SHEET_WIDTH))
                 .child(sheet_header(palette, cx))
-                .child(fields_section(palette, &fields))
+                .child(fields_section(palette, &fields, cx))
                 .child(
                     column()
                         .gap(px(space::X8))
@@ -343,6 +343,7 @@ fn fields_section(
         Entity<ComposerField>,
         Entity<ComposerField>,
     ),
+    cx: &App,
 ) -> Div {
     column()
         .gap(px(space::X14))
@@ -350,19 +351,19 @@ fn fields_section(
             column()
                 .gap(px(space::X8))
                 .child(label(palette, "TITLE \u{b7} REQUIRED"))
-                .child(single_line(palette, &fields.0)),
+                .child(single_line(palette, &fields.0, cx)),
         )
         .child(editor(
             palette,
             "DESCRIPTION \u{b7} REQUIRED",
-            &fields.1,
-            layout::TASK_EDITOR_HEIGHT,
+            (&fields.1, layout::TASK_EDITOR_HEIGHT),
+            cx,
         ))
         .child(editor(
             palette,
             "MUST NOT CHANGE \u{b7} REQUIRED",
-            &fields.2,
-            layout::TASK_EDITOR_HEIGHT,
+            (&fields.2, layout::TASK_EDITOR_HEIGHT),
+            cx,
         ))
 }
 

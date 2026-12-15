@@ -453,7 +453,7 @@ object Layout {
     const val needsYouPickerWidth: Float = 560.0f
     const val needsYouRowHeight: Float = 48.0f
     const val needsYouListMaximumHeight: Float = 336.0f
-    const val switchPopoverWidth: Float = 448.0f
+    const val switchPopoverWidth: Float = 380.0f
     const val harnessPickerWidth: Float = 420.0f
     const val harnessListHeight: Float = 260.0f
     const val searchFieldHeight: Float = 32.0f
@@ -577,6 +577,10 @@ object Floating {
     const val sheetBlur: Float = 48.0f
     const val sheetOpacity: Float = 0.28f
     const val scrimOpacity: Float = 0.24f
+    const val darkAmbientOpacity: Float = 0.3f
+    const val darkMenuOpacity: Float = 0.5f
+    const val darkSheetOpacity: Float = 0.6f
+    const val darkScrimOpacity: Float = 0.5f
 }
 
 object Menu {
@@ -587,7 +591,6 @@ object Menu {
     const val rowRadius: Float = 8.0f
     const val minWidth: Float = 220.0f
     const val maxWidth: Float = 320.0f
-    const val popoverWidth: Float = 380.0f
     const val iconSize: Float = 16.0f
     const val checkSize: Float = 16.0f
     const val chevronSize: Float = 14.0f
@@ -596,6 +599,7 @@ object Menu {
 object Control {
     const val height: Float = 32.0f
     const val radius: Float = 8.0f
+    const val focusWidth: Float = 1.5f
 }
 
 object Sheet {

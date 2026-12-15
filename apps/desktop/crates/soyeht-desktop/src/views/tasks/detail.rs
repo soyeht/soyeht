@@ -1,6 +1,6 @@
 //! The detail of a task: a panel at the side of the surface with what the engine knows of it.
 
-use super::chips::{capsule, owner_chip, priority_chip, role_color, state_chip, well_card};
+use super::chips::{capsule, flat_block, owner_chip, priority_chip, role_color, state_chip};
 use crate::{
     neo::{self, Float},
     theme::{Palette, desktop, layout, radius, space, type_scale},
@@ -31,7 +31,7 @@ fn text_block(text: impl Into<SharedString>, color: u32) -> Div {
 
 /// A list of declarations in a well, or "None declared."
 fn declarations(palette: &Palette, title: &str, values: Vec<String>) -> Div {
-    well_card(palette)
+    flat_block(palette)
         .flex()
         .flex_col()
         .gap(px(space::X5))
@@ -126,7 +126,7 @@ impl Workbench {
             .child(group(
                 palette,
                 "Must not change",
-                well_card(palette).child(text_block(task.must_not_change.clone(), palette.ink)),
+                flat_block(palette).child(text_block(task.must_not_change.clone(), palette.ink)),
             ))
             .children(task.how_to_verify.as_ref().map(|how| {
                 group(

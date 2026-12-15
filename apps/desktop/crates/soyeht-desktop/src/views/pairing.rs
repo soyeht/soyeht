@@ -5,9 +5,10 @@
 
 use super::{
     cards::{Role, button},
+    form_fields::single_line,
     places::{
-        entry_mark, entry_words, field_line, make_pill, place_card, place_heading, place_page,
-        scrolling_list, well_card,
+        entry_mark, entry_words, flat_block, make_pill, place_card, place_heading, place_page,
+        scrolling_list,
     },
     prelude::*,
     sheet,
@@ -257,7 +258,7 @@ fn notice_card(
     if added.is_empty() && failure.is_none() {
         return None;
     }
-    let mut card = well_card(palette);
+    let mut card = flat_block(palette);
     if !added.is_empty() {
         card = card
             .child(ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING).child(copy::NOTICE_TITLE));
@@ -304,7 +305,7 @@ fn revoke_question(
     if asked.is_none() && failure.is_none() {
         return None;
     }
-    let mut card = well_card(palette);
+    let mut card = flat_block(palette);
     if let Some(name) = asked {
         let open_panes = match &panes {
             DevicePanes::Listed(panes) => panes.clone(),
@@ -431,7 +432,7 @@ fn tailnet_notice(
 ) -> Option<AnyElement> {
     shown.map(|(change, enabled)| {
         let seen = change.name.as_deref().map(copy::tailnet_seen);
-        well_card(palette)
+        flat_block(palette)
             .child(warning(palette, copy::TAILNET_CHANGED))
             .children(seen.map(|seen| caption(palette).child(seen)))
             .child(action(
@@ -540,7 +541,7 @@ fn request_card(
             .child(SharedString::from(code.clone()))
     });
     let mut card =
-        well_card(palette)
+        flat_block(palette)
             .child(ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING).child(
                 copy::allow_question(&request.device_name, request.kind.as_ref()),
             ))
@@ -569,7 +570,7 @@ fn request_card(
         field.update(cx, |field, _| field.style(palette, copy::CODE_PLACEHOLDER));
         card = card
             .child(caption(palette).child(copy::TYPE_THE_CODE))
-            .child(field_line(field, palette));
+            .child(single_line(palette, &field, cx));
     }
     let allow_id = id.clone();
     let buttons = row()

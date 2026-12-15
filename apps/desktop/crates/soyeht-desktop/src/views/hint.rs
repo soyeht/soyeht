@@ -19,7 +19,7 @@ struct Hint {
 
 impl Render for Hint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        neo::floating(self.palette, Float::Menu, radius::COMPACT)
+        neo::floating(self.palette, Float::Menu, radius::CONTROL)
             .relative()
             .child(super::overlay::footprint())
             .max_w(px(desktop::TOOLTIP_MAX_WIDTH))

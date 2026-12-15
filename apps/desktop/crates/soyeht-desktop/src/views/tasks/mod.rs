@@ -8,7 +8,7 @@ mod detail;
 mod list;
 mod new_task;
 
-use self::chips::well_card;
+use self::chips::flat_block;
 use crate::{
     neo::{self, Float},
     popup_fit,
@@ -321,7 +321,7 @@ impl Workbench {
             .iter()
             .map(|item| {
                 let pane_id = item.pane_id.clone();
-                well_card(palette)
+                flat_block(palette)
                     .flex()
                     .flex_col()
                     .gap(px(space::X8))

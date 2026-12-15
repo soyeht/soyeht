@@ -7,7 +7,7 @@ use crate::{
     composer_field::ComposerField,
     theme::{Palette, control, space, type_scale},
 };
-use gpui::{Div, Entity, ParentElement, Styled, div, px, rgb};
+use gpui::{App, Div, Entity, ParentElement, Styled, div, px, rgb};
 
 /// The small secondary heading over a field or a group of a form, in sentence case.
 pub fn label(palette: &Palette, text: &str) -> Div {
@@ -18,12 +18,17 @@ pub fn label(palette: &Palette, text: &str) -> Div {
 }
 
 /// A text area in a box, under its label.
-pub fn editor(palette: &Palette, title: &str, field: &Entity<ComposerField>, height: f32) -> Div {
+pub fn editor(
+    palette: &Palette,
+    title: &str,
+    (field, height): (&Entity<ComposerField>, f32),
+    cx: &App,
+) -> Div {
     column()
         .gap(px(space::X6))
         .child(label(palette, title))
         .child(
-            field_box(palette, field, height)
+            field_box(palette, field, height, cx)
                 .px(px(space::X12))
                 .py(px(space::X10))
                 .ui_medium(type_scale::CAPTION)
@@ -32,8 +37,8 @@ pub fn editor(palette: &Palette, title: &str, field: &Entity<ComposerField>, hei
 }
 
 /// A one-line field as tall as a control.
-pub fn single_line(palette: &Palette, field: &Entity<ComposerField>) -> Div {
-    field_box(palette, field, control::HEIGHT)
+pub fn single_line(palette: &Palette, field: &Entity<ComposerField>, cx: &App) -> Div {
+    field_box(palette, field, control::HEIGHT, cx)
         .px(px(space::X10))
         .flex()
         .items_center()

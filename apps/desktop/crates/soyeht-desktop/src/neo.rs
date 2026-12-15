@@ -133,15 +133,22 @@ pub enum Float {
 /// than the face (every light palette), the palette's own `well` where it is not (a dark
 /// palette's ink is a light text colour, and a light shadow would read as a glow).
 pub fn cast_color(palette: &Palette) -> u32 {
+    if is_dark(palette) {
+        palette.well
+    } else {
+        palette.ink
+    }
+}
+
+/// Whether the palette is dark: its ink is lighter than its face. A shadow of the palette's own
+/// `well` lifts a dark surface less than an ink one lifts a light one, so the floating opacities
+/// have a stronger variant for it (`floating::DARK_*`).
+fn is_dark(palette: &Palette) -> bool {
     let luminance = |color: u32| {
         let channel = |shift: u32| f32::from(((color >> shift) & 0xFF) as u8);
         0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     };
-    if luminance(palette.ink) < luminance(palette.face) {
-        palette.ink
-    } else {
-        palette.well
-    }
+    luminance(palette.ink) >= luminance(palette.face)
 }
 
 /// An ink shadow straight down: `blur` is the design tool's blur, twice GPUI's sigma.
@@ -157,23 +164,39 @@ fn cast_shadow(color: u32, opacity: f32, offset: f32, blur: f32) -> BoxShadow {
 
 /// The two shadows of a floating surface: a tight ambient one and a soft key one below it.
 fn floating_shadows(palette: &Palette, kind: Float) -> Vec<BoxShadow> {
-    let (offset, blur, opacity) = match kind {
-        Float::Menu => (
+    let dark = is_dark(palette);
+    let (offset, blur, opacity) = match (kind, dark) {
+        (Float::Menu, false) => (
             floating::MENU_OFFSET,
             floating::MENU_BLUR,
             floating::MENU_OPACITY,
         ),
-        Float::Sheet => (
+        (Float::Menu, true) => (
+            floating::MENU_OFFSET,
+            floating::MENU_BLUR,
+            floating::DARK_MENU_OPACITY,
+        ),
+        (Float::Sheet, false) => (
             floating::SHEET_OFFSET,
             floating::SHEET_BLUR,
             floating::SHEET_OPACITY,
         ),
+        (Float::Sheet, true) => (
+            floating::SHEET_OFFSET,
+            floating::SHEET_BLUR,
+            floating::DARK_SHEET_OPACITY,
+        ),
+    };
+    let ambient = if dark {
+        floating::DARK_AMBIENT_OPACITY
+    } else {
+        floating::AMBIENT_OPACITY
     };
     let color = cast_color(palette);
     vec![
         cast_shadow(
             color,
-            floating::AMBIENT_OPACITY,
+            ambient,
             floating::AMBIENT_OFFSET,
             floating::AMBIENT_BLUR,
         ),
@@ -192,9 +215,14 @@ pub fn floating(palette: &Palette, kind: Float, radius: f32) -> Div {
         .shadow(floating_shadows(palette, kind))
 }
 
-/// The scrim behind a sheet: the cast colour over the whole window.
+/// The scrim behind a sheet: the cast colour over the whole window, stronger on a dark palette.
 pub fn scrim(palette: &Palette) -> Hsla {
-    Hsla::from(rgb(cast_color(palette))).opacity(floating::SCRIM_OPACITY)
+    let opacity = if is_dark(palette) {
+        floating::DARK_SCRIM_OPACITY
+    } else {
+        floating::SCRIM_OPACITY
+    };
+    Hsla::from(rgb(cast_color(palette))).opacity(opacity)
 }
 
 #[cfg(test)]
@@ -233,7 +261,7 @@ mod tests {
                     assert_eq!(shadow.offset.x, px(0.0));
                     assert!(shadow.offset.y > px(0.0));
                     assert!(!shadow.inset);
-                    assert!(shadow.color.a < 0.5);
+                    assert!(shadow.color.a <= floating::DARK_SHEET_OPACITY);
                 }
             }
         }
@@ -254,6 +282,19 @@ mod tests {
                 luminance(cast_color(palette)) < luminance(palette.face),
                 "{}",
                 theme.display_name()
+            );
+        }
+    }
+
+    #[test]
+    fn a_dark_palette_casts_and_dims_more_than_a_light_one() {
+        let dark = ThemeName::NeoDeepHarbor.palette();
+        let light = ThemeName::DEFAULT.palette();
+        assert!(is_dark(dark) && !is_dark(light));
+        assert!(scrim(dark).a > scrim(light).a);
+        for kind in [Float::Menu, Float::Sheet] {
+            assert!(
+                floating_shadows(dark, kind)[1].color.a > floating_shadows(light, kind)[1].color.a
             );
         }
     }

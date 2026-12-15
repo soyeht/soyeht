@@ -267,7 +267,7 @@ pub fn command(
     shortcut: impl Into<SharedString>,
     enabled: bool,
 ) -> Stateful<Div> {
-    row_frame(palette, key, (menu::ROW_HEIGHT, false, enabled))
+    row_frame(palette, key, (menu::ROW_HEIGHT_COMMAND, false, enabled))
         .child(label_cell(label.into()))
         .child(
             div()

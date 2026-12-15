@@ -71,14 +71,17 @@ ADDED_AFTER_GENERATION = {
 }
 # Floating surfaces (proposal C, ADR 0191): the menu, popover, tooltip, sheet and Preferences share one
 # flat look. Their shadows, sizes and rows are new, so the contract is their only source.
+# `layout.switchPopoverWidth` was 448 on the Mac; the spec's width for a form popover is 380.
+ADDED_AFTER_GENERATION |= {("layout", "switchPopoverWidth")}
 ADDED_AFTER_GENERATION |= {
     (section, key)
     for section, keys in {
         "floating": "ambientOffset ambientBlur ambientOpacity menuOffset menuBlur menuOpacity "
-        "sheetOffset sheetBlur sheetOpacity scrimOpacity",
+        "sheetOffset sheetBlur sheetOpacity scrimOpacity darkAmbientOpacity darkMenuOpacity "
+        "darkSheetOpacity darkScrimOpacity",
         "menu": "rowHeight rowHeightDetail rowHeightCommand padding rowRadius minWidth maxWidth "
-        "popoverWidth iconSize checkSize chevronSize",
-        "control": "height radius",
+        "iconSize checkSize chevronSize",
+        "control": "height radius focusWidth",
         "sheet": "width rowHeight closeSize",
         "preferences": "width height sidebarWidth",
     }.items()
@@ -569,12 +572,6 @@ INLINE_LITERALS = [
         ".frame(width: {}).foregroundStyle(MacTheme.ink) .neoRaised(radius: MacTheme.Radius.card",
         "layout",
         "loopPanelWidth",
-    ),
-    (
-        MAC + "WorkspaceWindow.swift",
-        ".frame(width: {}) .background(MacTheme.face) .onAppear {{ client.refreshHarnesses(rescan: false)",
-        "layout",
-        "switchPopoverWidth",
     ),
     (
         MAC + "AgentHarnessPicker.swift",

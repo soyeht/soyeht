@@ -43,7 +43,7 @@ impl Workbench {
             .child(self.loop_header(&pane_id, &form, &role, palette, cx))
             .child(heading(palette, loops::PROMPT_HEADING))
             .child(
-                field_box(palette, &prompt, desktop::LOOP_PROMPT_HEIGHT)
+                field_box(palette, &prompt, desktop::LOOP_PROMPT_HEIGHT, cx)
                     .p(px(space::X10))
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(type_scale::CAPTION))

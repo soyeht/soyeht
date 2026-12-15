@@ -292,7 +292,7 @@ public enum DesignTokens {
     public static let needsYouPickerWidth: CGFloat = 560
     public static let needsYouRowHeight: CGFloat = 48
     public static let needsYouListMaximumHeight: CGFloat = 336
-    public static let switchPopoverWidth: CGFloat = 448
+    public static let switchPopoverWidth: CGFloat = 380
     public static let harnessPickerWidth: CGFloat = 420
     public static let harnessListHeight: CGFloat = 260
     public static let searchFieldHeight: CGFloat = 32
@@ -416,6 +416,10 @@ public enum DesignTokens {
     public static let sheetBlur: CGFloat = 48
     public static let sheetOpacity: CGFloat = 0.28
     public static let scrimOpacity: CGFloat = 0.24
+    public static let darkAmbientOpacity: CGFloat = 0.3
+    public static let darkMenuOpacity: CGFloat = 0.5
+    public static let darkSheetOpacity: CGFloat = 0.6
+    public static let darkScrimOpacity: CGFloat = 0.5
   }
 
   public enum Menu {
@@ -426,7 +430,6 @@ public enum DesignTokens {
     public static let rowRadius: CGFloat = 8
     public static let minWidth: CGFloat = 220
     public static let maxWidth: CGFloat = 320
-    public static let popoverWidth: CGFloat = 380
     public static let iconSize: CGFloat = 16
     public static let checkSize: CGFloat = 16
     public static let chevronSize: CGFloat = 14
@@ -435,6 +438,7 @@ public enum DesignTokens {
   public enum Control {
     public static let height: CGFloat = 32
     public static let radius: CGFloat = 8
+    public static let focusWidth: CGFloat = 1.5
   }
 
   public enum Sheet {

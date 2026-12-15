@@ -450,7 +450,7 @@ pub mod layout {
     pub const NEEDS_YOU_PICKER_WIDTH: f32 = 560.0;
     pub const NEEDS_YOU_ROW_HEIGHT: f32 = 48.0;
     pub const NEEDS_YOU_LIST_MAXIMUM_HEIGHT: f32 = 336.0;
-    pub const SWITCH_POPOVER_WIDTH: f32 = 448.0;
+    pub const SWITCH_POPOVER_WIDTH: f32 = 380.0;
     pub const HARNESS_PICKER_WIDTH: f32 = 420.0;
     pub const HARNESS_LIST_HEIGHT: f32 = 260.0;
     pub const SEARCH_FIELD_HEIGHT: f32 = 32.0;
@@ -568,6 +568,10 @@ pub mod floating {
     pub const SHEET_BLUR: f32 = 48.0;
     pub const SHEET_OPACITY: f32 = 0.28;
     pub const SCRIM_OPACITY: f32 = 0.24;
+    pub const DARK_AMBIENT_OPACITY: f32 = 0.3;
+    pub const DARK_MENU_OPACITY: f32 = 0.5;
+    pub const DARK_SHEET_OPACITY: f32 = 0.6;
+    pub const DARK_SCRIM_OPACITY: f32 = 0.5;
 }
 pub mod menu {
     pub const ROW_HEIGHT: f32 = 32.0;
@@ -577,7 +581,6 @@ pub mod menu {
     pub const ROW_RADIUS: f32 = 8.0;
     pub const MIN_WIDTH: f32 = 220.0;
     pub const MAX_WIDTH: f32 = 320.0;
-    pub const POPOVER_WIDTH: f32 = 380.0;
     pub const ICON_SIZE: f32 = 16.0;
     pub const CHECK_SIZE: f32 = 16.0;
     pub const CHEVRON_SIZE: f32 = 14.0;
@@ -585,6 +588,7 @@ pub mod menu {
 pub mod control {
     pub const HEIGHT: f32 = 32.0;
     pub const RADIUS: f32 = 8.0;
+    pub const FOCUS_WIDTH: f32 = 1.5;
 }
 pub mod sheet {
     pub const WIDTH: f32 = 560.0;

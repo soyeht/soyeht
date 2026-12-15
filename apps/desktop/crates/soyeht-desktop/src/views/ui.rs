@@ -3,8 +3,8 @@
 pub use super::controls::{
     field_box, field_row, hairline_box, segment, segments_box, select_box, switch,
 };
-pub use super::hint::hint;
 use super::ground::Ground;
+pub use super::hint::hint;
 use crate::{
     assets::Icon,
     neo,
