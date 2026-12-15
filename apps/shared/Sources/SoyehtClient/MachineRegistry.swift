@@ -3,7 +3,7 @@ import Observation
 import SoyehtProtocol
 
 /// Why a machine could not be added.
-public enum MachineError: Error, Equatable {
+public enum MachineError: Error, Equatable, LocalizedError {
   /// The text is not a target of contract 22, section 4.2.
   case notATarget
   /// This build holds nothing that starts `ssh` (the iPhone and iPad app).
@@ -12,6 +12,17 @@ public enum MachineError: Error, Equatable {
   case pairingUnavailable
   /// The machine to pair with is an engine this window already reaches.
   case alreadyHere
+  /// A pairing succeeded and the machine could not be saved: the device was revoked at the machine,
+  /// or stays listed there (`Removal.stillListed`).
+  case notSaved(Removal)
+
+  public var errorDescription: String? {
+    switch self {
+    case .notSaved(let removal):
+      [ClientPolicy.machineNotSaved, removal.text].compactMap { $0 }.joined(separator: " ")
+    default: nil
+    }
+  }
 }
 
 /// Which engine a window shows: this computer's own, or a saved machine.

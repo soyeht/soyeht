@@ -33,14 +33,19 @@ extension MachineRegistry {
     let machine = SavedMachine(
       id: makeId(), name: name.isEmpty ? IncomingPairing.hostAndPort(link.address) : name,
       route: .paired, engineId: credential.engineId)
-    try vault.save(credential, machineId: machine.id)
-    guard let handle = makeHandle(machine) else {
-      try vault.forget(machineId: machine.id)
-      throw MachineError.pairingUnavailable
-    }
-    do { try append(handle) } catch {
-      try vault.forget(machineId: machine.id)
-      throw error
+    let handle: MachineHandle
+    do {
+      try vault.save(credential, machineId: machine.id)
+      guard let made = makeHandle(machine) else { throw MachineError.pairingUnavailable }
+      handle = made
+      try append(handle)
+    } catch {
+      // The machine cannot be kept, so the pairing is undone: this computer's device is revoked at
+      // the machine, and the person is told if it could not be (`machineNotSaved`).
+      do { try vault.forget(machineId: machine.id) } catch {
+        clientLogger.error("machine_credential_unforgotten")
+      }
+      throw MachineError.notSaved(await revokeUnsaved(credential))
     }
     closeSshRoutes(into: credential.engineId, except: machine.id)
     handle.client.start()
@@ -67,11 +72,32 @@ extension MachineRegistry {
       return .stillListed
     }
     guard let credential = saved else { return .stillListed }
+    return await revoke(credential, through: handle.client)
+  }
+
+  /// Revokes the device of a pairing that was not kept: it dials with the credential for no longer
+  /// than the probe, and an engine that cannot be reached leaves the device listed.
+  private func revokeUnsaved(_ credential: DeviceCredential) async -> Removal {
+    let client = EngineClient(credential: credential)
+    client.start()
+    defer { client.stop() }
+    var waited = Duration.zero
+    while !client.connected, waited < ReconnectBackoff.liveProbe.deadline {
+      do { try await Task.sleep(for: .milliseconds(20)) } catch { return .stillListed }
+      waited += .milliseconds(20)
+    }
+    return client.connected ? await revoke(credential, through: client) : .stillListed
+  }
+
+  /// `device.revoke` for this computer's own device, answered by `client`'s connection.
+  private func revoke(_ credential: DeviceCredential, through client: EngineClient) async
+    -> Removal
+  {
     let probe = ReconnectBackoff.liveProbe.deadline
     let params = DeviceRevokeParams(
       deviceId: credential.deviceId, idempotencyKey: UUID().uuidString)
     do {
-      _ = try await handle.client.request(
+      _ = try await client.request(
         .deviceRevoke, .encoded(params), timeoutSeconds: probe.seconds, lane: .priority)
       return .removed
     } catch ClientFailure.remote(let kind, _, _) {
