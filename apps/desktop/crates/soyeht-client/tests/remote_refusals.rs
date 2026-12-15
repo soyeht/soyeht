@@ -18,6 +18,10 @@ use std::{
 mod fake_engine;
 #[path = "support/fake_ssh.rs"]
 mod fake_ssh;
+#[path = "support/paired_engine.rs"]
+mod paired_engine;
+#[path = "support/mod.rs"]
+mod support;
 use fake_engine::{FakeEngine, listen, wait_for};
 use fake_ssh::bridge;
 
@@ -160,9 +164,32 @@ fn the_local_engine_that_refuses_the_same_is_not_told_as_another_machines() {
     engine.stop();
 }
 
+/// A folder for the packages of a test, with one package in it. Nothing here is the profile's.
+fn scratch_packages(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("soyeht-packages-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("local-face")).unwrap();
+    std::fs::write(root.join("local-face").join("manifest"), b"kept").unwrap();
+    root
+}
+
+/// Whether the package folder is still there after `wait`.
+fn survives(root: &std::path::Path, wait: Duration) -> bool {
+    let deadline = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < deadline {
+        if !root.join("local-face").exists() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    root.join("local-face").exists()
+}
+
 #[test]
 fn a_remote_engines_avatars_are_not_kept_here_and_cannot_prune_this_computers() {
     let (engine, inbox, mut remote, ssh) = remote("avatars");
+    let root = scratch_packages("remote");
+    engine.keep_avatar_packages_in(root.clone());
     let avatar: soyeht_protocol::Avatar = serde_json::from_value(json!({
         "avatarId": "face-1", "name": "Ana", "kind": "person", "sourceHash": "h",
         "createdAt": "2030-01-01T00:00:00Z", "updatedAt": "2030-01-01T00:00:00Z"
@@ -179,14 +206,77 @@ fn a_remote_engines_avatars_are_not_kept_here_and_cannot_prune_this_computers() 
     assert_eq!(report.avatar_id, "face-1");
     assert_eq!(report.outcome, PackageOutcome::Failed);
     // The list of the engine's avatars decides what is kept: this engine's list keeps none of
-    // this computer's, so it is not applied.
+    // this computer's, so it is not applied. The same engine cannot make this computer forget one.
     engine
         .send(Command::KeepAvatarPackages(Vec::new()))
         .unwrap();
     engine
-        .send(Command::ForgetAvatarPackage("face-1".to_owned()))
+        .send(Command::ForgetAvatarPackage("local-face".to_owned()))
         .unwrap();
     let next = nothing_but(&engine, &mut remote);
     assert_eq!(next["method"], method::PANE_CLOSE, "{next}");
+    assert!(
+        survives(&root, Duration::from_secs(1)),
+        "the package of this computer was removed"
+    );
+    finish(engine, remote, &ssh);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_same_commands_from_the_local_engine_do_prune_and_forget_which_is_what_the_guard_stops() {
+    // The control of the test above: the folder it watches is one these commands do remove.
+    let (listener, path) = listen("local-packages");
+    let (engine, inbox) = Engine::start_with(path.clone(), Autostart::Off);
+    let mut local = FakeEngine::accept(&listener);
+    local.complete(&inbox);
+    let root = scratch_packages("local");
+    engine.keep_avatar_packages_in(root.clone());
+    engine
+        .send(Command::KeepAvatarPackages(Vec::new()))
+        .unwrap();
+    assert!(!survives(&root, Duration::from_secs(10)));
+    engine.stop();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_paired_machine_is_refused_a_web_pane_too() {
+    let paired = paired_engine::paired_engine("mac");
+    let (engine, inbox) = Engine::start_device(paired.credential, "desktop", None);
+    wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
+    engine
+        .send(Command::OpenWeb {
+            workspace_id: "w1".to_owned(),
+            url: None,
+            incognito: false,
+            ticket: 3,
+        })
+        .unwrap();
+    wait_for(&inbox, |event| {
+        matches!(event, Event::OpenFailed { ticket: 3 })
+    });
+    assert_eq!(problem(&inbox), client_policy::MACHINE_NO_WEB_PANE);
+    engine.stop();
+}
+
+#[test]
+fn a_role_refusal_that_is_not_the_signed_apps_keeps_the_engines_own_words() {
+    let (engine, inbox, mut remote, ssh) = remote("other-role");
+    // A card moved by an agent is refused for the role with the engine's words, which say more
+    // than "decided in the signed app".
+    engine
+        .send(Command::ClosePane {
+            pane_id: "p1".to_owned(),
+        })
+        .unwrap();
+    let asked = remote.request();
+    remote.refuse(
+        &asked,
+        "forbidden_role",
+        error_code(&ErrorKind::ForbiddenRole),
+        "Only a person may move task cards",
+    );
+    assert_eq!(problem(&inbox), "Only a person may move task cards");
     finish(engine, remote, &ssh);
 }

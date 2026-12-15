@@ -466,9 +466,11 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
    address in a remote terminal or a remote agent's reply points at that machine. The client does
    not open it on its own computer; it says where the address is (`machineLocalAddress`).
    The rule is `machines::remote_own_address`, and its cases are `contracts/vectors/own-address.json`,
-   which every client passes: the host is read after the credentials and before the port, `localhost`
-   and `*.localhost`, `127.0.0.0/8`, `0.0.0.0`, `::1` and `::ffff:127.0.0.1` are the machine's own,
-   and a host that only looks like one (a path, a query, `notlocalhost`) is not.
+   which every client passes. The address is read the way a browser reads it (the WHATWG rules: short,
+   decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, `\` as `/`, the host after the last
+   `@`), and these hosts are the machine's own: `localhost` and `*.localhost`, `127.0.0.0/8`,
+   `0.0.0.0/8`, `169.254.0.0/16`, `::`, `::1`, `fe80::/10` and an IPv4 address of those carried in
+   IPv6. A tailnet address and any other address are another machine's.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
@@ -496,7 +498,9 @@ word alone the client does none of these:
 Where each is proved in the Rust client (`apps/desktop/crates/soyeht-client/tests/`): 1 by
 `ssh_route.rs` (and the paired route's own hello carries no `web_host`); a web pane command that the
 person gives a remote machine is refused with `machineNoWebPane` before it is sent, and a refusal for
-the role (`forbidden_role`) is shown as `machineSignedAppOnly`, both in `remote_refusals.rs`; the
+the role (`forbidden_role`) of a decision that is the signed app's (trusting a folder, pairing or
+revoking a device) is shown as `machineSignedAppOnly`, and any other role refusal keeps the engine's
+words, both in `remote_refusals.rs`; the
 avatar packages of this computer are kept for the local engine only (`remote_refusals.rs`: a remote
 engine's list of avatars cannot prune them); 2 for an address of the machine's own by
 `own-address.json`; 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
