@@ -455,6 +455,15 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
 - Pane interiors are flat. `paneShell()` is the only raised (neumorphic) surface.
   Inside a pane, use no shadows, no raised or inset modifiers, and palette roles
   only. `check_pane_interior.py` enforces this.
+- Floating surfaces (menus, popovers, tooltips, sheets, Preferences) are never neumorphic. They are
+  flat `face` with a 1 px hairline (`well`) and the `floating` shadow (`neo::floating`; tokens
+  `floating`, `menu`, `control`, `sheet`, `preferences`); inside them nothing is raised or inset. Rows
+  have a fixed height, hover is the `hover` fill and the chosen row has one signal, a check; one
+  ink-filled primary button per surface, the others hairline; section headers are sentence case in
+  `secondary`; menus and sheets speak Inter. Neumorphic surfaces are only those that rest on the
+  window: the pane shell and the active rail item. `check_floating_surfaces.py` rejects `neo::raised`,
+  `neo::well`, `raised_chip` and `field_well` in the files of a floating surface; its `ALLOWED` list
+  names the files not moved over yet and shrinks to empty.
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).
