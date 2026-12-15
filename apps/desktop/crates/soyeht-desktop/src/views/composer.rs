@@ -397,6 +397,8 @@ pub(super) fn round_frame(
     row()
         .id(id("composer", name))
         .size(px(composer::CONTROL_HEIGHT))
+        // Round whatever the row around it has room for.
+        .flex_none()
         .justify_center()
         .rounded_full()
         .cursor_pointer()

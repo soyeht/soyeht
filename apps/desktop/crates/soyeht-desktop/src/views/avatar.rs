@@ -13,14 +13,23 @@ use crate::{
     assets::Icon,
     avatar::pane::FaceSource,
     avatar_actions,
-    theme::{Palette, pane_interior, radius, type_scale},
+    theme::{Palette, composer, pane_interior, radius, type_scale},
     workbench::Workbench,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
+    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_voice::{Remedy, caption};
+
+/// The voice buttons in a row under the avatar: settings, reading aloud and talking.
+const VOICE_BUTTONS: f32 = 3.0;
+
+/// The width of the row of voice buttons: the avatar is not narrower, or they are squeezed.
+pub(super) fn controls_width() -> f32 {
+    VOICE_BUTTONS * composer::CONTROL_HEIGHT
+        + (VOICE_BUTTONS - 1.0) * pane_interior::COMPACT_SPACING
+}
 
 /// The button beside the caption that takes the person to the page that fixes what the caption says
 /// (the system's settings, or an official download): `Remedy`.
@@ -103,7 +112,13 @@ pub(super) fn avatar_dock(
                     }))
                     .children(caption_line),
             )
-            .children(remedy.map(|remedy| remedy_button(remedy, pane_id, palette, cx)))
+            .children(remedy.map(|remedy| {
+                div()
+                    .flex_none()
+                    .max_w(px(side))
+                    .overflow_hidden()
+                    .child(remedy_button(remedy, pane_id, palette, cx))
+            }))
     });
     let controls = voice_buttons(pane_id, (can_talk, voice_on, aloud), palette, cx);
     let gap = px(pane_interior::COMPACT_SPACING);
@@ -122,14 +137,7 @@ pub(super) fn avatar_dock(
             )
             .into_any_element()
     } else {
-        column()
-            .flex_none()
-            .w(px(side))
-            .gap(gap)
-            .child(stage)
-            .children(caption)
-            .child(controls)
-            .into_any_element()
+        under_column(side, stage, caption, controls).into_any_element()
     })
 }
 
@@ -144,52 +152,68 @@ fn voice_buttons(
     let button = |name: &str, glyph: Icon, lit: bool, tip: &'static str| {
         round_frame(&format!("{name}:{pane_id}"), glyph, lit, palette).tooltip(hint(tip, palette))
     };
-    row()
-        .gap(px(pane_interior::COMPACT_SPACING))
-        .justify_center()
-        .when(can_talk, |controls| {
-            controls
-                .child(
-                    button(
-                        "avatar-voice",
-                        Icon::Mic,
-                        voice_on,
-                        if voice_on {
-                            "End the voice conversation"
-                        } else {
-                            "Talk by voice"
-                        },
-                    )
-                    .on_click(acting::<ClickEvent>(
-                        cx,
-                        pane_id,
-                        avatar_actions::toggle_avatar_voice,
-                    )),
-                )
-                .child(
-                    button(
-                        "avatar-speak",
-                        if aloud { Icon::Volume } else { Icon::VolumeOff },
-                        aloud,
-                        "Read replies aloud",
-                    )
-                    .on_click(acting::<ClickEvent>(
-                        cx,
-                        pane_id,
-                        avatar_actions::toggle_read_aloud,
-                    )),
-                )
-        })
-        .child(
-            button("avatar-settings", Icon::Sliders, false, "Avatar settings").on_click(acting::<
-                ClickEvent,
-            >(
+    let mut buttons = Vec::new();
+    if can_talk {
+        let voice_tip = if voice_on {
+            "End the voice conversation"
+        } else {
+            "Talk by voice"
+        };
+        let aloud_glyph = if aloud { Icon::Volume } else { Icon::VolumeOff };
+        buttons.push(
+            button("avatar-voice", Icon::Mic, voice_on, voice_tip)
+                .on_click(acting::<ClickEvent>(
+                    cx,
+                    pane_id,
+                    avatar_actions::toggle_avatar_voice,
+                ))
+                .into_any_element(),
+        );
+        buttons.push(
+            button("avatar-speak", aloud_glyph, aloud, "Read replies aloud")
+                .on_click(acting::<ClickEvent>(
+                    cx,
+                    pane_id,
+                    avatar_actions::toggle_read_aloud,
+                ))
+                .into_any_element(),
+        );
+    }
+    buttons.push(
+        button("avatar-settings", Icon::Sliders, false, "Avatar settings")
+            .on_click(acting::<ClickEvent>(
                 cx,
                 pane_id,
                 avatar_actions::open_avatar_settings_of,
-            )),
-        )
-        .into_any_element()
+            ))
+            .into_any_element(),
+    );
+    voice_row(buttons).into_any_element()
+}
+
+/// The buttons side by side, in the middle of the width they have.
+pub(super) fn voice_row(buttons: Vec<AnyElement>) -> Div {
+    row()
+        .gap(px(pane_interior::COMPACT_SPACING))
+        .justify_center()
+        .children(buttons)
+}
+
+/// What is under the avatar when it has the room: the square, its line and its buttons, in a
+/// column as wide as the square.
+pub(super) fn under_column(
+    side: f32,
+    stage: impl IntoElement,
+    caption: Option<Div>,
+    controls: impl IntoElement,
+) -> Div {
+    column()
+        .flex_none()
+        .w(px(side))
+        .gap(px(pane_interior::COMPACT_SPACING))
+        .child(stage)
+        .children(caption)
+        .child(controls)
 }
 
 /// A line in the middle of the stage's place.

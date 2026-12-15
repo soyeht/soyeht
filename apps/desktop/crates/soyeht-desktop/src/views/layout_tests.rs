@@ -7,17 +7,22 @@
 //! a long transcript under a shell pane, is the one to add there when the two meet.
 
 use super::{
-    agent::{conversation_column, transcript_view, with_avatar},
+    agent::{avatar_needs, conversation_column, transcript_view, with_avatar},
+    avatar::{under_column, voice_row},
+    composer::round_frame,
     top_bar::{name_label, tab_titles},
     ui::{column, pane_card_shell, row},
 };
-use crate::theme::{Palette, ThemeName};
+use crate::{
+    assets::Icon,
+    theme::{Palette, ThemeName, composer},
+};
 use gpui::{
     AnyElement, AnyView, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, Render,
     ScrollHandle, Styled, TestAppContext, Window, canvas, div, point, px, size,
 };
 use soyeht_client::{
-    pane_header::{Dock, Needs, avatar_place},
+    pane_header::{Dock, avatar_place},
     transcript_rows::Rows,
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -164,20 +169,71 @@ fn an_agent_with_an_avatar_beside_a_long_transcript_stays_inside_its_pane() {
     }
 }
 
+/// The voice buttons under an avatar of `side` points, as the pane lays them out: the bounds of
+/// the column they stand in, and of each button.
+fn voice_buttons_under(side: f32) -> (Bounds<Pixels>, Vec<Bounds<Pixels>>) {
+    const NAMES: [&str; 3] = ["mic", "speak", "settings"];
+    let seen: Seen = Rc::default();
+    let palette = ThemeName::DEFAULT.palette();
+    let recorded = Rc::clone(&seen);
+    lay_out(900.0, 900.0, move || {
+        let buttons = NAMES
+            .iter()
+            .map(|name| {
+                round_frame(name, Icon::Mic, false, palette)
+                    .relative()
+                    .child(probe(name, &recorded))
+                    .into_any_element()
+            })
+            .collect();
+        let stage = div().size(px(side)).flex_none();
+        under_column(side, stage, None, voice_row(buttons))
+            .relative()
+            .child(probe("column", &recorded))
+            .into_any_element()
+    });
+    let seen = seen.borrow();
+    (
+        seen["column"],
+        NAMES.iter().map(|name| seen[name]).collect(),
+    )
+}
+
 #[test]
-fn the_avatar_the_rule_places_beside_the_conversation_leaves_it_its_width() {
-    let needs = Needs {
-        conversation_width: 330.0,
-        conversation_height: 217.0,
-        under: 52.0,
-        inset_x: 14.0,
-        inset_y: 12.0,
-        largest: 296.0,
-        smallest: 56.0,
-    };
-    // Two panes side by side on a 1440 window keep the avatar beside the conversation.
-    let place = avatar_place(680.0, 700.0, &needs);
-    assert_eq!((place.dock, place.side), (Dock::Left, 296.0));
+fn the_voice_buttons_under_an_avatar_the_rule_places_stay_round_and_inside_it() {
+    let needs = avatar_needs();
+    let mut placed = [false; 2];
+    for width in (300..=1000).step_by(20) {
+        for height in [150, 200, 300, 450, 700, 900] {
+            let place = avatar_place(width as f32, height as f32, &needs);
+            if place.compact {
+                continue;
+            }
+            placed[usize::from(place.dock == Dock::Top)] = true;
+            let (column, buttons) = voice_buttons_under(place.side);
+            for button in buttons {
+                let at = format!("{width}x{height} {:?} side {}", place.dock, place.side);
+                assert_eq!(
+                    button.size.width,
+                    px(composer::CONTROL_HEIGHT),
+                    "{at}: not round"
+                );
+                assert_eq!(
+                    button.size.height,
+                    px(composer::CONTROL_HEIGHT),
+                    "{at}: not round"
+                );
+                assert!(
+                    lies_in(button, column),
+                    "{at}: a button leaves the avatar's width"
+                );
+            }
+        }
+    }
+    assert!(
+        placed.iter().all(|seen| *seen),
+        "both docks are tried: {placed:?}"
+    );
 }
 
 /// A tab as it is built: the face, the two lines of text and the close mark, in a row that is as

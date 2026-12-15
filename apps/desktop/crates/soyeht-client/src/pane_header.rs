@@ -20,6 +20,9 @@ pub struct Needs {
     pub conversation_height: f32,
     /// The height of what stands under the avatar's square: its line and its buttons.
     pub under: f32,
+    /// The width of what stands under the avatar's square (its buttons in a row): the avatar is
+    /// never narrower, or the buttons would be squeezed out of shape.
+    pub under_width: f32,
     /// The room left at each side of the avatar, and above it.
     pub inset_x: f32,
     pub inset_y: f32,
@@ -43,13 +46,15 @@ pub struct Place {
 /// it, as big as the room beside it allows. Only when even the smallest avatar does not fit there
 /// is it above the conversation, as big as the height allows once the conversation has its
 /// height; and when it does not fit there either it is the smallest, with its buttons beside it.
-/// The conversation never has less than it needs.
+/// The smallest is the larger of `smallest` and `under_width`: an avatar narrower than its buttons
+/// is not placed. The conversation never has less than it needs.
 pub fn avatar_place(width: f32, height: f32, needs: &Needs) -> Place {
+    let smallest = needs.smallest.max(needs.under_width);
     let side = needs
         .largest
         .min(width - needs.conversation_width - needs.inset_x)
         .min(height - 2.0 * needs.inset_y - needs.under);
-    if side >= needs.smallest {
+    if side >= smallest {
         return Place {
             dock: Dock::Left,
             side,
@@ -60,7 +65,7 @@ pub fn avatar_place(width: f32, height: f32, needs: &Needs) -> Place {
         .largest
         .min(width - 2.0 * needs.inset_x)
         .min(height - needs.conversation_height - needs.inset_y - needs.under);
-    if side >= needs.smallest {
+    if side >= smallest {
         return Place {
             dock: Dock::Top,
             side,
@@ -116,6 +121,7 @@ mod tests {
                 conversation_width: number(needs, "conversationWidth"),
                 conversation_height: number(needs, "conversationHeight"),
                 under: number(needs, "under"),
+                under_width: number(needs, "underWidth"),
                 inset_x: number(needs, "insetX"),
                 inset_y: number(needs, "insetY"),
                 largest: number(needs, "largest"),

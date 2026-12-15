@@ -197,20 +197,7 @@ impl Workbench {
                 compact: false,
             };
         };
-        let needs = Needs {
-            conversation_width: super::composer::minimum_pane_width(),
-            conversation_height: pane_layout::AGENT_TRANSCRIPT_FIXTURE_HEIGHT
-                + pane_layout::AGENT_COMPOSER_FIXTURE_HEIGHT,
-            // What stands under the avatar's square: its line and its buttons.
-            under: composer::CONTROL_HEIGHT
-                + 2.0 * pane_interior::COMPACT_SPACING
-                + type_scale::CAPTION * desktop::LINE_HEIGHT_UI,
-            inset_x: pane_interior::CARD_PADDING,
-            inset_y: pane_interior::CARD_VERTICAL_PADDING,
-            largest: layout::AVATAR_DOCK_SIDE,
-            smallest: layout::AVATAR_STAGE_COLLAPSED_HEIGHT,
-        };
-        avatar_place(width, height, &needs)
+        avatar_place(width, height, &avatar_needs())
     }
 
     /// Notes the size of a pane's body, as the last frame laid it out. Whether it is not what was
@@ -261,6 +248,25 @@ pub(super) fn transcript_view(
         )
 }
 
+/// What the pane keeps for the conversation and what the avatar takes, as the rule that places the
+/// avatar (`soyeht_client::pane_header::avatar_place`) reads them.
+pub(super) fn avatar_needs() -> Needs {
+    Needs {
+        conversation_width: super::composer::minimum_pane_width(),
+        conversation_height: pane_layout::AGENT_TRANSCRIPT_FIXTURE_HEIGHT
+            + pane_layout::AGENT_COMPOSER_FIXTURE_HEIGHT,
+        // What stands under the avatar's square: its line and its buttons.
+        under: composer::CONTROL_HEIGHT
+            + 2.0 * pane_interior::COMPACT_SPACING
+            + type_scale::CAPTION * desktop::LINE_HEIGHT_UI,
+        under_width: super::avatar::controls_width(),
+        inset_x: pane_interior::CARD_PADDING,
+        inset_y: pane_interior::CARD_VERTICAL_PADDING,
+        largest: layout::AVATAR_DOCK_SIDE,
+        smallest: layout::AVATAR_STAGE_COLLAPSED_HEIGHT,
+    }
+}
+
 /// The conversation of an agent pane: the transcript, which takes the room and scrolls, and under
 /// it what waits for an answer and the composer, which keep their height.
 pub(super) fn conversation_column(
@@ -277,8 +283,8 @@ pub(super) fn conversation_column(
         .child(composer)
 }
 
-/// The conversation with the avatar at its left in a pane that is wider than it is tall, above
-/// it otherwise.
+/// The conversation with the avatar at its left when the pane has the room (`Dock::Left`), above it
+/// otherwise.
 pub(super) fn with_avatar(dock: Dock, avatar: Option<AnyElement>, conversation: Div) -> Div {
     // A pane that is not an avatar's is its conversation, with nothing around it.
     let Some(avatar) = avatar else {
