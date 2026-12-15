@@ -11,8 +11,8 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{
-    EventName, PairBeginParams, PairBeginResult, PairProveParams, PairResultEvent, Request,
-    client_policy, device_auth, frame::Frame, handshake, limits,
+    DeviceKind, EventName, PairBeginParams, PairBeginResult, PairProveParams, PairResultEvent,
+    Request, client_policy, device_auth, frame::Frame, handshake, limits,
 };
 use std::{
     io::{Read, Write},
@@ -84,11 +84,14 @@ impl Cancel {
     }
 }
 
-/// Pairs with the engine `text` names, calling the device `name`. Blocks until the person decides on
-/// the computer, the window expires, the attempt fails, or `cancel` stops it.
+/// Pairs with the engine `text` names, calling the device `name` and saying what it is (`kind`: a
+/// computer, a phone, a tablet; none says nothing, as a device did before the engine kept a kind).
+/// Blocks until the person decides on the computer, the window expires, the attempt fails, or
+/// `cancel` stops it.
 pub fn pair(
     text: &str,
     name: &str,
+    kind: Option<DeviceKind>,
     progress: &mut dyn FnMut(Progress),
     cancel: &Cancel,
 ) -> Result<Credential> {
@@ -106,8 +109,7 @@ pub fn pair(
         device_name: name.to_owned(),
         device_public_key: STANDARD.encode(public.as_bytes()),
         idempotency_key: Uuid::new_v4().to_string(),
-        // The caller names its kind from the slice that pairs a computer (contract 22).
-        device_kind: None,
+        device_kind: kind.and_then(device_kind_text),
     };
     let mut pairing = Pairing {
         link: &link,
@@ -132,6 +134,15 @@ pub fn pair(
             }
             Err(error) => return Err(error),
         }
+    }
+}
+
+/// A kind as `pair.begin` carries it: its name as text, which an older engine ignores when it does
+/// not know it. A kind this build cannot name says nothing.
+fn device_kind_text(kind: DeviceKind) -> Option<String> {
+    match serde_json::to_value(kind) {
+        Ok(Value::String(text)) => Some(text),
+        _ => None,
     }
 }
 

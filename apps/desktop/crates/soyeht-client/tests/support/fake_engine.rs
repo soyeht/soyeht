@@ -18,11 +18,16 @@ pub struct FakeEngine<S = Stream>(pub S);
 
 impl FakeEngine {
     pub fn accept(listener: &Listener) -> Self {
+        Self::accept_as(listener, "e1")
+    }
+
+    /// [`accept`](Self::accept), the engine greeting with `engine_id`.
+    pub fn accept_as(listener: &Listener, engine_id: &str) -> Self {
         let stream = listener.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        Self::greeting(stream, "e1")
+        Self::greeting(stream, engine_id)
     }
 }
 
@@ -145,4 +150,20 @@ pub fn wait_for(inbox: &async_channel::Receiver<Event>, wanted: impl Fn(&Event) 
         }
     }
     panic!("the event did not come");
+}
+
+/// An engine accepted on `listener` that completes the handshake, once the client has reported the
+/// connection.
+pub fn accept_connected(listener: &Listener, inbox: &async_channel::Receiver<Event>) -> FakeEngine {
+    let mut remote = FakeEngine::accept(listener);
+    remote.complete(inbox);
+    remote
+}
+
+impl<S: Read + Write> FakeEngine<S> {
+    /// The handshake, then waits for the client to report the connection.
+    pub fn complete(&mut self, inbox: &async_channel::Receiver<Event>) {
+        self.handshake();
+        wait_for(inbox, |event| matches!(event, Event::Connected(_)));
+    }
 }

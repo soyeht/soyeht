@@ -281,7 +281,10 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
             if let Some(start) = setup.tasks {
                 workbench.destination = crate::destination::Destination::Tasks;
                 workbench.tasks_ui.view = start.view;
-                workbench.tasks_ui.selected = start.task;
+                workbench.tasks_ui.selected = start
+                    .task
+                    .zip(workbench.tasks_workspace())
+                    .map(|(task, workspace)| (workspace, task));
                 if start.new_task {
                     workbench.open_new_task(cx);
                 }

@@ -1,5 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
+import NaturalLanguage
+import SoyehtVoice
 
 /// Text to speech with the system voices. It renders the speech to samples through
 /// `AVSpeechSynthesizer.write`: nothing is played here, and no permission is asked. Word and
@@ -12,7 +14,9 @@ import Foundation
     -> SynthesizedSpeech
   {
     let trimmed = try SpeechSynthesisError.utterance(text)
-    guard let voice = Self.voice(for: options) else { throw SpeechSynthesisError.noVoice }
+    guard let voice = Self.voice(for: options, speaking: trimmed) else {
+      throw SpeechSynthesisError.noVoice
+    }
     let utterance = AVSpeechUtterance(string: trimmed)
     utterance.voice = voice
     utterance.rate = Self.rate(forSpeed: options.speed)
@@ -45,24 +49,42 @@ import Foundation
     { marks in render.receive(marks) }
   }
 
-  /// The voices of the device, the ones of the person's language first.
+  /// The voices of the device, the ones of the person's preferred languages first.
   nonisolated public static func voices() -> [SpeechVoice] {
-    let current = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
-    return AVSpeechSynthesisVoice.speechVoices()
+    let all = AVSpeechSynthesisVoice.speechVoices()
       .map { SpeechVoice(id: $0.identifier, name: $0.name, language: $0.language) }
-      .sorted { lhs, rhs in
-        let (left, right) = (lhs.language == current, rhs.language == current)
-        if left != right { return left }
-        return (lhs.language, lhs.name) < (rhs.language, rhs.name)
-      }
+      .sorted { ($0.language, $0.name) < ($1.language, $1.name) }
+    return SpeechVoiceDefault.ranked(all, languages: SpeechVoiceDefault.systemLanguages())
   }
 
-  nonisolated private static func voice(for options: SpeechSynthesisOptions)
+  /// The voice named, else the system's voice for the first language that the device speaks of:
+  /// the language of the reply, the one of the person's hearing, then the person's preferred
+  /// languages. Never a voice of another language: a reply with none to speak it is an error.
+  nonisolated private static func voice(for options: SpeechSynthesisOptions, speaking text: String)
     -> AVSpeechSynthesisVoice?
   {
     if let id = options.voice { return AVSpeechSynthesisVoice(identifier: id) }
-    return AVSpeechSynthesisVoice(language: options.language ?? Locale.current.identifier)
+    let languages =
+      [replyLanguage(of: text), options.language].compactMap { $0 }
+      + SpeechVoiceDefault.systemLanguages()
+    let all = AVSpeechSynthesisVoice.speechVoices()
+      .map { SpeechVoice(id: $0.identifier, name: $0.name, language: $0.language) }
+    guard let match = SpeechVoiceDefault.voice(in: all, languages: languages) else { return nil }
+    return AVSpeechSynthesisVoice(language: SpeechVoiceDefault.tag(match.language))
+      ?? AVSpeechSynthesisVoice(identifier: match.id)
   }
+
+  /// The language `text` is written in, when the system is sure of it.
+  nonisolated private static func replyLanguage(of text: String) -> String? {
+    let recognizer = NLLanguageRecognizer()
+    recognizer.processString(text)
+    guard let best = recognizer.languageHypotheses(withMaximum: 1).first,
+      best.value >= minimumLanguageConfidence
+    else { return nil }
+    return best.key.rawValue
+  }
+
+  nonisolated private static let minimumLanguageConfidence = 0.6
 
   /// The system's rate runs from its minimum to its maximum with the default in between, and
   /// is not linear in speed; scaling the default is close enough for 0.5x to 2x.

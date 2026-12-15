@@ -1,5 +1,6 @@
 import Foundation
 import SoyehtProtocol
+import SoyehtTheme
 import Testing
 
 @testable import SoyehtClient
@@ -80,4 +81,20 @@ func transcriptMessage(
   #expect(AvatarPaneRule.isChiefAgent(pane("chief", mode: .agent, role: .chief)))
   #expect(!AvatarPaneRule.isChiefAgent(pane("worker", mode: .agent, role: .worker)))
   #expect(!AvatarPaneRule.isChiefAgent(pane("shell", mode: .terminal, role: .chief)))
+}
+
+@Test func aShortPaneShrinksTheAvatarStageBeforeTheConversation() {
+  let full = DesignTokens.Layout.avatarStageHeight
+  let collapsed = DesignTokens.Layout.avatarStageCollapsedHeight
+  let kept = CGFloat(
+    PaneLayoutContentMetrics.agentControlsFixtureHeight
+      + PaneLayoutContentMetrics.agentDividerHeight
+      + PaneLayoutContentMetrics.agentTranscriptFixtureHeight
+      + PaneLayoutContentMetrics.agentComposerFixtureHeight)
+  #expect(AvatarPaneRule.stageHeight(bodyHeight: nil) == full)
+  #expect(AvatarPaneRule.stageHeight(bodyHeight: 2000) == full)
+  #expect(AvatarPaneRule.stageHeight(bodyHeight: kept + full - 40) == full - 40)
+  #expect(AvatarPaneRule.stageHeight(bodyHeight: kept + full - 40) < full)
+  #expect(AvatarPaneRule.stageHeight(bodyHeight: 300) == collapsed)
+  #expect(AvatarPaneRule.stageHeight(bodyHeight: 0) == collapsed)
 }
