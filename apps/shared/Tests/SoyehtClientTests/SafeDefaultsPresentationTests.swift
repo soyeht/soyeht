@@ -11,7 +11,7 @@ private func modes(_ item: JsonValue) throws -> AgentPermissionModes {
   }
   let option = ConfigOption(
     id: "mode", name: "Mode", category: "mode", type: .select,
-    currentValue: .v0(item["current"].string ?? ""), options: choices)
+    currentValue: item["current"].string.map { .v0($0) } ?? .v1(false), options: choices)
   let operation = item["pending"].string.map {
     ConfigOperation(operationId: "o", configId: "mode", value: .v0($0), startedAt: "now")
   }
@@ -20,7 +20,10 @@ private func modes(_ item: JsonValue) throws -> AgentPermissionModes {
 
 @Test(arguments: try ContractVector.cases(ContractVector.load("safe-defaults"), "permissionChip"))
 func permissionChipFollowsTheVector(_ item: JsonValue) throws {
-  let chip = try #require(SafeDefaultsPresentation.permissionChip(modes(item)))
+  let shown = try SafeDefaultsPresentation.permissionChip(modes(item))
+  let expected = item["shown"].bool ?? true
+  #expect((shown != nil) == expected, "the chip is absent when the selector names no mode")
+  guard let chip = shown else { return }
   #expect(chip.title == item["title"].string)
   #expect(chip.fullAccess == item["fullAccess"].bool)
   #expect(chip.applying == item["applying"].bool)

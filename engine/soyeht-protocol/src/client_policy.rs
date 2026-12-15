@@ -141,13 +141,14 @@ pub const PERMISSION_FULL_ACCESS_NOTE: &str =
 pub const PRIVACY_TITLE: &str = "Privacy";
 pub const PRIVACY_NO_TELEMETRY: &str =
     "Soyeht sends no telemetry. It has no account, no analytics and no advertising.";
-pub const PRIVACY_LOCAL: &str = "Your workspaces, terminals, conversations and settings stay on this computer, in Soyeht's own data folder.";
+pub const PRIVACY_LOCAL: &str = "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too.";
 pub const PRIVACY_LISTENING: &str = "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet.";
 pub const PRIVACY_NETWORK_HEADING: &str = "What uses the network";
 pub const PRIVACY_NETWORK_UPDATES: &str = "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences.";
-pub const PRIVACY_NETWORK_MODELS: &str =
-    "Models: voice and dictation models are downloaded only after you press Install.";
-pub const PRIVACY_NETWORK_USAGE: &str = "Usage meters: each agent's own usage page is asked with the sign-in that agent already keeps on this computer.";
+pub const PRIVACY_NETWORK_MODELS: &str = "Models: voice and dictation models are downloaded only after you press Install, and the avatar's face models only when you run soyeht avatar models install.";
+pub const PRIVACY_NETWORK_USAGE: &str = "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead.";
+pub const PRIVACY_NETWORK_ADAPTERS: &str = "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button.";
+pub const PRIVACY_NETWORK_SPEECH: &str = "Apple speech: dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers.";
 pub const PRIVACY_NETWORK_AGENTS: &str = "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it.";
 pub const PRIVACY_NETWORK_PROVIDERS: &str = "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in.";
 pub const PRIVACY_NETWORK_WEB: &str = "Web panes load the pages you open.";

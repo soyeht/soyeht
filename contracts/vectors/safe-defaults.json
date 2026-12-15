@@ -70,6 +70,15 @@
       "title": "unannounced",
       "fullAccess": false,
       "applying": false
+    },
+    {
+      "name": "a selector that names no mode has no chip, and the header reserves no room for one",
+      "options": [
+        {"value": "default", "name": "Manual", "kind": "standard"}
+      ],
+      "current": null,
+      "pending": null,
+      "shown": false
     }
   ],
   "trustChip": [

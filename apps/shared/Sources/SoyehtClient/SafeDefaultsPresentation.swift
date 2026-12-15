@@ -69,6 +69,8 @@ public enum SafeDefaultsPresentation {
     line(ClientPolicy.privacyNetworkUpdates),
     line(ClientPolicy.privacyNetworkModels),
     line(ClientPolicy.privacyNetworkUsage),
+    line(ClientPolicy.privacyNetworkAdapters),
+    line(ClientPolicy.privacyNetworkSpeech),
     line(ClientPolicy.privacyNetworkAgents),
     line(ClientPolicy.privacyNetworkProviders),
     line(ClientPolicy.privacyNetworkWeb),

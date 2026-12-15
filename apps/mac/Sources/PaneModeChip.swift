@@ -14,7 +14,9 @@ struct PaneModeChip: View {
       let chip = SafeDefaultsPresentation.permissionChip(modes)
     {
       Menu {
-        AgentPermissionModeItems(modes: modes) { client.setPermissionMode(paneId, to: $0) }
+        AgentPermissionModeItems(modes: modes, warning: MacTheme.warning) {
+          client.setPermissionMode(paneId, to: $0)
+        }
       } label: {
         HStack(spacing: MacTheme.Space.x4) {
           if chip.applying {
@@ -41,6 +43,6 @@ struct PaneModeChip: View {
 
   /// Whether the header of `paneId` has the chip, so its layout reserves the room.
   static func isShown(client: EngineClient, paneId: String) -> Bool {
-    client.permissionModes(paneId: paneId) != nil
+    client.permissionModes(paneId: paneId).flatMap(SafeDefaultsPresentation.permissionChip) != nil
   }
 }
