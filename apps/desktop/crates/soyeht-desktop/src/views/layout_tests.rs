@@ -1,5 +1,10 @@
 //! Layout tests: views laid out in GPUI's test window, with no display, and their bounds read
 //! back. What a pane draws stays inside the pane, and a tab's name has room.
+//!
+//! These read the bounds of the views a layout builds, which is what the overflow of a docked
+//! avatar changes. `layout_audit` (the headless audit of the whole window, on its own branch) reads
+//! the finished frame instead; the scene of the first test, an agent with its avatar at the left of
+//! a long transcript under a shell pane, is the one to add there when the two meet.
 
 use super::{
     agent::{conversation_column, transcript_view, with_avatar},
