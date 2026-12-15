@@ -268,6 +268,7 @@ public enum DesignTokens {
     public static let topBarControlHeight: CGFloat = 34
     public static let workspaceTabHeight: CGFloat = 36
     public static let workspaceTabMaximumWidth: CGFloat = 216
+    public static let workspaceTabAvatarSize: CGFloat = 26
     public static let workspaceOverflowButtonWidth: CGFloat = 44
     public static let workspaceOverflowPopoverWidth: CGFloat = 340
     public static let workspaceOverflowPopoverMaximumHeight: CGFloat = 420

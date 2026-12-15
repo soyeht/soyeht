@@ -2,8 +2,9 @@ import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
 
-/// The header of a terminal, agent or web pane: its state dot, name, agent ticker and status,
-/// and the actions `PaneHeaderControls` lists, inline or folded into one menu by the width.
+/// The header of a terminal, agent or web pane: its state dot, name, the agent's ticker (or the
+/// terminal's folder) and status, then three controls (split, a "…" menu and close), which a
+/// narrow header folds into one menu (`PaneHeaderControls`).
 struct PaneCardHeader: View {
   @Bindable var client: EngineClient
   let pane: Pane
@@ -21,7 +22,7 @@ struct PaneCardHeader: View {
     let plan = MacPaneLayoutMetrics.paneHeader.plan(
       availableWidth: MacPaneLayoutMetrics.paneHeaderAvailableWidth(cardWidth: cardWidth),
       actionCount: actionCount,
-      hasSummary: pane.mode == .agent, hasStatus: pane.mode == .agent)
+      hasSummary: showsSummary, hasStatus: pane.mode == .agent)
     return content(plan: plan)
       .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
       .foregroundStyle(MacTheme.secondary)
@@ -46,17 +47,10 @@ struct PaneCardHeader: View {
           .accessibilityLabel("Linked writing companion")
           .accessibilityIdentifier("writing-companion-link-\(pane.paneId)")
       }
-      if pane.mode == .agent,
-        plan.actionPlacement == .inline || plan.summaryMaximumWidth != nil
-      {
-        AgentPaneTickerView(
-          client: client, paneId: pane.paneId,
-          font: MacTheme.ui(MacTheme.TypeScale.control, weight: .medium),
-          timeFont: MacTheme.mono(MacTheme.TypeScale.small, weight: .medium),
-          color: MacTheme.secondary
-        )
-        .frame(maxWidth: plan.summaryMaximumWidth ?? .infinity)
-        .clipped()
+      if showsSummary, plan.actionPlacement == .inline || plan.summaryMaximumWidth != nil {
+        summary
+          .frame(maxWidth: plan.summaryMaximumWidth ?? .infinity)
+          .clipped()
       } else {
         Spacer(minLength: MacTheme.Space.x2)
       }
@@ -75,28 +69,72 @@ struct PaneCardHeader: View {
     }
   }
 
+  /// An agent pane draws its ticker after the name and a terminal its folder.
+  private var showsSummary: Bool { pane.mode == .agent || pane.mode == .terminal }
+
+  @ViewBuilder private var summary: some View {
+    if pane.mode == .agent {
+      AgentPaneTickerView(
+        client: client, paneId: pane.paneId,
+        font: MacTheme.ui(MacTheme.TypeScale.control, weight: .medium),
+        timeFont: MacTheme.mono(MacTheme.TypeScale.small, weight: .medium),
+        color: MacTheme.secondary
+      )
+    } else {
+      let folder = PaneFolderText.display(cwd: pane.cwd, home: NSHomeDirectory())
+      Text(verbatim: folder)
+        .font(MacTheme.mono(MacTheme.TypeScale.small, weight: .medium))
+        .foregroundStyle(MacTheme.secondary)
+        .lineLimit(1).truncationMode(.head)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(pane.cwd)
+        .accessibilityIdentifier("pane-folder-\(pane.paneId)")
+    }
+  }
+
   /// The agent asks for the person: the header's status word turns `accent`.
   private var needsYou: Bool {
     AgentHeaderStatus.needsYou(
       state: pane.state, asking: client.agentPanes.isAsking(pane.paneId))
   }
 
+  /// The row's three controls: the split, a "…" menu with the rest, and close.
   @ViewBuilder private var inlineActions: some View {
     #if DEBUG
       captureFeedback
       if recordsExperiments { captureButton }
     #endif
-    ForEach(controls.actions, id: \.self) { action in
-      Button {
-        perform(action)
-      } label: {
-        Image(systemName: action.systemImage)
+    actionButton(PaneHeaderControls.split)
+    Menu {
+      ForEach(controls.overflow, id: \.self) { action in
+        Button {
+          perform(action)
+        } label: {
+          Label(action.title, systemImage: action.systemImage)
+        }
+        .disabled(isDisabled(action))
       }
-      .help(action.title)
-      .accessibilityLabel(action.title)
-      .accessibilityIdentifier(action.accessibilityIdentifier(paneId: pane.paneId))
-      .disabled(isDisabled(action))
+    } label: {
+      Image(systemName: "ellipsis")
+        .frame(width: PaneLayoutContentMetrics.genericPaneHeaderActionWidth)
     }
+    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+    .help("More pane actions")
+    .accessibilityLabel("More pane actions")
+    .accessibilityIdentifier("pane-header-actions-\(pane.paneId)")
+    actionButton(.close)
+  }
+
+  private func actionButton(_ action: PaneHeaderAction) -> some View {
+    Button {
+      perform(action)
+    } label: {
+      Image(systemName: action.systemImage)
+    }
+    .help(action.title)
+    .accessibilityLabel(action.title)
+    .accessibilityIdentifier(action.accessibilityIdentifier(paneId: pane.paneId))
+    .disabled(isDisabled(action))
   }
 
   private var compactActions: some View {
@@ -114,7 +152,7 @@ struct PaneCardHeader: View {
         .disabled(isDisabled(action))
       }
     } label: {
-      Image(systemName: "ellipsis.circle")
+      Image(systemName: "ellipsis")
         .frame(width: PaneLayoutContentMetrics.genericPaneHeaderActionWidth)
     }
     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -156,7 +194,7 @@ struct PaneCardHeader: View {
   private var recordsExperiments: Bool { [.terminal, .agent].contains(pane.mode) }
 
   private var actionCount: Int {
-    var count = controls.actions.count
+    var count = PaneHeaderControls.inlineControlCount
     #if DEBUG
       if recordsExperiments { count += 1 }
     #endif

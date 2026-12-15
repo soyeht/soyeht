@@ -134,7 +134,7 @@ struct AgentConfigMenuChip: View {
     Menu {
       AgentConfigMenuItems(menu: menu, select: select)
     } label: {
-      AgentComposerChip(title: menu.label, emphasized: false, style: style) {
+      AgentComposerChip(title: menu.chipLabel, emphasized: false, style: style) {
         if menu.pending != nil { ProgressView().controlSize(.mini) }
       }
     }

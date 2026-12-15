@@ -214,6 +214,19 @@ import Testing
   #expect(terminal.actions == [.tasks, .splitColumns, .splitRows, .close])
 }
 
+@Test func theHeaderDrawsSplitMoreAndCloseAndTheMenuHoldsTheRest() {
+  let agent = PaneHeaderControls(mode: .agent)
+  #expect(agent.overflow == [.loop, .splitRows, .tasks])
+  #expect(PaneHeaderControls(mode: .terminal).overflow == [.splitRows, .tasks])
+  #expect(PaneHeaderControls.inlineControlCount == 3)
+  // Nothing is lost: the row's split and close and the menu hold every action.
+  for mode in [PaneMode.agent, .terminal, .web] {
+    let controls = PaneHeaderControls(mode: mode)
+    #expect(
+      Set(controls.overflow + [PaneHeaderControls.split, .close]) == Set(controls.actions))
+  }
+}
+
 private func agentSession(operation: ConfigOperation?) -> AgentSession {
   AgentSession(
     harness: "claude", version: "1", fingerprint: "f", options: [], authMethods: [],

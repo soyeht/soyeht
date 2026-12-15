@@ -34,6 +34,8 @@ ADDED_AFTER_GENERATION = {
     ("layout", "avatarStageCollapsedHeight"),
     # The side of an avatar's picture in the picker of the avatar screen, on the Mac and the phone.
     ("layout", "avatarThumbnailSize"),
+    # The side of the workspace avatar's face in a workspace tab, on the Mac and the desktop.
+    ("layout", "workspaceTabAvatarSize"),
     # The needs-you picker (contract 24): its width, a row's height and how tall the list grows.
     ("layout", "needsYouPickerWidth"),
     ("layout", "needsYouRowHeight"),

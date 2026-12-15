@@ -69,7 +69,9 @@ struct WorkspaceTopBar: View {
               width: MacPaneLayoutMetrics.topBarControlHeight,
               height: MacPaneLayoutMetrics.topBarControlHeight
             )
-            .neoRaised(radius: MacTheme.Radius.control)
+            .background(
+              MacTheme.face,
+              in: RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
         }
         .help("Toggle app bar")
         .accessibilityLabel("Toggle app bar")
@@ -85,7 +87,7 @@ struct WorkspaceTopBar: View {
               width: MacPaneLayoutMetrics.workspaceOverflowButtonWidth,
               height: MacPaneLayoutMetrics.topBarControlHeight
             )
-            .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
+            .background(MacTheme.face, in: Capsule())
             .help("Show \(plan.hiddenCount) more workspaces")
             .accessibilityLabel("\(plan.hiddenCount) more workspaces")
             .accessibilityIdentifier("workspace-tabs-overflow")
@@ -151,7 +153,7 @@ struct WorkspaceTopBar: View {
         ForEach(client.workspaces, id: \.workspaceId) { workspace in
           WorkspaceTab(
             client: client, workspaceId: workspace.workspaceId, name: workspace.name,
-            selected: workspace.workspaceId == workspaceId,
+            path: workspace.path, selected: workspace.workspaceId == workspaceId,
             keyboardFocusable: plan.sticky?.workspaceId != workspace.workspaceId,
             focusedWorkspaceId: $focusedWorkspaceId,
             action: { onSelectWorkspace(workspace.workspaceId) },
@@ -211,7 +213,7 @@ struct WorkspaceTopBar: View {
             edge: sticky.edge, width: stickyOcclusionWidth(for: sticky, in: measurement))
           WorkspaceTab(
             client: client, workspaceId: workspace.workspaceId, name: workspace.name,
-            selected: true,
+            path: workspace.path, selected: true,
             keyboardFocusable: false, focusedWorkspaceId: nil,
             action: { reveal(workspace.workspaceId, edge: sticky.edge, using: proxy) },
             onClose: { onCloseWorkspace(workspace.workspaceId) },
@@ -431,6 +433,7 @@ private struct WorkspaceTab: View {
   let client: EngineClient
   let workspaceId: String
   let name: String
+  let path: String
   let selected: Bool
   let keyboardFocusable: Bool
   let focusedWorkspaceId: FocusState<String?>.Binding?
@@ -442,14 +445,18 @@ private struct WorkspaceTab: View {
   /// another workspace does not run this body.
   private var attention: WorkspaceAttention { client.agentAttention(in: workspaceId) }
 
+  private var avatar: Avatar? {
+    client.avatars.binding(for: workspaceId).flatMap { client.avatars.avatar($0.avatarId) }
+  }
+
   var body: some View {
     let waitingCount = attention.waiting
     let isWorking = attention.working
     return HStack(spacing: MacTheme.Space.x6) {
       Button(action: action) {
         HStack(spacing: MacTheme.Space.x8) {
-          Text(name).font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
-            .foregroundStyle(selected ? MacTheme.accent : MacTheme.ink).lineLimit(1)
+          if let avatar { WorkspaceTabFace(avatar: avatar) }
+          labels
           if waitingCount > 0 {
             AgentAttentionBadge(count: waitingCount)
           } else if isWorking {
@@ -493,6 +500,50 @@ private struct WorkspaceTab: View {
   }
 }
 
+extension WorkspaceTab {
+  /// The title, in ink, and the folder's name under it when the workspace has an avatar.
+  fileprivate var labels: some View {
+    let tab = WorkspaceTabPresentation(
+      workspaceName: name, workspacePath: path, avatarName: avatar?.name)
+    return VStack(alignment: .leading, spacing: 0) {
+      Text(tab.title).font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+        .foregroundStyle(MacTheme.ink).lineLimit(1)
+      if let subtitle = tab.subtitle {
+        Text(subtitle).font(MacTheme.chrome(MacTheme.TypeScale.micro))
+          .foregroundStyle(MacTheme.secondary).lineLimit(1)
+      }
+    }
+  }
+}
+
+/// The face of a workspace's avatar in its tab: the picture this Mac kept when the avatar was
+/// made, or the avatar's initial on a `well` disc when the avatar was made on another device.
+private struct WorkspaceTabFace: View {
+  let avatar: Avatar
+  @State private var picture: CGImage?
+
+  var body: some View {
+    Group {
+      if let picture {
+        Image(decorative: picture, scale: 1).resizable().scaledToFill()
+      } else {
+        MacTheme.well.overlay {
+          Text(String(avatar.name.prefix(1)).uppercased())
+            .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
+            .foregroundStyle(MacTheme.ink)
+        }
+      }
+    }
+    .frame(
+      width: MacPaneLayoutMetrics.workspaceTabAvatarSize,
+      height: MacPaneLayoutMetrics.workspaceTabAvatarSize
+    )
+    .clipShape(Circle())
+    .accessibilityHidden(true)
+    .task(id: avatar.avatarId) { picture = AvatarPictureCache().face(for: avatar.avatarId) }
+  }
+}
+
 private struct WorkspaceTabKeyboardFocus: ViewModifier {
   let workspaceId: String
   let enabled: Bool
@@ -513,10 +564,9 @@ private struct WorkspaceTabSurface: ViewModifier {
   let selected: Bool
 
   func body(content: Content) -> some View {
-    if selected {
-      content.neoWell(radius: MacTheme.Radius.pill)
-    } else {
-      content.neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
+    // Flat: the active tab is a `face` pill on the window, the others have no surface.
+    content.background {
+      if selected { Capsule().fill(MacTheme.face) }
     }
   }
 }
@@ -739,7 +789,8 @@ private struct NeedsYouButton: View {
   }
 }
 
-/// The raised round glyph of a top bar button.
+/// The flat glyph of a top bar button: the chrome is flat, only the pane shells and the active
+/// rail item are raised.
 private struct TopBarGlyph: View {
   let name: String
 
@@ -750,6 +801,7 @@ private struct TopBarGlyph: View {
         width: MacPaneLayoutMetrics.topBarControlHeight,
         height: MacPaneLayoutMetrics.topBarControlHeight
       )
-      .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
+      .foregroundStyle(MacTheme.secondary)
+      .contentShape(Circle())
   }
 }

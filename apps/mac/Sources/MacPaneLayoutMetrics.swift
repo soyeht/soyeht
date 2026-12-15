@@ -10,6 +10,7 @@ import SoyehtProtocol
   static let workspaceTabHeight = Double(DesignTokens.Layout.workspaceTabHeight)
   static let topBarControlHeight = Double(DesignTokens.Layout.topBarControlHeight)
   static let workspaceTabMaximumWidth = Double(DesignTokens.Layout.workspaceTabMaximumWidth)
+  static let workspaceTabAvatarSize = CGFloat(DesignTokens.Layout.workspaceTabAvatarSize)
   static let workspaceOverflowButtonWidth = Double(DesignTokens.Layout.workspaceOverflowButtonWidth)
   static let workspaceOverflowPopoverWidth = Double(
     DesignTokens.Layout.workspaceOverflowPopoverWidth)

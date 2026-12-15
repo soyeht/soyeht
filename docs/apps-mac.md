@@ -32,6 +32,12 @@ Workspace layout follows one invariant: populated operational content starts at
 the top leading edge. Empty states expand across the whole available workspace
 and center within that surface; they do not inherit a content column's width.
 
+The chrome is flat. Only the pane shells and the active item of the app rail are raised
+(neumorphic); the grid button, the tabs, the "+" and the needs-you button are not. A workspace tab
+shows the workspace avatar's face and its name in ink, with the folder's name under it
+(`WorkspaceTabPresentation`, apps/shared); a workspace with no avatar shows its own name. The
+usage rings sit together at the bottom of the rail, above the settings gear.
+
 The workspace tabs in the top bar scroll sideways like any Apple scroll view:
 trackpad swipe, Shift+wheel or a plain mouse wheel. A thin overlay indicator
 appears only while the strip moves, and each edge that hides tabs shows a fade
@@ -43,7 +49,8 @@ left from. "+N" lists the workspaces whose tabs are hidden. The rules live in
 An agent pane's composer follows the approved design (`DCzvR` in
 design/soyeht-desktop.pen): the message line, then one row of "+" (attach),
 the harness chip ("Claude ▾", accessibility label "Switch harness"), the
-model, effort and permission menus, the context ring, the mic and send. The
+model, effort and permission menus (no separators between them), the context ring, the mic and
+send. The
 harness chip opens the switch popover: installed harnesses first, then model
 and effort, then the button that restarts the conversation on the chosen
 harness. Model, effort and permission come from the pane's ACP options and
@@ -56,14 +63,19 @@ composer; on a narrow width the chips scroll sideways. The context ring shows fo
 agent session: an empty track and a dash until the harness reports its context use (ACP
 `usage_update`, sent after a turn), then the share in use. Menu items carry a title only; a
 choice's description is its tooltip. The model chip uses the catalogue's model name
-(`model.list`) when the client has it.
+(`model.list`) when the client has it, without the provider a harness puts in front of it
+("OpenCode/Big Pickle" shows as "Big Pickle"; `AgentConfigMenu.chipLabel`).
+
+A pane header has three controls: split, a "…" menu (the loop for an agent pane, the other split
+and the workspace's tasks) and close; a narrow header folds all of them into the one menu
+(`PaneHeaderControls`). A terminal's header shows its folder in the mono face after the name.
 
 The agent pane's header shows the state dot, the name, one ticker line with
 what is happening (plan step, latest tool calls, session title and the running
 turn's time) and the status word. The ticker rolls left when it does not fit,
 pauses under the pointer and rotates entries instead with Reduce Motion. Its
 content comes from an `AgentTickerSource` in the environment, the ACP source
-today. The loop and lead controls use a timer icon, and every header icon has a
+today. The loop and lead controls use a timer icon, and every header control has a
 tooltip and an accessibility label from `PaneHeaderControls` (apps/shared).
 
 An agent pane is created from the same new-pane sheet by selecting agent mode,

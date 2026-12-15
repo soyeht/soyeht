@@ -23,17 +23,25 @@ struct AppRail: View {
               isWorking: item.destination == .agents && client.agentWorking,
               action: { onSelect(item.destination) })
           }
-          Rectangle()
-            .fill(MacTheme.shadowDark)
-            .frame(width: DesignTokens.Layout.railDividerWidth, height: 1)
-            .padding(.vertical, MacTheme.Space.x2)
+        }
+        .padding(.vertical, MacTheme.Space.x4)
+      }
+      // The scroller would sit over the rings: the column is as wide as a ring. The active item
+      // is raised and its shadow reaches past the button, so the scroll view does not clip it.
+      .scrollIndicators(.hidden).scrollClipDisabled()
+      // The usage rings sit together at the bottom, above the gear, and keep their place while
+      // the items scroll.
+      if !client.usage.readings.isEmpty {
+        Rectangle()
+          .fill(MacTheme.border)
+          .frame(width: DesignTokens.Layout.railDividerWidth, height: 1)
+          .padding(.vertical, MacTheme.Space.x2)
+        VStack(spacing: MacTheme.Space.x6) {
           ForEach(client.usage.readings, id: \.provider) { reading in
             UsageRing(reading: reading, onDetails: onUsageDetails)
           }
         }
       }
-      // The scroller would sit over the rings: the column is as wide as a ring.
-      .scrollIndicators(.hidden)
       AppRailButton(
         glyph: .system("gearshape"), label: "Settings", selected: false,
         hasUpdate: updates.presentation.badge, action: onSettings)
@@ -87,7 +95,7 @@ private struct AppRailButton: View {
   var body: some View {
     Button(action: action) {
       railGlyph
-        .foregroundStyle(selected ? MacTheme.accent : MacTheme.secondary)
+        .foregroundStyle(selected ? MacTheme.ink : MacTheme.secondary)
         .frame(
           width: MacPaneLayoutMetrics.railButtonSize, height: MacPaneLayoutMetrics.railButtonSize
         )
@@ -99,9 +107,10 @@ private struct AppRailButton: View {
           }
         }
         .background {
+          // The active item is one of the two raised surfaces of the chrome (the pane shells are
+          // the other); every other item is flat.
           if selected {
-            RoundedRectangle(cornerRadius: MacTheme.Radius.compact, style: .continuous)
-              .fill(MacTheme.well)
+            Color.clear.neoRaised(radius: MacTheme.Radius.control, elevation: .pill)
           }
         }
         .contentShape(Rectangle())

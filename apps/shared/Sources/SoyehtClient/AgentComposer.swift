@@ -2,8 +2,9 @@ import SoyehtProtocol
 import SwiftUI
 
 /// The approved composer (`DCzvR`, "Composer · APROVADO (Opção A)"): one flat card with the
-/// message line on top and one control row below it: "+" · harness ▾ · model ▾ · effort ▾ ·
-/// permission ▾, then the context ring, the mic and send (stop while the agent runs).
+/// message line on top and one control row below it: "+", harness ▾, model ▾, effort ▾ and
+/// permission ▾ with no separators, then the context ring, the mic and send (stop while the
+/// agent runs).
 ///
 /// The row is `AgentComposerControls`, built from the pane's ACP options, so a harness shows
 /// only the menus it advertises. The chips sit in one horizontal scroll view: when they do not
@@ -104,7 +105,6 @@ struct AgentComposer<HarnessControl: View>: View {
   private func chips(_ controls: AgentComposerControls) -> some View {
     HStack(spacing: AgentComposerMetrics.controlSpacing) {
       harnessControl
-      if controls.showsThinkingSeparator { separator }
       if let model = controls.model {
         AgentConfigMenuChip(
           menu: model, enabled: controls.configurable, style: style, accessibilityName: "Model",
@@ -115,18 +115,12 @@ struct AgentComposer<HarnessControl: View>: View {
           menu: effort, enabled: controls.configurable, style: style,
           accessibilityName: "Reasoning effort", select: { select($0, in: effort) })
       }
-      if controls.showsPermissionSeparator { separator }
       if let modes = controls.permission {
         AgentPermissionModeMenu(
           modes: modes, enabled: controls.configurable, style: style,
           select: { client.setPermissionMode(paneId, to: $0) })
       }
     }
-  }
-
-  private var separator: some View {
-    Text("·").font(style.controlFont).foregroundStyle(style.secondary)
-      .fixedSize().accessibilityHidden(true)
   }
 
   /// AppKit draws a plain field's own placeholder in the system color, so the placeholder is

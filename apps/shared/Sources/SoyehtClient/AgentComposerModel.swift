@@ -35,6 +35,16 @@ public struct AgentConfigMenu: Equatable, Sendable {
     let shown = pending ?? current
     return choices.first { $0.id == shown }?.name ?? shown ?? title
   }
+
+  /// What the chip draws: the label without the provider a harness puts in front of a model's
+  /// name ("OpenCode/Big Pickle" is "Big Pickle"). The menu lists the full names, and a screen
+  /// reader reads `label`, so nothing is lost.
+  public var chipLabel: String {
+    let name = label
+    guard let slash = name.lastIndex(of: "/") else { return name }
+    let short = name[name.index(after: slash)...].trimmingCharacters(in: .whitespaces)
+    return short.isEmpty ? name : short
+  }
 }
 
 /// What the composer's send button does right now. While the agent runs it is a stop button
@@ -45,9 +55,9 @@ public enum AgentComposerAction: Equatable, Sendable {
 }
 
 /// The approved composer's control row (`DCzvR` in design/soyeht-desktop.pen), built from the
-/// pane's ACP session: "+" · harness ▾ · model ▾ · effort ▾ · permission ▾ · context ring ·
-/// mic · send. Model, effort and permission show only when the harness advertises them, and
-/// the "·" separators show only between groups that are present.
+/// pane's ACP session: "+", harness ▾, model ▾, effort ▾, permission ▾, context ring, mic and
+/// send, with no separators between them. Model, effort and permission show only when the
+/// harness advertises them.
 public struct AgentComposerControls: Equatable, Sendable {
   public let harnessName: String
   public let model: AgentConfigMenu?
@@ -93,11 +103,6 @@ public struct AgentComposerControls: Equatable, Sendable {
     placeholder = running ? "Queue a message for \(harnessName)…" : "Message \(harnessName)…"
     configurable = operation == nil && connected
   }
-
-  /// "·" between the harness and the model/effort group.
-  public var showsThinkingSeparator: Bool { model != nil || effort != nil }
-  /// "·" before the permission menu.
-  public var showsPermissionSeparator: Bool { permission != nil }
 
   /// The rounded percentage the ring's label shows ("18%").
   public var contextPercentage: String? {
