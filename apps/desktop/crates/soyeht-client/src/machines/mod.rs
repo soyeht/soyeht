@@ -17,7 +17,7 @@ pub use greeting::{Greeting, Preamble};
 pub(crate) use paired::{dial_failed, reason as paired_reason};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
-pub use set::{Machine, Removal, Set};
+pub use set::{Machine, NotKept, Removal, Set, Unsaved};
 pub use ssh::{RouteEnd, Ssh, connect, program};
 pub use target::Target;
 

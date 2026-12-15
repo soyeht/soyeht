@@ -62,6 +62,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The machine runs for this session and is not written to the file: it is gone at the next start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsaved(pub MachineId);
+
+/// A machine that a pairing made and that could not be kept on this computer, and what taking it
+/// out again left behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotKept {
+    pub removal: Removal,
+}
+
+impl NotKept {
+    /// What to tell the person: this computer could not save the machine, so it was not added, and
+    /// when this computer stays in the machine's list of devices, that too.
+    pub fn words(&self) -> String {
+        let saved = client_policy::MACHINE_NOT_SAVED;
+        match self.removal {
+            Removal::StillListed => {
+                format!("{saved} {}", client_policy::MACHINE_REMOVE_STILL_LISTED)
+            }
+            Removal::Removed | Removal::NotRemovable => saved.to_owned(),
+        }
+    }
+}
+
 /// What removing a machine left behind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Removal {
@@ -156,12 +181,36 @@ impl Set {
         )
     }
 
-    /// Keeps a machine the person adds and starts its route.
-    pub fn add(&mut self, name: &str, route: Route) -> MachineId {
+    /// Keeps a machine the person adds and starts its route. When the machine could not be written
+    /// to the file it still runs for this session, and the answer says so ([`Unsaved`]): it would
+    /// be gone at the next start.
+    pub fn add(&mut self, name: &str, route: Route) -> Result<MachineId, Unsaved> {
         let record = Saved::new(name, route);
-        lock(&self.shared.registry).add(record.clone());
+        let kept = lock(&self.shared.registry).add(record.clone());
         self.start(&record);
-        record.id
+        if kept {
+            Ok(record.id)
+        } else {
+            Err(Unsaved(record.id))
+        }
+    }
+
+    /// Keeps the machine a pairing made. The device is already in that machine's list, so a
+    /// credential this computer could not save is of no use and leaves a device there that the
+    /// person cannot see: the machine is removed again, which revokes the device
+    /// (`Set::remove`), and the answer says what that left ([`NotKept`]). It waits for the
+    /// engine like `remove`, so it is not for the interface's own thread.
+    pub fn keep_paired(
+        &mut self,
+        machine_name: &str,
+        credential: crate::device::Credential,
+    ) -> Result<MachineId, NotKept> {
+        match self.add(machine_name, Route::Paired { credential }) {
+            Ok(id) => Ok(id),
+            Err(Unsaved(id)) => Err(NotKept {
+                removal: self.remove(&id),
+            }),
+        }
     }
 
     /// Forgets a machine: its engine is stopped and nothing is kept for it. A paired machine is
