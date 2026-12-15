@@ -116,26 +116,7 @@ impl Workbench {
         }
         let active = ids.iter().position(|(id, _)| Some(id) == selected.as_ref());
         let viewport = self.stage.tab_scroll.bounds();
-        // The active tab is brought into view by the smallest move that shows all of it, once the
-        // strip has been laid out and its tab has a place.
-        if self.stage.revealed_tab != selected
-            && viewport.size.width > px(0.0)
-            && let Some(tab) = active.and_then(|index| self.stage.tab_scroll.bounds_for_item(index))
-        {
-            let clearance = px(TAB_CLEARANCE);
-            let shift = if tab.left() < viewport.left() + clearance {
-                viewport.left() + clearance - tab.left()
-            } else if tab.right() > viewport.right() - clearance {
-                viewport.right() - clearance - tab.right()
-            } else {
-                px(0.0)
-            };
-            let offset = self.stage.tab_scroll.offset();
-            self.stage
-                .tab_scroll
-                .set_offset(point(offset.x + shift, offset.y));
-            self.stage.revealed_tab.clone_from(&selected);
-        }
+        self.reveal_active_tab(selected, active);
         let hidden: Vec<usize> = (0..ids.len())
             .filter(|&index| {
                 self.stage
@@ -216,6 +197,32 @@ impl Workbench {
             element,
             hidden: hidden.into_iter().map(|index| ids[index].clone()).collect(),
         }
+    }
+
+    /// The active tab is brought into view by the smallest move that shows all of it, once the
+    /// strip has been laid out and its tab has a place.
+    fn reveal_active_tab(&mut self, selected: Option<String>, active: Option<usize>) {
+        let viewport = self.stage.tab_scroll.bounds();
+        let tab = active.and_then(|index| self.stage.tab_scroll.bounds_for_item(index));
+        let (true, Some(tab)) = (
+            self.stage.revealed_tab != selected && viewport.size.width > px(0.0),
+            tab,
+        ) else {
+            return;
+        };
+        let clearance = px(TAB_CLEARANCE);
+        let shift = if tab.left() < viewport.left() + clearance {
+            viewport.left() + clearance - tab.left()
+        } else if tab.right() > viewport.right() - clearance {
+            viewport.right() - clearance - tab.right()
+        } else {
+            px(0.0)
+        };
+        let offset = self.stage.tab_scroll.offset();
+        self.stage
+            .tab_scroll
+            .set_offset(point(offset.x + shift, offset.y));
+        self.stage.revealed_tab = selected;
     }
 
     /// While the selected workspace's folder is restricted or undecided: a shield that says what

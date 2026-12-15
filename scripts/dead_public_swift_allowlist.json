@@ -7,5 +7,7 @@
   "apps/shared/Sources/SoyehtClient/TerminalHost.swift::rangeChanged": "SwiftTerm TerminalViewDelegate callback rangeChanged(source:startY:endY:), called when the terminal reports that rows changed; nothing in Soyeht names it.",
   "apps/shared/Sources/SoyehtWatchRelay/WatchSessionBridge.swift::sessionReachabilityDidChange": "WCSessionDelegate callback of the system's session; called by WatchConnectivity, and nothing in Soyeht names it.",
   "apps/shared/Sources/SoyehtWatchRelay/WatchSessionBridge.swift::sessionDidBecomeInactive": "WCSessionDelegate callback of the system's session; called by WatchConnectivity, and nothing in Soyeht names it.",
-  "apps/shared/Sources/SoyehtWatchRelay/WatchSessionBridge.swift::sessionDidDeactivate": "WCSessionDelegate callback of the system's session; called by WatchConnectivity, and nothing in Soyeht names it."
+  "apps/shared/Sources/SoyehtWatchRelay/WatchSessionBridge.swift::sessionDidDeactivate": "WCSessionDelegate callback of the system's session; called by WatchConnectivity, and nothing in Soyeht names it.",
+  "apps/shared/Sources/SoyehtTheme/Generated.swift::workspaceTabFace": "Token of the workspace tab's avatar face that the Windows and Linux app draws today; the Mac redesign reads it in its own change, and the entry fails once the Mac does, so it is removed there.",
+  "apps/shared/Sources/SoyehtTheme/Generated.swift::avatarDockSide": "Token of the avatar's side in an avatar pane that the Windows and Linux app draws today; the Mac redesign reads it in its own change, and the entry fails once the Mac does, so it is removed there."
 }

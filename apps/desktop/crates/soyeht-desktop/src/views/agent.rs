@@ -21,18 +21,20 @@ use crate::{
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ExternalPaths, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
+    IntoElement, ParentElement, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, div, px, rgb,
 };
 use soyeht_client::{
     agent::{action, owner_of, terminal_text},
     markdown::{EARLIER_HIDDEN, SHOW_MORE, Shown, text_weight},
     pane_header::{Dock, avatar_dock as avatar_dock_side},
-    transcript_rows::Viewport,
+    transcript_rows::{Rows, Viewport},
 };
 use soyeht_protocol::{
     PlanStatus, TerminalOutput, ToolCall, ToolStatus, TranscriptKind, TranscriptMessage,
     TranscriptRole,
 };
+use std::{cell::RefCell, rc::Rc};
 
 /// What a message row is drawn from: the message, whether its thought is open, and how many pages
 /// of its reply are drawn.
@@ -134,32 +136,15 @@ impl Workbench {
         let dropped = pane.pane_id.clone();
         let (dock, side) = self.avatar_place(&pane.pane_id);
         let avatar = avatar_dock(self, &pane.pane_id, side, palette, cx);
-        let transcript = div()
-            .id(id("transcript", &pane.pane_id))
-            .flex_1()
-            .min_h_0()
-            .pane_scroll_y()
-            .track_scroll(&scroll)
-            .px(px(pane_interior::CARD_PADDING))
-            .py(px(pane_interior::CARD_VERTICAL_PADDING))
-            .child(
-                column()
-                    .gap(px(pane_interior::STACK_SPACING))
-                    // The sizes the rows were laid out at tell the next frame which of
-                    // them it can stand a spacer in for.
-                    .on_children_prepainted(move |bounds, _, _| {
-                        let sizes: Vec<(f32, f32)> = bounds
-                            .iter()
-                            .map(|bounds| {
-                                (f32::from(bounds.size.width), f32::from(bounds.size.height))
-                            })
-                            .collect();
-                        measured.borrow_mut().absorb(&sizes);
-                    })
-                    .children(load_earlier)
-                    .children(notice.as_deref().map(|text| notice_line(text, palette)))
-                    .children(rows),
-            );
+        let transcript = transcript_view(
+            &pane.pane_id,
+            (&scroll, measured),
+            (
+                load_earlier,
+                notice.as_deref().map(|text| notice_line(text, palette)),
+            ),
+            rows,
+        );
         let conversation = column()
             .flex_1()
             .min_w_0()
@@ -167,32 +152,7 @@ impl Workbench {
             .child(transcript)
             .children(self.cards_under_transcript(pane, palette, cx))
             .child(self.composer(pane, palette, cx));
-        // The avatar is at the left of the conversation in a pane that is wider than it is tall,
-        // above it otherwise.
-        let body = match dock {
-            Dock::Left => row()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    div()
-                        .flex_none()
-                        .pl(px(pane_interior::CARD_PADDING))
-                        .pt(px(pane_interior::CARD_VERTICAL_PADDING))
-                        .children(avatar),
-                )
-                .child(conversation),
-            Dock::Top => column()
-                .flex_1()
-                .min_h_0()
-                .children(avatar.map(|avatar| {
-                    row()
-                        .flex_none()
-                        .justify_center()
-                        .pt(px(pane_interior::CARD_VERTICAL_PADDING))
-                        .child(avatar)
-                }))
-                .child(conversation),
-        };
+        let body = with_avatar(dock, avatar, conversation);
         let workbench = cx.entity();
         let measured_pane = pane.pane_id.clone();
         body.relative()
@@ -263,6 +223,67 @@ impl Workbench {
             ui.body = Some(size);
         }
         moved
+    }
+}
+
+/// The scrolling transcript: the button for earlier messages, the notice and the rows. The sizes
+/// the rows were laid out at tell the next frame which of them it can stand a spacer in for.
+fn transcript_view(
+    pane_id: &str,
+    (scroll, measured): (&ScrollHandle, Rc<RefCell<Rows>>),
+    (load_earlier, notice): (Option<AnyElement>, Option<AnyElement>),
+    rows: Vec<AnyElement>,
+) -> Stateful<Div> {
+    div()
+        .id(id("transcript", pane_id))
+        .flex_1()
+        .min_h_0()
+        .pane_scroll_y()
+        .track_scroll(scroll)
+        .px(px(pane_interior::CARD_PADDING))
+        .py(px(pane_interior::CARD_VERTICAL_PADDING))
+        .child(
+            column()
+                .gap(px(pane_interior::STACK_SPACING))
+                .on_children_prepainted(move |bounds, _, _| {
+                    let sizes: Vec<(f32, f32)> = bounds
+                        .iter()
+                        .map(|bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height)))
+                        .collect();
+                    measured.borrow_mut().absorb(&sizes);
+                })
+                .children(load_earlier)
+                .children(notice)
+                .children(rows),
+        )
+}
+
+/// The conversation with the avatar at its left in a pane that is wider than it is tall, above
+/// it otherwise.
+fn with_avatar(dock: Dock, avatar: Option<AnyElement>, conversation: Div) -> Div {
+    match dock {
+        Dock::Left => row()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .flex_none()
+                    .pl(px(pane_interior::CARD_PADDING))
+                    .pt(px(pane_interior::CARD_VERTICAL_PADDING))
+                    .children(avatar),
+            )
+            .child(conversation),
+        Dock::Top => column()
+            .flex_1()
+            .min_h_0()
+            .children(avatar.map(|avatar| {
+                row()
+                    .flex_none()
+                    .justify_center()
+                    .pt(px(pane_interior::CARD_VERTICAL_PADDING))
+                    .child(avatar)
+            }))
+            .child(conversation),
     }
 }
 
