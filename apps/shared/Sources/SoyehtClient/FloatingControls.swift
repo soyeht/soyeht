@@ -45,7 +45,7 @@ private struct FloatingButton<Label: View>: View {
       .padding(.horizontal, DesignTokens.Space.x14)
       .frame(height: DesignTokens.Control.height)
       .background(role == .primary ? colors.ink : Color.clear, in: shape)
-      .overlay { if role == .secondary { shape.strokeBorder(colors.well, lineWidth: 1) } }
+      .floatingHairline(in: shape, color: role == .secondary ? nil : Color.clear)
       .contentShape(shape)
       .opacity(isEnabled ? (pressed ? PaneInteriorMetrics.pressedOpacity : 1) : disabledOpacity)
   }
@@ -63,7 +63,7 @@ private struct FloatingButton<Label: View>: View {
 
 extension View {
   /// The box of a text field, a search field or a select: 32 high, `canvas` under a hairline of
-  /// `well`, which becomes a 1.5 px `accent` border while the field has the focus. The caller pads
+  /// `well`, which becomes an `accent` border of `control.focusBorderWidth` while the field has the focus. The caller pads
   /// what it holds. A text area passes `minimumHeight` instead of the fixed height.
   public func floatingField(focused: Bool = false, textArea: Bool = false) -> some View {
     modifier(FloatingField(focused: focused, textArea: textArea))
@@ -83,125 +83,9 @@ private struct FloatingField: ViewModifier {
       .frame(minHeight: DesignTokens.Control.height)
       .frame(height: textArea ? nil : DesignTokens.Control.height)
       .background(colors.canvas, in: shape)
-      .overlay {
-        shape.strokeBorder(focused ? colors.accent : colors.well, lineWidth: focused ? 1.5 : 1)
-      }
-  }
-}
-
-/// The rows of a menu or popover: a column that is `menu.padding` from the edge, between
-/// `menu.minWidth` and `menu.maxWidth` wide (a popover with a form passes `popoverWidth`), inside
-/// the floating surface of a menu.
-public struct FloatingMenu<Content: View>: View {
-  let width: CGFloat?
-  let casts: Bool
-  @ViewBuilder let content: Content
-
-  public init(width: CGFloat? = nil, casts: Bool = true, @ViewBuilder content: () -> Content) {
-    self.width = width
-    self.casts = casts
-    self.content = content()
-  }
-
-  public var body: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Space.x2) { content }
-      .padding(DesignTokens.Menu.padding)
-      .frame(width: width)
-      .frame(
-        minWidth: width == nil ? DesignTokens.Menu.minWidth : nil,
-        maxWidth: width == nil ? DesignTokens.Menu.maxWidth : nil, alignment: .leading
+      .floatingHairline(
+        in: shape, color: focused ? colors.accent : nil,
+        width: focused ? DesignTokens.Control.focusBorderWidth : DesignTokens.Floating.hairlineWidth
       )
-      .fixedSize(horizontal: width == nil, vertical: true)
-      .floatingSurface(.menu, casts: casts)
-  }
-}
-
-/// A row of a floating menu: 32 high (44 with a second line), the `hover` fill under the pointer,
-/// and, when chosen, a 16 px check in `accent` at the trailing edge with the label in 600 and no
-/// fill. A list that has a check reserves its slot (`reservesCheck`) so values line up. A disabled
-/// row is dimmed and has no hover; a destructive one is in the danger red.
-public struct FloatingMenuRow: View {
-  let title: String
-  let detail: String?
-  let systemImage: String?
-  let imageColor: Color?
-  let trailing: String?
-  let selected: Bool
-  let reservesCheck: Bool
-  let destructive: Bool
-  let action: () -> Void
-  @Environment(\.isEnabled) private var isEnabled
-  @State private var hovering = false
-
-  public init(
-    _ title: String, detail: String? = nil, systemImage: String? = nil, imageColor: Color? = nil,
-    trailing: String? = nil,
-    selected: Bool = false, reservesCheck: Bool = false, destructive: Bool = false,
-    action: @escaping () -> Void
-  ) {
-    self.title = title
-    self.detail = detail
-    self.systemImage = systemImage
-    self.imageColor = imageColor
-    self.trailing = trailing
-    self.selected = selected
-    self.reservesCheck = reservesCheck
-    self.destructive = destructive
-    self.action = action
-  }
-
-  public var body: some View {
-    let colors = SoyehtThemeColors.active
-    let shape = RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius, style: .continuous)
-    Button(action: action) {
-      HStack(spacing: DesignTokens.Space.x10) {
-        if let systemImage {
-          Image(systemName: systemImage)
-            .font(.system(size: DesignTokens.Menu.iconSize - 2, weight: .medium))
-            .foregroundStyle(destructive ? colors.danger : imageColor ?? colors.secondary)
-            .frame(width: DesignTokens.Menu.iconSize, height: DesignTokens.Menu.iconSize)
-        }
-        VStack(alignment: .leading, spacing: DesignTokens.Space.x1) {
-          Text(title)
-            .font(
-              PaneInteriorFont.ui(
-                DesignTokens.TypeScale.caption, weight: selected ? .semibold : .medium)
-            )
-            .foregroundStyle(destructive ? colors.danger : colors.ink)
-            .lineLimit(1)
-          if let detail {
-            Text(detail)
-              .font(PaneInteriorFont.ui(DesignTokens.TypeScale.control))
-              .foregroundStyle(colors.secondary).lineLimit(1)
-          }
-        }
-        Spacer(minLength: DesignTokens.Space.x8)
-        if let trailing {
-          Text(trailing).font(PaneInteriorFont.ui(DesignTokens.TypeScale.control))
-            .foregroundStyle(colors.secondary).lineLimit(1)
-        }
-        if selected {
-          Image(systemName: "checkmark")
-            .font(.system(size: DesignTokens.Menu.checkSize - 4, weight: .semibold))
-            .foregroundStyle(colors.accent)
-            .frame(width: DesignTokens.Menu.checkSize, height: DesignTokens.Menu.checkSize)
-        } else if reservesCheck {
-          Color.clear.frame(width: DesignTokens.Menu.checkSize, height: DesignTokens.Menu.checkSize)
-        }
-      }
-      .padding(.horizontal, DesignTokens.Space.x10)
-      .frame(
-        maxWidth: .infinity,
-        minHeight: detail == nil ? DesignTokens.Menu.rowHeight : DesignTokens.Menu.rowHeightDetail,
-        alignment: .leading
-      )
-      .background(hovering && isEnabled ? colors.hover : Color.clear, in: shape)
-      .contentShape(shape)
-    }
-    .buttonStyle(.plain)
-    .focusEffectDisabled()
-    .opacity(isEnabled ? 1 : PaneInteriorMetrics.disabledOpacity)
-    .onHover { hovering = $0 }
-    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }

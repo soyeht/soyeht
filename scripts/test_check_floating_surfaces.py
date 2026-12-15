@@ -19,9 +19,10 @@ class FloatingSurfaceGateTests(unittest.TestCase):
                 "let e = view.neoRaised(radius: 4, elevation: .chip)",
                 "let f = view.neoWell(radius: 3)",
                 "let g = neo::floating(palette, Float::Menu, radius::CONTROL);",
+                "let h = view.paneWell(radius: 3)",
             ]
         )
-        self.assertEqual(violations(source), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(violations(source), [1, 2, 3, 4, 5, 6, 8])
 
     def test_ignores_comments(self) -> None:
         source = "// Was neo::raised and field_well.\n/// raised_chip\nlet x = 1;\n"

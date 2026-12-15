@@ -88,7 +88,7 @@ struct UsageDetailBalloon: View {
     .padding(MacTheme.Space.x12)
     .frame(width: 250, alignment: .leading)
     .foregroundStyle(MacTheme.ink)
-    .floatingSurface(.menu, casts: false)
+    .floatingSurface(.menu)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("usage-detail-\(reading.provider.rawValue)")
   }

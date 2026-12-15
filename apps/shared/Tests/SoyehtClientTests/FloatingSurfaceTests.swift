@@ -45,3 +45,27 @@ import Testing
     if palette.isDark { #expect(palette.cast == palette.well, "\(theme.rawValue)") }
   }
 }
+
+@Test func theKeyboardMovesBetweenTheRowsOfAMenuAndStopsAtItsEnds() {
+  #expect(FloatingMenuFocus.moved(from: nil, by: 1, count: 4) == 0)
+  #expect(FloatingMenuFocus.moved(from: 0, by: 1, count: 4) == 1)
+  #expect(FloatingMenuFocus.moved(from: 3, by: 1, count: 4) == 3)
+  #expect(FloatingMenuFocus.moved(from: 0, by: -1, count: 4) == 0)
+  #expect(FloatingMenuFocus.moved(from: 2, by: -1, count: 4) == 1)
+  #expect(FloatingMenuFocus.moved(from: nil, by: 1, count: 0) == nil)
+}
+
+@Test func aMenuOpensOnItsChosenRowOrItsFirst() {
+  #expect(FloatingMenuFocus.initial(chosen: 2, count: 5) == 2)
+  #expect(FloatingMenuFocus.initial(chosen: nil, count: 5) == 0)
+  #expect(FloatingMenuFocus.initial(chosen: 9, count: 5) == 4)
+  #expect(FloatingMenuFocus.initial(chosen: nil, count: 0) == nil)
+}
+
+@Test func theLimitOfAMenuShowsAboutNineRows() {
+  // The limit shows about eight to ten rows.
+  let visible =
+    (Double(DesignTokens.Menu.maxHeight) - 2 * Double(DesignTokens.Menu.padding))
+    / Double(DesignTokens.Menu.rowHeight + DesignTokens.Space.x2)
+  #expect((8...10).contains(Int(visible)))
+}

@@ -253,10 +253,7 @@ struct AgentHarnessPicker: View {
         .background(
           MacTheme.canvas, in: RoundedRectangle(cornerRadius: DesignTokens.Control.radius)
         )
-        .overlay {
-          RoundedRectangle(cornerRadius: DesignTokens.Control.radius)
-            .strokeBorder(MacTheme.well, lineWidth: 1)
-        }
+        .floatingHairline(in: RoundedRectangle(cornerRadius: DesignTokens.Control.radius))
       }
     } else if let selected {
       Label(

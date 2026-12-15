@@ -155,36 +155,54 @@ private struct HarnessPreferenceRow: View {
       HStack(spacing: MacTheme.Space.x8) {
         PreferenceChip(icon: "cpu", text: modelLabel).fixedSize()
         PreferenceChip(icon: "gauge.with.dots.needle.50percent", text: effortLabel).fixedSize()
-        Menu {
-          PermissionModeChoices(modes: permissionModes, selection: $defaultMode)
-        } label: {
+        FloatingMenuPopover {
           PreferenceChip(
             icon: "checkmark.shield",
             text: defaultMode == nil
               ? "Default"
               : PermissionModeChoices.title(
                 modes: permissionModes, selection: defaultMode, preferred: nil))
+        } rows: { dismiss in
+          FloatingMenuRow(
+            "Agent default", selected: defaultMode == nil, reservesCheck: true
+          ) {
+            defaultMode = nil
+            dismiss()
+          }
+          ForEach(permissionModes?.modes ?? []) { mode in
+            FloatingMenuRow(
+              mode.name, detail: mode.detail,
+              systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
+              selected: mode.id == defaultMode, reservesCheck: true
+            ) {
+              defaultMode = mode.id
+              dismiss()
+            }
+          }
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
         .help("Permission mode new \(harness.name) panes start in")
         .accessibilityLabel("Default permission mode for \(harness.name)")
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       status
-      if let customLaunch {
-        Menu {
-          Button("Edit") { edit(customLaunch) }
-          Button("Remove", role: .destructive) { remove(customLaunch) }
-        } label: {
-          Image(systemName: "ellipsis")
-            .font(.system(size: MacTheme.TypeScale.label, weight: .semibold))
-            .foregroundStyle(MacTheme.muted)
+      // A slot of its own on every row, so the columns line up whether or not the row has the menu.
+      Group {
+        if let customLaunch {
+          Menu {
+            Button("Edit") { edit(customLaunch) }
+            Button("Remove", role: .destructive) { remove(customLaunch) }
+          } label: {
+            Image(systemName: "ellipsis")
+              .font(.system(size: MacTheme.TypeScale.label, weight: .semibold))
+              .foregroundStyle(MacTheme.muted)
+          }
+          .menuStyle(.borderlessButton)
+          .accessibilityLabel("Manage \(harness.name)")
+        } else {
+          Color.clear
         }
-        .menuStyle(.borderlessButton)
-        .accessibilityLabel("Manage \(harness.name)")
       }
+      .frame(width: DesignTokens.Control.height)
     }
     .preferenceRowSurface()
   }

@@ -60,7 +60,6 @@ MAC_FILES: tuple[str, ...] = (
     f"{MAC}PreferencesHarnesses.swift",
     f"{MAC}PreferencesSwitchPanels.swift",
     f"{MAC}SkillsPreferencesPanel.swift",
-    f"{MAC}HarnessLoadStateRow.swift",
     f"{MAC}ReadinessChecklistView.swift",
     f"{MAC}UsageViews.swift",
     f"{MAC}NewTaskSheet.swift",
@@ -76,7 +75,6 @@ MAC_FILES: tuple[str, ...] = (
     f"{MAC}AgentHarnessPicker.swift",
     f"{MAC}AgentHarnessSwitchPicker.swift",
     f"{MAC}MacAvatarSettingsSheet.swift",
-    f"{MAC}EditorHistoryViews.swift",
     f"{MAC}PaneExperimentCapture.swift",
     f"{SHARED}FloatingSurface.swift",
     f"{SHARED}FloatingControls.swift",
@@ -85,11 +83,16 @@ MAC_FILES: tuple[str, ...] = (
     f"{SHARED}AgentPermissionModeMenu.swift",
 )
 # A floating surface that still draws something raised or inset, and why.
-ALLOWED: dict[str, str] = {}
+ALLOWED: dict[str, str] = {
+    "apps/mac/Sources/EditorHistoryViews.swift": "the history sheet still draws two `paneWell` regions, "
+    "to move to the flat hairline field",
+    "apps/mac/Sources/HarnessLoadStateRow.swift": "its `pane` style is drawn inside a pane, whose "
+    "wells stay; the floating style is flat",
+}
 
 NEUMORPHIC = re.compile(
     r"\bneo::(?:raised|well)\b|\braised_chip\b|\bfield_well\b"
-    r"|\.neoRaised\s*\(|\.neoWell\s*\(|\.neoAccent\s*\(|\bNeoPillButtonStyle\b"
+    r"|\.neoRaised\s*\(|\.neoWell\s*\(|\.neoAccent\s*\(|\.paneWell\s*\(|\bNeoPillButtonStyle\b"
 )
 
 

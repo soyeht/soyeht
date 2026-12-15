@@ -257,13 +257,15 @@ struct PreferenceToggle: View {
   var body: some View {
     HStack {
       if isOn { Spacer(minLength: 0) }
-      Circle().fill(isOn ? MacTheme.onAccent : MacTheme.secondary).frame(width: 16, height: 16)
+      Circle().fill(isOn ? MacTheme.onAccent : MacTheme.secondary)
+        .frame(
+          width: DesignTokens.Control.toggleKnobSize, height: DesignTokens.Control.toggleKnobSize)
       if !isOn { Spacer(minLength: 0) }
     }
     .padding(MacTheme.Space.x2)
-    .frame(width: 40, height: 22)
+    .frame(width: DesignTokens.Control.toggleWidth, height: DesignTokens.Control.toggleHeight)
     .background(isOn ? MacTheme.accent : MacTheme.canvas, in: Capsule())
-    .overlay { Capsule().strokeBorder(isOn ? MacTheme.accent : MacTheme.well, lineWidth: 1) }
+    .floatingHairline(in: Capsule(), color: isOn ? MacTheme.accent : nil)
     .accessibilityHidden(true)
   }
 }

@@ -59,6 +59,14 @@ extension View {
     modifier(FloatingSurface(kind: kind, casts: casts))
   }
 
+  /// The 1 px line a floating surface, a secondary button, a field or a toggle draws around its
+  /// shape: `well` by default, or the `color` of its state. One helper, so the width is a token.
+  public func floatingHairline<S: InsettableShape>(
+    in shape: S, color: Color? = nil, width: CGFloat = DesignTokens.Floating.hairlineWidth
+  ) -> some View {
+    overlay { shape.strokeBorder(color ?? SoyehtThemeColors.active.well, lineWidth: width) }
+  }
+
   /// The scrim behind a sheet: the cast colour over the whole window.
   public func floatingScrim() -> some View {
     modifier(FloatingScrim())
@@ -88,7 +96,7 @@ private struct FloatingSurface: ViewModifier {
           base
         }
       }
-      .overlay { shape.strokeBorder(colors.well, lineWidth: 1) }
+      .floatingHairline(in: shape)
   }
 }
 

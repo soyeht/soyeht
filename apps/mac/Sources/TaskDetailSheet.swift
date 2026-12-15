@@ -78,7 +78,7 @@ struct TaskDetailSheet: View {
         .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
         .foregroundStyle(MacTheme.ink)
         .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x4)
-        .overlay { Capsule().strokeBorder(MacTheme.well, lineWidth: 1) }
+        .floatingHairline(in: Capsule())
       if let branch = task.worktree?.branch {
         Label("\(branch) · attempt \(task.currentAttempt)", systemImage: "arrow.triangle.branch")
           .font(MacTheme.mono(MacTheme.TypeScale.small, weight: .medium))

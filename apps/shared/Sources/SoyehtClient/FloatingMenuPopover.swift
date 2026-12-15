@@ -4,12 +4,20 @@ import SwiftUI
 /// system's own menu cannot draw the rows of proposal C (a second line, a check and no fill). The
 /// rows get a closure that closes the popover. The Mac's composer chips use it; the iPhone and
 /// iPad keep their system menus.
-struct FloatingMenuPopover<Label: View, Rows: View>: View {
+public struct FloatingMenuPopover<Label: View, Rows: View>: View {
   @State private var presented = false
   @ViewBuilder let label: Label
   @ViewBuilder let rows: (_ dismiss: @escaping () -> Void) -> Rows
 
-  var body: some View {
+  public init(
+    @ViewBuilder label: () -> Label,
+    @ViewBuilder rows: @escaping (_ dismiss: @escaping () -> Void) -> Rows
+  ) {
+    self.label = label()
+    self.rows = rows
+  }
+
+  public var body: some View {
     Button {
       presented.toggle()
     } label: {
