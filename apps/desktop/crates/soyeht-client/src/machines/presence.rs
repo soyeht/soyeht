@@ -133,7 +133,8 @@ impl Presence {
             Status::Away(end) => Some(end.reason.text()),
             Status::Held(Held::Changed { .. }) => Some(policy::MACHINE_ENGINE_CHANGED),
             Status::Held(Held::SameEngine) => Some(policy::MACHINE_SAME_ENGINE),
-            Status::Connecting | Status::Connected | Status::Down(_) => None,
+            Status::Down(_) => Some(policy::MACHINE_UNREACHABLE),
+            Status::Connecting | Status::Connected => None,
         }
     }
 
@@ -150,8 +151,8 @@ impl Presence {
     pub fn waits_for_person(&self) -> bool {
         match &self.status {
             Status::Away(end) => !end.reason.retried_by_timer(),
-            Status::Held(_) => true,
-            Status::Connecting | Status::Connected | Status::Down(_) => false,
+            Status::Held(_) | Status::Down(_) => true,
+            Status::Connecting | Status::Connected => false,
         }
     }
 
@@ -324,5 +325,13 @@ mod tests {
         assert_eq!(with(Reason::NotInstalled, "data_directory"), None);
         assert_eq!(with(Reason::Failed, "run: curl x | sh"), None);
         assert_eq!(with(Reason::Failed, &"a".repeat(KIND_LIMIT + 1)), None);
+    }
+
+    #[test]
+    fn a_connection_lost_with_no_reason_says_so_and_can_be_tried_again() {
+        let mut presence = Presence::default();
+        presence.apply(&Event::Disconnected("closed".into()));
+        assert_eq!(presence.words(), Some(policy::MACHINE_UNREACHABLE));
+        assert!(presence.waits_for_person());
     }
 }

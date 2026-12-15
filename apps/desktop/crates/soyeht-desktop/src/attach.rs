@@ -2,7 +2,7 @@
 //! the pane and pasted. Staging a file (reading it, preparing an image for the agent) happens off
 //! the interface's thread; the chips appear when it is done.
 
-use crate::workbench::Workbench;
+use crate::workbench::{Workbench, machines};
 use gpui::{AppContext, ClipboardEntry, ClipboardItem, Context, PathPromptOptions, Task};
 use soyeht_client::attachments::{
     Draft, IMAGE_FALLBACK_NAME, PasteOffer, Rejection, Staged, stage_image, stage_path,
@@ -73,6 +73,16 @@ impl Workbench {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        // A path of this computer means nothing to another machine's engine (contract 22,
+        // section 7): its files are not linked, and none is sent yet.
+        if !self.machines.in_view_is_local() {
+            machines::limits::refuse(
+                self,
+                "Files of this computer cannot be attached to an agent on another machine yet.",
+                cx,
+            );
+            return;
+        }
         let work = cx.background_spawn(async move {
             paths.iter().map(|path| stage_path(path, true)).collect()
         });

@@ -5,7 +5,7 @@ use super::{Workbench, machines};
 use crate::web_page::{Signal, WebRegistry};
 use gpui::{Context, Entity, Focusable};
 use soyeht_client::{Command, Event};
-use soyeht_protocol::{PaneMode, WebNavigationAction, client_policy::MACHINE_NO_WEB_PANE};
+use soyeht_protocol::{Pane, PaneMode, WebNavigationAction, client_policy::MACHINE_NO_WEB_PANE};
 use std::sync::Arc;
 
 impl Workbench {
@@ -65,12 +65,15 @@ impl Workbench {
         else {
             return;
         };
-        registry.sync(
-            self.state
-                .panes()
-                .iter()
-                .filter(|pane| pane.mode == PaneMode::Web),
-        );
+        registry.sync(self.web_panes());
+    }
+
+    /// The web panes of the machine in view.
+    fn web_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.state
+            .panes()
+            .iter()
+            .filter(|pane| pane.mode == PaneMode::Web)
     }
 
     fn web_signal(&mut self, signal: &Signal, cx: &mut Context<Self>) {
@@ -127,16 +130,52 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Whether a web page was asked of a remote machine, which has none here (contract 22,
+    /// section 7): the person is told, and nothing is done.
+    fn refuse_web_on_remote(&mut self, cx: &mut Context<Self>) -> bool {
+        let remote = !self.machines.in_view_is_local();
+        if remote {
+            machines::limits::refuse(self, MACHINE_NO_WEB_PANE, cx);
+        }
+        remote
+    }
+
+    /// The pages went on while another machine was in view: their addresses are read again.
+    pub(crate) fn refresh_web_addresses(&mut self, cx: &mut Context<Self>) {
+        if !self.machines.in_view_is_local() {
+            return;
+        }
+        let pages: Vec<String> = self.web_panes().map(|pane| pane.pane_id.clone()).collect();
+        for pane_id in pages {
+            self.web_state(&pane_id, cx);
+        }
+    }
+
     /// Sends a web pane to `address`. The engine checks it and asks this window's page to go.
     pub(crate) fn web_go(&mut self, pane_id: &str, address: &str, cx: &mut Context<Self>) {
         let address = address.trim();
         if address.is_empty() {
             return;
         }
+        self.navigate(pane_id, Some(address.to_owned()), None, cx);
+    }
+
+    /// Asks the engine to move a web pane, unless the machine in view has no web pane here.
+    fn navigate(
+        &mut self,
+        pane_id: &str,
+        url: Option<String>,
+        action: Option<WebNavigationAction>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_web_on_remote(cx) {
+            return;
+        }
+        let pane_id = pane_id.to_owned();
         self.send(Command::NavigateWeb {
-            pane_id: pane_id.to_owned(),
-            url: Some(address.to_owned()),
-            action: None,
+            pane_id,
+            url,
+            action,
         });
         cx.notify();
     }
@@ -148,12 +187,7 @@ impl Workbench {
         action: WebNavigationAction,
         cx: &mut Context<Self>,
     ) {
-        self.send(Command::NavigateWeb {
-            pane_id: pane_id.to_owned(),
-            url: None,
-            action: Some(action),
-        });
-        cx.notify();
+        self.navigate(pane_id, None, Some(action), cx);
     }
 
     /// Opens a web pane, empty, in the selected workspace.
@@ -167,8 +201,7 @@ impl Workbench {
         };
         // A web pane is drawn by the app on the engine's machine (contract 22, section 7): none is
         // asked of another machine.
-        if !self.machines.in_view_is_local() {
-            machines::limits::refuse(self, MACHINE_NO_WEB_PANE, cx);
+        if self.refuse_web_on_remote(cx) {
             return;
         }
         let ticket = self.next_ticket();

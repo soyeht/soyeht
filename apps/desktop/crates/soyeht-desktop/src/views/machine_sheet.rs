@@ -10,9 +10,11 @@ use super::{
     ui::{caption, close_button},
 };
 use crate::{
-    theme::{Palette, pane_interior},
+    composer_field::ComposerField,
+    theme::{Palette, pane_interior, space},
     workbench::machines::form,
 };
+use gpui::Entity;
 
 const TITLE: &str = "Add a machine";
 const SUBTITLE: &str =
@@ -20,8 +22,8 @@ const SUBTITLE: &str =
 
 /// The sheet over the whole window while a machine is being added.
 pub(super) fn machine_sheet(
-    wb: &Workbench,
     palette: &'static Palette,
+    wb: &Workbench,
     cx: &mut Context<Workbench>,
 ) -> Option<AnyElement> {
     let adding = wb.machines.adding()?;
@@ -37,21 +39,11 @@ pub(super) fn machine_sheet(
         .active(|style| style.opacity(pane_interior::PRESSED_OPACITY))
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| form::submit(this, cx)))
         .child("Add");
+    let hint = caption(palette).child("user@host, with :port when the port is not 22");
     let card = sheet::panel(palette, "machine-add", extent)
         .child(sheet::header(palette, TITLE, SUBTITLE, close))
-        .child(
-            column()
-                .gap(px(crate::theme::space::X8))
-                .child(form_fields::label(palette, "Address"))
-                .child(form_fields::single_line(palette, &adding.target))
-                .child(caption(palette).child("user@host, with :port when the port is not 22")),
-        )
-        .child(
-            column()
-                .gap(px(crate::theme::space::X8))
-                .child(form_fields::label(palette, "Name (optional)"))
-                .child(form_fields::single_line(palette, &adding.name)),
-        )
+        .child(field(palette, "Address", &adding.target).child(hint))
+        .child(field(palette, "Name (optional)", &adding.name))
         .children(adding.error.map(|error| {
             caption(palette)
                 .text_color(rgb(palette.danger()))
@@ -60,7 +52,7 @@ pub(super) fn machine_sheet(
         .child(
             row()
                 .justify_end()
-                .gap(px(crate::theme::space::X8))
+                .gap(px(space::X8))
                 .child(cancel)
                 .child(add),
         );
@@ -71,4 +63,12 @@ pub(super) fn machine_sheet(
             .child(card)
             .into_any_element(),
     )
+}
+
+/// A labelled one-line field of the sheet.
+fn field(palette: &Palette, title: &str, field: &Entity<ComposerField>) -> Div {
+    column()
+        .gap(px(space::X8))
+        .child(form_fields::label(palette, title))
+        .child(form_fields::single_line(palette, field))
 }

@@ -99,6 +99,9 @@ impl Parked {
         );
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
         window.alerts.exchange_seen(&mut self.seen);
+        // The sheet of the avatar is drawn by `avatar_ui`, which is closed with it: the replica that
+        // leaves the view must not keep a sheet open that nothing draws.
+        self.state.close_avatar_settings();
         // What is open about a machine's ids (a harness whose status is explained, a skill being
         // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
         // machine that was in view: it is closed, not carried over to one it does not belong to.
@@ -130,6 +133,10 @@ pub(crate) struct Roster {
 pub(crate) struct Row<'a> {
     pub id: MachineId,
     pub name: String,
+    /// This computer's own engine.
+    pub local: bool,
+    /// How many requests agents of this machine wait on, as its own replica counts them.
+    pub waiting: usize,
     pub in_view: bool,
     pub presence: &'a Presence,
     pub target: Option<Target>,
@@ -182,19 +189,27 @@ impl Roster {
     }
 
     /// Every machine, the local one first, as the list shows them.
-    pub(crate) fn rows(&self) -> Vec<Row<'_>> {
+    pub(crate) fn rows<'a>(&'a self, window_state: Option<&'a State>) -> Vec<Row<'a>> {
         self.set
             .machines()
             .iter()
             .filter_map(|machine| {
+                let in_view = machine.id == self.current;
+                let replica = if in_view {
+                    window_state
+                } else {
+                    self.parked.get(&machine.id).map(|parked| &parked.state)
+                };
                 Some(Row {
+                    local: machine.id == MachineId::local(),
+                    waiting: replica.map_or(0, |state| state.waiting_requests(None)),
                     id: machine.id.clone(),
                     name: if machine.id == MachineId::local() {
                         "This computer".to_owned()
                     } else {
                         machine.name.clone()
                     },
-                    in_view: machine.id == self.current,
+                    in_view,
                     presence: self.presences.get(&machine.id)?,
                     target: self.set.target(&machine.id),
                 })
@@ -204,7 +219,7 @@ impl Roster {
 
     /// What the machine in view is called.
     pub(crate) fn in_view_name(&self) -> String {
-        self.rows()
+        self.rows(None)
             .into_iter()
             .find(|row| row.in_view)
             .map(|row| row.name)
@@ -311,6 +326,7 @@ pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     window.machines.parked.insert(left, incoming);
     window.menus.close();
     window.sync_web();
+    window.refresh_web_addresses(cx);
     window.forget_closed_panes();
     window.restore_returned_prompts(cx);
     window.restore_failed_start(cx);
@@ -460,7 +476,7 @@ mod tests {
         assert!(!roster.has_remote());
         assert!(roster.in_view_is_local());
         assert_eq!(roster.in_view_name(), "This computer");
-        let rows = roster.rows();
+        let rows = roster.rows(None);
         assert_eq!(rows.len(), 1);
         assert!(rows[0].in_view && rows[0].target.is_none());
         assert_eq!(rows[0].presence.status(), &Status::Connecting);
