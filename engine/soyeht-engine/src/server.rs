@@ -625,6 +625,30 @@ mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
 
+    /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that
+    /// request: whether the frame sent is the one that closes the connection.
+    async fn closes_after(outcome: crate::errors::Result<Outcome>) -> bool {
+        let (outbox, mut receiver) = outbox::channel();
+        outbox.close_after_answer(CloseReason::DeviceRevoked, method::DEVICE_REVOKE);
+        send_outcome(
+            &outbox,
+            method::DEVICE_REVOKE,
+            serde_json::json!(1),
+            false,
+            outcome,
+        )
+        .await
+        .unwrap();
+        let packet = receiver.next().await.unwrap().unwrap();
+        packet.closes_connection() == Some(CloseReason::DeviceRevoked)
+    }
+
+    #[tokio::test]
+    async fn the_answer_of_a_request_that_failed_takes_the_close_armed_for_it_too() {
+        assert!(closes_after(Err(errors::not_found("Device not found"))).await);
+        assert!(closes_after(Ok(Outcome::Reply(serde_json::json!({})))).await);
+    }
+
     #[test]
     fn repeated_catalog_requests_share_the_active_scan_but_distinct_requests_wait() {
         fn job(method: &str, params: Value, request_id: u64) -> CatalogJob {
