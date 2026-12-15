@@ -268,6 +268,16 @@ extension AgentConversationView where HarnessControl == EmptyView {
           if let silentSince = pane?.agent?.silentSince {
             noOutput(since: silentSince, state: pane?.state)
           }
+          // What the person only reads comes first, and what asks for an answer last: the rows
+          // are scrolled to their end in a short pane, so the request's buttons are what shows.
+          if AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused) { queue }
+          if let draft = client.agentWebDrafts[paneId] {
+            AgentWebElementAttachmentCard(
+              draft: draft, style: style,
+              remove: { client.discardWebAttachmentDraft(paneId) }
+            )
+            .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
+          }
           if signIn != .hidden {
             AgentSignInCard(
               client: client, paneId: paneId, state: signIn, style: style, inset: inset)
@@ -280,14 +290,6 @@ extension AgentConversationView where HarnessControl == EmptyView {
             AgentElicitationCard(client: client, request: elicitation, style: style)
               .id(elicitation.requestId)
               .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
-          }
-          if AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused) { queue }
-          if let draft = client.agentWebDrafts[paneId] {
-            AgentWebElementAttachmentCard(
-              draft: draft, style: style,
-              remove: { client.discardWebAttachmentDraft(paneId) }
-            )
-            .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
           }
         }
       }

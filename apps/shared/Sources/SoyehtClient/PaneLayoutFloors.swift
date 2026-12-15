@@ -101,7 +101,7 @@ public enum PaneLayoutContentMetrics {
   /// stage and controls, the conversation.
   public static let agentBodySpacing = Double(DesignTokens.Space.x12)
   /// The room an agent pane's body keeps on each side of its rows.
-  public static let agentBodyHorizontalInset = 4.0
+  public static let agentBodyHorizontalInset = Double(DesignTokens.Space.x4)
   public static let agentTaskHeight = Double(DesignTokens.PaneLayout.agentTaskHeight)
   public static let agentBodyTopInset = Double(DesignTokens.PaneLayout.agentBodyTopInset)
   public static let agentControlsFixtureHeight = Double(

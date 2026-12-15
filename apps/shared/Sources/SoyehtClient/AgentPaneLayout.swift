@@ -23,13 +23,19 @@ enum AgentPaneFit {
   /// The rows a short pane gives up, first first. The stage is the picture; the controls come
   /// next, then the task row and the banner. The conversation is not on the list: its minimum is
   /// the composer, the rows under it and the room for the buttons of a request that waits.
+  /// The room the stage never takes from the transcript: the stage grows beyond its collapsed
+  /// height only with room left after the conversation has its minimum and this much more. It is
+  /// the transcript a pane at its floor is promised (`PaneLayoutFloorFormula`), so a taller pane
+  /// shows its picture without the transcript getting less than a pane at its floor has.
+  static let transcriptKept = CGFloat(PaneLayoutContentMetrics.agentTranscriptFixtureHeight)
+
   static let giveUpOrder: [AgentPaneSlot] = [.stage, .controls, .task, .banner]
 
   /// The height of each row that is shown. A row that is given up is not in the result.
   ///
   /// `available` is the body's height and `spacing` the gap between shown rows. The stage is the
   /// only row that is elastic, between its `minimum` and its `ideal`: it grows only with the room
-  /// left after the conversation has its `minimum` and `comfortable` more for the transcript.
+  /// left after the conversation has its `minimum` and `comfortable` (`transcriptKept`) more.
   /// The conversation takes the rest.
   static func heights(
     rows: [AgentPaneRow], available: CGFloat, spacing: CGFloat, comfortable: CGFloat
@@ -84,7 +90,7 @@ struct AgentPaneLayout: Layout {
     let spacing = PaneLayoutContentMetrics.agentBodySpacing
     let heights = AgentPaneFit.heights(
       rows: rows(subviews, width: bounds.width), available: bounds.height, spacing: spacing,
-      comfortable: PaneLayoutContentMetrics.agentTranscriptFixtureHeight)
+      comfortable: AgentPaneFit.transcriptKept)
     var y = bounds.minY
     for view in subviews {
       let height = heights[view[AgentPaneSlotKey.self]]

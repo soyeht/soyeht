@@ -1,4 +1,5 @@
 #if os(macOS)
+  import SoyehtProtocol
   import SwiftUI
   import Testing
 
@@ -40,10 +41,14 @@
       var banner = false
       var permission = false
       var draft = AgentColumnBench.shortDraft
+      /// Prompts waiting in the queue, and whether a web element waits to be sent.
+      var queued = 0
+      var webDraft = false
 
       var description: String {
         "avatar \(avatar), task row \(taskRow), banner \(banner), request \(permission), "
-          + "draft of \(draft.split(separator: "\n").count) lines"
+          + "draft of \(draft.split(separator: "\n").count) lines, queued \(queued), "
+          + "web draft \(webDraft)"
       }
 
       /// Every combination of the rows and of a short and a long draft.
@@ -55,6 +60,20 @@
               avatar: bits & 1 != 0, taskRow: bits & 2 != 0, banner: bits & 4 != 0,
               permission: bits & 8 != 0,
               draft: bits & 16 != 0 ? AgentColumnBench.longDraft : AgentColumnBench.shortDraft))
+        }
+        // Things waiting under the transcript, with and without a request: they must not push
+        // a request's buttons out of the scrolled rows.
+        for (queued, webDraft) in [(2, false), (4, false), (8, false), (0, true), (4, true)] {
+          for permission in [false, true] {
+            for rows in [false, true] {
+              for draft in [AgentColumnBench.shortDraft, AgentColumnBench.longDraft] {
+                states.append(
+                  State(
+                    avatar: rows, taskRow: rows, banner: rows, permission: permission,
+                    draft: draft, queued: queued, webDraft: webDraft))
+              }
+            }
+          }
         }
         return states
       }
@@ -91,6 +110,25 @@
     static func column(_ state: State, session: AvatarPaneSession) -> some View {
       let client = PaneInteriorFixture.client()
       if !state.permission { client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil }
+      client.agentPanes[PaneInteriorFixture.paneId]?.queue = (0..<state.queued).map { index in
+        PromptItem(
+          promptId: "queued-\(index)", text: "Run the tests again after the change \(index)",
+          origin: .human, status: .queued, queuedAt: "2026-12-15T00:00:00Z")
+      }
+      if state.webDraft {
+        client.agentWebDrafts[PaneInteriorFixture.paneId] = AgentWebAttachmentDraft(
+          sourcePaneId: "web",
+          package: WebElementPackage(
+            url: "https://example.test/", title: "Example",
+            elements: [
+              pickedElement(
+                selector: "button",
+                image: AttachmentRef(
+                  attachmentId: "10000000-0000-0000-0000-000000000000", mimeType: "image/png",
+                  name: "element.png", bytes: "1"))
+            ]),
+          images: [])
+      }
       AgentPromptDrafts.shared.set(state.draft, for: PaneInteriorFixture.paneId)
       let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: palette))
       return AgentPaneColumn(
@@ -132,8 +170,8 @@
     /// The buttons a pane in `state` has when it has all the room it likes: what the pane at its
     /// floor must still show, whole.
     static func wholeButtons(_ state: State, session: AvatarPaneSession) -> [CGRect] {
-      var tall = State(permission: state.permission)
-      tall.draft = state.draft
+      var tall = state
+      (tall.avatar, tall.taskRow, tall.banner) = (false, false, false)
       return buttons(tall, body: 900, session: session)
     }
 
@@ -171,12 +209,12 @@
   }
 
   /// The same at every height from the floor up, for the richest pane: the avatar, the task row
-  /// and the banner, with a request and a long draft.
+  /// and the banner, with a request, a long draft and four prompts queued.
   @MainActor @Test func theButtonsStayInsideAtEveryBodyHeightFromTheFloorUp() {
     let session = AgentColumnBench.session()
     let state = AgentColumnBench.State(
       avatar: true, taskRow: true, banner: true, permission: true,
-      draft: AgentColumnBench.longDraft)
+      draft: AgentColumnBench.longDraft, queued: 4)
     let wanted = AgentColumnBench.wholeButtons(state, session: session)
     var height = AgentColumnBench.floorBodyHeight
     while height <= 800 {
