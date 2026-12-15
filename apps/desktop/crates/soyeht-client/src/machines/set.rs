@@ -135,6 +135,27 @@ impl Set {
         lock(&self.shared.registry).saved().cloned().collect()
     }
 
+    /// Pairs this computer with the engine a pairing link names, as a computer: the engine's
+    /// owner is asked to allow it, and what they see says it is a computer with full control
+    /// (contract 22, section 5; the questions of #387). It blocks until the person there decides,
+    /// the window expires, the attempt fails or `cancel` stops it, so it is not for the
+    /// interface's own thread, and it needs no set: the answer is the credential, which the caller
+    /// keeps with [`Set::add`] and a [`Route::Paired`].
+    pub fn pair(
+        link: &str,
+        device_name: &str,
+        progress: &mut dyn FnMut(crate::device::Progress),
+        cancel: &crate::device::Cancel,
+    ) -> crate::Result<crate::device::Credential> {
+        crate::device::pair(
+            link,
+            device_name,
+            Some(soyeht_protocol::DeviceKind::Computer),
+            progress,
+            cancel,
+        )
+    }
+
     /// Keeps a machine the person adds and starts its route.
     pub fn add(&mut self, name: &str, route: Route) -> MachineId {
         let record = Saved::new(name, route);
