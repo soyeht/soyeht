@@ -2,8 +2,8 @@
 
 use super::chips::{capsule, owner_chip, priority_chip, role_color, state_chip, well_card};
 use crate::{
-    neo,
-    theme::{Palette, desktop, elevation, layout, radius, space, type_scale},
+    neo::{self, Float},
+    theme::{Palette, desktop, layout, radius, space, type_scale},
     views::prelude::*,
 };
 use soyeht_client::tasks;
@@ -70,7 +70,7 @@ impl Workbench {
             None => text_block("Loading\u{2026}", palette.secondary),
         };
         Some(
-            neo::raised(palette, radius::CARD, elevation::PANEL)
+            neo::floating(palette, Float::Sheet, radius::PANEL)
                 .id(id("task-sheet", &task_id))
                 .absolute()
                 .top(px(space::X8))

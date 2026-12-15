@@ -6,7 +6,10 @@ use super::{
     agent::notice_line,
     attachments::chip_view,
     menus,
-    ui::{OwnPress, Typeface, column, hint, icon, id, logo, row, sideways_scroller},
+    ui::{
+        OwnPress, Typeface, chip_chevron, chip_label, column, hint, icon, id, logo, row,
+        sideways_scroller,
+    },
     usage_ring::ring_canvas,
 };
 use crate::{
@@ -338,7 +341,7 @@ impl Workbench {
                     (pane_id.to_owned(), menu.config_id.clone(), value.clone());
                 let checked = menu.current.as_ref() == Some(value);
                 menus::on_pick(
-                    menus::item(palette, value, name.clone(), checked),
+                    menus::choice(palette, value, name.clone(), checked),
                     cx,
                     move |this, cx| {
                         if checked {
@@ -496,18 +499,8 @@ impl ControlChip<'_> {
                         }
                     }))
                     .children(leading)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .max_w(px(desktop::CHIP_MAX_WIDTH))
-                            .truncate()
-                            .child(SharedString::from(label.to_owned())),
-                    )
-                    .child(icon(
-                        Icon::ChevronDown,
-                        desktop::CHEVRON_GLYPH,
-                        palette.secondary,
-                    )),
+                    .child(chip_label(label))
+                    .child(chip_chevron(palette)),
             )
             .children(popup.map(|(body, max_height)| {
                 menus::popup_up_to(

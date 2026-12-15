@@ -4,11 +4,11 @@
 //! The panel is a stack of groups (`voice_group`); the cloud providers are another group beside
 //! the models (`prefs_voice_cloud`).
 
-use super::cards::{Role, button};
+use super::cards::Role;
 use super::preferences::page;
-use super::ui::{OwnPress, Typeface, chrome_text, column, id, row};
-use crate::neo;
-use crate::theme::{Palette, desktop, elevation, radius, space, type_scale};
+use super::sheet::role_button;
+use super::ui::{column, id, row};
+use crate::theme::{Palette, desktop, space, type_scale};
 use crate::voice_models::{Entry, INTRO, Row, State, VoiceModels, offer_line, progress_line};
 use crate::workbench::Workbench;
 use gpui::{
@@ -66,7 +66,7 @@ pub(super) fn voice_group(
     column()
         .gap(px(space::X8))
         .child(heading(title.to_owned()))
-        .child(caption(intro, palette.muted))
+        .child(caption(intro, palette.secondary))
         .children(cards)
 }
 
@@ -107,7 +107,7 @@ fn model_card(model: &Row, palette: &'static Palette, cx: &mut Context<Workbench
         )
         .child(status)
         .children(removal)
-        .child(caption(&licence, palette.muted))
+        .child(caption(&licence, palette.secondary))
         .into_any_element()
 }
 
@@ -121,8 +121,8 @@ pub(super) fn action_button(
     cx: &mut Context<Workbench>,
     action: impl Fn(&Arc<VoiceModels>) + 'static,
 ) -> Stateful<Div> {
-    button(key, role, label, palette)
-        .own_press()
+    role_button(palette, key, role)
+        .child(label)
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             if let Some(models) = this.voice_models.clone() {
                 action(&models);
@@ -170,7 +170,7 @@ fn installing(
     );
     stacked(
         progress_bar(palette, fraction),
-        line_with(&said, palette.muted, [cancel]),
+        line_with(&said, palette.secondary, [cancel]),
     )
 }
 
@@ -184,7 +184,7 @@ fn installed(entry: &'static Entry, palette: &'static Palette, cx: &mut Context<
         cx,
         move |models| models.remove(entry),
     );
-    line_with("Installed. Works offline.", palette.muted, [remove])
+    line_with("Installed. Works offline.", palette.secondary, [remove])
 }
 
 /// An install that ended badly: why, and a Retry.
@@ -220,32 +220,36 @@ fn offer(
     stacked(
         caption(
             &offer_line(entry.model, model.runtime.as_ref()),
-            palette.muted,
+            palette.secondary,
         ),
         row().child(install),
     )
 }
 
-/// The bold line over a group or a card.
+/// The semibold line over a group or a row.
 pub(super) fn heading(text: String) -> Div {
-    chrome_text(FontWeight::BOLD, type_scale::BODY).child(SharedString::from(text))
+    div()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(type_scale::CAPTION))
+        .child(SharedString::from(text))
 }
 
 /// A line of small text in `color`.
 pub(super) fn caption(text: &str, color: u32) -> Div {
     div()
         .min_w_0()
-        .chrome()
         .text_color(rgb(color))
-        .text_size(px(type_scale::CAPTION))
+        .text_size(px(type_scale::CONTROL))
         .child(SharedString::from(text.to_owned()))
 }
 
-/// The raised card of a model.
+/// The row of a model: no card, a hairline under it.
 pub(super) fn card(palette: &Palette, key: SharedString) -> Stateful<Div> {
-    neo::raised(palette, radius::CONTROL, elevation::TASK_CARD)
+    div()
         .id(key)
-        .p(px(space::X12))
+        .py(px(space::X12))
+        .border_b_1()
+        .border_color(rgb(palette.well))
         .flex()
         .flex_col()
         .gap(px(space::X8))

@@ -310,7 +310,6 @@ impl Workbench {
                             palette,
                             &format!("writing-{}-{label}", action.name()),
                             *label,
-                            false,
                         ),
                         cx,
                         move |this, cx| this.format_selection(&owner, kind.clone(), cx),

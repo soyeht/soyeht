@@ -1,7 +1,7 @@
-//! A choice of the avatar screen that is not a provider: a label with what is chosen on a pill, which
+//! A choice of the avatar screen that is not a provider: a label with what is chosen in a select, which
 //! opens the options under it ("Model", "Effort", "Language", "Voice").
 
-use super::{form_fields::row_label, menus, prelude::*, ui::option_pill};
+use super::{form_fields::row_label, menus, prelude::*, ui::select_box};
 use crate::{
     avatar_settings_ui::{self as ui_state, Choice},
     theme::{Palette, space},
@@ -22,7 +22,7 @@ pub(super) struct Detail<'a> {
     pub set: fn(&mut Sheet, &str),
 }
 
-/// A label on the left and, on the right, what is chosen: the pill opens the choices under it.
+/// A label on the left and, on the right, what is chosen: the select opens the choices under it.
 pub(super) fn choice_row(
     palette: &'static Palette,
     key: &'static str,
@@ -36,11 +36,11 @@ pub(super) fn choice_row(
         .gap(px(space::X10))
         .child(row_label(palette, title).flex_1())
         .child(
-            option_pill(palette, key, glyph, SharedString::from(value), open).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
+            select_box(palette, key, glyph, SharedString::from(value), open).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
                     ui_state::toggle_choice(this, choice, cx);
-                }),
-            ),
+                },
+            )),
         )
 }
 
@@ -81,7 +81,7 @@ pub(super) fn detail_rows(
         .into_iter()
         .chain(entries)
         .map(|(id, name)| {
-            let item = menus::item(palette, &format!("{key}-{id}"), name, id == chosen);
+            let item = menus::choice(palette, &format!("{key}-{id}"), name, id == chosen);
             menus::on_pick(item, cx, move |this, cx| {
                 ui_state::choose(this, cx, |sheet, _| set(sheet, &id));
             })

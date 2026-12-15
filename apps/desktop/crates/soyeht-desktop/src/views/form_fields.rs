@@ -1,49 +1,51 @@
-//! The fields the forms and sheets of the window share: a bold muted label over a text area in a
-//! well, and the one-line field of a form's title.
+//! The fields the forms and sheets of the window share: a small secondary label over a text area,
+//! and the one-line field of a form's title. Every field is the flat box of a control (`canvas`
+//! under a hairline), never a well.
 
-use super::ui::{chrome_text, column, field_well};
+use super::ui::{Typeface, UiSemibold, column, field_box};
 use crate::{
     composer_field::ComposerField,
-    theme::{Palette, layout, space, type_scale},
+    theme::{Palette, control, space, type_scale},
 };
-use gpui::{Div, Entity, FontWeight, ParentElement, Styled, px, rgb};
+use gpui::{Div, Entity, FontWeight, ParentElement, Styled, div, px, rgb};
 
-/// The small bold muted heading over a field or a group of a form.
+/// The small secondary heading over a field or a group of a form, in sentence case.
 pub fn label(palette: &Palette, text: &str) -> Div {
-    chrome_text(FontWeight::BOLD, type_scale::SMALL)
-        .text_color(rgb(palette.muted))
+    div()
+        .ui_semibold(type_scale::CONTROL)
+        .text_color(rgb(palette.secondary))
         .child(text.to_owned())
 }
 
-/// A text area in a well, over its label.
+/// A text area in a box, under its label.
 pub fn editor(palette: &Palette, title: &str, field: &Entity<ComposerField>, height: f32) -> Div {
     column()
-        .gap(px(space::X8))
+        .gap(px(space::X6))
         .child(label(palette, title))
         .child(
-            field_well(palette, field, height)
-                .px(px(space::X10))
-                .py(px(space::X8))
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(type_scale::CAPTION))
+            field_box(palette, field, height)
+                .px(px(space::X12))
+                .py(px(space::X10))
+                .ui_medium(type_scale::CAPTION)
                 .child(field.clone()),
         )
 }
 
-/// A one-line field in a well as tall as the forms' title field.
+/// A one-line field as tall as a control.
 pub fn single_line(palette: &Palette, field: &Entity<ComposerField>) -> Div {
-    field_well(palette, field, layout::TASK_FIELD_HEIGHT)
-        .px(px(space::X14))
+    field_box(palette, field, control::HEIGHT)
+        .px(px(space::X10))
         .flex()
         .items_center()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(type_scale::LABEL))
+        .ui_medium(type_scale::CAPTION)
         .child(field.clone())
 }
 
-/// A line of a form's row that names what the row chooses: the control size, in the secondary ink.
+/// The name of what a row of a form chooses, on the left of the row: the label's weight and size,
+/// in the ink.
 pub fn row_label(palette: &Palette, text: &str) -> Div {
-    chrome_text(FontWeight::SEMIBOLD, type_scale::CONTROL)
-        .text_color(rgb(palette.secondary))
+    div()
+        .ui_medium(type_scale::CAPTION)
+        .text_color(rgb(palette.ink))
         .child(text.to_owned())
 }

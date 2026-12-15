@@ -67,6 +67,8 @@ pub(crate) struct Setup {
     pub tasks: Option<TasksStart>,
     /// The place of the rail the window opens on, when it is not the first.
     pub destination: Option<crate::destination::Destination>,
+    /// The workspace whose avatar screen is open from the first frame, for a replay.
+    pub avatar_sheet: Option<String>,
     /// The web view of the window and the signals its pages raise; none where the system has
     /// no web view (a replay has none either).
     pub web: Option<(std::sync::Arc<WebRegistry>, async_channel::Receiver<Signal>)>,
@@ -125,6 +127,7 @@ pub fn run(notice: Notice) {
             drafts: Vec::new(),
             tasks: None,
             destination: None,
+            avatar_sheet: None,
             web,
             login_start,
         }
@@ -291,6 +294,9 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
             }
             if let Some(menu) = setup.menu {
                 workbench.toggle_menu(menu, cx);
+            }
+            if let Some(workspace_id) = setup.avatar_sheet {
+                crate::avatar_settings_ui::open_sheet(&mut workbench, &workspace_id, cx);
             }
             workbench
         });

@@ -102,6 +102,12 @@ pub(crate) fn open(wb: &mut Workbench, workspace_id: &str, cx: &mut Context<Work
     if !wb.require_connection(cx) {
         return;
     }
+    open_sheet(wb, workspace_id, cx);
+}
+
+/// Draws the screen of `workspace_id` over the window, whether or not an engine answers: the
+/// replay of a recorded state opens it this way.
+pub(crate) fn open_sheet(wb: &mut Workbench, workspace_id: &str, cx: &mut Context<Workbench>) {
     if let Some(models) = &wb.voice_models {
         models.refresh();
     }

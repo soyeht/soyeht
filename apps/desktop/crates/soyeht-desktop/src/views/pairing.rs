@@ -12,7 +12,7 @@ use super::{
     prelude::*,
     sheet,
     trust_prompt::sheet_extent,
-    ui::{caption, chrome_text, empty_state, pressable},
+    ui::{caption, empty_state, pressable, ui_text},
 };
 use crate::{
     pairing_ui as ui,
@@ -260,7 +260,7 @@ fn notice_card(
     let mut card = well_card(palette);
     if !added.is_empty() {
         card = card
-            .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(copy::NOTICE_TITLE));
+            .child(ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING).child(copy::NOTICE_TITLE));
         for device in &added {
             let line = copy::added_line(device.added_at.as_deref(), device.node.as_deref());
             card = card.child(entry_words(
@@ -341,7 +341,7 @@ fn revoke_question(
         ));
         card = card
             .child(
-                chrome_text(FontWeight::BOLD, type_scale::SUBHEADING)
+                ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING)
                     .child(format!("{} {name}", copy::REVOKE_QUESTION)),
             )
             .child(caption(palette).child(copy::REVOKE_NOTE));
@@ -413,7 +413,7 @@ pub(super) fn pairing_sheet(
         .children(window_body(wb, &phase, remaining, palette, cx))
         .child(row().justify_end().child(done));
     Some(
-        sheet::centered_layer()
+        sheet::centered_layer(palette)
             .id("pairing-overlay")
             .occlude()
             .child(card)
@@ -541,7 +541,7 @@ fn request_card(
     });
     let mut card =
         well_card(palette)
-            .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(
+            .child(ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING).child(
                 copy::allow_question(&request.device_name, request.kind.as_ref()),
             ))
             .children(code);

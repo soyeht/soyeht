@@ -1,9 +1,9 @@
-//! The neumorphic surfaces of the window chrome: the raised card, pill and button, the inset
-//! well, and the pane shell. Only the pane shell and the active rail item (`elevation::RAIL`) are
+//! The surfaces of the window: the raised card, pill and button, the inset well, the pane shell,
+//! and the flat floating surface of every menu, popover, tooltip and sheet. Only the pane shell and the active rail item (`elevation::RAIL`) are
 //! raised by default; `elevation::FLAT` draws the face alone, and everything inside a pane is
 //! flat (ADR 0189).
 
-use crate::theme::{Palette, desktop, elevation::Elevation, pane_shell};
+use crate::theme::{Palette, desktop, elevation::Elevation, floating, pane_shell};
 use gpui::{BoxShadow, Div, Hsla, Styled, div, point, px, rgb};
 
 fn inset_shadow(color: u32, offset: f32, blur: f32) -> BoxShadow {
@@ -121,6 +121,82 @@ pub fn pane_shell(palette: &Palette) -> Div {
         .shadow(pane_shell_shadows(palette))
 }
 
+/// What a floating surface is: a menu, popover or tooltip, or a sheet and Preferences. The two
+/// differ in how far they lift (the `floating` tokens).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Float {
+    Menu,
+    Sheet,
+}
+
+/// The colour a floating surface casts and the scrim darkens with: the ink where the ink is darker
+/// than the face (every light palette), the palette's own `well` where it is not (a dark
+/// palette's ink is a light text colour, and a light shadow would read as a glow).
+pub fn cast_color(palette: &Palette) -> u32 {
+    let luminance = |color: u32| {
+        let channel = |shift: u32| f32::from(((color >> shift) & 0xFF) as u8);
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    };
+    if luminance(palette.ink) < luminance(palette.face) {
+        palette.ink
+    } else {
+        palette.well
+    }
+}
+
+/// An ink shadow straight down: `blur` is the design tool's blur, twice GPUI's sigma.
+fn cast_shadow(color: u32, opacity: f32, offset: f32, blur: f32) -> BoxShadow {
+    BoxShadow {
+        color: Hsla::from(rgb(color)).opacity(opacity),
+        offset: point(px(0.0), px(offset)),
+        blur_radius: px(blur / 2.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }
+}
+
+/// The two shadows of a floating surface: a tight ambient one and a soft key one below it.
+fn floating_shadows(palette: &Palette, kind: Float) -> Vec<BoxShadow> {
+    let (offset, blur, opacity) = match kind {
+        Float::Menu => (
+            floating::MENU_OFFSET,
+            floating::MENU_BLUR,
+            floating::MENU_OPACITY,
+        ),
+        Float::Sheet => (
+            floating::SHEET_OFFSET,
+            floating::SHEET_BLUR,
+            floating::SHEET_OPACITY,
+        ),
+    };
+    let color = cast_color(palette);
+    vec![
+        cast_shadow(
+            color,
+            floating::AMBIENT_OPACITY,
+            floating::AMBIENT_OFFSET,
+            floating::AMBIENT_BLUR,
+        ),
+        cast_shadow(color, opacity, offset, blur),
+    ]
+}
+
+/// A floating surface (a menu, popover, tooltip, sheet or Preferences): flat `face`, a 1 px
+/// hairline of `well` and one ink shadow below. Nothing inside it is raised or inset.
+pub fn floating(palette: &Palette, kind: Float, radius: f32) -> Div {
+    div()
+        .bg(rgb(palette.face))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(rgb(palette.well))
+        .shadow(floating_shadows(palette, kind))
+}
+
+/// The scrim behind a sheet: the cast colour over the whole window.
+pub fn scrim(palette: &Palette) -> Hsla {
+    Hsla::from(rgb(cast_color(palette))).opacity(floating::SCRIM_OPACITY)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +220,42 @@ mod tests {
         }
         assert_eq!(pane_shell::SHADOW_OFFSET, 5.0);
         assert_eq!(pane_shell::SHADOW_BLUR, 10.0);
+    }
+
+    #[test]
+    fn a_floating_surface_casts_one_ink_shadow_below_and_no_light_halo() {
+        for theme in ThemeName::ALL {
+            let palette = theme.palette();
+            for kind in [Float::Menu, Float::Sheet] {
+                let shadows = floating_shadows(palette, kind);
+                assert_eq!(shadows.len(), 2, "{}", theme.display_name());
+                for shadow in &shadows {
+                    assert_eq!(shadow.offset.x, px(0.0));
+                    assert!(shadow.offset.y > px(0.0));
+                    assert!(!shadow.inset);
+                    assert!(shadow.color.a < 0.5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cast_color_is_the_dark_end_of_every_palette() {
+        let luminance = |color: u32| {
+            [16, 8, 0]
+                .iter()
+                .zip([0.2126, 0.7152, 0.0722])
+                .map(|(shift, weight)| weight * f32::from(((color >> shift) & 0xFF) as u8))
+                .sum::<f32>()
+        };
+        for theme in ThemeName::ALL {
+            let palette = theme.palette();
+            assert!(
+                luminance(cast_color(palette)) < luminance(palette.face),
+                "{}",
+                theme.display_name()
+            );
+        }
     }
 
     #[test]

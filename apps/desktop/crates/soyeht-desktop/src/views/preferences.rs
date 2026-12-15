@@ -1,14 +1,15 @@
-//! Preferences, from the rail's gear: a raised panel over the window with the panels down the
-//! left and the open one beside them, as the Mac's sheet is. Each panel is a flat page on the
-//! panel's face; only the panel itself and the rows and chips on it are raised.
+//! Preferences, from the rail's gear: a floating sheet over the window with the panels down the
+//! left, on the canvas, and the open one beside them on the face. Nothing on a page is raised or
+//! inset: rows have a hairline between them and buttons are ink or hairline.
 
 use super::sheet;
-use super::ui::{OwnPress, Typeface, chrome_text, column, icon, id, row};
+use super::ui::{OwnPress, Typeface, UiSemibold, caption, column, hairline_box, icon, id, row};
 use crate::{
     assets::Icon,
-    build_info, neo,
+    build_info,
+    neo::{self, Float},
     prefs::{Section, page_width, sheet_extent},
-    theme::{Palette, desktop, elevation, radius, space, type_scale},
+    theme::{Palette, control, desktop, preferences, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -37,16 +38,16 @@ impl Workbench {
             Section::Voice => super::prefs_voice::voice_page(self, palette, cx),
         };
         let sidebar = self.sidebar(section, palette, cx);
-        sheet::centered_layer()
+        sheet::centered_layer(palette)
             .child(
-                neo::raised(palette, radius::CARD, elevation::PANEL)
+                neo::floating(palette, Float::Sheet, radius::PANEL)
                     .id("preferences")
                     .w(px(width))
                     .h(px(height))
                     .flex()
                     .flex_row()
-                    .gap(px(space::X10))
-                    .p(px(space::X10))
+                    .overflow_hidden()
+                    .ui()
                     .text_color(rgb(palette.ink))
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu(cx)))
@@ -58,8 +59,6 @@ impl Workbench {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .rounded(px(radius::CONTROL))
-                            .bg(rgb(palette.face))
                             .overflow_y_scroll()
                             .child(detail),
                     ),
@@ -82,10 +81,10 @@ impl Workbench {
                     .id(id("preferences-section", section.title()))
                     .h(px(desktop::PREFERENCES_SIDEBAR_ROW_HEIGHT))
                     .gap(px(space::X10))
-                    .px(px(space::X12))
-                    .rounded(px(radius::COMPACT))
+                    .px(px(space::X10))
+                    .rounded(px(control::RADIUS))
                     .cursor_pointer()
-                    .when(current, |item| item.bg(rgb(palette.well)))
+                    .when(current, |item| item.bg(rgb(palette.hover)))
                     .when(!current, |item| {
                         item.hover(|style| style.bg(rgb(palette.hover)))
                     })
@@ -95,26 +94,13 @@ impl Workbench {
                     .child(icon(
                         section_icon(section),
                         desktop::PREFERENCES_GLYPH,
-                        if current {
-                            palette.accent
-                        } else {
-                            palette.secondary
-                        },
+                        palette.secondary,
                     ))
                     .child(
                         div()
-                            .chrome()
                             .text_size(px(type_scale::CAPTION))
-                            .font_weight(if current {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::SEMIBOLD
-                            })
-                            .text_color(rgb(if current {
-                                palette.ink
-                            } else {
-                                palette.secondary
-                            }))
+                            .chosen_weight(current)
+                            .text_color(rgb(palette.ink))
                             .child(section.title()),
                     )
                     .into_any_element()
@@ -126,21 +112,22 @@ impl Workbench {
             "Engine reconnecting"
         };
         column()
-            .w(px(desktop::PREFERENCES_SIDEBAR_WIDTH))
+            .w(px(preferences::SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
-            .rounded(px(radius::CONTROL))
-            .bg(rgb(palette.face))
-            .py(px(space::X12))
-            .px(px(space::X8))
-            .gap(px(space::X4))
+            .bg(rgb(palette.canvas))
+            .border_r_1()
+            .border_color(rgb(palette.well))
+            .py(px(space::X16))
+            .px(px(space::X12))
+            .gap(px(space::X2))
             .child(
                 div()
-                    .chrome()
-                    .px(px(space::X4))
+                    .px(px(space::X10))
                     .pb(px(space::X8))
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(desktop::PREFERENCES_TITLE_SIZE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(type_scale::CAPTION))
+                    .text_color(rgb(palette.secondary))
                     .child("Preferences"),
             )
             .children(items)
@@ -153,7 +140,7 @@ impl Workbench {
                     .mono()
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(type_scale::MICRO))
-                    .text_color(rgb(palette.muted))
+                    .text_color(rgb(palette.secondary))
                     .child(format!("Soyeht {}", build_info::id()))
                     .children(build_info::profile_note())
                     .child(format!("{engine} \u{b7} ACP v1")),
@@ -190,39 +177,40 @@ pub(super) fn page(
             row()
                 .gap(px(space::X10))
                 .child(
-                    chrome_text(FontWeight::BOLD, desktop::PREFERENCES_PAGE_TITLE_SIZE)
+                    div()
                         .flex_1()
+                        .ui_semibold(type_scale::HEADING)
                         .child(SharedString::from(title.to_owned())),
                 )
                 .children(actions),
         )
-        .children(summary.map(|summary| {
-            div()
-                .chrome()
-                .text_size(px(type_scale::CAPTION))
-                .text_color(rgb(palette.secondary))
-                .child(SharedString::from(summary.to_owned()))
-        }))
+        .children(
+            summary.map(|summary| caption(palette).child(SharedString::from(summary.to_owned()))),
+        )
         .child(content)
 }
 
-/// A raised pill button with an optional icon, as the Mac's `NeoPillButtonStyle`.
-pub(super) fn pill_button(
+/// A row of a page: no card, a hairline under it. The caller pads it and says what it holds.
+pub(super) fn flat_row(palette: &Palette) -> Div {
+    div().border_b_1().border_color(rgb(palette.well))
+}
+
+/// A button of a page: a hairline with an ink label and an optional icon, 32 high.
+pub(super) fn hairline_button(
     palette: &Palette,
     key: SharedString,
     glyph: Option<Icon>,
     label: &str,
 ) -> gpui::Stateful<Div> {
-    neo::raised(palette, radius::PILL, elevation::PILL)
+    hairline_box(palette)
         .id(key)
+        .h(px(control::HEIGHT))
         .flex()
         .items_center()
+        .justify_center()
         .px(px(space::X14))
-        .py(px(space::X8))
         .gap(px(space::X6))
-        .chrome()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(type_scale::CONTROL))
+        .ui_semibold(type_scale::CAPTION)
         .text_color(rgb(palette.ink))
         .cursor_pointer()
         .active(|style| style.opacity(crate::theme::pane_interior::PRESSED_OPACITY))

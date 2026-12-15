@@ -92,7 +92,7 @@ fn provider_rows(
     };
     section = section.child(small(palette, &provider.summary));
     if let Some(disclosure) = wb.state.avatar_face_disclosure() {
-        section = section.child(caption_in(&disclosure, palette.muted));
+        section = section.child(caption_in(&disclosure, palette.secondary));
     }
     if provider.needs_key {
         // The field is read as the sheet is drawn, as the name's is, so the button follows typing.

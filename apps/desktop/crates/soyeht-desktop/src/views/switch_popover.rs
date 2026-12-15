@@ -3,16 +3,20 @@
 //! button that confirms, and the account of the agent that runs now.
 
 use super::{
-    cards::{Role, button},
+    cards::Role,
     harness_menu::{Pick, Picker},
     menus,
-    ui::{OwnPress, column, grow, hint, icon, id, row, rule},
+    sheet::role_button,
+    ui::{
+        OwnPress, Typeface, UiSemibold, column, field_row, grow, hint, icon, id, row, rule,
+        segment, segments_box,
+    },
 };
 use crate::workbench::Workbench;
 use crate::{
     assets::Icon,
     composer_field::{ComposerField, focus_on_press},
-    theme::{Palette, desktop, layout, pane_interior, radius, space, type_scale},
+    theme::{Palette, control, desktop, layout, menu, pane_interior, radius, space, type_scale},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb,
@@ -83,7 +87,7 @@ impl Workbench {
             .map(|actions| account_section(&pane_id, &actions, palette, cx));
 
         column()
-            .w(px(layout::HARNESS_PICKER_WIDTH))
+            .w(px(menu::POPOVER_WIDTH - 2.0 * menu::PADDING))
             .gap(px(space::X12))
             .child(header(palette))
             .child(
@@ -96,7 +100,7 @@ impl Workbench {
                             .size(px(layout::SEARCH_FIELD_HEIGHT))
                             .flex_none()
                             .justify_center()
-                            .rounded(px(radius::COMPACT))
+                            .rounded(px(control::RADIUS))
                             .cursor_pointer()
                             .hover(|style| style.bg(rgb(palette.hover)))
                             .tooltip(hint("Rescan installed agents", palette))
@@ -151,10 +155,9 @@ impl Workbench {
             return column().child(
                 row()
                     .gap(px(space::X6))
-                    .text_size(px(type_scale::CAPTION))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(palette.muted))
-                    .child(icon(Icon::Alert, desktop::INLINE_GLYPH, palette.muted))
+                    .ui_semibold(type_scale::CAPTION)
+                    .text_color(rgb(palette.secondary))
+                    .child(icon(Icon::Alert, desktop::INLINE_GLYPH, palette.secondary))
                     .child(div().flex_1().min_w_0().child(reason)),
             );
         }
@@ -211,27 +214,19 @@ impl Workbench {
 fn header(palette: &Palette) -> Div {
     column()
         .gap(px(space::X4))
-        .child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(type_scale::BODY))
-                .child(switch::TITLE),
-        )
+        .child(div().ui_semibold(type_scale::BODY).child(switch::TITLE))
         .child(caption(palette, switch::HANDOVER_EXPLANATION))
 }
 
-/// A line of muted explanation.
+/// A line of secondary explanation.
 fn caption(palette: &Palette, text: &str) -> Div {
-    div()
-        .text_size(px(type_scale::CAPTION))
-        .text_color(rgb(palette.muted))
-        .child(SharedString::from(text.to_owned()))
+    super::ui::caption(palette).child(SharedString::from(text.to_owned()))
 }
 
-/// The well that holds the search line.
+/// The box that holds the search line.
 fn search_field(search: gpui::Entity<ComposerField>, palette: &Palette) -> Div {
     focus_on_press(
-        well_row(palette)
+        field_row(palette)
             .flex_1()
             .min_w_0()
             .h(px(layout::SEARCH_FIELD_HEIGHT)),
@@ -279,11 +274,15 @@ fn model_field(
             .map_or_else(|| "Agent default".to_owned(), harness_picker::model_label)
     };
     let enabled = state != ModelState::Loading;
-    well_row(palette)
+    field_row(palette)
         .id("switch-model")
-        .h(px(layout::MODEL_FIELD_HEIGHT))
+        .h(px(control::HEIGHT))
         .gap(px(space::X8))
-        .text_color(rgb(if enabled { palette.ink } else { palette.muted }))
+        .text_color(rgb(if enabled {
+            palette.ink
+        } else {
+            palette.secondary
+        }))
         .when(enabled, |field| field.cursor_pointer())
         .own_press()
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -304,14 +303,14 @@ fn model_choices(
     cx: &mut Context<Workbench>,
 ) -> Div {
     let default = menus::on_pick(
-        menus::item(palette, "agent-default", "Agent default", chosen.is_none()),
+        menus::choice(palette, "agent-default", "Agent default", chosen.is_none()),
         cx,
         |this, cx| this.choose_switch_model(None, cx),
     );
     let models = catalogue.models.iter().map(|model| {
         let picked = model.id.clone();
         menus::on_pick(
-            menus::item(
+            menus::choice(
                 palette,
                 &model.id,
                 harness_picker::model_label(model),
@@ -343,16 +342,12 @@ fn model_notes(
             warning_row(palette)
                 .child(div().flex_1().child("The models could not be loaded."))
                 .child(
-                    button(
-                        id("retry-models", &harness),
-                        Role::Secondary,
-                        "Retry",
-                        palette,
-                    )
-                    .own_press()
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| this.retry_catalogue(&harness, cx),
-                    )),
+                    role_button(palette, id("retry-models", &harness), Role::Secondary)
+                        .child("Retry")
+                        .own_press()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.retry_catalogue(&harness, cx)
+                        })),
                 )
                 .into_any_element(),
         );
@@ -380,8 +375,8 @@ fn model_notes(
     notes.extend(empty.map(|text| {
         div()
             .text_size(px(type_scale::SMALL))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(palette.muted))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(palette.secondary))
             .child(text)
             .into_any_element()
     }));
@@ -398,34 +393,19 @@ fn effort_segments(
     let segments = option.options.iter().map(|choice| {
         let picked = choice.value.clone();
         let selected = chosen == Some(choice.value.as_str());
-        div()
+        segment(palette, selected)
             .id(id("effort", &choice.value))
-            .flex_1()
-            .py(px(space::X6))
-            .flex()
-            .justify_center()
-            .rounded_full()
             .cursor_pointer()
-            .text_size(px(type_scale::CONTROL))
-            .font_weight(if selected {
-                FontWeight::BOLD
-            } else {
-                FontWeight::SEMIBOLD
+            .when(!selected, |segment| {
+                segment.hover(|style| style.bg(rgb(palette.hover)))
             })
-            .text_color(rgb(palette.ink))
-            .when(selected, |segment| segment.bg(rgb(palette.face)))
             .own_press()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.choose_switch_effort(picked.clone(), cx)
             }))
             .child(SharedString::from(choice.name.clone()))
     });
-    row()
-        .p(px(desktop::EFFORT_SEGMENT_INSET))
-        .gap(px(space::X2))
-        .rounded_full()
-        .bg(rgb(palette.well))
-        .children(segments)
+    segments_box(palette).children(segments)
 }
 
 /// "Restart conversation with ...": dimmed until a harness that can start is picked.
@@ -458,13 +438,9 @@ fn action_pill(
     cx: &mut Context<Workbench>,
     press: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
-    button(key, role, label, palette)
-        .flex()
-        .items_center()
-        .justify_center()
+    role_button(palette, key, role)
+        .child(label)
         .w_full()
-        .py(px(space::X8))
-        .text_size(px(type_scale::CONTROL))
         .when(!enabled, |button| {
             button
                 .opacity(pane_interior::DISABLED_OPACITY)
@@ -491,10 +467,9 @@ fn account_section(
         .into_iter()
         .enumerate()
         .map(|(index, item)| {
+            // The confirm button above is the one primary button of the popover.
             let role = if item.is_destructive() {
                 Role::Destructive
-            } else if index == 0 {
-                Role::Primary
             } else {
                 Role::Secondary
             };
@@ -516,8 +491,8 @@ fn account_section(
         .child(rule(palette.well, desktop::HAIRLINE))
         .child(
             div()
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .text_size(px(pane_interior::HEADING_POINT_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(type_scale::CAPTION))
                 .child(account::SECTION_TITLE),
         )
         .child(

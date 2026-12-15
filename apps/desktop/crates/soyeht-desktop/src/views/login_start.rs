@@ -1,7 +1,7 @@
 //! Starting Soyeht at login (ADR 0136, contract 13 section 3): the question the window asks once,
 //! as the Mac asks it, and the setting in the Setup panel that stays.
 
-use super::{preferences::pill_button, switch_popover::well_row, ui};
+use super::{preferences::hairline_button, switch_popover::well_row, ui};
 use crate::{
     theme::{Palette, pane_interior, space, type_scale},
     workbench::Workbench,
@@ -19,9 +19,9 @@ impl Workbench {
             return None;
         }
         let palette = self.theme.palette();
-        let turn_on = pill_button(palette, "login-start-turn-on".into(), None, text::TURN_ON)
+        let turn_on = hairline_button(palette, "login-start-turn-on".into(), None, text::TURN_ON)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_login_start(true, cx)));
-        let not_now = pill_button(palette, "login-start-not-now".into(), None, text::NOT_NOW)
+        let not_now = hairline_button(palette, "login-start-not-now".into(), None, text::NOT_NOW)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.decline_login_start(cx)));
         // The words wrap at a narrow window; the buttons keep their size.
         let words = ui::column()
@@ -58,7 +58,7 @@ impl Workbench {
     ) -> Option<AnyElement> {
         self.login_start.needs_repair().then(|| {
             ui::pressable(
-                pill_button(palette, "login-start-repair".into(), None, text::REPAIR),
+                hairline_button(palette, "login-start-repair".into(), None, text::REPAIR),
                 true,
                 cx,
                 |this, cx| this.set_login_start(true, cx),

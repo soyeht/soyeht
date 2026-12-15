@@ -6,12 +6,9 @@
 use super::{
     menus,
     prelude::*,
-    ui::{ChromeBold, field_well, mono_note, option_pill, switch},
+    ui::{ChromeBold, field_box, mono_note, segment, segments_box, select_box, switch},
 };
-use crate::{
-    neo,
-    theme::{Palette, desktop, elevation, pane_interior, radius, space, type_scale},
-};
+use crate::theme::{Palette, desktop, menu, pane_interior, space, type_scale};
 use soyeht_client::loops::{self, Choice, Form};
 use soyeht_protocol::{AgentPaneRole, LoopStopWhen, Pane};
 
@@ -46,7 +43,7 @@ impl Workbench {
             .child(self.loop_header(&pane_id, &form, &role, palette, cx))
             .child(heading(palette, loops::PROMPT_HEADING))
             .child(
-                field_well(palette, &prompt, desktop::LOOP_PROMPT_HEIGHT)
+                field_box(palette, &prompt, desktop::LOOP_PROMPT_HEIGHT)
                     .p(px(space::X10))
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(type_scale::CAPTION))
@@ -175,7 +172,7 @@ impl Workbench {
             .gap(px(space::X8))
             .children(options.map(|(choice, glyph, label)| {
                 let owner = pane_id.to_owned();
-                option_pill(
+                select_box(
                     palette,
                     id("loop-option", &format!("{pane_id}-{choice:?}")),
                     glyph,
@@ -210,7 +207,7 @@ impl Workbench {
             .map(|(label, value)| {
                 let (owner, checked) = (owner.clone(), *role == value);
                 menus::on_pick(
-                    menus::item(palette, label, label, checked),
+                    menus::choice(palette, label, label, checked),
                     cx,
                     move |this, cx| this.pick_role(&owner, value.clone(), cx),
                 )
@@ -222,7 +219,7 @@ impl Workbench {
                     let owner = owner.clone();
                     let label = loops::interval_label(seconds);
                     menus::on_pick(
-                        menus::item(palette, &label, label.clone(), seconds == form.interval),
+                        menus::choice(palette, &label, label.clone(), seconds == form.interval),
                         cx,
                         move |this, cx| this.pick_interval(&owner, seconds, cx),
                     )
@@ -234,7 +231,7 @@ impl Workbench {
                     let owner = owner.clone();
                     let label = loops::round_label(rounds);
                     menus::on_pick(
-                        menus::item(palette, &label, label.clone(), rounds == form.max_rounds),
+                        menus::choice(palette, &label, label.clone(), rounds == form.max_rounds),
                         cx,
                         move |this, cx| this.pick_rounds(&owner, rounds, cx),
                     )
@@ -246,7 +243,7 @@ impl Workbench {
                     let owner = owner.clone();
                     let label = loops::stop_choice_title(&stop_when);
                     menus::on_pick(
-                        menus::item(palette, label, label, stop_when == form.stop_when),
+                        menus::choice(palette, label, label, stop_when == form.stop_when),
                         cx,
                         move |this, cx| this.pick_stop(&owner, stop_when.clone(), cx),
                     )
@@ -262,31 +259,12 @@ fn heading(palette: &Palette, text: &str) -> Div {
     menus::heading(palette, text)
 }
 
-/// "Every interval" and "When idle" in a capsule: the loop only runs when the pane is idle, so
-/// the second is the one raised.
+/// "Every interval" and "When idle" in a box: the loop only runs when the pane is idle, so the
+/// second is the one chosen, with the hover fill.
 fn idle_trigger(palette: &'static Palette) -> Div {
-    let segment = |raised: bool| {
-        let frame = if raised {
-            neo::raised(palette, radius::PILL, elevation::TOGGLE)
-        } else {
-            div()
-        };
-        frame
-            .flex_1()
-            .py(px(space::X6))
-            .flex()
-            .justify_center()
-            .chrome()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(type_scale::CONTROL))
-            .text_color(rgb(if raised { palette.ink } else { palette.muted }))
-    };
-    row()
-        .p(px(space::X3))
-        .rounded_full()
-        .bg(rgb(palette.well))
-        .child(segment(false).child(loops::EVERY_INTERVAL))
-        .child(segment(true).child(loops::WHEN_IDLE))
+    segments_box(palette)
+        .child(segment(palette, false).child(loops::EVERY_INTERVAL))
+        .child(segment(palette, true).child(loops::WHEN_IDLE))
 }
 
 /// What the loop promises, each with a check.

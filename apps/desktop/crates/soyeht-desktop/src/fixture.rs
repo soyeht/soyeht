@@ -121,6 +121,11 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
             });
         }
     }
+    if let avatars @ Value::Object(_) = section("avatars") {
+        events.push(Event::Avatars(
+            serde_json::from_value(avatars).map_err(describe("avatars"))?,
+        ));
+    }
     if let Value::Object(screens) = section("terminals") {
         for (pane_id, text) in screens {
             let bytes = text.as_str().unwrap_or_default().as_bytes().to_vec();
@@ -357,7 +362,18 @@ pub fn run(
     let tasks = open.and_then(tasks_start);
     let panel = open.and_then(panel);
     let destination = open.and_then(place);
+    // The avatar screen of the workspace in focus (`--open avatar`), opened as the window starts.
+    let avatar_sheet = (open == Some("avatar")).then(|| {
+        let focused = fixture.pointer("/focus/workspaceId");
+        let first = fixture.pointer("/workspaces/0/workspaceId");
+        focused
+            .or(first)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    });
     let menu = match (open, &tasks, destination) {
+        (Some("avatar"), None, None) => None,
         (Some(spec), None, None) => {
             Some(menu(spec).ok_or_else(|| format!("no menu is named {spec}"))?)
         }
@@ -388,6 +404,7 @@ pub fn run(
             drafts,
             tasks,
             destination,
+            avatar_sheet,
             web: None,
             login_start: false,
         }

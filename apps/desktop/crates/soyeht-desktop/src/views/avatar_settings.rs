@@ -13,11 +13,11 @@ use super::{
     option_row::{Detail, choice_row, detail_rows},
     prelude::*,
     sheet,
-    ui::caption,
+    ui::{caption, rule},
 };
 use crate::{
     avatar_settings_ui::{self as ui_state, AvatarSheetUi, Choice},
-    theme::{Palette, layout, pane_interior, space, type_scale},
+    theme::{Palette, desktop, layout, pane_interior, space, type_scale},
 };
 use gpui::{ImageFormat, ImageSource, ObjectFit, StyledImage, img};
 use soyeht_client::avatar_settings::{Facts, Sheet};
@@ -25,8 +25,7 @@ use soyeht_protocol::{Avatar, limits};
 use std::{rc::Rc, sync::Arc};
 
 const TITLE: &str = "Avatar";
-const SUBTITLE: &str =
-    "Who this workspace talks to: its picture, the agent it thinks with, how it hears and speaks.";
+const SUBTITLE: &str = "Who this workspace talks to.";
 const PICTURE_KEPT: &str = "The picture is kept by your Soyeht engine. You are responsible for the likeness of whoever it shows.";
 
 /// What the sheet is drawn from, read once per frame.
@@ -56,7 +55,7 @@ pub(super) fn sheet(
         ui: wb.avatar_ui.as_ref()?,
     };
     let body = column()
-        .gap(px(space::X14))
+        .gap(px(space::X24))
         .child(picture_section(&drawing, cx))
         .child(face_section(wb, &drawing, cx))
         .child(agent_section(wb, &drawing, cx))
@@ -72,6 +71,7 @@ pub(super) fn sheet(
         .text_color(rgb(palette.ink))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(sheet::header(palette, TITLE, SUBTITLE, close))
+        .child(rule(palette.well, desktop::HAIRLINE))
         .child(
             div()
                 .id("avatar-settings-body")
@@ -80,9 +80,10 @@ pub(super) fn sheet(
                 .overflow_y_scroll()
                 .child(body),
         )
+        .child(rule(palette.well, desktop::HAIRLINE))
         .child(bar(&drawing, cx));
     Some(
-        sheet::centered_layer()
+        sheet::centered_layer(palette)
             .id("avatar-settings-overlay")
             .occlude()
             .child(card)
@@ -180,9 +181,7 @@ fn agent_section(wb: &Workbench, drawing: &Drawing, cx: &mut Context<Workbench>)
 
 /// A heading and what goes under it, the rhythm of every section of the screen.
 pub(super) fn group(palette: &Palette, title: &str) -> Div {
-    column()
-        .gap(px(space::X8))
-        .child(label(palette, &title.to_uppercase()))
+    column().gap(px(space::X8)).child(label(palette, title))
 }
 
 /// A line of small text in the secondary ink.
@@ -399,7 +398,7 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
         .gap(px(space::X8))
         .child(editor(
             palette,
-            "PERSONA",
+            "Persona",
             &ui.persona,
             layout::TASK_EDITOR_HEIGHT,
         ))
@@ -411,7 +410,7 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
                     if over {
                         palette.danger()
                     } else {
-                        palette.muted
+                        palette.secondary
                     },
                 ))
                 .child(spacer())
