@@ -19,6 +19,21 @@ struct Scene {
 }
 
 impl Scene {
+    fn with_harnesses(rig: &Rig) -> Self {
+        let scene = Self::new(rig);
+        install_harnesses(rig);
+        scene
+    }
+
+    /// A refused request counted nothing against the chief's rate: a full window of terminals
+    /// still opens after it.
+    fn assert_nothing_was_counted(&mut self) {
+        for number in 0..limits::AGENT_MESSAGES_PER_WINDOW {
+            let opened = self.open(json!({"mode":"terminal"}));
+            assert!(opened["result"]["paneId"].is_string(), "{number}: {opened}");
+        }
+    }
+
     fn new(rig: &Rig) -> Self {
         let (mut human, chief, workspace, socket) = chief_of_a_workspace(rig);
         let cursor = human.snapshot().0["cursor"].clone();
@@ -209,10 +224,7 @@ fn a_chief_starts_no_harness_in_a_terminal_where_no_mode_ceiling_reaches() {
     assert_eq!(kind(&refused), "forbidden_role", "{refused}");
     assert_eq!(scene.human.section("panes"), before);
     // It counted nothing: a full window of terminals still opens after the refusal.
-    for number in 0..limits::AGENT_MESSAGES_PER_WINDOW {
-        let opened = scene.open(json!({"mode":"terminal"}));
-        assert!(opened["result"]["paneId"].is_string(), "{number}: {opened}");
-    }
+    scene.assert_nothing_was_counted();
 }
 
 // Any harness of the catalogue (contract 23, section 4): one the person set up, in a mode within
@@ -295,8 +307,7 @@ impl Scene {
 #[test]
 fn a_chief_opens_an_agent_pane_on_each_harness_the_person_has_set_up() {
     let rig = Rig::new();
-    let mut scene = Scene::new(&rig);
-    install_harnesses(&rig);
+    let mut scene = Scene::with_harnesses(&rig);
     scene.person_raises_the_chief("allow_all");
     // `bare-agent` announces no modes: the engine's own are offered, and ranked like any.
     let harnesses = ["second-agent", "restricted-agent", "bare-agent"];
@@ -334,8 +345,7 @@ fn a_chief_opens_an_agent_pane_on_each_harness_the_person_has_set_up() {
 #[test]
 fn a_chief_opens_no_harness_that_is_not_installed_or_not_ready() {
     let rig = Rig::new();
-    let mut scene = Scene::new(&rig);
-    install_harnesses(&rig);
+    let mut scene = Scene::with_harnesses(&rig);
     scene.person_raises_the_chief("allow_all");
     scene.person_sets_up("login-agent", "sign_in");
     assert_eq!(scene.setup_state("fresh-agent"), "not_checked");
@@ -356,17 +366,13 @@ fn a_chief_opens_no_harness_that_is_not_installed_or_not_ready() {
     }
     // Nothing was made, and nothing counted against the chief's rate.
     assert_eq!(scene.human.section("panes"), before);
-    for number in 0..limits::AGENT_MESSAGES_PER_WINDOW {
-        let opened = scene.open(json!({"mode":"terminal"}));
-        assert!(opened["result"]["paneId"].is_string(), "{number}: {opened}");
-    }
+    scene.assert_nothing_was_counted();
 }
 
 #[test]
 fn a_chief_opens_no_harness_in_a_mode_above_its_own() {
     let rig = Rig::new();
-    let mut scene = Scene::new(&rig);
-    install_harnesses(&rig);
+    let mut scene = Scene::with_harnesses(&rig);
     scene.person_sets_up("second-agent", "ready");
     // The chief runs in `ask`, a standard mode, and the harness's modes rank no lower.
     assert_eq!(current_mode(&mut scene.human, &scene.chief.clone()), "ask");
@@ -385,8 +391,7 @@ fn a_chief_opens_no_harness_in_a_mode_above_its_own() {
 #[test]
 fn a_chief_opens_no_agent_pane_in_another_workspace_whatever_the_harness() {
     let rig = Rig::new();
-    let mut scene = Scene::new(&rig);
-    install_harnesses(&rig);
+    let mut scene = Scene::with_harnesses(&rig);
     scene.person_raises_the_chief("allow_all");
     scene.person_sets_up("second-agent", "ready");
     let elsewhere = rig.path.join("elsewhere");
@@ -408,8 +413,7 @@ fn a_chief_opens_no_agent_pane_in_another_workspace_whatever_the_harness() {
 #[test]
 fn a_chief_reads_which_harnesses_are_ready_and_a_plain_agent_cannot() {
     let rig = Rig::new();
-    let mut scene = Scene::new(&rig);
-    install_harnesses(&rig);
+    let mut scene = Scene::with_harnesses(&rig);
     scene.person_sets_up("second-agent", "ready");
     let listed = binding_request(&mut scene.socket, 600, "harness.list", json!({"limit":64}));
     let items = listed["result"]["items"].as_array().expect("a catalogue");
@@ -429,8 +433,7 @@ fn a_chief_reads_which_harnesses_are_ready_and_a_plain_agent_cannot() {
 #[test]
 fn a_chief_names_a_harness_as_people_do_and_a_wrong_name_lists_the_ids() {
     let rig = Rig::new();
-    let mut scene = Scene::new(&rig);
-    install_harnesses(&rig);
+    let mut scene = Scene::with_harnesses(&rig);
     scene.person_raises_the_chief("allow_all");
     for harness in ["my-codex", "my-claude"] {
         scene.person_sets_up(harness, "ready");

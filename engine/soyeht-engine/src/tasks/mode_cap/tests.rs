@@ -501,22 +501,8 @@ fn a_pane_with_no_mode_within_the_ceiling_is_stopped() {
     use crate::agents::state::Phase;
     // Codex has no mode below a plan ceiling, and no plan mode to drop into.
     let mut rig = started_executor("codex", "agent", "plan", "plan");
-    StorePort::mutate(&mut rig.core.store, "test", "ready", "ready", |change| {
-        soyeht_store::agents::save_harness_readiness(
-            change,
-            "codex",
-            soyeht_protocol::HarnessSetupState::Ready,
-            None,
-            1,
-        )?;
-        Ok((json!({}), Vec::new()))
-    })
-    .unwrap();
     rig.core.configure_initial_agent("executor").unwrap();
     assert_eq!(executor_state(&rig).phase, Phase::Faulted);
-    // The ceiling stopped it, not the harness: `harness.list` still says it is set up.
-    let setup = rig.core.store.harness_readiness("codex").unwrap().unwrap();
-    assert_eq!(setup.state, soyeht_protocol::HarnessSetupState::Ready);
 }
 
 #[test]

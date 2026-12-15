@@ -4,14 +4,18 @@
 
 use super::*;
 
-fn opened(rig: &Rig, harness: &str, mode: Option<&str>) -> Result<Option<ModeCeiling>> {
-    let mut preset = TaskExecutor {
+fn executor(harness: &str, mode: Option<&str>) -> TaskExecutor {
+    TaskExecutor {
         workspace_default: false,
         harness: Some(harness.into()),
         model: None,
         effort: None,
         permission_mode: mode.map(Into::into),
-    };
+    }
+}
+
+fn opened(rig: &Rig, harness: &str, mode: Option<&str>) -> Result<Option<ModeCeiling>> {
+    let mut preset = executor(harness, mode);
     let chief = Rig::actor(Role::Chief, Some("chief"));
     rig.core.cap_opened_pane_mode(&chief, &mut preset)
 }
@@ -74,16 +78,25 @@ fn an_unnamed_mode_is_the_chiefs_own_on_its_harness() {
 #[test]
 fn a_person_is_not_capped_in_the_panes_they_open_through_the_same_check() {
     let rig = Rig::new("claude", "plan");
-    let mut preset = TaskExecutor {
-        workspace_default: false,
-        harness: Some("codex".into()),
-        model: None,
-        effort: None,
-        permission_mode: Some("agent".into()),
-    };
+    let mut preset = executor("codex", Some("agent"));
     let person = Rig::actor(Role::HumanLocal, None);
     assert_eq!(
         rig.core.cap_opened_pane_mode(&person, &mut preset).unwrap(),
         None
     );
+}
+
+#[test]
+fn a_pane_the_ceiling_stops_leaves_its_harness_set_up() {
+    let mut rig = started_executor("codex", "agent", "plan", "plan");
+    StorePort::mutate(&mut rig.core.store, "test", "ready", "ready", |change| {
+        let ready = soyeht_protocol::HarnessSetupState::Ready;
+        soyeht_store::agents::save_harness_readiness(change, "codex", ready, None, 1)?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+    rig.core.configure_initial_agent("executor").unwrap();
+    // The ceiling stopped the pane, not the harness: `harness.list` still says it is set up.
+    let setup = rig.core.store.harness_readiness("codex").unwrap().unwrap();
+    assert_eq!(setup.state, soyeht_protocol::HarnessSetupState::Ready);
 }
