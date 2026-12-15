@@ -417,11 +417,15 @@ pub(crate) fn toggle_choice(
     if let Some(ui) = wb.avatar_ui.as_mut() {
         ui.choice = toggled(ui.choice, choice);
         if let Some(open) = ui.choice {
-            // The anchor reads the row's place after the frame that draws the new list (a list
-            // that closed above it moves the row), sets the offset then, and the redraw
-            // requested after it shows the sheet where it was sent.
-            ui.anchor(open).scroll_to(window, cx);
-            window.request_animation_frame();
+            // The anchor remembers where its row was drawn last, and a list that closes above the
+            // row (another pill was open) moves it: the scroll is asked for after the frame that
+            // draws the new lists, so it reads the row's place there, and a redraw follows it.
+            // (`request_animation_frame` is for a view being drawn: from a click it panics.)
+            let (anchor, sheet) = (ui.anchor(open), cx.entity_id());
+            window.on_next_frame(move |window, cx| {
+                anchor.scroll_to(window, cx);
+                window.on_next_frame(move |_, cx| cx.notify(sheet));
+            });
         }
     }
     cx.notify();
