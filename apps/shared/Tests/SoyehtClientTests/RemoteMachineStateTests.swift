@@ -4,6 +4,16 @@ import Testing
 
 @testable import SoyehtClient
 
+/// A saved access to a paired machine, for the tests that need one.
+func savedAccess(
+  engineId: String = "engine", deviceId: String = "device", token: String = "token",
+  address: String = "ws://100.64.0.1:8291"
+) throws -> DeviceCredential {
+  DeviceCredential(
+    engineId: engineId, deviceId: deviceId, address: try #require(URL(string: address)),
+    token: token, key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+}
+
 @MainActor @Suite struct RemoteMachineRules {
   private func machine(_ id: String = "m1") -> EngineClient {
     let client = EngineClient(socket: "")
