@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Opt-in acceptance of the four supported agent harnesses on macOS, Linux and Windows.
+"""Opt-in acceptance of the five supported agent harnesses on macOS, Linux and Windows.
 
 One disposable engine runs the harnesses the product ships against: the two pinned registry
-adapters (`claude`, `codex`) and the two native ACP commands of the built-in registry
-(`cursor` is `cursor-agent acp`, `opencode` is `opencode acp`), each launched as the app
-launches it. With tiny prompts it proves, per harness:
+adapters (`claude`, `codex`) and the three native ACP commands of the built-in registry
+(`cursor` is `cursor-agent acp`, `opencode` is `opencode acp`, `antigravity` is `agy acp`),
+each launched as the app launches it. With tiny prompts it proves, per harness:
 
 1. a session opens and a streamed reply arrives (the model it used is reported);
 2. the model, effort and permission selectors the harness exposes can be changed and restored
@@ -21,7 +21,7 @@ and across the harnesses that are available:
 
 A harness whose CLI is missing or that is not signed in is SKIPPED with the reason, and the
 steps that need it are left out; nothing is reported as passed without having run. Set
-SOYEHT_REAL_ACP=1 to run it; `--harness` selects some of the four.
+SOYEHT_REAL_ACP=1 to run it; `--harness` selects some of the five.
 """
 
 import json
@@ -404,8 +404,8 @@ def run_real(binaries, keys, models, confirmed, report):
             packaged = [key for key in keys if key in HARNESSES and shutil.which("npm")
                         and shutil.which("node")]
             adapters = register_adapters(services, packaged, Path(directory))
-            # The engine asks the person's login shell for the PATH that finds `cursor-agent` and
-            # `opencode`; the suites' prompt-only ZDOTDIR would hide the person's own.
+            # The engine asks the person's login shell for the PATH that finds `cursor-agent`,
+            # `opencode` and `agy`; the suites' prompt-only ZDOTDIR would hide the person's own.
             services.set_environment(
                 "engine", ZDOTDIR=os.environ.get("ZDOTDIR") or str(Path.home()))
             services.start("ptyd")

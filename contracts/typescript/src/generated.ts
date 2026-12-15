@@ -2387,7 +2387,7 @@ export interface ProjectTrustChangedEvent {
   "trust": ProjectTrust;
 }
 
-export type UsageProvider = "claude" | "codex" | "cursor" | "opencode";
+export type UsageProvider = "claude" | "codex" | "cursor" | "opencode" | "antigravity";
 
 export type UsageState = "ok" | "stale" | "login_needed" | "no_access" | "unavailable" | (string & {});
 

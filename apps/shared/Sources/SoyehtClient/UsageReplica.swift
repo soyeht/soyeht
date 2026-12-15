@@ -124,6 +124,7 @@ extension UsageProvider {
     case .codex: 1
     case .cursor: 2
     case .opencode: 3
+    case .antigravity: 4
     }
   }
 }

@@ -5273,6 +5273,7 @@ public enum UsageProvider: String, Codable, Sendable, CaseIterable {
     case `codex` = "codex"
     case `cursor` = "cursor"
     case `opencode` = "opencode"
+    case `antigravity` = "antigravity"
 }
 
 public enum UsageState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {

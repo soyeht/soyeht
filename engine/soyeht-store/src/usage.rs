@@ -112,6 +112,8 @@ fn validate(reading: &UsageReading, observed_at_unix_sec: i64) -> Result<()> {
                 | UsageSource::OpencodeZaiPlan
                 | UsageSource::OpencodeLocalHistory
         ),
+        // The provider has a mark and no meter (ADR 0192): no source can have produced a reading.
+        UsageProvider::Antigravity => false,
     };
     let state_matches = match reading.state {
         UsageState::Ok | UsageState::Stale => {
@@ -174,5 +176,6 @@ fn provider_rank(provider: &UsageProvider) -> u8 {
         UsageProvider::Codex => 1,
         UsageProvider::Cursor => 2,
         UsageProvider::Opencode => 3,
+        UsageProvider::Antigravity => 4,
     }
 }

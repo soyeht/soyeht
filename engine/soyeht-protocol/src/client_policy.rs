@@ -521,6 +521,7 @@ impl UsageProvider {
             Self::Codex => "Codex",
             Self::Cursor => "Cursor",
             Self::Opencode => "OpenCode",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -533,6 +534,7 @@ impl UsageProvider {
             ("codex", Self::Codex),
             ("cursor", Self::Cursor),
             ("opencode", Self::Opencode),
+            ("antigravity", Self::Antigravity),
         ]
         .into_iter()
         .find(|(fragment, _)| id.contains(fragment))

@@ -70,11 +70,11 @@ pub struct Presentation<'a>(pub &'a UsageReading);
 
 impl Presentation<'_> {
     /// The window the ring follows: the weekly one for Claude, Codex and OpenCode, the only one
-    /// for Cursor.
+    /// for Cursor and Antigravity.
     pub fn window(&self) -> Option<&UsageWindow> {
         let reading = self.0;
         match reading.provider {
-            UsageProvider::Cursor => reading.primary.as_ref(),
+            UsageProvider::Cursor | UsageProvider::Antigravity => reading.primary.as_ref(),
             UsageProvider::Claude | UsageProvider::Codex | UsageProvider::Opencode => {
                 [&reading.primary, &reading.secondary]
                     .into_iter()

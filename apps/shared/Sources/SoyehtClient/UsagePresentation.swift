@@ -75,7 +75,7 @@ public struct UsagePresentation: Sendable {
     switch reading.provider {
     case .claude, .codex, .opencode:
       weeklyWindow ?? reading.secondary ?? reading.primary
-    case .cursor:
+    case .cursor, .antigravity:
       reading.primary
     }
   }
@@ -207,6 +207,7 @@ extension UsageProvider {
     case .codex: "codex"
     case .cursor: "cursor"
     case .opencode: "opencode"
+    case .antigravity: "antigravity"
     }
   }
 }

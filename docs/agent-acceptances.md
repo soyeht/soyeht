@@ -105,9 +105,9 @@ message after it on its own. `--pair SENDER RECIPIENT` chooses other harnesses a
 adapter. A harness that is not signed in fails the run with its name.
 
 The same opt-in check for every system is `scripts/e2e_real_harnesses.py`. It covers the
-four supported harnesses: the two pinned registry adapters (`claude`, `codex`) and the two
+five supported harnesses: the two pinned registry adapters (`claude`, `codex`) and the three
 native ACP commands of the built-in registry (`cursor` is `cursor-agent acp`, `opencode` is
-`opencode acp`), each launched by the engine from its registry id as the app launches it
+`opencode acp`, `antigravity` is `agy acp`), each launched by the engine from its registry id as the app launches it
 (the engine finds the command through the login shell's `PATH`, which the script leaves to
 the person's own shell configuration). Per harness it proves a streamed reply, a change and
 a restore of each model, effort and permission selector the harness exposes without
@@ -119,7 +119,7 @@ the engine kill with every pane mid-turn. The report lists each harness as `pass
 `failed` (with the step) or `skipped` (with the reason): a CLI that is not on the `PATH`,
 a harness that asks for sign-in (the script never signs in), or a provider that ends the
 first turn with an error (an expired plan, no balance) are skipped, never passed, and a run
-where nothing ran fails. `--harness` selects some of the four, `--model HARNESS=MODEL`
+where nothing ran fails. `--harness` selects some of the five, `--model HARNESS=MODEL`
 starts one on a model its account accepts, and `--confirm-sign-in cursor` presses the
 pane's protocol sign-in for a harness that asks every process to confirm the CLI's existing
 login (ADR 0098); the engine remembers that choice for the harness, so the pane the switch
