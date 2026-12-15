@@ -62,7 +62,7 @@ pub(crate) fn queued(
 }
 
 /// `queued` for a message another pane sent: the event names the sender and the recipient, so a
-/// client shows the message flowing between the two panes (ADR 0184).
+/// client shows the message flowing between the two panes (ADR 0188).
 fn queued_from(
     pane: &str,
     state: &super::state::State,

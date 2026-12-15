@@ -245,7 +245,7 @@ pub fn pane_queued(
 }
 
 /// `pane.queued` for a message another pane sent: it also names the sender and the recipient's
-/// own name, so a client can show the message flowing between the two panes (ADR 0184).
+/// own name, so a client can show the message flowing between the two panes (ADR 0188).
 pub fn pane_queued_from(
     pane_id: &str,
     n: usize,

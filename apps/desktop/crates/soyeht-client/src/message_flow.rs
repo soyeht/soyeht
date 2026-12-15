@@ -1,4 +1,4 @@
-//! A message one agent pane sends another, shown on both headers for a moment (ADR 0184). This is
+//! A message one agent pane sends another, shown on both headers for a moment (ADR 0188). This is
 //! the Mac's `AgentMessageFlowStore`: the `pane.queued` event of the recipient names the sender
 //! and the recipient, the sender's header reads `→ <recipient>`, the recipient's reads
 //! `← <sender>` and its pane is lit. The cases both clients pass are

@@ -5434,7 +5434,7 @@
         },
         "agentMessage": {
           "$ref": "#/$defs/AgentMessageSource",
-          "description": "Present when the prompt is a message another pane sent with `agent.message` (contract 04 R17, ADR 0184): the sender. A client shows the message flowing from that pane to this one for `messageFlowMs` of `x-clientPolicy`."
+          "description": "Present when the prompt is a message another pane sent with `agent.message` (contract 04 R17, ADR 0188): the sender. A client shows the message flowing from that pane to this one for `messageFlowMs` of `x-clientPolicy`."
         },
         "paneName": {
           "type": "string",

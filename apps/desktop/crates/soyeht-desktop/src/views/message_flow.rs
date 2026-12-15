@@ -1,4 +1,4 @@
-//! What a pane's header and card show while a message between agents is on screen (ADR 0184, the
+//! What a pane's header and card show while a message between agents is on screen (ADR 0188, the
 //! Mac's `AgentMessageFlowViews`): a chip, `→ <recipient>` on the sender and `← <sender>` on the
 //! recipient, and a rim of `accent` round the recipient's card. Nothing here takes the focus or
 //! the pointer, and nothing animates, so there is no motion for Reduce Motion to remove.

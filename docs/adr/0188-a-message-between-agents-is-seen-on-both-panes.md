@@ -1,4 +1,4 @@
-# ADR 0184: A message between agents is seen on both panes
+# ADR 0188: A message between agents is seen on both panes
 
 - Status: accepted
 - Date: 2026-12-14
