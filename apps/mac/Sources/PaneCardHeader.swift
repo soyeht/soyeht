@@ -105,23 +105,7 @@ struct PaneCardHeader: View {
       if recordsExperiments { captureButton }
     #endif
     actionButton(PaneHeaderControls.split)
-    Menu {
-      ForEach(controls.overflow, id: \.self) { action in
-        Button {
-          perform(action)
-        } label: {
-          Label(action.title, systemImage: action.systemImage)
-        }
-        .disabled(isDisabled(action))
-      }
-    } label: {
-      Image(systemName: "ellipsis")
-        .frame(width: PaneLayoutContentMetrics.genericPaneHeaderActionWidth)
-    }
-    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-    .help("More pane actions")
-    .accessibilityLabel("More pane actions")
-    .accessibilityIdentifier("pane-header-actions-\(pane.paneId)")
+    actionsMenu(controls.overflow, title: "More pane actions")
     actionButton(.close)
   }
 
@@ -137,13 +121,18 @@ struct PaneCardHeader: View {
     .disabled(isDisabled(action))
   }
 
-  private var compactActions: some View {
+  /// Every action in the one menu a narrow header folds them into.
+  private var compactActions: some View { actionsMenu(controls.actions, title: "Pane actions") }
+
+  /// The "…" menu: `actions` in order, with a divider before the split and close of a menu that
+  /// holds them too.
+  private func actionsMenu(_ actions: [PaneHeaderAction], title: String) -> some View {
     Menu {
       #if DEBUG
-        if recordsExperiments { captureMenuButton }
+        if recordsExperiments, actions == controls.actions { captureMenuButton }
       #endif
-      ForEach(controls.actions, id: \.self) { action in
-        if action == .splitColumns || action == .close { Divider() }
+      ForEach(actions, id: \.self) { action in
+        if action == PaneHeaderControls.split || action == .close { Divider() }
         Button(role: action == .close ? .destructive : nil) {
           perform(action)
         } label: {
@@ -156,8 +145,8 @@ struct PaneCardHeader: View {
         .frame(width: PaneLayoutContentMetrics.genericPaneHeaderActionWidth)
     }
     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-    .help("Pane actions")
-    .accessibilityLabel("Pane actions")
+    .help(title)
+    .accessibilityLabel(title)
     .accessibilityIdentifier("pane-header-actions-\(pane.paneId)")
   }
 
