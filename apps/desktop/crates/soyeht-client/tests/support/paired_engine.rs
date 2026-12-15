@@ -25,6 +25,8 @@ pub struct Paired {
     /// The requests the engine got after the handshake, other than the snapshot and the
     /// subscription.
     pub asked: Receiver<Value>,
+    /// The `hello` of each connection the engine read.
+    pub hellos: Receiver<Value>,
 }
 
 /// The credential of an engine at `address`, which is the engine `engine_id`.
@@ -67,12 +69,13 @@ pub fn paired_engine(engine_id: &str) -> Paired {
 /// As [`paired_engine`], ending a self-revocation as `revoke` says. It takes connections one after
 /// the other, up to a few.
 pub fn paired_engine_that(engine_id: &str, revoke: Revoke) -> Paired {
-    serving(engine_id, revoke, &[0x11; 32], &[0x11; 32], &[])
+    serving(engine_id, engine_id, revoke, &[0x11; 32], &[0x11; 32], &[])
 }
 
 /// An engine that asks for the person's code to pair a device (`pairing-code`), as on Linux.
 pub fn paired_engine_asking_for_a_code(engine_id: &str) -> Paired {
     serving(
+        engine_id,
         engine_id,
         Revoke::AnswersThenCloses,
         &[0x11; 32],
@@ -86,6 +89,7 @@ pub fn paired_engine_asking_for_a_code(engine_id: &str) -> Paired {
 pub fn impostor(engine_id: &str) -> Paired {
     serving(
         engine_id,
+        engine_id,
         Revoke::AnswersThenCloses,
         &[0x11; 32],
         &[0x22; 32],
@@ -93,9 +97,23 @@ pub fn impostor(engine_id: &str) -> Paired {
     )
 }
 
+/// An engine that answers at the address of the machine `engine_id` but greets as `greets_as`: the
+/// engine of another machine, which this computer has a credential for.
+pub fn greeting_as(engine_id: &str, greets_as: &str) -> Paired {
+    serving(
+        engine_id,
+        greets_as,
+        Revoke::AnswersThenCloses,
+        &[0x11; 32],
+        &[0x11; 32],
+        &[],
+    )
+}
+
 /// An engine that signs with the key `signing` while the credential names the key `named`.
 fn serving(
     engine_id: &str,
+    greets_as: &str,
     revoke: Revoke,
     named: &[u8; 32],
     signing: &[u8; 32],
@@ -106,7 +124,8 @@ fn serving(
         SigningKey::from_bytes(&[7; 32]),
     );
     let (tell, asked) = channel();
-    let (id, signer, verifier) = (engine_id.to_owned(), engine.clone(), device.verifying_key());
+    let (tell_hello, hellos) = channel();
+    let (id, signer, verifier) = (greets_as.to_owned(), engine.clone(), device.verifying_key());
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
     let revoked = Arc::new(AtomicBool::new(false));
@@ -123,6 +142,7 @@ fn serving(
                 signer: &signer,
                 device: &verifier,
                 tell: &tell,
+                hellos: &tell_hello,
                 revoke,
                 revoked: &revoked,
                 capabilities,
@@ -141,6 +161,7 @@ fn serving(
             &device,
         ),
         asked,
+        hellos,
     }
 }
 
@@ -163,6 +184,7 @@ struct Engine<'a> {
     signer: &'a SigningKey,
     device: &'a ed25519_dalek::VerifyingKey,
     tell: &'a Sender<Value>,
+    hellos: &'a Sender<Value>,
     revoke: Revoke,
     revoked: &'a AtomicBool,
     capabilities: &'a [&'a str],
@@ -176,6 +198,8 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
         "params": {"nonce": STANDARD.encode(nonce), "engineId": engine.id}}),
     );
     let Some(hello) = read(socket) else { return };
+    // ignored: a test that no longer listens has nothing to be told.
+    let _ = engine.hellos.send(hello.clone());
     if engine.revoked.load(Ordering::Acquire) {
         send(
             socket,
