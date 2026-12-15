@@ -131,7 +131,7 @@ are an earlier experiment that is kept as a test of the build, not as a goal:
 | Frames shifted by (3.4, -2.3) px with a tone drift and noise, put back by the compositing | shift found 3.40, -2.30 (within 0.02 px); the package differs from the clean one by 0.4 to 0.7 gray levels in the mouth box |
 | Warp regions of avatar A from its landmarks against the lab's hand-set constants | pivot within 8 px, jaw 3 px, cheek 5 px, head radii 5 % larger |
 | Mouth model of avatar A against the lab's own mouth mesh | same triangulation and vertex order; lips and inner mouth within 1 px on average at rest, the skin's far ring within 4.5 px (the lab set its boundary by hand) |
-| Time | 3.2 to 4.7 s for a face in a release build, with the runtime and the models loaded (under a second of it); a debug build takes about 35 s |
+| Time | 3.2 to 4.7 s for a face in a release build, with the runtime and the models loaded (under a second of it) |
 
 What this does not prove: faces the three spike faces do not look like (a beard, a head turned, a hand), a
 frame set from a real image model that was not already composited (the compositing was proved on shifted and
@@ -142,9 +142,9 @@ Linux. The Sábio has glasses and builds, so glasses are proved on a drawing.
 
 The build reads a drawn face as it reads any other: the two networks find the face, its 478 points and its
 lips on a hand-drawn illustration without a setting. Measured on 2026-12-15 on the lab's Sábio (a woman with
-round glasses and a cardigan, soft painted background; `rest.png` and the lab's nine mouth frames, its blink
+round glasses and a cardigan, soft painted background; `rest.png` and the lab's eight mouth frames, its blink
 and its seven eye frames, each 1024 by 1024), with `soyeht avatar build --source rest.png --frames DIR --out
-DIR` in a scratch data folder, a debug build of the program:
+DIR` in a scratch data folder, a dev build of the program (its crate is optimised in the dev profile):
 
 - the build was accepted at the first try, in 5.6 s, with no `no_face`, `face_too_small`, `face_too_large`,
   `face_near_edge` or `lips_outside`; the 16 frames moved by 0.0 pixels (the lab composited them) and

@@ -83,6 +83,9 @@ fn every_prompt_keeps_the_art_style_of_the_picture_and_asks_for_no_photograph() 
     for needle in [
         "hand-drawn",
         "never looks like a photograph",
+        "Teeth, if they show, are drawn in the same simple style",
+        "catchlights stay as the picture draws them",
+        "no skin pores or photographic texture is added",
         "stays a photograph",
     ] {
         assert!(spec.style.contains(needle), "{needle}");
@@ -96,6 +99,9 @@ fn every_prompt_keeps_the_art_style_of_the_picture_and_asks_for_no_photograph() 
             "{}",
             frame.id
         );
+        // The style sentence must not forbid what a frame asks for: teeth and catchlights.
+        assert!(!spec.style.contains("no lifelike teeth"));
+        assert!(!spec.style.contains("no glossy highlights"));
         // Outside the style sentence no instruction names a photograph or a realistic look.
         let rest = prompt.replace(&spec.style, "").to_lowercase();
         for word in ["photo", "realistic", "lifelike", "real person", "camera"] {

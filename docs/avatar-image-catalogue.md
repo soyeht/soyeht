@@ -161,10 +161,8 @@ The presets differ in the person (age, hair, glasses, clothes, the room), never 
 
 **The frames keep the style.** An image model asked to change a mouth in a drawing may repaint the whole face
 as a photograph. The instruction `soyeht avatar frame` sends therefore ends with the sentence of `style` in
-`soyeht-image/data/frames.json`: "Keep the exact art style of the picture. If it is a hand-drawn
-illustration, the changed part is drawn by the same hand, with the same outlines, the same soft painted
-colours and the same brush texture, and it never looks like a photograph, a 3D render or a realistic face: no
-skin pores, no glossy highlights, no lifelike teeth. If it is a photograph, it stays a photograph." The test
+`soyeht-image/data/frames.json`, which holds the one copy of the sentence (it keeps the style of a drawing,
+says that teeth and catchlights stay as the picture draws them, and that a photograph stays a photograph). The test
 `every_prompt_keeps_the_art_style_of_the_picture_and_asks_for_no_photograph` pins it, and that no other part
 of an instruction names a photograph or a realistic look. The agent's look at each frame
 (`avatar-builder` skill) checks that the frame is still the same drawing.
