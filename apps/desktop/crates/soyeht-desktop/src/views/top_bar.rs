@@ -403,25 +403,23 @@ impl Workbench {
         let open = self.menus.is_open(&Menu::Inbox);
         let waiting = self.state.needs_you_count();
         let popover = open.then(|| inbox_popover(self, palette, cx));
-        let button = popup_button(palette, "needs-you", connected)
-            .relative()
-            .tooltip(hint(
+        let button = popup_button(
+            palette,
+            ("needs-you", Menu::Inbox, Icon::Inbox),
+            (
+                connected,
                 format!("Needs you ({})", shortcuts::NEEDS_YOU.label()),
-                palette,
-            ))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if connected {
-                    this.toggle_menu(Menu::Inbox, cx);
-                }
-            }))
-            .child(icon(Icon::Inbox, glyph::TOP_BAR_NEW_PANE, palette.ink))
-            .children((waiting > 0).then(|| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .child(waiting_badge(waiting, palette))
-            }));
+            ),
+            cx,
+        )
+        .relative()
+        .children((waiting > 0).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .child(waiting_badge(waiting, palette))
+        }));
         with_body(
             palette,
             popover,
@@ -452,14 +450,12 @@ impl Workbench {
             ),
             rows,
             cx,
-            popup_button(palette, "new-pane", connected)
-                .tooltip(hint("Open a terminal, editor or agent pane", palette))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if connected {
-                        this.toggle_menu(Menu::NewPane, cx);
-                    }
-                }))
-                .child(icon(Icon::Plus, glyph::TOP_BAR_NEW_PANE, palette.ink)),
+            popup_button(
+                palette,
+                ("new-pane", Menu::NewPane, Icon::Plus),
+                (connected, "Open a terminal, editor or agent pane"),
+                cx,
+            ),
         )
     }
 }
@@ -602,9 +598,14 @@ fn with_body(
         .into_any_element()
 }
 
-/// The round button of the top bar that opens a popup: dimmed and without a pointer while the
+/// The round button of the top bar that opens `menu`: dimmed and without a pointer while the
 /// engine is out of reach.
-fn popup_button(palette: &'static Palette, key: &'static str, connected: bool) -> Stateful<Div> {
+fn popup_button(
+    palette: &'static Palette,
+    (key, menu, symbol): (&'static str, Menu, Icon),
+    (connected, note): (bool, impl Into<SharedString>),
+    cx: &mut Context<Workbench>,
+) -> Stateful<Div> {
     top_bar_button(
         palette,
         radius::PILL,
@@ -616,6 +617,13 @@ fn popup_button(palette: &'static Palette, key: &'static str, connected: bool) -
         button.opacity(pane_interior::DISABLED_OPACITY)
     })
     .when(connected, |button| button.cursor_pointer())
+    .tooltip(hint(note, palette))
+    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        if connected {
+            this.toggle_menu(menu.clone(), cx);
+        }
+    }))
+    .child(icon(symbol, glyph::TOP_BAR_NEW_PANE, palette.ink))
 }
 
 /// The strip of tabs and the workspaces whose tabs are not wholly in view.
