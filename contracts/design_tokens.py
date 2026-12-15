@@ -5,6 +5,7 @@ fonts) are defined once in the JSON. The Mac client and the desktop client consu
 generated forms and keep no copy of their own.
 """
 
+import copy
 import json
 import re
 import subprocess
@@ -23,6 +24,7 @@ COLOR_ROLES = (
     "face",
     "hover",
     "well",
+    "window",
     "ink",
     "secondary",
     "muted",
@@ -32,7 +34,13 @@ COLOR_ROLES = (
     "shadowLight",
     "wellShadow",
     "wellRim",
+    "track",
 )
+# Roles that take the value of another role of the same palette unless the palette spells its own
+# (ADR 0189): `window` is the ground of the window and its chrome, the figure-ground step under the
+# panes (`face`) that a flat well inside a pane (`canvas`) does not give; `track` is the groove of a
+# gauge or a segmented control that sits on the window, where `well` would vanish.
+DERIVED_ROLES = {"window": "well", "track": "shadowLight"}
 # Optional roles of a palette: a missing syntaxType or diffAdded falls back to an ANSI slot,
 # exactly as `SoyehtThemePalette.make` does.
 FALLBACKS = {"syntaxType": 13, "diffAdded": 10}
@@ -98,6 +106,8 @@ def validate_palette(name, palette, extra=()):
     if not isinstance(palette.get("displayName"), str) or not palette["displayName"]:
         raise ValueError(f"palette {name}: displayName is required")
     for role in (*COLOR_ROLES, "selection", "presentationLetterbox"):
+        if role in DERIVED_ROLES and role not in palette:
+            continue
         _hex(palette.get(role), f"palette {name} {role}")
     if "wellLip" not in palette:
         raise ValueError(f"palette {name}: wellLip is required (null when absent)")
@@ -147,6 +157,15 @@ def validate_tokens(document):
                 _number(value, name)
         else:
             raise ValueError(f"elevation.{name} needs offset+blur or the four light/dark fields")
+
+
+def expand_roles(document):
+    """A copy of the token file whose palettes all carry the derived roles (`DERIVED_ROLES`)."""
+    expanded = copy.deepcopy(document)
+    for palette in (*expanded["palettes"].values(), expanded[EINK_PALETTE]):
+        for role, source in DERIVED_ROLES.items():
+            palette.setdefault(role, palette[source])
+    return expanded
 
 
 def elevation_fields(entry):
@@ -438,6 +457,7 @@ def render_kotlin(document, header):
 def render_tokens(document):
     """The generated files for the parsed token file `document`."""
     validate_tokens(document)
+    document = expand_roles(document)
     header = f"// {header_text(TOKENS_PATH)}"
     return {
         SWIFT_OUTPUT: render_swift(document, header),

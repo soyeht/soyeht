@@ -14,6 +14,7 @@ from design_tokens import (
     NUMERIC_SECTIONS,
     RUST_OUTPUT,
     SWIFT_OUTPUT,
+    expand_roles,
     render_tokens,
     validate_tokens,
 )
@@ -25,10 +26,16 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE = "8351bb6f9fc94a3a44d1efc5b076b718dd91bba3"
 SHARED = "apps/shared/Sources/SoyehtClient/"
 MAC = "apps/mac/Sources/"
+# Palette roles and elevations added after the tokens were generated (ADR 0189): the pre-generation
+# Mac has no value to prove them against, so the contract is their only source.
+ADDED_ROLES = {"window", "track"}
+ADDED_ELEVATIONS = {"rail", "flat"}
 # Tokens added after the tokens were generated: no pre-generation Mac literal exists to prove
 # them against, so the contract is their only source. Add one only for a rule that is new.
 ADDED_AFTER_GENERATION = {
     ("paneLayout", "headerTickerMinimumWidth"),
+    # The widest the permission mode chip of an agent pane header grows before its name truncates.
+    ("paneLayout", "headerModeChipWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.
     ("layout", "avatarStageHeight"),
     # The least the avatar's stage shrinks to when its pane is short, on the Mac and the phone.
@@ -67,7 +74,8 @@ ADDED_AFTER_GENERATION = {
 
 
 def tokens():
-    return json.loads((ROOT / "contracts/design-tokens.json").read_bytes())
+    """The token file with its derived roles (`window`, `track`) filled in, as the generator reads it."""
+    return expand_roles(json.loads((ROOT / "contracts/design-tokens.json").read_bytes()))
 
 
 def git(*arguments):
@@ -131,8 +139,8 @@ def swift_palettes(source):
 
 
 PALETTE_ROLES = (
-    "screen canvas face hover well ink secondary muted accent onAccent shadowDark shadowLight "
-    "wellShadow wellRim selection presentationLetterbox"
+    "screen canvas face hover well window ink secondary muted accent onAccent shadowDark shadowLight "
+    "wellShadow wellRim track selection presentationLetterbox"
 ).split()
 
 
@@ -324,7 +332,8 @@ class MacValuesAreUnchangedTests(unittest.TestCase):
         old = swift_palettes(base_file(SHARED + "ThemePalette.swift"))
         self.assertEqual(tuple(old), tuple(tokens()["palettes"]))
         for name, palette in tokens()["palettes"].items():
-            self.assertEqual(resolved(palette), old[name], name)
+            kept = {role: value for role, value in resolved(palette).items() if role not in ADDED_ROLES}
+            self.assertEqual(kept, old[name], name)
 
     def test_theme_names_and_order_equal_the_pre_generation_catalogue(self):
         """The raw values are persisted: a rename would lose a person's chosen theme."""
@@ -368,6 +377,8 @@ class MacValuesAreUnchangedTests(unittest.TestCase):
         document = tokens()
         style = base_file(MAC + "MacStyle.swift")
         for name, entry in document["elevation"].items():
+            if name in ADDED_ELEVATIONS:
+                continue
             if "offset" in entry:
                 literal = f"static let {name} = Elevation(offset: {entry['offset']}, blur: {entry['blur']})"
             else:

@@ -61,8 +61,8 @@ fun flingBehavior(): FlingBehavior =
 /**
  * A raised (neumorphic) surface: a light shadow up and to the left and a dark one down and to the right, from an
  * [Elevation] of the tokens, over a [fill]. Where the palette has an edge (the e-ink one) the surface draws that edge
- * and no shadow, because a screen of sixteen greys shows an edge and not a shadow. Only the pane's shell, the top bar's
- * tabs and buttons, and the rail's selection are raised; everything inside a pane is flat.
+ * and no shadow, because a screen of sixteen greys shows an edge and not a shadow. Only the pane's shell and the
+ * rail's selection are raised (ADR 0189); the rest of the chrome and everything inside a pane is flat.
  */
 @Composable
 fun Modifier.raised(fill: Color, radius: Float, shadow: Shadow): Modifier {
@@ -163,7 +163,7 @@ fun Pill(
     }
 }
 
-/** A square raised button with a glyph: the top bar's, the phone's back and menu. */
+/** A square flat button with a glyph, a plate of the pane's color on the window (ADR 0189): the top bar's, the phone's back and menu. */
 @Composable
 fun SquareButton(icon: Icon, onClick: () -> Unit, description: String, modifier: Modifier = Modifier, tint: Color = LocalRoles.current.ink) {
     val metrics = LocalMetrics.current
@@ -171,7 +171,7 @@ fun SquareButton(icon: Icon, onClick: () -> Unit, description: String, modifier:
     Box(
         modifier
             .size(metrics.controlHeight.dp)
-            .raised(roles.face, Radius.control, Elevation.chip)
+            .panel(roles.face, RoundedCornerShape(Radius.control.dp))
             .clickable(onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
