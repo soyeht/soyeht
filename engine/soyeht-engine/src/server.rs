@@ -416,7 +416,7 @@ async fn send_outcome(
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send_answer(frame) {
+            if !outbox.send_answer(frame, method) {
                 return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
             }
         }
@@ -439,7 +439,7 @@ async fn send_outcome(
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send(frame) {
+            if !outbox.send_answer(frame, method) {
                 return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
             }
         }
@@ -458,7 +458,7 @@ async fn send_outcome(
             let Ok(frame) = model::failure(request_id, errors::wire(error)) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send(frame) {
+            if !outbox.send_answer(frame, method) {
                 return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
             }
         }
@@ -611,7 +611,7 @@ fn send_attachment_response(
     }
     let frame =
         model::response(method, request_id, result).map_err(|_| CloseReason::WorkerFailed)?;
-    if !outbox.send_ordered(frame) {
+    if !outbox.send_ordered_answer(frame, method) {
         return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
     }
     Ok(())
