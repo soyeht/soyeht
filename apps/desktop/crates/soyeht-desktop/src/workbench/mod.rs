@@ -5,7 +5,7 @@
 use crate::{
     alerts::Alerts,
     destination::Destination,
-    inbox_flow::InboxDraft,
+    inbox_flow::Inbox,
     open_menu::OpenMenu,
     pairing_ui::PairingUi,
     pane_ui::{PaneUis, ProjectPanels},
@@ -63,7 +63,7 @@ pub struct Workbench {
     /// What the open harness switch popover has chosen so far.
     pub(crate) switch: Option<SwitchDraft>,
     /// What the open needs-you picker holds: its search, its filter and its choice.
-    pub(crate) inbox: Option<InboxDraft>,
+    pub(crate) inbox: Option<Inbox>,
     /// The size of the window as the last frame saw it, for popovers that fit inside it.
     pub(crate) window: WindowSize,
     /// Which Preferences panel is open and what is half done in it.

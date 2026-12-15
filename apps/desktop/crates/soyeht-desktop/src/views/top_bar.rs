@@ -4,6 +4,7 @@
 
 use super::{
     harness_menu::{Pick, Picker},
+    inbox_popover::inbox_popover,
     menus,
     ui::{
         ChromeBold, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row, spacer,
@@ -401,7 +402,7 @@ impl Workbench {
     ) -> AnyElement {
         let open = self.menus.is_open(&Menu::Inbox);
         let waiting = self.state.needs_you_count();
-        let popover = open.then(|| self.inbox_popover(palette, cx));
+        let popover = open.then(|| inbox_popover(self, palette, cx));
         let button = popup_button(palette, "needs-you", connected)
             .relative()
             .tooltip(hint(

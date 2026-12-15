@@ -4,56 +4,60 @@
 //! keys and the choice are `inbox_flow`'s.
 
 use super::{menus::row_frame, pane::dot_color, prelude::*, switch_popover::search_field, ui::dot};
+use crate::inbox_flow::Listing;
 use crate::theme::{Palette, layout, space, type_scale};
 use soyeht_client::needs_you::{Filter, Row};
 
-impl Workbench {
-    /// The body of the picker's popup.
-    pub(super) fn inbox_popover(
-        &mut self,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let (rows, chosen) = self.inbox_rows(cx);
-        let Some(draft) = self.inbox.as_ref() else {
-            return column();
-        };
-        let (search, filter) = (draft.search.clone(), draft.filter);
-        search.update(cx, |field, _| field.style(palette, "Search agents"));
-        let list: Vec<AnyElement> = rows
-            .iter()
-            .map(|shown| {
-                inbox_row(
-                    shown,
-                    chosen.as_deref() == Some(&shown.pane_id),
-                    palette,
-                    cx,
-                )
-            })
-            .collect();
-        column()
-            .w(px(layout::NEEDS_YOU_PICKER_WIDTH))
-            .gap(px(space::X8))
-            .child(search_field(search, palette))
-            .child(
-                row().gap(px(space::X6)).children(
-                    Filter::ALL
-                        .map(|candidate| filter_chip(candidate, candidate == filter, palette, cx)),
-                ),
+/// The body of the picker's popup.
+pub(super) fn inbox_popover(
+    workbench: &mut Workbench,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Div {
+    let state = &workbench.state;
+    let Some(Listing {
+        rows,
+        chosen,
+        search,
+        filter,
+    }) = workbench
+        .inbox
+        .as_mut()
+        .map(|inbox| inbox.listing(state, cx))
+    else {
+        return column();
+    };
+    search.update(cx, |field, _| field.style(palette, "Search agents"));
+    let list: Vec<AnyElement> = rows
+        .iter()
+        .map(|shown| {
+            inbox_row(
+                shown,
+                chosen.as_deref() == Some(&shown.pane_id),
+                palette,
+                cx,
             )
-            .child(
-                div()
-                    .id("needs-you-list")
-                    .max_h(px(layout::NEEDS_YOU_LIST_MAXIMUM_HEIGHT))
-                    .flex_none()
-                    .overflow_y_scroll()
-                    .child(if list.is_empty() {
-                        column().child(empty_note(palette))
-                    } else {
-                        super::menus::list(list)
-                    }),
-            )
-    }
+        })
+        .collect();
+    column()
+        .w(px(layout::NEEDS_YOU_PICKER_WIDTH))
+        .gap(px(space::X8))
+        .child(search_field(search, palette))
+        .child(row().gap(px(space::X6)).children(
+            Filter::ALL.map(|candidate| filter_chip(candidate, candidate == filter, palette, cx)),
+        ))
+        .child(
+            div()
+                .id("needs-you-list")
+                .max_h(px(layout::NEEDS_YOU_LIST_MAXIMUM_HEIGHT))
+                .flex_none()
+                .overflow_y_scroll()
+                .child(if list.is_empty() {
+                    column().child(empty_note(palette))
+                } else {
+                    super::menus::list(list)
+                }),
+        )
 }
 
 fn empty_note(palette: &Palette) -> Div {
@@ -80,7 +84,10 @@ fn filter_chip(
     )
     .own_press()
     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-        this.choose_inbox_filter(filter, cx);
+        if let Some(inbox) = this.inbox.as_mut() {
+            inbox.set_filter(filter);
+        }
+        cx.notify();
     }))
     .child(filter.title())
     .into_any_element()
@@ -105,7 +112,7 @@ fn inbox_row(
     .flex_none()
     .own_press()
     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-        this.open_inbox_row(&pane_id, window, cx);
+        crate::inbox_flow::open_row(this, &pane_id, window, cx);
     }))
     .child(dot(color))
     .child(

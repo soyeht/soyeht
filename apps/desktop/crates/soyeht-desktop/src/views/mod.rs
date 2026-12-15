@@ -75,7 +75,7 @@ use crate::{
     assets::Icon,
     avatar_settings_ui::{self, OpenAvatarSettings},
     theme::{desktop, fonts, glyph, pane_layout, space, type_scale},
-    workbench::Workbench,
+    workbench::{ToggleInbox, Workbench},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, MouseButton,
@@ -88,7 +88,7 @@ impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hold_trust_keys(window, cx);
         self.apply_focus_request(window, cx);
-        self.open_inbox_choice(window, cx);
+        crate::inbox_flow::settle(self, window, cx);
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
         self.window.height = f32::from(window.viewport_size().height);
@@ -109,7 +109,9 @@ impl Render for Workbench {
             .on_mouse_up_out(MouseButton::Left, pane_drag::ended(cx))
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::open_folder_action))
-            .on_action(cx.listener(Self::toggle_inbox))
+            .on_action(cx.listener(|this, _: &ToggleInbox, _, cx| {
+                crate::inbox_flow::toggle(this, cx);
+            }))
             .on_action(
                 cx.listener(|this, action: &OpenAvatarSettings, window, cx| {
                     avatar_settings_ui::open_action(this, action, window, cx);
