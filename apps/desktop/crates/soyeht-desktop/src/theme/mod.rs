@@ -22,6 +22,8 @@ pub struct Palette {
     pub face: u32,
     pub hover: u32,
     pub well: u32,
+    /// The window and its chrome: the deeper ground the panes (`face`) stand on (ADR 0189).
+    pub window: u32,
     pub ink: u32,
     pub secondary: u32,
     pub muted: u32,

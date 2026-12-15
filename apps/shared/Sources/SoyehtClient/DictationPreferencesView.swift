@@ -191,7 +191,7 @@ struct DictationModelStatus: View {
   }
 
   private func note(_ text: String) -> some View {
-    Text(text).font(style.captionFont).foregroundStyle(style.muted)
+    Text(text).font(style.captionFont).foregroundStyle(style.secondary)
   }
 }
 

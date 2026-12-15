@@ -251,8 +251,8 @@ struct WorkspaceTopBar: View {
     return ZStack {
       LinearGradient(
         colors: leading
-          ? [MacTheme.canvas, MacTheme.canvas.opacity(0)]
-          : [MacTheme.canvas.opacity(0), MacTheme.canvas],
+          ? [MacTheme.window, MacTheme.window.opacity(0)]
+          : [MacTheme.window.opacity(0), MacTheme.window],
         startPoint: .leading, endPoint: .trailing
       )
       .allowsHitTesting(false)
@@ -347,19 +347,19 @@ struct WorkspaceTopBar: View {
     let opaqueWidth = max(0, width - fadeWidth)
     HStack(spacing: 0) {
       if edge == .leading {
-        MacTheme.canvas.frame(width: opaqueWidth)
+        MacTheme.window.frame(width: opaqueWidth)
         LinearGradient(
-          colors: [MacTheme.canvas, MacTheme.canvas.opacity(0)],
+          colors: [MacTheme.window, MacTheme.window.opacity(0)],
           startPoint: .leading, endPoint: .trailing
         )
         .frame(width: fadeWidth)
       } else {
         LinearGradient(
-          colors: [MacTheme.canvas.opacity(0), MacTheme.canvas],
+          colors: [MacTheme.window.opacity(0), MacTheme.window],
           startPoint: .leading, endPoint: .trailing
         )
         .frame(width: fadeWidth)
-        MacTheme.canvas.frame(width: opaqueWidth)
+        MacTheme.window.frame(width: opaqueWidth)
       }
     }
     .frame(width: width, height: MacPaneLayoutMetrics.workspaceTabViewportHeight)

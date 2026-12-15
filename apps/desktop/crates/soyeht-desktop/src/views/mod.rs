@@ -121,7 +121,7 @@ impl Render for Workbench {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(palette.canvas))
+            .bg(rgb(palette.window))
             .text_color(rgb(palette.ink))
             .font_family(fonts::UI)
             .line_height(relative(desktop::LINE_HEIGHT_UI))

@@ -194,7 +194,7 @@ impl Workbench {
             .min_w_0()
             .h(px(layout::WORKSPACE_TAB_HEIGHT + 2.0 * clearance))
             .child(strip)
-            .children(edge_fades(&self.stage.tab_scroll, palette))
+            .children(edge_fades(&self.stage.tab_scroll, palette.window))
             .children(left.then(|| chevron("tabs-scroll-left", Icon::ChevronLeft, first_hidden)))
             .children(right.then(|| chevron("tabs-scroll-right", Icon::ChevronRight, last_hidden)))
             .into_any_element();

@@ -9,6 +9,7 @@ class Palette(
     val face: Long,
     val hover: Long,
     val well: Long,
+    val window: Long,
     val ink: Long,
     val secondary: Long,
     val muted: Long,
@@ -38,6 +39,7 @@ object Palettes {
         face = 0xFFE8EDF4,
         hover = 0xFFDCE2EA,
         well = 0xFFD8DEE8,
+        window = 0xFFD8DEE8,
         ink = 0xFF3E4A66,
         secondary = 0xFF6E7A96,
         muted = 0xFF8E9AB3,
@@ -65,6 +67,7 @@ object Palettes {
         face = 0xFFC0C8CA,
         hover = 0xFFB2BABC,
         well = 0xFFAFB7B9,
+        window = 0xFFAFB7B9,
         ink = 0xFF25363B,
         secondary = 0xFF4B6268,
         muted = 0xFF5E8089,
@@ -92,6 +95,7 @@ object Palettes {
         face = 0xFF83A7B4,
         hover = 0xFF769AA7,
         well = 0xFF7296A2,
+        window = 0xFF7296A2,
         ink = 0xFF0C1012,
         secondary = 0xFF37464C,
         muted = 0xFF4A626B,
@@ -119,6 +123,7 @@ object Palettes {
         face = 0xFFDCD870,
         hover = 0xFFCDCA63,
         well = 0xFFC6C35C,
+        window = 0xFFC6C35C,
         ink = 0xFF3E3D28,
         secondary = 0xFF6A684C,
         muted = 0xFF88865E,
@@ -146,6 +151,7 @@ object Palettes {
         face = 0xFFEDB964,
         hover = 0xFFDEAB57,
         well = 0xFFD8A652,
+        window = 0xFFD8A652,
         ink = 0xFF362E22,
         secondary = 0xFF645948,
         muted = 0xFF84755B,
@@ -173,6 +179,7 @@ object Palettes {
         face = 0xFF3B3D26,
         hover = 0xFF464831,
         well = 0xFF242711,
+        window = 0xFF242711,
         ink = 0xFFF1F2E9,
         secondary = 0xFFBFC0AE,
         muted = 0xFFA1A38C,
@@ -200,6 +207,7 @@ object Palettes {
         face = 0xFF223D22,
         hover = 0xFF2E482E,
         well = 0xFF0D270E,
+        window = 0xFF0D270E,
         ink = 0xFFE9F2E9,
         secondary = 0xFFAEC0AE,
         muted = 0xFF8CA38C,
@@ -227,6 +235,7 @@ object Palettes {
         face = 0xFF062635,
         hover = 0xFF133140,
         well = 0xFF001019,
+        window = 0xFF001019,
         ink = 0xFFE9EFF2,
         secondary = 0xFFAEBAC0,
         muted = 0xFF8C9CA3,
@@ -254,6 +263,7 @@ object Palettes {
         face = 0xFF2B4851,
         hover = 0xFF37545D,
         well = 0xFF13313A,
+        window = 0xFF13313A,
         ink = 0xFFE9F0F2,
         secondary = 0xFFAEBCC0,
         muted = 0xFF8C9DA3,
@@ -282,6 +292,7 @@ object Palettes {
         face = 0xFFFFFFFF,
         hover = 0xFFD1D9DB,
         well = 0xFFB8C0C2,
+        window = 0xFFE8EDF4,
         ink = 0xFF0C1012,
         secondary = 0xFF37464C,
         muted = 0xFF37464C,
@@ -571,6 +582,8 @@ object Elevation {
     val pill = Shadow(6.0f, 10.0f, 6.0f, 10.0f)
     val panel = Shadow(9.0f, 18.0f, 9.0f, 18.0f)
     val balloon = Shadow(4.0f, 10.0f, 6.0f, 14.0f)
+    val rail = Shadow(3.0f, 5.0f, 3.0f, 5.0f)
+    val flat = Shadow(0.0f, 0.0f, 0.0f, 0.0f)
 }
 
 object Fonts {
