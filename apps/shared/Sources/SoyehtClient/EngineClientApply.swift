@@ -240,6 +240,9 @@ extension EngineClient {
 extension EngineClient {
   /// A web pane is drawn by the app on the machine of the engine, and this client asks a remote
   /// engine for none in this version (contract 22, section 7).
+  /// Whether this window draws the web panes of its engine: this computer's own engine's only.
+  public var drawsWebPanes: Bool { !remote.isRemote }
+
   func refuseOnRemote() throws {
     guard remote.isRemote else { return }
     throw ClientFailure.remote(

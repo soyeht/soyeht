@@ -162,6 +162,7 @@ public enum ClientPolicy {
     public static let machineNoWebPane = "A web pane opens on the machine itself. This window cannot show one from another machine yet."
     public static let machineLocalAddress = "This address is on that machine, not on this computer."
     public static let machineRemoveStillListed = "This computer stays in that machine's list of devices until it is revoked there."
+    public static let machineListUnreadable = "The list of saved machines could not be read, so none is shown. The file was not changed."
     public static let machineRemoveWaitsADay = "After you remove it, this computer cannot pair with that machine again for 24 hours."
     public static let deviceKindPhone = "phone"
     public static let deviceKindTablet = "tablet"

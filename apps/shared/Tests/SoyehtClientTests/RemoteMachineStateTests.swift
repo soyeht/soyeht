@@ -44,6 +44,8 @@ import Testing
       }
     }
     #expect(asked.isEmpty)
+    // No page is drawn for a remote engine's pane either: the window shows the words instead.
+    #expect(!client.drawsWebPanes && EngineClient(socket: "").drawsWebPanes)
     do {
       _ = try await client.request(.engineStatus, .object([:]))
     } catch ClientFailure.remote(_, let message, _) {
@@ -91,6 +93,24 @@ import Testing
     #expect(!scoped.hasPrefix(faces.root.path + "/"))
     #expect(machine().drafts === AgentPromptDrafts.shared)
     #expect(!EngineClient(socket: "").remote.isRemote && machine().remote.isRemote)
+  }
+
+  @Test func aPairedMachineThatCannotBeReachedKeepsItsLastKnownWorkspaces() throws {
+    let credential = DeviceCredential(
+      engineId: "engine", deviceId: "device",
+      address: try #require(URL(string: "ws://100.64.0.1:8291")),
+      token: "token", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+    let workspace = Workspace(workspaceId: "w", name: "w", path: "/tmp", layout: .null)
+    let remote = EngineClient(credential: credential)
+    remote.remote = RemoteMachineState(scope: "m1")
+    remote.upsertWorkspace(workspace)
+    remote.disconnect()
+    #expect(remote.workspaces.map(\.workspaceId) == ["w"])
+    // The phone's own Mac is not shown from memory: the next connection may be another Mac's.
+    let phone = EngineClient(credential: credential)
+    phone.upsertWorkspace(workspace)
+    phone.disconnect()
+    #expect(phone.workspaces.isEmpty)
   }
 
   @Test func aPairedRouteDeclaresNoWebHostAndIsNotTheLocalRoute() throws {
