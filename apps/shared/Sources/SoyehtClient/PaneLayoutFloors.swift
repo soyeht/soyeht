@@ -77,6 +77,9 @@ public enum PaneLayoutContentMetrics {
   /// "· 59m 59s": the running turn's time, which follows the activity line.
   public static let genericPaneHeaderElapsedCharacters = 10.0
   public static let genericPaneHeaderActionWidth = Double(DesignTokens.PaneLayout.headerActionWidth)
+  /// The room the header gives an agent pane's permission mode chip.
+  public static let genericPaneHeaderModeChipWidth = Double(
+    DesignTokens.PaneLayout.headerModeChipWidth)
   public static let terminalFontPointSize = Double(DesignTokens.PaneLayout.terminalFontSize)
   public static let terminalStateVerticalInset = Double(
     DesignTokens.PaneLayout.terminalStateVerticalInset)

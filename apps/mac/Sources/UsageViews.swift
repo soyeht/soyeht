@@ -19,7 +19,7 @@ struct UsageRing: View {
             .frame(
               width: DesignTokens.UsageRing.faceDiameter,
               height: DesignTokens.UsageRing.faceDiameter)
-          UsageRingGauge(presentation, geometry: Self.geometry, track: MacTheme.well)
+          UsageRingGauge(presentation, geometry: Self.geometry, track: MacTheme.track)
             .frame(width: DesignTokens.UsageRing.diameter, height: DesignTokens.UsageRing.diameter)
           ProviderGlyph(reading.provider)
             .foregroundStyle(MacTheme.ink)
