@@ -57,17 +57,7 @@ struct WorkspaceWindow: View {
     } message: {
       Text(client.problem ?? "")
     }
-    .overlay(alignment: .top) {
-      if case .machine(let id) = machines.selection,
-        let handle = machines.handles.first(where: { $0.id == id }),
-        handle.status.state != .connected || handle.client.remote.lingerWarning != nil
-      {
-        MachineStrip(machines: machines, handle: handle)
-          .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
-          .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
-          .zIndex(20)
-      }
-    }
+    .overlay(alignment: .top) { MachineStripOverlay(machines: machines) }
     .overlay(alignment: .top) {
       if let workspaceId = selectedTaskWorkspaceId,
         let missing = client.missingWorkspaceFolder(in: workspaceId)
