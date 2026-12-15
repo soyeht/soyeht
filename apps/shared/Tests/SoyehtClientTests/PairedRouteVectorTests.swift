@@ -4,6 +4,16 @@ import Testing
 
 @testable import SoyehtClient
 
+/// A saved access to a paired machine, for the tests that need one.
+func savedAccess(
+  engineId: String = "engine", deviceId: String = "device", token: String = "token",
+  address: String = "ws://100.64.0.1:8291"
+) throws -> DeviceCredential {
+  DeviceCredential(
+    engineId: engineId, deviceId: deviceId, address: try #require(URL(string: address)),
+    token: token, key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+}
+
 /// How the route to a paired machine ends and what the person is told, run against
 /// `contracts/vectors/paired-route.json`, which the desktop client passes too (contract 22,
 /// section 5). The addresses that are the machine's own are `own-address.json`.
@@ -84,10 +94,7 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
 }
 
 @Test func anEngineThatGreetsAsAnotherSavedMachineGetsNoHelloAndNoToken() throws {
-  let credential = DeviceCredential(
-    engineId: "engine-a", deviceId: "device-a",
-    address: try #require(URL(string: "ws://100.64.0.1:8291")),
-    token: "token-a", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+  let credential = try savedAccess(engineId: "engine-a", deviceId: "device-a", token: "token-a")
   let nonce = Data(repeating: 7, count: 32).base64EncodedString()
   // The credential is the saved machine's, chosen by the machine and not by what the other side
   // says it is: another machine's id in the greeting makes no `hello`, so the token never leaves.
@@ -104,10 +111,7 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
 }
 
 @MainActor @Test func aLastEndThatNothingSaysAnymoreIsNotKept() async throws {
-  let credential = DeviceCredential(
-    engineId: "engine", deviceId: "device",
-    address: try #require(URL(string: "ws://127.0.0.1:1")),
-    token: "token", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+  let credential = try savedAccess(address: "ws://127.0.0.1:1")
   let client = EngineClient(credential: credential)
   client.remote = RemoteMachineState(scope: "m1")
   // Tailscale was off; now the way is there and the machine's engine is stopped: the dial is

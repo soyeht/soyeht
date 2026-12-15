@@ -100,10 +100,7 @@ import Testing
   }
 
   @Test func aRedialSaysTheDeviceIsGoneOnlyWhenTheEngineRefusesItAsUnauthorized() throws {
-    let credential = DeviceCredential(
-      engineId: "engine", deviceId: "device",
-      address: try #require(URL(string: "ws://100.64.0.1:8291")),
-      token: "token", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+    let credential = try savedAccess()
     let redial = EngineClient(credential: credential)
     redial.credentialRejection = ErrorKind.unauthorized.rawValue
     #expect(MachineRegistry.removal(after: redial) == .removed)
@@ -118,10 +115,7 @@ import Testing
   }
 
   @Test func aPairedMachineThatCannotBeReachedKeepsItsLastKnownWorkspaces() throws {
-    let credential = DeviceCredential(
-      engineId: "engine", deviceId: "device",
-      address: try #require(URL(string: "ws://100.64.0.1:8291")),
-      token: "token", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+    let credential = try savedAccess()
     let workspace = Workspace(workspaceId: "w", name: "w", path: "/tmp", layout: .null)
     let remote = EngineClient(credential: credential)
     remote.remote = RemoteMachineState(scope: "m1")
@@ -136,10 +130,7 @@ import Testing
   }
 
   @Test func aPairedRouteDeclaresNoWebHostAndIsNotTheLocalRoute() throws {
-    let credential = DeviceCredential(
-      engineId: "engine", deviceId: "device",
-      address: try #require(URL(string: "ws://100.64.0.1:8291")),
-      token: "token", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+    let credential = try savedAccess()
     let nonce = Data(repeating: 7, count: 32).base64EncodedString()
     let (hello, _) = try credential.hello(
       challenge: AuthChallengeEvent(nonce: nonce, engineId: "engine"))
