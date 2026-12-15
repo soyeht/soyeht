@@ -163,12 +163,6 @@ impl Filter {
             Self::Working => State::Working.label(),
         }
     }
-
-    /// The filter after this one, which the Tab key moves to.
-    pub fn next(self) -> Self {
-        let at = Self::ALL.iter().position(|filter| *filter == self);
-        Self::ALL[at.map_or(0, |at| (at + 1) % Self::ALL.len())]
-    }
 }
 
 /// The state of an agent pane, from what the window holds of it.

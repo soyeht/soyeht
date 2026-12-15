@@ -20,6 +20,7 @@ pub(super) fn inbox_popover(
         chosen,
         search,
         filter,
+        scroll,
     }) = workbench
         .inbox
         .as_mut()
@@ -27,7 +28,11 @@ pub(super) fn inbox_popover(
     else {
         return column();
     };
-    search.update(cx, |field, _| field.style(palette, "Search agents"));
+    search.update(cx, |field, _| {
+        field.style(palette, "Search agents");
+        // The arrows and Return belong to the list while the picker is open.
+        field.complete_with_list(true);
+    });
     let list: Vec<AnyElement> = rows
         .iter()
         .map(|shown| {
@@ -51,12 +56,13 @@ pub(super) fn inbox_popover(
                 .id("needs-you-list")
                 .max_h(px(layout::NEEDS_YOU_LIST_MAXIMUM_HEIGHT))
                 .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(space::X2))
                 .overflow_y_scroll()
-                .child(if list.is_empty() {
-                    column().child(empty_note(palette))
-                } else {
-                    super::menus::list(list)
-                }),
+                .track_scroll(&scroll)
+                .when(list.is_empty(), |body| body.child(empty_note(palette)))
+                .children(list),
         )
 }
 

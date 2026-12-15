@@ -87,8 +87,8 @@ use soyeht_client::{Connection, state::problem::Banner};
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hold_trust_keys(window, cx);
-        self.apply_focus_request(window, cx);
         crate::inbox_flow::settle(self, window, cx);
+        self.apply_focus_request(window, cx);
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
         self.window.height = f32::from(window.viewport_size().height);

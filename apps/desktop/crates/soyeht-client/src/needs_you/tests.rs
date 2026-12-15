@@ -214,13 +214,6 @@ fn the_choice_follows_the_shared_vector() {
     }
 }
 
-#[test]
-fn the_filter_key_cycles_through_the_filters() {
-    assert_eq!(Filter::All.next(), Filter::NeedsYou);
-    assert_eq!(Filter::NeedsYou.next(), Filter::Working);
-    assert_eq!(Filter::Working.next(), Filter::All);
-}
-
 fn asking(state: &mut crate::State, pane_id: &str) {
     let view = state.agents.get_mut(pane_id).unwrap();
     view.permission = Some(
