@@ -289,7 +289,7 @@ problem line naming the missing program when one is not there.
 On Linux the window needs a Vulkan driver; a machine without a graphics card uses Mesa's
 software renderer, which needs an up-to-date Mesa (see "Graphics on Linux" in
 `docs/platforms.md`: `mesa-vulkan-drivers`, and `sudo dnf upgrade mesa-vulkan-drivers` on
-Fedora).
+Fedora). The window does not mention the software renderer; the log names it.
 
 The socket is found in the data directory of the client's profile, in the system's native data
 location (`~/Library/Application Support/Soyeht.next/dev` on macOS, `%LOCALAPPDATA%\Soyeht.next\dev`
@@ -308,7 +308,15 @@ started from a menu, or a Windows release build, has no terminal to show them.
 
 Shortcuts use Command on macOS and Control+Shift on Linux and Windows, so that
 they never take keys a terminal program needs: New Terminal (`t`), Paste (`v`),
-Copy (`c`), Quit (`q`).
+Copy (`c`), Quit (`q`). The pane keys hold Command+Shift on macOS and Control+Shift elsewhere
+(`shortcuts::pane_binding`), from `x-clientPolicy.paneShortcuts`, the same as the Mac's
+(ADR 0183): split right (`|`) and down (`-`), the focus to the pane beside (the arrows) or the
+next and previous (`]`, `[`), the new pane menu (`n`) and close (`w`). They are in the Pane menu
+and the tooltips of the pane header, and act in the agents' place only (the menu items are disabled
+elsewhere). GPUI delivers Shift with a symbol as the character it makes on every system, so those four
+are bound as `ctrl-|`, `ctrl-_`, `ctrl-}` and `ctrl-{` (`cmd-` on the Mac). In an editor, a text or a composer that
+holds text the arrows keep moving the selection. Ctrl+Shift+minus takes Ctrl+_ (readline's undo)
+and Ctrl+Shift with an arrow takes the key some terminal programs use.
 
 GPUI needs the platform SDKs: Xcode with the Metal toolchain on macOS; Vulkan
 drivers and the Wayland or X11 development libraries on Linux; the Windows SDK

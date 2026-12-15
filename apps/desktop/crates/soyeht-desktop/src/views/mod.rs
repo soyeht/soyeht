@@ -19,6 +19,7 @@ mod editor_preview;
 mod editor_tabs;
 mod editor_tree;
 mod form_fields;
+mod ground;
 mod harness_menu;
 mod login_start;
 mod loop_panel;
@@ -81,7 +82,7 @@ use gpui::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px, relative, rgb,
 };
-use soyeht_client::{Connection, state::problem::Banner};
+use soyeht_client::Connection;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -96,7 +97,7 @@ impl Render for Workbench {
         menus::window_measured(self.window.height, cx);
         overlay::begin_frame(cx);
         let palette = self.theme.palette();
-        let screen = div()
+        let root = div()
             .id("workbench")
             .key_context("Workbench")
             .track_focus(&self.focus)
@@ -115,12 +116,13 @@ impl Render for Workbench {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::create_task_key))
-            .on_action(cx.listener(Self::create_and_dispatch_task_key))
+            .on_action(cx.listener(Self::create_and_dispatch_task_key));
+        let screen = crate::workbench::pane_key_handlers(root, self.pane_keys_enabled(), cx)
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(palette.canvas))
+            .bg(rgb(palette.window))
             .text_color(rgb(palette.ink))
             .font_family(fonts::UI)
             .line_height(relative(desktop::LINE_HEIGHT_UI))
@@ -163,44 +165,27 @@ impl Render for Workbench {
 }
 
 impl Workbench {
-    /// The warning line under the top bar, until the person dismisses it. One line at a time, as
-    /// the Mac shows one failure at a time: a request that failed, then, once that is dismissed,
-    /// the client's standing note (a software renderer), which a connection does not clear.
+    /// The warning line under the top bar, until the person dismisses it: the request that
+    /// failed, one at a time, as the Mac shows one failure at a time.
     fn banner(
         &mut self,
         palette: &'static crate::theme::Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        Some(match self.state.banner()? {
-            Banner::Problem(text) => {
-                let text = text.to_owned();
-                let repair = self.repair_button(palette, cx);
-                banner_line(
-                    "problem",
-                    text,
-                    "Dismiss",
-                    repair,
-                    palette,
-                    cx,
-                    |this, cx| {
-                        this.state.dismiss_problem();
-                        cx.notify();
-                    },
-                )
-            }
-            Banner::Notice(text) => {
-                let text = text.to_owned();
-                banner_line(
-                    "notice",
-                    text,
-                    "Dismiss for good",
-                    None,
-                    palette,
-                    cx,
-                    |this, cx| this.dismiss_notice(cx),
-                )
-            }
-        })
+        let text = self.state.problem()?.to_owned();
+        let repair = self.repair_button(palette, cx);
+        Some(banner_line(
+            "problem",
+            text,
+            "Dismiss",
+            repair,
+            palette,
+            cx,
+            |this, cx| {
+                this.state.dismiss_problem();
+                cx.notify();
+            },
+        ))
     }
 
     /// The panes of the selected workspace, tiled as its layout says. The outermost panes keep
@@ -250,8 +235,7 @@ fn banner_line(
         .cursor_pointer()
         .tooltip(ui::hint(tip, palette))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| dismiss(this, cx)))
-        // The whole text, wrapped: a notice such as the software renderer's names the packages to
-        // install at its end, and a line cut at the window's width loses them.
+        // The whole text, wrapped: a line cut at the window's width loses what it ends with.
         .child(div().flex_1().min_w_0().child(SharedString::from(text)))
         .children(action)
         .child(ui::icon(Icon::Close, glyph::TAB_CLOSE, palette.warning()))

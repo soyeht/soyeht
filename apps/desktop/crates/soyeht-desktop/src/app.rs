@@ -4,12 +4,15 @@ use crate::{
     assets::Assets,
     avatar_settings_ui::OpenAvatarSettings,
     folder::OpenFolder,
-    fonts, graphics, logging, notices, shortcuts,
+    fonts, graphics, logging, shortcuts,
     tasks_ui::{CreateAndDispatchTask, CreateTask},
     theme::{ThemeName, desktop},
     web_page::{Signal, WebRegistry},
     window_size::{self, opening_size},
-    workbench::{CopySelection, NewTerminal, Paste, Quit, Workbench},
+    workbench::{
+        ClosePane, CopySelection, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight,
+        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, Workbench,
+    },
 };
 use gpui::{
     App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PlatformDisplay, TitlebarOptions,
@@ -73,8 +76,9 @@ pub(crate) struct Setup {
 }
 
 /// Where the application prints what it tells the person (the program's `main` owns the
-/// terminal): advice such as which driver to install. The same text is a log line too
-/// ([`logging::announce`]), since a program with no terminal prints it nowhere.
+/// terminal): what stops the window, such as which driver to install. The same text reaches the
+/// person through [`logging::announce_fatal`] too, since a program with no terminal prints it
+/// nowhere.
 pub type Notice = fn(&str);
 
 /// Opens the window and runs until the application quits.
@@ -159,6 +163,7 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 Some("Workbench"),
             ),
         ]);
+        cx.bind_keys(crate::workbench::pane_key_bindings());
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
             Menu::new("File").items([MenuItem::action("Open Folder\u{2026}", OpenFolder)]),
@@ -166,6 +171,21 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 "Avatar of This Workspace\u{2026}",
                 OpenAvatarSettings,
             )]),
+            Menu::new("Pane").items([
+                MenuItem::action("New Pane", OpenNewPane),
+                MenuItem::separator(),
+                MenuItem::action("Split Right", SplitRight),
+                MenuItem::action("Split Down", SplitDown),
+                MenuItem::separator(),
+                MenuItem::action("Focus Pane to the Left", FocusLeft),
+                MenuItem::action("Focus Pane to the Right", FocusRight),
+                MenuItem::action("Focus Pane Above", FocusUp),
+                MenuItem::action("Focus Pane Below", FocusDown),
+                MenuItem::action("Focus Next Pane", FocusNext),
+                MenuItem::action("Focus Previous Pane", FocusPrevious),
+                MenuItem::separator(),
+                MenuItem::action("Close Pane", ClosePane),
+            ]),
             Menu::new("Terminal").items([
                 MenuItem::action("New Terminal", NewTerminal),
                 MenuItem::action("Copy", CopySelection),
@@ -278,13 +298,7 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         let focus = workbench.read(cx).focus.clone();
         window.focus(&focus, cx);
         workbench.update(cx, |workbench, cx| workbench.listen_for_alerts(window, cx));
-        if let Some(note) = graphics::software_note(window.gpu_specs().as_ref()) {
-            logging::announce(notice, &note);
-            // The window shows it too, in a line a connection does not clear.
-            workbench.update(cx, |workbench, _| {
-                workbench.show_notice(notices::SOFTWARE_RENDERER, note)
-            });
-        }
+        graphics::log_software_renderer(window.gpu_specs().as_ref());
         workbench
     });
     if let Err(error) = opened {
