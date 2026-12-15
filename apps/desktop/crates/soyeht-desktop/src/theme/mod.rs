@@ -25,6 +25,8 @@ pub struct Palette {
     pub well: u32,
     /// The window and its chrome: the deeper ground the panes (`face`) stand on (ADR 0189).
     pub window: u32,
+    /// The groove of a gauge or a segmented control on the window, where `well` would vanish.
+    pub track: u32,
     pub ink: u32,
     pub secondary: u32,
     pub muted: u32,

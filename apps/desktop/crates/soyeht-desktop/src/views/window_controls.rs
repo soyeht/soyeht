@@ -247,7 +247,7 @@ fn button(control: Control, palette: &'static Palette, cx: &mut Context<Workbenc
     let button = top_bar_button(
         palette,
         radius::PILL,
-        elevation::PILL,
+        elevation::FLAT,
         layout::TOP_BAR_CONTROL_HEIGHT,
     )
     .id(id("window", control.name()))
