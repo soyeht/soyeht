@@ -18,26 +18,33 @@ import Testing
   #expect(reach - margin <= 1)
 }
 
-@Test func aListThatFitsFillsTheColumnAndOneThatDoesNotShowsWholeItems() {
-  func height(_ available: Double, content: Double) -> Double {
+@Test func aListThatDoesNotFitEndsWhereTheNextItemStartsAndShowsNoSliverOfIt() {
+  let (count, item, spacing, inset) = (9, 36.0, 6.0, 11.0)
+  let content = 2 * inset + Double(count) * item + Double(count - 1) * spacing
+  func height(_ available: Double) -> Double {
     AppRailScrollMetrics.listHeight(
-      available: available, content: content, itemCount: 9, itemHeight: 36, spacing: 6,
-      inset: 11)
+      available: available, content: content, itemCount: count, itemHeight: item,
+      spacing: spacing, inset: inset)
   }
-  // Everything fits: the list is the column, so the bottom rings rest at its end.
-  #expect(height(700, content: 640) == 700)
-  #expect(height(640, content: 640) == 640)
-  // It does not fit: 5 items and the room around them are 11 + 5 * 36 + 4 * 6 + 11 = 226.
-  #expect(height(250, content: 640) == 226)
-  #expect(height(267, content: 640) == 226)
-  // One more point and a sixth item fits whole: 226 + 42 = 268.
-  #expect(height(268, content: 640) == 268)
-  // Room for every item and a slice of the rings: the list ends on the last item, not the slice.
-  // 9 items: 11 + 9 * 36 + 8 * 6 + 11 = 394.
-  #expect(height(450, content: 640) == 394)
-  // Never shorter than one item and its room, and never taller than the column.
-  #expect(height(10, content: 640) == 11 + 36 + 11)
-  for available in stride(from: 120.0, through: 600.0, by: 7) {
-    #expect(height(available, content: 700) <= max(available, 58))
+  // Everything fits: the list is its content, with nothing to scroll.
+  #expect(height(content) == content)
+  #expect(height(content + 100) == content)
+  // Item i (from 0) spans [top(i), top(i) + item] inside the list, below the room above it.
+  func top(_ index: Int) -> Double { inset + Double(index) * (item + spacing) }
+  for available in stride(from: 60.0, to: content, by: 1) {
+    let list = height(available)
+    #expect(list <= max(available, inset + item + spacing))
+    // The first item is whole, with its shadow's room above it.
+    #expect(top(0) == inset)
+    let shown = Int(((list - inset) / (item + spacing)).rounded())
+    // Every item that shows ends inside the list, and the first one that does not starts at or
+    // past its end: no sliver of it, and none of the shadow it draws when it is selected.
+    #expect(shown >= 1)
+    #expect(top(shown - 1) + item <= list)
+    if shown < count { #expect(top(shown) >= list) }
   }
+  // A few values: 5 items are 11 + 5 * 42 = 221, and a sixth fits at 263.
+  #expect(height(240) == 221)
+  #expect(height(262) == 221)
+  #expect(height(263) == 263)
 }

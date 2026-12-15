@@ -105,7 +105,12 @@ import SoyehtProtocol
             font(named: MacTheme.monoFamily, size: MacTheme.TypeScale.small), character: "0"
           ).characterWidth),
       statusWidth: statusWordWidth,
-      actionWidth: PaneLayoutContentMetrics.genericPaneHeaderActionWidth))
+      actionWidth: PaneLayoutContentMetrics.genericPaneHeaderActionWidth,
+      optionalSummaryWidth: ceil(
+        PaneLayoutContentMetrics.genericPaneHeaderFolderCharacters
+          * metric(
+            font(named: MacTheme.monoFamily, size: MacTheme.TypeScale.small), character: "0"
+          ).characterWidth)))
 
   /// The widest status word at the weight the header draws it in (the bold face, which is a
   /// little wider than the semibold one), so the word never needs truncating.

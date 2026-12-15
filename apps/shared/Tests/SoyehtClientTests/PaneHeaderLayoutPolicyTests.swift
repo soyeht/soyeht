@@ -89,3 +89,24 @@ let headerPolicy = PaneHeaderLayoutPolicy(
   #expect(plan.actionPlacement == .inline)
   #expect(!plan.showsSummary)
 }
+
+@Test func aTerminalsFolderIsDrawnOnceItsOwnShortBudgetFitsNotTheActivityLines() {
+  let policy = PaneHeaderLayoutPolicy(
+    metrics: PaneHeaderLayoutMetrics(
+      horizontalPadding: 24, spacing: 7, stateDotWidth: 8, readableTitleWidth: 56,
+      summaryWidth: 230, statusWidth: 0, actionWidth: 24, optionalSummaryWidth: 84))
+  let bare = policy.requiredWidth(actionCount: 3, includesSummary: false, includesStatus: false)
+  // The folder and one more gap: the least width that draws it, far below the activity line's.
+  let withFolder = bare + 84 + 7
+  func plan(_ width: Double) -> PaneHeaderLayoutPlan {
+    policy.plan(
+      availableWidth: width, actionCount: 3, hasSummary: true, hasStatus: false,
+      summaryIsOptional: true)
+  }
+  #expect(plan(withFolder).showsSummary)
+  #expect(plan(withFolder).actionPlacement == .inline)
+  #expect(!plan(withFolder - 1).showsSummary)
+  #expect(plan(withFolder - 1).actionPlacement == .inline)
+  #expect(
+    withFolder < policy.requiredWidth(actionCount: 3, includesSummary: true, includesStatus: false))
+}

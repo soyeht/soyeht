@@ -35,12 +35,16 @@ public struct PaneHeaderLayoutMetrics: Equatable, Sendable {
   public var summaryWidth: Double
   public var statusWidth: Double
   public var actionWidth: Double
+  /// What an optional summary (a terminal's folder) asks for to be drawn at all, when that is
+  /// less than the activity line's `summaryWidth`: a folder name is short and clips at its head.
+  public var optionalSummaryWidth: Double
 
   public init(
     horizontalPadding: Double, spacing: Double, stateDotWidth: Double,
     readableTitleWidth: Double, summaryWidth: Double, statusWidth: Double,
-    actionWidth: Double
+    actionWidth: Double, optionalSummaryWidth: Double? = nil
   ) {
+    self.optionalSummaryWidth = optionalSummaryWidth ?? summaryWidth
     self.horizontalPadding = horizontalPadding
     self.spacing = spacing
     self.stateDotWidth = stateDotWidth
@@ -76,7 +80,8 @@ public struct PaneHeaderLayoutPolicy: Equatable, Sendable {
         actionCount: actionCount, includesSummary: false, includesStatus: hasStatus)
       if availableWidth >= bare {
         let full = requiredWidth(
-          actionCount: actionCount, includesSummary: true, includesStatus: hasStatus)
+          actionCount: actionCount, includesSummary: true, includesStatus: hasStatus,
+          summaryWidth: metrics.optionalSummaryWidth)
         return PaneHeaderLayoutPlan(
           actionPlacement: .inline, summaryMaximumWidth: nil, showsSummary: availableWidth >= full)
       }
@@ -99,13 +104,13 @@ public struct PaneHeaderLayoutPolicy: Equatable, Sendable {
   }
 
   public func requiredWidth(
-    actionCount: Int, includesSummary: Bool, includesStatus: Bool
+    actionCount: Int, includesSummary: Bool, includesStatus: Bool, summaryWidth: Double? = nil
   ) -> Double {
     let fixedItemWidths =
       metrics.stateDotWidth + metrics.readableTitleWidth
       + (includesStatus ? metrics.statusWidth : 0)
       + Double(actionCount) * metrics.actionWidth
-      + (includesSummary ? metrics.summaryWidth : 0)
+      + (includesSummary ? summaryWidth ?? metrics.summaryWidth : 0)
     let itemCount = 2 + actionCount + (includesSummary ? 1 : 0) + (includesStatus ? 1 : 0)
     return metrics.horizontalPadding + fixedItemWidths
       + Double(max(0, itemCount - 1)) * metrics.spacing

@@ -9,16 +9,14 @@ struct AppRail: View {
   let onSelect: (WorkspaceDestination) -> Void
   let onSettings: () -> Void
   let onUsageDetails: (UsageProvider) -> Void
-  /// How tall the list's content is when nothing is scrolled: it decides whether the list fits.
+  /// How tall the items' content is when nothing is scrolled: it decides whether the list fits.
   @State private var contentHeight: CGFloat = 0
   private var shadowReach: CGFloat { AppRailScrollMetrics.shadowReach(of: activeElevation) }
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x6) {
-      // The items, then the usage rings: in a window tall enough everything fits and the rings
-      // rest at the bottom, above the gear. In a short one the list scrolls and shows a whole
-      // number of items at rest, so no item or ring is ever cut off while still; the gear keeps
-      // its place, and neither the items nor the rings are out of reach.
+      // Only the destinations scroll. In a window too short for all of them the list ends on a
+      // whole item, and the usage rings and the gear below it keep their place at every height.
       GeometryReader { viewport in
         let listHeight = CGFloat(
           AppRailScrollMetrics.listHeight(
@@ -26,24 +24,32 @@ struct AppRail: View {
             itemCount: items.count, itemHeight: Double(MacPaneLayoutMetrics.railButtonSize),
             spacing: Double(MacTheme.Space.x6), inset: Double(shadowReach)))
         ScrollView(.vertical) {
-          column
-            // The rail's own width, whatever the scroll view leaves of it (a legacy scroller's
-            // room, off to one side): the items and the rings stand in the column the gear does.
+          itemColumn
+            // The rail's own width, whatever the scroll view leaves of it: the items stand in
+            // the column the rings and the gear stand in.
             .frame(width: MacPaneLayoutMetrics.railWidth)
             // The active item's shadow reaches past its button: the list keeps that room inside
-            // its clip, so an item that scrolls away never draws over the gear or the top bar.
+            // its clip, so an item that scrolls away never draws over the rings or the top bar.
             .padding(.vertical, shadowReach)
             .onGeometryChange(for: CGFloat.self) {
               $0.size.height
             } action: {
               contentHeight = $0
             }
-            .hideEnclosingScroller(.vertical)
-            .frame(minHeight: listHeight)
         }
-        // "Show scroll bars: Always" ignores `scrollIndicators`: the scroller is taken off.
         .scrollIndicators(.hidden)
+        // "Show scroll bars: Always" ignores `scrollIndicators`: the scroller is taken off.
+        .overlayScrollersWithin(hiding: .vertical)
         .frame(height: listHeight)
+      }
+      if !client.usage.readings.isEmpty {
+        Rectangle()
+          .fill(MacTheme.border)
+          .frame(width: DesignTokens.Layout.railDividerWidth, height: 1)
+          .padding(.vertical, MacTheme.Space.x2)
+        ForEach(client.usage.readings, id: \.provider) { reading in
+          UsageRing(reading: reading, onDetails: onUsageDetails)
+        }
       }
       AppRailButton(
         glyph: .system("gearshape"), label: "Settings", selected: false,
@@ -55,7 +61,7 @@ struct AppRail: View {
     .accessibilityIdentifier("app-bar")
   }
 
-  private var column: some View {
+  private var itemColumn: some View {
     VStack(spacing: MacTheme.Space.x6) {
       ForEach(items, id: \.destination) { item in
         AppRailButton(
@@ -65,16 +71,6 @@ struct AppRail: View {
           badgeCount: item.destination == .agents ? client.agentWaitingTotal : 0,
           isWorking: item.destination == .agents && client.agentWorking,
           action: { onSelect(item.destination) })
-      }
-      Spacer(minLength: MacTheme.Space.x6)
-      if !client.usage.readings.isEmpty {
-        Rectangle()
-          .fill(MacTheme.border)
-          .frame(width: DesignTokens.Layout.railDividerWidth, height: 1)
-          .padding(.vertical, MacTheme.Space.x2)
-        ForEach(client.usage.readings, id: \.provider) { reading in
-          UsageRing(reading: reading, onDetails: onUsageDetails)
-        }
       }
     }
   }

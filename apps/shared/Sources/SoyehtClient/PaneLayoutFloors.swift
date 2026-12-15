@@ -76,6 +76,8 @@ public enum PaneLayoutContentMetrics {
     DesignTokens.PaneLayout.headerTickerMinimumWidth)
   /// "· 59m 59s": the running turn's time, which follows the activity line.
   public static let genericPaneHeaderElapsedCharacters = 10.0
+  /// The least of a terminal's folder worth drawing in its header, which clips at its head.
+  public static let genericPaneHeaderFolderCharacters = 12.0
   public static let genericPaneHeaderActionWidth = Double(DesignTokens.PaneLayout.headerActionWidth)
   public static let terminalFontPointSize = Double(DesignTokens.PaneLayout.terminalFontSize)
   public static let terminalStateVerticalInset = Double(

@@ -36,7 +36,7 @@
     },
     "mac": {
       "clones": 22,
-      "duplicated_lines": 142
+      "duplicated_lines": 143
     },
     "python": {
       "clones": 14,
@@ -48,7 +48,7 @@
     },
     "swift_all": {
       "clones": 92,
-      "duplicated_lines": 646
+      "duplicated_lines": 647
     }
   },
   "engine_production_panics": 0,

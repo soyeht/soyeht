@@ -14,19 +14,20 @@ public enum AppRailScrollMetrics {
 }
 
 extension AppRailScrollMetrics {
-  /// The height of the rail's list inside a column `available` points tall, whose content (the
-  /// items, the usage rings and the room for a shadow) is `content` points tall. A list that fits
-  /// fills the column, so its rings rest at the bottom with nothing to scroll. One that does not
-  /// fit shows a whole number of its `itemCount` items at rest, with the shadow room above the
-  /// first and below the last, so it never ends on a sliced item or ring (the divider and the
-  /// rings after the items wait below, a scroll away); the person scrolls for the rest.
+  /// The height of the rail's list of `itemCount` items, in a column `available` points tall,
+  /// whose content (the items and the room for a shadow above and below them) is `content` points
+  /// tall. A list that fits is its content. One that does not fit ends on a row boundary: the
+  /// room above the first item, then a whole number of items, each followed by the spacing, so
+  /// the next item starts exactly at the list's end and none of it shows (nor its raised surface,
+  /// when it is the selected one); the person scrolls for the rest.
   public static func listHeight(
     available: Double, content: Double, itemCount: Int, itemHeight: Double, spacing: Double,
     inset: Double
   ) -> Double {
-    guard content > available else { return available }
-    let fitting = ((available - 2 * inset + spacing) / (itemHeight + spacing)).rounded(.down)
+    guard content > available else { return content }
+    let row = itemHeight + spacing
+    let fitting = ((available - inset) / row).rounded(.down)
     let rows = max(1, min(Double(itemCount), fitting))
-    return 2 * inset + rows * itemHeight + (rows - 1) * spacing
+    return inset + rows * row
   }
 }
