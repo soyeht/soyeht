@@ -135,7 +135,7 @@ struct AgentHarnessPicker: View {
           }
           .padding(.trailing, MacTheme.Space.x4)
         }
-        .frame(height: DesignTokens.Layout.harnessListHeight)
+        .modifier(HarnessListHeight(fixed: height != nil))
       }
       Divider().overlay(MacTheme.border)
       selectedConfiguration
@@ -284,6 +284,22 @@ struct AgentHarnessPicker: View {
     case .not_checked: MacTheme.muted
     case .sign_in, .check_setup, .unknown: MacTheme.warning
     case .not_installed: MacTheme.muted
+    }
+  }
+}
+
+/// The height of the picker's list of agents: `harnessListHeight` when the picker has a fixed
+/// height (the sheet), and no more than that, as tall as its rows, in a popover sized to its
+/// content.
+private struct HarnessListHeight: ViewModifier {
+  let fixed: Bool
+
+  func body(content: Content) -> some View {
+    if fixed {
+      content.frame(height: DesignTokens.Layout.harnessListHeight)
+    } else {
+      content.frame(maxHeight: DesignTokens.Layout.harnessListHeight)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 }
