@@ -94,9 +94,9 @@ public final class EngineClient {
   /// The name the engine's machine gave itself in `welcome`, as it may be shown; `nil` when it
   /// sent none (the route then names the machine).
   public internal(set) var machineName: String?
-  /// What is known of the machine this client is the window of, when it is not this computer's own.
+  /// What is known of the machine this client shows, when it is not this computer's own.
   public internal(set) var remote = RemoteMachineState()
-  /// The unsent prompts and staged files of this engine's panes: an id belongs to its machine.
+  /// The unsent prompts and staged files of this engine's panes (an id belongs to its machine).
   public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
   @ObservationIgnored private let terminalSinks = TerminalOutputSinks()
@@ -285,8 +285,7 @@ public final class EngineClient {
     wakeRequested = false
     let wire = makeWire()
     channel.dial(wire)
-    // A wire that is not attached yet is still the connection's: it ends with this session, whatever
-    // stopped it, so no `ssh` is left running (contract 22, section 4.5).
+    // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).
     defer {
       wire.close()
       channel.dial(nil)
@@ -357,14 +356,12 @@ public final class EngineClient {
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,
     lane requested: RequestLane = .normal, attachments: [WebHostAttachment] = []
   ) async throws -> EngineResponse {
-    do {
+    try await refusalsShown {
       if let stubbed = try await stubbedResponse(method, params) { return stubbed }
       // A request given longer than the usual wait can hold its place for long: it is not counted.
       let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
       return try await channel.response(
         method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
-    } catch  where remote.isRemote {
-      throw RemoteMachineState.shownRefusal(error)
     }
   }
   func pendingResponse(
