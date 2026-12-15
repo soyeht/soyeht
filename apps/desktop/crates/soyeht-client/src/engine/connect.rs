@@ -1,11 +1,11 @@
 //! Opening and serving one connection of an engine handle, by the route its target names.
 
-use super::{Shared, connection_opened};
+use super::{Shared, supervise::connection_opened};
 use crate::{
     Error,
     device::{self, Credential},
     event::Event,
-    machines::{self, Reason, RouteEnd, Ssh},
+    machines::{self, Admission, Held, Reason, RouteEnd, Ssh},
     session::{EventSink, Session},
     transport::{self, Link},
     web_host::Host,
@@ -38,11 +38,18 @@ impl Target {
 pub(super) struct Ended {
     pub(super) error: Error,
     pub(super) route: Option<RouteEnd>,
+    /// The connection was closed before the client said anything but what it says first, because
+    /// of which engine answered (or because the set of machines held it). The person decides.
+    pub(super) held: Option<Held>,
 }
 
 impl From<Error> for Ended {
     fn from(error: Error) -> Self {
-        Self { error, route: None }
+        Self {
+            error,
+            route: None,
+            held: None,
+        }
     }
 }
 
@@ -53,9 +60,16 @@ pub(super) fn run_connection(
     events: &EventSink,
     shared: &Shared,
 ) -> Ended {
+    // A hold that came while no connection was up refuses the next one before it opens.
+    if let Some(held) = shared.take_hold() {
+        return Ended {
+            held: Some(held),
+            ..Ended::from(Error::Disconnected)
+        };
+    }
     let (link, ssh) = match open(target) {
         Ok(opened) => opened,
-        Err(ended) => return ended,
+        Err(ended) => return *ended,
     };
     connection_opened(shared);
     // The role is claimed unless the engine refused it to the last connection, and the claim is
@@ -66,14 +80,16 @@ pub(super) fn run_connection(
         .clone()
         .filter(|_| target.is_local())
         .filter(|_| !shared.host_refused.swap(false, Ordering::Relaxed));
-    let error = serve(target, link, client, events, shared, host);
+    let (error, admission) = serve(target, link, client, events, shared, host);
     // The `ssh` of the route ends with the route.
     drop(ssh);
     let route = matches!(target, Target::Ssh { .. }).then(|| RouteEnd {
         reason: route_reason(&error),
         kind: None,
     });
-    Ended { error, route }
+    // A hold the set of machines put on this connection while it was up ends it the same way.
+    let held = admission.or_else(|| shared.take_hold());
+    Ended { error, route, held }
 }
 
 /// How a route that was up ended: lost, or refused for its version.
@@ -93,20 +109,23 @@ fn route_reason(error: &Error) -> Reason {
 }
 
 /// The stream to the engine the target names. An `ssh` that was started comes with it.
-fn open(target: &Target) -> std::result::Result<(Link, Option<Ssh>), Ended> {
+fn open(target: &Target) -> std::result::Result<(Link, Option<Ssh>), Box<Ended>> {
     let link = match target {
         Target::Local(socket) => transport::connect(socket),
         Target::Device(credential) => credential.socket_address().and_then(device::connect),
         Target::Ssh { program, target } => {
             return machines::connect(program, target)
                 .map(|(link, ssh)| (link, Some(ssh)))
-                .map_err(|end| Ended {
-                    error: Error::Disconnected,
-                    route: Some(end),
+                .map_err(|end| {
+                    Box::new(Ended {
+                        route: Some(end),
+                        ..Ended::from(Error::Disconnected)
+                    })
                 });
         }
     };
-    link.map(|link| (link, None)).map_err(Ended::from)
+    link.map(|link| (link, None))
+        .map_err(|error| Box::new(Ended::from(error)))
 }
 
 fn serve(
@@ -116,11 +135,17 @@ fn serve(
     events: &EventSink,
     shared: &Shared,
     host: Option<Arc<Host>>,
-) -> Error {
+) -> (Error, Option<Held>) {
     let session = match Session::open(link, events.clone(), host) {
         Ok(session) => session,
-        Err(error) => return error,
+        Err(error) => return (error, None),
     };
+    // Which engine answered is checked before `hello`: a connection that is held says nothing.
+    if let Some(Admission::Hold(held)) = shared.gate.as_ref().map(|gate| gate(session.engine_id()))
+    {
+        session.rpc.close();
+        return (session.wait(), Some(held));
+    }
     let handshake = match target {
         Target::Local(_) | Target::Ssh { .. } => session.handshake(client),
         Target::Device(credential) => session.handshake_device(client, credential),
@@ -134,7 +159,7 @@ fn serve(
         session.subscribe_events(since)
     });
     match started {
-        Ok(()) => session.wait(),
+        Ok(()) => (session.wait(), None),
         Err(error) => {
             session.rpc.close();
             let reader = session.wait();
@@ -143,11 +168,12 @@ fn serve(
                 shared.host_refused.store(true, Ordering::Relaxed);
             }
             // A handshake cut short by the connection ending is explained by how it ended.
-            if matches!(error, Error::Disconnected) {
+            let explained = if matches!(error, Error::Disconnected) {
                 reader
             } else {
                 error
-            }
+            };
+            (explained, None)
         }
     }
 }
