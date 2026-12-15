@@ -238,14 +238,14 @@ extension EngineClient {
 }
 
 extension EngineClient {
-  /// A web pane is drawn by the app on the machine of the engine, and this client asks a remote
-  /// engine for none in this version (contract 22, section 7).
   /// The saved access was refused and reconnecting is pointless until the person pairs again.
   public var credentialRejected: Bool { credentialRejection != nil }
 
   /// Whether this window draws the web panes of its engine: this computer's own engine's only.
   public var drawsWebPanes: Bool { !remote.isRemote }
 
+  /// A web pane is drawn by the app on the machine of the engine, and this client asks a remote
+  /// engine for none in this version (contract 22, section 7).
   func refuseOnRemote() throws {
     guard remote.isRemote else { return }
     throw ClientFailure.remote(
