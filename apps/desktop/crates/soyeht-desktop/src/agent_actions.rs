@@ -345,7 +345,7 @@ impl Workbench {
         self.race.answered();
         if keep && let Some(plan) = self.state.race_keep_plan(pane_id) {
             for command in self.state.keep_race(&plan) {
-                self.send(command);
+                self.send_telling(command);
             }
         }
         cx.notify();
