@@ -1,7 +1,7 @@
 //! The rules that decide whether what a window drew collides with itself, as plain rectangles.
-//! They are the cases of `contracts/vectors/layout-overlap.json`, which every client's audit
-//! passes: two drawn marks (a glyph, an icon) that sit on each other, and a mark the window or
-//! a container cut off. A mark is the ink a glyph or an icon paints (its raster box), in points.
+//! They are the cases of `contracts/vectors/layout-overlap.json`, which this audit passes: two
+//! drawn marks (a glyph, an icon) that sit on each other, a mark the window or a container cut
+//! off, and a mark a pane's body paints outside the pane's slot. A mark is the ink a glyph or an icon paints (its raster box), in points.
 
 use serde_json::Value;
 
@@ -84,6 +84,14 @@ impl Side {
             _ => return None,
         })
     }
+}
+
+/// A pane: the slot the layout gave it, and the box its body (an agent's transcript) was laid out
+/// in.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pane {
+    pub slot: Rect,
+    pub body: Rect,
 }
 
 /// The thresholds of the file, in points.
@@ -199,6 +207,36 @@ pub(super) fn clipped(
                 .filter(|(_, hidden, counts)| *counts && *hidden > rules.clip_tolerance)
                 .map(|(side, _, _)| (index, side)),
         );
+    }
+    found
+}
+
+/// The marks drawn in a pane's body that stand outside the pane's slot, as `(mark, pane)`: a body
+/// that was moved out of its slot (by a negative margin, a size that grew past the pane) paints
+/// over the pane next to it or over the canvas. Only what is seen counts (the part of a mark its
+/// clip leaves), and the slot is allowed `clipTolerance` points of rounding.
+pub(super) fn spilled(marks: &[Mark], panes: &[Pane], rules: &Rules) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    for (index, pane) in panes.iter().enumerate() {
+        let room = Rect {
+            x: pane.slot.x - rules.clip_tolerance,
+            y: pane.slot.y - rules.clip_tolerance,
+            w: pane.slot.w + 2.0 * rules.clip_tolerance,
+            h: pane.slot.h + 2.0 * rules.clip_tolerance,
+        };
+        for (at, mark) in marks.iter().enumerate() {
+            let Some(seen) = mark.rect.intersect(&mark.mask) else {
+                continue;
+            };
+            let (x, y) = (seen.x + seen.w / 2.0, seen.y + seen.h / 2.0);
+            let inside = x >= pane.body.x
+                && x <= pane.body.right()
+                && y >= pane.body.y
+                && y <= pane.body.bottom();
+            if inside && !room.contains(&seen) {
+                found.push((at, index));
+            }
+        }
     }
     found
 }

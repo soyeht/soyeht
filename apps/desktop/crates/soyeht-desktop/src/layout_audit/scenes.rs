@@ -2,9 +2,10 @@
 
 use super::{Render, capture::Frame};
 use crate::{fixture, theme::ThemeName, workbench::Workbench};
-use gpui::{Context, Window};
+use gpui::Context;
 use serde_json::{Value, json};
 use soyeht_client::login_start::Registration;
+use std::path::{Path, PathBuf};
 
 /// The sizes of a window people use, and the smallest the window can be.
 pub(super) const SIZES: [(f32, f32); 4] = [
@@ -14,8 +15,30 @@ pub(super) const SIZES: [(f32, f32); 4] = [
     (crate::window_size::MINIMUM.0, crate::window_size::MINIMUM.1),
 ];
 
-/// What a scene changes in the window once it is open, before it draws.
-pub(super) type Prepare = fn(&mut Workbench, &mut Window, &mut Context<Workbench>);
+/// What a scene changes in the window once it is open, before it draws. `scratch` is a folder of
+/// the run's own, for a scene that needs one; it is removed when the scene has been drawn.
+pub(super) type Prepare = fn(&mut Workbench, &Path, &mut Context<Workbench>);
+
+/// A folder that is made for one render and removed with it.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Scratch {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Scratch(std::env::temp_dir().join(format!(
+            "soyeht-layout-audit-{}-{number}",
+            std::process::id()
+        )))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // Nothing to report for a folder that was never made, and a test run leaves no trace.
+        std::fs::remove_dir_all(&self.0).unwrap_or_default();
+    }
+}
 
 /// A view of the recorded state: the workspace it opens on and what is open over it.
 pub(super) struct Scene {
@@ -28,6 +51,9 @@ pub(super) struct Scene {
     /// The workspace's folder is one the person has not yet decided to trust.
     pub undecided_trust: bool,
     pub prepare: Option<Prepare>,
+    /// How many panes the audit must find laid out in their slots, to know the check of a pane's
+    /// body ran (0 for a scene that does not claim it).
+    pub bodies: usize,
 }
 
 impl Scene {
@@ -40,6 +66,7 @@ impl Scene {
             stacked: None,
             undecided_trust: false,
             prepare: None,
+            bodies: 0,
         }
     }
 
@@ -55,6 +82,11 @@ impl Scene {
 
     fn untrusted(mut self) -> Scene {
         self.undecided_trust = true;
+        self
+    }
+
+    fn with_bodies(mut self, count: usize) -> Scene {
+        self.bodies = count;
         self
     }
 
@@ -115,10 +147,23 @@ pub(super) fn all() -> Vec<Scene> {
             ));
         }
     }
+    // The cinema workspace holds terminals and an agent; the CI workspace two agents.
     for count in 2..=4 {
-        scenes
-            .push(Scene::new(format!("{count} stacked agents"), false, "ws-cinema").stacked(count));
+        scenes.push(
+            Scene::new(
+                format!("{count} stacked panes of the cinema workspace"),
+                false,
+                "ws-cinema",
+            )
+            .stacked(count)
+            .with_bodies(1),
+        );
     }
+    scenes.push(
+        Scene::new("2 stacked agents", false, "ws-ci")
+            .stacked(2)
+            .with_bodies(2),
+    );
     for open in [
         "new-pane",
         "overflow",
@@ -139,19 +184,11 @@ pub(super) fn all() -> Vec<Scene> {
         scenes.push(Scene::new(format!("open {open} on the agents"), false, "ws-ci").opened(open));
     }
     scenes.push(
-        Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, _, cx| {
-            // The lists of hearing and voice are what this device offers: look at it for real.
-            let models = crate::voice_models::VoiceModels::over(
-                &std::env::temp_dir().join("soyeht-layout-audit"),
-                wb.avatar_wake(),
-            );
-            models.refresh();
-            for _ in 0..100 {
-                if !models.choices().hearing.is_empty() || !models.choices().voices.is_empty() {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
+        Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, scratch, cx| {
+            // The lists of hearing and voice, as a device with nothing installed offers them: made
+            // at once from an empty folder of the run's own, so the frame is the same every time.
+            let models = crate::voice_models::VoiceModels::over(scratch, wb.avatar_wake());
+            models.look_now();
             wb.voice_models = Some(models);
             crate::avatar_settings_ui::open(wb, "ws-ci", cx)
         }),
@@ -206,10 +243,13 @@ pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
     }
     let replay = fixture::replay(&fixture, ThemeName::DEFAULT, Some(size), scene.open)?;
     let mut render = Render::open(replay.into_setup(), size)?;
+    let scratch = Scratch::new();
     if let Some(prepare) = scene.prepare {
-        render.update(prepare)?;
+        render.update(|wb, _, cx| prepare(wb, &scratch.0, cx))?;
     }
-    render.settled()
+    let mut frame = render.settled()?;
+    frame.panes = render.panes(&frame.shells)?;
+    Ok(frame)
 }
 
 /// Puts up to `count` of the workspace's panes in one column.

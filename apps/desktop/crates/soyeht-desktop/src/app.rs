@@ -73,6 +73,11 @@ pub(crate) struct Setup {
     /// Whether the window asks about starting Soyeht at login: it does when it starts an engine
     /// of its own, and a replay or an engine chosen by the environment has none to register.
     pub login_start: bool,
+    /// Whether the window asks GitHub once a day for a newer version: a replay asks nobody.
+    pub update_checks: bool,
+    /// Whether the window looks for the report a crash left and offers to send it: a replay has
+    /// no crash to report.
+    pub crash_reports: bool,
 }
 
 /// Where the application prints what it tells the person (the program's `main` owns the
@@ -127,6 +132,8 @@ pub fn run(notice: Notice) {
             destination: None,
             web,
             login_start,
+            update_checks: true,
+            crash_reports: true,
         }
     });
 }
@@ -282,8 +289,12 @@ pub(crate) fn build_workbench(
             .clone()
             .map(crate::voice_session::session_factory);
         workbench.preferences = setup.preferences;
-        workbench.start_update_checks(cx);
-        workbench.check_crash_reports(cx);
+        if setup.update_checks {
+            workbench.start_update_checks(cx);
+        }
+        if setup.crash_reports {
+            workbench.check_crash_reports(cx);
+        }
         if setup.login_start {
             workbench.check_login_start(cx);
         }

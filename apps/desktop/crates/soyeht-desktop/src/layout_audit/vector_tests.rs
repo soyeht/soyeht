@@ -1,6 +1,6 @@
 //! `contracts/vectors/layout-overlap.json`: the cases the rules pass.
 
-use super::rules::{self, Cover, Mark, Rect, Rules, Side};
+use super::rules::{self, Cover, Mark, Pane, Rect, Rules, Side};
 use serde_json::Value;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
@@ -93,5 +93,27 @@ fn the_rules_pass_every_case_of_the_shared_vectors() {
             })
             .collect();
         assert_eq!(found, expected, "{name}: clipped");
+        let panes: Vec<Pane> = case["panes"]
+            .as_array()
+            .map(|panes| {
+                panes
+                    .iter()
+                    .map(|pane| Pane {
+                        slot: rect(&pane["slot"]),
+                        body: rect(&pane["body"]),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let found: Vec<(&str, usize)> = rules::spilled(&marks, &panes, &rules_of)
+            .into_iter()
+            .map(|(index, pane)| (ids[index], pane))
+            .collect();
+        let mut expected: Vec<(&str, usize)> = Vec::new();
+        for pair in case["spilled"].as_array().into_iter().flatten() {
+            let pane = pair[1].as_u64().unwrap() as usize;
+            expected.push((pair[0].as_str().unwrap(), pane));
+        }
+        assert_eq!(found, expected, "{name}: spilled");
     }
 }

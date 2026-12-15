@@ -416,6 +416,8 @@ impl Replay {
             destination: self.destination,
             web: None,
             login_start: false,
+            update_checks: false,
+            crash_reports: false,
         }
     }
 }

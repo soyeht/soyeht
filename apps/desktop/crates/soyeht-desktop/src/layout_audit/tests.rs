@@ -66,6 +66,11 @@ fn collisions(frame: &Frame, window: &Rect, rules: &Rules) -> Vec<String> {
             .filter(|(index, _)| frame.glyphs[*index] != Some('\u{2026}'))
             .map(|(index, side)| format!("cut off at the {side:?}: {}", place(frame, index))),
     );
+    found.extend(
+        rules::spilled(&frame.marks, &frame.panes, rules)
+            .into_iter()
+            .map(|(index, _)| format!("outside its pane: {}", place(frame, index))),
+    );
     found.sort();
     found.dedup();
     found
@@ -84,11 +89,22 @@ fn audit(size: (f32, f32)) -> Vec<String> {
     let mut report = Vec::new();
     for scene in scenes::all() {
         match scenes::render(&scene, size) {
-            Ok(frame) => report.extend(
-                collisions(&frame, &window, &rules)
-                    .into_iter()
-                    .map(|line| format!("{}: {line}", scene.name)),
-            ),
+            Ok(frame) => {
+                // The smallest window scrolls its panes out of sight, so only the others must show them all.
+                if scene.bodies > 0 && size.0 >= 1000.0 && frame.panes.len() != scene.bodies {
+                    report.push(format!(
+                        "{}: the check of the panes' bodies saw {} panes, not {}",
+                        scene.name,
+                        frame.panes.len(),
+                        scene.bodies
+                    ));
+                }
+                report.extend(
+                    collisions(&frame, &window, &rules)
+                        .into_iter()
+                        .map(|line| format!("{}: {line}", scene.name)),
+                );
+            }
             Err(error) => report.push(format!("{}: {error}", scene.name)),
         }
     }

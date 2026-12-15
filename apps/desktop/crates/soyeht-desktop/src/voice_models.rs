@@ -237,6 +237,12 @@ impl VoiceModels {
         spawn("soyeht-voice-models-refresh", move || models.look());
     }
 
+    /// Looks at the disk now, on the caller's thread: what a frame that is read in a test needs.
+    #[cfg(test)]
+    pub(crate) fn look_now(&self) {
+        self.look();
+    }
+
     fn look(&self) {
         self.cloud.look_at_keys();
         let catalogue = self.catalogue();

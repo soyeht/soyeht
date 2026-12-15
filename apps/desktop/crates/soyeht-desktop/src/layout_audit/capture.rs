@@ -4,7 +4,7 @@
 //! shaped by the real text system of the system the test runs on, with the application's own
 //! fonts, so a line is as wide here as it is in the window.
 
-use super::rules::{Cover, Mark, Rect};
+use super::rules::{Cover, Mark, Pane, Rect};
 use gpui::{
     AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, FontId, GlyphId,
     PlatformAtlas, PlatformHeadlessRenderer, PlatformTextSystem, ScaledPixels, Scene, Size, TileId,
@@ -20,6 +20,11 @@ use std::{
 /// The opacity under which a sprite is not seen.
 const INVISIBLE: f32 = 0.05;
 
+/// The corner radius of a pane's shell, and the least a shell measures across: what the cards inside
+/// a pane draw is smaller.
+const SHELL_RADIUS: f32 = crate::theme::pane_shell::CORNER_RADIUS;
+const SHELL_MINIMUM: f32 = 120.0;
+
 /// What one frame drew: the marks, and for a glyph the character it paints.
 #[derive(Default)]
 pub(super) struct Frame {
@@ -28,6 +33,10 @@ pub(super) struct Frame {
     pub covers: Vec<Cover>,
     /// The gradients a scroller draws over an end that has more behind it.
     pub fades: Vec<Rect>,
+    /// The raised shells of the panes, as the frame paints them.
+    pub shells: Vec<Rect>,
+    /// What the workbench says each pane was given: its slot and the box of its body.
+    pub panes: Vec<Pane>,
 }
 
 /// For each font, the character each of its glyphs paints.
@@ -216,6 +225,14 @@ impl Reader {
             .iter()
             .filter(|quad| quad.background.as_solid().is_none())
             .map(|quad| self.rect(&quad.bounds))
+            .collect();
+        frame.shells = scene
+            .quads
+            .iter()
+            .filter(|quad| quad.background.as_solid().is_some())
+            .filter(|quad| (quad.corner_radii.top_left.0 / self.scale - SHELL_RADIUS).abs() < 0.5)
+            .map(|quad| self.rect(&quad.bounds))
+            .filter(|shell| shell.w >= SHELL_MINIMUM && shell.h >= SHELL_MINIMUM)
             .collect();
         *self.frame.borrow_mut() = frame;
     }

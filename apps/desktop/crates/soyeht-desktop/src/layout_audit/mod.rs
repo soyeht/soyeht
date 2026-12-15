@@ -9,9 +9,13 @@ mod scenes;
 #[cfg(test)]
 mod vector_tests;
 
-use self::capture::{Frame, Reader};
+use self::{
+    capture::{Frame, Reader},
+    rules::{Pane, Rect},
+};
 use crate::{app::Setup, assets::Assets, fonts, workbench::Workbench};
 use gpui::{Context, HeadlessAppContext, Pixels, Size, Window, WindowHandle, px, size};
+use soyeht_protocol::{WorkspacePaneLayoutAxis as Axis, WorkspacePaneLayoutNode as Node};
 use std::sync::Arc;
 
 /// The device pixels to a point of the headless window (GPUI's test window uses two).
@@ -72,6 +76,63 @@ impl Render {
             last = Some(key);
         }
         Err("the window never settled".into())
+    }
+
+    /// What the workbench says each pane was given, for a workspace laid out as one row or one
+    /// column of panes: the slot of the pane (the shell the frame painted for it, found in the
+    /// order of the layout) and the box of its transcript. Nothing for another arrangement.
+    fn panes(&mut self, shells: &[Rect]) -> Result<Vec<Pane>, String> {
+        let layout = self
+            .handle
+            .update(&mut self.cx, |workbench, _, _| {
+                let workspace = workbench.state.selected_workspace_id()?;
+                let place = workbench.destination;
+                let tree = workbench
+                    .state
+                    .layout(&workspace, |pane| place.shows(&pane.mode))?;
+                let (vertical, ids) = match &tree {
+                    Node::V0(leaf) => (true, vec![leaf.pane_id.clone()]),
+                    Node::V1(split) => {
+                        let ids: Option<Vec<String>> = split
+                            .children
+                            .iter()
+                            .map(|branch| match &branch.node {
+                                Node::V0(leaf) => Some(leaf.pane_id.clone()),
+                                Node::V1(_) => None,
+                            })
+                            .collect();
+                        (matches!(split.axis, Axis::Vertical), ids?)
+                    }
+                };
+                let bodies: Vec<Option<Rect>> = ids
+                    .iter()
+                    .map(|id| {
+                        let (handle, _) = workbench.panes.get(id)?.transcript.as_ref()?;
+                        let at = handle.bounds();
+                        Some(Rect {
+                            x: f32::from(at.origin.x),
+                            y: f32::from(at.origin.y),
+                            w: f32::from(at.size.width),
+                            h: f32::from(at.size.height),
+                        })
+                    })
+                    .collect();
+                Some((vertical, bodies))
+            })
+            .map_err(|error| error.to_string())?;
+        let Some((vertical, bodies)) = layout else {
+            return Ok(Vec::new());
+        };
+        // The panes' shells are the first the frame painted; a sheet or a menu over them paints
+        // later, and a pane the stage has scrolled out of the window paints none.
+        let mut slots: Vec<Rect> = shells.iter().take(bodies.len()).copied().collect();
+        let key = |slot: &Rect| if vertical { slot.y } else { slot.x };
+        slots.sort_by(|a, b| key(a).total_cmp(&key(b)));
+        Ok(slots
+            .into_iter()
+            .zip(bodies)
+            .filter_map(|(slot, body)| Some(Pane { slot, body: body? }))
+            .collect())
     }
 
     /// Changes the window the way the scene asks, before it is drawn.

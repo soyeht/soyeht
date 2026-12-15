@@ -395,7 +395,10 @@ window drew collides with itself: two marks (glyphs, icons) sitting on each othe
 a box cut off at its left or right (or that the window cut off at its top or bottom). It reads
 the finished frame, so it does not matter how a view was put together; a new view is covered by
 adding a scene to `layout_audit/scenes.rs`. The rules are plain rectangles, with the cases of
-`contracts/vectors/layout-overlap.json`, which the other clients' audits pass too. Three things
+`contracts/vectors/layout-overlap.json`, which only this audit reads so far. It also checks that
+the body of a pane (the agent's transcript) paints inside the slot the layout gave the pane, which
+is how a body pushed out over the pane above is found. A render asks nobody anything: the update
+check and the crash-report look are off in a replay (`Setup`). Three things
 are not collisions: a button that is not shown (no opacity until the pointer is over it), a mark
 under the fade a scroller draws over an end that has more behind it (the app's own sign that the
 cut is a scroll), and an ellipsis that has no room. When a finding is real, fix the layout
