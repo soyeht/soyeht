@@ -1,6 +1,16 @@
 import Foundation
 import SoyehtProtocol
 
+/// The time the gate's silence is measured on, and how it waits for some of it to pass. A test
+/// that checks the timeout makes its own, which moves when the test says, so a loaded host cannot
+/// make a replay look silent.
+struct ReplayGateClock {
+  var now: @MainActor () -> ContinuousClock.Instant
+  var sleep: @Sendable (Duration) async throws -> Void
+
+  static let system = ReplayGateClock(now: { .now }, sleep: { try await Task.sleep(for: $0) })
+}
+
 /// One terminal replay at a time on a connection.
 ///
 /// A subscription from the tail makes the engine queue up to `ProtocolLimits.tailBytes` of the
@@ -20,13 +30,19 @@ import SoyehtProtocol
   private var waiting: (paneId: String, token: UInt64, resume: CheckedContinuation<Void, Never>)?
   private var nextToken: UInt64 = 0
   /// When the engine last sent anything of the replay being waited for.
-  private var lastProgress = ContinuousClock.now
+  private var lastProgress: ContinuousClock.Instant
   /// Replays that ended before the subscriber began to wait for them.
   private var ended: Set<String> = []
   private let timeout: Duration
+  private let clock: ReplayGateClock
 
-  init(timeout: Duration = .seconds(ClientPolicy.requestTimeoutSeconds)) {
+  init(
+    timeout: Duration = .seconds(ClientPolicy.requestTimeoutSeconds),
+    clock: ReplayGateClock = .system
+  ) {
     self.timeout = timeout
+    self.clock = clock
+    lastProgress = clock.now()
   }
 
   /// Whether no subscribe holds the turn or waits for it.
@@ -67,14 +83,14 @@ import SoyehtProtocol
     }
     nextToken &+= 1
     let token = nextToken
-    lastProgress = .now
+    lastProgress = clock.now()
     let timer = Task { [weak self] in
       while let remaining = self?.timeLeft(token) {
         guard remaining > .zero else {
           self?.stopWaiting(token)
           return
         }
-        do { try await Task.sleep(for: remaining) } catch { return }  // Cancelled: it ended.
+        do { try await self?.clock.sleep(remaining) } catch { return }  // Cancelled: it ended.
       }
     }
     await withCheckedContinuation { waiting = (paneId, token, $0) }
@@ -83,12 +99,12 @@ import SoyehtProtocol
 
   /// A frame of the replay of `paneId` was read: the engine is still sending it.
   func progress(_ paneId: String) {
-    if waiting?.paneId == paneId { lastProgress = .now }
+    if waiting?.paneId == paneId { lastProgress = clock.now() }
   }
 
   private func timeLeft(_ token: UInt64) -> Duration? {
     guard let current = waiting, current.token == token else { return nil }
-    return lastProgress + timeout - .now
+    return lastProgress + timeout - clock.now()
   }
 
   func replayEnded(_ paneId: String) {

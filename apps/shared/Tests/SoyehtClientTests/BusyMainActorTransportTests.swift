@@ -92,11 +92,6 @@
     }
   }
 
-  private actor Count {
-    private(set) var value = 0
-    func add() { value += 1 }
-  }
-
   private actor PieceLog {
     private(set) var values: [Data] = []
     var count: Int { values.count }
@@ -417,19 +412,19 @@
       let channel = link.channel
       let applier = link.applyingAnswers()
       defer { applier.cancel() }
-      let finished = Count()
       let burst = (0..<100).map { _ in
         Task.detached {
           _ = try? await channel.response(.harnessList, .object([:]), timeoutSeconds: 30)
-          await finished.add()
         }
       }
       while link.server.requests.count < 2 { try await Task.sleep(for: .milliseconds(2)) }
       _ = try await channel.response(
         .paneInput, .object(["paneId": .string("p"), "bytes": .string("YQ==")]),
         timeoutSeconds: 30, delivery: .immediate, lane: .priority)
-      // Behind at most the requests already sent, not behind the hundred.
-      #expect(await finished.value < 50)
+      // Behind at most the requests already sent, not behind the hundred: the place of the key on
+      // the engine's wire, which no main actor or host load moves.
+      let methods = link.server.requests.map(\.method)
+      #expect(methods.firstIndex(of: RequestMethod.paneInput.rawValue) ?? .max < 50)
       for task in burst { await task.value }
     }
 
