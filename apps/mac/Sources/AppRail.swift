@@ -9,22 +9,38 @@ struct AppRail: View {
   let onSelect: (WorkspaceDestination) -> Void
   let onSettings: () -> Void
   let onUsageDetails: (UsageProvider) -> Void
+  /// How tall the list's content is when nothing is scrolled: it decides whether the list fits.
+  @State private var contentHeight: CGFloat = 0
+  private var shadowReach: CGFloat { AppRailScrollMetrics.shadowReach(of: activeElevation) }
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x6) {
-      // The items, then the usage rings: in a window tall enough the rings rest at the bottom,
-      // above the gear; in a short one the whole column scrolls, so neither the items nor the
-      // rings are ever out of reach, and the gear keeps its place.
+      // The items, then the usage rings: in a window tall enough everything fits and the rings
+      // rest at the bottom, above the gear. In a short one the list scrolls and shows a whole
+      // number of items at rest, so no item or ring is ever cut off while still; the gear keeps
+      // its place, and neither the items nor the rings are out of reach.
       GeometryReader { viewport in
+        let listHeight = CGFloat(
+          AppRailScrollMetrics.listHeight(
+            available: Double(viewport.size.height), content: Double(contentHeight),
+            itemCount: items.count, itemHeight: Double(MacPaneLayoutMetrics.railButtonSize),
+            spacing: Double(MacTheme.Space.x6), inset: Double(shadowReach)))
         ScrollView(.vertical) {
           column
             // The active item's shadow reaches past its button: the list keeps that room inside
             // its clip, so an item that scrolls away never draws over the gear or the top bar.
-            .padding(.vertical, AppRailScrollMetrics.shadowReach(of: activeElevation))
-            .frame(minHeight: viewport.size.height)
+            .padding(.vertical, shadowReach)
+            .onGeometryChange(for: CGFloat.self) {
+              $0.size.height
+            } action: {
+              contentHeight = $0
+            }
+            .hideEnclosingScroller(.vertical)
+            .frame(minHeight: listHeight)
         }
-        // The scroller would sit over the rings: the column is as wide as a ring.
+        // "Show scroll bars: Always" ignores `scrollIndicators`: the scroller is taken off.
         .scrollIndicators(.hidden)
+        .frame(height: listHeight)
       }
       AppRailButton(
         glyph: .system("gearshape"), label: "Settings", selected: false,

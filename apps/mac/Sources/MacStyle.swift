@@ -236,9 +236,12 @@ private struct EnclosingOverlayScrollerStyle: NSViewRepresentable {
   }
 }
 
-/// Removes the horizontal indicator from the nearest owner while preserving gesture
-/// scrolling. Attach this to content inside a compact horizontal `ScrollView`.
-private struct EnclosingHorizontalScrollerHider: NSViewRepresentable {
+/// Removes the indicator along `axis` from the nearest owner while preserving gesture scrolling.
+/// Attach this to content inside a compact `ScrollView`. `.scrollIndicators(.hidden)` does not
+/// win against the system's "Show scroll bars: Always", which draws the legacy scroller.
+private struct EnclosingScrollerHider: NSViewRepresentable {
+  let axis: Axis
+
   func makeNSView(context: Context) -> NSView {
     let marker = NSView(frame: .zero)
     configure(marker)
@@ -249,7 +252,12 @@ private struct EnclosingHorizontalScrollerHider: NSViewRepresentable {
 
   private func configure(_ marker: NSView) {
     DispatchQueue.main.async { [weak marker] in
-      marker?.enclosingScrollView?.hasHorizontalScroller = false
+      guard let scrollView = marker?.enclosingScrollView else { return }
+      if axis == .horizontal {
+        scrollView.hasHorizontalScroller = false
+      } else {
+        scrollView.hasVerticalScroller = false
+      }
     }
   }
 }
@@ -357,8 +365,8 @@ extension View {
     background { EnclosingOverlayScrollerStyle().frame(width: 0, height: 0) }
   }
 
-  func hideEnclosingHorizontalScroller() -> some View {
-    background { EnclosingHorizontalScrollerHider().frame(width: 0, height: 0) }
+  func hideEnclosingScroller(_ axis: Axis) -> some View {
+    background { EnclosingScrollerHider(axis: axis).frame(width: 0, height: 0) }
   }
 
   func neoRaised(

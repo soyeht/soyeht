@@ -252,7 +252,7 @@ struct WritingScreenplayPane: View {
       .fixedSize(horizontal: true, vertical: false)
       .padding(.horizontal, PaneLayoutContentMetrics.screenplayInlineElementMenuInset)
       .frame(minWidth: availableWidth, alignment: .leading)
-      .hideEnclosingHorizontalScroller()
+      .hideEnclosingScroller(.horizontal)
     }
     .scrollIndicators(.hidden)
     .accessibilityElement(children: .contain)
