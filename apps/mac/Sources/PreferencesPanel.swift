@@ -60,15 +60,15 @@ struct PreferencesPanel: View {
         if layoutPlan.navigation == .stack {
           compactPreferences
         } else {
-          HStack(spacing: MacTheme.Space.x10) {
+          HStack(spacing: 0) {
             PreferencesSidebar(client: client, selection: $section)
+            Rectangle().fill(MacTheme.well).frame(width: 1)
             preferenceDetail(section)
           }
         }
       }
-      .padding(MacTheme.Space.x10)
       .foregroundStyle(MacTheme.ink)
-      .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+      .floatingSurface(.sheet)
       .onAppear { refreshCatalogues() }
       .dictationInstallPrompt {
         section = .dictation
@@ -90,7 +90,7 @@ struct PreferencesPanel: View {
                 .frame(width: CGFloat(MacSheetLayoutMetrics.standard.compactNavigationIconWidth))
               Text("Preferences")
             }
-            .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+            .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
             .frame(minHeight: CGFloat(MacSheetLayoutMetrics.standard.compactNavigationRowHeight))
             .contentShape(Rectangle())
           }
@@ -98,7 +98,7 @@ struct PreferencesPanel: View {
           .accessibilityIdentifier("preferences-back")
           Spacer()
           Text(compactSection.title)
-            .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+            .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         }
         .padding(.horizontal, MacTheme.Space.x8)
         preferenceDetail(compactSection)
@@ -107,7 +107,7 @@ struct PreferencesPanel: View {
       ScrollView(.vertical) {
         VStack(alignment: .leading, spacing: MacTheme.Space.x6) {
           Text("Preferences")
-            .font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
+            .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
             .padding(.horizontal, MacTheme.Space.x8)
           ForEach(PreferencesNavigationItem.allCases) { item in
             compactButton(item)
@@ -131,7 +131,7 @@ struct PreferencesPanel: View {
         Spacer()
         Image(systemName: "chevron.right")
       }
-      .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+      .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
       .foregroundStyle(MacTheme.ink)
       .padding(.horizontal, MacTheme.Space.x12)
       .frame(
@@ -173,7 +173,7 @@ private struct PreferencesSidebar: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
       Text("Preferences")
-        .font(MacTheme.chrome(16, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
         .padding(.horizontal, MacTheme.Space.x4)
       Color.clear.frame(height: MacTheme.Space.x8)
       ForEach(PreferencesNavigationItem.allCases) { item in
@@ -191,9 +191,9 @@ private struct PreferencesSidebar: View {
     }
     .padding(.vertical, MacTheme.Space.x12)
     .padding(.horizontal, MacTheme.Space.x8)
-    .frame(width: 220)
+    .frame(width: DesignTokens.Preferences.sidebarWidth)
     .frame(maxHeight: .infinity, alignment: .topLeading)
-    .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
+    .background(MacTheme.canvas)
   }
 
   private func sidebarRow(_ item: PreferencesNavigationItem, selected: Bool) -> some View {
@@ -203,15 +203,15 @@ private struct PreferencesSidebar: View {
         .frame(width: 15, height: 15)
         .foregroundStyle(selected ? MacTheme.accent : MacTheme.secondary)
       Text(item.title)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: selected ? .bold : .semibold))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: selected ? .semibold : .medium))
         .foregroundStyle(selected ? MacTheme.ink : MacTheme.secondary)
       Spacer()
     }
     .padding(.horizontal, MacTheme.Space.x12)
-    .frame(height: 34)
+    .frame(height: DesignTokens.Menu.rowHeight)
     .background(
-      selected ? MacTheme.well : Color.clear,
-      in: RoundedRectangle(cornerRadius: MacTheme.Radius.compact)
+      selected ? MacTheme.hover : Color.clear,
+      in: RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius)
     )
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(selected ? .isSelected : [])
@@ -239,16 +239,14 @@ struct PreferenceChip: View {
     HStack(spacing: MacTheme.Space.x5) {
       Image(systemName: icon).font(.system(size: MacTheme.TypeScale.micro, weight: .semibold))
       Text(text)
-        .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+        .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
         .lineLimit(1)
       Image(systemName: "chevron.down")
-        .font(.system(size: DesignTokens.Glyph.chipChevron, weight: .bold))
+        .font(.system(size: DesignTokens.Glyph.chipChevron, weight: .semibold))
         .foregroundStyle(MacTheme.muted)
     }
     .foregroundStyle(MacTheme.secondary)
-    .padding(.horizontal, MacTheme.Space.x8)
-    .frame(height: 26)
-    .neoRaised(radius: MacTheme.Radius.pill, elevation: .chip)
+    .floatingField()
     .accessibilityElement(children: .combine)
   }
 }
@@ -259,13 +257,13 @@ struct PreferenceToggle: View {
   var body: some View {
     HStack {
       if isOn { Spacer(minLength: 0) }
-      Circle().fill(MacTheme.onAccent).frame(width: 18, height: 18)
-        .neoRaised(radius: MacTheme.Radius.pill, elevation: .toggle)
+      Circle().fill(isOn ? MacTheme.onAccent : MacTheme.secondary).frame(width: 16, height: 16)
       if !isOn { Spacer(minLength: 0) }
     }
     .padding(MacTheme.Space.x2)
     .frame(width: 40, height: 22)
-    .background(isOn ? MacTheme.accent : MacTheme.well, in: Capsule())
+    .background(isOn ? MacTheme.accent : MacTheme.canvas, in: Capsule())
+    .overlay { Capsule().strokeBorder(isOn ? MacTheme.accent : MacTheme.well, lineWidth: 1) }
     .accessibilityHidden(true)
   }
 }

@@ -27,10 +27,7 @@ struct NeedsYouPicker: View {
       header
       TextField("Search workspaces, panes and replies", text: $query)
         .textFieldStyle(.plain)
-        .font(MacTheme.mono(MacTheme.TypeScale.control))
-        .padding(.horizontal, MacTheme.Space.x12)
-        .frame(height: DesignTokens.Layout.searchFieldHeight)
-        .paneWell(radius: MacTheme.Radius.control)
+        .floatingField(focused: queryFocused)
         .focused($queryFocused)
         .onSubmit { if let row = chosen(in: rows) { onOpen(row) } }
         .accessibilityIdentifier("needs-you-search")
@@ -38,7 +35,7 @@ struct NeedsYouPicker: View {
     }
     .padding(MacTheme.Space.x14)
     .frame(width: DesignTokens.Layout.needsYouPickerWidth)
-    .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+    .floatingSurface(.sheet)
     .task {
       // The overlay is inserted in the same update that shows it: focus the field once it exists.
       await Task.yield()
@@ -54,19 +51,21 @@ struct NeedsYouPicker: View {
   private var header: some View {
     HStack(spacing: MacTheme.Space.x8) {
       Text("Needs you")
-        .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
       Spacer()
       ForEach(NeedsYouFilter.allCases, id: \.self) { option in
         Button(option.title) { filter = option }
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .foregroundStyle(filter == option ? MacTheme.ink : MacTheme.secondary)
           .padding(.horizontal, MacTheme.Space.x10)
           .padding(.vertical, MacTheme.Space.x4)
-          .paneWell(radius: MacTheme.Radius.pill)
-          .opacity(filter == option ? 1 : 0.6)
+          .background(
+            filter == option ? MacTheme.hover : .clear,
+            in: RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius)
+          )
           .accessibilityIdentifier("needs-you-filter-\(option.rawValue)")
       }
-      Text("esc").font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .bold))
+      Text("esc").font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
     }
   }
@@ -74,7 +73,7 @@ struct NeedsYouPicker: View {
   @ViewBuilder private func list(_ rows: [NeedsYouRow]) -> some View {
     if rows.isEmpty {
       Text(query.isEmpty && filter == .all ? "No agents yet" : "No matches")
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, MacTheme.Space.x18)
@@ -125,16 +124,16 @@ private struct NeedsYouRowView: View {
           .frame(width: MacTheme.Space.x8, height: MacTheme.Space.x8)
         VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
           Text(verbatim: "\(row.workspaceName) \u{b7} \(row.paneName)")
-            .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+            .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
             .lineLimit(1)
           Text(verbatim: row.summary)
-            .font(MacTheme.chrome(MacTheme.TypeScale.small))
+            .font(MacTheme.ui(MacTheme.TypeScale.small))
             .foregroundStyle(MacTheme.secondary)
             .lineLimit(1)
         }
         Spacer(minLength: MacTheme.Space.x8)
         Text(row.state.label)
-          .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .bold))
+          .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
           .foregroundStyle(MacTheme.muted)
       }
       .padding(.horizontal, MacTheme.Space.x10)

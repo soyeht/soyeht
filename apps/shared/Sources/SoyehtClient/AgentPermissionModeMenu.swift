@@ -10,28 +10,57 @@ struct AgentPermissionModeMenu: View {
   let select: (String) -> Void
 
   var body: some View {
-    Menu {
-      AgentPermissionModeItems(modes: modes, select: select)
-    } label: {
-      AgentComposerChip(title: title, emphasized: false, style: style) {
-        if modes.pending != nil {
-          ProgressView().controlSize(.mini)
-        } else {
-          Image(systemName: fullAccess ? "exclamationmark.shield" : "shield")
-            .font(.system(size: AgentComposerMetrics.shieldSize - 2, weight: .medium))
-            .foregroundStyle(fullAccess ? style.warning : style.secondary)
-            .frame(
-              width: AgentComposerMetrics.shieldSize, height: AgentComposerMetrics.shieldSize)
+    menu
+      .disabled(!enabled || modes.pending != nil)
+      .accessibilityLabel("Permission mode")
+      .accessibilityValue(accessibilityValue)
+      .accessibilityHint("Shift-Tab in the message field moves to the next mode")
+      .accessibilityIdentifier("agent-permission-mode")
+  }
+
+  private var label: some View {
+    AgentComposerChip(title: title, emphasized: false, style: style) {
+      if modes.pending != nil {
+        ProgressView().controlSize(.mini)
+      } else {
+        Image(systemName: fullAccess ? "exclamationmark.shield" : "shield")
+          .font(.system(size: AgentComposerMetrics.shieldSize - 2, weight: .medium))
+          .foregroundStyle(fullAccess ? style.warning : style.secondary)
+          .frame(width: AgentComposerMetrics.shieldSize, height: AgentComposerMetrics.shieldSize)
+      }
+    }
+  }
+
+  #if os(macOS)
+    /// The modes in a floating menu: the agent's description as the second line, the current one
+    /// checked, and a warning mark on a mode that approves everything (ADR 0191).
+    private var menu: some View {
+      FloatingMenuPopover {
+        label
+      } rows: { dismiss in
+        ForEach(modes.modes) { mode in
+          FloatingMenuRow(
+            mode.name, detail: mode.detail,
+            systemImage: mode.fullAccess ? "exclamationmark.shield" : nil,
+            imageColor: mode.fullAccess ? style.warning : nil,
+            selected: mode.id == modes.current, reservesCheck: true
+          ) {
+            if mode.id != modes.current { select(mode.id) }
+            dismiss()
+          }
         }
       }
     }
-    .composerMenuStyle()
-    .disabled(!enabled || modes.pending != nil)
-    .accessibilityLabel("Permission mode")
-    .accessibilityValue(accessibilityValue)
-    .accessibilityHint("Shift-Tab in the message field moves to the next mode")
-    .accessibilityIdentifier("agent-permission-mode")
-  }
+  #else
+    private var menu: some View {
+      Menu {
+        AgentPermissionModeItems(modes: modes, select: select)
+      } label: {
+        label
+      }
+      .composerMenuStyle()
+    }
+  #endif
 
   private var fullAccess: Bool { modes.currentMode?.fullAccess == true }
 
@@ -56,7 +85,7 @@ public struct PermissionModeChoices: View {
   }
 
   public var body: some View {
-    Button("Harness default") { selection = nil }
+    Button("Agent default") { selection = nil }
     ForEach(modes?.modes ?? []) { mode in
       Button {
         selection = mode.id
@@ -67,11 +96,11 @@ public struct PermissionModeChoices: View {
     }
   }
 
-  /// The chosen mode's name, else the preferred mode's, else "Harness default".
+  /// The chosen mode's name, else the preferred mode's, else "Agent default".
   public static func title(
     modes: AgentPermissionModes?, selection: String?, preferred: String?
   ) -> String {
-    modes?.mode(selection ?? preferred)?.name ?? "Harness default"
+    modes?.mode(selection ?? preferred)?.name ?? "Agent default"
   }
 }
 

@@ -393,9 +393,10 @@ extension View {
     modifier(NeoAccentGlow(radius: radius))
   }
 
+  /// A section header of a floating surface: sentence case in `secondary`, never capitals.
   func pickerHeading() -> some View {
-    font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
-      .tracking(1).foregroundStyle(MacTheme.muted)
+    font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+      .foregroundStyle(MacTheme.secondary)
   }
 
   func macSheetSurface(_ kind: MacSheetKind) -> some View {

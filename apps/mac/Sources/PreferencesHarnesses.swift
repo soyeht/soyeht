@@ -12,16 +12,16 @@ struct PreferencesHarnesses: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x16) {
       header
       Text(
-        "Each harness runs as an engine subprocess and communicates over ACP. A raw terminal remains available for every command-line agent."
+        "Each agent runs as an engine subprocess and communicates over ACP. A raw terminal remains available for every command-line agent."
       )
-      .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+      .font(MacTheme.ui(MacTheme.TypeScale.caption))
       .foregroundStyle(MacTheme.secondary)
       .lineSpacing(4)
       if let issue = client.harnessEnvironmentIssue {
         Label(environmentIssueText(issue), systemImage: "exclamationmark.triangle")
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .foregroundStyle(MacTheme.warning)
-          .accessibilityLabel("Harness setup: \(environmentIssueText(issue))")
+          .accessibilityLabel("Agent setup: \(environmentIssueText(issue))")
       }
       ScrollView {
         VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
@@ -39,10 +39,9 @@ struct PreferencesHarnesses: View {
               edit: edit, remove: { pendingRemoval = $0 })
           }
           HarnessListLoadRows(client: client)
-          Text("RAW TERMINAL")
-            .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
-            .tracking(1)
-            .foregroundStyle(MacTheme.muted)
+          Text("Raw terminal")
+            .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+            .foregroundStyle(MacTheme.secondary)
             .padding(.top, MacTheme.Space.x2)
           RawTerminalPreferenceRow()
         }
@@ -90,7 +89,7 @@ struct PreferencesHarnesses: View {
 
   private var header: some View {
     HStack(spacing: MacTheme.Space.x10) {
-      Text("Harnesses").font(MacTheme.chrome(18, weight: .bold))
+      Text("Agents").font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       Spacer()
       Button {
         editingHarness = nil
@@ -98,14 +97,14 @@ struct PreferencesHarnesses: View {
       } label: {
         Label("Add custom", systemImage: "plus")
       }
-      .buttonStyle(NeoPillButtonStyle())
+      .buttonStyle(.floatingSecondary)
       Button {
         client.refreshHarnesses(rescan: true)
       } label: {
         Label("Rescan", systemImage: "arrow.clockwise")
       }
-      .buttonStyle(NeoPillButtonStyle())
-      .help("Read the login-shell environment again and refresh installed harnesses")
+      .buttonStyle(.floatingSecondary)
+      .help("Read the login-shell environment again and refresh installed agents")
     }
   }
 
@@ -192,11 +191,11 @@ private struct HarnessPreferenceRow: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
       HStack(spacing: MacTheme.Space.x8) {
         Text(harness.name)
-          .font(MacTheme.chrome(14, weight: .bold))
+          .font(MacTheme.ui(14, weight: .semibold))
           .lineLimit(1)
         if isDefault {
           Text("default")
-            .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+            .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .semibold))
             .foregroundStyle(MacTheme.secondary)
             .padding(.horizontal, MacTheme.Space.x7)
             .padding(.vertical, MacTheme.Space.x1)
@@ -218,7 +217,7 @@ private struct HarnessPreferenceRow: View {
       HStack(spacing: MacTheme.Space.x6) {
         Circle().fill(statusColor).frame(width: 7, height: 7)
         Text(HarnessPickerModel.statusLabel(for: harness))
-          .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+          .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
           .foregroundStyle(MacTheme.secondary)
       }
       .frame(width: 118, alignment: .leading)
@@ -229,16 +228,16 @@ private struct HarnessPreferenceRow: View {
     .popover(isPresented: $showingStatus) {
       VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
         Text(HarnessPickerModel.statusLabel(for: harness))
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         Text(HarnessPickerModel.statusReason(for: harness))
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .fixedSize(horizontal: false, vertical: true)
         if harness.available && !isDefault {
           Button("Make default") {
             makeDefault()
             showingStatus = false
           }
-          .buttonStyle(NeoPillButtonStyle())
+          .buttonStyle(.floatingSecondary)
         }
       }
       .padding(MacTheme.Space.x16)
@@ -311,45 +310,45 @@ private struct CustomHarnessEditor: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       HStack {
         VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-          Text(original == nil ? "Add custom harness" : "Edit custom harness")
-            .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+          Text(original == nil ? "Add custom agent" : "Edit custom agent")
+            .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
           Text("Use an installed ACP-compatible command. No install command is ever run.")
-            .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+            .font(MacTheme.ui(MacTheme.TypeScale.caption))
             .foregroundStyle(MacTheme.secondary)
         }
         Spacer()
-        Button("Cancel") { isPresented = false }.buttonStyle(NeoPillButtonStyle())
+        Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)
       }
-      field("DISPLAY NAME · REQUIRED", text: $name, prompt: "My agent")
-      field("COMMAND · REQUIRED", text: $command, prompt: "agent-command")
-      field("VERSION · REQUIRED", text: $version, prompt: "custom")
+      field("Display name · required", text: $name, prompt: "My agent")
+      field("Command · required", text: $command, prompt: "agent-command")
+      field("Version · required", text: $version, prompt: "custom")
       editor(
-        "ARGUMENTS · ONE PER LINE", text: $arguments,
+        "Arguments · one per line", text: $arguments,
         prompt: "acp\n--optional-flag")
       editor(
-        "ENVIRONMENT · KEY=VALUE PER LINE", text: $environment,
+        "Environment · key=value per line", text: $environment,
         prompt: "OPTION=value")
       Text(
         "The command inherits your login environment. PATH, HOME, USER and Soyeht profile variables cannot be overridden."
       )
-      .font(MacTheme.chrome(MacTheme.TypeScale.small))
+      .font(MacTheme.ui(MacTheme.TypeScale.small))
       .foregroundStyle(MacTheme.muted)
       if let failure {
         Text(failure)
-          .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .semibold))
+          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
           .foregroundStyle(MacTheme.danger)
       }
       HStack {
         Spacer()
-        Button(original == nil ? "Add harness" : "Save changes") { save() }
-          .buttonStyle(NeoPillButtonStyle())
+        Button(original == nil ? "Add agent" : "Save changes") { save() }
+          .buttonStyle(.floatingPrimary)
           .disabled(!valid || submitting)
       }
     }
     .padding(MacTheme.Space.x22)
     .macSheetSurface(.harnessEditor)
     .foregroundStyle(MacTheme.ink)
-    .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+    .floatingSurface(.sheet)
     .onExitCommand { isPresented = false }
   }
 
@@ -374,16 +373,15 @@ private struct CustomHarnessEditor: View {
 
   private func field(_ label: String, text: Binding<String>, prompt: String) -> some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text(label).font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
+      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
-      TextField(prompt, text: text).textFieldStyle(.plain).padding(MacTheme.Space.x10)
-        .neoWell(radius: MacTheme.Radius.compact)
+      TextField(prompt, text: text).textFieldStyle(.plain).floatingField()
     }
   }
 
   private func editor(_ label: String, text: Binding<String>, prompt: String) -> some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      Text(label).font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
+      Text(label).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
       TextEditor(text: text).font(MacTheme.mono(MacTheme.TypeScale.small)).scrollContentBackground(
         .hidden
@@ -395,7 +393,7 @@ private struct CustomHarnessEditor: View {
             .allowsHitTesting(false)
         }
       }
-      .padding(MacTheme.Space.x6).frame(height: 72).neoWell(radius: MacTheme.Radius.compact)
+      .floatingField(textArea: true).frame(height: 72)
     }
   }
 
@@ -430,7 +428,7 @@ private struct RawTerminalPreferenceRow: View {
   var body: some View {
     HStack(spacing: MacTheme.Space.x14) {
       VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-        Text("Default shell").font(MacTheme.chrome(14, weight: .bold))
+        Text("Default shell").font(MacTheme.ui(14, weight: .semibold))
         Text("\(shell) · JetBrains Mono 13")
           .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
           .foregroundStyle(MacTheme.muted)
@@ -439,7 +437,7 @@ private struct RawTerminalPreferenceRow: View {
       PreferenceChip(icon: "waveform.path.ecg", text: "Detect agent state heuristically")
       Spacer()
       Text("Chrome font: Nunito")
-        .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+        .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
       PreferenceToggle(isOn: true)
     }

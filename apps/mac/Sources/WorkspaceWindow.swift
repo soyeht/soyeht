@@ -70,14 +70,15 @@ struct WorkspaceWindow: View {
       if let request = client.pairRequests.first, !showPairing {
         PairApprovalView(request: request) { client.decidePairing(request, approve: $0) }
           .padding(MacTheme.Space.x20).frame(width: 420)
-          .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+          .floatingSurface(.menu)
           .padding(.bottom, 40)
       }
     }
     .overlay {
       if showPreferences {
         ZStack {
-          Color.clear.contentShape(Rectangle()).onTapGesture { showPreferences = false }
+          Color.clear.floatingScrim().contentShape(Rectangle())
+            .onTapGesture { showPreferences = false }
           PreferencesPanel(client: client, initialUsageProvider: selectedUsageProvider)
             .onTapGesture {}
             .transition(.scale(scale: 0.98).combined(with: .opacity))
@@ -88,7 +89,7 @@ struct WorkspaceWindow: View {
     .overlay {
       if editorPaletteMode != nil {
         ZStack {
-          MacTheme.ink.opacity(0.12).contentShape(Rectangle())
+          Color.clear.floatingScrim().contentShape(Rectangle())
             .onTapGesture { editorPaletteMode = nil }
           EditorNavigationPalette(
             client: client, workspaceId: selectedTaskWorkspaceId, mode: $editorPaletteMode

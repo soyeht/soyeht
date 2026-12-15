@@ -28,7 +28,7 @@ struct UsageRing: View {
         }
         .frame(width: DesignTokens.UsageRing.diameter, height: DesignTokens.UsageRing.diameter)
         Text(presentation.percentage)
-          .font(MacTheme.chrome(DesignTokens.UsageRing.percentageSize, weight: .bold))
+          .font(MacTheme.ui(DesignTokens.UsageRing.percentageSize, weight: .semibold))
           .foregroundStyle(presentation.isStale ? MacTheme.muted : MacTheme.secondary)
           .frame(height: DesignTokens.UsageRing.percentageHeight)
       }
@@ -75,20 +75,20 @@ struct UsageDetailBalloon: View {
         ForEach(Array(rows.enumerated()), id: \.offset) { UsageWindowRow(row: $0.element) }
         if let hint {
           Text(hint)
-            .font(MacTheme.chrome(MacTheme.TypeScale.micro))
+            .font(MacTheme.ui(MacTheme.TypeScale.micro))
             .foregroundStyle(MacTheme.muted)
             .fixedSize(horizontal: false, vertical: true)
         }
       }
       Text(model.footer)
-        .font(MacTheme.chrome(MacTheme.TypeScale.micro))
+        .font(MacTheme.ui(MacTheme.TypeScale.micro))
         .foregroundStyle(MacTheme.muted)
         .lineLimit(1)
     }
     .padding(MacTheme.Space.x12)
     .frame(width: 250, alignment: .leading)
     .foregroundStyle(MacTheme.ink)
-    .neoRaised(radius: 14, elevation: .balloon)
+    .floatingSurface(.menu, casts: false)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("usage-detail-\(reading.provider.rawValue)")
   }
@@ -97,10 +97,10 @@ struct UsageDetailBalloon: View {
     HStack(spacing: MacTheme.Space.x6) {
       Circle().fill(model.statusColor(in: SoyehtThemeColors.active)).frame(width: 8, height: 8)
       Text(model.providerName)
-        .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
       Spacer(minLength: MacTheme.Space.x4)
       Text(model.reset)
-        .font(MacTheme.chrome(MacTheme.TypeScale.micro))
+        .font(MacTheme.ui(MacTheme.TypeScale.micro))
         .foregroundStyle(MacTheme.muted)
     }
     .frame(height: 16)
@@ -108,7 +108,7 @@ struct UsageDetailBalloon: View {
 
   private func stateMessage(_ notice: UsageDetailModel.Notice) -> some View {
     Label(notice.message, systemImage: notice.symbol)
-      .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .semibold))
+      .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
       .foregroundStyle(MacTheme.secondary)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
@@ -122,12 +122,12 @@ private struct UsageWindowRow: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x3) {
       HStack(spacing: MacTheme.Space.x4) {
         Text(row.label)
-          .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .semibold))
+          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
         Spacer(minLength: MacTheme.Space.x4)
         Text(row.percentage)
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .semibold))
         Text(row.reset)
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro))
           .foregroundStyle(MacTheme.muted)
       }
       GeometryReader { geometry in
@@ -150,15 +150,15 @@ struct UsageSettingsDetail: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x16) {
       HStack {
-        Text("Usage").font(MacTheme.chrome(18, weight: .bold))
+        Text("Usage").font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
         Spacer()
         Button(action: refresh) {
           Label("Refresh", systemImage: "arrow.clockwise")
         }
-        .buttonStyle(NeoPillButtonStyle())
+        .buttonStyle(.floatingSecondary)
       }
       Text("Subscription windows reported by the provider tools signed in on this Mac.")
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       ViewThatFits(in: .horizontal) {
         HStack(alignment: .top, spacing: MacTheme.Space.x16) {
@@ -197,10 +197,10 @@ struct UsageSettingsDetail: View {
           HStack(spacing: MacTheme.Space.x10) {
             ProviderGlyph(reading.provider).frame(width: 18, height: 18)
             Text(reading.provider.displayName)
-              .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+              .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
             Spacer()
             Text(UsagePresentation(reading).percentage)
-              .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .bold))
+              .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
           }
           .foregroundStyle(reading.state == .stale ? MacTheme.muted : MacTheme.ink)
           .padding(.horizontal, MacTheme.Space.x12)
@@ -214,7 +214,7 @@ struct UsageSettingsDetail: View {
     }
     .padding(MacTheme.Space.x8)
     .frame(width: width)
-    .neoRaised(radius: MacTheme.Radius.control, elevation: .taskCard)
+    .floatingSurface(.menu, casts: false)
   }
 
   @ViewBuilder private var selectedDetail: some View {
@@ -222,7 +222,7 @@ struct UsageSettingsDetail: View {
       UsageDetailBalloon(reading: reading)
     } else {
       Text("No usage reader is available.")
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
         .frame(maxWidth: .infinity, minHeight: 122)
     }

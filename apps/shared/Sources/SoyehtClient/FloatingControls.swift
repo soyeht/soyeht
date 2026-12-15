@@ -124,6 +124,7 @@ public struct FloatingMenuRow: View {
   let title: String
   let detail: String?
   let systemImage: String?
+  let imageColor: Color?
   let trailing: String?
   let selected: Bool
   let reservesCheck: Bool
@@ -133,13 +134,15 @@ public struct FloatingMenuRow: View {
   @State private var hovering = false
 
   public init(
-    _ title: String, detail: String? = nil, systemImage: String? = nil, trailing: String? = nil,
+    _ title: String, detail: String? = nil, systemImage: String? = nil, imageColor: Color? = nil,
+    trailing: String? = nil,
     selected: Bool = false, reservesCheck: Bool = false, destructive: Bool = false,
     action: @escaping () -> Void
   ) {
     self.title = title
     self.detail = detail
     self.systemImage = systemImage
+    self.imageColor = imageColor
     self.trailing = trailing
     self.selected = selected
     self.reservesCheck = reservesCheck
@@ -155,7 +158,7 @@ public struct FloatingMenuRow: View {
         if let systemImage {
           Image(systemName: systemImage)
             .font(.system(size: DesignTokens.Menu.iconSize - 2, weight: .medium))
-            .foregroundStyle(destructive ? colors.danger : colors.secondary)
+            .foregroundStyle(destructive ? colors.danger : imageColor ?? colors.secondary)
             .frame(width: DesignTokens.Menu.iconSize, height: DesignTokens.Menu.iconSize)
         }
         VStack(alignment: .leading, spacing: DesignTokens.Space.x1) {

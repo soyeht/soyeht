@@ -24,12 +24,12 @@ struct TaskDetailSheet: View {
     }
     .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 20))
     .taskSheetFrame()
-    .foregroundStyle(MacTheme.ink).neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+    .foregroundStyle(MacTheme.ink).floatingSurface(.sheet)
   }
 
   private var detailHeader: some View {
     HStack(spacing: MacTheme.Space.x8) {
-      Text(taskId).font(MacTheme.mono(MacTheme.TypeScale.control, weight: .bold))
+      Text(taskId).font(MacTheme.mono(MacTheme.TypeScale.control, weight: .semibold))
         .foregroundStyle(MacTheme.muted)
       Spacer()
       Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -44,16 +44,16 @@ struct TaskDetailSheet: View {
 
   private func detailContent(_ task: TaskRecord) -> some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
-      Text(task.title).font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
+      Text(task.title).font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
         .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
       taskFacts(task)
       runnerFacts(task)
-      DetailSection(title: "DESCRIPTION", text: task.description)
+      DetailSection(title: "Description", text: task.description)
       protectedBoundary(task.mustNotChange)
-      if let verify = task.howToVerify { DetailSection(title: "HOW TO VERIFY", text: verify) }
+      if let verify = task.howToVerify { DetailSection(title: "How to verify", text: verify) }
       if let blocking = task.blocking {
         DetailSection(
-          title: "BLOCKING · \(blocking.kind.title.uppercased())", text: blocking.reason)
+          title: "Blocking · \(blocking.kind.title)", text: blocking.reason)
       }
       subitems
       attempts
@@ -75,10 +75,10 @@ struct TaskDetailSheet: View {
   private func runnerFacts(_ task: TaskRecord) -> some View {
     HStack(spacing: MacTheme.Space.x8) {
       Label(TaskPresentation.runnerName(task), systemImage: "cpu")
-        .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
         .foregroundStyle(MacTheme.ink)
         .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x4)
-        .neoRaised(radius: MacTheme.Radius.pill, elevation: .chip)
+        .overlay { Capsule().strokeBorder(MacTheme.well, lineWidth: 1) }
       if let branch = task.worktree?.branch {
         Label("\(branch) · attempt \(task.currentAttempt)", systemImage: "arrow.triangle.branch")
           .font(MacTheme.mono(MacTheme.TypeScale.small, weight: .medium))
@@ -88,12 +88,10 @@ struct TaskDetailSheet: View {
   }
 
   private func protectedBoundary(_ text: String) -> some View {
-    DetailGroup(title: "MUST NOT CHANGE") {
-      Text(text).font(MacTheme.chrome(MacTheme.TypeScale.control))
-        .textSelection(.enabled).padding(MacTheme.Space.x10).frame(
-          maxWidth: .infinity, alignment: .leading
-        )
-        .neoWell(radius: MacTheme.Radius.compact)
+    DetailGroup(title: "Must not change") {
+      Text(text).font(MacTheme.ui(MacTheme.TypeScale.control))
+        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        .floatingField(textArea: true)
     }
   }
 
@@ -101,7 +99,7 @@ struct TaskDetailSheet: View {
     let values = detail?.subitems ?? []
     return DetailGroup(title: TaskPresentation.subitemsTitle(values)) {
       if detail?.subitems.isEmpty != false {
-        Text("No subitems.").font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        Text("No subitems.").font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
       } else {
         ForEach(values, id: \.subitemId) { item in
@@ -109,11 +107,11 @@ struct TaskDetailSheet: View {
             Image(systemName: item.state == .done ? "checkmark.circle.fill" : "circle")
               .font(.system(size: MacTheme.TypeScale.label)).foregroundStyle(
                 item.state == .done ? MacTheme.success : MacTheme.muted)
-            Text(item.text).font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .medium))
+            Text(item.text).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .medium))
               .foregroundStyle(item.state == .done ? MacTheme.muted : MacTheme.ink)
             Spacer()
             if let agent = item.agent {
-              Text(agent).font(MacTheme.chrome(MacTheme.TypeScale.small))
+              Text(agent).font(MacTheme.ui(MacTheme.TypeScale.small))
                 .foregroundStyle(MacTheme.muted)
             }
           }
@@ -123,16 +121,16 @@ struct TaskDetailSheet: View {
   }
 
   private var attempts: some View {
-    DetailGroup(title: "ATTEMPTS") {
+    DetailGroup(title: "Attempts") {
       ForEach(detail?.attempts ?? [], id: \.n) { attempt in
         VStack(alignment: .leading, spacing: 3) {
           Text(TaskPresentation.attemptLine(attempt)).font(
-            MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+            MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
           Text(TaskPresentation.attemptOutcome(attempt)).font(
-            MacTheme.chrome(MacTheme.TypeScale.small)
+            MacTheme.ui(MacTheme.TypeScale.small)
           ).foregroundStyle(MacTheme.secondary)
           if let value = attempt.summary {
-            Text(value).font(MacTheme.chrome(MacTheme.TypeScale.small))
+            Text(value).font(MacTheme.ui(MacTheme.TypeScale.small))
           }
         }
       }
@@ -140,16 +138,16 @@ struct TaskDetailSheet: View {
   }
 
   private func summary(_ task: TaskRecord) -> some View {
-    DetailGroup(title: "SUMMARY") {
+    DetailGroup(title: "Summary") {
       Text(task.summary ?? "No summary yet.")
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(task.summary == nil ? MacTheme.secondary : MacTheme.ink)
     }
   }
 
   private var driftReview: some View {
     let lines = TaskPresentation.driftFindings(detail?.comments ?? [])
-    return DetailGroup(title: "DRIFT REVIEW") {
+    return DetailGroup(title: "Drift review") {
       DeclarationList(
         title: "Contract changes",
         values: detail?.task.contractChanges?.map(TaskPresentation.contractChange) ?? [])
@@ -157,7 +155,7 @@ struct TaskDetailSheet: View {
         title: "Out-of-scope edits",
         values: detail?.task.outOfScopeEdits?.map(TaskPresentation.outOfScopeEdit) ?? [])
       if lines.isEmpty {
-        Text("No reviewer findings.").font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        Text("No reviewer findings.").font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
       } else {
         ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -169,7 +167,7 @@ struct TaskDetailSheet: View {
   }
 
   private var timeline: some View {
-    DetailGroup(title: "HISTORY AND COMMENTS") {
+    DetailGroup(title: "History and comments") {
       ForEach(timelineEntries, id: \.id) { entry in
         HStack(alignment: .top, spacing: MacTheme.Space.x8) {
           Image(systemName: entry.author == nil ? "circle.fill" : "person.crop.circle.fill")
@@ -177,12 +175,12 @@ struct TaskDetailSheet: View {
             .padding(.top, MacTheme.Space.x3)
           VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
             if let author = entry.author {
-              Text(author).font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .bold))
+              Text(author).font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
                 .padding(.horizontal, MacTheme.Space.x8).padding(.vertical, MacTheme.Space.x2)
                 .background(taskOwnerColor(author), in: Capsule())
             }
             FilePathText(entry.text, workspaceId: workspaceId)
-              .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .medium))
+              .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
               .foregroundStyle(entry.author == nil ? MacTheme.secondary : MacTheme.ink)
               .textSelection(.enabled)
             Text(entry.at).font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
@@ -199,15 +197,13 @@ struct TaskDetailSheet: View {
 
   private var commentPreview: some View {
     HStack(spacing: MacTheme.Space.x8) {
-      Text("Comment…").font(MacTheme.chrome(MacTheme.TypeScale.caption))
+      Text("Comment…").font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.muted)
       Spacer()
       Image(systemName: "arrow.up").font(.system(size: MacTheme.TypeScale.label, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
-    }.padding(.horizontal, MacTheme.Space.x14).frame(height: 44).neoWell(
-      radius: MacTheme.Radius.control
-    )
-    .accessibilityHidden(true)
+    }.floatingField()
+      .accessibilityHidden(true)
   }
 
   private var actionPreview: some View {
@@ -228,8 +224,9 @@ struct DetailStatePill: View {
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x5) {
-      Text(state.title).font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
-      Image(systemName: "chevron.down").font(.system(size: MacTheme.TypeScale.small, weight: .bold))
+      Text(state.title).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+      Image(systemName: "chevron.down").font(
+        .system(size: MacTheme.TypeScale.small, weight: .semibold))
     }
     .foregroundStyle(MacTheme.onAccent)
     .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x4)
@@ -245,7 +242,7 @@ struct PreviewAction: View {
   var body: some View {
     HStack(spacing: MacTheme.Space.x6) {
       Image(systemName: icon).font(.system(size: MacTheme.TypeScale.caption, weight: .semibold))
-      Text(title).font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .bold))
+      Text(title).font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
       if trailing {
         Image(systemName: "chevron.down").font(
           .system(size: MacTheme.TypeScale.small, weight: .semibold)
@@ -254,8 +251,7 @@ struct PreviewAction: View {
       }
     }
     .foregroundStyle(MacTheme.ink)
-    .padding(.horizontal, MacTheme.Space.x14).padding(.vertical, MacTheme.Space.x8)
-    .neoRaised(radius: MacTheme.Radius.pill, elevation: .card)
+    .floatingField()
   }
 }
 
@@ -263,7 +259,7 @@ struct DetailPill: View {
   let text: String
   let color: Color
   var body: some View {
-    Text(text).font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+    Text(text).font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .semibold))
       .padding(.horizontal, MacTheme.Space.x9).padding(.vertical, MacTheme.Space.x5)
       .background(color.opacity(0.14), in: Capsule()).foregroundStyle(color)
   }
@@ -274,7 +270,7 @@ struct DetailSection: View {
   let text: String
   var body: some View {
     DetailGroup(title: title) {
-      Text(text).font(MacTheme.chrome(MacTheme.TypeScale.control)).textSelection(.enabled)
+      Text(text).font(MacTheme.ui(MacTheme.TypeScale.control)).textSelection(.enabled)
     }
   }
 }
@@ -284,7 +280,7 @@ struct DetailGroup<Content: View>: View {
   @ViewBuilder let content: Content
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
-      Text(title).font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold)).tracking(1.1)
+      Text(title).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
       content
     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -296,13 +292,13 @@ struct DeclarationList: View {
   let values: [String]
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      Text(title).font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .semibold))
+      Text(title).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
       if values.isEmpty {
-        Text("None declared.").font(MacTheme.chrome(MacTheme.TypeScale.small))
+        Text("None declared.").font(MacTheme.ui(MacTheme.TypeScale.small))
           .foregroundStyle(MacTheme.secondary)
       } else {
         ForEach(values, id: \.self) { Text($0).font(MacTheme.mono(MacTheme.TypeScale.small)) }
       }
-    }.padding(MacTheme.Space.x12).neoWell(radius: MacTheme.Radius.compact)
+    }.frame(maxWidth: .infinity, alignment: .leading).floatingField(textArea: true)
   }
 }

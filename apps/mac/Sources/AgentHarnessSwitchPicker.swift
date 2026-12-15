@@ -20,7 +20,7 @@ struct AgentHarnessSwitchPicker: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
       VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
         Text(HarnessSwitchModel.title)
-          .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
         Text(HarnessSwitchModel.handoverExplanation)
           .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.muted)
@@ -33,10 +33,10 @@ struct AgentHarnessSwitchPicker: View {
         catalogue: catalogue, effortOption: effortOption, excludingHarness: currentHarness)
       Button(action: switchHarness) {
         Text(actionLabel)
-          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .frame(maxWidth: .infinity)
       }
-      .buttonStyle(.panePrimary)
+      .buttonStyle(.floatingPrimary)
       .disabled(selectedHarness?.available != true || submitting)
       .padding(.horizontal, MacTheme.Space.x14)
       .padding(.bottom, MacTheme.Space.x14)
