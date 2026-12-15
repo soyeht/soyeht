@@ -27,7 +27,7 @@ SHARED = "apps/shared/Sources/SoyehtClient/"
 MAC = "apps/mac/Sources/"
 # Palette roles and elevations added after the tokens were generated (ADR 0189): the pre-generation
 # Mac has no value to prove them against, so the contract is their only source.
-ADDED_ROLES = {"window", "track"}
+ADDED_ROLES = {"window", "track", "cast"}
 ADDED_ELEVATIONS = {"rail", "flat"}
 # Tokens added after the tokens were generated: no pre-generation Mac literal exists to prove
 # them against, so the contract is their only source. Add one only for a rule that is new.
@@ -156,7 +156,7 @@ def swift_palettes(source):
 
 PALETTE_ROLES = (
     "screen canvas face hover well window ink secondary muted accent onAccent shadowDark shadowLight "
-    "wellShadow wellRim track selection presentationLetterbox"
+    "wellShadow wellRim track cast selection presentationLetterbox"
 ).split()
 
 

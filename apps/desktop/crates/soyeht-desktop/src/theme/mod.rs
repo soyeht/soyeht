@@ -27,6 +27,9 @@ pub struct Palette {
     pub window: u32,
     /// The groove of a gauge or a segmented control on the window, where `well` would vanish.
     pub track: u32,
+    /// What a floating surface casts and the scrim dims with: `ink` on a light palette, `well` on a
+    /// dark one (ADR 0191).
+    pub cast: u32,
     pub ink: u32,
     pub secondary: u32,
     pub muted: u32,

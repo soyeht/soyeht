@@ -129,26 +129,13 @@ pub enum Float {
     Sheet,
 }
 
-/// The colour a floating surface casts and the scrim darkens with: the ink where the ink is darker
-/// than the face (every light palette), the palette's own `well` where it is not (a dark
-/// palette's ink is a light text colour, and a light shadow would read as a glow).
-pub fn cast_color(palette: &Palette) -> u32 {
-    if is_dark(palette) {
-        palette.well
-    } else {
-        palette.ink
-    }
-}
-
-/// Whether the palette is dark: its ink is lighter than its face. A shadow of the palette's own
-/// `well` lifts a dark surface less than an ink one lifts a light one, so the floating opacities
-/// have a stronger variant for it (`floating::DARK_*`).
+/// Whether the palette is dark. The generated `cast` role is the `ink` on a light palette and the
+/// palette's `well` on a dark one (the rule lives in `contracts/design_tokens.py`), and a palette's
+/// ink is never its well, so it tells the two apart. A shadow of `well` lifts a dark surface less
+/// than an ink one lifts a light one, so the floating opacities have a stronger variant for it
+/// (`floating::DARK_*`).
 fn is_dark(palette: &Palette) -> bool {
-    let luminance = |color: u32| {
-        let channel = |shift: u32| f32::from(((color >> shift) & 0xFF) as u8);
-        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
-    };
-    luminance(palette.ink) >= luminance(palette.face)
+    palette.cast != palette.ink
 }
 
 /// An ink shadow straight down: `blur` is the design tool's blur, twice GPUI's sigma.
@@ -192,7 +179,7 @@ fn floating_shadows(palette: &Palette, kind: Float) -> Vec<BoxShadow> {
     } else {
         floating::AMBIENT_OPACITY
     };
-    let color = cast_color(palette);
+    let color = palette.cast;
     vec![
         cast_shadow(
             color,
@@ -222,7 +209,7 @@ pub fn scrim(palette: &Palette) -> Hsla {
     } else {
         floating::SCRIM_OPACITY
     };
-    Hsla::from(rgb(cast_color(palette))).opacity(opacity)
+    Hsla::from(rgb(palette.cast)).opacity(opacity)
 }
 
 #[cfg(test)]
@@ -268,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cast_color_is_the_dark_end_of_every_palette() {
+    fn the_generated_cast_role_is_the_dark_end_of_every_palette() {
         let luminance = |color: u32| {
             [16, 8, 0]
                 .iter()
@@ -279,7 +266,7 @@ mod tests {
         for theme in ThemeName::ALL {
             let palette = theme.palette();
             assert!(
-                luminance(cast_color(palette)) < luminance(palette.face),
+                luminance(palette.cast) < luminance(palette.face),
                 "{}",
                 theme.display_name()
             );

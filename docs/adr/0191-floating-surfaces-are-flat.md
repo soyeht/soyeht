@@ -30,7 +30,8 @@ same surfaces: `floating` (the two shadows and the scrim), `menu`, `control`, `s
 a new palette role: an alias would add a name to every client for the same colour.
 
 An ink shadow is dark. On the palettes whose ink is a light text colour the surface casts the
-palette's `well`, the dark end of the palette (`neo::cast_color`). That colour is close to the face,
+palette's `well`, the dark end of the palette. The generator computes that once as the palette role
+`cast` (`cast_role` in `contracts/design_tokens.py`), which every client reads. That colour is close to the face,
 so a dark palette takes the `floating.dark*` opacities (stronger shadows and scrim), also tokens.
 The popover with a form is `layout.switchPopoverWidth`, 380 for both clients, and a field that has
 the keyboard draws a `control.focusWidth` border of `accent`.

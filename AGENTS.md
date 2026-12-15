@@ -465,8 +465,9 @@ links may be GPL (espeak-ng is), and a model whose license is not permissive is 
   every file of the desktop's `views/` and rejects `neo::raised`, `neo::well`, `raised_chip` and
   `field_well` in it, so a new popover file is covered the day it is added; its `ALLOWED` list names
   the few files of a resting surface, each with its reason. A focused field has a 1.5 px `accent`
-  border (`control.focusWidth`); the shadows and the scrim have a stronger variant for dark palettes
-  (`floating.dark*`).
+  border (`control.focusWidth`); what a surface casts is the generated palette role `cast` (ink on a
+  light palette, `well` on a dark one), and the shadows and the scrim have a stronger variant for
+  dark palettes (`floating.dark*`).
 - Use only the approved fonts (`check_mac_text_fonts.py`).
 - A Mac `Text` literal that interpolates an identifier (a port, a pid, a line number) does so
   explicitly (`check_mac_identifier_text.py`).
