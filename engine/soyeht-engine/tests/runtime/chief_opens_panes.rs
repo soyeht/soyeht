@@ -47,13 +47,19 @@ impl Scene {
 
     /// The chief makes a task and dispatches it to a pane of its own, in the same step.
     fn dispatch(&mut self) -> Value {
+        let key = format!("dispatch-{}", self.next + 1);
+        self.dispatch_keyed(&key)
+    }
+
+    /// As `dispatch`, under `key`: the same key twice is the same call sent again.
+    fn dispatch_keyed(&mut self, key: &str) -> Value {
         self.next += 1;
         let params = json!({
-            "workspaceId":self.workspace,"title":format!("Task {}", self.next),
+            "workspaceId":self.workspace,"title":format!("Task {key}"),
             "mustNotChange":"Nothing outside the task",
             "executor":{"workspaceDefault":false,"harness":"test-agent"},
             "createWorktree":false,"dispatch":true,
-            "idempotencyKey":format!("dispatch-{}", self.next)
+            "idempotencyKey":key
         });
         binding_request(&mut self.socket, self.next, "task.create", params)
     }
@@ -290,6 +296,28 @@ fn a_chief_dispatches_no_task_into_a_workspace_that_is_full() {
             "createWorktree":false,"dispatch":true,"idempotencyKey":"person-dispatch"}),
     );
     assert!(task["paneId"].is_string(), "{task}");
+}
+
+#[test]
+fn a_dispatch_sent_again_by_its_key_is_answered_and_counts_nothing_more() {
+    let rig = Rig::new();
+    let mut scene = Scene::new(&rig);
+    let mut last = Value::Null;
+    for number in 0..limits::AGENT_MESSAGES_PER_WINDOW {
+        last = scene.dispatch_keyed(&format!("lost-reply-{number}"));
+        assert!(last["result"]["paneId"].is_string(), "{number}: {last}");
+    }
+    let stored = scene.tasks();
+    // The reply of the last call was lost, so the client sends it again: the window is spent,
+    // and the answer is still the first one (contract 23).
+    let again = scene.dispatch_keyed(&format!(
+        "lost-reply-{}",
+        limits::AGENT_MESSAGES_PER_WINDOW - 1
+    ));
+    assert_eq!(again["result"], last["result"], "{again}");
+    assert_eq!(scene.tasks(), stored, "the repeat stores no second task");
+    let flooded = scene.dispatch();
+    assert_eq!(kind(&flooded), "rate_limited", "{flooded}");
 }
 
 #[test]

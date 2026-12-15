@@ -269,7 +269,12 @@ impl Core {
             &template.task_id,
             &template.dependencies,
         )?;
-        if should_dispatch {
+        // A repeat by its key replays the first answer and counts nothing again (contract 23): the
+        // checks below are for a call that is new.
+        let repeated = self
+            .repeated_mutation(connection, method::TASK_CREATE, raw)?
+            .is_some();
+        if should_dispatch && !repeated {
             // Nothing is stored for a call the dispatch would refuse (contract 03, R24).
             super::dispatch_checks::preflight(
                 self,
