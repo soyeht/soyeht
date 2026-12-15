@@ -191,6 +191,16 @@ fn a_switch_past_its_deadline_restores_the_pane_and_retires_the_candidate() {
         .filter(|event| event.method == event::PANE_HARNESS_SWITCH_FAILED)
         .collect::<Vec<_>>();
     assert_eq!(failed.len(), 1);
+    let resumed = core
+        .store
+        .replay(0)
+        .unwrap()
+        .1
+        .into_iter()
+        .filter(|event| event.method == event::PANE_QUEUE_RESUMED)
+        .collect::<Vec<_>>();
+    assert_eq!(resumed.len(), 1, "the queue the switch held is given back");
+    assert_eq!(resumed[0].params["paused"], false);
     assert_eq!(failed[0].params["restored"], true);
     assert_eq!(failed[0].params["toHarness"], "other");
     assert!(

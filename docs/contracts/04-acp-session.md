@@ -366,7 +366,10 @@ must be added together with the first proven adapter. The queue pauses by itself
 when the user cancels the current turn (⌘.) and shows "queue paused because you
 interrupted" with a "Resume" button; nothing is sent until the user resumes. A
 cancel while no turn runs (`cancelling: false`) interrupts nothing and does not pause
-the queue.
+the queue. A pause with nothing waiting draws no card, so "0 queued" with a Resume button never shows.
+A harness switch the person asks for holds the queue while the new session starts and gives it
+back when the switch ends, done or failed: `pane.queue.paused` and `pane.queue.resumed` both carry
+the reason `harness_switch`, and the pause is not an interruption.
 Slice 2 events are `pane.queue.paused` and `pane.queue.resumed`.
 
 **Context meter.** The agent pane header shows a small ring with the

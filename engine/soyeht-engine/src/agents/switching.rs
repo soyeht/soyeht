@@ -42,6 +42,29 @@ mod tests;
 /// (ADR 0126). The value covers a harness that starts cold, which has taken 30 to 35 seconds. It
 /// is not the wait the engine gives an open, which has no deadline and only turns to `no_signal`
 /// after `noSignalSec`.
+/// The `reason` of the queue events a switch publishes: the person's own choice holds the queue
+/// while the new session starts, and the end of the switch gives it back.
+const HARNESS_SWITCH_REASON: &str = "harness_switch";
+
+/// The queue event a switch publishes: both events share one params type, so one place builds it.
+fn queue_event(name: &str, pane: &str, paused: bool) -> (String, Value) {
+    (
+        name.into(),
+        json!({"paneId":pane,"paused":paused,"reason":HARNESS_SWITCH_REASON}),
+    )
+}
+
+/// The event that gives the queue back when a switch ends (it done or failed) and the pane was not
+/// paused before it: the switch paused the queue and told the clients, so it tells them again, or a
+/// client keeps showing a pause nobody asked for.
+fn queue_released(pane: &str, checkpoint: &HarnessSwitchCheckpoint) -> Vec<(String, Value)> {
+    let released = !checkpoint.previous_queue_paused;
+    released
+        .then(|| queue_event(event::PANE_QUEUE_RESUMED, pane, false))
+        .into_iter()
+        .collect()
+}
+
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(limits::HARNESS_SWITCH_TIMEOUT_SEC as u64);
 
 pub(crate) struct HarnessSwitchRuntime {
@@ -145,10 +168,9 @@ impl Core {
         };
         if !state.queue_paused {
             state.queue_paused = true;
-            changes.events.push((
-                event::PANE_QUEUE_PAUSED.into(),
-                json!({"paneId":pane,"paused":true,"reason":"harness_switch"}),
-            ));
+            changes
+                .events
+                .push(queue_event(event::PANE_QUEUE_PAUSED, pane, true));
         }
         if state.active.is_some() {
             super::methods::cancel(

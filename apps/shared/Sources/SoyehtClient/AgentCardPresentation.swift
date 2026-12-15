@@ -28,9 +28,10 @@ struct AgentQueuePresentation: Equatable, Sendable {
   let summary: String
   let rows: [Row]
 
-  /// The card is drawn while something waits and while the queue is paused.
-  static func isShown(items: [PromptItem], paused: Bool) -> Bool {
-    !items.isEmpty || paused
+  /// The card is drawn while something waits, paused or not. A pause with nothing waiting holds
+  /// nothing back, so it draws nothing ("0 queued" with a Resume button helps no one).
+  static func isShown(items: [PromptItem]) -> Bool {
+    !items.isEmpty
   }
 
   init(items: [PromptItem], paused: Bool) {

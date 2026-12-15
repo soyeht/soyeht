@@ -154,6 +154,7 @@
         }
       ],
       "paused": false,
+      "shown": true,
       "summary": "2 queued",
       "rows": [
         {
@@ -192,6 +193,7 @@
         }
       ],
       "paused": false,
+      "shown": true,
       "summary": "1 message waiting",
       "rows": [
         {
@@ -235,6 +237,7 @@
         }
       ],
       "paused": false,
+      "shown": true,
       "summary": "2 messages waiting",
       "rows": [
         {
@@ -275,6 +278,7 @@
         }
       ],
       "paused": true,
+      "shown": true,
       "summary": "1 queued · Queue paused after interruption",
       "rows": [
         {
@@ -285,9 +289,10 @@
       ]
     },
     {
-      "name": "paused and empty",
+      "name": "paused and empty draws nothing",
       "items": [],
       "paused": true,
+      "shown": false,
       "summary": "0 queued · Queue paused after interruption",
       "rows": []
     }

@@ -217,7 +217,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
           .id(elicitation.requestId)
           .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
       }
-      if AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused) { queue }
+      if AgentQueuePresentation.isShown(items: view.queue) { queue }
       if let draft = client.agentWebDrafts[paneId] {
         AgentWebElementAttachmentCard(
           draft: draft, style: style,

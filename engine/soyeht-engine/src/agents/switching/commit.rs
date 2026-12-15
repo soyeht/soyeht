@@ -130,6 +130,7 @@ impl Core {
             "toHarness":checkpoint.to_harness,"newSessionId":session_id,"markerSeq":marker_seq,
         });
         let mut changes = Changes {
+            events: super::queue_released(pane, &checkpoint),
             completed_user: Some(Completion {
                 user: checkpoint.user,
                 result: Ok(result.clone()),
@@ -253,6 +254,7 @@ impl Core {
             true,
         )?;
         let mut changes = Changes {
+            events: super::queue_released(pane, &checkpoint),
             completed_user: Some(Completion {
                 user: checkpoint.user,
                 result: Err(errors::wire(errors::harness_switch_failed(reason))),
