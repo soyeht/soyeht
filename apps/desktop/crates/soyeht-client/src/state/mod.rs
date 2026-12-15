@@ -338,27 +338,8 @@ impl State {
             }
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
-            Event::Task(update) => self.apply_task_update(update),
-            Event::TaskMoveFailed {
-                workspace_id,
-                task_id,
-            } => {
-                self.race_cancel_failed(&workspace_id, &task_id);
-                Vec::new()
-            }
-            Event::TaskPane {
-                task,
-                ticket,
-                pane_id,
-            } => {
-                self.upsert_task(task);
-                match pane_id {
-                    Some(pane_id) => self.opened(ticket, pane_id),
-                    None => {
-                        self.expected.retain(|expected| expected.ticket != ticket);
-                        Vec::new()
-                    }
-                }
+            event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
+                self.task_event(event)
             }
             Event::LoopSet { pane_id, config } => {
                 self.set_loop(pane_id, config);
