@@ -100,18 +100,12 @@ struct WorkspaceTopBar: View {
             }
         }
 
-        Button(action: onNewPane) {
-          Image(systemName: "plus")
-            .font(.system(size: WorkspaceTabBarGlyph.newPane, weight: .semibold))
-            .frame(
-              width: MacPaneLayoutMetrics.topBarControlHeight,
-              height: MacPaneLayoutMetrics.topBarControlHeight
-            ).neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
-        }
-        .help("Open a terminal or agent pane").disabled(!client.connected)
-        .accessibilityLabel("Open a terminal or agent pane")
-        .accessibilityIdentifier("new-pane")
+        Button(action: onNewPane) { TopBarGlyph(name: "plus") }
+          .help("Open a terminal or agent pane").disabled(!client.connected)
+          .accessibilityLabel("Open a terminal or agent pane")
+          .accessibilityIdentifier("new-pane")
         WorkspaceTrustChip(client: client, workspaceId: workspaceId)
+        NeedsYouButton(count: client.needsYouCount)
         if !client.connected {
           HStack(spacing: MacTheme.Space.x6) {
             Circle().fill(MacTheme.warning).frame(width: 7, height: 7)
@@ -721,5 +715,42 @@ private struct WorkspaceOverflowList: View {
     .padding(MacTheme.Space.x14)
     .frame(width: MacPaneLayoutMetrics.workspaceOverflowPopoverWidth)
     .background(MacTheme.canvas)
+  }
+}
+
+/// Opens the needs-you inbox; its badge counts the agents that wait for the person (contract 24).
+private struct NeedsYouButton: View {
+  let count: Int
+
+  var body: some View {
+    Button {
+      NotificationCenter.default.post(name: .showSoyehtNeedsYou, object: nil)
+    } label: {
+      TopBarGlyph(name: "tray")
+        .overlay(alignment: .topTrailing) {
+          if count > 0 {
+            AgentAttentionBadge(
+              count: count, label: "\(count) \(NeedsYouState.needsYou.label.lowercased())")
+          }
+        }
+    }
+    .help("Needs you")
+    .accessibilityLabel("Needs you")
+    .accessibilityIdentifier("needs-you")
+  }
+}
+
+/// The raised round glyph of a top bar button.
+private struct TopBarGlyph: View {
+  let name: String
+
+  var body: some View {
+    Image(systemName: name)
+      .font(.system(size: WorkspaceTabBarGlyph.newPane, weight: .semibold))
+      .frame(
+        width: MacPaneLayoutMetrics.topBarControlHeight,
+        height: MacPaneLayoutMetrics.topBarControlHeight
+      )
+      .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
   }
 }

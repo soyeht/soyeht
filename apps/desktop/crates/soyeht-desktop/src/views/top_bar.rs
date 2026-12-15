@@ -26,6 +26,7 @@ use gpui::{
     prelude::FluentBuilder, px, rgb,
 };
 use soyeht_client::{Connection, safe_defaults::TrustChip};
+use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
 /// Room kept for dragging the window by the bar.
@@ -413,6 +414,10 @@ impl Workbench {
     ) -> AnyElement {
         let open = self.menus.is_open(&Menu::NewPane);
         let rows = self.new_pane_rows(open, palette, cx);
+        let new_pane_tip = shortcuts::with_key(
+            "Open a terminal, editor or agent pane",
+            PaneShortcut::NewPane,
+        );
         // The agents are in this menu: it grows to what the window has room for.
         with_list(
             palette,
@@ -434,7 +439,7 @@ impl Workbench {
                 button.opacity(pane_interior::DISABLED_OPACITY)
             })
             .when(connected, |button| button.cursor_pointer())
-            .tooltip(hint("Open a terminal, editor or agent pane", palette))
+            .tooltip(hint(new_pane_tip, palette))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if connected {
                     this.toggle_menu(Menu::NewPane, cx);

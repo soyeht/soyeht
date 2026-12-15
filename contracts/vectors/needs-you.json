@@ -1,0 +1,138 @@
+{
+  "description": "The needs-you inbox (docs/contracts/24-needs-you-inbox.md): one list of every agent pane of every workspace, with a state, the workspace and pane names and one line of what the agent said. The Mac's NeedsYouPolicy and the desktop's soyeht_client::needs_you both pass these cases. `shortcut.key` is the letter of the picker's key, held with Shift and the application's command key (Command on the Mac, Control elsewhere). `states` gives the state of a pane from its pane state, whether a permission or a question is open and what the person has not seen of the last turn (`unseen`: null, `reply` or `failure`). `outcomes` says what a turn that ended with each stop reason leaves unseen, for a pane no view shows. `marks` folds events into what is unseen of one pane: `turn_ended` (with its stop reason, and whether a view `shown` the pane when it ended), `shown` (a view of the pane appears) and `turn_started` (the pane's state runs again); each step lists the `unseen` after it. `summaries` is the one line of a row: a request's title, else (for a working pane or an error) the pane's phrase, else the last line of the newest reply of the agent, else the phrase, else the state's own word; `messages` are in order, each a role, a kind and a text. `clip` is a text longer than `inboxSummaryChars` of x-clientPolicy by `extra` characters, which the line cuts to that many characters ending in an ellipsis. `views` lists rows as the clients hold them (workspaces in their order, panes in theirs) and what the picker shows for a `filter` (`all`, `needs_you` or `working`) and a `query`: the rows in the order of `order`, then those that hold every word of the query, in any case, in the workspace name, the pane name or the line.",
+  "shortcut": { "key": "i" },
+  "labels": { "needs_you": "Needs you", "working": "Working", "done": "Done", "error": "Error" },
+  "order": ["needs_you", "error", "working", "done"],
+  "states": [
+    { "name": "a pending request needs the person, whatever the state says", "paneState": "working", "request": true, "unseen": null, "state": "needs_you" },
+    { "name": "the engine says the agent waits for the person", "paneState": "waiting_for_you", "request": false, "unseen": null, "state": "needs_you" },
+    { "name": "a working agent works", "paneState": "working", "request": false, "unseen": null, "state": "working" },
+    { "name": "a starting agent works", "paneState": "starting", "request": false, "unseen": null, "state": "working" },
+    { "name": "a cancelling agent works", "paneState": "cancelling", "request": false, "unseen": null, "state": "working" },
+    { "name": "a recovering agent works", "paneState": "recovering", "request": false, "unseen": null, "state": "working" },
+    { "name": "a running turn hides what an earlier one left unseen", "paneState": "working", "request": false, "unseen": "reply", "state": "working" },
+    { "name": "an idle agent with nothing unseen is done", "paneState": "idle", "request": false, "unseen": null, "state": "done" },
+    { "name": "an unknown state is done", "paneState": "unknown", "request": false, "unseen": null, "state": "done" },
+    { "name": "an idle agent whose reply was not read needs the person", "paneState": "idle", "request": false, "unseen": "reply", "state": "needs_you" },
+    { "name": "an idle agent whose last turn failed is an error", "paneState": "idle", "request": false, "unseen": "failure", "state": "error" },
+    { "name": "a dead agent is an error", "paneState": "dead", "request": false, "unseen": null, "state": "error" },
+    { "name": "an agent that sends no signal is an error", "paneState": "no_signal", "request": false, "unseen": null, "state": "error" },
+    { "name": "a dead agent with a reply unseen is an error", "paneState": "dead", "request": false, "unseen": "reply", "state": "error" }
+  ],
+  "outcomes": [
+    { "stopReason": "end_turn", "unseen": "reply" },
+    { "stopReason": "max_tokens", "unseen": "reply" },
+    { "stopReason": "max_turn_requests", "unseen": "reply" },
+    { "stopReason": "refusal", "unseen": "reply" },
+    { "stopReason": "cancelled", "unseen": null },
+    { "stopReason": "error", "unseen": "failure" },
+    { "stopReason": "a_reason_of_a_later_engine", "unseen": "reply" }
+  ],
+  "marks": [
+    {
+      "name": "a reply that ends while no view shows the pane stays unseen until a view shows it",
+      "steps": [
+        { "event": "turn_ended", "stopReason": "end_turn", "shown": false, "unseen": "reply" },
+        { "event": "turn_ended", "stopReason": "end_turn", "shown": false, "unseen": "reply" },
+        { "event": "shown", "unseen": null }
+      ]
+    },
+    {
+      "name": "a reply that ends in front of the person is read",
+      "steps": [
+        { "event": "turn_ended", "stopReason": "end_turn", "shown": true, "unseen": null }
+      ]
+    },
+    {
+      "name": "a turn the person cancelled leaves nothing unseen",
+      "steps": [
+        { "event": "turn_ended", "stopReason": "cancelled", "shown": false, "unseen": null }
+      ]
+    },
+    {
+      "name": "a failure stays until the pane is shown or runs again",
+      "steps": [
+        { "event": "turn_ended", "stopReason": "error", "shown": false, "unseen": "failure" },
+        { "event": "turn_started", "unseen": null },
+        { "event": "turn_ended", "stopReason": "end_turn", "shown": false, "unseen": "reply" },
+        { "event": "turn_started", "unseen": null }
+      ]
+    },
+    {
+      "name": "a later turn replaces what an earlier one left",
+      "steps": [
+        { "event": "turn_ended", "stopReason": "end_turn", "shown": false, "unseen": "reply" },
+        { "event": "turn_ended", "stopReason": "error", "shown": false, "unseen": "failure" },
+        { "event": "turn_ended", "stopReason": "cancelled", "shown": false, "unseen": null }
+      ]
+    }
+  ],
+  "summaries": [
+    { "name": "a permission's title leads", "state": "needs_you", "request": "Run the tests?", "phrase": "Waiting for your answer", "messages": [{ "role": "assistant", "kind": "message", "text": "Ready." }], "summary": "Run the tests?" },
+    { "name": "the last line of the newest reply", "state": "done", "request": null, "phrase": "Agent turn ended", "messages": [{ "role": "assistant", "kind": "message", "text": "Older." }, { "role": "assistant", "kind": "message", "text": "Fixed the bug.\n\nShall I open a pull request?\n  \n" }], "summary": "Shall I open a pull request?" },
+    { "name": "a tool call, a thought and the person's own words are not the reply", "state": "needs_you", "request": null, "phrase": "", "messages": [{ "role": "assistant", "kind": "message", "text": "All green." }, { "role": "assistant", "kind": "thought", "text": "Thinking." }, { "role": "assistant", "kind": "tool", "text": "ls" }, { "role": "user", "kind": "message", "text": "thanks" }], "summary": "All green." },
+    { "name": "a working agent says its phrase, not the last turn's reply", "state": "working", "request": null, "phrase": "Agent is working", "messages": [{ "role": "assistant", "kind": "message", "text": "The previous answer." }], "summary": "Agent is working" },
+    { "name": "a working agent with no phrase falls back to the reply", "state": "working", "request": null, "phrase": "  ", "messages": [{ "role": "assistant", "kind": "message", "text": "The previous answer." }], "summary": "The previous answer." },
+    { "name": "an error says why", "state": "error", "request": null, "phrase": "Agent pane closed", "messages": [{ "role": "assistant", "kind": "message", "text": "Half an answer" }], "summary": "Agent pane closed" },
+    { "name": "no reply falls back to the phrase", "state": "done", "request": null, "phrase": "Agent session ready", "messages": [], "summary": "Agent session ready" },
+    { "name": "nothing at all falls back to the state's word", "state": "done", "request": null, "phrase": "", "messages": [], "summary": "Done" },
+    { "name": "an empty reply is skipped", "state": "done", "request": null, "phrase": "", "messages": [{ "role": "assistant", "kind": "message", "text": "Earlier line." }, { "role": "assistant", "kind": "message", "text": "  \n" }], "summary": "Earlier line." }
+  ],
+  "clip": { "extra": 5 },
+  "views": [
+    {
+      "name": "the rows come ordered by state, then by workspace and pane",
+      "rows": [
+        { "paneId": "a", "workspace": "Alpha", "pane": "One", "state": "done", "summary": "ok" },
+        { "paneId": "b", "workspace": "Alpha", "pane": "Two", "state": "working", "summary": "ok" },
+        { "paneId": "c", "workspace": "Beta", "pane": "Three", "state": "needs_you", "summary": "ok" },
+        { "paneId": "d", "workspace": "Beta", "pane": "Four", "state": "error", "summary": "ok" },
+        { "paneId": "e", "workspace": "Beta", "pane": "Five", "state": "needs_you", "summary": "ok" }
+      ],
+      "filter": "all", "query": "", "ids": ["c", "e", "d", "b", "a"], "needsYou": 2
+    },
+    {
+      "name": "the needs-you filter keeps the rows that need the person",
+      "rows": [
+        { "paneId": "a", "workspace": "Alpha", "pane": "One", "state": "done", "summary": "ok" },
+        { "paneId": "c", "workspace": "Beta", "pane": "Three", "state": "needs_you", "summary": "ok" },
+        { "paneId": "d", "workspace": "Beta", "pane": "Four", "state": "error", "summary": "ok" }
+      ],
+      "filter": "needs_you", "query": "", "ids": ["c"], "needsYou": 1
+    },
+    {
+      "name": "the working filter keeps the rows that work",
+      "rows": [
+        { "paneId": "a", "workspace": "Alpha", "pane": "One", "state": "working", "summary": "ok" },
+        { "paneId": "b", "workspace": "Alpha", "pane": "Two", "state": "needs_you", "summary": "ok" },
+        { "paneId": "c", "workspace": "Beta", "pane": "Three", "state": "working", "summary": "ok" }
+      ],
+      "filter": "working", "query": "", "ids": ["a", "c"], "needsYou": 1
+    },
+    {
+      "name": "a query holds every word, in any case, in the workspace, the pane or the line",
+      "rows": [
+        { "paneId": "a", "workspace": "Billing API", "pane": "Reviewer", "state": "done", "summary": "Fixed the retry loop" },
+        { "paneId": "b", "workspace": "Billing API", "pane": "Builder", "state": "done", "summary": "Waiting on CI" },
+        { "paneId": "c", "workspace": "Website", "pane": "Reviewer", "state": "done", "summary": "Retry copy updated" }
+      ],
+      "filter": "all", "query": "  REVIEWER retry ", "ids": ["a", "c"], "needsYou": 0
+    },
+    {
+      "name": "a query and a filter apply together",
+      "rows": [
+        { "paneId": "a", "workspace": "Billing API", "pane": "Reviewer", "state": "needs_you", "summary": "Run the tests?" },
+        { "paneId": "b", "workspace": "Billing API", "pane": "Builder", "state": "working", "summary": "Agent is working" },
+        { "paneId": "c", "workspace": "Website", "pane": "Reviewer", "state": "working", "summary": "Agent is working" }
+      ],
+      "filter": "working", "query": "reviewer", "ids": ["c"], "needsYou": 1
+    },
+    {
+      "name": "a query nothing holds lists nothing",
+      "rows": [
+        { "paneId": "a", "workspace": "Alpha", "pane": "One", "state": "done", "summary": "ok" }
+      ],
+      "filter": "all", "query": "zebra", "ids": [], "needsYou": 0
+    }
+  ]
+}

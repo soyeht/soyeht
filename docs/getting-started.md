@@ -103,6 +103,34 @@ Terminal, iPhone, Texts, Presentations and Screenplays.
    agent…", "Folder…" and, under "Open a pane", Terminal, Editor, Text, Presentation, Screenplay,
    Web (where the system has a web view) and each installed agent.
 
+## Keyboard shortcuts for panes
+
+The shortcuts for panes hold Command and Shift on the Mac and Control and Shift on Windows and
+Linux. There is no prefix key to press first. They are also in the Pane menu (and on the
+tooltips of the pane's header buttons on Windows and Linux).
+
+| Keys (Mac / Windows and Linux) | Action |
+| --- | --- |
+| Shift-Command-\| / Ctrl+Shift+\| | Split the pane: the new pane opens to its right (a vertical divider) |
+| Shift-Command-- / Ctrl+Shift+- | Split the pane: the new pane opens below it (a horizontal divider) |
+| Shift-Command-arrow / Ctrl+Shift+arrow | Move the focus to the pane to the left, right, above or below |
+| Shift-Command-] and [ / Ctrl+Shift+] and [ | Move the focus to the next or the previous pane, in the order they are drawn |
+| Shift-Command-N / Ctrl+Shift+N | New pane: the menu of the "+" button (Mac: the new pane form) |
+| Shift-Command-W / Ctrl+Shift+W | Close the pane (it asks first when it runs a process or holds unsaved text) |
+
+The bar is the key to the left of Return and the minus is the key next to 0, on a US keyboard.
+In a code editor, in a text and in an agent's message box that holds text, Shift-Command-arrow
+(Ctrl+Shift+arrow) keeps its meaning, which is to extend the selection; click the pane to leave it,
+or use the next and previous keys (an empty message box gives the arrows to the focus). The pane
+keys act in the agents' place, the one that shows every pane. On Windows and Linux, Ctrl+Shift+minus
+takes Ctrl+_ (readline's undo) and Ctrl+Shift with an arrow takes the key some terminal programs
+use. A terminal gets
+every other key it had, Ctrl+B included: the pane keys always hold Shift together with the window
+key. These keys replace the Command-D, Shift-Command-D, Option-Command-arrow and Command-[ and ]
+of earlier builds on the Mac. The keys are `paneShortcuts` of `x-clientPolicy` in
+`contracts/protocol.json`
+([ADR 0183](adr/0183-pane-keys-are-command-shift-and-one-table.md)).
+
 ## Pair an iPhone or iPad
 
 A phone connects to a Mac that runs Soyeht, and shows the same panes. Pairing needs the Mac app:
