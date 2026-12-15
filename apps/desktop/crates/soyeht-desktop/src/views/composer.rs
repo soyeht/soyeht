@@ -337,17 +337,21 @@ impl Workbench {
                 let (pane_id, config_id, picked) =
                     (pane_id.to_owned(), menu.config_id.clone(), value.clone());
                 let checked = menu.current.as_ref() == Some(value);
-                menus::on_pick(
-                    menus::item(palette, value, name.clone(), checked),
-                    cx,
-                    move |this, cx| {
-                        if checked {
-                            this.close_menu(cx);
-                        } else {
-                            this.set_config(&pane_id, &config_id, &picked, cx);
-                        }
-                    },
-                )
+                let item = menus::item(palette, value, name.clone(), checked);
+                // A mode that approves every action without asking is in the warning role, as
+                // the header's chip is (contract 25).
+                let item = if menu.full_access.contains(value) {
+                    item.text_color(rgb(palette.warning()))
+                } else {
+                    item
+                };
+                menus::on_pick(item, cx, move |this, cx| {
+                    if checked {
+                        this.close_menu(cx);
+                    } else {
+                        this.set_config(&pane_id, &config_id, &picked, cx);
+                    }
+                })
             })
             .collect();
         ControlChip {

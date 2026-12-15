@@ -479,6 +479,8 @@ pub struct Menu {
     pub config_id: String,
     pub title: String,
     pub choices: Vec<(String, String)>,
+    /// The values of the choices the harness marks as approving every action without asking.
+    pub full_access: Vec<String>,
     pub current: Option<String>,
 }
 
@@ -497,6 +499,15 @@ impl Menu {
                 .options
                 .iter()
                 .map(|choice| (choice.value.clone(), choice.name.clone()))
+                .collect(),
+            full_access: option
+                .options
+                .iter()
+                .filter(|choice| {
+                    choice.kind.as_deref()
+                        == Some(soyeht_protocol::client_policy::PERMISSION_FULL_ACCESS_KIND)
+                })
+                .map(|choice| choice.value.clone())
                 .collect(),
             current: Some(current.clone()),
         })
