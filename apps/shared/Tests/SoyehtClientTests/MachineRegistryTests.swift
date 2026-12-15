@@ -167,6 +167,19 @@
       #expect(try store.load() == saved)
     }
 
+    @Test func aMachineIsNotRemovedWhenTheFileCannotBeWritten() async throws {
+      let store = MemoryStore()
+      let (registry, _) = try registry(["ana@box": claiming("e1")], store: store)
+      let handle = try registry.add(name: "", target: "ana@box")
+      store.failing = true
+      #expect(throws: CocoaError.self) { try registry.remove(handle.id) }
+      #expect(registry.handles.map(\.id) == [handle.id])
+      store.failing = false
+      try registry.remove(handle.id)
+      #expect(registry.handles.isEmpty)
+      #expect(try store.load().isEmpty)
+    }
+
     @Test func aMachineThatCannotBeSavedIsNotHalfAdded() async throws {
       let store = MemoryStore()
       let (registry, launcher) = try registry(["ana@box": claiming("e1")], store: store)
