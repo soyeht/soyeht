@@ -96,7 +96,7 @@ impl Workbench {
     /// sheet. No action that changes a pane or a workspace runs under it, whichever way it
     /// arrives (its key, or the menu item, which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
-        modal_sheet_shown(&self.state)
+        modal_sheet_shown(&self.state) || self.machines.adding().is_some()
     }
 
     /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
@@ -107,6 +107,7 @@ impl Workbench {
         self.state.trust_prompt().is_some()
             || self.state.pairing.shown()
             || self.state.avatar_settings().is_some()
+            || self.machines.adding().is_some()
             || self.start.as_ref().is_some_and(|start| start.shown)
             || (self.destination == Destination::Tasks && self.tasks_ui.form.is_some())
             || self.places.form_open_in(self.destination)

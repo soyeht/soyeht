@@ -73,20 +73,28 @@ impl Workbench {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        // A path of this computer means nothing to another machine's engine (contract 22,
-        // section 7): its files are not linked, and none is sent yet.
-        if !self.machines.in_view_is_local() {
-            machines::limits::refuse(
-                self,
-                "Files of this computer cannot be attached to an agent on another machine yet.",
-                cx,
-            );
+        if self.refuse_attachments_on_remote(cx) {
             return;
         }
         let work = cx.background_spawn(async move {
             paths.iter().map(|path| stage_path(path, true)).collect()
         });
         self.finish_staging(pane_id, work, cx);
+    }
+
+    /// A path or a picture of this computer means nothing to another machine's engine (contract 22,
+    /// section 7): none is linked, and none is sent yet. True when the machine in view is not this
+    /// computer and the person has been told.
+    fn refuse_attachments_on_remote(&mut self, cx: &mut Context<Self>) -> bool {
+        let remote = !self.machines.in_view_is_local();
+        if remote {
+            machines::limits::refuse(
+                self,
+                "Files of this computer cannot be attached to an agent on another machine yet.",
+                cx,
+            );
+        }
+        remote
     }
 
     /// Pastes into an agent's composer: copied files and pictures become attachments; anything
@@ -134,6 +142,9 @@ impl Workbench {
         match (files.is_empty(), image) {
             (false, _) => self.attach_paths(pane_id, files, cx),
             (true, Some(image)) => {
+                if self.refuse_attachments_on_remote(cx) {
+                    return true;
+                }
                 let work = cx.background_spawn(async move {
                     vec![
                         stage_image(&image.bytes, image.format.mime_type(), None).ok_or(

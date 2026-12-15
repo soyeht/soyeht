@@ -20,7 +20,6 @@ use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, px, rgb,
 };
-use soyeht_client::machines::Status;
 use soyeht_protocol::client_policy::{
     MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, TRY_AGAIN,
 };
@@ -144,9 +143,7 @@ fn workspaces_of(window: &Workbench, row: &Row<'_>) -> Vec<(String, String)> {
 /// What the person is told of a machine that is not usable, and what they can do about it.
 fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) -> Vec<AnyElement> {
     let mut notes = Vec::new();
-    // This computer's own engine not running has its own words in the window.
-    let own_engine_down = row.local && matches!(row.presence.status(), Status::Down(_));
-    if let Some(words) = row.presence.words().filter(|_| !own_engine_down) {
+    if let Some(words) = row.presence.words() {
         notes.push(menus::note(palette, words).into_any_element());
         if let Some(kind) = row.presence.kind() {
             notes.push(menus::note(palette, kind).into_any_element());
@@ -162,7 +159,7 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
         };
         notes.push(pick(palette, "again", row, TRY_AGAIN, false, cx, again));
     }
-    if let Some(linger) = row.presence.linger() {
+    if let Some(linger) = row.presence.linger().filter(|_| !row.local) {
         notes.push(menus::note(palette, MACHINE_LINGER_WARNING).into_any_element());
         notes.push(command_line(palette, &linger.command).into_any_element());
         let machine = row.id.clone();

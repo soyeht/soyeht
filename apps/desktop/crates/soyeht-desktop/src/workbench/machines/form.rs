@@ -4,10 +4,10 @@
 
 use super::{Roster, attach, switch};
 use crate::{
-    composer_field::{ComposerEvent, ComposerField, new_field},
+    composer_field::{ComposerEvent, ComposerField, new_form_field},
     workbench::Workbench,
 };
-use gpui::{Context, Entity, Focusable, Window};
+use gpui::{Context, Entity};
 use soyeht_client::machines::{MachineId, Route, Target, scrub};
 
 /// What the sheet says when the text is not a target.
@@ -19,8 +19,6 @@ pub(crate) struct AddForm {
     pub(crate) name: Entity<ComposerField>,
     /// Why the last attempt was not taken.
     pub(crate) error: Option<&'static str>,
-    /// The address field has been given the keyboard.
-    focused: bool,
 }
 
 impl Roster {
@@ -37,7 +35,7 @@ pub(crate) fn open(window: &mut Workbench, cx: &mut Context<Workbench>) {
     }
     window.menus.close();
     let palette = window.theme.palette();
-    let (target, name) = (new_field(palette, cx), new_field(palette, cx));
+    let (target, name) = (new_form_field(palette, cx), new_form_field(palette, cx));
     for field in [&target, &name] {
         cx.subscribe(field, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Submit => submit(this, cx),
@@ -46,23 +44,13 @@ pub(crate) fn open(window: &mut Workbench, cx: &mut Context<Workbench>) {
         })
         .detach();
     }
+    window.focus_field_when_drawn(&target, cx);
     window.machines.adding = Some(AddForm {
         target,
         name,
         error: None,
-        focused: false,
     });
     cx.notify();
-}
-
-/// Gives the address field the keyboard, once, when the sheet has just opened.
-pub(crate) fn settle(window: &mut Workbench, view: &mut Window, cx: &mut Context<Workbench>) {
-    if let Some(form) = window.machines.adding.as_mut()
-        && !form.focused
-    {
-        form.focused = true;
-        view.focus(&form.target.focus_handle(cx), cx);
-    }
 }
 
 pub(crate) fn cancel(window: &mut Workbench, cx: &mut Context<Workbench>) {
@@ -96,12 +84,14 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
 }
 
 /// Forgets a machine reached by `ssh`: nothing waits for it, and what the window kept for it goes.
-/// A machine in view first gives the view back to this computer.
+/// The machine in view, when it is the one forgotten, first gives the view back to this computer.
 pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
     if window.machines.set.target(id).is_none() {
         return;
     }
-    switch(window, &MachineId::local(), cx);
+    if id == window.machines.in_view() {
+        switch(window, &MachineId::local(), cx);
+    }
     window.machines.set.remove(id);
     window.machines.presences.remove(id);
     window.machines.parked.remove(id);

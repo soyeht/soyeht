@@ -11,10 +11,10 @@ use super::{
 };
 use crate::{
     composer_field::ComposerField,
-    theme::{Palette, pane_interior, space},
+    theme::{Palette, desktop, pane_interior, space},
     workbench::machines::form,
 };
-use gpui::Entity;
+use gpui::{Entity, Hsla};
 
 const TITLE: &str = "Add a machine";
 const SUBTITLE: &str =
@@ -60,6 +60,7 @@ pub(super) fn machine_sheet(
         sheet::centered_layer()
             .id("machine-add-overlay")
             .occlude()
+            .bg(Hsla::from(rgb(palette.canvas)).opacity(desktop::SHEET_SCRIM_OPACITY))
             .child(card)
             .into_any_element(),
     )

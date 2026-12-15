@@ -92,7 +92,6 @@ impl Render for Workbench {
         self.settle_preedit(window, cx);
         self.settle_rename(window, cx);
         selectable::note_machine_in_view(self, cx);
-        crate::workbench::machines::form::settle(self, window, cx);
         self.window.height = f32::from(window.viewport_size().height);
         self.window.width = f32::from(window.viewport_size().width);
         self.web_shown.clear();
