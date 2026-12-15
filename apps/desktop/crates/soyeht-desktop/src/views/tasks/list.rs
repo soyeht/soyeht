@@ -102,7 +102,7 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let opened = task.task_id.clone();
+        let (workspace, opened) = (task.workspace_id.clone(), task.task_id.clone());
         let (owner, comments) = self.task_facts(task);
         column()
             .child(
@@ -114,9 +114,9 @@ impl Workbench {
                     .rounded(px(space::X10))
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(palette.well)))
-                    .on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| this.open_task(&opened, cx)),
-                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.open_task(&workspace, &opened, cx)
+                    }))
                     .child(cell(COLUMNS[0].1).child(muted_mono(task.task_id.clone(), palette)))
                     .child(
                         cell(COLUMNS[1].1).child(

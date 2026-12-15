@@ -429,6 +429,9 @@ pub mod layout {
     pub const TASK_SHEET_WIDTH: f32 = 460.0;
     pub const TASK_SHEET_HEIGHT: f32 = 826.0;
     pub const ATTENTION_POPOVER_WIDTH: f32 = 340.0;
+    pub const NEEDS_YOU_PICKER_WIDTH: f32 = 560.0;
+    pub const NEEDS_YOU_ROW_HEIGHT: f32 = 48.0;
+    pub const NEEDS_YOU_LIST_MAXIMUM_HEIGHT: f32 = 336.0;
     pub const SWITCH_POPOVER_WIDTH: f32 = 448.0;
     pub const HARNESS_PICKER_WIDTH: f32 = 420.0;
     pub const HARNESS_LIST_HEIGHT: f32 = 260.0;
@@ -450,6 +453,7 @@ pub mod layout {
     pub const TASK_FIELD_HEIGHT: f32 = 40.0;
     pub const TASK_TOOLBAR_HEIGHT: f32 = 34.0;
     pub const AVATAR_STAGE_HEIGHT: f32 = 168.0;
+    pub const AVATAR_STAGE_COLLAPSED_HEIGHT: f32 = 56.0;
     pub const AVATAR_THUMBNAIL_SIZE: f32 = 72.0;
 }
 pub mod glyph {
