@@ -386,6 +386,24 @@ The same file feeds the Mac's own views, rendered offscreen, so that both client
 conversation. The `.pen` frames "Interior da pane" (approved) and `DCzvR`, `OtYMZ` are the
 references for the interior, the composer and the header.
 
+## Layout audit
+
+`crates/soyeht-desktop/src/layout_audit` renders the views headless, with GPUI's test platform and
+the real text system of the machine that runs the test (the Linux one on a Linux host, where it
+matters most), at 1280x800, 1440x900, 1920x1080 and the smallest window, and fails when what a
+window drew collides with itself: two marks (glyphs, icons) sitting on each other, or a mark that
+a box cut off at its left or right (or that the window cut off at its top or bottom). It reads
+the finished frame, so it does not matter how a view was put together; a new view is covered by
+adding a scene to `layout_audit/scenes.rs`. The rules are plain rectangles, with the cases of
+`contracts/vectors/layout-overlap.json`, which the other clients' audits pass too. Three things
+are not collisions: a button that is not shown (no opacity until the pointer is over it), a mark
+under the fade a scroller draws over an end that has more behind it (the app's own sign that the
+cut is a scroll), and an ellipsis that has no room. When a finding is real, fix the layout
+(`flex_1().min_w_0()` and `truncate()` for a line that must give way, a floor for a box that must
+not shrink, `fade_frame` for a scroller), not the audit. The audit runs with
+`cargo test -p soyeht-desktop --features dev-tools --lib layout_audit -- --test-threads=1`: the
+headless platform is one per process, so it is one test.
+
 ## Assets
 
 Fonts and the provider logos are the Mac app's own resources, embedded from `apps/mac` and

@@ -1,0 +1,239 @@
+//! The views the audit renders, and the sizes it renders them at.
+
+use super::{Render, capture::Frame};
+use crate::{fixture, theme::ThemeName, workbench::Workbench};
+use gpui::{Context, Window};
+use serde_json::{Value, json};
+use soyeht_client::login_start::Registration;
+
+/// The sizes of a window people use, and the smallest the window can be.
+pub(super) const SIZES: [(f32, f32); 4] = [
+    (1280.0, 800.0),
+    (1440.0, 900.0),
+    (1920.0, 1080.0),
+    (crate::window_size::MINIMUM.0, crate::window_size::MINIMUM.1),
+];
+
+/// What a scene changes in the window once it is open, before it draws.
+pub(super) type Prepare = fn(&mut Workbench, &mut Window, &mut Context<Workbench>);
+
+/// A view of the recorded state: the workspace it opens on and what is open over it.
+pub(super) struct Scene {
+    pub name: String,
+    pub features: bool,
+    pub workspace: &'static str,
+    pub open: Option<&'static str>,
+    /// The workspace's panes stacked in a column, as many as it holds up to this number.
+    pub stacked: Option<usize>,
+    /// The workspace's folder is one the person has not yet decided to trust.
+    pub undecided_trust: bool,
+    pub prepare: Option<Prepare>,
+}
+
+impl Scene {
+    fn new(name: impl Into<String>, features: bool, workspace: &'static str) -> Scene {
+        Scene {
+            name: name.into(),
+            features,
+            workspace,
+            open: None,
+            stacked: None,
+            undecided_trust: false,
+            prepare: None,
+        }
+    }
+
+    fn opened(mut self, open: &'static str) -> Scene {
+        self.open = Some(open);
+        self
+    }
+
+    fn stacked(mut self, count: usize) -> Scene {
+        self.stacked = Some(count);
+        self
+    }
+
+    fn untrusted(mut self) -> Scene {
+        self.undecided_trust = true;
+        self
+    }
+
+    fn prepared(mut self, prepare: Prepare) -> Scene {
+        self.prepare = Some(prepare);
+        self
+    }
+}
+
+fn recorded(features: bool) -> Value {
+    let text = if features {
+        include_str!("../../examples/design_audit_features.json")
+    } else {
+        include_str!("../../examples/design_audit.json")
+    };
+    serde_json::from_str(text).unwrap_or(Value::Null)
+}
+
+/// The workspaces of the recorded state that draw panes.
+fn workspaces(features: bool) -> Vec<&'static str> {
+    let ids: &[&str] = if features {
+        &["ws-cards", "ws-cards2", "ws-attach", "ws-loop"]
+    } else {
+        &[
+            "ws-ci",
+            "ws-mix",
+            "ws-cinema",
+            "ws-rows",
+            "ws-markdown",
+            "ws-auth",
+            "ws-editor",
+            "ws-empty",
+        ]
+    };
+    ids.to_vec()
+}
+
+/// What a window on a software renderer says, as it says it on a machine with no graphics card.
+fn software_note() -> String {
+    let specs = gpui::GpuSpecs {
+        is_software_emulated: true,
+        device_name: "llvmpipe (LLVM 21.1.8, 128 bits)".into(),
+        driver_name: "llvmpipe".into(),
+        driver_info: "Mesa 26.0.8-1ubuntu0.3 (LLVM 21.1.8)".into(),
+    };
+    crate::graphics::software_note(Some(&specs)).unwrap_or_default()
+}
+
+/// The views of the audit.
+pub(super) fn all() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    for features in [false, true] {
+        for workspace in workspaces(features) {
+            scenes.push(Scene::new(
+                format!("workspace {workspace}"),
+                features,
+                workspace,
+            ));
+        }
+    }
+    for count in 2..=4 {
+        scenes
+            .push(Scene::new(format!("{count} stacked agents"), false, "ws-cinema").stacked(count));
+    }
+    for open in [
+        "new-pane",
+        "overflow",
+        "settings",
+        "settings:harnesses",
+        "settings:usage",
+        "settings:skills",
+        "harness:claude",
+        "loop:claude",
+        "config:claude:model",
+        "tasks",
+        "tasks:list",
+        "new-task",
+        "editor",
+        "terminal",
+    ] {
+        scenes.push(Scene::new(format!("open {open}"), true, "ws-tasks").opened(open));
+        scenes.push(Scene::new(format!("open {open} on the agents"), false, "ws-ci").opened(open));
+    }
+    scenes.push(
+        Scene::new("avatar of the workspace", false, "ws-ci").prepared(|wb, _, cx| {
+            // The lists of hearing and voice are what this device offers: look at it for real.
+            let models = crate::voice_models::VoiceModels::over(
+                &std::env::temp_dir().join("soyeht-layout-audit"),
+                wb.avatar_wake(),
+            );
+            models.refresh();
+            for _ in 0..100 {
+                if !models.choices().hearing.is_empty() || !models.choices().voices.is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            wb.voice_models = Some(models);
+            crate::avatar_settings_ui::open(wb, "ws-ci", cx)
+        }),
+    );
+    scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
+    scenes.push(
+        Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),
+    );
+    scenes.push(
+        Scene::new("start with an agent", false, "ws-empty")
+            .prepared(|wb, _, cx| wb.open_start(cx)),
+    );
+    scenes.push(
+        Scene::new("setup with the software renderer note", false, "ws-ci")
+            .opened("settings:setup")
+            .prepared(|wb, _, _| wb.graphics_note = Some(software_note())),
+    );
+    scenes.push(
+        Scene::new("a failure and the login question", false, "ws-ci").prepared(|wb, _, _| {
+            wb.state.report(
+                "layout_not_saved",
+                "The layout could not be saved, so the panes come back as they were: the engine \
+                 refused the change, and the log has the reason.",
+            );
+            wb.login_start.checked(Ok(Registration::None));
+        }),
+    );
+    scenes.push(
+        Scene::new("the crash notice and the login question", false, "ws-ci").prepared(
+            |wb, _, _| {
+                wb.crash_notice = vec!["report".to_owned()];
+                wb.login_start.checked(Ok(Registration::None));
+            },
+        ),
+    );
+    scenes.push(
+        Scene::new("the question closing a workspace", false, "ws-ci")
+            .prepared(|wb, _, _| wb.closing_workspace = Some("ws-ci".to_owned())),
+    );
+    scenes
+}
+
+/// Renders `scene` at `size` and returns the frame it settles on.
+pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
+    let mut fixture = recorded(scene.features);
+    fixture["focus"] = json!({"workspaceId": scene.workspace});
+    if scene.undecided_trust {
+        fixture["trust"] = json!([{"workspaceId": scene.workspace, "trust": "undecided"}]);
+    }
+    if let Some(count) = scene.stacked {
+        stack(&mut fixture, scene.workspace, count);
+    }
+    let replay = fixture::replay(&fixture, ThemeName::DEFAULT, Some(size), scene.open)?;
+    let mut render = Render::open(replay.into_setup(), size)?;
+    if let Some(prepare) = scene.prepare {
+        render.update(prepare)?;
+    }
+    render.settled()
+}
+
+/// Puts up to `count` of the workspace's panes in one column.
+fn stack(fixture: &mut Value, workspace: &str, count: usize) {
+    let panes: Vec<Value> = fixture["panes"]
+        .as_array()
+        .map(|panes| {
+            panes
+                .iter()
+                .filter(|pane| pane["workspaceId"] == workspace)
+                .take(count)
+                .map(|pane| {
+                    json!({"weight": 1.0, "node": {"paneId": pane["paneId"], "kind": pane["mode"]}})
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(entry) = fixture["workspaces"].as_array_mut().and_then(|all| {
+        all.iter_mut()
+            .find(|entry| entry["workspaceId"] == workspace)
+    }) {
+        entry["layout"] = json!({
+            "version": 2, "mode": "custom",
+            "tree": {"axis": "vertical", "children": panes}
+        });
+    }
+}

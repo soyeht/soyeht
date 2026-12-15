@@ -38,15 +38,6 @@ pub mod kind {
     pub const WRITING_EDIT_REFUSED: &str = "writing_edit_refused";
 }
 
-/// The one line the window shows under its top bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Banner<'a> {
-    /// A request that failed.
-    Problem(&'a str),
-    /// A standing note about this client (a software renderer).
-    Notice(&'a str),
-}
-
 /// The log line of a failure that was told to the person.
 const EVENT: &str = "desktop.problem";
 
@@ -81,14 +72,6 @@ impl State {
     pub(super) fn request_failed(&mut self, cause: &str, message: String) -> Vec<super::Effect> {
         self.report_failure(kind::REQUEST_FAILED, cause, message);
         Vec::new()
-    }
-
-    /// The line to show: one at a time, as the Mac shows one failure at a time. A failure comes
-    /// before the standing note, which shows again once the failure is dismissed.
-    pub fn banner(&self) -> Option<Banner<'_>> {
-        self.problem()
-            .map(Banner::Problem)
-            .or_else(|| self.notice.as_deref().map(Banner::Notice))
     }
 
     /// The failure the window shows, if any.
@@ -149,30 +132,11 @@ mod tests {
     }
 
     #[test]
-    fn banners_do_not_stack_a_failure_hides_the_note_until_it_is_dismissed() {
-        let mut state = State {
-            notice: Some("software".to_owned()),
-            ..State::default()
-        };
-        assert_eq!(state.banner(), Some(Banner::Notice("software")));
-        state.report(kind::LAYOUT_NOT_SAVED, "not saved");
-        assert_eq!(state.banner(), Some(Banner::Problem("not saved")));
-        state.dismiss_problem();
-        assert_eq!(state.banner(), Some(Banner::Notice("software")));
-        state.notice = None;
-        assert_eq!(state.banner(), None);
-    }
-
-    #[test]
     fn dismissing_clears_only_the_failure_line() {
-        let mut state = State {
-            notice: Some("note".to_owned()),
-            ..State::default()
-        };
+        let mut state = State::default();
         state.report(kind::DISCONNECTED, "Connection interrupted.");
         state.dismiss_problem();
         assert_eq!(state.problem(), None);
-        assert_eq!(state.notice.as_deref(), Some("note"));
     }
 
     #[test]

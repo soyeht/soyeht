@@ -26,11 +26,12 @@ pub(crate) fn open_failure(error: &dyn Display, linux: bool) -> String {
     text
 }
 
-/// The line printed once the window exists, when it draws on the processor. `None` on a card.
+/// What is said once the window exists, when it draws on the processor: the log line and the
+/// terminal print it as it is, Setup shows it under "Graphics". `None` on a card.
 pub(crate) fn software_note(specs: Option<&GpuSpecs>) -> Option<String> {
     let specs = specs.filter(|specs| specs.is_software_emulated)?;
     Some(format!(
-        "soyeht: drawing on a software renderer: {}, {}. It is slow, and an old Mesa can crash on \
+        "Drawing on a software renderer: {}, {}. It is slow, and an old Mesa can crash on \
          it: keep the Mesa driver up to date ({DRIVER_PACKAGES}).",
         specs.device_name, specs.driver_info
     ))

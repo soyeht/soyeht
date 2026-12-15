@@ -374,12 +374,13 @@ pub fn pane_card_shell(palette: &Palette) -> Div {
         .p(px(pane_layout::PANE_CARD_INSET))
 }
 
-/// The bar at the top of a pane card, `height` tall, for its title and buttons.
+/// The bar at the top of a pane card, `height` tall, for its title and buttons. Its text starts
+/// where the pane's body starts (`CARD_PADDING`), so a pane has one left inset.
 pub fn header_bar(height: f32) -> Div {
     row()
         .h(px(height))
         .flex_none()
-        .px(px(space::X12))
+        .px(px(pane_interior::CARD_PADDING))
         .gap(px(space::X7))
 }
 
@@ -434,14 +435,14 @@ pub fn row() -> Div {
 
 /// A block of a panel: its title and the sentence that says what it is for, with the room the
 /// rows under them take.
-pub fn section(palette: &Palette, title: &'static str, summary: &'static str) -> Div {
+pub fn section(palette: &Palette, title: &'static str, summary: impl Into<SharedString>) -> Div {
     column()
         .gap(px(space::X8))
         .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(title))
         .child(
             chrome_text(FontWeight::NORMAL, type_scale::CAPTION)
                 .text_color(rgb(palette.secondary))
-                .child(summary),
+                .child(summary.into()),
         )
 }
 

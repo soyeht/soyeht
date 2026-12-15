@@ -17,9 +17,6 @@ pub struct LocalPreferences {
     /// The theme the person picked, by the name the Mac persists (`neoDeepForest`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
-    /// The standing notes the person dismissed for good, by id (`softwareRenderer`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dismissed_notices: Vec<String>,
     /// Whether the window asks, at start and then daily, if a newer Soyeht is published (ADR
     /// 0122). On unless the person turned it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,13 +52,6 @@ impl LocalPreferences {
         self.login_start_declined.unwrap_or(false)
     }
 
-    /// Whether the person dismissed the note `id` for good.
-    pub fn is_dismissed(&self, id: &str) -> bool {
-        self.dismissed_notices
-            .iter()
-            .any(|dismissed| dismissed == id)
-    }
-
     /// Whether the avatar of `workspace_id` reads its replies aloud.
     pub fn reads_aloud(&self, workspace_id: &str) -> bool {
         self.read_aloud.iter().any(|id| id == workspace_id)
@@ -72,13 +62,6 @@ impl LocalPreferences {
         self.read_aloud.retain(|id| id != workspace_id);
         if on {
             self.read_aloud.push(workspace_id.to_owned());
-        }
-    }
-
-    /// Keeps the note `id` dismissed.
-    pub fn dismiss(&mut self, id: &str) {
-        if !self.is_dismissed(id) {
-            self.dismissed_notices.push(id.to_owned());
         }
     }
 
@@ -167,25 +150,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dismissed_note_stays_dismissed_and_keeps_the_theme() {
-        let directory = scratch("dismissed");
-        let mut saved = LocalPreferences {
-            theme: Some("neoDeepForest".into()),
-            ..LocalPreferences::default()
-        };
-        assert!(!saved.is_dismissed("softwareRenderer"));
-        saved.dismiss("softwareRenderer");
-        saved.dismiss("softwareRenderer");
-        saved.save(&directory).unwrap();
-        let loaded = LocalPreferences::load(&directory);
-        assert!(loaded.is_dismissed("softwareRenderer"));
-        assert!(!loaded.is_dismissed("other"));
-        assert_eq!(loaded.dismissed_notices.len(), 1);
-        assert_eq!(loaded.theme.as_deref(), Some("neoDeepForest"));
-        let _ = fs::remove_dir_all(&directory);
-    }
-
-    #[test]
     fn the_update_check_is_on_until_it_is_turned_off_and_the_choice_stays() {
         let directory = scratch("updates");
         assert!(LocalPreferences::load(&directory).checks_for_updates());
@@ -219,13 +183,16 @@ mod tests {
     }
 
     #[test]
-    fn a_file_from_before_notes_could_be_dismissed_still_loads() {
+    fn a_file_that_still_names_a_dismissed_note_loads() {
         let directory = scratch("older");
         fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join(FILE), r#"{"theme":"neoMilk"}"#).unwrap();
+        fs::write(
+            directory.join(FILE),
+            r#"{"theme":"neoMilk","dismissedNotices":["softwareRenderer"]}"#,
+        )
+        .unwrap();
         let loaded = LocalPreferences::load(&directory);
         assert_eq!(loaded.theme.as_deref(), Some("neoMilk"));
-        assert!(loaded.dismissed_notices.is_empty());
         let _ = fs::remove_dir_all(&directory);
     }
 
