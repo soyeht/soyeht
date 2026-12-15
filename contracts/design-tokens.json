@@ -208,6 +208,8 @@
     "face": "#FFFFFF",
     "hover": "#D1D9DB",
     "well": "#B8C0C2",
+    "window": "#E8EDF4",
+    "track": "#B8C0C2",
     "ink": "#0C1012",
     "secondary": "#37464C",
     "muted": "#37464C",
@@ -278,7 +280,9 @@
     "card": { "offset": 4, "blur": 9 },
     "pill": { "offset": 6, "blur": 10 },
     "panel": { "offset": 9, "blur": 18 },
-    "balloon": { "lightOffset": 4, "lightBlur": 10, "darkOffset": 6, "darkBlur": 14 }
+    "balloon": { "lightOffset": 4, "lightBlur": 10, "darkOffset": 6, "darkBlur": 14 },
+    "rail": { "offset": 3, "blur": 5 },
+    "flat": { "offset": 0, "blur": 0 }
   },
   "paneShell": {
     "cornerRadius": 20,
@@ -294,6 +298,7 @@
     "headerHeight": 26,
     "headerStateDot": 8,
     "headerActionWidth": 24,
+    "headerModeChipWidth": 112,
     "headerTickerMinimumWidth": 80,
     "terminalFontSize": 13,
     "terminalFontSizeMinimum": 8,
