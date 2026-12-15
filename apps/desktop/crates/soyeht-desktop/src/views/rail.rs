@@ -2,7 +2,7 @@
 //! raised; then, grouped at the bottom, the usage rings with their percentages above settings.
 
 use super::{
-    ui::{HoverFill, column, hint, icon, id, waiting_badge, working_dot},
+    ui::{column, hint, icon, id, waiting_badge, working_dot},
     usage_ring,
 };
 use crate::{
@@ -16,6 +16,7 @@ use crate::{
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    rgb,
 };
 
 impl Workbench {
@@ -161,20 +162,25 @@ fn corner_dot(palette: &Palette) -> Div {
         .child(working_dot(palette))
 }
 
-/// A square button of the rail: raised on the `face` while it is the selected one, flat on the
-/// window, and on the hover color under the pointer.
+/// A square button of the rail: the selected one is raised (`elevation::RAIL`, the only raised
+/// surface of the chrome besides the pane shell), the others sit flat on the window and take the
+/// hover color under the pointer.
 fn rail_slot(key: SharedString, selected: bool, palette: &Palette) -> Stateful<Div> {
-    let slot = if selected {
-        neo::raised(palette, radius::CONTROL, elevation::RAIL)
-    } else {
-        div().rounded(px(radius::CONTROL))
-    };
-    slot.id(key)
+    div()
+        .id(key)
         .size(px(layout::RAIL_BUTTON_SIZE))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
+        .rounded(px(radius::COMPACT))
         .cursor_pointer()
-        .when(!selected, |button| button.hover_fill(palette))
+        .when(selected, |button| {
+            button
+                .bg(rgb(palette.face))
+                .shadow(neo::raised_shadows(palette, elevation::RAIL))
+        })
+        .when(!selected, |button| {
+            button.hover(|style| style.bg(rgb(palette.hover)))
+        })
 }

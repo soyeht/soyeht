@@ -13,6 +13,7 @@ from design_tokens import (
     NUMERIC_SECTIONS,
     RUST_OUTPUT,
     SWIFT_OUTPUT,
+    expand_roles,
     render_tokens,
     validate_tokens,
 )
@@ -26,7 +27,7 @@ SHARED = "apps/shared/Sources/SoyehtClient/"
 MAC = "apps/mac/Sources/"
 # Palette roles and elevations added after the tokens were generated (ADR 0189): the pre-generation
 # Mac has no value to prove them against, so the contract is their only source.
-ADDED_ROLES = {"window"}
+ADDED_ROLES = {"window", "track"}
 ADDED_ELEVATIONS = {"rail", "flat"}
 # Tokens added after the tokens were generated: no pre-generation Mac literal exists to prove
 # them against, so the contract is their only source. Add one only for a rule that is new.
@@ -75,7 +76,8 @@ ADDED_AFTER_GENERATION = {
 
 
 def tokens():
-    return json.loads((ROOT / "contracts/design-tokens.json").read_bytes())
+    """The token file with its derived roles (`window`, `track`) filled in, as the generator reads it."""
+    return expand_roles(json.loads((ROOT / "contracts/design-tokens.json").read_bytes()))
 
 
 def git(*arguments):
@@ -140,7 +142,7 @@ def swift_palettes(source):
 
 PALETTE_ROLES = (
     "screen canvas face hover well window ink secondary muted accent onAccent shadowDark shadowLight "
-    "wellShadow wellRim selection presentationLetterbox"
+    "wellShadow wellRim track selection presentationLetterbox"
 ).split()
 
 
