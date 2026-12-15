@@ -11,7 +11,8 @@ use crate::{
     ports::{Clock, StorePort},
     ui_attestation,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use soyeht_platform::log;
@@ -167,6 +168,25 @@ impl Core {
             }
         }
         model::to_value(&requests)
+    }
+
+    /// The check `dispatch` makes before it looks for a stored result (ADR 0163).
+    pub(crate) fn authorize_before_replay(
+        &self,
+        connection: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<()> {
+        devices::authorize_before_replay(self, connection, method, params)
+    }
+
+    pub fn device_request(
+        &mut self,
+        connection: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value> {
+        devices::device_request(self, connection, method, params)
     }
 
     pub(crate) fn pending_pair(&self, id: &str) -> Result<Pending> {
