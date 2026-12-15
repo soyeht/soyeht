@@ -1,19 +1,25 @@
 import Foundation
 import Testing
 
-/// The iPhone and iPad build holds no code that starts a program (contract 22, section 3): what
-/// the shared client or the phone's own sources start with `Process` sits in a file that exists
-/// on macOS alone.
 /// Every way a Swift file starts a program: `Process`, the spawn family, `fork`, `exec*`, `popen`
 /// and the C `system` (a call written bare, so `.system(` of a font or a link is not one).
 private func startsAProgram(_ text: String) -> Bool {
   let patterns = [
-    #"\bProcess\(\)"#, #"\bProcess\.run\("#, #"\bNSTask\b"#, #"\bposix_spawn"#,
-    #"(?<![.\w])(?<!case )(fork|popen|system|execv\w*|execl\w*)\("#,
+    #"\bProcess\s*\(\)"#, #"\bProcess\s*\.\s*(run|init)\b"#, #"\bNSTask\b"#,
+    #"\bposix_spawn"#, #"\bProcess\.init\b"#,
+    // A bare call, or one qualified by its module (`Darwin.system(`), not `.system(` of a font.
+    #"(?<![.\w])(?<!case )((Darwin|Glibc|Foundation)\.)?(fork|popen|system|execv\w*|execl\w*)\s*\("#,
   ]
-  return patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
+  // A line of comment names what it likes: only code starts a program.
+  let code = text.split(separator: "\n", omittingEmptySubsequences: false)
+    .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+    .joined(separator: "\n")
+  return patterns.contains { code.range(of: $0, options: .regularExpression) != nil }
 }
 
+/// The iPhone and iPad build holds no code that starts a program (contract 22, section 3): what
+/// the shared client or the phone's own sources start with `Process` sits in a file that exists
+/// on macOS alone.
 @Test func nothingThatStartsAProgramReachesTheIPhoneAndIPadBuild() throws {
   let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

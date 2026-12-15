@@ -116,14 +116,15 @@ public final class MachineRegistry {
     return handle
   }
 
-  /// Forgets a machine: its connection ends, and so does everything kept for it.
+  /// Forgets a machine: its connection ends, and so does everything kept for it. The file is
+  /// written first, so a write that fails leaves the machine where it was.
   public func remove(_ id: String) throws {
     guard let index = handles.firstIndex(where: { $0.id == id }) else { return }
+    try persist(without: id)
     handles[index].client.stop()
     handles.remove(at: index)
     identities.remove(.machine(id))
     if selection == .machine(id) { selection = .local }
-    try persist()
   }
 
   /// The person confirms that the engine which answered is the machine (`machineEngineChanged`):
@@ -175,5 +176,7 @@ public final class MachineRegistry {
     return .admitted
   }
 
-  private func persist() throws { try store?.save(handles.map(\.machine) + unreachable) }
+  private func persist(without id: String? = nil) throws {
+    try store?.save(handles.filter { $0.id != id }.map(\.machine) + unreachable)
+  }
 }
