@@ -82,11 +82,6 @@ pub trait HoverFill: StatefulInteractiveElement + Styled + Sized {
 
 impl<T: StatefulInteractiveElement + Styled> HoverFill for T {}
 
-/// The color of the window behind its panes: the role that is deeper than a pane's `face`.
-pub fn window_color(palette: &Palette) -> u32 {
-    palette.well
-}
-
 /// A block of window text: Nunito at `weight` and `size` points.
 pub fn chrome_text(weight: FontWeight, size: f32) -> Div {
     div().chrome().font_weight(weight).text_size(px(size))
@@ -572,7 +567,7 @@ pub fn fade_frame(scroller: gpui::Stateful<Div>, handle: &ScrollHandle, palette:
         .flex_1()
         .min_w_0()
         .child(scroller)
-        .children(edge_fades(handle, palette))
+        .children(edge_fades(handle, palette.canvas))
 }
 
 /// What a scroller inside a pane does with the wheel. The stage scrolls too when the window is
@@ -653,15 +648,16 @@ pub fn hidden_above_below(handle: &ScrollHandle) -> (bool, bool) {
     (offset < -FADE_THRESHOLD, hidden_below > FADE_THRESHOLD)
 }
 
-/// A fade of the canvas color over each end of a scroller that hides more, so that a clipped
+/// A fade of the `ground` color (the canvas inside a pane, the window outside) over each end of a
+/// scroller that hides more, so that a clipped
 /// control, or a pane cut off by the window, reads as scrollable: at the left and right ends of a
 /// sideways scroller, and above and below one that moves down too. Place the result inside the
 /// `relative` parent of the scroller, after it. The handle is the scroller's own `track_scroll`
 /// handle.
-pub fn edge_fades(handle: &ScrollHandle, palette: &Palette) -> Vec<AnyElement> {
+pub fn edge_fades(handle: &ScrollHandle, ground: u32) -> Vec<AnyElement> {
     let (left, right) = hidden_ends(handle);
     let (above, below) = hidden_above_below(handle);
-    let solid: Hsla = rgb(window_color(palette)).into();
+    let solid: Hsla = rgb(ground).into();
     let clear = Hsla { a: 0.0, ..solid };
     let fade = |angle: f32, from: Hsla, to: Hsla| {
         div().absolute().bg(linear_gradient(

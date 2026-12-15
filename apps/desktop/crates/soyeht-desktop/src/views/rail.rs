@@ -165,7 +165,7 @@ fn corner_dot(palette: &Palette) -> Div {
 /// window, and on the hover color under the pointer.
 fn rail_slot(key: SharedString, selected: bool, palette: &Palette) -> Stateful<Div> {
     let slot = if selected {
-        neo::raised(palette, radius::CONTROL, elevation::TOGGLE)
+        neo::raised(palette, radius::CONTROL, elevation::RAIL)
     } else {
         div().rounded(px(radius::CONTROL))
     };

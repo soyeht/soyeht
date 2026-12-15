@@ -27,6 +27,7 @@ class DesignTokensTest {
             assertEquals(argb(source.getString("ink")), palette.ink)
             assertEquals(argb(source.getString("accent")), palette.accent)
             assertEquals(argb(source.getString("well")), palette.well)
+            assertEquals(argb(source.getString("window")), palette.window)
             assertEquals(16, palette.ansi.size)
             assertEquals(source.getString("displayName"), palette.displayName)
         }
