@@ -3,7 +3,9 @@
 //! and nowhere else, so a view never types one.
 
 use crate::timestamp;
-use soyeht_protocol::{EngineReachability, EngineReachabilityReason};
+use soyeht_protocol::{
+    DeviceKind, EngineReachability, EngineReachabilityReason, client_policy as policy,
+};
 
 /// The entry that starts a pairing, and the title of its sheet.
 pub const PAIR_BUTTON: &str = "Pair a phone";
@@ -111,9 +113,34 @@ pub fn panes_left_open(count: usize) -> Option<String> {
 pub const PANES_NOT_LISTED: &str =
     "The device was revoked, but its panes could not be listed to close them.";
 
-/// The question a request puts to the person.
-pub fn allow_question(device_name: &str) -> String {
-    format!("Allow \u{201C}{device_name}\u{201D}?")
+/// What a device says it is, in the words of the clients (`x-clientPolicy`); none for a device that
+/// says nothing or a kind this build does not know.
+pub fn kind_word(kind: Option<&DeviceKind>) -> Option<&'static str> {
+    match kind? {
+        DeviceKind::Phone => Some(policy::DEVICE_KIND_PHONE),
+        DeviceKind::Tablet => Some(policy::DEVICE_KIND_TABLET),
+        DeviceKind::Computer => Some(policy::DEVICE_KIND_COMPUTER),
+        _ => None,
+    }
+}
+
+/// What an allowed device can do, said on the question (a paired device is a full remote control).
+pub const FULL_CONTROL: &str = policy::PAIRING_FULL_CONTROL;
+
+/// A line of the list of devices with what the device says it is in front of it.
+pub fn with_kind(kind: Option<&DeviceKind>, note: String) -> String {
+    match kind_word(kind) {
+        Some(word) => format!("{word} \u{b7} {note}"),
+        None => note,
+    }
+}
+
+/// The question a request puts to the person: who is asking, and what it says it is.
+pub fn allow_question(device_name: &str, kind: Option<&DeviceKind>) -> String {
+    match kind_word(kind) {
+        Some(word) => format!("Allow access for the {word} \u{201C}{device_name}\u{201D}?"),
+        None => format!("Allow \u{201C}{device_name}\u{201D}?"),
+    }
 }
 
 /// The time a window has left, as `9:42`.

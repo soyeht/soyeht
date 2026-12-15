@@ -78,15 +78,19 @@ public struct AvatarPaneStage: View {
   let style: AgentConversationStyle
   let background: Color
   let visible: Bool
+  let bodyHeight: CGFloat?
 
+  /// `bodyHeight` is the height of the pane's body, when the host knows it: a short pane shrinks
+  /// the stage so the conversation keeps its room (`AvatarPaneRule.stageHeight`).
   public init(
     session: AvatarPaneSession, style: AgentConversationStyle, background: Color,
-    visible: Bool = true
+    visible: Bool = true, bodyHeight: CGFloat? = nil
   ) {
     self.session = session
     self.style = style
     self.background = background
     self.visible = visible
+    self.bodyHeight = bodyHeight
   }
 
   public var body: some View {
@@ -99,7 +103,7 @@ public struct AvatarPaneStage: View {
       }
     }
     .frame(maxWidth: .infinity)
-    .frame(height: DesignTokens.Layout.avatarStageHeight)
+    .frame(height: AvatarPaneRule.stageHeight(bodyHeight: bodyHeight))
     .background(background)
     .contentShape(Rectangle())
     .onTapGesture { session.interrupt() }

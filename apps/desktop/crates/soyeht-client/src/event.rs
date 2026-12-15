@@ -19,6 +19,9 @@ pub enum Event {
     /// A route to a machine ended, and why (contract 22, section 4.5). It comes before the
     /// `Disconnected` of the same end.
     RouteEnded(crate::machines::RouteEnd),
+    /// A connection was closed, with nothing said to the engine, because of which engine answered
+    /// (contract 22, section 3). It comes before the `Disconnected` of the same end.
+    Held(crate::machines::Held),
     /// No engine answered and the window is starting one (`autostart`).
     Starting,
     /// A notification the engine pushed after the snapshot.
