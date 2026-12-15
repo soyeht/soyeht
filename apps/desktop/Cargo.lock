@@ -5547,6 +5547,7 @@ dependencies = [
  "tungstenite",
  "unicode-segmentation",
  "unicode-width",
+ "url",
  "uuid",
  "vt100",
 ]

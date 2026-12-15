@@ -30,9 +30,8 @@ const STDERR_GRACE: Duration = Duration::from_secs(1);
 /// How long an `ssh` that closed its output is given to end, and how often that is looked at.
 const EXIT_WAIT: Duration = Duration::from_secs(2);
 const EXIT_POLL: Duration = Duration::from_millis(10);
-/// What a process on Windows needs so that a window does not open for it.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// How often a wait for the greeting looks at whether the application stopped the engine.
+const STOP_POLL: Duration = Duration::from_millis(50);
 
 /// How a route that did not come up ended: the reason, and the kind of the bridge's own log line
 /// when it wrote one.
@@ -97,18 +96,21 @@ impl Drop for Ssh {
 
 /// Starts `program` for `target`, waits for the bridge's greeting and returns the stream that
 /// follows it. A route that does not come up is told by its reason.
-pub fn connect(program: &Path, target: &Target) -> Result<(Link, Ssh), RouteEnd> {
+///
+/// `stop` ends it all: an `ssh` that is still dialling when the application stops the engine is
+/// ended at once, and not left to its own timeouts.
+pub fn connect(
+    program: &Path,
+    target: &Target,
+    stop: &Arc<AtomicBool>,
+) -> Result<(Link, Ssh), RouteEnd> {
     let mut command = Command::new(program);
     command
         .args(target.arguments())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    soyeht_platform::process::without_window(&mut command);
     let mut child = match soyeht_process::starting("ssh", || command.spawn()) {
         Ok(Ok(child)) => child,
         Ok(Err(error)) => return Err(not_started(&error)),
@@ -139,14 +141,32 @@ pub fn connect(program: &Path, target: &Target) -> Result<(Link, Ssh), RouteEnd>
         }
     };
     let close: Arc<dyn Fn() + Send + Sync> = Arc::new(close);
-    // No greeting within the time ends the route, whatever `ssh` is still doing.
+    // No greeting within the time, or the application stopping, ends the route, whatever `ssh` is
+    // still doing. That the client ended it is recorded: the status of a program that was killed
+    // says nothing on Windows.
     let (arrived, deadline) = mpsc::channel::<()>();
-    let watchdog = Arc::clone(&close);
+    let ended_by_client = Arc::new(AtomicBool::new(false));
+    let (watchdog, flag, stop) = (
+        Arc::clone(&close),
+        Arc::clone(&ended_by_client),
+        Arc::clone(stop),
+    );
     std::thread::spawn(move || {
-        if deadline.recv_timeout(Duration::from_millis(BRIDGE_GREETING_MS))
-            == Err(mpsc::RecvTimeoutError::Timeout)
-        {
-            watchdog();
+        let until = Instant::now() + Duration::from_millis(BRIDGE_GREETING_MS);
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match deadline.recv_timeout(left.min(STOP_POLL)) {
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if left > STOP_POLL && !stop.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    flag.store(true, Ordering::Release);
+                    watchdog();
+                    return;
+                }
+                // The greeting came, or the route ended without one.
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
         }
     });
     let greeting = read_greeting(&mut stdout);
@@ -165,10 +185,10 @@ pub fn connect(program: &Path, target: &Target) -> Result<(Link, Ssh), RouteEnd>
         Ok(Greeting::Version) => Err(RouteEnd::of(Reason::Version)),
         Ok(Greeting::NotSoyeht) => Err(RouteEnd::of(Reason::NotSoyeht)),
         // The stream ended before a greeting: `ssh` says why, by how it ended.
-        Ok(Greeting::Waiting) => Err(ended_without_greeting(&child, &errors)),
+        Ok(Greeting::Waiting) => Err(ended_without_greeting(&child, &errors, &ended_by_client)),
         Err(error) => {
             log::failure("desktop.ssh_read_failed", &error);
-            Err(ended_without_greeting(&child, &errors))
+            Err(ended_without_greeting(&child, &errors, &ended_by_client))
         }
     }
 }
@@ -247,7 +267,11 @@ struct Stderr {
 }
 
 /// The end of a route that never greeted: `ssh`'s own status and what it wrote.
-fn ended_without_greeting(child: &Mutex<Child>, errors: &Stderr) -> RouteEnd {
+fn ended_without_greeting(
+    child: &Mutex<Child>,
+    errors: &Stderr,
+    ended_by_client: &AtomicBool,
+) -> RouteEnd {
     let status = exit_status(&mut child.lock().unwrap_or_else(PoisonError::into_inner));
     // What a descendant of `ssh` still holds open is not waited for.
     // ignored: a timeout only means standard error was not finished, and what came is used.
@@ -258,6 +282,7 @@ fn ended_without_greeting(child: &Mutex<Child>, errors: &Stderr) -> RouteEnd {
         greeted: false,
         spawned: true,
         status,
+        ended_by_client: ended_by_client.load(Ordering::Acquire),
         stderr: &text,
     };
     RouteEnd {

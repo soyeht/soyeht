@@ -9,9 +9,10 @@ the wire fields (it names its machine, answers about the logout, and keeps the k
 the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`), the `wake` rule (`Engine::wake`), the check of which engine answered
-before anything is said to it, and the set of engines of a session (`machines::Set`: the local engine,
-the saved machines kept in a file only the account reads, one handle each, `web_host` on the local
-one only) and the refusal of `web.command` on a connection that hosts no web view (section 7).
+before anything is said to it, and the set of engines of a session (`machines::Set`: the local
+engine, the saved machines kept in a file only the account reads, one handle each, `web_host` on
+the local one only; removing a paired machine first revokes this computer's device there) and the
+refusal of `web.command` on a connection that hosts no web view (section 7).
 Nothing else of this contract is built yet; each section says which slice builds
 it, and section 9 lists the slices.
 
@@ -355,13 +356,25 @@ person's code on Linux, ADR 0164).
 | revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
 | version | `protocol_version_unsupported` | `machineVersion` | no |
 
+The client reports each of these as the end of the route, with the reasons of `ssh-route.json` and
+these: `no_tailnet`, `not_paired_engine` and `revoked`. What ends a connection, and the reason it
+gets, are the cases of `contracts/vectors/paired-route.json`; the no-tailnet case is a failed dial
+to a tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) when the way to it from this computer
+starts from none (a datagram socket connected to the address says which address that is, and sends
+nothing). A saved access that cannot check the engine, and an engine that says the access is for
+another engine, are `revoked`: the person pairs again.
+
 A pairing that is refused shows the reason the engine gave (`expired`, `consumed`, `bad_proof`,
 `denied`, `revoked`, or the refusal in words of an engine that asks for the person's code).
 
 **Removing a paired machine.** The client asks the engine to revoke its own device (`device.revoke`
-with its own id, which a device may do), then deletes the credential and the saved machine. When
-the machine cannot be reached, it deletes both all the same and says that this computer stays in
-that machine's list of devices until it is revoked there (`machineRemoveStillListed`).
+with its own id, which a device may do), then deletes the credential and the saved machine. The
+engine answers, and closes the device's connection after the answer. A client whose connection ended
+after it wrote the request dials once more: a refusal of its `hello` as `unauthorized` is the
+revocation done, and only a failure that leaves the device there (no engine to reach, or an error
+answer) counts as the machine staying listed. When the machine cannot be reached, it deletes both
+all the same and says that this computer stays in that machine's list of devices until it is revoked
+there (`machineRemoveStillListed`).
 
 **On an engine that asks for the person's code** (Linux, ADR 0164), two rules of that decision reach
 a computer, and the client says them where they bite:
@@ -451,6 +464,12 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 5. **An address of the machine's own is not the client's.** A link to `localhost` or a loopback
    address in a remote terminal or a remote agent's reply points at that machine. The client does
    not open it on its own computer; it says where the address is (`machineLocalAddress`).
+   The rule is `machines::remote_own_address`, and its cases are `contracts/vectors/own-address.json`,
+   which every client passes. The address is read the way a browser reads it (the WHATWG rules: short,
+   decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, `\` as `/`, the host after the last
+   `@`), and these hosts are the machine's own: `localhost` and `*.localhost`, `127.0.0.0/8`,
+   `0.0.0.0/8`, `169.254.0.0/16`, `::`, `::1`, `fe80::/10` and an IPv4 address of those carried in
+   IPv6. A tailnet address and any other address are another machine's.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
@@ -474,6 +493,17 @@ word alone the client does none of these:
 5. **Start, change or update the client.** The update of the app is the app's own (contract 15).
 6. **Choose a credential.** Which token or key the client presents is decided by the saved machine
    (section 3), never by an id or a name the other side sends.
+
+Where each is proved in the Rust client (`apps/desktop/crates/soyeht-client/tests/`): 1 by
+`ssh_route.rs` (and the paired route's own hello carries no `web_host`); a web pane command that the
+person gives a remote machine is refused with `machineNoWebPane` before it is sent, and a refusal for
+the role (`forbidden_role`) of a decision that is the signed app's (trusting a folder, pairing or
+revoking a device) is shown as `machineSignedAppOnly`, and any other role refusal keeps the engine's
+words, both in `remote_refusals.rs`; the
+avatar packages of this computer are kept for the local engine only (`remote_refusals.rs`: a remote
+engine's list of avatars cannot prune them); 2 for an address of the machine's own by
+`own-address.json`; 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+`hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine
 keeps what it keeps per local client (the focused workspace and pane) in the scope it gives every

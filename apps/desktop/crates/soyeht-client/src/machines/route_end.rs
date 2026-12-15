@@ -50,6 +50,15 @@ pub enum Reason {
     /// The other end is a later version.
     Version,
     NotSoyeht,
+    /// This computer has no tailnet address: the paired machine is dialled again when one comes
+    /// back (contract 22, section 5).
+    NoTailnet,
+    /// The engine that answered is not the one the pairing named: dialled again, and only the
+    /// paired engine's own refusal stops the route.
+    NotPairedEngine,
+    /// The paired engine refuses this computer's access, or this computer's saved access cannot
+    /// check it: the person pairs again.
+    Revoked,
 }
 
 impl Reason {
@@ -67,11 +76,15 @@ impl Reason {
         name
     }
 
-    /// Whether a timer dials again: only a lost line is. Every other reason waits for the
-    /// person, who sees it with a "Try again" action, so that a machine whose services are not
-    /// registered is asked to start them once and not at every wait.
+    /// Whether a timer dials again: a lost line is, and so is a paired route that waits for an
+    /// address or an engine. Every other reason waits for the person, who sees it with a "Try
+    /// again" action, so that a machine whose services are not registered is asked to start them
+    /// once and not at every wait.
     pub fn retried_by_timer(self) -> bool {
-        matches!(self, Self::Ended | Self::Unreachable)
+        matches!(
+            self,
+            Self::Ended | Self::Unreachable | Self::NoTailnet | Self::NotPairedEngine
+        )
     }
 
     /// The words the person sees (`x-clientPolicy`). A route that ended is shown as the machine
@@ -89,6 +102,9 @@ impl Reason {
             Self::Failed => policy::MACHINE_FAILED,
             Self::Version => policy::MACHINE_VERSION,
             Self::NotSoyeht => policy::MACHINE_NOT_SOYEHT,
+            Self::NoTailnet => policy::MACHINE_NO_TAILNET,
+            Self::NotPairedEngine => policy::MACHINE_NOT_PAIRED_ENGINE,
+            Self::Revoked => policy::MACHINE_REVOKED,
         }
     }
 }
@@ -100,8 +116,12 @@ pub struct Exit<'a> {
     pub greeted: bool,
     /// `ssh` started at all.
     pub spawned: bool,
-    /// Its status, or none when the client ended it (a signal).
+    /// Its status, or none when a signal ended it.
     pub status: Option<i32>,
+    /// The client ended it (no greeting in time, or the application stopped): the status of a
+    /// program that was killed is a signal on Unix and an ordinary code on Windows, so it is not
+    /// read.
+    pub ended_by_client: bool,
     /// What it wrote to standard error before the greeting, up to `bridgeStderrBytes`.
     pub stderr: &'a str,
 }
@@ -114,6 +134,9 @@ impl Exit<'_> {
         }
         if self.greeted {
             return Reason::Ended;
+        }
+        if self.ended_by_client {
+            return Reason::Unreachable;
         }
         match self.status {
             Some(127 | 126) => Reason::NotInstalled,
@@ -144,4 +167,22 @@ impl Exit<'_> {
                 .flatten()
         })
     }
+}
+
+/// The names of the reasons in `all` that a timer dials again, in order, as the vectors list them.
+#[cfg(test)]
+pub(crate) fn retried_names(all: &[Reason]) -> Vec<String> {
+    sorted(
+        all.iter()
+            .filter(|reason| reason.retried_by_timer())
+            .map(|reason| reason.name())
+            .collect(),
+    )
+}
+
+/// `names`, in order.
+#[cfg(test)]
+pub(crate) fn sorted(mut names: Vec<String>) -> Vec<String> {
+    names.sort_unstable();
+    names
 }

@@ -4,8 +4,7 @@
 
 use crate::workbench::Workbench;
 use gpui::Context;
-use soyeht_client::{machines::is_local_address, state::problem::kind};
-use soyeht_protocol::client_policy::MACHINE_LOCAL_ADDRESS;
+use soyeht_client::{machines::remote_own_address, state::problem::kind};
 
 /// Says that what was asked cannot be done on the machine in view (`text` is one of the contract's
 /// words, or the plain statement of a limit), and does nothing.
@@ -32,9 +31,8 @@ pub(crate) fn refused_on_remote(
 /// Opens an address in the system browser, unless it is the remote machine's own (a link to
 /// `localhost` in its terminal points at it, not at this computer).
 pub(crate) fn open_address(window: &mut Workbench, address: &str, cx: &mut Context<Workbench>) {
-    if !window.machines.in_view_is_local() && is_local_address(address) {
-        refuse(window, MACHINE_LOCAL_ADDRESS, cx);
-    } else {
-        cx.open_url(address);
+    match remote_own_address(address).filter(|_| !window.machines.in_view_is_local()) {
+        Some(words) => refuse(window, words, cx),
+        None => cx.open_url(address),
     }
 }

@@ -10,8 +10,7 @@ use gpui::{
     InteractiveText, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
     RenderOnce, SharedString, Styled, StyledText, TextLayout, WeakEntity, Window, canvas, div, rgb,
 };
-use soyeht_client::{machines::is_local_address, text_input::block::BlockSelection};
-use soyeht_protocol::client_policy::MACHINE_LOCAL_ADDRESS;
+use soyeht_client::{machines::remote_own_address, text_input::block::BlockSelection};
 use std::ops::Range;
 
 /// The window's selection in transcript text.
@@ -43,15 +42,15 @@ pub(super) fn note_machine_in_view(window: &Workbench, cx: &mut Context<Workbenc
 fn open_address(address: &str, cx: &mut App) {
     let refused = cx
         .try_global::<RemoteView>()
-        .filter(|view| view.remote && is_local_address(address))
-        .map(|view| view.window.clone());
-    let Some(window) = refused else {
+        .filter(|view| view.remote)
+        .and_then(|view| Some((view.window.clone(), remote_own_address(address)?)));
+    let Some((window, words)) = refused else {
         cx.open_url(address);
         return;
     };
     // The window closed: there is nobody to tell.
     let Ok(()) = window.update(cx, |this, cx| {
-        crate::workbench::machines::limits::refuse(this, MACHINE_LOCAL_ADDRESS, cx)
+        crate::workbench::machines::limits::refuse(this, words, cx)
     }) else {
         return;
     };

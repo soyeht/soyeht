@@ -4,8 +4,11 @@
 mod gate;
 mod greeting;
 mod names;
+mod own_address;
+mod paired;
 mod presence;
 mod registry;
+mod revoke;
 mod route_end;
 mod saved;
 mod set;
@@ -15,11 +18,13 @@ mod wake;
 
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
-pub use names::{is_local_address, linger_command, scrub};
+pub use names::{linger_command, scrub};
+pub use own_address::remote_own_address;
+pub(crate) use paired::{dial_failed, reason as paired_reason};
 pub use presence::{Linger, Named, Presence, Status};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
-pub use set::{Machine, Set};
+pub use set::{Machine, Removal, Set};
 pub use ssh::{RouteEnd, Ssh, connect, program};
 pub use target::Target;
 pub use wake::Clock;

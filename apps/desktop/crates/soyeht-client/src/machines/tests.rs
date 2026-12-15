@@ -97,6 +97,7 @@ fn every_end_of_a_route_has_the_reason_of_the_vector() {
             status: case["status"]
                 .as_i64()
                 .map(|status| i32::try_from(status).unwrap()),
+            ended_by_client: false,
             stderr,
         };
         assert_eq!(exit.reason().name(), case["reason"], "{case}");
@@ -122,16 +123,25 @@ fn the_reasons_and_the_ones_a_timer_dials_again_are_the_vectors() {
     ];
     let names: Vec<String> = all.iter().map(|reason| reason.name()).collect();
     assert_eq!(names, strings(&file["reasons"]));
-    let mut retried: Vec<String> = all
-        .iter()
-        .filter(|reason| reason.retried_by_timer())
-        .map(|reason| reason.name())
-        .collect();
-    retried.sort_unstable();
-    let mut wanted = strings(&file["retried"]);
-    wanted.sort_unstable();
+    let retried = route_end::retried_names(&all);
+    let wanted = route_end::sorted(strings(&file["retried"]));
     assert_eq!(retried, wanted);
     assert!(all.iter().all(|reason| !reason.text().is_empty()));
+}
+
+#[test]
+fn an_end_the_client_made_is_unreachable_whatever_status_the_system_gives_a_killed_program() {
+    // Windows ends a killed program with an ordinary code: the client's own record decides.
+    for status in [Some(1), Some(255), Some(0), None] {
+        let exit = Exit {
+            greeted: false,
+            spawned: true,
+            status,
+            ended_by_client: true,
+            stderr: "",
+        };
+        assert_eq!(exit.reason(), Reason::Unreachable, "{status:?}");
+    }
 }
 
 #[test]
@@ -140,6 +150,7 @@ fn a_failure_of_the_bridge_names_its_kind() {
         greeted: false,
         spawned: true,
         status: Some(1),
+        ended_by_client: false,
         stderr,
     };
     let line = "{\"event\":\"cli.connect_failed\",\"kind\":\"data_directory\"}";
@@ -152,7 +163,7 @@ fn a_failure_of_the_bridge_names_its_kind() {
 #[cfg(unix)]
 mod fake_ssh {
     use super::*;
-    use std::{io::Read, io::Write, os::unix::fs::PermissionsExt, path::PathBuf};
+    use std::{io::Read, io::Write, os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc};
 
     pub(super) fn program(name: &str, body: &str) -> (PathBuf, PathBuf) {
         let directory =
@@ -178,7 +189,7 @@ mod fake_ssh {
             "stream",
             "printf 'Last login: Mon\\n\\nsoyeht-connect 1\\nFRAMES'; exec cat",
         );
-        let (mut link, ssh) = connect(&path, &target()).unwrap();
+        let (mut link, ssh) = connect(&path, &target(), &Arc::default()).unwrap();
         let mut read = vec![0; 6];
         link.reader.read_exact(&mut read).unwrap();
         assert_eq!(read, b"FRAMES");
@@ -200,7 +211,7 @@ mod fake_ssh {
             "arguments",
             "printf '%s\\n' \"$@\" > \"$0.arguments\"; printf 'soyeht-connect 1\\n'; exec cat",
         );
-        let (link, ssh) = connect(&path, &target()).unwrap();
+        let (link, ssh) = connect(&path, &target(), &Arc::default()).unwrap();
         let written = std::fs::read_to_string(directory.join("ssh.arguments")).unwrap();
         assert_eq!(
             written.lines().collect::<Vec<_>>(),
@@ -264,7 +275,7 @@ mod fake_ssh {
         ];
         for (index, (body, reason, kind)) in cases.iter().enumerate() {
             let (path, directory) = program(&format!("ends{index}"), body);
-            let Err(end) = connect(&path, &target()) else {
+            let Err(end) = connect(&path, &target(), &Arc::default()) else {
                 panic!("{body} did not end");
             };
             assert_eq!(end.reason, *reason, "{body}");
@@ -276,7 +287,7 @@ mod fake_ssh {
     #[test]
     fn a_program_that_cannot_start_is_ssh_unusable() {
         let missing = std::env::temp_dir().join("soyeht-no-such-ssh");
-        let Err(end) = connect(&missing, &target()) else {
+        let Err(end) = connect(&missing, &target(), &Arc::default()) else {
             panic!("a missing program started");
         };
         assert_eq!(end.reason, Reason::SshUnusable);
