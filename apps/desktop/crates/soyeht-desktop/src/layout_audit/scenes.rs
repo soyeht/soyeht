@@ -147,7 +147,9 @@ pub(super) fn all() -> Vec<Scene> {
             ));
         }
     }
-    // The cinema workspace holds terminals and an agent; the CI workspace two agents.
+    // The cinema workspace holds terminals and an agent (a fourth pane is scrolled out of the
+    // window); the CI workspace two agents; the editor
+    // workspace two editors.
     for count in 2..=4 {
         scenes.push(
             Scene::new(
@@ -156,9 +158,14 @@ pub(super) fn all() -> Vec<Scene> {
                 "ws-cinema",
             )
             .stacked(count)
-            .with_bodies(1),
+            .with_bodies(count.min(3)),
         );
     }
+    scenes.push(
+        Scene::new("2 stacked editors", false, "ws-editor")
+            .stacked(2)
+            .with_bodies(1),
+    );
     scenes.push(
         Scene::new("2 stacked agents", false, "ws-ci")
             .stacked(2)
@@ -252,8 +259,19 @@ pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
     Ok(frame)
 }
 
-/// Puts up to `count` of the workspace's panes in one column.
+/// Keeps up to `count` of the workspace's panes, in one column (the layout adds a pane it does
+/// not name, so the others must go).
 fn stack(fixture: &mut Value, workspace: &str, count: usize) {
+    let mut kept = 0;
+    if let Some(all) = fixture["panes"].as_array_mut() {
+        all.retain(|pane| {
+            if pane["workspaceId"] != workspace {
+                return true;
+            }
+            kept += 1;
+            kept <= count
+        });
+    }
     let panes: Vec<Value> = fixture["panes"]
         .as_array()
         .map(|panes| {

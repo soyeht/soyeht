@@ -80,7 +80,7 @@ impl Render {
 
     /// What the workbench says each pane was given, for a workspace laid out as one row or one
     /// column of panes: the slot of the pane (the shell the frame painted for it, found in the
-    /// order of the layout) and the box of its transcript. Nothing for another arrangement.
+    /// order of the layout) and the box of its body (transcript, screen or text). Nothing for another arrangement.
     fn panes(&mut self, shells: &[Rect]) -> Result<Vec<Pane>, String> {
         let layout = self
             .handle
@@ -104,11 +104,18 @@ impl Render {
                         (matches!(split.axis, Axis::Vertical), ids?)
                     }
                 };
+                // Each kind of pane keeps where its body was laid out: an agent its transcript's
+                // scroll, a terminal its screen, an editor its text.
                 let bodies: Vec<Option<Rect>> = ids
                     .iter()
                     .map(|id| {
-                        let (handle, _) = workbench.panes.get(id)?.transcript.as_ref()?;
-                        let at = handle.bounds();
+                        let ui = workbench.panes.get(id)?;
+                        let at = match (&ui.transcript, &ui.terminal.geometry, &ui.editor.bounds) {
+                            (Some((handle, _)), _, _) => handle.bounds(),
+                            (None, Some((bounds, _)), _) => *bounds,
+                            (None, None, Some(bounds)) => *bounds,
+                            (None, None, None) => return None,
+                        };
                         Some(Rect {
                             x: f32::from(at.origin.x),
                             y: f32::from(at.origin.y),
