@@ -2,6 +2,7 @@ use super::{package_runner, registry, responses, state::Phase};
 use crate::{
     core::Core,
     errors::{self, Result},
+    model,
     ports::StorePort,
     streak::KeyedStreaks,
 };
@@ -9,8 +10,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_platform::log::{self, Failure as _, Line};
 use soyeht_protocol::{
-    HarnessEnvironmentIssue, HarnessInfo, HarnessSetupReason, HarnessSetupState, HarnessSource,
-    ModelInfo, ModelListSource, ModelRefusal, Role, limits, method,
+    HarnessEnvironmentIssue, HarnessInfo, HarnessListParams, HarnessSetupReason, HarnessSetupState,
+    HarnessSource, ModelInfo, ModelListSource, ModelRefusal, Role, limits, method,
 };
 use soyeht_store::agents::AgentModelRefusal;
 use soyeht_store::agents::HarnessReadiness;
@@ -452,7 +453,11 @@ impl Core {
             .get(connection)
             .and_then(|client| client.actor.as_ref())
             .is_some_and(|actor| actor.role == Role::Chief);
-        if chief && method == method::HARNESS_LIST && params["rescan"].as_bool() == Some(true) {
+        if !chief || method != method::HARNESS_LIST {
+            return Ok(());
+        }
+        let list: HarnessListParams = model::typed_params(params)?;
+        if list.rescan == Some(true) {
             return Err(errors::forbidden_role(
                 "A chief does not rescan the computer; harness.list answers from the last scan",
             ));
