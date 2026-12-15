@@ -28,8 +28,10 @@ extension EnvironmentValues {
 extension View {
   /// Tells the pane shells below this view the size of the card the layout gave their pane. A
   /// shell takes exactly that size, whatever its content measures: a pane whose content asks for
-  /// more is cut at the card (`PaneShell`), and never grows past its slot onto a neighbour.
-  public func paneSlot(_ size: CGSize) -> some View {
+  /// more is cut at the card (`PaneShell`), and never grows past its slot onto a neighbour. The
+  /// value is inherited by everything below, a sheet or a popover too: content presented from a
+  /// pane that draws a shell of its own must pass `nil` to leave the slot.
+  public func paneSlot(_ size: CGSize?) -> some View {
     environment(\.paneSlotSize, size)
   }
 }

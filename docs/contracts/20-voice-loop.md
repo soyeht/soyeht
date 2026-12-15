@@ -453,7 +453,7 @@ the window must do (`Step`: follow the pane, send words, cancel the turn).
   sees the turn begin, the oldest turn the person said is the one taken.
 - `contracts/vectors/avatar-pane.json` also holds `reread` (a pane read again), `mode` (voice, reading aloud and the stage shown against the
   mode of the loop) and `caption` (the line under the stage).
-- The strip is the stage (`layout.avatarStageHeight`, which both clients shrink down to `layout.avatarStageCollapsedHeight` in a short pane so the conversation keeps the room the agent floor measures: the Apple clients by `AvatarPaneRule.stageHeight`, the Windows and Linux app by flex shrink; ADR 0184) over a line with the avatar's state and, when there is
+- The strip is the stage (`layout.avatarStageHeight`, which the Apple clients shrink down to `layout.avatarStageCollapsedHeight` in a short pane so the conversation keeps the room the agent floor measures) over a line with the avatar's state and, when there is
   a loop, the two buttons. The conversation is the agent pane's own below it. Whether the avatar reads
   its replies aloud is a preference of the workspace on this device (`read_aloud` of the device's own
   preferences file). The stage is shown while the workspace is selected, and a pane that wants its

@@ -1,4 +1,4 @@
-# ADR 0184: A pane card is the size of its slot, and a floor is measured against its view
+# ADR 0190: A pane card is the size of its slot, and a floor is measured against its view
 
 - Status: accepted
 - Date: 2026-12-15
@@ -30,19 +30,26 @@ pane whose view can ask for more than its floor draws past its slot.
 1. **A card is the size of its slot, always.** The grid tells the pane shells the size of the slot
    (`paneSlot`); `PaneShell` takes exactly that size, whatever its content measures, and clips the
    content to it. No pane draws outside its frame, for any kind and any state. On the Windows and
-   Linux client the card shell clips its content (`overflow_hidden`) for the same reason.
+   Linux client the card shell clips its content (`overflow_hidden`) for the same reason; its
+   avatar strip and conversation are not changed here.
 2. **A floor is measured against its view.** A body that is a shared view is built once, for the
-   hosts and for the tests (`AgentPaneColumn`), and `PaneContentFloorTests` lays it out in the
-   states that change what it asks for (the task row, the avatar's stage at every height from the
-   floor up, a long draft, a request for permission) and asserts it needs no more than the floor
-   leaves. A floor that the view outgrows fails a test instead of a person's window.
-3. **What gives way is defined.** In a pane too short for its rows: the avatar's stage shrinks
-   first, down to `layout.avatarStageCollapsedHeight` (`AvatarPaneRule.stageHeight`; the Windows
-   and Linux client shrinks the strip by flex, to the same minimum); the rows that wait for the
-   person (a request, a question, a sign-in) scroll in the room the composer leaves
-   (`AgentConversationLayout`); the transcript takes what is left; and the composer is never
-   pushed out. When the floors of the panes do not fit the window, the layout does what it did
-   before: it stacks them differently, then in tabs, then scrolls (`PaneLayoutFit`).
+   hosts and for the tests (`AgentPaneColumn`), and `PaneContentFloorTests` lays it out at the
+   floor in every combination of the states that change what it asks for (the task row, the
+   banner, the avatar, a request for permission, a long draft) and reads where its parts are on
+   screen: the send button and a request's Allow and Deny must be whole inside the pane, not
+   merely "need no more than the floor". A floor that the view outgrows fails a test instead of a
+   person's window.
+3. **What gives way is defined, and the numbers have one source.** The column of the agent pane
+   is a layout (`AgentPaneLayout`) that asks each row for its height and its minimum, and
+   `AgentPaneFit` decides: the conversation keeps the composer, the rows under it and
+   `AgentConversationLayout.waitingMinimum` for the rows that wait (a request, a question, a
+   sign-in, which scroll to their end, so the buttons show); the stage shrinks from its full
+   height to `layout.avatarStageCollapsedHeight` before the transcript is squeezed below its
+   comfortable height; then, short of room, rows are given up whole, not cut: the stage, the
+   avatar's controls, the task row, the banner, in that order. The numbers are the tokens and the
+   rows' own heights; the floor's fixtures stay what they are and the test compares them with the
+   view. When the floors of the panes do not fit the window, the layout does what it did before:
+   it stacks them differently, then in tabs, then scrolls (`PaneLayoutFit`).
 4. **The layout's side is a vector.** `columnSpans` in `pane-layout.json` fixes where panes
    stacked in a column sit (each at its floor, a whole gap below the one above); the Mac and the
    Windows and Linux client pass it, and `PaneLayoutSeparationTests` checks, for ten mixes of pane
@@ -57,5 +64,7 @@ pane whose view can ask for more than its floor draws past its slot.
   program, which no package test lays out. They are contained by decision 1; whether each asks for
   more than its floor in each state is open (see the audit in the pull request that made this
   decision, and the follow-ups it lists).
-- The agent pane's body changed from a stack to a layout (`AgentConversationLayout`); the keyboard,
-  the focus and the drop target of the conversation did not change.
+- The agent pane's body changed from a stack to two layouts (`AgentPaneLayout` and
+  `AgentConversationLayout`); the keyboard, the focus and the drop target of the conversation did
+  not change. A pane at its floor with a long draft, a banner and a request shows only the
+  composer and the request: the picture and the task row come back when the pane is taller.

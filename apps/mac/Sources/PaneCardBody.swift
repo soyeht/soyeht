@@ -39,9 +39,7 @@ struct PaneCardBody: View {
           stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")
         }
       },
-      stage: { session, bodyHeight in
-        MacAvatarStage(session: session, isVisible: isVisible, bodyHeight: bodyHeight)
-      },
+      stage: { session in MacAvatarStage(session: session, isVisible: isVisible) },
       harnessControl: {
         if let agent = pane.agent {
           PaneHarnessControl(client: client, pane: pane, agent: agent)

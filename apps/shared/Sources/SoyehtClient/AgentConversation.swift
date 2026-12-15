@@ -291,6 +291,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
           }
         }
       }
+      // Short, the rows show their end: a request's buttons are under its text.
+      .defaultScrollAnchor(.bottom)
     } else {
       Color.clear.frame(height: 0)
     }

@@ -3,12 +3,15 @@
   import Testing
 
   @testable import SoyehtClient
+  @testable import SoyehtTheme
   @testable import SoyehtVoice
 
   /// The floor of a pane kind is what the layout believes the pane needs; the view is what it
   /// asks for. When the view asks for more than its floor, the layout gives it a slot too small
-  /// and the pane draws past it. These tests measure the real view against the floor, for the
-  /// states of the pane that change what it asks for.
+  /// and the pane draws past it. These tests lay the real view out at its floor, in the states
+  /// that change what it asks for, and read where its parts are: the composer's send button and
+  /// a request's buttons must be inside the pane and whole, not merely "needed no more than the
+  /// floor".
   ///
   /// The agent pane is the one kind whose body is a shared view, so it is measured here; the
   /// other kinds' bodies belong to the Mac program, which no package test can lay out. For those
@@ -26,6 +29,51 @@
     static var bodyWidth: Double {
       paneWidth - 2 * PaneLayoutContentMetrics.paneCardInset
     }
+    /// Typed, so the send button is enabled and drawn in full.
+    nonisolated static let shortDraft = "hello"
+    nonisolated static let longDraft = (1...20).map { "line \($0)" }.joined(separator: "\n")
+
+    /// One state of the pane: which rows it has, and what is typed.
+    struct State: CustomStringConvertible {
+      var avatar = false
+      var taskRow = false
+      var banner = false
+      var permission = false
+      var draft = AgentColumnBench.shortDraft
+
+      var description: String {
+        "avatar \(avatar), task row \(taskRow), banner \(banner), request \(permission), "
+          + "draft of \(draft.split(separator: "\n").count) lines"
+      }
+
+      /// Every combination of the rows and of a short and a long draft.
+      static var all: [State] {
+        var states: [State] = []
+        for bits in 0..<32 {
+          states.append(
+            State(
+              avatar: bits & 1 != 0, taskRow: bits & 2 != 0, banner: bits & 4 != 0,
+              permission: bits & 8 != 0,
+              draft: bits & 16 != 0 ? AgentColumnBench.longDraft : AgentColumnBench.shortDraft))
+        }
+        return states
+      }
+    }
+
+    /// The palette of the app with an ink no other part of the pane uses: the send button and the
+    /// request's primary button are filled with it, so they are found by it in a rendering.
+    static let inkColor = (255, 0, 255)
+    static var palette: SoyehtThemePalette {
+      let p = SoyehtThemeColors.palette
+      return SoyehtThemePalette(
+        screen: p.screen, canvas: p.canvas, face: p.face, hover: p.hover, well: p.well,
+        ink: "#FF00FF", secondary: p.secondary, muted: p.muted, accent: p.accent,
+        onAccent: p.onAccent, shadowDark: p.shadowDark, shadowLight: p.shadowLight,
+        wellShadow: p.wellShadow, wellRim: p.wellRim, wellLip: p.wellLip,
+        selection: p.selection, agentPlates: p.agentPlates, ansi: p.ansi,
+        syntaxType: p.syntaxType, diffAdded: p.diffAdded,
+        presentationLetterbox: p.presentationLetterbox)
+    }
 
     static func session() -> AvatarPaneSession {
       AvatarPaneSession(
@@ -38,96 +86,168 @@
         })
     }
 
-    /// The height the agent's rows report when the body is `height` tall.
-    static func reportedHeight(
-      body height: Double, avatar: AvatarPaneSession?, taskRow: Bool, permission: Bool = false,
-      draft: String = "", idealHeight: Bool = false
-    ) -> Double {
+    /// The real column in `state`, with stand-ins of the Mac's task row and banner at the
+    /// heights the Mac draws them.
+    static func column(_ state: State, session: AvatarPaneSession) -> some View {
       let client = PaneInteriorFixture.client()
-      if !permission { client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil }
-      AgentPromptDrafts.shared.set(draft, for: PaneInteriorFixture.paneId)
-      defer { AgentPromptDrafts.shared.set("", for: PaneInteriorFixture.paneId) }
-      let style = AgentConversationStyle.pane(
-        SoyehtThemeColorSet(palette: SoyehtThemeColors.palette))
-      let column = AgentPaneColumn(
+      if !state.permission { client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil }
+      AgentPromptDrafts.shared.set(state.draft, for: PaneInteriorFixture.paneId)
+      let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: palette))
+      return AgentPaneColumn(
         client: client, pane: client.pane(PaneInteriorFixture.paneId)!, isVisible: true,
-        style: style, avatar: avatar, openAvatarSettings: {},
-        // The Mac's task row is a card of exactly this height.
+        style: style, avatar: state.avatar ? session : nil, openAvatarSettings: {},
         task: {
-          if taskRow { Color.clear.frame(height: PaneLayoutContentMetrics.agentTaskHeight) }
+          if state.taskRow {
+            Color.clear.frame(height: PaneLayoutContentMetrics.agentTaskHeight)
+              .accessibilityIdentifier("task-row")
+          }
         },
-        banner: { EmptyView() },
-        stage: { session, body in
-          AvatarPaneStage(session: session, style: style, background: .clear, bodyHeight: body)
+        banner: {
+          if state.banner {
+            Text("The agent ended")
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, PaneInteriorMetrics.cardPadding)
+              .padding(.vertical, PaneLayoutContentMetrics.terminalStateVerticalInset)
+              .accessibilityIdentifier("banner")
+          }
+        },
+        stage: { session in
+          AvatarPaneStage(session: session, style: style, background: .clear, shrinks: true)
         },
         harnessControl: { Text("Codex") })
-      let rows = AgentPaneRows(column: column, bodyHeight: CGFloat(height))
-      let size = PaneContentMeasure.reportedSize(
-        of: rows, proposed: CGSize(width: bodyWidth, height: height), unbounded: idealHeight)
-      return Double(size.height)
     }
-  }
 
-  @MainActor @Test(arguments: [false, true])
-  func anAgentPaneFitsItsFloorWhateverItsRowsAre(taskRow: Bool) {
-    let floor = AgentColumnBench.floorBodyHeight
-    let session = AgentColumnBench.session()
-    for (name, avatar) in [("plain", nil), ("avatar", session)] as [(String, AvatarPaneSession?)] {
-      let needed = AgentColumnBench.reportedHeight(
-        body: floor, avatar: avatar, taskRow: taskRow)
-      #expect(
-        needed <= floor, "\(name), task row \(taskRow): the rows need \(needed) of \(floor)")
+    /// The buttons filled with the ink (the send button, a request's primary button) when the
+    /// body is `height` tall.
+    static func buttons(_ state: State, body height: Double, session: AvatarPaneSession)
+      -> [CGRect]
+    {
+      defer { AgentPromptDrafts.shared.set("", for: PaneInteriorFixture.paneId) }
+      return PaneContentMeasure.blocks(
+        of: column(state, session: session),
+        size: CGSize(width: bodyWidth, height: height), color: inkColor,
+        minimum: CGSize(width: 24, height: 16))
     }
-  }
 
-  /// The avatar's stage gives way to the conversation as the pane gets shorter: at every height
-  /// from the floor up, the rows fit the body, and above the floor the stage is shown.
-  @MainActor @Test func anAvatarPaneFitsEveryBodyHeightFromItsFloorUp() {
-    let session = AgentColumnBench.session()
-    var height = AgentColumnBench.floorBodyHeight
-    while height <= 1000 {
-      for taskRow in [false, true] {
-        let needed = AgentColumnBench.reportedHeight(
-          body: height, avatar: session, taskRow: taskRow)
-        #expect(needed <= height, "body \(height), task row \(taskRow): rows need \(needed)")
+    /// The buttons a pane in `state` has when it has all the room it likes: what the pane at its
+    /// floor must still show, whole.
+    static func wholeButtons(_ state: State, session: AvatarPaneSession) -> [CGRect] {
+      var tall = State(permission: state.permission)
+      tall.draft = state.draft
+      return buttons(tall, body: 900, session: session)
+    }
+
+    /// Whether every button of `reference` is in `rects`, inside `body`, at its own size: a
+    /// button cut by a clip or a scroll view is found smaller.
+    static func containsAll(_ reference: [CGRect], in rects: [CGRect], body: CGSize) -> Bool {
+      let inside = rects.filter {
+        CGRect(origin: .zero, size: body).insetBy(dx: -1, dy: -1).contains($0)
       }
-      height += 23
+      return reference.allSatisfy { wanted in
+        inside.contains {
+          abs($0.width - wanted.width) < 2 && abs($0.height - wanted.height) < 2
+        }
+      }
     }
   }
 
-  /// A long draft makes the composer grow, but it scrolls inside its own bound: it never asks
-  /// for more than the floor leaves.
-  @MainActor @Test func aLongDraftDoesNotMakeTheRowsAskForMore() {
-    let floor = AgentColumnBench.floorBodyHeight
-    let draft = (1...20).map { "line \($0)" }.joined(separator: "\n")
-    let needed = AgentColumnBench.reportedHeight(
-      body: floor, avatar: nil, taskRow: true, draft: draft)
-    #expect(needed <= floor, "the rows need \(needed) of \(floor)")
-  }
-
-  /// A request that waits for the person is a row the agent needs to show whatever the pane's
-  /// size. It is as tall as it is, so a pane at its floor holds it by scrolling it in the room
-  /// the composer leaves: the composer is never pushed out, with the task row and the avatar too.
-  @MainActor @Test(arguments: [false, true])
-  func aPermissionRequestFitsTheFloorBesideEveryOtherRow(taskRow: Bool) {
-    let floor = AgentColumnBench.floorBodyHeight
+  /// At the floor of the agent pane, in every state the rows can be in, the person can still
+  /// send what they typed and answer a request that waits. Rows give way for that
+  /// (`AgentPaneFit`), and the test reads where the buttons are on screen.
+  @MainActor @Test(arguments: AgentColumnBench.State.all)
+  func anAgentPaneAtItsFloorShowsTheComposerAndTheButtonsOfARequest(
+    state: AgentColumnBench.State
+  ) {
     let session = AgentColumnBench.session()
-    for avatar in [nil, session] as [AvatarPaneSession?] {
-      let needed = AgentColumnBench.reportedHeight(
-        body: floor, avatar: avatar, taskRow: taskRow, permission: true)
+    let body = CGSize(
+      width: AgentColumnBench.bodyWidth, height: AgentColumnBench.floorBodyHeight)
+    let wanted = AgentColumnBench.wholeButtons(state, session: session)
+    // The send button, and the request's primary button when there is a request.
+    #expect(wanted.count == (state.permission ? 2 : 1), "reference buttons: \(wanted)")
+    let found = AgentColumnBench.buttons(state, body: body.height, session: session)
+    #expect(
+      AgentColumnBench.containsAll(wanted, in: found, body: body),
+      "a button is cut or outside the pane: \(state); wanted \(wanted), found \(found)")
+  }
+
+  /// The same at every height from the floor up, for the richest pane: the avatar, the task row
+  /// and the banner, with a request and a long draft.
+  @MainActor @Test func theButtonsStayInsideAtEveryBodyHeightFromTheFloorUp() {
+    let session = AgentColumnBench.session()
+    let state = AgentColumnBench.State(
+      avatar: true, taskRow: true, banner: true, permission: true,
+      draft: AgentColumnBench.longDraft)
+    let wanted = AgentColumnBench.wholeButtons(state, session: session)
+    var height = AgentColumnBench.floorBodyHeight
+    while height <= 800 {
+      let body = CGSize(width: AgentColumnBench.bodyWidth, height: height)
+      let found = AgentColumnBench.buttons(state, body: height, session: session)
       #expect(
-        needed <= floor,
-        "avatar \(avatar != nil), task row \(taskRow): the rows need \(needed) of \(floor)")
+        AgentColumnBench.containsAll(wanted, in: found, body: body),
+        "a button is cut or outside a body of \(height): found \(found)")
+      height += 37
     }
   }
 
-  /// Given room, the waiting row shows whole: the layout bounds it by the pane, not by a guess.
-  @MainActor @Test func aPermissionRequestTakesItsWholeHeightWhenThePaneHasRoom() {
-    let tall = 900.0
-    let plain = AgentColumnBench.reportedHeight(
-      body: tall, avatar: nil, taskRow: false, permission: false, idealHeight: true)
-    let waiting = AgentColumnBench.reportedHeight(
-      body: tall, avatar: nil, taskRow: false, permission: true, idealHeight: true)
-    #expect(waiting - plain > 100, "the request adds \(waiting - plain) to the conversation")
+  /// The rule that says what gives way, on plain heights.
+  @Suite struct AgentPaneFitTests {
+    private let spacing: CGFloat = 12
+    private let collapsed = CGFloat(DesignTokens.Layout.avatarStageCollapsedHeight)
+    private let full = CGFloat(DesignTokens.Layout.avatarStageHeight)
+
+    private func rows(task: Bool = true, banner: Bool = true, avatar: Bool = true)
+      -> [AgentPaneRow]
+    {
+      [
+        AgentPaneRow(slot: .task, ideal: task ? 34 : 0, minimum: task ? 34 : 0),
+        AgentPaneRow(slot: .banner, ideal: banner ? 40 : 0, minimum: banner ? 40 : 0),
+        AgentPaneRow(slot: .stage, ideal: avatar ? full : 0, minimum: avatar ? collapsed : 0),
+        AgentPaneRow(slot: .controls, ideal: avatar ? 36 : 0, minimum: avatar ? 36 : 0),
+        AgentPaneRow(slot: .conversation, ideal: 400, minimum: 100),
+      ]
+    }
+
+    private func fit(_ rows: [AgentPaneRow], _ available: CGFloat) -> [AgentPaneSlot: CGFloat] {
+      AgentPaneFit.heights(rows: rows, available: available, spacing: spacing, comfortable: 150)
+    }
+
+    @Test func aRoomyColumnShowsEveryRowAndTheStageInFull() {
+      let heights = fit(rows(), 900)
+      #expect(heights[.stage] == full)
+      #expect(heights[.task] == 34 && heights[.banner] == 40 && heights[.controls] == 36)
+    }
+
+    @Test func theStageShrinksBeforeTheConversationHasLessThanItsMinimumPlusComfort() {
+      // 34 + 40 + 36 + 100 + 150 and four gaps leave this much for the stage.
+      let others: CGFloat = 34 + 40 + 36 + 100 + 150 + 4 * spacing
+      let heights = fit(rows(), others + 80)
+      #expect(heights[.stage] == collapsed + 24)
+      #expect(fit(rows(), others)[.stage] == collapsed)
+    }
+
+    @Test func rowsAreGivenUpInTheOrderTheRuleSays() {
+      // Everything at its minimum needs this much; each row less than that drops one more.
+      let all = fit(rows(), 34 + 40 + 36 + collapsed + 100 + 4 * spacing)
+      #expect(all[.stage] == collapsed)
+      let noStage = fit(rows(), 34 + 40 + 36 + 100 + 3 * spacing + 1)
+      #expect(noStage[.stage] == nil && noStage[.controls] == 36)
+      let noControls = fit(rows(), 34 + 40 + 100 + 2 * spacing + 1)
+      #expect(noControls[.controls] == nil && noControls[.task] == 34)
+      let noTask = fit(rows(), 40 + 100 + spacing + 1)
+      #expect(noTask[.task] == nil && noTask[.banner] == 40)
+      let onlyTheConversation = fit(rows(), 120)
+      #expect(onlyTheConversation[.banner] == nil)
+      #expect(onlyTheConversation[.conversation] == 120)
+    }
+
+    @Test func theConversationNeverGetsLessThanItsMinimum() {
+      for available in stride(from: CGFloat(0), through: 700, by: 7) {
+        let heights = fit(rows(), available)
+        #expect((heights[.conversation] ?? 0) >= 100, "available \(available)")
+        let shown = heights.filter { $0.value > 0 }
+        let total = shown.values.reduce(0, +) + spacing * CGFloat(max(0, shown.count - 1))
+        if available >= 100 { #expect(total <= available + 0.001, "available \(available)") }
+      }
+    }
   }
 #endif

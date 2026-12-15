@@ -12,7 +12,7 @@ use crate::{
     assets::Icon,
     avatar::pane::FaceSource,
     avatar_actions,
-    theme::{Palette, composer, layout, pane_interior, type_scale},
+    theme::{Palette, layout, pane_interior, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -20,13 +20,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
 };
 use soyeht_voice::{Remedy, caption};
-
-/// The least height the strip keeps in a short pane: the stage at its collapsed height over the
-/// controls row (the buttons and the padding above and below them). The Mac's strip is the same
-/// (`AvatarPaneRule.stageHeight`): the stage gives way first, down to this.
-const STRIP_MINIMUM: f32 = layout::AVATAR_STAGE_COLLAPSED_HEIGHT
-    + composer::CONTROL_HEIGHT
-    + 2.0 * pane_interior::TIGHT_SPACING;
 
 /// The button beside the caption that takes the person to the page that fixes what the caption says
 /// (the system's settings, or an official download): `Remedy`.
@@ -47,10 +40,7 @@ fn remedy_button(
     .into_any_element()
 }
 
-/// The strip of an avatar pane, or nothing for a pane that is not one. It is as tall as the stage
-/// and its controls; in a pane too short for that and the conversation the stage shrinks first,
-/// down to its collapsed height, and the pane's card clips what still does not fit, so nothing
-/// reaches a neighbour.
+/// The strip of an avatar pane, or nothing for a pane that is not one.
 pub(super) fn avatar_strip(
     wb: &mut Workbench,
     pane_id: &str,
@@ -77,14 +67,11 @@ pub(super) fn avatar_strip(
     };
     Some(
         column()
-            .flex_shrink(1.0)
-            .min_h(px(STRIP_MINIMUM))
+            .flex_none()
             .child(
                 div()
                     .id(id("avatar-stage", pane_id))
                     .h(px(layout::AVATAR_STAGE_HEIGHT))
-                    .flex_shrink(1.0)
-                    .min_h(px(layout::AVATAR_STAGE_COLLAPSED_HEIGHT))
                     .w_full()
                     .bg(rgb(palette.canvas))
                     .child(stage)
