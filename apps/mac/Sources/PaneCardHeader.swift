@@ -21,7 +21,8 @@ struct PaneCardHeader: View {
     let plan = MacPaneLayoutMetrics.paneHeader.plan(
       availableWidth: MacPaneLayoutMetrics.paneHeaderAvailableWidth(cardWidth: cardWidth),
       actionCount: actionCount,
-      hasSummary: pane.mode == .agent, hasStatus: pane.mode == .agent)
+      hasSummary: pane.mode == .agent, hasStatus: pane.mode == .agent,
+      hasMode: showsModeChip)
     return content(plan: plan)
       .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
       .foregroundStyle(MacTheme.secondary)
@@ -67,12 +68,18 @@ struct PaneCardHeader: View {
           .foregroundStyle(needsYou ? MacTheme.accent : MacTheme.secondary)
           .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(4)
       }
+      if showsModeChip { PaneModeChip(client: client, paneId: pane.paneId) }
       if plan.actionPlacement == .inline {
         inlineActions
       } else {
         compactActions
       }
     }
+  }
+
+  /// Whether the agent announced a permission selector, so the header shows its mode.
+  private var showsModeChip: Bool {
+    pane.mode == .agent && PaneModeChip.isShown(client: client, paneId: pane.paneId)
   }
 
   /// The agent asks for the person: the header's status word turns `accent`.

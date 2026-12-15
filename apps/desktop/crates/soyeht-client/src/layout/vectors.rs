@@ -108,22 +108,33 @@ fn the_width_a_tree_needs_is_the_mac_minimum() {
     }
 }
 
-#[test]
-fn panes_sit_where_the_mac_places_them_at_the_minimum_width() {
-    for case in cases("pane-layout", "paneSpans") {
+/// The panes of the cases of `section`, each at the place and the extent the case gives along
+/// `axis` when every pane is drawn at its floor.
+fn assert_spans(section: &str, axis: &Axis) {
+    for case in cases("pane-layout", section) {
         let node = tree(&case["tree"]);
         for (id, span) in case["spans"].as_object().unwrap() {
             let expected = (span[0].as_f64().unwrap(), span[1].as_f64().unwrap());
             assert_eq!(
-                pane_span(&node, id, &sizing_of(&case), &Axis::Horizontal),
+                pane_span(&node, id, &sizing_of(&case), axis),
                 Some(expected),
                 "{}: {id}",
                 name(&case)
             );
         }
-        let none = pane_span(&node, "gone", &sizing_of(&case), &Axis::Horizontal);
+        let none = pane_span(&node, "gone", &sizing_of(&case), axis);
         assert_eq!(none, None);
     }
+}
+
+#[test]
+fn panes_sit_where_the_mac_places_them_at_the_minimum_width() {
+    assert_spans("paneSpans", &Axis::Horizontal);
+}
+
+#[test]
+fn panes_stacked_in_a_column_are_a_gap_apart_as_the_mac_draws_them() {
+    assert_spans("columnSpans", &Axis::Vertical);
 }
 
 fn sizing_of(case: &Value) -> Sizing {
