@@ -107,17 +107,53 @@ fn a_pane_the_ceiling_stops_leaves_its_harness_set_up() {
 }
 
 #[test]
-fn the_refusal_lists_the_modes_to_give_and_says_to_leave_the_mode_out_only_when_one_was_named() {
+fn the_refusal_of_a_named_mode_lists_the_modes_to_give() {
     let rig = Rig::new("claude", "default");
-    let text = |result: Result<Option<ModeCeiling>>| result.unwrap_err().to_string();
-    let named = text(opened(&rig, "codex", Some("agent")));
+    let named = opened(&rig, "codex", Some("agent"))
+        .unwrap_err()
+        .to_string();
     assert!(
         named.contains("Modes you may give: read-only, workspace-write"),
         "{named}"
     );
-    assert!(!named.contains("leave permissionMode out"), "{named}");
-    // A chief with no mode within reach is told to ask the person, not to leave the mode out.
+    assert!(!named.contains("Name one you may give"), "{named}");
+    // A chief with no mode within reach is told to ask the person.
     let plan = Rig::new("claude", "plan");
-    let none = text(opened(&plan, "codex", None));
+    let none = opened(&plan, "codex", None).unwrap_err().to_string();
     assert!(none.contains("tell the person"), "{none}");
+}
+
+#[test]
+fn the_refusal_of_a_default_the_chief_did_not_name_says_to_name_a_mode() {
+    let mut rig = Rig::new("claude", "default");
+    StorePort::mutate(
+        &mut rig.core.store,
+        "test",
+        "default-mode",
+        "seed",
+        |change| {
+            let key = soyeht_protocol::setting::harness_default_mode_key("codex");
+            change.set_setting(&key, &json!("agent"))?;
+            Ok((json!({}), Vec::new()))
+        },
+    )
+    .unwrap();
+    let message = opened(&rig, "codex", None).unwrap_err().to_string();
+    assert!(
+        message.contains("Name one you may give in permissionMode: read-only, workspace-write"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_chief_whose_own_mode_has_no_announced_kind_matches_no_rank_on_another_harness() {
+    // A permission profile of the person's announces no kind, so the chief has no rank to match:
+    // the lowest rank of another harness, which an equal rank would let through, is refused.
+    let rig = Rig::new("codex", "permission-profile:work");
+    assert!(is_refused(opened(&rig, "claude", Some("plan"))));
+    // The same chief on a mode with a rank matches it.
+    let ranked = Rig::new("claude", "plan");
+    assert!(opened(&ranked, "codex", Some("read-only")).is_err());
+    let standard = Rig::new("claude", "default");
+    assert!(opened(&standard, "codex", Some("read-only")).is_ok());
 }

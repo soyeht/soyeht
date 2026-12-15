@@ -130,6 +130,8 @@ reviewer on another harness, so this is decided on the product side (and the own
    when a running agent of the harness, or a pane of it the person closed, announced its modes. A harness
    with no such agent cannot be ranked until its session opens; that is the only case where a pane can
    still stop at session open, and it counts.
-5. **The refusal says what to do.** It lists the modes of the harness the chief may give, and says to
-   leave `permissionMode` out only when the chief named one. A rescan of `harness.list` is the person's: a
-   chief that asks for one is refused.
+5. **The refusal says what to do.** It lists the modes of the harness the chief may give. When the
+   mode refused is the harness's default and not one the chief named, it says to name one in
+   `permissionMode`. A rescan of `harness.list` is the person's: a chief that asks for one is refused.
+6. **A harness is its catalogue id.** A person-added entry that runs the same program as the chief's own
+   is another harness, so the chief's pane on it counts as another harness, still within the same rank.
