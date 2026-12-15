@@ -27,6 +27,12 @@ final class RequestChannel: Sendable {
   /// only the wire that is stored is cleared.
   func endDial(of wire: Wire) { dialling.withLock { if $0 === wire { $0 = nil } } }
 
+  /// The end of a session that dialled `wire`, attached or not.
+  func close(dialled wire: Wire) {
+    wire.close()
+    endDial(of: wire)
+  }
+
   func closeDialling() {
     let wire = dialling.withLock { current in
       defer { current = nil }

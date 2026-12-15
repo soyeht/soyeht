@@ -22,13 +22,22 @@ struct WebPaneSurface: View {
     // The host makes the session when the panes change; until then there is nothing to show.
     // A pane that is on screen without one asks for it here, outside the body.
     Group {
-      if let session = host.session(for: pane) {
+      if !client.drawsWebPanes {
+        Text(ClientPolicy.machineNoWebPane)
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+          .multilineTextAlignment(.center)
+          .padding(MacTheme.Space.x16)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if let session = host.session(for: pane) {
         content(session)
       } else {
         Color.clear
       }
     }
-    .task(id: WebPaneKey(pane, needsSession: true)) { host.ensureSession(for: pane) }
+    .task(id: WebPaneKey(pane, needsSession: true)) {
+      host.ensureSession(for: pane, of: client)
+    }
   }
 
   private func content(_ session: MacWebSession) -> some View {

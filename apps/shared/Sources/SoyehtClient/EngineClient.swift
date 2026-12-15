@@ -255,7 +255,8 @@ public final class EngineClient {
     terminalSubscriptionsInFlight.removeAll()
     terminalsWithDroppedOutput.removeAll()
     replayGate.reset()
-    if pairedDevice {
+    // A machine out of reach keeps its last-known workspaces; the phone's Mac does not (section 2).
+    if pairedDevice && !remote.isRemote {
       panes = []
       workspaces = []
       paneLayouts.removeAll()
@@ -286,10 +287,7 @@ public final class EngineClient {
     let wire = makeWire()
     channel.dial(wire)
     // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).
-    defer {
-      wire.close()
-      channel.endDial(of: wire)
-    }
+    defer { channel.close(dialled: wire) }
     try Task.checkCancellation()
     try await wire.open()
     let challenge = try await wire.next()

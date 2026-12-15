@@ -55,7 +55,11 @@ struct WebPaneKey: Hashable {
   /// Makes the session of a pane a view is showing, if `reconcile` has not: a net for a page
   /// that draws a web pane without `WebSessionLifecycle.needed` knowing it. Called when the view
   /// appears or the pane changes, never from a body.
-  func ensureSession(for pane: Pane) { synchronize(pane) }
+  /// A remote engine's pane gets none: this computer draws no page on that engine's word.
+  func ensureSession(for pane: Pane, of client: EngineClient) {
+    guard client.drawsWebPanes else { return }
+    synchronize(pane)
+  }
 
   @discardableResult
   private func synchronize(_ pane: Pane) -> MacWebSession {

@@ -48,7 +48,7 @@ struct MachineSwitcher: View {
   private var activeName: String { activeHandle?.displayName ?? "This Mac" }
   private var activeDot: Color {
     activeHandle.map { dot($0.status.state) }
-      ?? (machines.local.connected ? MacTheme.success : MacTheme.warning)
+      ?? (machines.local.connected && !machines.loadFailed ? MacTheme.success : MacTheme.warning)
   }
 
   private var list: some View {
@@ -58,6 +58,13 @@ struct MachineSwitcher: View {
         color: machines.local.connected ? MacTheme.success : MacTheme.warning,
         selected: machines.selection == .local, id: "local"
       ) { choose(.local) }
+      if machines.loadFailed {
+        Text(ClientPolicy.machineListUnreadable)
+          .font(MacTheme.chrome(MacTheme.TypeScale.small))
+          .foregroundStyle(MacTheme.warning).multilineTextAlignment(.leading)
+          .padding(.horizontal, MacTheme.Space.x10)
+          .accessibilityIdentifier("machine-list-unreadable")
+      }
       ForEach(machines.handles) { handle in
         let status = handle.status
         row(
@@ -209,13 +216,13 @@ struct MachineStrip: View {
 
   private func confirm() {
     do { try machines.confirmChange(of: handle.id) } catch {
-      machines.local.problem = error.localizedDescription
+      handle.client.problem = error.localizedDescription
     }
   }
 
   private func remove() {
     do { try machines.remove(handle.id) } catch {
-      machines.local.problem = error.localizedDescription
+      handle.client.problem = error.localizedDescription
     }
   }
 }

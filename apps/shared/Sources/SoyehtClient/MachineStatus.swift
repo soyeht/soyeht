@@ -26,8 +26,6 @@ public struct MachineStatus: Sendable, Equatable {
   public var confirmTitle: String? {
     state == .changed ? ClientPolicy.machineEngineChangedConfirm : nil
   }
-  /// Its workspaces stay shown as last known and take no input.
-  public var takesInput: Bool { state == .connected }
 }
 
 extension MachineHandle {
