@@ -427,6 +427,9 @@ object Layout {
     const val taskSheetWidth: Float = 460.0f
     const val taskSheetHeight: Float = 826.0f
     const val attentionPopoverWidth: Float = 340.0f
+    const val needsYouPickerWidth: Float = 560.0f
+    const val needsYouRowHeight: Float = 48.0f
+    const val needsYouListMaximumHeight: Float = 336.0f
     const val switchPopoverWidth: Float = 448.0f
     const val harnessPickerWidth: Float = 420.0f
     const val harnessListHeight: Float = 260.0f
@@ -448,6 +451,7 @@ object Layout {
     const val taskFieldHeight: Float = 40.0f
     const val taskToolbarHeight: Float = 34.0f
     const val avatarStageHeight: Float = 168.0f
+    const val avatarStageCollapsedHeight: Float = 56.0f
     const val avatarThumbnailSize: Float = 72.0f
 }
 

@@ -96,7 +96,7 @@ impl Render for Workbench {
         menus::window_measured(self.window.height, cx);
         overlay::begin_frame(cx);
         let palette = self.theme.palette();
-        let screen = div()
+        let root = div()
             .id("workbench")
             .key_context("Workbench")
             .track_focus(&self.focus)
@@ -115,7 +115,8 @@ impl Render for Workbench {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::create_task_key))
-            .on_action(cx.listener(Self::create_and_dispatch_task_key))
+            .on_action(cx.listener(Self::create_and_dispatch_task_key));
+        let screen = crate::workbench::pane_key_handlers(root, self.pane_keys_enabled(), cx)
             .relative()
             .size_full()
             .flex()

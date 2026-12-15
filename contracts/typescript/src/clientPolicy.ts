@@ -36,6 +36,7 @@ export const clientPolicy = {
     "webLinks": 128,
     "modelPages": 32,
     "tickerHistory": 3,
+    "inboxSummaryChars": 120,
     "heldMessages": 300,
     "offscreenMessages": 50,
     "followedReadTries": 3,
@@ -388,5 +389,51 @@ export const clientPolicy = {
     "punctuation": "ink",
     "constant": "warning",
     "variable": "ink"
+  },
+  "paneShortcuts": {
+    "splitRight": {
+      "key": "\\",
+      "typed": "|",
+      "label": "|"
+    },
+    "splitDown": {
+      "key": "-",
+      "typed": "_",
+      "label": "-"
+    },
+    "focusLeft": {
+      "key": "left",
+      "label": "Left"
+    },
+    "focusRight": {
+      "key": "right",
+      "label": "Right"
+    },
+    "focusUp": {
+      "key": "up",
+      "label": "Up"
+    },
+    "focusDown": {
+      "key": "down",
+      "label": "Down"
+    },
+    "nextPane": {
+      "key": "]",
+      "typed": "}",
+      "label": "]"
+    },
+    "previousPane": {
+      "key": "[",
+      "typed": "{",
+      "label": "["
+    },
+    "newPane": {
+      "key": "n",
+      "label": "N"
+    },
+    "closePane": {
+      "key": "w",
+      "label": "W"
+    }
   }
 } as const;

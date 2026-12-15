@@ -13,7 +13,7 @@ use crate::{
     assets::Icon,
     open_menu::Menu,
     rename::RenameTarget,
-    terminal_view,
+    shortcuts, terminal_view,
     theme::{Palette, desktop, pane_interior, pane_layout, radius, space, type_scale},
     workbench::Workbench,
 };
@@ -30,7 +30,8 @@ use soyeht_client::{
     terminal_state::{self, Severity},
 };
 use soyeht_protocol::{
-    Pane, PaneMode, PaneState, WorkspacePaneLayoutAxis, client_policy::StateDot,
+    Pane, PaneMode, PaneState, WorkspacePaneLayoutAxis,
+    client_policy::{PaneShortcut, StateDot},
 };
 use std::time::Instant;
 
@@ -84,6 +85,19 @@ impl Action {
             Self::SplitRows => "Split pane into rows",
             Self::Close => "Close this pane",
         }
+    }
+}
+
+impl Action {
+    /// The tooltip: the title, and the key that does the same where there is one.
+    fn tooltip(self) -> String {
+        let key = match self {
+            Self::SplitColumns => PaneShortcut::SplitRight,
+            Self::SplitRows => PaneShortcut::SplitDown,
+            Self::Close => PaneShortcut::ClosePane,
+            _ => return self.title().to_owned(),
+        };
+        shortcuts::with_key(self.title(), key)
     }
 }
 
@@ -359,7 +373,7 @@ impl Workbench {
                             .hover(|style| style.bg(rgb(palette.hover)))
                     })
                     .own_press()
-                    .tooltip(hint(action.title(), palette))
+                    .tooltip(hint(action.tooltip(), palette))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Some(menu) = menu.clone() {
                             this.toggle_menu(menu, cx);

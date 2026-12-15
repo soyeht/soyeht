@@ -49,6 +49,7 @@ public enum ClientPolicy {
     public static let capsWebLinks = 128
     public static let capsModelPages = 32
     public static let capsTickerHistory = 3
+    public static let capsInboxSummaryChars = 120
     public static let capsHeldMessages = 300
     public static let capsOffscreenMessages = 50
     public static let capsFollowedReadTries = 3
@@ -340,6 +341,60 @@ extension PaneState {
         case .recovering: .secondary
         case .dead: .muted
         case .unknown: .muted
+        }
+    }
+}
+
+/// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the
+/// Mac, Control and Shift elsewhere.
+public enum PaneShortcut: String, Sendable, CaseIterable {
+    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane
+
+    /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
+    public var key: String {
+        switch self {
+        case .splitRight: "\\"
+        case .splitDown: "-"
+        case .focusLeft: "left"
+        case .focusRight: "right"
+        case .focusUp: "up"
+        case .focusDown: "down"
+        case .nextPane: "]"
+        case .previousPane: "["
+        case .newPane: "n"
+        case .closePane: "w"
+        }
+    }
+
+    /// The character the key types with Shift held (the key itself when Shift changes nothing).
+    public var typed: String {
+        switch self {
+        case .splitRight: "|"
+        case .splitDown: "_"
+        case .focusLeft: "left"
+        case .focusRight: "right"
+        case .focusUp: "up"
+        case .focusDown: "down"
+        case .nextPane: "}"
+        case .previousPane: "{"
+        case .newPane: "n"
+        case .closePane: "w"
+        }
+    }
+
+    /// The key as a menu names it: `|`, `-`, `Left`, `N`.
+    public var label: String {
+        switch self {
+        case .splitRight: "|"
+        case .splitDown: "-"
+        case .focusLeft: "Left"
+        case .focusRight: "Right"
+        case .focusUp: "Up"
+        case .focusDown: "Down"
+        case .nextPane: "]"
+        case .previousPane: "["
+        case .newPane: "N"
+        case .closePane: "W"
         }
     }
 }

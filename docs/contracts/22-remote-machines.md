@@ -9,8 +9,10 @@ the wire fields (it names its machine, answers about the logout, and keeps the k
 the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`) and the refusal of `web.command` on a connection that hosts no web
-view (section 7). Nothing else of this contract is built yet; each section says which slice builds
-it, and section 9 lists the slices.
+view (section 7). The shared Swift client holds the rules of the `ssh` route (`SSHTarget`,
+`BridgeGreetingReader`, `RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector. Nothing
+else of this contract is built yet; each section says which slice builds it, and section 9 lists
+the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
