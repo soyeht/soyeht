@@ -18,6 +18,13 @@ class DesignTokensTest {
     private fun argb(hex: String) = 0xFF000000L or hex.removePrefix("#").toLong(16)
 
     @Test
+    fun theSeededDefaultIsTheOneTheFileNames() {
+        val name = tokens.getString("defaultPalette")
+        assertEquals("sunriseGold", name)
+        assertEquals(Palettes.all.single { it.first == name }.second, Palettes.seededDefault)
+    }
+
+    @Test
     fun everyPaletteOfTheFileIsHereWithItsRoles() {
         val palettes = tokens.getJSONObject("palettes")
         // The order is the file's and `generate.py --check` holds it; a JSON object here has none.

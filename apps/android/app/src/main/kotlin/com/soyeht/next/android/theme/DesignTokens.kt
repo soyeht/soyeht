@@ -302,8 +302,11 @@ object Palettes {
         dim = 0xFF6E7A96,
     )
 
-    /** The themes by name, in the order of the token file; the first is the default. */
+    /** The themes by name, in the order of the token file. */
     val all: List<Pair<String, Palette>> = listOf("milk" to milk, "paleMist" to paleMist, "mistyBlue" to mistyBlue, "sunlitChartreuse" to sunlitChartreuse, "sunriseGold" to sunriseGold, "deepVine" to deepVine, "deepForest" to deepForest, "midnightTeal" to midnightTeal, "deepHarbor" to deepHarbor)
+
+    /** The theme the token file names as `defaultPalette`: the one an unset preference gets. */
+    val seededDefault: Palette = sunriseGold
 }
 
 object Radius {
