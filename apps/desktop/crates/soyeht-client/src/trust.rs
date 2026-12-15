@@ -62,15 +62,6 @@ impl Trusts {
         self.announced = false;
     }
 
-    /// The folder is not trusted: the engine said it is undecided or restricted, or has not yet
-    /// said anything of a workspace that exists on an engine that keeps the state.
-    pub fn is_restricted(&self, workspace_id: &str) -> bool {
-        match self.known.get(workspace_id) {
-            Some(trust) => *trust != ProjectTrust::Trusted,
-            None => self.announced,
-        }
-    }
-
     /// What the engine said of the workspace's folder: an undecided one for a workspace it listed
     /// no entry for, and nothing from an engine that keeps no such state.
     pub fn state(&self, workspace_id: &str) -> Option<ProjectTrust> {
@@ -118,6 +109,14 @@ mod tests {
             workspace_id: id.to_owned(),
             trust,
         }
+    }
+
+    /// The folder is not trusted: undecided, restricted, or not yet named by an engine that keeps
+    /// the state.
+    fn restricted(trusts: &Trusts, workspace_id: &str) -> bool {
+        trusts
+            .state(workspace_id)
+            .is_some_and(|trust| trust != ProjectTrust::Trusted)
     }
 
     fn loaded() -> Trusts {
@@ -192,10 +191,10 @@ mod tests {
         let mut trusts = loaded();
         trusts.changed(vec!["new".into()], ProjectTrust::Undecided);
         assert!(trusts.needs_decision("new"));
-        assert!(trusts.is_restricted("new"));
+        assert!(restricted(&trusts, "new"));
         trusts.changed(vec!["new".into()], ProjectTrust::Trusted);
         assert!(!trusts.needs_decision("new"));
-        assert!(!trusts.is_restricted("new"));
+        assert!(!restricted(&trusts, "new"));
     }
 
     #[test]
@@ -203,7 +202,7 @@ mod tests {
         let mut trusts = Trusts::default();
         trusts.changed(Vec::new(), ProjectTrust::Trusted);
         assert!(trusts.needs_decision("no-entry"));
-        assert!(trusts.is_restricted("no-entry"));
+        assert!(restricted(&trusts, "no-entry"));
         trusts.defer("no-entry");
         assert!(!trusts.needs_decision("no-entry"));
     }
@@ -213,18 +212,18 @@ mod tests {
         let mut trusts = Trusts::default();
         trusts.adopt(Vec::new());
         assert!(!trusts.needs_decision("a"));
-        assert!(!trusts.is_restricted("a"));
+        assert!(!restricted(&trusts, "a"));
         trusts.connection_lost();
         assert!(!trusts.needs_decision("a"));
-        assert!(!trusts.is_restricted("a"));
+        assert!(!restricted(&trusts, "a"));
     }
 
     #[test]
     fn restricted_and_undecided_folders_are_marked_and_a_trusted_one_is_not() {
         let trusts = loaded();
-        assert!(trusts.is_restricted("a"));
-        assert!(!trusts.is_restricted("b"));
-        assert!(trusts.is_restricted("c"));
+        assert!(restricted(&trusts, "a"));
+        assert!(!restricted(&trusts, "b"));
+        assert!(restricted(&trusts, "c"));
     }
 
     #[test]
