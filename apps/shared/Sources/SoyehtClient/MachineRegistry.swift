@@ -193,7 +193,7 @@ public final class MachineRegistry {
     }
     // Everything this client keeps is kept for this machine, and goes with it.
     client.remote = RemoteMachineState(scope: machine.id)
-    client.avatarPackages.scope = machine.id
+    client.avatarPackages.isLocal = false
     client.drafts = AgentPromptDrafts()
     if machine.route != .paired {
       let holder = EngineIdentities.Holder.machine(machine.id)

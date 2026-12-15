@@ -140,10 +140,20 @@ extension EngineClient {
     try admit(engineId: params.decoded(AuthChallengeEvent.self).engineId)
   }
 
-  /// A `hello` that an engine of another version refuses ends an `ssh` route with the reason
-  /// `version`, which waits for the person (contract 22, section 4.5): it would be refused again.
+  /// How a connection ended, as the route says it. A `hello` that an engine of another version
+  /// refuses ends an `ssh` route with the reason `version`, which waits for the person (contract
+  /// 22, section 4.5): it would be refused again. A paired machine's connection ends with the
+  /// reason of `contracts/vectors/paired-route.json` (`PairedRouteEnd`), which is also what the
+  /// window says of the machine (`remote.lastEnd`).
   func routeFailure(_ error: Error) -> Error {
-    guard route == .ssh || (route == .paired && remote.isRemote),
+    if route == .paired, remote.isRemote, let credential {
+      guard
+        let reason = PairedRouteEnd.reason(of: error, wasUp: connected, address: credential.address)
+      else { return error }
+      remote.lastEnd = reason
+      return ClientFailure.route(reason, kind: nil)
+    }
+    guard route == .ssh,
       case ClientFailure.remote(let kind, _, _) = error,
       kind == ErrorKind.protocol_version_unsupported.rawValue
     else { return error }

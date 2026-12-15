@@ -38,7 +38,12 @@ on the phones), the credential of each paired machine is kept under the machine'
 engine to revoke this computer's own device (`device.revoke`) and treats a disconnect after the
 request as a reply when a new dial is refused as `unauthorized`; only a real failure says
 `machineRemoveStillListed`. The approval and the list of devices on the Mac say the kind of the
-device and that it will control everything. Nothing else of this
+device and that it will control everything. The states of a paired machine are the cases of
+`paired-route.json` (`PairedRouteEnd`: the reason of every way a connection ends, and `no_tailnet`
+for a failed dial to a tailnet address when this computer's way to it starts from none); a saved
+access that names no address is `revoked`. An address of the machine's own is `own-address.json`.
+The avatar packages kept on this computer are the local engine's only, and a remote engine's
+avatars neither prune nor fetch. A removal dials again twice at most. Nothing else of this
 contract is built yet; each section says which slice builds it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a

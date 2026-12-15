@@ -57,7 +57,7 @@ extension MachineRegistry {
 
   /// Asks the paired machine to revoke this computer's own device. A reply is `removed`. The real
   /// engine closes the connection of a device inside `device.revoke`, so the client may see a
-  /// disconnect instead of a reply: it dials once more, and a refusal of the signed `hello`
+  /// disconnect instead of a reply: it dials again (twice at most), and a refusal of the signed `hello`
   /// (`unauthorized`) says the device was revoked. Only a real failure is `stillListed`.
   func revokeOwnDevice(of handle: MachineHandle) async -> Removal {
     guard let vault, handle.client.connected else { return .stillListed }
@@ -83,23 +83,32 @@ extension MachineRegistry {
     }
   }
 
-  /// One more dial with the credential: refused as `unauthorized` means the device is gone from
-  /// the engine's list; answered means it is still on it.
+  /// The engine answers and then closes the connection, and may close it first. So the client dials
+  /// again, up to `redials` times: refused as `unauthorized` means the device is gone from the
+  /// engine's list; answered means it is still on it; an attempt that reaches the engine and gets
+  /// neither is made again.
   private func refusedOnRedial(_ credential: DeviceCredential, within probe: Duration) async
     -> Removal
   {
-    let redial = EngineClient(credential: credential)
-    redial.start()
-    defer { redial.stop() }
-    var waited = Duration.zero
-    while waited < probe {
+    for _ in 0..<Self.redials {
+      let redial = EngineClient(credential: credential)
+      redial.start()
+      defer { redial.stop() }
+      var waited = Duration.zero
+      while waited < probe {
+        if redial.credentialRejected { return .removed }
+        if redial.connected { return .stillListed }
+        do { try await Task.sleep(for: .milliseconds(20)) } catch { return .stillListed }
+        waited += .milliseconds(20)
+      }
       if redial.credentialRejected { return .removed }
-      if redial.connected { return .stillListed }
-      do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
-      waited += .milliseconds(20)
     }
-    return redial.credentialRejected ? .removed : .stillListed
+    return .stillListed
   }
+
+  /// How many times a removal dials again after the connection ended with no answer
+  /// (contract 22, section 5).
+  private static let redials = 2
 }
 
 extension MachineHandle {

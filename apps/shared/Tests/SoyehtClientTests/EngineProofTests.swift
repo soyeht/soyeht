@@ -65,7 +65,7 @@ private func welcome(proof: String?) throws -> Welcome {
   #expect(refusal(forged) == EngineVerification.notYourMac)
   #expect(refusal(proofs.text("enginePairProof")) == EngineVerification.notYourMac)
   #expect(refusal("not base64 !") == EngineVerification.notYourMac)
-  #expect(refusal(nil) == ErrorKind.protocol_version_unsupported.rawValue)
+  #expect(refusal(nil) == EngineVerification.noProof)
 }
 
 @Test func aServerThatCannotProveItselfDoesNotDisableTheSavedAccess() {

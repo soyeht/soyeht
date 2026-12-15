@@ -35,6 +35,15 @@ import Testing
     for call in [
       { _ = try await client.openWeb(workspaceId: "w", url: "https://example.com") },
       { _ = try await client.navigateWeb(paneId: "p", url: "https://example.com") },
+      {
+        try await client.reportWebNavigation(
+          paneId: "p", navigationGeneration: "1", url: "https://example.com", title: "t",
+          idempotencyKey: "k")
+      },
+      {
+        try await client.reportWebConsoleCounts(
+          paneId: "p", warnings: 1, errors: 0, idempotencyKey: "k")
+      },
     ] {
       do {
         try await call()
@@ -83,12 +92,7 @@ import Testing
     #expect(client.remote.lingerWarning == nil)
   }
 
-  @Test func everythingKeptForAMachineIsItsOwnAndTheLocalFacesAreLeftAlone() {
-    let faces = AvatarFaces(root: URL(fileURLWithPath: "/tmp/data/avatar-faces"))
-    #expect(faces.scoped(to: nil).root == faces.root)
-    let scoped = faces.scoped(to: "m1").root.path
-    #expect(scoped == "/tmp/data/avatar-faces-machines/m1")
-    #expect(!scoped.hasPrefix(faces.root.path + "/"))
+  @Test func everythingKeptForAMachineIsItsOwn() {
     #expect(machine().drafts === AgentPromptDrafts.shared)
     #expect(!EngineClient(socket: "").remote.isRemote && machine().remote.isRemote)
   }

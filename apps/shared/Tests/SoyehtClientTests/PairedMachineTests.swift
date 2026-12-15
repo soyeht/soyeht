@@ -128,20 +128,30 @@
       let device = try #require(rig.host.devices.first)
       rig.host.revokeDevice(device.deviceId)
       try await phoneWait("the revocation did not reach the machine") {
-        handle.client.credentialRejected
+        handle.status.state == .revoked
       }
-      #expect(handle.status.state == .revoked && handle.status.text == ClientPolicy.machineRevoked)
+      #expect(handle.status.text == ClientPolicy.machineRevoked)
       #expect(!handle.status.canTryAgain)
     }
 
     @Test func eachKindOfDeviceIsSaidOnTheQuestionAndAFullControlLineBelowIt() {
-      #expect(PairingCopy.allowQuestion("Ana's iPhone") == "Allow access for Ana's iPhone?")
+      #expect(PairingCopy.allowQuestion("Ana's iPhone") == "Allow \u{201C}Ana's iPhone\u{201D}?")
+      #expect(PairingCopy.withKind(.computer, "ab12") == "computer \u{B7} ab12")
+      #expect(PairingCopy.withKind(.computer, "") == "computer")
+      #expect(PairingCopy.withKind(.computer, nil) == "computer")
+      #expect(PairingCopy.withKind(nil, "ab12") == "ab12")
+      #expect(PairingCopy.withKind(.unknown("watch"), "") == "")
       #expect(
         PairingCopy.allowQuestion("Pad", kind: .tablet)
           == "Allow access for the tablet \u{201C}Pad\u{201D}?")
       #expect(PairingCopy.kindWord(.unknown("watch")) == nil)
       #expect(PairingCopy.fullControl == ClientPolicy.pairingFullControl)
       #expect(DeviceKind.thisDevice == .computer)
+      #expect(PairingSession().sentKind == "computer")
+      #expect(PairingSession(deviceKind: .tablet).sentKind == "tablet")
+      // A kind no engine knows, or none, is no field.
+      #expect(PairingSession(deviceKind: .unknown("watch")).sentKind == nil)
+      #expect(PairingSession(deviceKind: nil).sentKind == nil)
     }
   }
 #endif

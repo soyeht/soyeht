@@ -661,13 +661,13 @@ private struct PairedPhoneRow: View {
         .font(.system(size: 18, weight: .medium))
         .foregroundStyle(MacTheme.accent)
       VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-        Text(PairingCopy.kindWord(device.kind).map { "\($0) · \(device.name)" } ?? device.name)
+        Text(device.name)
           .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
         Button {
           showingFingerprint = true
         } label: {
           HStack(spacing: MacTheme.Space.x4) {
-            Text(compactFingerprint)
+            Text(PairingCopy.withKind(device.kind, compactFingerprint))
               .font(MacTheme.mono(MacTheme.TypeScale.small))
             Image(systemName: "ellipsis.circle")
               .font(.system(size: MacTheme.TypeScale.small, weight: .medium))
