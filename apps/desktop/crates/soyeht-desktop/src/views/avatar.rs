@@ -45,11 +45,12 @@ fn remedy_button(
 /// (with the button that fixes what the line says, when there is one), and under them the voice
 /// buttons: settings, reading replies aloud and talking. Nothing for a pane that is not an avatar
 /// pane. The pane puts it to the left of its conversation, or above it
-/// (`soyeht_client::pane_header::avatar_dock`).
+/// (`soyeht_client::pane_header::avatar_place`); in a `compact` place the line and the buttons
+/// stand beside the square, not under it.
 pub(super) fn avatar_dock(
     wb: &mut Workbench,
     pane_id: &str,
-    side: f32,
+    (side, compact): (f32, bool),
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> Option<AnyElement> {
@@ -76,90 +77,103 @@ pub(super) fn avatar_dock(
     let button = |name: &str, glyph: Icon, lit: bool, tip: &'static str| {
         round_frame(&format!("{name}:{pane_id}"), glyph, lit, palette).tooltip(hint(tip, palette))
     };
-    Some(
+    let stage = div()
+        .id(id("avatar-stage", pane_id))
+        .size(px(side))
+        .flex_none()
+        .rounded(px(radius::CARD))
+        .overflow_hidden()
+        .bg(rgb(palette.face))
+        .child(stage)
+        .on_click(acting::<ClickEvent>(
+            cx,
+            pane_id,
+            avatar_actions::interrupt_avatar,
+        ));
+    let caption = (caption_line.is_some() || remedy.is_some()).then(|| {
+        row()
+            .gap(px(pane_interior::COMPACT_SPACING))
+            .justify_center()
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(type_scale::CAPTION))
+                    .text_color(rgb(if notice {
+                        palette.warning()
+                    } else {
+                        palette.secondary
+                    }))
+                    .children(caption_line),
+            )
+            .children(remedy.map(|remedy| remedy_button(remedy, pane_id, palette, cx)))
+    });
+    let controls =
+        row()
+            .gap(px(pane_interior::COMPACT_SPACING))
+            .justify_center()
+            .when(can_talk, |controls| {
+                controls
+                    .child(
+                        button(
+                            "avatar-voice",
+                            Icon::Mic,
+                            voice_on,
+                            if voice_on {
+                                "End the voice conversation"
+                            } else {
+                                "Talk by voice"
+                            },
+                        )
+                        .on_click(acting::<ClickEvent>(
+                            cx,
+                            pane_id,
+                            avatar_actions::toggle_avatar_voice,
+                        )),
+                    )
+                    .child(
+                        button(
+                            "avatar-speak",
+                            if aloud { Icon::Volume } else { Icon::VolumeOff },
+                            aloud,
+                            "Read replies aloud",
+                        )
+                        .on_click(acting::<ClickEvent>(
+                            cx,
+                            pane_id,
+                            avatar_actions::toggle_read_aloud,
+                        )),
+                    )
+            })
+            .child(
+                button("avatar-settings", Icon::Sliders, false, "Avatar settings").on_click(
+                    acting::<ClickEvent>(cx, pane_id, avatar_actions::open_avatar_settings_of),
+                ),
+            );
+    let gap = px(pane_interior::COMPACT_SPACING);
+    Some(if compact {
+        row()
+            .flex_none()
+            .items_center()
+            .gap(gap)
+            .child(stage)
+            .child(
+                column()
+                    .min_w_0()
+                    .gap(gap)
+                    .children(caption)
+                    .child(controls),
+            )
+            .into_any_element()
+    } else {
         column()
             .flex_none()
             .w(px(side))
-            .gap(px(pane_interior::COMPACT_SPACING))
-            .child(
-                div()
-                    .id(id("avatar-stage", pane_id))
-                    .size(px(side))
-                    .rounded(px(radius::CARD))
-                    .overflow_hidden()
-                    .bg(rgb(palette.face))
-                    .child(stage)
-                    .on_click(acting::<ClickEvent>(
-                        cx,
-                        pane_id,
-                        avatar_actions::interrupt_avatar,
-                    )),
-            )
-            .children((caption_line.is_some() || remedy.is_some()).then(|| {
-                row()
-                    .gap(px(pane_interior::COMPACT_SPACING))
-                    .justify_center()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(px(type_scale::CAPTION))
-                            .text_color(rgb(if notice {
-                                palette.warning()
-                            } else {
-                                palette.secondary
-                            }))
-                            .children(caption_line),
-                    )
-                    .children(remedy.map(|remedy| remedy_button(remedy, pane_id, palette, cx)))
-            }))
-            .child(
-                row()
-                    .gap(px(pane_interior::COMPACT_SPACING))
-                    .justify_center()
-                    .when(can_talk, |controls| {
-                        controls
-                            .child(
-                                button(
-                                    "avatar-voice",
-                                    Icon::Mic,
-                                    voice_on,
-                                    if voice_on {
-                                        "End the voice conversation"
-                                    } else {
-                                        "Talk by voice"
-                                    },
-                                )
-                                .on_click(acting::<ClickEvent>(
-                                    cx,
-                                    pane_id,
-                                    avatar_actions::toggle_avatar_voice,
-                                )),
-                            )
-                            .child(
-                                button(
-                                    "avatar-speak",
-                                    if aloud { Icon::Volume } else { Icon::VolumeOff },
-                                    aloud,
-                                    "Read replies aloud",
-                                )
-                                .on_click(acting::<ClickEvent>(
-                                    cx,
-                                    pane_id,
-                                    avatar_actions::toggle_read_aloud,
-                                )),
-                            )
-                    })
-                    .child(
-                        button("avatar-settings", Icon::Sliders, false, "Avatar settings")
-                            .on_click(acting::<ClickEvent>(
-                                cx,
-                                pane_id,
-                                avatar_actions::open_avatar_settings_of,
-                            )),
-                    ),
-            )
-            .into_any_element(),
-    )
+            .gap(gap)
+            .child(stage)
+            .children(caption)
+            .child(controls)
+            .into_any_element()
+    })
 }
 
 /// A line in the middle of the stage's place.

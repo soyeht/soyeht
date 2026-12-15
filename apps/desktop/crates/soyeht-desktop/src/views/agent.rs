@@ -27,7 +27,7 @@ use gpui::{
 use soyeht_client::{
     agent::{action, owner_of, terminal_text},
     markdown::{EARLIER_HIDDEN, SHOW_MORE, Shown, text_weight},
-    pane_header::{Dock, avatar_dock as avatar_dock_side},
+    pane_header::{Dock, Needs, Place, avatar_place},
     transcript_rows::{Rows, Viewport},
 };
 use soyeht_protocol::{
@@ -134,8 +134,14 @@ impl Workbench {
             cx.notify();
         }
         let dropped = pane.pane_id.clone();
-        let (dock, side) = self.avatar_place(&pane.pane_id);
-        let avatar = avatar_dock(self, &pane.pane_id, side, palette, cx);
+        let place = self.avatar_place(&pane.pane_id);
+        let avatar = avatar_dock(
+            self,
+            &pane.pane_id,
+            (place.side, place.compact),
+            palette,
+            cx,
+        );
         let transcript = transcript_view(
             &pane.pane_id,
             (&scroll, measured),
@@ -152,7 +158,7 @@ impl Workbench {
             .child(transcript)
             .children(self.cards_under_transcript(pane, palette, cx))
             .child(self.composer(pane, palette, cx));
-        let body = with_avatar(dock, avatar, conversation);
+        let body = with_avatar(place.dock, avatar, conversation);
         let workbench = cx.entity();
         let measured_pane = pane.pane_id.clone();
         body.relative()
@@ -180,34 +186,33 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// Which side the avatar is on and how big it is: its square at most, and smaller when the
-    /// pane has no more room than that for it beside, or over, the conversation. A pane that has
-    /// not been laid out yet is taken as wide.
-    fn avatar_place(&self, pane_id: &str) -> (Dock, f32) {
+    /// Where the avatar is and how big (`soyeht_client::pane_header::avatar_place`): beside the
+    /// conversation or above it, with the conversation keeping the width its composer needs and
+    /// the height of its transcript and composer. A pane that has not been laid out yet is taken
+    /// as wide and roomy.
+    fn avatar_place(&self, pane_id: &str) -> Place {
         let body = self.panes.get(pane_id).and_then(|ui| ui.body);
         let Some((width, height)) = body else {
-            return (Dock::Left, layout::AVATAR_DOCK_SIDE);
+            return Place {
+                dock: Dock::Left,
+                side: layout::AVATAR_DOCK_SIDE,
+                compact: false,
+            };
         };
-        // What stands under the avatar's square: its line and its buttons.
-        let under =
-            composer::CONTROL_HEIGHT + 2.0 * pane_interior::COMPACT_SPACING + type_scale::CAPTION;
-        let dock = avatar_dock_side(width, height);
-        let room = match dock {
-            Dock::Left => height - 2.0 * pane_interior::CARD_VERTICAL_PADDING - under,
-            Dock::Top => (width - 2.0 * pane_interior::CARD_PADDING).min(
-                height
-                    - pane_layout::AGENT_TRANSCRIPT_FIXTURE_HEIGHT
-                    - pane_layout::AGENT_COMPOSER_FIXTURE_HEIGHT
-                    - under,
-            ),
+        let needs = Needs {
+            conversation_width: super::composer::minimum_pane_width(),
+            conversation_height: pane_layout::AGENT_TRANSCRIPT_FIXTURE_HEIGHT
+                + pane_layout::AGENT_COMPOSER_FIXTURE_HEIGHT,
+            // What stands under the avatar's square: its line and its buttons.
+            under: composer::CONTROL_HEIGHT
+                + 2.0 * pane_interior::COMPACT_SPACING
+                + type_scale::CAPTION,
+            inset_x: pane_interior::CARD_PADDING,
+            inset_y: pane_interior::CARD_VERTICAL_PADDING,
+            largest: layout::AVATAR_DOCK_SIDE,
+            smallest: layout::AVATAR_STAGE_COLLAPSED_HEIGHT,
         };
-        (
-            dock,
-            room.clamp(
-                layout::AVATAR_STAGE_COLLAPSED_HEIGHT,
-                layout::AVATAR_DOCK_SIDE,
-            ),
-        )
+        avatar_place(width, height, &needs)
     }
 
     /// Notes the size of a pane's body, as the last frame laid it out. Whether it is not what was
@@ -261,6 +266,10 @@ fn transcript_view(
 /// The conversation with the avatar at its left in a pane that is wider than it is tall, above
 /// it otherwise.
 fn with_avatar(dock: Dock, avatar: Option<AnyElement>, conversation: Div) -> Div {
+    // A pane that is not an avatar's is its conversation, with nothing around it.
+    let Some(avatar) = avatar else {
+        return conversation;
+    };
     match dock {
         Dock::Left => row()
             .flex_1()
@@ -270,19 +279,19 @@ fn with_avatar(dock: Dock, avatar: Option<AnyElement>, conversation: Div) -> Div
                     .flex_none()
                     .pl(px(pane_interior::CARD_PADDING))
                     .pt(px(pane_interior::CARD_VERTICAL_PADDING))
-                    .children(avatar),
+                    .child(avatar),
             )
             .child(conversation),
         Dock::Top => column()
             .flex_1()
             .min_h_0()
-            .children(avatar.map(|avatar| {
+            .child(
                 row()
                     .flex_none()
                     .justify_center()
                     .pt(px(pane_interior::CARD_VERTICAL_PADDING))
-                    .child(avatar)
-            }))
+                    .child(avatar),
+            )
             .child(conversation),
     }
 }

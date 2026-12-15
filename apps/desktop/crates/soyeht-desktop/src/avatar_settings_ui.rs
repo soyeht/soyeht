@@ -177,6 +177,7 @@ pub(crate) fn faces_folder() -> Option<PathBuf> {
 
 /// Looks, off the window's thread, for the pictures this device keeps.
 fn find_faces(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    wb.stage.forget_faces();
     let Some(folder) = wb.avatar_ui.as_ref().and_then(|ui| ui.face_folder.clone()) else {
         return;
     };

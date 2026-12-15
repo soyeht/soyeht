@@ -2,7 +2,7 @@
 //! reads "Edited calc.py" after a check mark) and the row of the transcript (the kind, the file
 //! and the lines the diff added and removed). A file is named by its file name, never by the path
 //! an agent happened to pass, and the words follow the call's kind
-//! (`contracts/vectors/agent-transcript.json`, `ticker`, and `tool-lines.json`).
+//! (`contracts/vectors/agent-transcript.json`: `ticker` and `toolLines`).
 
 use crate::permission_preview::{self, Kind};
 use soyeht_protocol::{PermissionFileChange, ToolCall, ToolStatus};
@@ -21,12 +21,14 @@ fn words(kind: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// The last part of a path, whichever separator it uses.
+/// The last part of a path, whichever separator it uses. A path that is only separators ("/") is
+/// its own name.
 fn file_name(path: &str) -> &str {
-    path.trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return path;
+    }
+    trimmed.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Whether a title is a path an agent passed as it is: no space, and a separator in it.
@@ -74,7 +76,8 @@ pub fn describe(tool: &ToolCall) -> String {
 }
 
 /// The lines a call added and removed, from the diffs its content carries; none when it carries no
-/// diff. A replica keeps only these two numbers of the content (`kept_counts`), so they are also
+/// diff, and none when any of its diffs is too long to read (`permission_preview`): a count is
+/// never told of some of the diffs as if it were of all. A replica keeps only these two numbers of the content (`kept_counts`), so they are also
 /// read from what that leaves.
 pub fn diff_counts(tool: &ToolCall) -> Option<(usize, usize)> {
     let content = tool.content.as_ref()?;
@@ -91,7 +94,7 @@ pub fn diff_counts(tool: &ToolCall) -> Option<(usize, usize)> {
         };
         let shown = permission_preview::preview(&change);
         if shown.unavailable {
-            continue;
+            return None;
         }
         let (added, removed) =
             shown

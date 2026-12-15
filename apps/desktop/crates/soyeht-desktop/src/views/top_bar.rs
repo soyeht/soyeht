@@ -24,10 +24,7 @@ use gpui::{
     ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
     Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::{
-    Connection,
-    avatar_settings::{face_file, initial},
-};
+use soyeht_client::{Connection, avatar_settings::initial};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -317,6 +314,14 @@ impl Workbench {
             }));
         let face =
             avatar.map(|(avatar_id, avatar_name)| self.tab_face(avatar_id, avatar_name, palette));
+        let beside = if waiting > 0 {
+            Beside::Waiting(waiting)
+        } else if working {
+            Beside::Working
+        } else {
+            Beside::Nothing
+        };
+        let (name_cut, folder_cut) = tab_text_cut((shown, folder), beside, face.is_some(), window);
         div()
             .id(id("workspace-tab", workspace_id))
             .rounded(px(radius::PILL))
@@ -352,8 +357,13 @@ impl Workbench {
             }))
             // The name is in the tooltip only when the tab cuts it short, as the Mac's `.help(name)`
             // is of use only then: a name that is all in view needs no second reading.
-            .when(name_is_cut(shown, waiting, working, window), |tab| {
-                tab.tooltip(hint(shown.to_owned(), palette))
+            .when(name_cut || folder_cut, |tab| {
+                let text = if folder_cut {
+                    format!("{shown}\n{folder}")
+                } else {
+                    shown.to_owned()
+                };
+                tab.tooltip(hint(text, palette))
             })
             .children(face)
             .child(titles)
@@ -378,13 +388,7 @@ impl Workbench {
     /// initial on the well.
     fn tab_face(&self, avatar_id: &str, name: &str, palette: &Palette) -> AnyElement {
         let side = layout::WORKSPACE_TAB_FACE;
-        let file = self
-            .stage
-            .faces_folder
-            .as_deref()
-            .and_then(|folder| face_file(folder, avatar_id))
-            .filter(|file| file.is_file());
-        match file {
+        match self.stage.face_of(avatar_id) {
             Some(file) => img(file)
                 .size(px(side))
                 .flex_none()
@@ -628,27 +632,53 @@ struct TabStrip {
     hidden: Vec<(String, String)>,
 }
 
-/// Whether a tab cuts `name` short. The name has what the widest tab leaves it beside the padding,
-/// the close mark and, while there is one, the count of waiting requests or the dot of a working
-/// agent; it is cut when its text is wider than that.
-fn name_is_cut(name: &str, waiting: usize, working: bool, window: &Window) -> bool {
-    let beside = if waiting > 0 {
-        space::X8
-            + 2.0 * space::X6
-            + text_width(
-                window,
-                &waiting.to_string(),
-                type_scale::MICRO,
-                FontWeight::BOLD,
-            )
-    } else if working {
-        space::X8 + space::X7
+/// Whether a tab cuts its name, and whether it cuts the folder under it, short. The tab is as
+/// wide as `WORKSPACE_TAB_MAXIMUM_WIDTH` at most; what is left for text is that less its padding,
+/// the avatar's face and the gaps beside it, the close button and, for the name only, the badge
+/// or the dot beside it.
+fn tab_text_cut(
+    (name, folder): (&str, &str),
+    beside: Beside,
+    face: bool,
+    window: &Window,
+) -> (bool, bool) {
+    let beside_name = match beside {
+        Beside::Waiting(count) => {
+            space::X8
+                + 2.0 * space::X6
+                + text_width(
+                    window,
+                    &count.to_string(),
+                    type_scale::MICRO,
+                    FontWeight::BOLD,
+                )
+        }
+        Beside::Working => space::X8 + space::X7,
+        Beside::Nothing => 0.0,
+    };
+    let close = 2.0 * space::X2 + glyph::TAB_CLOSE;
+    let face_room = if face {
+        layout::WORKSPACE_TAB_FACE + space::X8
     } else {
         0.0
     };
-    let close = 2.0 * space::X2 + glyph::TAB_CLOSE;
-    let room = layout::WORKSPACE_TAB_MAXIMUM_WIDTH - 2.0 * space::X12 - space::X6 - close - beside;
-    text_width(window, name, type_scale::CAPTION, FontWeight::SEMIBOLD) > room
+    let left = if face { space::X4 } else { space::X12 };
+    let room =
+        layout::WORKSPACE_TAB_MAXIMUM_WIDTH - left - space::X12 - face_room - space::X8 - close;
+    let name_cut =
+        text_width(window, name, type_scale::CAPTION, FontWeight::SEMIBOLD) > room - beside_name;
+    let folder_cut = face
+        && !folder.is_empty()
+        && text_width(window, folder, type_scale::SMALL, FontWeight::NORMAL) > room;
+    (name_cut, folder_cut)
+}
+
+/// What stands beside a tab's name.
+#[derive(Clone, Copy)]
+enum Beside {
+    Waiting(usize),
+    Working,
+    Nothing,
 }
 
 /// The room a strip that clips its tabs leaves around them.

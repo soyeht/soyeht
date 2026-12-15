@@ -414,44 +414,49 @@ impl Workbench {
     }
 
     /// The rows of the "..." menu: the controls a header leaves out of its own buttons. A row
-    /// closes the menu, then does what its action says.
+    /// closes the menu, then does what its action says; one that needs the engine is dimmed and
+    /// does nothing while there is no connection, as its button was.
     fn more_list(&mut self, pane: &Pane, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let pane_id = pane.pane_id.clone();
-        let mut row = |action: Action, key: &str, act: MoreAct| {
-            menus::on_pick(
-                menus::item(
-                    palette,
-                    &format!("more-{key}-{pane_id}"),
-                    action.title(),
-                    false,
-                ),
-                cx,
-                move |this, cx| {
-                    this.close_menu(cx);
-                    act(this, cx);
-                },
-            )
+        let connected = self.state.connection == soyeht_client::Connection::Connected;
+        let mut row = |(action, key, shortcut): (Action, &str, Option<PaneShortcut>),
+                       enabled: bool,
+                       act: MoreAct| {
+            let item = menus::command(
+                palette,
+                &format!("more-{key}-{pane_id}"),
+                action.title(),
+                shortcut.map(shortcuts::pane_label).unwrap_or_default(),
+                enabled,
+            );
+            if !enabled {
+                return item.into_any_element();
+            }
+            menus::on_pick(item, cx, move |this, cx| {
+                this.close_menu(cx);
+                act(this, cx);
+            })
         };
         let mut rows = Vec::new();
         if pane.mode == PaneMode::Agent {
             let loop_menu = Menu::Loop(pane.pane_id.clone());
             rows.push(row(
-                Action::Loop,
-                "loop",
+                (Action::Loop, "loop", None),
+                true,
                 Box::new(move |this, cx| this.toggle_menu(loop_menu.clone(), cx)),
             ));
         }
         let split = pane.pane_id.clone();
         rows.push(row(
-            Action::SplitRows,
-            "rows",
+            (Action::SplitRows, "rows", Some(PaneShortcut::SplitDown)),
+            connected,
             Box::new(move |this, cx| {
                 this.split_pane(&split, WorkspacePaneLayoutAxis::Vertical, cx);
             }),
         ));
         rows.push(row(
-            Action::Tasks,
-            "tasks",
+            (Action::Tasks, "tasks", None),
+            connected,
             Box::new(|this, cx| this.open_tasks(cx)),
         ));
         menus::list(rows)
