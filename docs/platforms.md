@@ -501,11 +501,11 @@ Keep Mesa up to date. Fedora 44 on arm64 with Mesa 26.0.3 and LLVM 22.1.8 (what 
 install holds after its updates) crashes with a segmentation fault inside LLVM, in
 `llvmpipe_update_fs`, while compiling the first shader the window draws, so the window never
 appears. `sudo dnf upgrade mesa-vulkan-drivers` (Mesa 26.2.4) fixes it. `vulkaninfo --summary`
-shows the driver in use. The client prints one line to stderr when it draws on a software
-renderer, naming it and its Mesa version (and shows it in a line under the top bar until the
-person dismisses it, which is remembered), and when no driver can open the window it prints the
-packages above. A client started from a menu has no terminal, so the same lines (and every other
-log line) are also written to `desktop.log`; see "The desktop client's log" below.
+shows the driver in use. The window says nothing when it draws on a software renderer; the
+client logs one `desktop.software_renderer` line naming it and its Mesa version, for support.
+When no driver can open the window it prints the packages above. A client started from a menu
+has no terminal, so that text (and every log line) is also written to `desktop.log`; see "The
+desktop client's log" below.
 
 ## A Linux gate host
 

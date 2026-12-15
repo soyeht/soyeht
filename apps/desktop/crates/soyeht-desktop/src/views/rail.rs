@@ -8,8 +8,9 @@ use super::{
 use crate::{
     assets::Icon,
     destination::Destination,
+    neo,
     open_menu::Menu,
-    theme::{Palette, desktop, layout, pane_layout, radius, space},
+    theme::{Palette, desktop, elevation, layout, pane_layout, radius, space},
     workbench::Workbench,
 };
 use gpui::{
@@ -162,8 +163,9 @@ fn corner_dot(palette: &Palette) -> Div {
         .child(working_dot(palette))
 }
 
-/// A square button of the rail: on the well while it is the selected one, on the hover color
-/// under the pointer otherwise.
+/// A square button of the rail: the selected one is raised (`elevation::RAIL`, the only raised
+/// surface of the chrome besides the pane shell), the others sit flat on the window and take the
+/// hover color under the pointer.
 fn rail_slot(key: SharedString, selected: bool, palette: &Palette) -> Stateful<Div> {
     div()
         .id(key)
@@ -174,7 +176,11 @@ fn rail_slot(key: SharedString, selected: bool, palette: &Palette) -> Stateful<D
         .justify_center()
         .rounded(px(radius::COMPACT))
         .cursor_pointer()
-        .when(selected, |button| button.bg(rgb(palette.well)))
+        .when(selected, |button| {
+            button
+                .bg(rgb(palette.face))
+                .shadow(neo::raised_shadows(palette, elevation::RAIL))
+        })
         .when(!selected, |button| {
             button.hover(|style| style.bg(rgb(palette.hover)))
         })
