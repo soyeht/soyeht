@@ -35,10 +35,10 @@ fn an_installed_agy_is_listed_as_antigravity_and_starts_as_agy_acp_up_to_its_sig
     let seen = rig.path.join("agy-arguments");
     let mut client = rig.client();
 
-    // Listed whether or not this machine has an `agy` (a developer's own may be in `~/.local/bin`,
-    // which the entry searches after the launch `PATH`); the rig's fake comes first.
+    // The rig has its own home and search path, so no program of this machine is found yet.
     let before = listed(&mut client, "registry.antigravity-acp").unwrap();
     assert_eq!(before["name"], "Antigravity");
+    assert_eq!(before["installed"], false, "{before}");
     // The Gemini command line is an ordinary entry that no picker offers.
     assert!(listed(&mut client, "registry.gemini").is_none());
 

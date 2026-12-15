@@ -87,6 +87,8 @@ fn antigravity_is_the_persons_agy_started_as_agy_acp() {
     assert_eq!(entry.launch.name, "Antigravity");
     assert_eq!(entry.launch.command, "agy");
     assert_eq!(entry.launch.args, ["acp"]);
+    // The version the entry was checked against (the ADR names it).
+    assert_eq!(entry.launch.version, "1.5.31");
     assert_eq!(entry.support, Support::Supported);
     assert_eq!(entry.source, HarnessSource::BuiltIn);
     assert!(super::super::package_runner::package_runner(&entry.launch.command).is_none());
