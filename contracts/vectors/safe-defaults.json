@@ -1,0 +1,90 @@
+{
+  "description": "What the safe-defaults chips say, shared by the Mac (SafeDefaultsPresentation) and the desktop client (soyeht_client::safe_defaults). A permission chip shows the harness's own name for the confirmed mode, or for the one still being applied, and a mode of kind full_access is drawn in the warning role once the harness confirmed it. A trust chip says Restricted for an undecided or a restricted folder (an undecided folder runs as a restricted one) and Trusted for a trusted one, and nothing when the engine said nothing.",
+  "permissionChip": [
+    {
+      "name": "the confirmed mode is the title",
+      "options": [
+        {"value": "default", "name": "Manual", "kind": "standard"},
+        {"value": "bypassPermissions", "name": "Bypass permissions", "kind": "full_access"}
+      ],
+      "current": "default",
+      "pending": null,
+      "title": "Manual",
+      "fullAccess": false,
+      "applying": false
+    },
+    {
+      "name": "a full access mode is flagged",
+      "options": [
+        {"value": "default", "name": "Manual", "kind": "standard"},
+        {"value": "bypassPermissions", "name": "Bypass permissions", "kind": "full_access"}
+      ],
+      "current": "bypassPermissions",
+      "pending": null,
+      "title": "Bypass permissions",
+      "fullAccess": true,
+      "applying": false
+    },
+    {
+      "name": "a mode with no kind is not full access",
+      "options": [
+        {"value": "ask", "name": "Ask for approval", "kind": null}
+      ],
+      "current": "ask",
+      "pending": null,
+      "title": "Ask for approval",
+      "fullAccess": false,
+      "applying": false
+    },
+    {
+      "name": "a change in flight shows the requested mode and keeps the confirmed flag",
+      "options": [
+        {"value": "default", "name": "Manual", "kind": "standard"},
+        {"value": "bypassPermissions", "name": "Bypass permissions", "kind": "full_access"}
+      ],
+      "current": "bypassPermissions",
+      "pending": "default",
+      "title": "Manual",
+      "fullAccess": true,
+      "applying": true
+    },
+    {
+      "name": "a request for full access is not flagged until the harness confirms it",
+      "options": [
+        {"value": "default", "name": "Manual", "kind": "standard"},
+        {"value": "bypassPermissions", "name": "Bypass permissions", "kind": "full_access"}
+      ],
+      "current": "default",
+      "pending": "bypassPermissions",
+      "title": "Bypass permissions",
+      "fullAccess": false,
+      "applying": true
+    },
+    {
+      "name": "a current value the harness did not announce is shown as it came",
+      "options": [
+        {"value": "default", "name": "Manual", "kind": "standard"}
+      ],
+      "current": "unannounced",
+      "pending": null,
+      "title": "unannounced",
+      "fullAccess": false,
+      "applying": false
+    },
+    {
+      "name": "a selector that names no mode has no chip, and the header reserves no room for one",
+      "options": [
+        {"value": "default", "name": "Manual", "kind": "standard"}
+      ],
+      "current": null,
+      "pending": null,
+      "shown": false
+    }
+  ],
+  "trustChip": [
+    {"name": "no answer from the engine shows no chip", "trust": null, "shown": false},
+    {"name": "an undecided folder reads as restricted", "trust": "undecided", "shown": true, "restricted": true, "label": "Restricted"},
+    {"name": "a restricted folder", "trust": "restricted", "shown": true, "restricted": true, "label": "Restricted"},
+    {"name": "a trusted folder", "trust": "trusted", "shown": true, "restricted": false, "label": "Trusted"}
+  ]
+}
