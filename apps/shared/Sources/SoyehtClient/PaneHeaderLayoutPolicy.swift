@@ -11,15 +11,19 @@ public struct PaneHeaderLayoutPlan: Equatable, Sendable {
   public var summaryMaximumWidth: Double?
   /// False only when the header cannot hold the title and the status word whole.
   public var showsStatus: Bool
+  /// False when the header drops the activity line (or the terminal's folder).
+  public var showsSummary: Bool
 
   public init(
     actionPlacement: PaneHeaderActionPlacement,
     summaryMaximumWidth: Double?,
-    showsStatus: Bool = true
+    showsStatus: Bool = true,
+    showsSummary: Bool = true
   ) {
     self.actionPlacement = actionPlacement
     self.summaryMaximumWidth = summaryMaximumWidth
     self.showsStatus = showsStatus
+    self.showsSummary = showsSummary
   }
 }
 
@@ -54,6 +58,8 @@ public struct PaneHeaderLayoutMetrics: Equatable, Sendable {
 /// The dot, the title (truncated with an ellipsis, never below its readable width) and the
 /// menu always stay, and the status word is never truncated: it is the shortest text and the
 /// one that asks for the person.
+/// A summary that is optional (a terminal's folder) goes first of all: the controls stay inline
+/// while the header can hold them, and the folder is dropped when it would not get its room.
 public struct PaneHeaderLayoutPolicy: Equatable, Sendable {
   public var metrics: PaneHeaderLayoutMetrics
 
@@ -62,8 +68,19 @@ public struct PaneHeaderLayoutPolicy: Equatable, Sendable {
   }
 
   public func plan(
-    availableWidth: Double, actionCount: Int, hasSummary: Bool, hasStatus: Bool
+    availableWidth: Double, actionCount: Int, hasSummary: Bool, hasStatus: Bool,
+    summaryIsOptional: Bool = false
   ) -> PaneHeaderLayoutPlan {
+    if hasSummary, summaryIsOptional {
+      let bare = requiredWidth(
+        actionCount: actionCount, includesSummary: false, includesStatus: hasStatus)
+      if availableWidth >= bare {
+        let full = requiredWidth(
+          actionCount: actionCount, includesSummary: true, includesStatus: hasStatus)
+        return PaneHeaderLayoutPlan(
+          actionPlacement: .inline, summaryMaximumWidth: nil, showsSummary: availableWidth >= full)
+      }
+    }
     let inlineWidth = requiredWidth(
       actionCount: actionCount, includesSummary: hasSummary, includesStatus: hasStatus)
     if availableWidth >= inlineWidth {
@@ -77,7 +94,8 @@ public struct PaneHeaderLayoutPolicy: Equatable, Sendable {
       actionPlacement: .menu,
       summaryMaximumWidth: hasSummary && availableWidth >= compactWithSummary
         ? metrics.summaryWidth : nil,
-      showsStatus: !hasStatus || availableWidth >= compact)
+      showsStatus: !hasStatus || availableWidth >= compact,
+      showsSummary: hasSummary && availableWidth >= compactWithSummary)
   }
 
   public func requiredWidth(

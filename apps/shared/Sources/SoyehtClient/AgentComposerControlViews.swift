@@ -128,13 +128,18 @@ struct AgentConfigMenuChip: View {
   let enabled: Bool
   let style: AgentConversationStyle
   let accessibilityName: String
+  /// The model chip leaves out the provider a harness puts before a model's name; the effort
+  /// chip shows its label whole.
+  var dropsProvider = false
   let select: (String) -> Void
 
   var body: some View {
     Menu {
       AgentConfigMenuItems(menu: menu, select: select)
     } label: {
-      AgentComposerChip(title: menu.chipLabel, emphasized: false, style: style) {
+      AgentComposerChip(
+        title: dropsProvider ? menu.chipLabel : menu.label, emphasized: false, style: style
+      ) {
         if menu.pending != nil { ProgressView().controlSize(.mini) }
       }
     }

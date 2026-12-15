@@ -108,7 +108,7 @@ struct AgentComposer<HarnessControl: View>: View {
       if let model = controls.model {
         AgentConfigMenuChip(
           menu: model, enabled: controls.configurable, style: style, accessibilityName: "Model",
-          select: { select($0, in: model) })
+          dropsProvider: true, select: { select($0, in: model) })
       }
       if let effort = controls.effort {
         AgentConfigMenuChip(

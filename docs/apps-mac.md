@@ -36,7 +36,9 @@ The chrome is flat. Only the pane shells and the active item of the app rail are
 (neumorphic); the grid button, the tabs, the "+" and the needs-you button are not. A workspace tab
 shows the workspace avatar's face and its name in ink, with the folder's name under it
 (`WorkspaceTabPresentation`, apps/shared); a workspace with no avatar shows its own name. The
-usage rings sit together at the bottom of the rail, above the settings gear.
+usage rings sit together at the bottom of the rail, above the settings gear. The rail's list of
+items clips to its own frame and keeps the room for the active item's shadow inside it
+(`AppRailScrollMetrics`), so an item that scrolls away never draws over the rings or the top bar.
 
 The workspace tabs in the top bar scroll sideways like any Apple scroll view:
 trackpad swipe, Shift+wheel or a plain mouse wheel. A thin overlay indicator
@@ -64,11 +66,14 @@ agent session: an empty track and a dash until the harness reports its context u
 `usage_update`, sent after a turn), then the share in use. Menu items carry a title only; a
 choice's description is its tooltip. The model chip uses the catalogue's model name
 (`model.list`) when the client has it, without the provider a harness puts in front of it
-("OpenCode/Big Pickle" shows as "Big Pickle"; `AgentConfigMenu.chipLabel`).
+("OpenCode/Big Pickle" shows as "Big Pickle"; `AgentConfigMenu.chipLabel`, the model chip only, the
+rule of `contracts/vectors/pane-header.json`).
 
 A pane header has three controls: split, a "…" menu (the loop for an agent pane, the other split
 and the workspace's tasks) and close; a narrow header folds all of them into the one menu
-(`PaneHeaderControls`). A terminal's header shows its folder in the mono face after the name.
+(`PaneHeaderControls`). A terminal's header shows its folder in the mono face after the name; the
+folder is the optional part, so it is dropped before any control folds (`PaneHeaderLayoutPolicy`,
+`summaryIsOptional`).
 
 The agent pane's header shows the state dot, the name, one ticker line with
 what is happening (plan step, latest tool calls, session title and the running

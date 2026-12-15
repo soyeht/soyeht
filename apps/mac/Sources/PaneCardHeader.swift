@@ -22,7 +22,8 @@ struct PaneCardHeader: View {
     let plan = MacPaneLayoutMetrics.paneHeader.plan(
       availableWidth: MacPaneLayoutMetrics.paneHeaderAvailableWidth(cardWidth: cardWidth),
       actionCount: actionCount,
-      hasSummary: showsSummary, hasStatus: pane.mode == .agent)
+      hasSummary: showsSummary, hasStatus: pane.mode == .agent,
+      summaryIsOptional: pane.mode == .terminal)
     return content(plan: plan)
       .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
       .foregroundStyle(MacTheme.secondary)
@@ -47,7 +48,7 @@ struct PaneCardHeader: View {
           .accessibilityLabel("Linked writing companion")
           .accessibilityIdentifier("writing-companion-link-\(pane.paneId)")
       }
-      if showsSummary, plan.actionPlacement == .inline || plan.summaryMaximumWidth != nil {
+      if showsSummary, plan.showsSummary {
         summary
           .frame(maxWidth: plan.summaryMaximumWidth ?? .infinity)
           .clipped()

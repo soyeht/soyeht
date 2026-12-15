@@ -144,19 +144,3 @@ private enum Harness {
   #expect(controls.contextPercentage == "18%")
   #expect(Harness.controls(agent, usage: TokenUsage(totalTokens: "10")).contextFraction == nil)
 }
-
-@Test func theChipDropsTheProviderAHarnessPutsBeforeAModelName() throws {
-  func menu(_ name: String) throws -> AgentConfigMenu {
-    let option = ConfigOption(
-      id: "model", name: "Model", category: "model", type: .select, currentValue: .v0("m"),
-      options: [ConfigChoice(value: "m", name: name)])
-    return try #require(AgentConfigMenu(option: option, operation: nil))
-  }
-  #expect(try menu("OpenCode/Big Pickle").chipLabel == "Big Pickle")
-  #expect(try menu("OpenCode/Big Pickle").label == "OpenCode/Big Pickle")
-  #expect(try menu("zen/qwen/coder").chipLabel == "qwen/coder")
-  #expect(try menu("Claude Opus 5/fast").chipLabel == "Claude Opus 5/fast")
-  #expect(try menu("/model").chipLabel == "/model")
-  #expect(try menu("Opus 5 (1M)").chipLabel == "Opus 5 (1M)")
-  #expect(try menu("Trailing/").chipLabel == "Trailing/")
-}

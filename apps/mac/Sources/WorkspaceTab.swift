@@ -91,7 +91,7 @@ extension WorkspaceTab {
 }
 
 /// The face of a workspace's avatar in its tab: the picture this Mac kept when the avatar was
-/// made, or the avatar's initial on a `well` disc when the avatar was made on another device.
+/// made, or the avatar's initial on a `face` disc when the avatar was made on another device.
 private struct WorkspaceTabFace: View {
   let avatar: Avatar
   @State private var picture: CGImage?
@@ -101,7 +101,7 @@ private struct WorkspaceTabFace: View {
       if let picture {
         Image(decorative: picture, scale: 1).resizable().scaledToFill()
       } else {
-        MacTheme.well.overlay {
+        MacTheme.face.overlay {
           Text(String(avatar.name.prefix(1)).uppercased())
             .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold))
             .foregroundStyle(MacTheme.ink)
@@ -113,6 +113,8 @@ private struct WorkspaceTabFace: View {
       height: MacPaneLayoutMetrics.workspaceTabFace
     )
     .clipShape(Circle())
+    // The hairline keeps the disc visible on the window, the selected tab and any other ground.
+    .overlay(Circle().stroke(MacTheme.border, lineWidth: 1))
     .accessibilityHidden(true)
     .task(id: avatar.avatarId) { picture = AvatarPictureCache().face(for: avatar.avatarId) }
   }

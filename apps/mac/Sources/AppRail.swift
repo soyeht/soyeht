@@ -24,11 +24,12 @@ struct AppRail: View {
               action: { onSelect(item.destination) })
           }
         }
-        .padding(.vertical, MacTheme.Space.x4)
+        // The active item's shadow reaches past its button: the list keeps that room inside its
+        // clip, so an item that scrolls away never draws over the rings, the gear or the top bar.
+        .padding(.vertical, AppRailScrollMetrics.shadowReach(of: activeElevation))
       }
-      // The scroller would sit over the rings: the column is as wide as a ring. The active item
-      // is raised and its shadow reaches past the button, so the scroll view does not clip it.
-      .scrollIndicators(.hidden).scrollClipDisabled()
+      // The scroller would sit over the rings: the column is as wide as a ring.
+      .scrollIndicators(.hidden)
       // The usage rings sit together at the bottom, above the gear, and keep their place while
       // the items scroll.
       if !client.usage.readings.isEmpty {
@@ -47,7 +48,6 @@ struct AppRail: View {
         hasUpdate: updates.presentation.badge, action: onSettings)
     }
     .padding(.vertical, MacTheme.Space.x12)
-    .padding(.horizontal, MacTheme.Space.x8)
     .frame(width: MacPaneLayoutMetrics.railWidth)
     .frame(maxHeight: .infinity)
     .accessibilityIdentifier("app-bar")
@@ -70,6 +70,9 @@ struct AppRail: View {
     ]
   }
 }
+
+/// The raised surface of the active item.
+private let activeElevation = DesignTokens.Elevation.pill
 
 private struct AppRailItem {
   let destination: WorkspaceDestination
@@ -110,7 +113,8 @@ private struct AppRailButton: View {
           // The active item is one of the two raised surfaces of the chrome (the pane shells are
           // the other); every other item is flat.
           if selected {
-            Color.clear.neoRaised(radius: MacTheme.Radius.control, elevation: .pill)
+            Color.clear.neoRaised(
+              radius: MacTheme.Radius.control, elevation: MacTheme.Elevation(activeElevation))
           }
         }
         .contentShape(Rectangle())

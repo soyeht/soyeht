@@ -1,0 +1,111 @@
+{
+  "description": "The rules of the redesigned agent and terminal panes that every client passes (the desktop client's soyeht_client::pane_header; the Mac follows them). `cwd` is how a terminal's header names its working directory: the user's home folder is written \"~\" and kept as the start of a path inside it (the separator after it is the path's own), and any other path is shown as it is. A folder that only starts with the home folder's characters (`/home/ana` and `/home/anabel`) is not inside it. `home` null is a system that says nothing of where home is. `modelLabel` is how the composer's model chip names the model: without the provider that lists it, when the name starts with one word and a slash and has something after it. `avatarDock` says which side of an avatar pane the avatar is on, from the size of the pane's body (under its header): left of the conversation when the body is wider than it is tall, above it otherwise (a square body is above). The avatar is a rounded square of `layout.avatarDockSide` points at most, smaller when the pane has no more room than that, and its voice buttons (talk, read aloud, settings) sit under it.",
+  "cwd": [
+    {
+      "name": "a path inside home",
+      "path": "/home/ana/qa-sim/demo-project",
+      "home": "/home/ana",
+      "label": "~/qa-sim/demo-project"
+    },
+    {
+      "name": "home itself",
+      "path": "/home/ana",
+      "home": "/home/ana",
+      "label": "~"
+    },
+    {
+      "name": "a trailing separator on home",
+      "path": "/home/ana/work",
+      "home": "/home/ana/",
+      "label": "~/work"
+    },
+    {
+      "name": "a folder that only starts with home's characters",
+      "path": "/home/anabel/work",
+      "home": "/home/ana",
+      "label": "/home/anabel/work"
+    },
+    {
+      "name": "a path outside home",
+      "path": "/srv/app",
+      "home": "/home/ana",
+      "label": "/srv/app"
+    },
+    {
+      "name": "no home known",
+      "path": "/home/ana/work",
+      "home": null,
+      "label": "/home/ana/work"
+    },
+    {
+      "name": "a Windows path keeps its own separators",
+      "path": "C:\\Users\\ana\\work",
+      "home": "C:\\Users\\ana",
+      "label": "~\\work"
+    },
+    {
+      "name": "root is not home",
+      "path": "/",
+      "home": "/",
+      "label": "/"
+    }
+  ],
+  "modelLabel": [
+    {
+      "name": "a provider before the model",
+      "model": "OpenCode/Big Pickle",
+      "label": "Big Pickle"
+    },
+    {
+      "name": "a model with no provider",
+      "model": "Big Pickle",
+      "label": "Big Pickle"
+    },
+    {
+      "name": "a first part with a space is the name's own",
+      "model": "Claude Opus 5/fast",
+      "label": "Claude Opus 5/fast"
+    },
+    {
+      "name": "nothing after the slash",
+      "model": "OpenCode/",
+      "label": "OpenCode/"
+    },
+    {
+      "name": "nothing before the slash",
+      "model": "/model",
+      "label": "/model"
+    },
+    {
+      "name": "only the first slash splits",
+      "model": "zen/qwen/coder",
+      "label": "qwen/coder"
+    }
+  ],
+  "avatarDock": [
+    {
+      "name": "a wide pane",
+      "width": 1100,
+      "height": 430,
+      "dock": "left"
+    },
+    {
+      "name": "a tall pane",
+      "width": 420,
+      "height": 800,
+      "dock": "top"
+    },
+    {
+      "name": "a square pane",
+      "width": 500,
+      "height": 500,
+      "dock": "top"
+    },
+    {
+      "name": "one point wider than tall",
+      "width": 501,
+      "height": 500,
+      "dock": "left"
+    }
+  ]
+}
