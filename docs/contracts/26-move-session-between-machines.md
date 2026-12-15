@@ -150,8 +150,10 @@ The move never pushes. Origin is not told about it, and no credential of the sou
 anything but reading the source's own folder.
 
 At `move.commit` the engine reads the folder again and compares it with what it captured (the head,
-and the tree of the work). If anything differs, `move.commit` is refused with `changed_since_prepare`,
-the source stays `prepared`, and the carrier asks the person to try again, which is a new move. The
+and the tree of the work). That read is git work, so it is done off the Core lock and `move.commit`
+answers at once with `committing` (section 9.2). If anything differs, the source goes back to
+`prepared` with the reason `changed_since_prepare` in `move.updated`, and the carrier asks the person
+to try again, which is a new move. The
 fence stops this pane's agent and nothing else: another pane of the workspace, another agent in the
 same folder or the person's editor can still write, so `move.check` warns "Another pane works in this
 folder" (`folder_shared`) before the move, and the check at commit is what keeps the carried state
@@ -199,7 +201,7 @@ checkout is the person's. The rule is one table, read in order:
 |---|---|
 | no branch of that name | a new branch of that name at the head, in its own worktree |
 | the branch exists, is checked out in no worktree, and is behind the head or equal to it | that branch, moved to the head with the old value checked (`update-ref`), in its own worktree |
-| the branch is checked out anywhere (the person's normal checkout, another worktree), or it has commits the head does not have | a **move branch**, `soyeht/move/<branch>/<first eight characters of moveId>`, at the head, in its own worktree |
+| the branch is checked out anywhere (the person's normal checkout, another worktree), or it has commits the head does not have | a **move branch**, `soyeht/move/<name>/<first eight characters of moveId>`, at the head, in its own worktree. `<name>` is the branch's name with an earlier move's `soyeht/move/` prefix and its trailing `/<eight characters>` removed, so a second move of the same work is `soyeht/move/feat/x/<new id>`, never `soyeht/move/soyeht/move/...` |
 
 The third row is the common case, and it never refuses: nothing is moved, reset or merged, and the
 engine does not choose between two histories. The result says which branch the arrival is on and
@@ -449,13 +451,14 @@ A `moveId` is bound, at `move.prepare`, to its pane and, at `move.receive`, to t
 manifest. A second request with the same `moveId` for another pane or another manifest is
 `idempotency_conflict`; one with the same `idempotencyKey` returns what the first returned.
 
-Source: `preparing` → `prepared` → `committed`, or `released`.
+Source: `preparing` → `prepared` → `committing` → `committed`, or `released`.
 
 | State | Meaning | Leaves by |
 |---|---|---|
 | `preparing` | fenced, packing | `prepared`, or `released` on a failure (a size over the limits found while packing is one: reason `too_large`) |
-| `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committed`; `move.cancel` → `released` |
-| `committed` | the point of no return for the source: the pane is the record. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back) |
+| `prepared` | the artifacts are ready and are being read; the agent is stopped | `move.commit` → `committing`; `move.cancel` → `released` |
+| `committing` | the folder is being read again, off the Core lock; `move.cancel` and a second `move.commit` wait for it | `committed`, or back to `prepared` with `changed_since_prepare` |
+| `committed` | the point of no return for the source: the pane is the record, and `commitSeq` and the time of the commit are in its row. The old copy is intact | `move.cancel` after the target answered `cancelled` → `released` (Bring it back); `move.cancel` with `force` → `released` (forced) |
 | `released` | the fence is lifted; the agent resumes as after a restart (contract 04, section 6) | final |
 
 A source that is `prepared` stays so until a person decides: it has no expiry, because releasing it
@@ -487,17 +490,24 @@ in the `moves` section of the snapshot) and finishes it by this table.
 | The hash of the whole artifact is wrong | `prepared` | `receiving` | resends that artifact once, then cancels both | nothing |
 | `move.materialize` fails | `prepared` | `cancelled` | `move.cancel` on the source | nothing |
 | The carrier or its machine crashes anywhere before `committed` | `prepared` | `receiving`, `received` or `arrived` | the next client that connects shows "A move didn't finish" and the person chooses Finish or Cancel the move (section 10.5) | nothing |
-| The folder changed after the capture | `prepared` | `arrived` | `move.commit` is refused (`changed_since_prepare`); the carrier cancels the target, then the source, and offers "Try again" (a new move) | nothing |
+| The folder changed after the capture | `prepared` | `arrived` | `move.updated` says `prepared` with `changed_since_prepare`; the carrier cancels the target, then the source, and offers "Try again" (a new move) | nothing |
 | The source cannot be reached for the commit | `prepared` | `arrived` | waits for it, shows "{source} isn't answering. The session hasn't moved." and keeps asking. The person can cancel (the target is cancelled first) | nothing |
 | The source committed, the target does not answer the start | `committed` | `arrived` | keeps trying. The person can **Bring it back**: the carrier sends `move.cancel` to the **target** and releases the source only after the target's own answer is `cancelled`. If the answer is `started`, the move is done and the person is told; to go back they move it again | nothing; the session runs nowhere until one of them is chosen |
 | The target started, the carrier lost its answer | `committed` | `started` | reads `move.status` of the target (`started`) and takes it as done | nothing |
-| The target is unreachable and the person forces the source's release | `committed` → `released` (forced) | `arrived` | allowed only `moveLeaseSec` after the commit and `forceReleaseAfterMs` after the last failed try; never sends `move.start` for that move; when the target is next reached, cancels the move there; says "If {machine} had started the session, it is still running there." | nothing on the source; a target that had started keeps its work |
+| The target is unreachable and the person forces the source's release | `committed` → `released` (forced) | `arrived` | sends `move.cancel` with `force`; the carrier waits `forceReleaseAfterMs` after the last failed try, and the **source engine** refuses it until `moveLeaseSec` has passed on its own clock since the commit; never sends `move.start` for that move; when the target is next reached, cancels the move there; says "If {machine} had started the session, it is still running there." | nothing on the source; a target that had started keeps its work |
 | The harness refuses the native resume | `committed` | `started` as `package` | none: the session continues from the package and the pane says so | the harness's own memory; the last messages come through the package |
-| Anyone sends `move.cancel` on the source of a `committed` move | `committed` | any | the engine refuses it unless it says `targetCancelled`, which the carrier sets only from the target's own `move.cancel` answer `cancelled` (below) | nothing |
+| Anyone sends `move.cancel` on the source of a `committed` move | `committed` | any | the engine refuses it unless it says `targetCancelled` (which the carrier sets only from the target's own `move.cancel` answer `cancelled`) or `force` (below) | nothing |
 
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
 lock. A target that answers `not_found` (its data was removed) leaves only the forced release.
+
+**A forced release** is `move.cancel` with `force: true` on a `committed` source, for a target that
+cannot be asked. It is the one cancel the source judges by itself: the engine refuses it with
+`move_refused` (`lease_running`) until `moveLeaseSec` has passed on **its own clock** since it wrote
+`committed`, whatever the carrier's clock says, and when it accepts it records the release as forced
+(`reason: forced` in `move.updated`, with the client). `force` makes `targetCancelled` unnecessary and
+is refused on any state but `committed`.
 
 ### 8.4 Limits
 
@@ -568,9 +578,9 @@ carrier may be wrong or lying, and nothing is decided by it. The name is cleaned
 | `move.receive` | target | `moveId`, `manifest`, `peer`, `workspaceId`, `confirmSameRepository?`, `idempotencyKey` | `{state: "receiving", missing}`: the parts it lacks |
 | `move.part.put` | target | `moveId`, `artifact`, `index`, `sha256`, `data`, `idempotencyKey` | `{received, missing}` |
 | `move.materialize` | target | `moveId`, `trustWorktree?`, `idempotencyKey` | `{state: "materializing"}`. Ends with `move.updated` (`arrived`, with `paneId`, `workspaceId`, the branch it is on and `warnings`) |
-| `move.commit` | source | `moveId`, `idempotencyKey` | `{state: "committed", commitSeq}`; or `move_refused` with `changed_since_prepare` |
+| `move.commit` | source | `moveId`, `idempotencyKey` | `{state: "committing"}`. The folder is read again off the Core lock; ends with `move.updated` (`committed`, with `commitSeq`) or, when the folder changed, `prepared` with `changed_since_prepare` |
 | `move.start` | target | `moveId`, `commitSeq`, `continue`, `idempotencyKey` | `{state: "starting"}`. Ends with `move.updated` (`started`, with `continuation`, `reason?`) |
-| `move.cancel` | either | `moveId`, `targetCancelled?`, `idempotencyKey` | `{state}` |
+| `move.cancel` | either | `moveId`, `targetCancelled?`, `force?`, `idempotencyKey` | `{state}`. `force` is for a `committed` source only (section 8.3); `move_refused` with `lease_running` before `moveLeaseSec` |
 | `move.worktree.clean` | target | `moveId`, `idempotencyKey` | `{cleaned, reason?}`: removes the worktree the move made, through `WorktreePort::clean` and its refusals (a worktree with changes, one a process uses). It is needed because `task.worktree.clean` takes a `workspaceId` and a `taskId`, and a move's worktree has no task |
 | `move.status` | either | `moveId?` | `{moves}`: every move this engine holds that is not final, or the named one |
 
@@ -657,7 +667,8 @@ that the vector fixes:
 4. `move.receive` with the manifest and the `peer` it knows for the source; copy the parts the target lacks, `move.part.get` then
    `move.part.put`, with `partsInFlight` parts at once and the retries of section 8.3.
 5. `move.materialize`, with `trustWorktree` as the sheet set it; wait for `arrived`.
-6. `move.commit` on the source. **The carrier never sends `move.start` before this answers.**
+6. `move.commit` on the source; wait for `move.updated` `committed` (it carries `commitSeq`).
+   **The carrier never sends `move.start` before that event.**
 7. `move.start` on the target, with the `commitSeq` and the person's `continue` choice; wait for
    `started`.
 8. Show the result and, when the person asked, open the arrival.
@@ -798,8 +809,8 @@ agent working alone; the review column is what `gate_plan.py` will say.
 | # | Slice | Depends on | Size | Review | Proves |
 |---|---|---|---|---|---|
 | M1 | this contract, ADR 0187 and the change to contract 22's last line | none | 1 | optional | the documents pass `check_doc_names.py` and the layers check |
-| M2 | **the protocol**: the twelve `move` methods (with `move.worktree.clean`), events, the error code, `Pane.move`, the `moves` section, the limits, the texts and `x-clientPolicy.move`, the `x-moveSecretNames` section, the `capabilities` entry, the vector `contracts/vectors/move.json` with the repository keys, generated Rust, Swift, TypeScript and Python | M1 | 1.5 | required | `generate.py --check`, the doc-name check now reads the family, an old client reads an engine with the field |
-| M3 | **`soyeht-vcs` carry module**: capture the work as commits without touching the folder, the bundle, the left-behind rules (ignored, large, secret names, case-insensitive), the git refusals of 7.2, the safe apply with the path and name checks, and the branch table of 5.3. Limits and names are arguments, so the crate holds no number of this contract and depends on `soyeht-platform` and `soyeht-process` only (`scripts/check_layers.py`). Real git in temporary folders | M2 (the names) | 3 | required (security) | the target's tree equals the source's, file for file and index for index; every refusal; no hook or program runs; the layers check still passes |
+| M2 | **the protocol**: the twelve `move` methods (with `move.worktree.clean`), events, the error code, `Pane.move`, the `moves` section, the limits, the texts and `x-clientPolicy.move`, the `x-moveSecretNames` section and the change to `contracts/generate.py` that reads it and writes a `move_rules` module of `soyeht_protocol` (a list of case-insensitive name patterns, with its `--check` and a test that the generated list equals the contract's), the `capabilities` entry, the vector `contracts/vectors/move.json` with the repository keys, generated Rust, Swift, TypeScript and Python | M1 | 1.5 | required | `generate.py --check`, the doc-name check now reads the family, an old client reads an engine with the field |
+| M3 | **`soyeht-vcs` carry module**: capture the work as commits without touching the folder, the bundle, the left-behind rules (ignored, large, secret names, case-insensitive), the git refusals of 7.2, the safe apply with the path and name checks, and the branch table of 5.3. Limits and names are arguments, so the crate holds no number of this contract and depends on `soyeht-platform` and `soyeht-process` only (`scripts/check_layers.py`). Real git in temporary folders | none: it takes its names and limits as arguments, so it runs in parallel with M2 | 3 | required (security) | the target's tree equals the source's, file for file and index for index; every refusal; no hook or program runs; the layers check still passes |
 | M4 | **the engine, source side, and the two-engine rig**: `move.check`, `move.prepare`, `move.part.get`, `move.commit`, `move.cancel`, `move.status`, the fence and every row of its table (store migration, recovery that skips a fenced pane), the record pane, progress, events, offload of everything slow; and `scripts/e2e_move.py`'s rig: two `Services`, a bare origin and two clones, the scripted adapter, the `Hooks` methods, a carrier written in the test, with the source-side cases running | M2, M3 | 4 | required | the source's states and failure rows of 8.3; the fence survives a restart; never under the Core lock (`core_lock.rs`, `blocking_io_rule.rs`) |
 | M5 | **the engine, target side**: `move.target.check`, `move.receive`, `move.part.put`, `move.materialize`, `move.start`, `move.worktree.clean`, the staging with its expiries, the worktree through `tasks::worktree::WorktreePort`, the trust parameter of 7.1, the transcript import, the arrival pane, the package continuation (`prompts/move-session.en.md`), the model, effort and mode rules of 6.3 and the queue rule of 6.4, and the hostile-manifest cases | M2, M3, M4 (the store row and the rig) | 3.5 | required | the target's states; the package path for every harness; the arrival never runs before `move.start`; the hostile-source cases of section 11 |
 | M6 | **the two-engine cases**: the rest of section 11 on the rig of M4 (both sides together, every fault and restart point, moving back), the entry in `scripts/check_all.sh` and the gate plan, `docs/agent-acceptances.md` | M4, M5 | 1.5 | required (gate scripts) | the whole of section 11 on one host |
@@ -811,9 +822,9 @@ agent working alone; the review column is what `gate_plan.py` will say.
 | M12 | **a phone as carrier**, when the phones hold several machines (contract 22, section 9) | M9 and that slice | 2 | optional | the vector on the phone, the metered-connection question |
 | M13 to M15 | **only if the owner says yes** to D2, D3 or D4 (section 12) | M9 | 2, 1.5 and 1.5 | required | each decision's own acceptance |
 
-The critical path is M2, M3, M4, M5, M6: 1.5 + 3 + 4 + 3.5 + 1.5 = 13.5 agent-days in series. Review,
-rework and the gate on each of them (they are all `review: required`) make it **15 to 18 calendar
-days**, with the carriers in parallel (M7 after M2, M8 and M9 after M7). The contract is complete for a
+The critical path is M3, M4, M5, M6: 3 + 4 + 3.5 + 1.5 = 12 agent-days in series, with M2 (1.5) running beside
+M3 and finishing first. Review, rework and the gate on each of them (they are all `review: required`) make
+it **14 to 17 calendar days**, with the carriers in parallel (M7 after M2, M8 and M9 after M7). The contract is complete for a
 person with M2 to M9: all of the move, with the harness package. Native resume and cloning improve it
 and come after. The total is 26.5 agent-days for M2 to M11, 28.5 with the phone, and up to 33.5 with the
 three optional decisions.
