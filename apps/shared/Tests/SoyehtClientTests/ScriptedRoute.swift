@@ -45,7 +45,11 @@
 
     func write(_ data: Data) async throws { lock.withLock { bytesWritten.append(data) } }
     func finished() async -> Int32? { status }
+    /// How many times the client ended this program.
+    var terminations: Int { lock.withLock { terminateCalls } }
+    private var terminateCalls = 0
     func terminate() {
+      lock.withLock { terminateCalls += 1 }
       let waiter = lock.withLock { () -> CheckedContinuation<Data?, Never>? in
         ended = true
         defer { waiting = nil }

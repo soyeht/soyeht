@@ -268,6 +268,7 @@ public final class EngineClient {
     connectionActor = nil
     terminalStreams.removeAll()
     responseAttachments.reset()
+    channel.closeDialling()
     wire?.close()
     channel.attach(nil)
     pending.failAll(ClientFailure.disconnected)
@@ -276,6 +277,14 @@ public final class EngineClient {
   private func session() async throws {
     wakeRequested = false
     let wire = makeWire()
+    channel.dial(wire)
+    // A wire that is not attached yet is still the connection's: it ends with this session, whatever
+    // stopped it, so no `ssh` is left running (contract 22, section 4.5).
+    defer {
+      wire.close()
+      channel.dial(nil)
+    }
+    try Task.checkCancellation()
     try await wire.open()
     let challenge = try await wire.next()
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
@@ -286,7 +295,9 @@ public final class EngineClient {
     if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
     // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
     // only once it is attached here.
+    try Task.checkCancellation()
     channel.attach(wire)
+    channel.dial(nil)
     // The reader runs on no actor; this actor applies what it queues (ADR 0173).
     let queue = IncomingQueue(limitBytes: incomingQueueBytes)
     let pending = pending
