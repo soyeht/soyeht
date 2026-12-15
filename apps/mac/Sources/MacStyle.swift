@@ -16,6 +16,8 @@ extension LocalizedStringKey.StringInterpolation {
 
 @MainActor enum MacTheme {
   static var canvas: Color { SoyehtThemeColors.canvas }
+  /// The window and its chrome: the deeper ground the panes (`face`) stand on (ADR 0189).
+  static var window: Color { SoyehtThemeColors.window }
   static var face: Color { SoyehtThemeColors.face }
   static var well: Color { SoyehtThemeColors.well }
   static var hover: Color { SoyehtThemeColors.hover }
@@ -115,6 +117,12 @@ extension LocalizedStringKey.StringInterpolation {
     static let pill = Elevation(DesignTokens.Elevation.pill)
     static let panel = Elevation(DesignTokens.Elevation.panel)
     static let balloon = Elevation(DesignTokens.Elevation.balloon)
+    /// The active rail item: with the pane shell, the only raised surface of the window chrome.
+    static let rail = Elevation(DesignTokens.Elevation.rail)
+    /// No shadow. A surface raised by default is the exception, so the helpers start here.
+    static let flat = Elevation(DesignTokens.Elevation.flat)
+
+    var isFlat: Bool { lightOffset == 0 && lightBlur == 0 && darkOffset == 0 && darkBlur == 0 }
   }
 
   /// The bundled families, named once.
@@ -187,6 +195,15 @@ private struct NeoRaised: ViewModifier {
   let elevation: MacTheme.Elevation
 
   func body(content: Content) -> some View {
+    if elevation.isFlat {
+      content.background(
+        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(MacTheme.face))
+    } else {
+      raised(content)
+    }
+  }
+
+  private func raised(_ content: Content) -> some View {
     content.background {
       RoundedRectangle(cornerRadius: radius, style: .continuous)
         .fill(MacTheme.face)
@@ -363,7 +380,7 @@ extension View {
 
   func neoRaised(
     radius: CGFloat = MacTheme.Radius.card,
-    elevation: MacTheme.Elevation = .card
+    elevation: MacTheme.Elevation = .flat
   ) -> some View {
     modifier(NeoRaised(radius: radius, elevation: elevation))
   }
@@ -388,7 +405,7 @@ extension View {
 
 struct NeoPillButtonStyle: ButtonStyle {
   var accent = false
-  var elevation = MacTheme.Elevation.pill
+  var elevation = MacTheme.Elevation.flat
 
   @ViewBuilder
   func makeBody(configuration: Configuration) -> some View {

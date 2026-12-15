@@ -17,12 +17,15 @@ RUST_OUTPUT = "apps/desktop/crates/soyeht-desktop/src/theme/generated.rs"
 KOTLIN_OUTPUT = "apps/android/app/src/main/kotlin/com/soyeht/next/android/theme/DesignTokens.kt"
 
 HEX = re.compile(r"^#[0-9A-F]{6}$")
+# `window` is the colour of the window and its chrome (ADR 0189): the figure-ground step under the
+# panes (`face`), which flat wells inside a pane (`canvas`) do not give.
 COLOR_ROLES = (
     "screen",
     "canvas",
     "face",
     "hover",
     "well",
+    "window",
     "ink",
     "secondary",
     "muted",

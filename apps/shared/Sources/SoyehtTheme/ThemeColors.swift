@@ -4,6 +4,7 @@ public struct SoyehtThemeColorSet {
   public let canvas: Color
   public let face: Color
   public let well: Color
+  public let window: Color
   public let hover: Color
   public let ink: Color
   public let secondary: Color
@@ -34,6 +35,7 @@ public struct SoyehtThemeColorSet {
     canvas = Self.color(palette.canvas)
     face = Self.color(palette.face)
     well = Self.color(palette.well)
+    window = Self.color(palette.window)
     hover = Self.color(palette.hover)
     ink = Self.color(palette.ink)
     secondary = Self.color(palette.secondary)
@@ -90,6 +92,7 @@ public struct SoyehtThemeColorSet {
   public static var canvas: Color { active.canvas }
   public static var face: Color { active.face }
   public static var well: Color { active.well }
+  public static var window: Color { active.window }
   public static var hover: Color { active.hover }
   public static var border: Color { active.border }
   public static var ink: Color { active.ink }

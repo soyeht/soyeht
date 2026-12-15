@@ -28,6 +28,9 @@ class Roles(val palette: Palette) {
     val face = Color(palette.face)
     val hover = Color(palette.hover)
     val well = Color(palette.well)
+
+    /** The window and its chrome: the deeper ground the panes (`face`) stand on; on the e-ink page, its canvas. */
+    val window = Color(palette.window)
     val ink = Color(palette.ink)
     val secondary = Color(palette.secondary)
     val muted = Color(palette.muted)
