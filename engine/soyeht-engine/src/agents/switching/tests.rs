@@ -20,7 +20,7 @@ fn checkpoint(previous_queue_paused: bool) -> HarnessSwitchCheckpoint {
         to_harness: "other".into(),
         to_name: "Other".into(),
         candidate_instance_key: "candidate-key".into(),
-        previous_queue_paused: previous_queue_paused,
+        previous_queue_paused,
         model: None,
         effort: None,
     }
