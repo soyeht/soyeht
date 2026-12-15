@@ -27,7 +27,7 @@ fun WorkspaceTopBar(model: AppModel, modifier: Modifier = Modifier) {
     ) {
         SquareButton(Icon.Apps, model::toggleAppBar, "Show or hide the app bar")
         Row(
-            // Room for the shadow of a raised tab above and below it.
+            // Room around a tab, which is a flat plate when it is the selected one.
             Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(vertical = PaneInterior.compactSpacing.dp, horizontal = PaneInterior.compactSpacing.dp),
             horizontalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp),
         ) {
@@ -36,10 +36,8 @@ fun WorkspaceTopBar(model: AppModel, modifier: Modifier = Modifier) {
                 Row(
                     Modifier
                         .heightIn(min = metrics.controlHeight.dp)
-                        .then(
-                            if (selected) Modifier.panel(roles.well, RoundedCornerShape(Radius.pill.dp))
-                            else Modifier.raised(roles.face, Radius.pill, Elevation.chip),
-                        )
+                        // Flat chrome (ADR 0189): the selected tab is a plate of the pane's color on the window.
+                        .then(if (selected) Modifier.panel(roles.face, RoundedCornerShape(Radius.pill.dp)) else Modifier)
                         .clickable(onClickLabel = workspace.name) { model.selectWorkspace(workspace.workspaceId) }
                         .padding(horizontal = PaneInterior.phoneInset.dp),
                     verticalAlignment = Alignment.CenterVertically,

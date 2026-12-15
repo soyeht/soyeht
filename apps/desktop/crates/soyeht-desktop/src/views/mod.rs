@@ -19,6 +19,7 @@ mod editor_preview;
 mod editor_tabs;
 mod editor_tree;
 mod form_fields;
+mod ground;
 mod harness_menu;
 mod login_start;
 mod loop_panel;
@@ -121,7 +122,7 @@ impl Render for Workbench {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(palette.canvas))
+            .bg(rgb(palette.window))
             .text_color(rgb(palette.ink))
             .font_family(fonts::UI)
             .line_height(relative(desktop::LINE_HEIGHT_UI))
