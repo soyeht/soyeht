@@ -8,7 +8,7 @@ use super::{
     prelude::*,
     ui::{ChromeBold, field_box, mono_note, segment, segments_box, select_box, switch},
 };
-use crate::theme::{Palette, desktop, menu, pane_interior, space, type_scale};
+use crate::theme::{Palette, desktop, pane_interior, space, type_scale};
 use soyeht_client::loops::{self, Choice, Form};
 use soyeht_protocol::{AgentPaneRole, LoopStopWhen, Pane};
 

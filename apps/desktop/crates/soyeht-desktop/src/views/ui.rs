@@ -1,7 +1,7 @@
 //! Small pieces every view uses.
 
 pub use super::controls::{
-    control_box, field_box, field_row, hairline_box, segment, segments_box, select_box, switch,
+    field_box, field_row, hairline_box, segment, segments_box, select_box, switch,
 };
 pub use super::hint::hint;
 use crate::{

@@ -7,7 +7,7 @@ use crate::{
     composer_field::ComposerField,
     theme::{Palette, control, space, type_scale},
 };
-use gpui::{Div, Entity, FontWeight, ParentElement, Styled, div, px, rgb};
+use gpui::{Div, Entity, ParentElement, Styled, div, px, rgb};
 
 /// The small secondary heading over a field or a group of a form, in sentence case.
 pub fn label(palette: &Palette, text: &str) -> Div {

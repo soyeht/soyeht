@@ -7,8 +7,8 @@ use crate::{
     theme::{Palette, control, desktop, menu, space, type_scale},
 };
 use gpui::{
-    Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, div, prelude::FluentBuilder, px, rgb,
+    Div, ElementId, InteractiveElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px, rgb,
 };
 
 /// The box of a text field, a search field and a select: `canvas` under a 1 px hairline, as tall as

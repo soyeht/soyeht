@@ -7,8 +7,8 @@ use crate::{
     theme::{Palette, desktop, radius, space, type_scale},
 };
 use gpui::{
-    AnyView, App, AppContext, Context, FontWeight, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window, px, rgb,
+    AnyView, App, AppContext, Context, IntoElement, ParentElement, Render, SharedString, Styled,
+    Window, px, rgb,
 };
 
 /// What a tooltip says, on a small floating surface of the palette.

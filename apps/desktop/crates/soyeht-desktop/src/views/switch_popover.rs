@@ -8,8 +8,8 @@ use super::{
     menus,
     sheet::role_button,
     ui::{
-        OwnPress, Typeface, UiSemibold, column, field_row, grow, hint, icon, id, row, rule,
-        segment, segments_box,
+        OwnPress, UiSemibold, column, field_row, grow, hint, icon, id, row, rule, segment,
+        segments_box,
     },
 };
 use crate::workbench::Workbench;
