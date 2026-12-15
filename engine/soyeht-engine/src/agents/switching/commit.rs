@@ -129,9 +129,8 @@ impl Core {
             "paneId":pane,"fromHarness":checkpoint.from_harness,
             "toHarness":checkpoint.to_harness,"newSessionId":session_id,"markerSeq":marker_seq,
         });
-        let released = super::queue_released(pane, &checkpoint, &mut candidate.state);
         let mut changes = Changes {
-            events: released,
+            events: super::queue_released(pane, &checkpoint, &mut candidate.state),
             completed_user: Some(Completion {
                 user: checkpoint.user,
                 result: Ok(result.clone()),
