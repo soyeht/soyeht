@@ -46,7 +46,7 @@ fn is_flat(elevation: Elevation) -> bool {
 /// over the light. The scales (`desktop::SHADOW_*`) were fitted against the Mac's renders of every
 /// elevation on five face sizes, for the light palette; they hold, with half the error of a plain
 /// offset pair, for the dark ones.
-fn raised_shadows(palette: &Palette, elevation: Elevation) -> Vec<BoxShadow> {
+pub fn raised_shadows(palette: &Palette, elevation: Elevation) -> Vec<BoxShadow> {
     if is_flat(elevation) {
         return Vec::new();
     }

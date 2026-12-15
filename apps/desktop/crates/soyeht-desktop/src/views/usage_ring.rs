@@ -52,7 +52,7 @@ pub fn ring(reading: &UsageReading, palette: &Palette) -> AnyElement {
                         .left(px((diameter - track) / 2.0))
                         .size(px(track))
                         .rounded_full()
-                        .bg(rgb(palette.well)),
+                        .bg(rgb(palette.track)),
                 )
                 .child(
                     div()

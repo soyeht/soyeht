@@ -15,6 +15,7 @@ public struct SoyehtThemeColorSet {
   public let shadowLight: Color
   public let wellShadow: Color
   public let wellRim: Color
+  public let track: Color
   public let wellLip: Color?
   public let selection: Color
   public let success: Color
@@ -46,6 +47,7 @@ public struct SoyehtThemeColorSet {
     shadowLight = Self.color(palette.shadowLight)
     wellShadow = Self.color(palette.wellShadow)
     wellRim = Self.color(palette.wellRim)
+    track = Self.color(palette.track)
     wellLip = palette.wellLip.map(Self.color)
     selection = Self.color(palette.selection)
     success = Self.color(palette.success)
@@ -104,6 +106,7 @@ public struct SoyehtThemeColorSet {
   public static var shadowLight: Color { active.shadowLight }
   public static var wellShadow: Color { active.wellShadow }
   public static var wellRim: Color { active.wellRim }
+  public static var track: Color { active.track }
   public static var wellLip: Color? { active.wellLip }
   public static var selection: Color { active.selection }
   public static var success: Color { active.success }
