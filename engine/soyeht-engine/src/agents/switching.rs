@@ -36,12 +36,6 @@ mod commit;
 #[cfg(test)]
 mod tests;
 
-/// How long a switch waits for the candidate to become ready (`harnessSwitchTimeoutSec`) before
-/// it is abandoned and the original session is restored. Until then the pane is locked: it
-/// accepts no prompt, configuration change or close, and the switch cannot be cancelled
-/// (ADR 0126). The value covers a harness that starts cold, which has taken 30 to 35 seconds. It
-/// is not the wait the engine gives an open, which has no deadline and only turns to `no_signal`
-/// after `noSignalSec`.
 /// The `reason` of the queue events a switch publishes: the person's own choice holds the queue
 /// while the new session starts, and the end of the switch gives it back.
 const HARNESS_SWITCH_REASON: &str = "harness_switch";
@@ -54,7 +48,7 @@ fn queue_event(name: &str, pane: &str, paused: bool) -> (String, Value) {
     )
 }
 
-/// The event that gives the queue back when a switch ends (it done or failed) and the pane was not
+/// The event that gives the queue back when a switch ends (done or failed) and the pane was not
 /// paused before it: the switch paused the queue and told the clients, so it tells them again, or a
 /// client keeps showing a pause nobody asked for.
 fn queue_released(pane: &str, checkpoint: &HarnessSwitchCheckpoint) -> Vec<(String, Value)> {
@@ -65,6 +59,12 @@ fn queue_released(pane: &str, checkpoint: &HarnessSwitchCheckpoint) -> Vec<(Stri
         .collect()
 }
 
+/// How long a switch waits for the candidate to become ready (`harnessSwitchTimeoutSec`) before
+/// it is abandoned and the original session is restored. Until then the pane is locked: it
+/// accepts no prompt, configuration change or close, and the switch cannot be cancelled
+/// (ADR 0126). The value covers a harness that starts cold, which has taken 30 to 35 seconds. It
+/// is not the wait the engine gives an open, which has no deadline and only turns to `no_signal`
+/// after `noSignalSec`.
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(limits::HARNESS_SWITCH_TIMEOUT_SEC as u64);
 
 pub(crate) struct HarnessSwitchRuntime {

@@ -363,13 +363,19 @@ ACP v1 does not define that operation, so slice 2 exposes no steering method
 or event and disables the action with the tooltip "this agent only reads new
 messages between turns". The method and its `{promptId}` event
 must be added together with the first proven adapter. The queue pauses by itself
-when the user cancels the current turn (⌘.) and shows "queue paused because you
-interrupted" with a "Resume" button; nothing is sent until the user resumes. A
-cancel while no turn runs (`cancelling: false`) interrupts nothing and does not pause
-the queue. A pause with nothing waiting draws no card, so "0 queued" with a Resume button never shows.
+when the user cancels the current turn (⌘.) with messages waiting, and shows "queue
+paused because you interrupted" with a "Resume" button; nothing is sent until the user
+resumes. An interruption holds only what already waits: a cancel while no turn runs
+(`cancelling: false`) interrupts nothing, and a cancel with nothing queued holds nothing, so
+the next message the person sends runs at once, as it does in the plain CLI. When the
+person removes the last waiting message of a paused queue, the engine gives the queue back
+(`pane.queue.resumed`), so an interruption never leaves an empty queue paused.
 A harness switch the person asks for holds the queue while the new session starts and gives it
 back when the switch ends, done or failed: `pane.queue.paused` and `pane.queue.resumed` both carry
-the reason `harness_switch`, and the pause is not an interruption.
+the reason `harness_switch`, and the pause is not an interruption. The pane takes no prompt and
+no `pane.queue.resume` until the switch ends, so a pause with nothing waiting, which only a switch
+in progress leaves, draws no card on any client: "0 queued" with a Resume button that cannot work
+would help no one.
 Slice 2 events are `pane.queue.paused` and `pane.queue.resumed`.
 
 **Context meter.** The agent pane header shows a small ring with the

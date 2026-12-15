@@ -108,10 +108,6 @@ fn unconfirmed_cancel_stops_the_process_and_returns_owned_work() {
         created["task"]["taskId"].as_str().unwrap(),
     );
     client.call(
-        "pane.queue.resume",
-        json!({"paneId":pane,"idempotencyKey":"resume-after-cancel"}),
-    );
-    client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"ignore-cancel","idempotencyKey":"unresponsive"}),
     );

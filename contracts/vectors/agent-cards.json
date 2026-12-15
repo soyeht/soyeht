@@ -289,7 +289,7 @@
       ]
     },
     {
-      "name": "paused and empty draws nothing",
+      "name": "paused and empty (a switch in progress) draws nothing",
       "items": [],
       "paused": true,
       "shown": false,

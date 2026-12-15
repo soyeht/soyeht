@@ -36,8 +36,9 @@ pub struct QueuePresentation {
 }
 
 impl QueuePresentation {
-    /// The card is drawn while something waits, paused or not. A pause with nothing waiting holds
-    /// nothing back, so it draws nothing: "0 queued" with a Resume button helps no one.
+    /// The card is drawn while something waits, paused or not. The engine leaves a pause with
+    /// nothing waiting only while a harness switch runs, when the pane takes no Resume, so it
+    /// draws nothing: "0 queued" with a Resume button would help no one.
     pub fn shown(items: &[PromptItem]) -> bool {
         !items.is_empty()
     }
