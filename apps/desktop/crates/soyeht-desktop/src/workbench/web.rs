@@ -131,16 +131,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Whether a web page was asked of a remote machine, which has none here (contract 22,
-    /// section 7): the person is told, and nothing is done.
-    fn refuse_web_on_remote(&mut self, cx: &mut Context<Self>) -> bool {
-        let remote = !self.machines.in_view_is_local();
-        if remote {
-            machines::limits::refuse(self, MACHINE_NO_WEB_PANE, cx);
-        }
-        remote
-    }
-
     /// The pages went on while another machine was in view: their addresses are read again.
     pub(crate) fn refresh_web_addresses(&mut self, cx: &mut Context<Self>) {
         if !self.machines.in_view_is_local() {
@@ -169,7 +159,7 @@ impl Workbench {
         action: Option<WebNavigationAction>,
         cx: &mut Context<Self>,
     ) {
-        if self.refuse_web_on_remote(cx) {
+        if machines::limits::refused_on_remote(self, MACHINE_NO_WEB_PANE, cx) {
             return;
         }
         let pane_id = pane_id.to_owned();
@@ -202,7 +192,7 @@ impl Workbench {
         };
         // A web pane is drawn by the app on the engine's machine (contract 22, section 7): none is
         // asked of another machine.
-        if self.refuse_web_on_remote(cx) {
+        if machines::limits::refused_on_remote(self, MACHINE_NO_WEB_PANE, cx) {
             return;
         }
         let ticket = self.next_ticket();

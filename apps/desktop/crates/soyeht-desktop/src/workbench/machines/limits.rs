@@ -15,6 +15,20 @@ pub(crate) fn refuse(window: &mut Workbench, text: &str, cx: &mut Context<Workbe
     cx.notify();
 }
 
+/// Whether the machine in view is not this computer; when it is not, `text` is said and the caller
+/// does nothing.
+pub(crate) fn refused_on_remote(
+    window: &mut Workbench,
+    text: &str,
+    cx: &mut Context<Workbench>,
+) -> bool {
+    let remote = !window.machines.in_view_is_local();
+    if remote {
+        refuse(window, text, cx);
+    }
+    remote
+}
+
 /// Opens an address in the system browser, unless it is the remote machine's own (a link to
 /// `localhost` in its terminal points at it, not at this computer).
 pub(crate) fn open_address(window: &mut Workbench, address: &str, cx: &mut Context<Workbench>) {
