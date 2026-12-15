@@ -338,10 +338,13 @@ impl Workbench {
         } else {
             palette.secondary
         };
+        let enabled = self.config_enabled(pane);
         row()
             .id(id("pane-mode", &pane.pane_id))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.toggle_menu(menu.clone(), cx);
+                if enabled {
+                    this.toggle_menu(menu.clone(), cx);
+                }
             }))
             .tooltip(hint(chip.help.clone(), palette))
             .flex_none()
@@ -350,10 +353,23 @@ impl Workbench {
             .gap(px(space::X4))
             .px(px(space::X6))
             .rounded(px(radius::COMPACT))
-            .hover(|style| style.bg(rgb(palette.hover)))
-            .cursor_pointer()
+            .when(enabled, |chip| {
+                chip.cursor_pointer()
+                    .hover(|style| style.bg(rgb(palette.hover)))
+            })
+            .when(!enabled, |chip| {
+                chip.opacity(pane_interior::DISABLED_OPACITY)
+            })
             .own_press()
-            .child(icon(Icon::Shield, desktop::HEADER_ACTION_GLYPH, tone))
+            .child(icon(
+                if chip.full_access {
+                    Icon::ShieldAlert
+                } else {
+                    Icon::Shield
+                },
+                desktop::HEADER_ACTION_GLYPH,
+                tone,
+            ))
             .child(
                 chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
                     .min_w_0()

@@ -545,8 +545,6 @@ pub struct Controls {
     pub placeholder: String,
     pub action: Action,
     pub context: Option<f64>,
-    /// A change of configuration is being applied; the menus wait for it.
-    pub busy: bool,
 }
 
 impl Controls {
@@ -583,7 +581,6 @@ impl Controls {
                 }
             },
             context,
-            busy: agent.operation.is_some(),
             harness,
         })
     }

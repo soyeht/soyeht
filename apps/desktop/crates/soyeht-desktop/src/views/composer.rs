@@ -121,6 +121,18 @@ impl Workbench {
         )
     }
 
+    /// Whether the model, effort and permission menus of the pane take a click: the engine is
+    /// connected and no change of configuration is waiting for the harness. The composer's chips
+    /// and the header's mode chip share this rule, so a second request is never sent while one
+    /// is pending.
+    pub(super) fn config_enabled(&self, pane: &Pane) -> bool {
+        self.state.connection == soyeht_client::Connection::Connected
+            && !pane
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.operation.is_some())
+    }
+
     fn control_row(
         &mut self,
         pane: &Pane,
@@ -130,7 +142,7 @@ impl Workbench {
     ) -> AnyElement {
         let pane_id = pane.pane_id.clone();
         let connected = self.state.connection == soyeht_client::Connection::Connected;
-        let enabled = connected && !controls.busy;
+        let enabled = self.config_enabled(pane);
 
         let mut chips: Vec<AnyElement> = Vec::new();
         chips.push(self.harness_chip(pane, connected, palette, cx));

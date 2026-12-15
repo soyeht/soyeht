@@ -212,11 +212,6 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tone = if chip.restricted {
-            palette.warning()
-        } else {
-            palette.secondary
-        };
         neo::raised(palette, radius::PILL, elevation::PILL)
             .id("trust-marker")
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
@@ -228,10 +223,18 @@ impl Workbench {
             .items_center()
             .gap(px(space::X6))
             .cursor_pointer()
-            .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, tone))
+            .child(icon(
+                if chip.restricted {
+                    Icon::Shield
+                } else {
+                    Icon::ShieldCheck
+                },
+                glyph::TOP_BAR_NEW_PANE,
+                palette.secondary,
+            ))
             .child(
                 chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
-                    .text_color(rgb(palette.ink))
+                    .text_color(rgb(palette.secondary))
                     .child(chip.label),
             )
             .into_any_element()

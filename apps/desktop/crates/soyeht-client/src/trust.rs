@@ -18,8 +18,8 @@ pub struct Trusts {
     /// The workspaces whose prompt the person dismissed without answering. It is kept for the
     /// session, so a reconnect does not ask again, and an answer clears it.
     deferred: HashSet<String>,
-    /// The workspaces whose folder is restricted and whose question the person asked to see again.
-    /// An answer clears it.
+    /// The workspaces whose question the person asked to see again, whatever the answer is. An
+    /// answer, dismissing the sheet and a new connection clear it.
     reopened: HashSet<String>,
 }
 
@@ -32,7 +32,7 @@ impl Trusts {
             .map(|entry| (entry.workspace_id, entry.trust))
             .collect();
         self.deferred.retain(|id| self.known.contains_key(id));
-        self.reopened.retain(|id| self.known.contains_key(id));
+        self.reopened.clear();
     }
 
     /// The engine changed the trust of the folder that `workspace_ids` share. It names workspaces
@@ -89,10 +89,11 @@ impl Trusts {
     }
 
     /// The window asks about this workspace: the engine has no answer yet for its folder and the
-    /// person has not put the question off, or the person asked to see the question again.
+    /// person has not put the question off, or the person asked to see the question again, which
+    /// they may of a trusted folder as of a restricted one.
     pub fn needs_decision(&self, workspace_id: &str) -> bool {
         (self.is_undecided(workspace_id) && !self.deferred.contains(workspace_id))
-            || (self.reopened.contains(workspace_id) && self.is_restricted(workspace_id))
+            || self.reopened.contains(workspace_id)
     }
 
     /// Puts the question off until the application restarts.
@@ -240,7 +241,29 @@ mod tests {
         trusts.reopen("c");
         trusts.changed(vec!["c".into()], ProjectTrust::Restricted);
         assert!(!trusts.needs_decision("c"), "an answer ends the question");
-        trusts.reopen("b");
+    }
+
+    #[test]
+    fn a_trusted_folder_is_asked_about_again_when_the_person_asks_and_never_otherwise() {
+        let mut trusts = loaded();
         assert!(!trusts.needs_decision("b"), "a trusted folder is not asked");
+        trusts.reopen("b");
+        assert!(trusts.needs_decision("b"));
+        trusts.defer("b");
+        assert!(!trusts.needs_decision("b"), "dismissing ends the question");
+        trusts.reopen("b");
+        trusts.changed(vec!["b".into()], ProjectTrust::Trusted);
+        assert!(!trusts.needs_decision("b"), "an answer ends the question");
+    }
+
+    #[test]
+    fn a_new_connection_forgets_a_question_the_person_asked_for() {
+        let mut trusts = loaded();
+        trusts.reopen("b");
+        trusts.adopt(vec![entry("b", ProjectTrust::Trusted)]);
+        assert!(
+            !trusts.needs_decision("b"),
+            "the sheet does not appear unasked"
+        );
     }
 }

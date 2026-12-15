@@ -656,6 +656,16 @@ fn a_restricted_or_undecided_workspace_is_marked_and_can_be_asked_about_again() 
 }
 
 #[test]
+fn a_click_on_a_trusted_folder_asks_the_question_again() {
+    let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Trusted)]));
+    assert_eq!(prompt_for(&state), None);
+    state.reopen_trust_prompt();
+    assert_eq!(prompt_for(&state), Some("w1"));
+    state.defer_trust_prompt();
+    assert_eq!(prompt_for(&state), None);
+}
+
+#[test]
 fn a_question_put_off_comes_back_when_the_person_asks_for_it() {
     let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Undecided)]));
     state.defer_trust_prompt();
