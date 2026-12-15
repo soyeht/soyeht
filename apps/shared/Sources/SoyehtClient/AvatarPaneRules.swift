@@ -35,22 +35,6 @@ public enum AvatarPaneRule {
     voiceOn ? .listening : (speakReplies && stageShown ? .speaking : .off)
   }
 
-  /// The height of the avatar's stage in a pane whose body is `bodyHeight` tall, or its full
-  /// height when the host does not know it. The picture gives way first: the transcript, the
-  /// controls and the composer keep what the agent pane's floor measures for them, and the stage
-  /// takes what is left, never more than its full height and never less than the collapsed one,
-  /// a small face above the conversation.
-  public static func stageHeight(bodyHeight: CGFloat?) -> CGFloat {
-    let full = DesignTokens.Layout.avatarStageHeight
-    guard let bodyHeight else { return full }
-    let kept = CGFloat(
-      PaneLayoutContentMetrics.agentControlsFixtureHeight
-        + PaneLayoutContentMetrics.agentDividerHeight
-        + PaneLayoutContentMetrics.agentTranscriptFixtureHeight
-        + PaneLayoutContentMetrics.agentComposerFixtureHeight)
-    return min(full, max(DesignTokens.Layout.avatarStageCollapsedHeight, bodyHeight - kept))
-  }
-
   /// The words that go to the agent for a turn the person spoke. When the person talked over a
   /// reply, the agent is told how much of it was heard, as the ADR asks: what was said after
   /// that was not.
