@@ -126,7 +126,7 @@ pub struct PrivacyLine {
 }
 
 /// The Privacy page, top to bottom: the lines the Mac shows, in the same order.
-pub const PRIVACY: [PrivacyLine; 14] = [
+pub const PRIVACY: [PrivacyLine; 16] = [
     line(client_policy::PRIVACY_NO_TELEMETRY),
     line(client_policy::PRIVACY_LOCAL),
     line(client_policy::PRIVACY_LISTENING),
@@ -134,6 +134,8 @@ pub const PRIVACY: [PrivacyLine; 14] = [
     line(client_policy::PRIVACY_NETWORK_UPDATES),
     line(client_policy::PRIVACY_NETWORK_MODELS),
     line(client_policy::PRIVACY_NETWORK_USAGE),
+    line(client_policy::PRIVACY_NETWORK_ADAPTERS),
+    line(client_policy::PRIVACY_NETWORK_SPEECH),
     line(client_policy::PRIVACY_NETWORK_AGENTS),
     line(client_policy::PRIVACY_NETWORK_PROVIDERS),
     line(client_policy::PRIVACY_NETWORK_WEB),
@@ -166,7 +168,8 @@ mod tests {
     fn option(case: &Value) -> ConfigOption {
         serde_json::from_value(json!({
             "id": "mode", "name": "Mode", "category": "mode", "type": "select",
-            "currentValue": case["current"], "options": case["options"],
+            "currentValue": if case["current"].is_null() { json!(false) } else { case["current"].clone() },
+            "options": case["options"],
         }))
         .unwrap()
     }
@@ -185,8 +188,10 @@ mod tests {
     fn the_permission_chip_is_the_cases_of_the_vector() {
         for case in cases("safe-defaults", "permissionChip") {
             let name = &case["name"];
-            let chip = permission_chip(&option(&case), operation(&case).as_ref())
-                .unwrap_or_else(|| panic!("{name}"));
+            let shown = permission_chip(&option(&case), operation(&case).as_ref());
+            let expected = case["shown"].as_bool().unwrap_or(true);
+            assert_eq!(shown.is_some(), expected, "{name}");
+            let Some(chip) = shown else { continue };
             assert_eq!(chip.title, text(&case["title"]), "{name}");
             assert_eq!(chip.full_access, case["fullAccess"], "{name}");
             assert_eq!(chip.applying, case["applying"], "{name}");
@@ -228,6 +233,6 @@ mod tests {
         assert_eq!(headings[0].text, client_policy::PRIVACY_NETWORK_HEADING);
         assert!(PRIVACY.iter().all(|line| !line.text.is_empty()));
         assert_eq!(PRIVACY[0].text, client_policy::PRIVACY_NO_TELEMETRY);
-        assert_eq!(PRIVACY[13].text, client_policy::PRIVACY_POLICY_POINTER);
+        assert_eq!(PRIVACY[15].text, client_policy::PRIVACY_POLICY_POINTER);
     }
 }

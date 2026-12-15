@@ -333,6 +333,26 @@ pub fn pressable(
         }))
 }
 
+/// A chip that opens, or closes, `menu` when it is pressed while `enabled`: a pointer and a hover
+/// while it can be, dimmed while it cannot. The composer's chips and the header's mode chip use it.
+pub fn toggles_menu(
+    chip: gpui::Stateful<Div>,
+    enabled: bool,
+    palette: &Palette,
+    menu: crate::open_menu::Menu,
+    cx: &mut Context<Workbench>,
+) -> gpui::Stateful<Div> {
+    pressable(
+        chip.when(enabled, |chip| {
+            chip.cursor_pointer()
+                .hover(|style| style.bg(rgb(palette.hover)))
+        }),
+        enabled,
+        cx,
+        move |this, cx| this.toggle_menu(menu.clone(), cx),
+    )
+}
+
 /// A line of caption text in the secondary ink.
 pub fn caption(palette: &Palette) -> Div {
     div()
