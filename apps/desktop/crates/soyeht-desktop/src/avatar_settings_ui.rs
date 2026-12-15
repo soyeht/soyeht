@@ -417,7 +417,11 @@ pub(crate) fn toggle_choice(
     if let Some(ui) = wb.avatar_ui.as_mut() {
         ui.choice = toggled(ui.choice, choice);
         if let Some(open) = ui.choice {
+            // The anchor reads the row's place after the frame that draws the new list (a list
+            // that closed above it moves the row), sets the offset then, and the redraw
+            // requested after it shows the sheet where it was sent.
             ui.anchor(open).scroll_to(window, cx);
+            window.request_animation_frame();
         }
     }
     cx.notify();
