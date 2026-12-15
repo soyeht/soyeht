@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import SoyehtProtocol
 
 /// What a client knows of the machine it is the window of, when that machine is not its own
@@ -40,21 +39,6 @@ public struct RemoteMachineState: Sendable, Equatable {
   /// Whether an address is the machine's own (a loopback address or `localhost`): a link to it,
   /// in the text of a remote machine, points at that machine and not at this computer.
   public static func isMachineLocal(_ url: URL) -> Bool {
-    guard var host = url.host(percentEncoded: false)?.lowercased() else { return false }
-    // The trailing dot of an absolute name names the same host.
-    if host.hasSuffix(".") { host.removeLast() }
-    if host == "localhost" || host.hasSuffix(".localhost") { return true }
-    if let ip = IPv6Address(host) {
-      // `::1`, and an IPv4 address written in IPv6 (`::ffff:127.0.0.1`): the address it holds.
-      let bytes = Array(ip.rawValue)
-      let mapped = bytes.prefix(10).allSatisfy { $0 == 0 } && bytes[10...11] == [0xff, 0xff]
-      return ip == IPv6Address.loopback || (mapped && isMachineLocal(address: bytes[12...15]))
-    }
-    return IPv4Address(host).map { isMachineLocal(address: Array($0.rawValue)[...]) } ?? false
-  }
-
-  /// `127.0.0.0/8` and the unspecified address.
-  private static func isMachineLocal(address: ArraySlice<UInt8>) -> Bool {
-    address.first == 127 || address.allSatisfy { $0 == 0 }
+    MachineAddress.isOwn(url.absoluteString)
   }
 }

@@ -147,10 +147,11 @@ extension EngineClient {
   /// window says of the machine (`remote.lastEnd`).
   func routeFailure(_ error: Error) -> Error {
     if route == .paired, remote.isRemote, let credential {
-      guard
-        let reason = PairedRouteEnd.reason(of: error, wasUp: connected, address: credential.address)
-      else { return error }
+      // What this end says replaces what the last one said, even when it says nothing.
+      let reason = PairedRouteEnd.reason(
+        of: error, wasUp: connected, address: credential.address)
       remote.lastEnd = reason
+      guard let reason else { return error }
       return ClientFailure.route(reason, kind: nil)
     }
     guard route == .ssh,

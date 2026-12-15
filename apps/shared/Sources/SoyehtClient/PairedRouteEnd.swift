@@ -43,7 +43,8 @@ enum PairedRouteEnd {
 
   /// The reason a connection to the machine at `address` ended with `error`, or nil when the end
   /// is not one of the paired route's (the caller shows the failure as it is). `wasUp` says the
-  /// connection had been welcomed. A saved access that names no address cannot check anything.
+  /// connection had been welcomed: an end before that is a failed dial, whatever error the system
+  /// gave. A saved access that names no address cannot check anything.
   static func reason(of error: Error, wasUp: Bool, address: URL) -> RouteEndReason? {
     guard let host = address.host(percentEncoded: false), !host.isEmpty else {
       return reason(for: .savedAccessCannotCheck)
@@ -52,12 +53,14 @@ enum PairedRouteEnd {
     switch error {
     case ClientFailure.remote(let kind, _, _): cause = Self.cause(ofRemote: kind)
     case ClientFailure.unsupportedProtocolVersion: cause = .protocolVersionGreeted
-    case ClientFailure.disconnected, ClientFailure.timeout:
-      guard wasUp else { return dialReason(engine: host, source: source(towards: host)) }
-      cause = .connectionLost
-    default: cause = nil
+    case ClientFailure.disconnected, ClientFailure.timeout: cause = .connectionLost
+    case is ClientFailure: cause = nil
+    // A dial that fails fast is the system's own error (`URLError`: refused, unreachable, no
+    // route), not a `ClientFailure`.
+    default: cause = .connectionLost
     }
-    return cause.map(reason(for:))
+    guard !wasUp, cause == .connectionLost else { return cause.map(reason(for:)) }
+    return dialReason(engine: host, source: source(towards: host))
   }
 
   private static func cause(ofRemote kind: String) -> PairedRouteCause? {

@@ -23,6 +23,7 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
 
 @Test func aFailureOfARealConnectionIsTheCauseThatItIs() throws {
   let address = try #require(URL(string: "ws://100.64.0.1:8291"))
+  let loopback = try #require(URL(string: "ws://127.0.0.1:8291"))
   func reason(_ error: Error, wasUp: Bool = false, at address: URL = address) -> String? {
     PairedRouteEnd.reason(of: error, wasUp: wasUp, address: address)?.vectorName
   }
@@ -34,6 +35,16 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
   #expect(reason(remote(ErrorKind.engine_identity_changed.rawValue)) == "revoked")
   #expect(reason(remote(ErrorKind.protocol_version_unsupported.rawValue)) == "version")
   #expect(reason(ClientFailure.unsupportedProtocolVersion) == "version")
+  // A dial that fails fast is the system's error, not a `ClientFailure`: it is a failed dial.
+  // Which of the two depends on this computer's way to the address, so it is the rule's own.
+  #expect(
+    reason(URLError(.cannotConnectToHost))
+      == PairedRouteEnd.dialReason(
+        engine: "100.64.0.1", source: PairedRouteEnd.source(towards: "100.64.0.1")
+      )
+      .vectorName)
+  #expect(reason(URLError(.cannotConnectToHost), at: loopback) == "unreachable")
+  #expect(reason(URLError(.networkConnectionLost), wasUp: true) == "ended")
   #expect(reason(ClientFailure.invalidFrame) == nil)
   #expect(reason(remote(ErrorKind.forbidden_role.rawValue)) == nil)
   // A saved access that names no address cannot check the engine: pair again.
@@ -68,8 +79,7 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
 @Test func anAddressOfTheMachineItselfIsTheRowsOfTheVector() throws {
   for entry in ContractVector.cases(try ContractVector.load("own-address"), "addresses") {
     let text = try need(entry["address"].string, "address")
-    let url = try #require(URL(string: text), "\(text)")
-    #expect(RemoteMachineState.isMachineLocal(url) == entry["own"].bool, "\(text)")
+    #expect(MachineAddress.isOwn(text) == entry["own"].bool, "\(text)")
   }
 }
 
@@ -91,4 +101,38 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
   let (hello, _) = try credential.hello(
     challenge: AuthChallengeEvent(nonce: nonce, engineId: "engine-a"))
   #expect(hello.deviceToken == "token-a")
+}
+
+@MainActor @Test func aLastEndThatNothingSaysAnymoreIsNotKept() async throws {
+  let credential = DeviceCredential(
+    engineId: "engine", deviceId: "device",
+    address: try #require(URL(string: "ws://127.0.0.1:1")),
+    token: "token", key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
+  let client = EngineClient(credential: credential)
+  client.remote = RemoteMachineState(scope: "m1")
+  // Tailscale was off; now the way is there and the machine's engine is stopped: the dial is
+  // refused by the system, and the window no longer says there is no tailnet.
+  client.remote.lastEnd = .noTailnet
+  _ = client.routeFailure(URLError(.cannotConnectToHost))
+  #expect(client.remote.lastEnd == .unreachable)
+  // An end that is none of the route's says nothing: what an earlier end said is gone.
+  client.remote.lastEnd = .notPairedEngine
+  _ = client.routeFailure(ClientFailure.invalidFrame)
+  #expect(client.remote.lastEnd == nil)
+  // A welcome ends whatever the failed dials said.
+  client.remote.lastEnd = .noTailnet
+  client.recordWelcome(try engineWelcome(), client: "c", deviceId: "device")
+  #expect(client.remote.lastEnd == nil)
+  // And a real dial that the system refuses is a failed dial.
+  client.remote.lastEnd = .noTailnet
+  client.start()
+  defer { client.stop() }
+  #expect(await settles(within: 5000) { client.remote.lastEnd == .unreachable })
+}
+
+private func engineWelcome() throws -> Welcome {
+  try JsonValue.object([
+    "engineVersion": .string("1"), "protocolVersion": .integer(1), "connectionId": .string("c"),
+    "role": .string("human_device"), "capabilities": .array([]), "dbId": .string("d"),
+  ]).decoded(Welcome.self)
 }
