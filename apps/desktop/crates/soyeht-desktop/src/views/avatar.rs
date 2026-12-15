@@ -13,11 +13,11 @@ use crate::{
     assets::Icon,
     avatar::pane::FaceSource,
     avatar_actions,
-    theme::{Palette, composer, pane_interior, radius, type_scale},
+    theme::{Palette, pane_interior, radius, type_scale},
     workbench::Workbench,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_voice::{Remedy, caption};
@@ -27,7 +27,7 @@ const VOICE_BUTTONS: f32 = 3.0;
 
 /// The width of the row of voice buttons: the avatar is not narrower, or they are squeezed.
 pub(super) fn controls_width() -> f32 {
-    VOICE_BUTTONS * composer::CONTROL_HEIGHT
+    VOICE_BUTTONS * crate::theme::composer::CONTROL_HEIGHT
         + (VOICE_BUTTONS - 1.0) * pane_interior::COMPACT_SPACING
 }
 
@@ -192,7 +192,7 @@ fn voice_buttons(
 }
 
 /// The buttons side by side, in the middle of the width they have.
-pub(super) fn voice_row(buttons: Vec<AnyElement>) -> Div {
+pub(super) fn voice_row(buttons: Vec<AnyElement>) -> gpui::Div {
     row()
         .gap(px(pane_interior::COMPACT_SPACING))
         .justify_center()
@@ -204,9 +204,9 @@ pub(super) fn voice_row(buttons: Vec<AnyElement>) -> Div {
 pub(super) fn under_column(
     side: f32,
     stage: impl IntoElement,
-    caption: Option<Div>,
+    caption: Option<gpui::Div>,
     controls: impl IntoElement,
-) -> Div {
+) -> gpui::Div {
     column()
         .flex_none()
         .w(px(side))
