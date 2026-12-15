@@ -1,5 +1,6 @@
-//! The surfaces of the window: the raised card, pill and button, the inset well, the pane shell,
-//! and the flat floating surface of every menu, popover, tooltip and sheet. Only the pane shell and the active rail item (`elevation::RAIL`) are
+//! The surfaces of the window chrome: the raised card, pill and button, the inset well and the
+//! pane shell, and the flat floating surface of every menu, popover, tooltip and sheet. Only the
+//! pane shell and the active rail item (`elevation::RAIL`) are
 //! raised by default; `elevation::FLAT` draws the face alone, and everything inside a pane is
 //! flat (ADR 0189).
 
