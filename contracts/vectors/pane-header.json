@@ -152,7 +152,7 @@
       "compact": false
     },
     {
-      "name": "a short wide pane keeps the avatar's line and buttons under it",
+      "name": "a short wide pane gives the avatar the height it has, under its line and buttons",
       "width": 1000,
       "height": 150,
       "needs": {
@@ -166,7 +166,8 @@
       },
       "dock": "left",
       "side": 70,
-      "compact": false
+      "compact": false,
+      "conversationShort": true
     },
     {
       "name": "the conversation keeps its width beside the avatar",

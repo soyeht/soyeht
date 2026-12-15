@@ -123,24 +123,24 @@ mod tests {
                 largest: number(needs, "largest"),
                 smallest: number(needs, "smallest"),
             };
-            let place = avatar_place(number(case, "width"), number(case, "height"), &needs);
+            let place = avatar_place(number(&case, "width"), number(&case, "height"), &needs);
             let dock = match case["dock"].as_str().unwrap() {
                 "left" => Dock::Left,
                 _ => Dock::Top,
             };
             assert_eq!(place.dock, dock, "{name}");
-            assert_eq!(place.side, number(case, "side"), "{name}");
+            assert_eq!(place.side, number(&case, "side"), "{name}");
             assert_eq!(place.compact, case["compact"].as_bool().unwrap(), "{name}");
             // Whatever the place, the conversation keeps what it needs.
             let (kept_width, kept_height) = match place.dock {
                 Dock::Left => (
-                    number(case, "width") - needs.inset_x - place.side,
-                    number(case, "height"),
+                    number(&case, "width") - needs.inset_x - place.side,
+                    number(&case, "height"),
                 ),
                 Dock::Top => {
                     let used =
                         needs.inset_y + place.side + if place.compact { 0.0 } else { needs.under };
-                    (number(case, "width"), number(case, "height") - used)
+                    (number(&case, "width"), number(&case, "height") - used)
                 }
             };
             assert!(
