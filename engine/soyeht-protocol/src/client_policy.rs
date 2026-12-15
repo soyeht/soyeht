@@ -168,6 +168,8 @@ pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
 pub const MACHINE_NOT_SAVED: &str =
     "This computer could not save the machine, so it was not added.";
+pub const MACHINE_LIST_UNREADABLE: &str =
+    "The list of saved machines could not be read, so none is shown. The file was not changed.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
 pub const DEVICE_KIND_PHONE: &str = "phone";

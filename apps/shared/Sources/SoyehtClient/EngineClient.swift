@@ -66,7 +66,8 @@ public final class EngineClient {
   func agentReadEpoch(of paneId: String) -> AvatarReadEpoch {
     AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
   }
-  public private(set) var credentialRejected = false
+  /// The kind of the refusal that made the saved access no good, when it did (`credentialRejected`).
+  public internal(set) var credentialRejection: String?
   /// Why the route stopped and waits for the person ("Try again", or confirming a changed engine);
   /// `nil` while it is connected, connecting, or dialled again by a timer.
   public internal(set) var routeProblem: ClientFailure?
@@ -212,7 +213,7 @@ public final class EngineClient {
             if self.pairedDevice
               && ClientFailure.refusesCredential(kind: kind)
             {
-              self.credentialRejected = true
+              self.credentialRejection = kind
               self.disconnect()
               return
             }
@@ -255,7 +256,8 @@ public final class EngineClient {
     terminalSubscriptionsInFlight.removeAll()
     terminalsWithDroppedOutput.removeAll()
     replayGate.reset()
-    if pairedDevice {
+    // A machine out of reach keeps its last-known workspaces; the phone's Mac does not (section 2).
+    if pairedDevice && !remote.isRemote {
       panes = []
       workspaces = []
       paneLayouts.removeAll()
@@ -286,10 +288,7 @@ public final class EngineClient {
     let wire = makeWire()
     channel.dial(wire)
     // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).
-    defer {
-      wire.close()
-      channel.dial(nil)
-    }
+    defer { channel.close(dialled: wire) }
     try Task.checkCancellation()
     try await wire.open()
     let challenge = try await wire.next()
@@ -303,7 +302,7 @@ public final class EngineClient {
     // only once it is attached here.
     try Task.checkCancellation()
     channel.attach(wire)
-    channel.dial(nil)
+    channel.endDial(of: wire)
     // The reader runs on no actor; this actor applies what it queues (ADR 0173).
     let queue = IncomingQueue(limitBytes: incomingQueueBytes)
     let pending = pending

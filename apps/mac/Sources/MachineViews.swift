@@ -48,7 +48,7 @@ struct MachineSwitcher: View {
   private var activeName: String { activeHandle?.displayName ?? "This Mac" }
   private var activeDot: Color {
     activeHandle.map { dot($0.status.state) }
-      ?? (machines.local.connected ? MacTheme.success : MacTheme.warning)
+      ?? (machines.local.connected && !machines.loadFailed ? MacTheme.success : MacTheme.warning)
   }
 
   private var list: some View {
@@ -58,6 +58,13 @@ struct MachineSwitcher: View {
         color: machines.local.connected ? MacTheme.success : MacTheme.warning,
         selected: machines.selection == .local, id: "local"
       ) { choose(.local) }
+      if machines.loadFailed {
+        Text(ClientPolicy.machineListUnreadable)
+          .font(MacTheme.chrome(MacTheme.TypeScale.small))
+          .foregroundStyle(MacTheme.warning).multilineTextAlignment(.leading)
+          .padding(.horizontal, MacTheme.Space.x10)
+          .accessibilityIdentifier("machine-list-unreadable")
+      }
       ForEach(machines.handles) { handle in
         let status = handle.status
         row(
@@ -211,7 +218,7 @@ struct MachineStrip: View {
 
   private func confirm() {
     do { try machines.confirmChange(of: handle.id) } catch {
-      machines.local.problem = error.localizedDescription
+      handle.client.problem = error.localizedDescription
     }
   }
 
@@ -220,8 +227,9 @@ struct MachineStrip: View {
     Task { @MainActor in
       do {
         let removal = try await machines.remove(id)
-        if let text = removal.text { machines.local.problem = text }
-      } catch { machines.local.problem = error.localizedDescription }
+        // The window shows the engine in view: this machine's, if it could not be removed.
+        if let text = removal.text { machines.active.problem = text }
+      } catch { machines.active.problem = error.localizedDescription }
     }
   }
 }
@@ -349,9 +357,10 @@ struct AddMachineSheet: View {
     task = Task { @MainActor in
       defer { pairing = nil }
       do {
+        // The system's name for this computer may ask the network: not on the main actor.
+        let deviceName = await Task.detached { Host.current().localizedName ?? "Mac" }.value
         let handle = try await machines.addPaired(
-          name: label, link: link, session: session,
-          deviceName: Host.current().localizedName ?? "Mac")
+          name: label, link: link, session: session, deviceName: deviceName)
         machines.select(.machine(handle.id))
         close()
       } catch is CancellationError {

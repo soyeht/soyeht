@@ -144,11 +144,9 @@ struct WorkspaceWindow: View {
     .onChange(of: client.connectionRevision) { _, _ in
       if !client.remote.isRemote { webHost.resynchronize() }
     }
-    .onChange(of: client.agentAttentionRequests) { _, _ in observeAttention() }
-    .onChange(of: client.connected) { _, _ in
-      observeAttention()
-      openPendingAgentAttention()
-    }
+    .onChange(of: machines.local.agentAttentionRequests) { _, _ in observeAttention() }
+    .onChange(of: machines.local.connected) { _, _ in observeAttention() }
+    .onChange(of: client.connected) { _, _ in openPendingAgentAttention() }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
     .onExitCommand { showPreferences = false }
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
@@ -466,17 +464,18 @@ struct WorkspaceWindow: View {
       destination: navigation.destination)
   }
 
-  /// Only the local engine raises this computer's notifications: another machine's questions say
-  /// which machine they are about, which is a later slice (contract 22, section 7).
+  /// Only the local engine raises this computer's notifications, whichever engine the window
+  /// shows: another machine's questions say which machine they are about, which is a later slice
+  /// (contract 22, section 7).
   private func observeAttention() {
-    guard !client.remote.isRemote else { return }
+    let local = machines.local
     attentionNotifications.observe(
-      client.agentAttentionRequests, workspaces: client.workspaces, connected: client.connected)
+      local.agentAttentionRequests, workspaces: local.workspaces, connected: local.connected)
   }
 
   private func reconcileWebSessions() {
     // A remote engine is shown, never obeyed: no web view is drawn on its word.
-    guard !client.remote.isRemote else { return }
+    guard client.drawsWebPanes else { return }
     webHost.reconcile(
       client.panes(mode: .web), shownWorkspaceId: selectedTaskWorkspaceId,
       destination: navigation.destination)
@@ -500,6 +499,8 @@ struct WorkspaceWindow: View {
 
   private func openPendingAgentAttention() {
     guard let route = attentionNotifications.pendingRoute else { return }
+    // The question is the local engine's: its window is shown first.
+    if client.remote.isRemote { return machines.select(.local) }
     guard client.connected else { return }
     guard
       client.agentAttentionContains(

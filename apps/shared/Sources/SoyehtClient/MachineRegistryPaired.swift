@@ -79,6 +79,7 @@ extension MachineRegistry {
   /// than the probe, and an engine that cannot be reached leaves the device listed.
   private func revokeUnsaved(_ credential: DeviceCredential) async -> Removal {
     let client = EngineClient(credential: credential)
+    keepApart(client)
     client.start()
     defer { client.stop() }
     var waited = Duration.zero
@@ -118,18 +119,25 @@ extension MachineRegistry {
   {
     for _ in 0..<Self.redials {
       let redial = EngineClient(credential: credential)
+      keepApart(redial)
       redial.start()
       defer { redial.stop() }
       var waited = Duration.zero
       while waited < probe {
-        if redial.credentialRejected { return .removed }
+        if redial.credentialRejected { return Self.removal(after: redial) }
         if redial.connected { return .stillListed }
         do { try await Task.sleep(for: .milliseconds(20)) } catch { return .stillListed }
         waited += .milliseconds(20)
       }
-      if redial.credentialRejected { return .removed }
+      if redial.credentialRejected { return Self.removal(after: redial) }
     }
     return .stillListed
+  }
+
+  /// Only the engine's own `unauthorized` says the device is gone: an engine that says the access
+  /// is for another engine is not the one that held it.
+  static func removal(after redial: EngineClient) -> Removal {
+    redial.credentialRejection == ErrorKind.unauthorized.rawValue ? .removed : .stillListed
   }
 
   /// How many times a removal dials again after the connection ended with no answer

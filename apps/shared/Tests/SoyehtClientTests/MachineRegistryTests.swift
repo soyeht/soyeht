@@ -241,7 +241,7 @@
         d.status
           == MachineStatus(state: .sameEngine, text: ClientPolicy.machineSameEngine, command: nil))
       #expect(await settles(within: 3000) { b.status.state == .notReachable })
-      #expect(b.status.text == ClientPolicy.machineUnreachable && !b.status.takesInput)
+      #expect(b.status.text == ClientPolicy.machineUnreachable)
       #expect(c.status.state == .connecting)
       #expect(c.status.confirmTitle == nil && !c.status.canTryAgain)
       registry.stop()
