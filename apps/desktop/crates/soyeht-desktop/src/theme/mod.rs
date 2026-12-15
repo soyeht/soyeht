@@ -88,6 +88,7 @@ mod tests {
     #[test]
     fn the_seeded_default_is_neo_sunrise_gold() {
         assert_eq!(ThemeName::DEFAULT, ThemeName::NeoSunriseGold);
+        assert_eq!(ThemeName::DEFAULT.palette().canvas, 0xE4B15C);
         assert_eq!(ThemeName::DEFAULT.display_name(), "Neo \u{b7} Sunrise Gold");
         assert_ne!(
             ThemeName::DEFAULT,
