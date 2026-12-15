@@ -400,9 +400,9 @@ impl Core {
         Ok(())
     }
 
-    /// The check `dispatch` makes before it looks for a stored result: the answer to the app's call
-    /// is kept under a replay scope that has no signed-app bit, so a shell that repeated the app's
-    /// client name, parameters and key would be handed it (ADR 0163).
+    /// The check `dispatch` makes before it looks for a stored result: the app's answer is kept under
+    /// a replay scope with no signed-app bit, so a shell repeating its client name, parameters and
+    /// key would be handed it (ADR 0163); and a chief's `harness.list` rescan is refused (ADR 0182).
     pub(crate) fn authorize_before_replay(
         &self,
         connection: &str,
@@ -413,6 +413,7 @@ impl Core {
             method::DEVICE_PAIR_START | method::DEVICE_PAIR_DECIDE | method::DEVICE_REVOKE => {
                 self.authorize_device_management(connection, method, params)
             }
+            method::HARNESS_LIST => self.refuse_chief_rescan(connection, method, params),
             _ => Ok(()),
         }
     }
