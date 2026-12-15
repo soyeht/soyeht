@@ -191,7 +191,7 @@ fn a_phone_is_paired_with_the_code_it_shows_after_a_wrong_one() {
     );
     assert!(!request.deciding);
     assert!(
-        rig.state.banner().is_none(),
+        rig.state.problem().is_none(),
         "the refusal is in the request, not a banner"
     );
 
@@ -344,7 +344,7 @@ fn an_engine_that_refuses_is_shown_with_its_own_words() {
     assert_eq!(refusal.message, words);
     assert_eq!(refusal.kind, Some(ErrorKind::ForbiddenRole));
     assert!(
-        rig.state.banner().is_none(),
+        rig.state.problem().is_none(),
         "the sheet says it, not a banner"
     );
     rig.finish();
