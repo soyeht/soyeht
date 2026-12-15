@@ -205,29 +205,3 @@ public struct FloatingMenuRow: View {
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
-
-/// A section header of a menu: sentence case in `secondary`, never capitals, never `muted`.
-public struct FloatingMenuHeader: View {
-  let title: String
-
-  public init(_ title: String) { self.title = title }
-
-  public var body: some View {
-    Text(title)
-      .font(PaneInteriorFont.ui(DesignTokens.TypeScale.small, weight: .semibold))
-      .foregroundStyle(SoyehtThemeColors.secondary)
-      .padding(.horizontal, DesignTokens.Space.x10)
-      .padding(.top, DesignTokens.Space.x8).padding(.bottom, DesignTokens.Space.x4)
-      .accessibilityAddTraits(.isHeader)
-  }
-}
-
-/// A hairline of `well` between two groups of a menu: use a header or a separator, not both.
-public struct FloatingMenuSeparator: View {
-  public init() {}
-
-  public var body: some View {
-    Rectangle().fill(SoyehtThemeColors.well).frame(height: 1)
-      .padding(.vertical, DesignTokens.Space.x4)
-  }
-}
