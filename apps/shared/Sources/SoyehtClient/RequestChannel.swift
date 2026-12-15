@@ -9,6 +9,7 @@ final class RequestChannel: Sendable {
   let pending = PendingRequests()
   private let admission: RequestAdmission
   private let current = OSAllocatedUnfairLock<Wire?>(initialState: nil)
+  private let dialling = OSAllocatedUnfairLock<Wire?>(initialState: nil)
 
   init(lineLimit: Int = ClientPolicy.capsRequestsQueued) {
     admission = RequestAdmission(lineLimit: lineLimit)
@@ -17,6 +18,18 @@ final class RequestChannel: Sendable {
   var wire: Wire? { current.withLock { $0 } }
 
   func attach(_ wire: Wire?) { current.withLock { $0 = wire } }
+
+  /// The wire a connection is dialling: it is the channel's only once the engine is admitted, but
+  /// an end of the connection (`stop`, a refusal) closes it all the same.
+  func dial(_ wire: Wire?) { dialling.withLock { $0 = wire } }
+
+  func closeDialling() {
+    let wire = dialling.withLock { current in
+      defer { current = nil }
+      return current
+    }
+    wire?.close()
+  }
 
   /// How many requests wait for a free place before they go out.
   var waitingForTheEngine: Int { admission.waiting }
