@@ -125,7 +125,8 @@ pub struct PrivacyLine {
     pub heading: bool,
 }
 
-/// The Privacy page, top to bottom: the lines the Mac shows, in the same order.
+/// The Privacy page, top to bottom: the lines the Mac shows, in the same order, except the speech
+/// line, which is this platform's (the Apple recogniser is not here).
 pub const PRIVACY: [PrivacyLine; 16] = [
     line(client_policy::PRIVACY_NO_TELEMETRY),
     line(client_policy::PRIVACY_LOCAL),
@@ -135,7 +136,7 @@ pub const PRIVACY: [PrivacyLine; 16] = [
     line(client_policy::PRIVACY_NETWORK_MODELS),
     line(client_policy::PRIVACY_NETWORK_USAGE),
     line(client_policy::PRIVACY_NETWORK_ADAPTERS),
-    line(client_policy::PRIVACY_NETWORK_SPEECH),
+    line(client_policy::PRIVACY_NETWORK_SPEECH_DESKTOP),
     line(client_policy::PRIVACY_NETWORK_AGENTS),
     line(client_policy::PRIVACY_NETWORK_PROVIDERS),
     line(client_policy::PRIVACY_NETWORK_WEB),
@@ -232,6 +233,12 @@ mod tests {
         assert_eq!(headings.len(), 1);
         assert_eq!(headings[0].text, client_policy::PRIVACY_NETWORK_HEADING);
         assert!(PRIVACY.iter().all(|line| !line.text.is_empty()));
+        assert!(
+            PRIVACY
+                .iter()
+                .all(|line| line.text != client_policy::PRIVACY_NETWORK_SPEECH),
+            "there is no Apple speech on this platform"
+        );
         assert_eq!(PRIVACY[0].text, client_policy::PRIVACY_NO_TELEMETRY);
         assert_eq!(PRIVACY[15].text, client_policy::PRIVACY_POLICY_POINTER);
     }
