@@ -13,7 +13,7 @@ struct AvatarHearingSection: View {
           identifier: "avatar-hearing-\(row.id)", choose: { model.chooseHearing(row.id) })
       }
       Text(AvatarSettingsText.moreChoices)
-        .font(style.captionFont).foregroundStyle(style.muted)
+        .font(style.captionFont).foregroundStyle(style.secondary)
       if !model.hearingLanguages.isEmpty {
         AvatarMenuRow(
           title: "Language", value: model.hearingLanguage.title, style: style,
@@ -41,7 +41,7 @@ struct AvatarVoiceSection: View {
           identifier: "avatar-voice-\(row.id)", choose: { model.chooseVoiceProvider(row.id) })
       }
       Text(AvatarSettingsText.moreChoices)
-        .font(style.captionFont).foregroundStyle(style.muted)
+        .font(style.captionFont).foregroundStyle(style.secondary)
       if !model.voices.isEmpty {
         AvatarMenuRow(
           title: "Voice", value: model.voiceName ?? "Default", style: style,
@@ -106,7 +106,7 @@ struct AvatarProviderRowView: View {
       Text(label).font(style.captionFont).foregroundStyle(style.warning)
     }
     if let disclosure = row.disclosure {
-      Text(disclosure).font(style.captionFont).foregroundStyle(style.muted)
+      Text(disclosure).font(style.captionFont).foregroundStyle(style.secondary)
     }
     if row.unavailableReason == nil, row.needsModel {
       Text(AvatarSettingsText.modelNotReady).font(style.captionFont).foregroundStyle(
