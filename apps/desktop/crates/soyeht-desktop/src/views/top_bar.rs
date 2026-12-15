@@ -440,6 +440,12 @@ impl Workbench {
     ) -> AnyElement {
         let open = self.menus.is_open(&Menu::NewPane);
         let rows = self.new_pane_rows(open, palette, cx);
+        let button = popup_button(
+            palette,
+            ("new-pane", Menu::NewPane, Icon::Plus),
+            (connected, "Open a terminal, editor or agent pane"),
+            cx,
+        );
         // The agents are in this menu: it grows to what the window has room for.
         with_list(
             palette,
@@ -450,12 +456,7 @@ impl Workbench {
             ),
             rows,
             cx,
-            popup_button(
-                palette,
-                ("new-pane", Menu::NewPane, Icon::Plus),
-                (connected, "Open a terminal, editor or agent pane"),
-                cx,
-            ),
+            button,
         )
     }
 }
