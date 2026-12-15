@@ -271,9 +271,7 @@ class TokenGenerationTests(unittest.TestCase):
         self.assertIn("seededDefault = TerminalColorTheme.neoSunriseGold\n", outputs[SWIFT_OUTPUT])
         self.assertIn("pub const DEFAULT: Self = Self::NeoSunriseGold;", outputs[RUST_OUTPUT])
         self.assertIn("val seededDefault: Palette = sunriseGold\n", outputs[KOTLIN_OUTPUT])
-        other = copy.deepcopy(document)
-        other[DEFAULT_PALETTE] = "deepHarbor"
-        again = render_tokens(other)
+        again = render_tokens({**document, DEFAULT_PALETTE: "deepHarbor"})
         self.assertIn("TerminalColorTheme.neoDeepHarbor\n", again[SWIFT_OUTPUT])
         self.assertIn("Self::NeoDeepHarbor;", again[RUST_OUTPUT])
         self.assertIn("val seededDefault: Palette = deepHarbor\n", again[KOTLIN_OUTPUT])
