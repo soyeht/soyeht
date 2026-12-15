@@ -46,6 +46,32 @@ extension AppRailScrollMetrics {
 }
 
 extension AppRailScrollMetrics {
+  /// Where to scroll the rail's list so the item at `itemIndex` shows whole with room for its
+  /// shadow, or `nil` when it already does. Only row-aligned offsets are returned, so the top
+  /// edge of the list falls between two items and never through one: an item above the view goes
+  /// to the first row, and one below goes to the last row but one, which leaves the list's last
+  /// `inset` points (where the list fades out) clear of it. At the end of the list the last item
+  /// ends where that fade begins, and the offset is the list's own end.
+  public static func revealOffset(
+    itemIndex: Int, itemCount: Int, scrollOffset: Double, listHeight: Double, itemHeight: Double,
+    spacing: Double, inset: Double
+  ) -> Double? {
+    let row = itemHeight + spacing
+    let top = inset + Double(itemIndex) * row
+    let content = 2 * inset + Double(itemCount) * itemHeight + Double(itemCount - 1) * spacing
+    let end = max(0, content - listHeight)
+    let shownTop = top - scrollOffset
+    let fits =
+      shownTop >= inset - spacing + 1 && shownTop + itemHeight <= listHeight - inset + 0.5
+    guard !fits else { return nil }
+    let rows = ((listHeight - inset) / row).rounded(.down)
+    let firstRow = Double(itemIndex) - max(rows - 2, 0)
+    let target = shownTop < inset - spacing + 1 ? Double(itemIndex) * row : firstRow * row
+    return min(max(0, target), end)
+  }
+}
+
+extension AppRailScrollMetrics {
   /// The raised surface of the rail's active item.
   public static let activeElevation = DesignTokens.Elevation.pill
   /// The gap between the rail's children, and the room above and below all of them.
