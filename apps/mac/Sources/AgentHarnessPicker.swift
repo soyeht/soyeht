@@ -12,8 +12,10 @@ struct AgentHarnessPicker: View {
   let catalogue: AgentCatalogue?
   let effortOption: ConfigOption?
   let excludingHarness: String?
-  /// The picker's own width; a popover narrower than the sheet's passes its own.
+  /// The picker's own width, and its height; a popover narrower than the sheet's passes its own
+  /// width and no height, so it is as tall as its content.
   var width = DesignTokens.Layout.harnessPickerWidth
+  var height: CGFloat? = 510
   @State private var query = ""
   @State private var showingMore = false
 
@@ -139,7 +141,7 @@ struct AgentHarnessPicker: View {
       selectedConfiguration
     }
     .padding(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
-    .frame(width: width, height: 510, alignment: .top)
+    .frame(width: width, height: height, alignment: .top)
     .foregroundStyle(MacTheme.ink)
     .background(MacTheme.face)
     .onAppear {
