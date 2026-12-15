@@ -1,7 +1,7 @@
 import SoyehtClient
 import SwiftUI
 
-/// "Keep this one", on the header of each pane of a harness race (contract 24): an `accent` pill
+/// "Keep this one", on the header of each pane of a harness race (contract 27): an `accent` pill
 /// that asks before it closes the other panes.
 struct RaceKeepButton: View {
   let action: () -> Void
