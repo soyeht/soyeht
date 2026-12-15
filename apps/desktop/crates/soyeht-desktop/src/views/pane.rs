@@ -111,6 +111,9 @@ impl Action {
 /// The buttons of a pane's header: split, the "..." menu and close.
 const HEADER_ACTIONS: [Action; 3] = [Action::SplitColumns, Action::More, Action::Close];
 
+/// What a row of the "..." menu does once the menu is closed.
+type MoreAct = Box<dyn Fn(&mut Workbench, &mut Context<Workbench>)>;
+
 impl Workbench {
     pub(super) fn pane_card(
         &mut self,
@@ -414,22 +417,21 @@ impl Workbench {
     /// closes the menu, then does what its action says.
     fn more_list(&mut self, pane: &Pane, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let pane_id = pane.pane_id.clone();
-        let mut row =
-            |action: Action, key: &str, act: Box<dyn Fn(&mut Self, &mut Context<Self>)>| {
-                menus::on_pick(
-                    menus::item(
-                        palette,
-                        &format!("more-{key}-{pane_id}"),
-                        action.title(),
-                        false,
-                    ),
-                    cx,
-                    move |this, cx| {
-                        this.close_menu(cx);
-                        act(this, cx);
-                    },
-                )
-            };
+        let mut row = |action: Action, key: &str, act: MoreAct| {
+            menus::on_pick(
+                menus::item(
+                    palette,
+                    &format!("more-{key}-{pane_id}"),
+                    action.title(),
+                    false,
+                ),
+                cx,
+                move |this, cx| {
+                    this.close_menu(cx);
+                    act(this, cx);
+                },
+            )
+        };
         let mut rows = Vec::new();
         if pane.mode == PaneMode::Agent {
             let loop_menu = Menu::Loop(pane.pane_id.clone());
