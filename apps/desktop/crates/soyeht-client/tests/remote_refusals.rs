@@ -39,6 +39,13 @@ fn remote(
     (engine, inbox, remote, ssh)
 }
 
+/// Ends the engine and the scripted engine behind it, and removes what the `ssh` of the test left.
+fn finish<S>(engine: Engine, remote: FakeEngine<S>, ssh: &fake_ssh::Fake) {
+    drop(remote);
+    engine.stop();
+    std::fs::remove_dir_all(&ssh.directory).unwrap();
+}
+
 fn problem(inbox: &async_channel::Receiver<Event>) -> String {
     let Event::Problem { message, .. } =
         wait_for(inbox, |event| matches!(event, Event::Problem { .. }))
@@ -84,9 +91,7 @@ fn a_web_pane_is_asked_of_no_remote_engine_and_the_words_say_why() {
     // Neither reached the engine: the next request it reads is the one sent after them.
     let next = nothing_but(&engine, &mut remote);
     assert_eq!(next["method"], method::PANE_CLOSE, "{next}");
-    drop(remote);
-    engine.stop();
-    std::fs::remove_dir_all(&ssh.directory).unwrap();
+    finish(engine, remote, &ssh);
 }
 
 #[test]
@@ -134,9 +139,7 @@ fn what_only_the_signed_app_of_a_machine_may_do_is_said_so_when_a_remote_engine_
     forbidden(&mut remote, &asked);
     wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
     assert_eq!(problem(&inbox), client_policy::MACHINE_SIGNED_APP_ONLY);
-    drop(remote);
-    engine.stop();
-    std::fs::remove_dir_all(&ssh.directory).unwrap();
+    finish(engine, remote, &ssh);
 }
 
 #[test]
@@ -185,7 +188,5 @@ fn a_remote_engines_avatars_are_not_kept_here_and_cannot_prune_this_computers() 
         .unwrap();
     let next = nothing_but(&engine, &mut remote);
     assert_eq!(next["method"], method::PANE_CLOSE, "{next}");
-    drop(remote);
-    engine.stop();
-    std::fs::remove_dir_all(&ssh.directory).unwrap();
+    finish(engine, remote, &ssh);
 }

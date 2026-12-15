@@ -418,7 +418,11 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
         // The packages take turns on a lock that a fetch holds for the whole download, so none of
         // their commands runs on the thread that carries the person's typing: each has one of its own.
         if shared.remote && remote::is_avatar_package(&command) {
-            let told = remote::package_refused(&command)
+            // A fetch is answered as one that did not bring the package.
+            let told = command
+                .failure(&Error::Invalid(
+                    "avatar packages are kept for this computer only",
+                ))
                 .is_none_or(|event| events.send_blocking(event).is_ok());
             if told {
                 continue;

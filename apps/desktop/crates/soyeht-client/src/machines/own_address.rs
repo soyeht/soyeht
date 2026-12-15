@@ -31,17 +31,16 @@ fn is_own(host: &str) -> bool {
     if host == "localhost" || host.ends_with(".localhost") {
         return true;
     }
-    match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(address)) => address.is_loopback() || address.is_unspecified(),
-        Ok(IpAddr::V6(address)) => {
+    host.parse::<IpAddr>().is_ok_and(|address| match address {
+        IpAddr::V4(address) => address.is_loopback() || address.is_unspecified(),
+        IpAddr::V6(address) => {
             address.is_loopback()
                 || address.is_unspecified()
                 || address
                     .to_ipv4_mapped()
                     .is_some_and(|mapped| mapped.is_loopback())
         }
-        Err(_) => false,
-    }
+    })
 }
 
 #[cfg(test)]
