@@ -8,6 +8,10 @@ public enum MachineError: Error, Equatable {
   case notATarget
   /// This build holds nothing that starts `ssh` (the iPhone and iPad app).
   case sshUnavailable
+  /// This build keeps no credential for a paired machine.
+  case pairingUnavailable
+  /// The machine to pair with is an engine this window already reaches.
+  case alreadyHere
 }
 
 /// Which engine a window shows: this computer's own, or a saved machine.
@@ -38,9 +42,9 @@ public final class MachineHandle: Identifiable {
 @MainActor @Observable
 public final class MachineRegistry {
   public let local: EngineClient
-  public private(set) var handles: [MachineHandle] = []
+  public internal(set) var handles: [MachineHandle] = []
   public private(set) var selection = MachineSelection.local
-  @ObservationIgnored private var identities = EngineIdentities()
+  @ObservationIgnored var identities = EngineIdentities()
   @ObservationIgnored private var store: (any MachineStore)?
   /// The file of saved machines could not be read: the window starts with none, and nothing is
   /// written over the file.
@@ -48,15 +52,18 @@ public final class MachineRegistry {
   @ObservationIgnored private let launcher: (any ProgramLauncher)?
   /// Machines of a route this build cannot dial, kept in the file for the build that can.
   @ObservationIgnored private var unreachable: [SavedMachine] = []
-  @ObservationIgnored private let makeId: () -> String
+  @ObservationIgnored let makeId: () -> String
+  /// The credential of each paired machine; nil in a build that keeps none.
+  @ObservationIgnored let vault: (any MachineVault)?
 
   /// `launcher` starts the program of an `ssh` route; a build that holds none (the iPhone and iPad
   /// app) passes `nil`, and takes no `ssh` machine.
   public init(
     local: EngineClient, store: any MachineStore, launcher: (any ProgramLauncher)?,
-    makeId: @escaping () -> String = { UUID().uuidString }
+    vault: (any MachineVault)? = nil, makeId: @escaping () -> String = { UUID().uuidString }
   ) {
     self.local = local
+    self.vault = vault
     self.store = store
     self.launcher = launcher
     self.makeId = makeId
@@ -105,25 +112,41 @@ public final class MachineRegistry {
     let machine = SavedMachine(
       id: makeId(), name: name.isEmpty ? target.text : name, route: .ssh(target), engineId: nil)
     guard let handle = makeHandle(machine) else { throw MachineError.sshUnavailable }
-    handles.append(handle)
-    do { try persist() } catch {
-      // Nothing is half added: a machine that was not saved is not shown and not dialled.
-      handles.removeAll { $0.id == machine.id }
-      identities.remove(.machine(machine.id))
-      throw error
-    }
+    try append(handle)
     handle.client.start()
     return handle
   }
 
-  /// Forgets a machine: its connection ends, and so does everything kept for it.
-  public func remove(_ id: String) throws {
-    guard let index = handles.firstIndex(where: { $0.id == id }) else { return }
+  /// Shows a new machine and saves it. Nothing is half added: a machine that was not saved is not
+  /// shown and not dialled.
+  func append(_ handle: MachineHandle) throws {
+    handles.append(handle)
+    do { try persist() } catch {
+      handles.removeAll { $0.id == handle.id }
+      identities.remove(.machine(handle.id))
+      throw error
+    }
+  }
+
+  /// Forgets a machine: its connection ends, and so does everything kept for it. A paired machine
+  /// is first asked to revoke this computer's own device, for no longer than `machineProbeMs`
+  /// (`PairedRemoval`); one that cannot be reached is forgotten all the same, and the answer says
+  /// that this computer stays in its list of devices (`machineRemoveStillListed`).
+  @discardableResult
+  public func remove(_ id: String) async throws -> Removal {
+    guard let index = handles.firstIndex(where: { $0.id == id }) else { return .removed }
+    var removal = Removal.removed
+    if handles[index].machine.route == .paired {
+      removal = await revokeOwnDevice(of: handles[index])
+    }
+    guard let index = handles.firstIndex(where: { $0.id == id }) else { return removal }
     handles[index].client.stop()
     handles.remove(at: index)
     identities.remove(.machine(id))
     if selection == .machine(id) { selection = .local }
+    try vault?.forget(machineId: id)
     try persist()
+    return removal
   }
 
   /// The person confirms that the engine which answered is the machine (`machineEngineChanged`):
@@ -142,21 +165,39 @@ public final class MachineRegistry {
     try persist()
   }
 
-  private func makeHandle(_ machine: SavedMachine) -> MachineHandle? {
+  func makeHandle(_ machine: SavedMachine) -> MachineHandle? {
     guard let client = makeClient(machine) else { return nil }
-    identities.add(.machine(machine.id), route: .ssh, recorded: machine.engineId)
+    identities.add(
+      .machine(machine.id), route: machine.route == .paired ? .paired : .ssh,
+      recorded: machine.engineId)
     return MachineHandle(machine: machine, client: client)
   }
 
-  private func makeClient(_ machine: SavedMachine) -> EngineClient? {
-    guard case .ssh(let target) = machine.route, let launcher else { return nil }
-    let client = EngineClient(ssh: target, launcher: launcher)
+  func makeClient(_ machine: SavedMachine) -> EngineClient? {
+    let client: EngineClient
+    switch machine.route {
+    case .ssh(let target):
+      guard let launcher else { return nil }
+      client = EngineClient(ssh: target, launcher: launcher)
+    case .paired:
+      // The credential is what the saved machine is: with none, the machine is kept for a build
+      // that has it, and not shown as one that will connect.
+      let credential: DeviceCredential?
+      do { credential = try vault?.load(machineId: machine.id) } catch {
+        clientLogger.error("machine_credential_unreadable")
+        return nil
+      }
+      guard let credential else { return nil }
+      client = EngineClient(credential: credential)
+    }
     // Everything this client keeps is kept for this machine, and goes with it.
     client.remote = RemoteMachineState(scope: machine.id)
     client.avatarPackages.scope = machine.id
     client.drafts = AgentPromptDrafts()
-    let holder = EngineIdentities.Holder.machine(machine.id)
-    client.identityGate = { [weak self] id in self?.admit(id, holder: holder) ?? .admitted }
+    if machine.route != .paired {
+      let holder = EngineIdentities.Holder.machine(machine.id)
+      client.identityGate = { [weak self] id in self?.admit(id, holder: holder) ?? .admitted }
+    }
     return client
   }
 
@@ -175,5 +216,5 @@ public final class MachineRegistry {
     return .admitted
   }
 
-  private func persist() throws { try store?.save(handles.map(\.machine) + unreachable) }
+  func persist() throws { try store?.save(handles.map(\.machine) + unreachable) }
 }

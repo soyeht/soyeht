@@ -122,7 +122,7 @@
       registry.stop()
     }
 
-    @Test func theFileKeepsWhatABuildThatCannotDialAnSshMachineDoesNotShow() throws {
+    @Test func theFileKeepsWhatABuildThatCannotDialAnSshMachineDoesNotShow() async throws {
       let store = MemoryStore()
       let target = try #require(SSHTarget(parsing: "ana@box"))
       try store.save([
@@ -138,7 +138,7 @@
           launcher: ScriptedLauncher([{ ScriptedPipe() }])
         ).add(name: "", target: "not a target")
       }
-      try phone.remove("none")
+      try await phone.remove("none")
       #expect(try store.load().map(\.id) == ["m1"])
       let mac = MachineRegistry(
         local: EngineClient(socket: ""), store: store,
@@ -234,7 +234,7 @@
       registry.stop()
     }
 
-    @Test func theWindowShowsOneEngineAndAMachineThatGoesLeavesItOnTheLocalOne() throws {
+    @Test func theWindowShowsOneEngineAndAMachineThatGoesLeavesItOnTheLocalOne() async throws {
       let (registry, _) = try registry(["a": claiming("e1")])
       #expect(registry.active === registry.local)
       let handle = try registry.add(name: "A", target: "a")
@@ -244,7 +244,7 @@
       #expect(registry.active === handle.client)
       #expect(
         handle.client.remote.scope == handle.id && handle.client.drafts !== registry.local.drafts)
-      try registry.remove(handle.id)
+      try await registry.remove(handle.id)
       #expect(registry.selection == .local && registry.active === registry.local)
     }
   }

@@ -10,8 +10,11 @@ public final class PairingSession {
   public private(set) var status = "Connecting to the Mac…"
   @ObservationIgnored private var wire: Wire?
   @ObservationIgnored private var earlyResult: PairResultEvent?
+  /// What this device says it is in `pair.begin`: the engine keeps it with the device and repeats
+  /// it on the approval and in the list of devices (contract 22, section 5).
+  private let deviceKind: DeviceKind
 
-  public init() {}
+  public init(deviceKind: DeviceKind = .thisDevice) { self.deviceKind = deviceKind }
   public func cancel() {
     wire?.close()
     wire = nil
@@ -26,7 +29,8 @@ public final class PairingSession {
     fingerprint = identity.fingerprint
     let begin = PairBeginParams(
       code: link.code, deviceName: deviceName,
-      devicePublicKey: identity.publicKey, idempotencyKey: UUID().uuidString)
+      devicePublicKey: identity.publicKey, idempotencyKey: UUID().uuidString,
+      deviceKind: deviceKind.rawValue)
     var prove: PairProveParams?
     let deadline = Date().addingTimeInterval(TimeInterval(ProtocolLimits.pairingWindowSeconds))
     let watchdog = Task { [weak self] in

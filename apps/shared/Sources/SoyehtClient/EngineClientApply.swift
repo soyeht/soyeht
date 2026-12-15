@@ -143,7 +143,8 @@ extension EngineClient {
   /// A `hello` that an engine of another version refuses ends an `ssh` route with the reason
   /// `version`, which waits for the person (contract 22, section 4.5): it would be refused again.
   func routeFailure(_ error: Error) -> Error {
-    guard route == .ssh, case ClientFailure.remote(let kind, _, _) = error,
+    guard route == .ssh || (route == .paired && remote.isRemote),
+      case ClientFailure.remote(let kind, _, _) = error,
       kind == ErrorKind.protocol_version_unsupported.rawValue
     else { return error }
     return ClientFailure.route(.version, kind: kind)
@@ -283,7 +284,7 @@ extension EngineClient {
 }
 
 extension Duration {
-  fileprivate var seconds: Double {
+  var seconds: Double {
     Double(components.seconds) + Double(components.attoseconds) / 1e18
   }
 }

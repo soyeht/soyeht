@@ -657,11 +657,11 @@ private struct PairedPhoneRow: View {
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x12) {
-      Image(systemName: "iphone")
+      Image(systemName: device.kind == .computer ? "laptopcomputer" : "iphone")
         .font(.system(size: 18, weight: .medium))
         .foregroundStyle(MacTheme.accent)
       VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-        Text(device.name)
+        Text(PairingCopy.kindWord(device.kind).map { "\($0) · \(device.name)" } ?? device.name)
           .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
         Button {
           showingFingerprint = true

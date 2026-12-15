@@ -6,6 +6,8 @@ public struct PairPrompt: Identifiable, Sendable {
   public let deviceName: String
   public let fingerprint: String
   public let expiresAt: String?
+  /// What the device says it is, when it says.
+  public let deviceKind: DeviceKind?
   public var id: String { requestId }
   /// The short code to compare with the one the new device shows (ADR 0152). `nil` when the
   /// fingerprint has none: such a request cannot be compared, so it must not be allowed.
@@ -15,12 +17,14 @@ public struct PairPrompt: Identifiable, Sendable {
     requestId = event.requestId
     deviceName = event.deviceName
     fingerprint = event.fingerprint
+    deviceKind = event.deviceKind
     expiresAt = nil
   }
   init(_ pending: DevicePairPending) {
     requestId = pending.requestId
     deviceName = pending.deviceName
     fingerprint = pending.fingerprint
+    deviceKind = pending.deviceKind
     expiresAt = pending.expiresAt
   }
 }

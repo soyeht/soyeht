@@ -31,7 +31,14 @@ saved machine with its state, and choosing one swaps the window to that engine, 
 and its own avatar faces. A machine that is not reachable, needs the person, or answered as another
 engine says so in a strip over the window with the command to run, `Try again` and `Remove`; a
 machine reached by `ssh` has no pairing and draws no web page, and a link to `localhost` on a remote
-machine is never opened on this computer. The paired route is not built yet. Nothing else of this
+machine is never opened on this computer. The paired route is built in the shared client and on the
+Mac: `PairingSession` says what the device is (`deviceKind`: a computer on the Mac, a phone or a tablet
+on the phones), the credential of each paired machine is kept under the machine's id in the Keychain
+(`MachineVault`), `MachineRegistry.addPaired` pairs and saves the machine, and removing it asks the
+engine to revoke this computer's own device (`device.revoke`) and treats a disconnect after the
+request as a reply when a new dial is refused as `unauthorized`; only a real failure says
+`machineRemoveStillListed`. The approval and the list of devices on the Mac say the kind of the
+device and that it will control everything. Nothing else of this
 contract is built yet; each section says which slice builds it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a

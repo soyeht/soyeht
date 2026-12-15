@@ -1,3 +1,5 @@
+import SoyehtProtocol
+
 /// What the Mac and the paired devices call each other while pairing. A paired device is an
 /// iPhone or an iPad, so the Mac names both and a device names itself (`DictationPlatform` is the
 /// one place that knows which device this is).
@@ -49,9 +51,23 @@ public enum PairingCopy {
   public static let compareOnDevice =
     "Check that the Mac shows this code, then allow it there. If the Mac shows another code or none, tap Cancel."
   /// The Mac's question for a request to pair, wherever it is shown.
-  public static func allowQuestion(_ deviceName: String) -> String {
-    "Allow access for \(deviceName)?"
+  public static func allowQuestion(_ deviceName: String, kind: DeviceKind? = nil) -> String {
+    guard let word = kindWord(kind) else { return "Allow access for \(deviceName)?" }
+    return "Allow access for the \(word) \u{201C}\(deviceName)\u{201D}?"
   }
+  /// What a device says it is, in the words of the clients; none for a device that says nothing
+  /// or a kind this build does not know.
+  public static func kindWord(_ kind: DeviceKind?) -> String? {
+    switch kind {
+    case .phone?: ClientPolicy.deviceKindPhone
+    case .tablet?: ClientPolicy.deviceKindTablet
+    case .computer?: ClientPolicy.deviceKindComputer
+    default: nil
+    }
+  }
+  /// What an allowed device can do, said under the question (a paired device is a full remote
+  /// control, contract 06).
+  public static let fullControl = ClientPolicy.pairingFullControl
   /// What the Mac says about a request whose key has no code to compare.
   public static let noComparisonCode =
     "This request has no code to compare, so it cannot be checked. Deny it."
