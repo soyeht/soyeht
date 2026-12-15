@@ -1,7 +1,7 @@
 import Foundation
 import SoyehtProtocol
 
-/// The rules of a harness race (contract 24, ADR 0185): one prompt, several harnesses side by side,
+/// The rules of a harness race (contract 27, ADR 0185): one prompt, several harnesses side by side,
 /// each as a task with its own worktree, until the person keeps one. The cases both clients pass are
 /// `contracts/vectors/harness-race.json`.
 public enum HarnessRace {

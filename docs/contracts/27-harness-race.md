@@ -1,4 +1,4 @@
-# Contract 24 · A harness race
+# Contract 27 · A harness race
 
 Status: v1, built on the Mac; the Windows and Linux app follows. Decision: ADR 0185. Built on contract 03
 (tasks, the worktree each dispatch makes, `task.move`), contract 08 (roles and the wire) and the

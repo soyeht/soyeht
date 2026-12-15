@@ -178,7 +178,7 @@ struct AgentComposer<HarnessControl: View>: View {
     #if os(iOS)
       button.keyboardShortcut(.return, modifiers: .command)
     #else
-      // Racing a prompt is the Mac's for now; the phone's composer is unchanged (contract 24).
+      // Racing a prompt is the Mac's for now; the phone's composer is unchanged (contract 27).
       button.contextMenu {
         Button("Race this prompt…") { showingRace = true }
           .disabled(!connected || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

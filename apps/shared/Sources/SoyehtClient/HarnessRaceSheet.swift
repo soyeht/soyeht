@@ -2,7 +2,7 @@ import SoyehtProtocol
 import SwiftUI
 
 /// "Race this prompt": the person picks the installed harnesses that will each take the prompt in
-/// a worktree of their own, side by side (contract 24). Flat, in the palette's roles.
+/// a worktree of their own, side by side (contract 27). Flat, in the palette's roles.
 struct HarnessRaceSheet: View {
   @Bindable var client: EngineClient
   let workspaceId: String

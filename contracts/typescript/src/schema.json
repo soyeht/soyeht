@@ -7003,7 +7003,7 @@
         },
         "raceId": {
           "$ref": "#/$defs/Id",
-          "description": "Present on a task made for a race (contract 24): the id the tasks of that race share."
+          "description": "Present on a task made for a race (contract 27): the id the tasks of that race share."
         },
         "reviewBadge": {
           "$ref": "#/$defs/TaskReviewBadge"
@@ -7085,7 +7085,7 @@
         },
         "raceId": {
           "$ref": "#/$defs/Id",
-          "description": "The race this task belongs to (contract 24, ADR 0185): the tasks of one race carry the same id, each on its own harness and worktree. The engine only records it."
+          "description": "The race this task belongs to (contract 27, ADR 0185): the tasks of one race carry the same id, each on its own harness and worktree. The engine only records it."
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
