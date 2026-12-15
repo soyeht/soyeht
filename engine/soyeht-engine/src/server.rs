@@ -404,6 +404,15 @@ async fn answer_concurrent(
     }
 }
 
+/// `Ok` when a frame was queued, the reason the connection closed when it was not.
+fn queued(outbox: &Outbox, sent: bool) -> Result<(), CloseReason> {
+    if sent {
+        Ok(())
+    } else {
+        Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped))
+    }
+}
+
 async fn send_outcome(
     outbox: &Outbox,
     method: &str,
@@ -416,9 +425,7 @@ async fn send_outcome(
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send_answer(frame, method) {
-                return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
-            }
+            queued(outbox, outbox.send_answer(frame, method))?;
         }
         Ok(Outcome::Attachment {
             result,
@@ -439,9 +446,7 @@ async fn send_outcome(
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send_answer(frame, method) {
-                return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
-            }
+            queued(outbox, outbox.send_answer(frame, method))?;
         }
         Ok(Outcome::Offload(_)) | Ok(Outcome::Catalog { .. }) | Err(Error::Join(_)) => {
             return Err(CloseReason::WorkerFailed);
@@ -458,9 +463,7 @@ async fn send_outcome(
             let Ok(frame) = model::failure(request_id, errors::wire(error)) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send_answer(frame, method) {
-                return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
-            }
+            queued(outbox, outbox.send_answer(frame, method))?;
         }
     }
     Ok(())
