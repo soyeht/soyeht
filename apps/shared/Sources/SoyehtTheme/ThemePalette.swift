@@ -28,6 +28,14 @@ public struct SoyehtThemePalette: Equatable, Sendable {
   public var success: String { ansi[2] }
   public var warning: String { ansi[3] }
   public var isDark: Bool { ThemeLabColorMath.lightness(of: canvas) < 50 }
+
+  /// What a floating surface casts and its scrim darkens with: the ink where the ink is darker
+  /// than the face (every light palette), the palette's own `well` where it is not (a dark
+  /// palette's ink is a light text colour, and a light shadow would read as a glow). The rule of
+  /// `neo::cast_color` on the Windows and Linux app (ADR 0191).
+  public var cast: String {
+    ThemeHexColorMath.brightness(of: ink) < ThemeHexColorMath.brightness(of: face) ? ink : well
+  }
 }
 
 extension SoyehtThemePalette {
@@ -54,6 +62,12 @@ enum ThemeHexColorMath {
   static func isCanonicalHex(_ value: String) -> Bool {
     guard value.count == 7, value.first == "#" else { return false }
     return value.dropFirst().allSatisfy { $0.isHexDigit && !$0.isLowercase }
+  }
+
+  /// The weighted sum of the three channels, as they are written (no gamma step).
+  static func brightness(of hex: String) -> Double {
+    guard let rgb = rgb8(hex) else { return 0 }
+    return 0.2126 * Double(rgb.0) + 0.7152 * Double(rgb.1) + 0.0722 * Double(rgb.2)
   }
 
   static func rgb8(_ hex: String) -> (UInt8, UInt8, UInt8)? {

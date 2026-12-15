@@ -27,6 +27,8 @@ public struct SoyehtThemeColorSet {
   public let agentBlue: Color
   public let agentGreen: Color
   public let agentSand: Color
+  /// What floating surfaces cast and the scrim darkens with (`SoyehtThemePalette.cast`).
+  public let cast: Color
 
   /// Thin separators. The approved palettes draw the `border` role in the well tone.
   public var border: Color { well }
@@ -47,6 +49,7 @@ public struct SoyehtThemeColorSet {
     wellShadow = Self.color(palette.wellShadow)
     wellRim = Self.color(palette.wellRim)
     wellLip = palette.wellLip.map(Self.color)
+    cast = Self.color(palette.cast)
     selection = Self.color(palette.selection)
     success = Self.color(palette.success)
     warning = Self.color(palette.warning)
@@ -116,4 +119,5 @@ public struct SoyehtThemeColorSet {
   public static var agentBlue: Color { active.agentBlue }
   public static var agentGreen: Color { active.agentGreen }
   public static var agentSand: Color { active.agentSand }
+  public static var cast: Color { active.cast }
 }
