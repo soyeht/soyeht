@@ -4,8 +4,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() {
-    // The advice to the person (a missing driver, a missing socket) is text for a terminal: this is
-    // the one place that prints it. `logging::announce` also logs it, and on a failure before the
-    // window exists shows it in a message box.
+    // What stops the window (a missing driver, a missing socket) is text for a terminal: this is
+    // the one place that prints it. `logging::announce_fatal` also logs its kind, and shows the
+    // text in a message box.
     soyeht_desktop::run(|text| eprintln!("{text}"));
 }
