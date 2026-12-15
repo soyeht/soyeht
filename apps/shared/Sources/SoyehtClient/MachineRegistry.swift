@@ -193,13 +193,19 @@ public final class MachineRegistry {
     }
     // Everything this client keeps is kept for this machine, and goes with it.
     client.remote = RemoteMachineState(scope: machine.id)
-    client.avatarPackages.scope = machine.id
+    keepApart(client, from: machine.id)
     client.drafts = AgentPromptDrafts()
     if machine.route != .paired {
       let holder = EngineIdentities.Holder.machine(machine.id)
       client.identityGate = { [weak self] id in self?.admit(id, holder: holder) ?? .admitted }
     }
     return client
+  }
+
+  /// What a client of a saved machine's engine keeps is kept for that machine: the packages of this
+  /// computer's avatars are never pruned to another engine's list.
+  func keepApart(_ client: EngineClient, from machineId: String) {
+    client.avatarPackages.scope = machineId
   }
 
   private func admit(_ engineId: String, holder: EngineIdentities.Holder) -> EngineAdmission {

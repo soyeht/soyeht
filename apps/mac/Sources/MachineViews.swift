@@ -357,9 +357,10 @@ struct AddMachineSheet: View {
     task = Task { @MainActor in
       defer { pairing = nil }
       do {
+        // The system's name for this computer may ask the network: not on the main actor.
+        let deviceName = await Task.detached { Host.current().localizedName ?? "Mac" }.value
         let handle = try await machines.addPaired(
-          name: label, link: link, session: session,
-          deviceName: Host.current().localizedName ?? "Mac")
+          name: label, link: link, session: session, deviceName: deviceName)
         machines.select(.machine(handle.id))
         close()
       } catch is CancellationError {

@@ -66,7 +66,8 @@ public final class EngineClient {
   func agentReadEpoch(of paneId: String) -> AvatarReadEpoch {
     AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
   }
-  public private(set) var credentialRejected = false
+  /// The kind of the refusal that made the saved access no good, when it did (`credentialRejected`).
+  public internal(set) var credentialRejection: String?
   /// Why the route stopped and waits for the person ("Try again", or confirming a changed engine);
   /// `nil` while it is connected, connecting, or dialled again by a timer.
   public internal(set) var routeProblem: ClientFailure?
@@ -212,7 +213,7 @@ public final class EngineClient {
             if self.pairedDevice
               && ClientFailure.refusesCredential(kind: kind)
             {
-              self.credentialRejected = true
+              self.credentialRejection = kind
               self.disconnect()
               return
             }

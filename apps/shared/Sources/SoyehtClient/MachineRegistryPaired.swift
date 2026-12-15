@@ -79,26 +79,33 @@ extension MachineRegistry {
     } catch ClientFailure.requestTimeout {
       return .stillListed
     } catch {
-      return await refusedOnRedial(credential, within: probe)
+      return await refusedOnRedial(credential, of: handle.id, within: probe)
     }
   }
 
   /// One more dial with the credential: refused as `unauthorized` means the device is gone from
   /// the engine's list; answered means it is still on it.
-  private func refusedOnRedial(_ credential: DeviceCredential, within probe: Duration) async
-    -> Removal
-  {
+  private func refusedOnRedial(
+    _ credential: DeviceCredential, of machineId: String, within probe: Duration
+  ) async -> Removal {
     let redial = EngineClient(credential: credential)
+    keepApart(redial, from: machineId)
     redial.start()
     defer { redial.stop() }
     var waited = Duration.zero
     while waited < probe {
-      if redial.credentialRejected { return .removed }
+      if redial.credentialRejected { return Self.removal(after: redial) }
       if redial.connected { return .stillListed }
       do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
       waited += .milliseconds(20)
     }
-    return redial.credentialRejected ? .removed : .stillListed
+    return redial.credentialRejected ? Self.removal(after: redial) : .stillListed
+  }
+
+  /// Only the engine's own `unauthorized` says the device is gone: an engine that says the access
+  /// is for another engine is not the one that held it.
+  static func removal(after redial: EngineClient) -> Removal {
+    redial.credentialRejection == ErrorKind.unauthorized.rawValue ? .removed : .stillListed
   }
 }
 
