@@ -112,6 +112,24 @@ struct MachineSwitcher: View {
   }
 }
 
+/// The strip of the machine in view, when there is something to say about it: it is not
+/// connected, or the machine would stop its engine when the person logs out.
+struct MachineStripOverlay: View {
+  let machines: MachineRegistry
+
+  var body: some View {
+    if case .machine(let id) = machines.selection,
+      let handle = machines.handles.first(where: { $0.id == id }),
+      handle.status.state != .connected || handle.client.remote.lingerWarning != nil
+    {
+      MachineStrip(machines: machines, handle: handle)
+        .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
+        .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
+        .zIndex(20)
+    }
+  }
+}
+
 /// Over the workspaces of a saved machine: which machine this is, its state in words, and what the
 /// person can do about it. Every question about a machine names it (contract 22, section 7).
 struct MachineStrip: View {
