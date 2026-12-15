@@ -30,7 +30,8 @@ struct AgentHarnessSwitchPicker: View {
       .padding(.top, MacTheme.Space.x14)
       AgentHarnessPicker(
         client: client, harness: $harness, model: $model, effort: $effort,
-        catalogue: catalogue, effortOption: effortOption, excludingHarness: currentHarness)
+        catalogue: catalogue, effortOption: effortOption, excludingHarness: currentHarness,
+        width: DesignTokens.Layout.switchPopoverWidth)
       Button(action: switchHarness) {
         Text(actionLabel)
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
