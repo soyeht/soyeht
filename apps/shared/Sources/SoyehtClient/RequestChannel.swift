@@ -21,7 +21,11 @@ final class RequestChannel: Sendable {
 
   /// The wire a connection is dialling: it is the channel's only once the engine is admitted, but
   /// an end of the connection (`stop`, a refusal) closes it all the same.
-  func dial(_ wire: Wire?) { dialling.withLock { $0 = wire } }
+  func dial(_ wire: Wire) { dialling.withLock { $0 = wire } }
+
+  /// The dial of `wire` is over. An earlier connection's end must not clear a newer one's dial, so
+  /// only the wire that is stored is cleared.
+  func endDial(of wire: Wire) { dialling.withLock { if $0 === wire { $0 = nil } } }
 
   func closeDialling() {
     let wire = dialling.withLock { current in
