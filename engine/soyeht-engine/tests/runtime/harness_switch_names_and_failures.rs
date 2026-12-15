@@ -408,24 +408,33 @@ fn configuration_timeout_preserves_late_confirmation_without_retrying_or_restart
     client.call("pane.config.set", json!({"paneId":pane,"configId":"model","value":"model-b","idempotencyKey":"after-timeout"}));
 }
 
-#[test]
-fn cancellation_pauses_the_durable_queue_until_explicit_resume() {
-    let mut rig = Rig::new();
-    let (mut client, pane) = rig.agent();
+/// Runs a turn that does not end by itself, optionally queues `waiting` behind it, interrupts the
+/// turn and waits for the pane to be idle again. Returns the queued message, if any.
+fn interrupt_a_turn(client: &mut Client, pane: &str, waiting: Option<&str>) -> Option<Value> {
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"silent","idempotencyKey":"first"}),
     );
-    client.wait_state(&pane, "working");
-    let waiting = client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"after-resume","idempotencyKey":"second"}),
-    );
+    client.wait_state(pane, "working");
+    let queued = waiting.map(|text| {
+        client.call(
+            "pane.prompt",
+            json!({"paneId":pane,"text":text,"idempotencyKey":"second"}),
+        )
+    });
     client.call(
         "pane.cancel",
         json!({"paneId":pane,"idempotencyKey":"interrupt"}),
     );
-    client.wait_state(&pane, "idle");
+    client.wait_state(pane, "idle");
+    queued
+}
+
+#[test]
+fn cancellation_pauses_the_durable_queue_until_explicit_resume() {
+    let mut rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let waiting = interrupt_a_turn(&mut client, &pane, Some("after-resume")).unwrap();
     let queue = client.call("pane.queue.list", json!({"paneId":pane}));
     assert_eq!(queue["paused"], true);
     assert_eq!(queue["items"].as_array().unwrap().len(), 1);
@@ -483,16 +492,7 @@ fn wait_for_turn_end(rig: &Rig, prompt: &Value) {
 fn cancelling_with_nothing_queued_lets_the_next_message_run_at_once() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
-    client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"silent","idempotencyKey":"first"}),
-    );
-    client.wait_state(&pane, "working");
-    client.call(
-        "pane.cancel",
-        json!({"paneId":pane,"idempotencyKey":"interrupt"}),
-    );
-    client.wait_state(&pane, "idle");
+    interrupt_a_turn(&mut client, &pane, None);
     let queue = client.call("pane.queue.list", json!({"paneId":pane}));
     assert_eq!(queue["paused"], false, "an interruption held nothing");
     assert!(queue["items"].as_array().unwrap().is_empty());
@@ -520,20 +520,7 @@ fn cancelling_with_nothing_queued_lets_the_next_message_run_at_once() {
 fn removing_the_last_waiting_message_gives_an_interrupted_queue_back() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
-    client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"silent","idempotencyKey":"first"}),
-    );
-    client.wait_state(&pane, "working");
-    let waiting = client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"never-mind","idempotencyKey":"second"}),
-    );
-    client.call(
-        "pane.cancel",
-        json!({"paneId":pane,"idempotencyKey":"interrupt"}),
-    );
-    client.wait_state(&pane, "idle");
+    let waiting = interrupt_a_turn(&mut client, &pane, Some("never-mind")).unwrap();
     assert_eq!(client.pane(&pane)["agent"]["queuePaused"], true);
 
     client.call(
@@ -559,20 +546,7 @@ fn a_queue_paused_before_a_switch_stays_paused_after_it() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
     rig.install_switch_harnesses();
-    client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"silent","idempotencyKey":"first"}),
-    );
-    client.wait_state(&pane, "working");
-    client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"held-by-the-interruption","idempotencyKey":"second"}),
-    );
-    client.call(
-        "pane.cancel",
-        json!({"paneId":pane,"idempotencyKey":"interrupt"}),
-    );
-    client.wait_state(&pane, "idle");
+    interrupt_a_turn(&mut client, &pane, Some("held-by-the-interruption"));
     assert_eq!(client.pane(&pane)["agent"]["queuePaused"], true);
 
     client.call(
