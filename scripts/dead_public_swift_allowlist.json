@@ -9,7 +9,6 @@
   "apps/shared/Sources/SoyehtWatchRelay/WatchSessionBridge.swift::sessionDidBecomeInactive": "WCSessionDelegate callback of the system's session; called by WatchConnectivity, and nothing in Soyeht names it.",
   "apps/shared/Sources/SoyehtWatchRelay/WatchSessionBridge.swift::sessionDidDeactivate": "WCSessionDelegate callback of the system's session; called by WatchConnectivity, and nothing in Soyeht names it.",
   "apps/shared/Sources/SoyehtTheme/Generated.swift::rowHeightCommand": "Generated token of proposal C (ADR 0191): the Windows and Linux app draws floating surfaces with it today and the Mac adopts it in its own follow-up, which removes this entry.",
-  "apps/shared/Sources/SoyehtTheme/Generated.swift::popoverWidth": "Generated token of proposal C (ADR 0191): the Windows and Linux app draws floating surfaces with it today and the Mac adopts it in its own follow-up, which removes this entry.",
   "apps/shared/Sources/SoyehtTheme/Generated.swift::closeSize": "Generated token of proposal C (ADR 0191): the Windows and Linux app draws floating surfaces with it today and the Mac adopts it in its own follow-up, which removes this entry.",
   "apps/shared/Sources/SoyehtTheme/Generated.swift::searchFieldHeight": "Generated layout token the Windows and Linux app reads (apps/desktop); the Mac draws its fields at the control height now (ADR 0191).",
   "apps/shared/Sources/SoyehtTheme/Generated.swift::modelFieldHeight": "Generated layout token the Windows and Linux app reads (apps/desktop); the Mac draws its fields at the control height now (ADR 0191).",
