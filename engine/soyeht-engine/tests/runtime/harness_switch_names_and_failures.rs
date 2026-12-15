@@ -542,11 +542,11 @@ fn removing_the_last_waiting_message_gives_an_interrupted_queue_back() {
 }
 
 #[test]
-fn a_queue_paused_before_a_switch_stays_paused_after_it() {
+fn messages_held_by_an_interruption_wait_through_a_switch_and_run_when_resumed() {
     let rig = Rig::new();
     let (mut client, pane) = rig.agent();
     rig.install_switch_harnesses();
-    interrupt_a_turn(&mut client, &pane, Some("held-by-the-interruption"));
+    let held = interrupt_a_turn(&mut client, &pane, Some("held-by-the-interruption")).unwrap();
     assert_eq!(client.pane(&pane)["agent"]["queuePaused"], true);
 
     client.call(
@@ -554,12 +554,24 @@ fn a_queue_paused_before_a_switch_stays_paused_after_it() {
         json!({"paneId":pane,"harness":"next-agent","idempotencyKey":"switch-while-paused"}),
     );
     assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
-    assert_eq!(
-        client.pane(&pane)["agent"]["queuePaused"],
-        true,
-        "the person's interruption still holds the queue"
-    );
+    // The switch does not release what the person chose to hold: the message stays queued and
+    // paused, so the card shows it with Resume, and the new session answers nothing yet.
+    let queue = client.call("pane.queue.list", json!({"paneId":pane}));
+    assert_eq!(queue["paused"], true);
+    assert_eq!(queue["items"].as_array().unwrap().len(), 1);
+    assert_eq!(queue["items"][0]["promptId"], held["promptId"]);
     let probe = rig.database_probe();
     assert_eq!(probe.event_count("pane.queue.paused").unwrap(), 1);
     assert_eq!(probe.event_count("pane.queue.resumed").unwrap(), 0);
+
+    let after = client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"after-the-switch","idempotencyKey":"third"}),
+    );
+    client.call(
+        "pane.queue.resume",
+        json!({"paneId":pane,"idempotencyKey":"resume-after-switch"}),
+    );
+    wait_for_turn_end(&rig, &held["promptId"]);
+    wait_for_turn_end(&rig, &after["promptId"]);
 }

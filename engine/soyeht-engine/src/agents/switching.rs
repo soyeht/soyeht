@@ -48,12 +48,19 @@ fn queue_event(name: &str, pane: &str, paused: bool) -> (String, Value) {
     )
 }
 
-/// The event that gives the queue back when a switch ends (done or failed) and the pane was not
-/// paused before it: the switch paused the queue and told the clients, so it tells them again, or a
-/// client keeps showing a pause nobody asked for.
-fn queue_released(pane: &str, checkpoint: &HarnessSwitchCheckpoint) -> Vec<(String, Value)> {
-    let released = !checkpoint.previous_queue_paused;
-    released
+/// What a switch tells the clients about the queue when it ends (done or failed), and the queue
+/// it leaves in `state`. The switch paused the queue and told the clients, so it tells them again
+/// unless the person's own interruption held it before the switch and still holds something. A
+/// queue is never left paused with nothing in it once no switch is in progress: nothing would say
+/// so, and the next message the person sends would wait for ever.
+fn queue_released(
+    pane: &str,
+    checkpoint: &HarnessSwitchCheckpoint,
+    state: &mut State,
+) -> Vec<(String, Value)> {
+    let held_by_the_person = checkpoint.previous_queue_paused && !state.queue.is_empty();
+    state.queue_paused = held_by_the_person;
+    (!held_by_the_person)
         .then(|| queue_event(event::PANE_QUEUE_RESUMED, pane, false))
         .into_iter()
         .collect()

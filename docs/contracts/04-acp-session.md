@@ -372,9 +372,13 @@ person removes the last waiting message of a paused queue, the engine gives the 
 (`pane.queue.resumed`), so an interruption never leaves an empty queue paused.
 A harness switch the person asks for holds the queue while the new session starts and gives it
 back when the switch ends, done or failed: `pane.queue.paused` and `pane.queue.resumed` both carry
-the reason `harness_switch`, and the pause is not an interruption. The pane takes no prompt and
-no `pane.queue.resume` until the switch ends, so a pause with nothing waiting, which only a switch
-in progress leaves, draws no card on any client: "0 queued" with a Resume button that cannot work
+the reason `harness_switch`, and the pause is not an interruption. A queue an interruption was
+already holding stays paused through the switch, and the continuation package leaves its messages
+queued: the person chose to hold them, so they wait for Resume and are not carried to the new
+session. Once no switch is in progress an empty queue is never left paused; if the switch ends
+with nothing waiting, it publishes one `pane.queue.resumed`. The pane takes no prompt and no
+`pane.queue.resume` until the switch ends, so the only pause with nothing waiting is a switch in
+progress, and it draws no card on any client: "0 queued" with a Resume button that cannot work
 would help no one.
 Slice 2 events are `pane.queue.paused` and `pane.queue.resumed`.
 
