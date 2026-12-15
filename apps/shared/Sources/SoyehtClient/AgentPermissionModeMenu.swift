@@ -37,13 +37,13 @@ struct AgentPermissionModeMenu: View {
     private var menu: some View {
       FloatingMenuPopover {
         label
-      } rows: { dismiss in
-        ForEach(modes.modes) { mode in
-          FloatingMenuRow(
+      } choices: { dismiss in
+        modes.modes.map { mode in
+          FloatingMenuChoice(
             mode.name, detail: mode.detail,
             systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
             imageColor: mode.fullAccess ? style.warning : nil,
-            selected: mode.id == modes.current, reservesCheck: true
+            selected: mode.id == modes.current
           ) {
             if mode.id != modes.current { select(mode.id) }
             dismiss()

@@ -162,23 +162,23 @@ private struct HarnessPreferenceRow: View {
               ? "Default"
               : PermissionModeChoices.title(
                 modes: permissionModes, selection: defaultMode, preferred: nil))
-        } rows: { dismiss in
-          FloatingMenuRow(
-            "Agent default", selected: defaultMode == nil, reservesCheck: true
-          ) {
-            defaultMode = nil
-            dismiss()
-          }
-          ForEach(permissionModes?.modes ?? []) { mode in
-            FloatingMenuRow(
-              mode.name, detail: mode.detail,
-              systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
-              selected: mode.id == defaultMode, reservesCheck: true
-            ) {
-              defaultMode = mode.id
+        } choices: { dismiss in
+          [
+            FloatingMenuChoice("Agent default", selected: defaultMode == nil) {
+              defaultMode = nil
               dismiss()
             }
-          }
+          ]
+            + (permissionModes?.modes ?? []).map { mode in
+              FloatingMenuChoice(
+                mode.name, detail: mode.detail,
+                systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
+                selected: mode.id == defaultMode
+              ) {
+                defaultMode = mode.id
+                dismiss()
+              }
+            }
         }
         .help("Permission mode new \(harness.name) panes start in")
         .accessibilityLabel("Default permission mode for \(harness.name)")

@@ -1,13 +1,17 @@
 import SoyehtTheme
 import SwiftUI
 
-/// Where the keyboard focus goes in a menu of `count` rows (ADR 0191): `step` rows from the
-/// focused one, never past either end, and the first row when none has it.
-public enum FloatingMenuFocus {
-  public static func moved(from focused: Int?, by step: Int, count: Int) -> Int? {
+#if os(macOS)
+  import AppKit
+#endif
+
+/// Which row a menu highlights (ADR 0191): `step` rows from the highlighted one, never past either
+/// end, and the first row when none is.
+public enum FloatingMenuHighlight {
+  public static func moved(from highlighted: Int?, by step: Int, count: Int) -> Int? {
     guard count > 0 else { return nil }
-    guard let focused else { return 0 }
-    return min(count - 1, max(0, focused + step))
+    guard let highlighted else { return 0 }
+    return min(count - 1, max(0, highlighted + step))
   }
 
   /// The row a menu opens on: the chosen one, else the first.
@@ -16,77 +20,126 @@ public enum FloatingMenuFocus {
   }
 }
 
-/// The rows of one open menu, in the order they appeared, and the one the keyboard is on. The
-/// rows register themselves; the menu moves the focus between them.
-@MainActor @Observable final class FloatingMenuNavigator {
-  struct Entry: Equatable {
-    let id: UUID
-    let chosen: Bool
-  }
+/// The keys a menu answers to, by the hardware key code of the arrows, Return and the keypad's.
+enum FloatingMenuKey: Equatable, Sendable {
+  case up, down, choose
 
-  private(set) var entries: [Entry] = []
-  var focused: UUID?
-
-  func register(_ id: UUID, chosen: Bool) {
-    guard !entries.contains(where: { $0.id == id }) else { return }
-    entries.append(Entry(id: id, chosen: chosen))
-  }
-
-  func unregister(_ id: UUID) {
-    entries.removeAll { $0.id == id }
-    if focused == id { focused = nil }
-  }
-
-  func move(by step: Int) {
-    let current = focused.flatMap { id in entries.firstIndex { $0.id == id } }
-    guard let next = FloatingMenuFocus.moved(from: current, by: step, count: entries.count) else {
-      return
+  init?(keyCode: UInt16) {
+    switch keyCode {
+    case 126: self = .up
+    case 125: self = .down
+    case 36, 76: self = .choose
+    default: return nil
     }
-    focused = entries[next].id
-  }
-
-  func focusInitial() {
-    let chosen = entries.firstIndex { $0.chosen }
-    guard let index = FloatingMenuFocus.initial(chosen: chosen, count: entries.count) else {
-      return
-    }
-    focused = entries[index].id
   }
 }
 
-extension EnvironmentValues {
-  @Entry var floatingMenuNavigator: FloatingMenuNavigator?
+/// One choice of a floating menu. The menu builds its rows from these, so the highlight is an
+/// index into the data it was given.
+public struct FloatingMenuChoice {
+  let title: String
+  let detail: String?
+  let systemImage: String?
+  let imageColor: Color?
+  let selected: Bool
+  let destructive: Bool
+  let enabled: Bool
+  let action: () -> Void
+
+  public init(
+    _ title: String, detail: String? = nil, systemImage: String? = nil, imageColor: Color? = nil,
+    selected: Bool = false, destructive: Bool = false, enabled: Bool = true,
+    action: @escaping () -> Void
+  ) {
+    self.title = title
+    self.detail = detail
+    self.systemImage = systemImage
+    self.imageColor = imageColor
+    self.selected = selected
+    self.destructive = destructive
+    self.enabled = enabled
+    self.action = action
+  }
 }
 
-/// The rows of a menu or popover: a column that is `menu.padding` from the edge, between
-/// `menu.minWidth` and `menu.maxWidth` wide (a popover with a form passes `popoverWidth`), inside
-/// the floating surface of a menu. A column taller than `menu.maxHeight` scrolls. The arrows move
-/// between the rows, Return chooses and Escape closes; the row the keyboard is on has the same
-/// fill as the one under the pointer.
-public struct FloatingMenu<Content: View>: View {
+/// A menu of `choices`: a column that is `menu.padding` from the edge, between `menu.minWidth` and
+/// `menu.maxWidth` wide (a popover with a form passes `popoverWidth`), inside the floating surface
+/// of a menu. A column taller than `menu.maxHeight` scrolls and follows the highlight. One row is
+/// highlighted, with the `hover` fill, by the pointer or the arrows, as in a system menu; Return
+/// chooses it and Escape closes the menu. A list that has a check reserves its slot so values line
+/// up.
+public struct FloatingMenu: View {
   let width: CGFloat?
   let casts: Bool
-  @ViewBuilder let content: Content
-  @State private var navigator = FloatingMenuNavigator()
+  let choices: [FloatingMenuChoice]
+  @State private var highlighted: Int?
   @Environment(\.dismiss) private var dismiss
+  #if os(macOS)
+    @State private var keys: Any?
+  #endif
 
-  public init(width: CGFloat? = nil, casts: Bool = true, @ViewBuilder content: () -> Content) {
+  public init(width: CGFloat? = nil, casts: Bool = true, choices: [FloatingMenuChoice]) {
     self.width = width
     self.casts = casts
-    self.content = content()
+    self.choices = choices
+    _highlighted = State(
+      initialValue: FloatingMenuHighlight.initial(
+        chosen: choices.firstIndex { $0.selected }, count: choices.count))
   }
+
+  #if os(macOS)
+    /// The arrows and Return, read while the menu is open. The popover's window is the key one, so
+    /// a local monitor sees them; `onKeyPress` and `onMoveCommand` did not fire in it.
+    private func startKeys() {
+      keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        guard let key = FloatingMenuKey(keyCode: event.keyCode) else { return event }
+        MainActor.assumeIsolated { handle(key) }
+        return nil
+      }
+    }
+
+    private func stopKeys() {
+      if let keys { NSEvent.removeMonitor(keys) }
+      keys = nil
+    }
+
+    private func handle(_ key: FloatingMenuKey) {
+      switch key {
+      case .up:
+        highlighted = FloatingMenuHighlight.moved(from: highlighted, by: -1, count: choices.count)
+      case .down:
+        highlighted = FloatingMenuHighlight.moved(from: highlighted, by: 1, count: choices.count)
+      case .choose:
+        if let highlighted, choices.indices.contains(highlighted), choices[highlighted].enabled {
+          choices[highlighted].action()
+        }
+      }
+    }
+  #endif
 
   public var body: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        VStack(alignment: .leading, spacing: DesignTokens.Space.x2) { content }
-          .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: DesignTokens.Space.x2) {
+          ForEach(choices.indices, id: \.self) { index in
+            let choice = choices[index]
+            FloatingMenuRow(
+              choice.title, detail: choice.detail, systemImage: choice.systemImage,
+              imageColor: choice.imageColor, selected: choice.selected, reservesCheck: true,
+              destructive: choice.destructive, highlighted: highlighted == index,
+              onHover: { highlighted = index }, action: choice.action
+            )
+            .disabled(!choice.enabled)
+            .id(index)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
       .scrollIndicators(.automatic)
       .frame(maxHeight: DesignTokens.Menu.maxHeight - 2 * DesignTokens.Menu.padding)
       .fixedSize(horizontal: false, vertical: true)
-      .onChange(of: navigator.focused) { _, id in
-        if let id { proxy.scrollTo(id) }
+      .onChange(of: highlighted) { _, index in
+        if let index { proxy.scrollTo(index) }
       }
     }
     .padding(DesignTokens.Menu.padding)
@@ -97,18 +150,16 @@ public struct FloatingMenu<Content: View>: View {
     )
     .fixedSize(horizontal: width == nil, vertical: true)
     .floatingSurface(.menu, casts: casts)
-    .environment(\.floatingMenuNavigator, navigator)
     .onExitCommand { dismiss() }
-    .task {
-      // Rows register as they appear: the keyboard starts on the chosen one once they have.
-      await Task.yield()
-      navigator.focusInitial()
-    }
+    #if os(macOS)
+      .onAppear { startKeys() }
+      .onDisappear { stopKeys() }
+    #endif
   }
 }
 
-/// A row of a floating menu: 32 high (44 with a second line), the `hover` fill under the pointer
-/// or the keyboard, and, when chosen, a 16 px check in `accent` at the trailing edge with the
+/// A row of a floating menu: 32 high (44 with a second line), the `hover` fill while highlighted
+/// (by the pointer, or by the menu's arrows), and, when chosen, a 16 px check in `accent` at the trailing edge with the
 /// label in 600 and no fill. A list that has a check reserves its slot (`reservesCheck`) so values
 /// line up. A disabled row is dimmed and has no hover; a destructive one is in the danger red.
 public struct FloatingMenuRow: View {
@@ -122,17 +173,19 @@ public struct FloatingMenuRow: View {
   let destructive: Bool
   let action: () -> Void
   @Environment(\.isEnabled) private var isEnabled
-  @Environment(\.floatingMenuNavigator) private var navigator
+  /// `true` when a menu highlights this row; `nil` when the row stands alone and shows the pointer.
+  let highlighted: Bool?
+  let onHover: () -> Void
   @State private var hovering = false
-  @State private var id = UUID()
-  @FocusState private var focused: Bool
 
   public init(
     _ title: String, detail: String? = nil, systemImage: String? = nil, imageColor: Color? = nil,
     trailing: String? = nil,
     selected: Bool = false, reservesCheck: Bool = false, destructive: Bool = false,
-    action: @escaping () -> Void
+    highlighted: Bool? = nil, onHover: @escaping () -> Void = {}, action: @escaping () -> Void
   ) {
+    self.highlighted = highlighted
+    self.onHover = onHover
     self.title = title
     self.detail = detail
     self.systemImage = systemImage
@@ -147,45 +200,26 @@ public struct FloatingMenuRow: View {
   public var body: some View {
     let colors = SoyehtThemeColors.active
     let shape = RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius, style: .continuous)
-    content(colors)
-      .padding(.horizontal, DesignTokens.Space.x10)
-      .frame(
-        maxWidth: .infinity,
-        minHeight: detail == nil ? DesignTokens.Menu.rowHeight : DesignTokens.Menu.rowHeightDetail,
-        alignment: .leading
-      )
-      .background((hovering || focused) && isEnabled ? colors.hover : Color.clear, in: shape)
-      .contentShape(shape)
-      .onTapGesture { if isEnabled { action() } }
-      .focusable(isEnabled)
-      .focused($focused)
-      .focusEffectDisabled()
-      .onKeyPress(.upArrow) { move(-1) }
-      .onKeyPress(.downArrow) { move(1) }
-      .onKeyPress(.return) { choose() }
-      .onKeyPress(.space) { choose() }
-      .opacity(isEnabled ? 1 : PaneInteriorMetrics.disabledOpacity)
-      .onHover { hovering = $0 }
-      .id(id)
-      .onAppear { if isEnabled { navigator?.register(id, chosen: selected) } }
-      .onDisappear { navigator?.unregister(id) }
-      .onChange(of: navigator?.focused) { _, now in focused = now == id }
-      .onChange(of: focused) { _, now in if now { navigator?.focused = id } }
-      .accessibilityElement(children: .combine)
-      .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-      .accessibilityAction { if isEnabled { action() } }
-  }
-
-  private func move(_ step: Int) -> KeyPress.Result {
-    guard let navigator else { return .ignored }
-    navigator.move(by: step)
-    return .handled
-  }
-
-  private func choose() -> KeyPress.Result {
-    guard isEnabled else { return .ignored }
-    action()
-    return .handled
+    Button(action: action) {
+      content(colors)
+        .padding(.horizontal, DesignTokens.Space.x10)
+        .frame(
+          maxWidth: .infinity,
+          minHeight: detail == nil
+            ? DesignTokens.Menu.rowHeight : DesignTokens.Menu.rowHeightDetail,
+          alignment: .leading
+        )
+        .background((highlighted ?? hovering) && isEnabled ? colors.hover : Color.clear, in: shape)
+        .contentShape(shape)
+    }
+    .buttonStyle(.plain)
+    .focusEffectDisabled()
+    .opacity(isEnabled ? 1 : PaneInteriorMetrics.disabledOpacity)
+    .onHover { inside in
+      hovering = inside
+      if inside, isEnabled { onHover() }
+    }
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   private func content(_ colors: SoyehtThemeColorSet) -> some View {

@@ -149,11 +149,10 @@ struct AgentConfigMenuChip: View {
     private var chip: some View {
       FloatingMenuPopover {
         label
-      } rows: { dismiss in
-        ForEach(menu.choices) { choice in
-          FloatingMenuRow(
-            choice.name, detail: choice.detail, selected: choice.id == menu.current,
-            reservesCheck: true
+      } choices: { dismiss in
+        menu.choices.map { choice in
+          FloatingMenuChoice(
+            choice.name, detail: choice.detail, selected: choice.id == menu.current
           ) {
             if choice.id != menu.current { select(choice.id) }
             dismiss()
