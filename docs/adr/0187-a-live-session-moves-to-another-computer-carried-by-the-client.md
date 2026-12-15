@@ -61,9 +61,9 @@ Soyeht's position is different in three ways that decide the design.
 **Option 4.** The details are contract 26; the decisions that carry its weight are these.
 
 1. **The carrier is a client, and the engines stay unaware.** A move is a short protocol between
-   one client and two engines (`move.check`, `move.prepare`, `move.part.get`, `move.receive`,
+   one client and two engines (`move.check`, `move.target.check`, `move.prepare`, `move.part.get`, `move.receive`,
    `move.part.put`, `move.materialize`, `move.commit`, `move.start`, `move.cancel`,
-   `move.status`). Each engine keeps its half of the move durably under a `moveId`, so a client
+   `move.worktree.clean`, `move.status`). Each engine keeps its half of the move durably under a `moveId`, so a client
    that crashes is replaced by the next one that connects. The price is that the bytes pass through
    the carrier, so a move has a size limit (96 MiB in all) that is chosen for a laptop on a hotel
    network, and a phone is a carrier only when it holds two machines.
@@ -75,7 +75,9 @@ Soyeht's position is different in three ways that decide the design.
    leaves the session runnable from the arrival or, by the person's choice and the target's word,
    from the source. The one way to get two agents is a person forcing a release on a source whose
    target has already started, while another client has an old view; the carrier does not do it
-   unasked, and the contract says how the person is told.
+   unasked, and the contract says how the person is told. The engines also never believe each other:
+   the source learns who the target is only as a claim the carrier passes (`peer`), and the target
+   treats the whole manifest as what a stranger wrote (section 9.2 of the contract).
 3. **The working tree travels as git, and the source's files are never touched.** The engine
    writes the uncommitted work as commits with a temporary index, keeps them under a reference of
    the move for 30 days, and sends a bundle of what origin does not have. It does not stash, reset,
@@ -83,7 +85,12 @@ Soyeht's position is different in three ways that decide the design.
    the source copy": it stays, it is marked as moved, and the person removes it. The refusals are
    the ones both competitors found and some more (a rebase in progress, conflicts, a nested
    repository, unpushed submodule work and Git LFS files, a detached head), because a commit cannot
-   carry those exactly.
+   carry those exactly. On the target nothing that is checked out is ever moved: a branch that is
+   checked out anywhere (the person's own checkout is the usual case) is not touched, and the work
+   arrives on a move-named branch in a worktree of its own, so a move back does not reset the old
+   checkout either. Where the code lives: the git-only work is a new module of `soyeht-vcs`, which
+   takes its limits as arguments and keeps its two dependencies; the worktree is the engine's, through
+   `tasks::worktree::WorktreePort`; the names and limits are generated into `soyeht-protocol`.
 4. **Secrets and logins never move, by rule and by name.** No credential, no harness login, no
    environment variable and no permission grant. Ignored files stay. Untracked files whose names
    say they are secrets stay and are listed. The harness on the target is signed in by the person
@@ -100,15 +107,16 @@ Soyeht's position is different in three ways that decide the design.
    target's harness offers it, and never when its kind is `full_access`; the permission that skips
    every question is decided on each machine (ADR 0070). The target's repository folder must be
    trusted there already; the worktree the move makes takes that answer as the person's decision,
-   which the sheet states, and never in any other case (an amendment of contract 18's "no
-   inheritance" for this one case, section 7.1 of contract 26). Where the carrier's role cannot
+   which the sheet states and `move.materialize` takes as a parameter, and never in any other case
+   (an amendment of contract 18's "no inheritance" for this one case, section 7.1 of contract 26, and
+   open decision D1 below). Where the carrier's role cannot
    decide trust (a Mac reached by `ssh`), the worktree is left undecided and the move goes on.
 7. **Nothing the engine does for this is slow under the Core lock**, and every step is idempotent
    by `moveId` and the call's key, so a repeated step is the same step.
 
 ## What this costs and what it leaves open
 
-- **A new family of eleven methods, two events and one error code**, all optional and additive
+- **A new family of twelve methods, two events and one error code**, all optional and additive
   (ADR 0161). An older engine is a machine that cannot be moved to or from, and says so with a
   capability, `session-move`.
 - **A new durable row per move** in the store of each engine and a fence the recovery of contract 07
@@ -125,12 +133,19 @@ Soyeht's position is different in three ways that decide the design.
 - **The harness's memory may be lost on the way** (a version that does not fit, a session folder
   the adapter cannot place). The package keeps the last messages and the files; the contract does
   not hide the difference, because the pane says `native` or `package`.
-- **Moving back is a move**, with the old copy rule of contract 26, section 5.3, so the person is
-  not surprised by a folder that still holds what they moved.
+- **Moving back is a move**, and the old checkout is never reset: the work arrives on a move branch in
+  a new worktree, and the sheet says that the old copy of the changes is still where it was
+  (contract 26, section 5.3), so the person is not surprised by seeing the same changes twice.
 - **Cloning the repository on the target** is a later slice. In the first release the person opens
   the project on the target first, which is what contract 22's other features also ask.
-- **Questions for the owner** (the contract chooses a default for each, and none blocks the first
-  slice): whether the phone should start a move that a computer carries; whether the worktree's
-  inherited trust should instead always ask; whether a move may ever push the branch for the person
-  when the bundle is over the limit; and whether an agent may ask to be moved with a card the
-  person answers.
+- **Four decisions are the owner's and are open** (contract 26, section 12). The contract is written
+  for the first and for the smaller version of the other three; the recommendation is yes to all
+  four, and each yes is a slice.
+  - **D1.** The worktree a move makes takes the trust of the repository folder, stated on the sheet.
+    Written as yes. If no, the worktree is always undecided and the arrival asks.
+  - **D2.** A phone may start a move that a computer client carries. Written as no (the phone only
+    watches). A yes adds a durable request and a carrier that offers it.
+  - **D3.** A move may push the branch for the person when the bundle is over the limit. Written as no.
+    A yes adds a visible "Push the branch" step with the person's own credentials.
+  - **D4.** An agent may ask to be moved, with a card the person answers. Written as no. A yes adds the
+    card.
