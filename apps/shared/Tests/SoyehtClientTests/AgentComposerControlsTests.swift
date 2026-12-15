@@ -154,7 +154,9 @@ private enum Harness {
   }
   #expect(try menu("OpenCode/Big Pickle").chipLabel == "Big Pickle")
   #expect(try menu("OpenCode/Big Pickle").label == "OpenCode/Big Pickle")
-  #expect(try menu("a/b/Deep Model").chipLabel == "Deep Model")
+  #expect(try menu("zen/qwen/coder").chipLabel == "qwen/coder")
+  #expect(try menu("Claude Opus 5/fast").chipLabel == "Claude Opus 5/fast")
+  #expect(try menu("/model").chipLabel == "/model")
   #expect(try menu("Opus 5 (1M)").chipLabel == "Opus 5 (1M)")
   #expect(try menu("Trailing/").chipLabel == "Trailing/")
 }

@@ -415,8 +415,8 @@ object Layout {
     const val topBarLeadingInset: Float = 52.0f
     const val topBarControlHeight: Float = 34.0f
     const val workspaceTabHeight: Float = 36.0f
+    const val workspaceTabFace: Float = 28.0f
     const val workspaceTabMaximumWidth: Float = 216.0f
-    const val workspaceTabAvatarSize: Float = 26.0f
     const val workspaceOverflowButtonWidth: Float = 44.0f
     const val workspaceOverflowPopoverWidth: Float = 340.0f
     const val workspaceOverflowPopoverMaximumHeight: Float = 420.0f

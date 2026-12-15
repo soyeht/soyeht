@@ -38,12 +38,19 @@ public struct AgentConfigMenu: Equatable, Sendable {
 
   /// What the chip draws: the label without the provider a harness puts in front of a model's
   /// name ("OpenCode/Big Pickle" is "Big Pickle"). The menu lists the full names, and a screen
-  /// reader reads `label`, so nothing is lost.
-  public var chipLabel: String {
-    let name = label
-    guard let slash = name.lastIndex(of: "/") else { return name }
-    let short = name[name.index(after: slash)...].trimmingCharacters(in: .whitespaces)
-    return short.isEmpty ? name : short
+  /// reader reads `label`, so nothing is lost. The rule is `modelLabel` of
+  /// `contracts/vectors/pane-header.json`: the name starts with one word and a slash and has
+  /// something after it; only the first slash splits.
+  public var chipLabel: String { Self.chipLabel(of: label) }
+
+  static func chipLabel(of name: String) -> String {
+    guard let slash = name.firstIndex(of: "/") else { return name }
+    let provider = name[..<slash]
+    let model = name[name.index(after: slash)...]
+    guard !provider.isEmpty, !model.isEmpty, !provider.contains(where: \.isWhitespace) else {
+      return name
+    }
+    return String(model)
   }
 }
 

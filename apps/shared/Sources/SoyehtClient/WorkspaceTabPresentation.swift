@@ -20,13 +20,17 @@ public struct WorkspaceTabPresentation: Equatable, Sendable {
   }
 }
 
-/// The folder a terminal header shows after its name, in the shell's own words: the home
-/// directory is "~".
+/// The folder a terminal header shows after its name: the user's home is "~" and the rest of a
+/// path inside it follows with its own separators. A folder that only starts with home's
+/// characters is not inside it. The rule is `cwd` of `contracts/vectors/pane-header.json`.
 public enum PaneFolderText {
-  public static func display(cwd: String, home: String) -> String {
+  public static func display(cwd: String, home: String?) -> String {
     let path = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !home.isEmpty, home != "/" else { return path }
-    if path == home { return "~" }
-    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    guard let home else { return path }
+    let root = String(home.reversed().drop(while: { $0 == "/" || $0 == "\\" }).reversed())
+    guard !root.isEmpty, path.hasPrefix(root) else { return path }
+    let rest = path.dropFirst(root.count)
+    if rest.isEmpty { return "~" }
+    return rest.first == "/" || rest.first == "\\" ? "~" + rest : path
   }
 }

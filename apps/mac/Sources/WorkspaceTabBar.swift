@@ -535,8 +535,8 @@ private struct WorkspaceTabFace: View {
       }
     }
     .frame(
-      width: MacPaneLayoutMetrics.workspaceTabAvatarSize,
-      height: MacPaneLayoutMetrics.workspaceTabAvatarSize
+      width: MacPaneLayoutMetrics.workspaceTabFace,
+      height: MacPaneLayoutMetrics.workspaceTabFace
     )
     .clipShape(Circle())
     .accessibilityHidden(true)

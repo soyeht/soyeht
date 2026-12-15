@@ -25,8 +25,9 @@ import Testing
 
 @Test func theHomeFolderIsATildeInATerminalHeader() {
   #expect(PaneFolderText.display(cwd: "/Users/u/qa/demo", home: "/Users/u") == "~/qa/demo")
-  #expect(PaneFolderText.display(cwd: "/Users/u", home: "/Users/u") == "~")
+  #expect(PaneFolderText.display(cwd: "/Users/u", home: "/Users/u/") == "~")
   #expect(PaneFolderText.display(cwd: "/Users/un/x", home: "/Users/u") == "/Users/un/x")
-  #expect(PaneFolderText.display(cwd: "/srv/app", home: "/Users/u") == "/srv/app")
-  #expect(PaneFolderText.display(cwd: "/srv/app", home: "") == "/srv/app")
+  #expect(PaneFolderText.display(cwd: "C:\\Users\\u\\w", home: "C:\\Users\\u") == "~\\w")
+  #expect(PaneFolderText.display(cwd: "/", home: "/") == "/")
+  #expect(PaneFolderText.display(cwd: "/srv/app", home: nil) == "/srv/app")
 }
