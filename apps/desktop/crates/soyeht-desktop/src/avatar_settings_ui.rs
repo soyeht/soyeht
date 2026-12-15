@@ -8,7 +8,7 @@ use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field, new_secret_field},
     workbench::Workbench,
 };
-use gpui::{AppContext, Context, Entity, Focusable, ScrollHandle, Window, actions};
+use gpui::{AppContext, Context, Entity, Focusable, ScrollAnchor, ScrollHandle, Window, actions};
 use soyeht_client::{
     avatar_settings::{AvatarPicture, Choices, FILE_LIMIT_BYTES, PictureFailure, Sheet, face_file},
     profile,
@@ -16,34 +16,6 @@ use soyeht_client::{
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 actions!(soyeht, [OpenAvatarSettings]);
-
-/// The sections of the avatar screen, in the order the sheet draws them. The sheet scrolls, and
-/// a list that opens under a row below the fold is brought into view by the section that holds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Section {
-    Picture,
-    Face,
-    Agent,
-    Hearing,
-    Voice,
-    Persona,
-}
-
-impl Section {
-    pub(crate) const ALL: [Section; 6] = [
-        Section::Picture,
-        Section::Face,
-        Section::Agent,
-        Section::Hearing,
-        Section::Voice,
-        Section::Persona,
-    ];
-
-    /// Where the sheet's scroller keeps this section among its children.
-    fn index(self) -> usize {
-        self as usize
-    }
-}
 
 /// The list of choices that is open under its row: one at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,15 +30,26 @@ pub(crate) enum Choice {
 }
 
 impl Choice {
-    /// The section that draws the list of this choice under its row.
-    pub(crate) const fn section(self) -> Section {
-        match self {
-            Choice::Provider => Section::Face,
-            Choice::Agent | Choice::Model | Choice::Effort => Section::Agent,
-            Choice::Language => Section::Hearing,
-            Choice::Voice => Section::Voice,
-        }
+    /// Every choice, in the order the sheet keeps their scroll anchors.
+    const ALL: [Choice; 6] = [
+        Choice::Agent,
+        Choice::Model,
+        Choice::Effort,
+        Choice::Language,
+        Choice::Voice,
+        Choice::Provider,
+    ];
+
+    /// Where the sheet keeps the scroll anchor of this choice's row.
+    const fn slot(self) -> usize {
+        self as usize
     }
+}
+
+/// The list of choices after `clicked` was pressed while `open` was: the same pill closes its list,
+/// any other opens its own.
+fn toggled(open: Option<Choice>, clicked: Choice) -> Option<Choice> {
+    (open != Some(clicked)).then_some(clicked)
 }
 
 /// What the text fields held when the sheet last read them: a field is read when the person typed,
@@ -92,8 +75,11 @@ pub(crate) struct AvatarSheetUi {
     pub(crate) key: Entity<ComposerField>,
     synced: Synced,
     pub(crate) choice: Option<Choice>,
-    /// The sheet's scroller. Its children are the sections, in the order of `Section::ALL`.
+    /// The sheet's scroller.
     pub(crate) scroll: ScrollHandle,
+    /// One anchor per choice, on the row that holds the pill and its list (`Choice::slot`): a list
+    /// that opens under a row near the edge brings that row, not its section, into view.
+    anchors: [ScrollAnchor; Choice::ALL.len()],
     /// The "Upload" form is open.
     pub(crate) uploading: bool,
     /// The avatars this device keeps a picture of, found when the sheet opened.
@@ -105,6 +91,11 @@ pub(crate) struct AvatarSheetUi {
 }
 
 impl AvatarSheetUi {
+    /// The anchor the row of `choice` carries: the target of the scroll when its list opens.
+    pub(crate) fn anchor(&self, choice: Choice) -> ScrollAnchor {
+        self.anchors[choice.slot()].clone()
+    }
+
     /// The file that holds the picture of `avatar_id` when this device has one.
     pub(crate) fn face_of(&self, avatar_id: &str) -> Option<PathBuf> {
         let folder = self.face_folder.as_ref()?;
@@ -190,6 +181,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
     }
     let key = new_secret_field(palette, cx);
     watch(cx, &key, false);
+    let scroll = ScrollHandle::new();
     AvatarSheetUi {
         name: field(cx, false),
         persona: field(cx, true),
@@ -199,7 +191,8 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
         key,
         synced: Synced::default(),
         choice: None,
-        scroll: ScrollHandle::new(),
+        anchors: Choice::ALL.map(|_| ScrollAnchor::for_handle(scroll.clone())),
+        scroll,
         uploading: false,
         faces: HashSet::new(),
         face_folder: faces_folder(),
@@ -412,15 +405,19 @@ pub(crate) fn choose_agent(wb: &mut Workbench, id: &str, cx: &mut Context<Workbe
     close_choice(wb, cx);
 }
 
-/// Opens the list of `choice` under its row, or closes it when it is open.
-pub(crate) fn toggle_choice(wb: &mut Workbench, choice: Choice, cx: &mut Context<Workbench>) {
+/// Opens the list of `choice` under its row, or closes it when it is open. An opened list may land
+/// near the bottom of what the sheet shows: the sheet scrolls to the row that holds it, so the
+/// pill and its list are in view, or the row is at the top when they do not fit together.
+pub(crate) fn toggle_choice(
+    wb: &mut Workbench,
+    choice: Choice,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) {
     if let Some(ui) = wb.avatar_ui.as_mut() {
-        ui.choice = (ui.choice != Some(choice)).then_some(choice);
-        // The list opens under its row, which may be near the bottom of what the sheet shows:
-        // scroll its section into view when the sheet is next laid out, so no row is left
-        // behind the edge.
-        if ui.choice.is_some() {
-            ui.scroll.scroll_to_item(choice.section().index());
+        ui.choice = toggled(ui.choice, choice);
+        if let Some(open) = ui.choice {
+            ui.anchor(open).scroll_to(window, cx);
         }
     }
     cx.notify();
@@ -575,26 +572,27 @@ mod tests {
         }
     }
 
-    /// The sheet scrolls, and a list opens under its row: the scroller brings the section that
-    /// holds the list into view by its place among its children. A choice that named the wrong
-    /// section would leave its last rows behind the edge of the sheet (the "Thinks with" list cut
-    /// off its last agent), and a section the sheet draws in another order would scroll to the
-    /// wrong place.
+    /// A list opens under its row and the sheet scrolls to that row, not to its section: the
+    /// Voice and Language rows are the last of their sections, below the provider cards, so a scroll
+    /// to the section would leave the pill and its list below the fold. Each choice has its own
+    /// anchor slot (two rows sharing one would scroll to whichever was drawn last), and pressing a
+    /// pill scrolls to the pill that was pressed.
     #[test]
-    fn each_list_is_brought_into_view_by_the_section_that_draws_it() {
-        let drawn_in = [
-            (Choice::Provider, Section::Face),
-            (Choice::Agent, Section::Agent),
-            (Choice::Model, Section::Agent),
-            (Choice::Effort, Section::Agent),
-            (Choice::Language, Section::Hearing),
-            (Choice::Voice, Section::Voice),
-        ];
-        for (choice, section) in drawn_in {
-            assert_eq!(choice.section(), section, "{choice:?}");
+    fn the_scroll_goes_to_the_row_of_the_choice_that_was_pressed() {
+        let slots: HashSet<usize> = Choice::ALL.into_iter().map(Choice::slot).collect();
+        assert_eq!(slots.len(), Choice::ALL.len());
+        for (place, choice) in Choice::ALL.into_iter().enumerate() {
+            assert_eq!(choice.slot(), place, "{choice:?}");
         }
-        for (place, section) in Section::ALL.into_iter().enumerate() {
-            assert_eq!(section.index(), place, "{section:?}");
+        for open in [None, Some(Choice::Agent), Some(Choice::Voice)] {
+            for clicked in Choice::ALL {
+                let after = toggled(open, clicked);
+                if open == Some(clicked) {
+                    assert_eq!(after, None, "{clicked:?} closes its own list");
+                } else {
+                    assert_eq!(after, Some(clicked), "{clicked:?} opens its list");
+                }
+            }
         }
     }
 }
