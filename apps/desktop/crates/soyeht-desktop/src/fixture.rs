@@ -121,11 +121,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
             });
         }
     }
-    if let avatars @ Value::Object(_) = section("avatars") {
-        events.push(Event::Avatars(
-            serde_json::from_value(avatars).map_err(describe("avatars"))?,
-        ));
-    }
+    events.extend(avatars(section("avatars"))?);
     if let Value::Object(screens) = section("terminals") {
         for (pane_id, text) in screens {
             let bytes = text.as_str().unwrap_or_default().as_bytes().to_vec();
@@ -344,6 +340,16 @@ pub fn tasks_start(spec: &str) -> Option<TasksStart> {
         task,
         new_task,
     })
+}
+
+/// The avatar library of a fixture (`avatars`: the list the engine answers, with its bindings).
+fn avatars(section: Value) -> Result<Option<Event>, String> {
+    match section {
+        Value::Object(_) => Ok(Some(Event::Avatars(
+            serde_json::from_value(section).map_err(describe("avatars"))?,
+        ))),
+        _ => Ok(None),
+    }
 }
 
 /// Opens the window on `fixture`, in `theme`, with the menu `open` names open (see [`menu`]) or the
