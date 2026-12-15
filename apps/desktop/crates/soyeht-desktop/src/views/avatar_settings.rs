@@ -16,7 +16,7 @@ use super::{
     ui::caption,
 };
 use crate::{
-    avatar_settings_ui::{self as ui_state, AvatarSheetUi, Choice},
+    avatar_settings_ui::{self as ui_state, AvatarSheetUi, Choice, Section},
     theme::{Palette, layout, pane_interior, space, type_scale},
 };
 use gpui::{ImageFormat, ImageSource, ObjectFit, StyledImage, img};
@@ -55,14 +55,18 @@ pub(super) fn sheet(
         facts: wb.state.avatar_facts(&choices),
         ui: wb.avatar_ui.as_ref()?,
     };
-    let body = column()
-        .gap(px(space::X14))
-        .child(picture_section(&drawing, cx))
-        .child(face_section(wb, &drawing, cx))
-        .child(agent_section(wb, &drawing, cx))
-        .child(voice::hearing_section(&drawing, cx))
-        .child(voice::voice_section(&drawing, cx))
-        .child(persona_section(&drawing, cx));
+    // One child per section, in the order of `Section::ALL`: the scroller finds a section by it.
+    let sections = Section::ALL.map(|section| {
+        match section {
+            Section::Picture => picture_section(&drawing, cx),
+            Section::Face => face_section(wb, &drawing, cx),
+            Section::Agent => agent_section(wb, &drawing, cx),
+            Section::Hearing => voice::hearing_section(&drawing, cx),
+            Section::Voice => voice::voice_section(&drawing, cx),
+            Section::Persona => persona_section(&drawing, cx),
+        }
+        .flex_none()
+    });
     let close = close_button("avatar-settings-close", palette)
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| ui_state::close(this, cx)));
     // The header and the bar stay; the sections between them scroll.
@@ -75,10 +79,14 @@ pub(super) fn sheet(
         .child(
             div()
                 .id("avatar-settings-body")
+                .flex()
+                .flex_col()
+                .gap(px(space::X14))
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(body),
+                .track_scroll(&drawing.ui.scroll)
+                .children(sections),
         )
         .child(bar(&drawing, cx));
     Some(

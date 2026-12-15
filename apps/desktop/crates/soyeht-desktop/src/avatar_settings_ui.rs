@@ -8,7 +8,7 @@ use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field, new_secret_field},
     workbench::Workbench,
 };
-use gpui::{AppContext, Context, Entity, Focusable, Window, actions};
+use gpui::{AppContext, Context, Entity, Focusable, ScrollHandle, Window, actions};
 use soyeht_client::{
     avatar_settings::{AvatarPicture, Choices, FILE_LIMIT_BYTES, PictureFailure, Sheet, face_file},
     profile,
@@ -16,6 +16,34 @@ use soyeht_client::{
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 actions!(soyeht, [OpenAvatarSettings]);
+
+/// The sections of the avatar screen, in the order the sheet draws them. The sheet scrolls, and
+/// a list that opens under a row below the fold is brought into view by the section that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Section {
+    Picture,
+    Face,
+    Agent,
+    Hearing,
+    Voice,
+    Persona,
+}
+
+impl Section {
+    pub(crate) const ALL: [Section; 6] = [
+        Section::Picture,
+        Section::Face,
+        Section::Agent,
+        Section::Hearing,
+        Section::Voice,
+        Section::Persona,
+    ];
+
+    /// Where the sheet's scroller keeps this section among its children.
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 
 /// The list of choices that is open under its row: one at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +55,18 @@ pub(crate) enum Choice {
     Voice,
     /// The image service that makes the face.
     Provider,
+}
+
+impl Choice {
+    /// The section that draws the list of this choice under its row.
+    pub(crate) const fn section(self) -> Section {
+        match self {
+            Choice::Provider => Section::Face,
+            Choice::Agent | Choice::Model | Choice::Effort => Section::Agent,
+            Choice::Language => Section::Hearing,
+            Choice::Voice => Section::Voice,
+        }
+    }
 }
 
 /// What the text fields held when the sheet last read them: a field is read when the person typed,
@@ -52,6 +92,8 @@ pub(crate) struct AvatarSheetUi {
     pub(crate) key: Entity<ComposerField>,
     synced: Synced,
     pub(crate) choice: Option<Choice>,
+    /// The sheet's scroller. Its children are the sections, in the order of `Section::ALL`.
+    pub(crate) scroll: ScrollHandle,
     /// The "Upload" form is open.
     pub(crate) uploading: bool,
     /// The avatars this device keeps a picture of, found when the sheet opened.
@@ -157,6 +199,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
         key,
         synced: Synced::default(),
         choice: None,
+        scroll: ScrollHandle::new(),
         uploading: false,
         faces: HashSet::new(),
         face_folder: faces_folder(),
@@ -373,6 +416,12 @@ pub(crate) fn choose_agent(wb: &mut Workbench, id: &str, cx: &mut Context<Workbe
 pub(crate) fn toggle_choice(wb: &mut Workbench, choice: Choice, cx: &mut Context<Workbench>) {
     if let Some(ui) = wb.avatar_ui.as_mut() {
         ui.choice = (ui.choice != Some(choice)).then_some(choice);
+        // The list opens under its row, which may be near the bottom of what the sheet shows:
+        // scroll its section into view when the sheet is next laid out, so no row is left
+        // behind the edge.
+        if ui.choice.is_some() {
+            ui.scroll.scroll_to_item(choice.section().index());
+        }
     }
     cx.notify();
 }
@@ -523,6 +572,29 @@ mod tests {
         assert!(closes_sheet("escape"));
         for key in ["enter", "tab", "backspace", "a", "left", "space"] {
             assert!(!closes_sheet(key), "{key}");
+        }
+    }
+
+    /// The sheet scrolls, and a list opens under its row: the scroller brings the section that
+    /// holds the list into view by its place among its children. A choice that named the wrong
+    /// section would leave its last rows behind the edge of the sheet (the "Thinks with" list cut
+    /// off its last agent), and a section the sheet draws in another order would scroll to the
+    /// wrong place.
+    #[test]
+    fn each_list_is_brought_into_view_by_the_section_that_draws_it() {
+        let drawn_in = [
+            (Choice::Provider, Section::Face),
+            (Choice::Agent, Section::Agent),
+            (Choice::Model, Section::Agent),
+            (Choice::Effort, Section::Agent),
+            (Choice::Language, Section::Hearing),
+            (Choice::Voice, Section::Voice),
+        ];
+        for (choice, section) in drawn_in {
+            assert_eq!(choice.section(), section, "{choice:?}");
+        }
+        for (place, section) in Section::ALL.into_iter().enumerate() {
+            assert_eq!(section.index(), place, "{section:?}");
         }
     }
 }
