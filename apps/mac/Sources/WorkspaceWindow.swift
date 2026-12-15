@@ -547,11 +547,12 @@ struct WorkspaceWindow: View {
     if destination != .agents { newPaneDraft = nil }
   }
   private var pairing: some View {
-    ScrollView { pairingContent }.macSheetSurface(.pairing).background(MacTheme.canvas)
+    ScrollView { pairingContent }.macSheetSurface(.pairing)
   }
   private var pairingContent: some View {
     VStack(spacing: 20) {
-      Text(PairingCopy.continueTitle).font(MacTheme.chrome(24, weight: .semibold))
+      Text(PairingCopy.continueTitle).font(
+        MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       let guidance = client.pairingGuidance
       Text(guidance.text)
         .multilineTextAlignment(.center)
@@ -561,7 +562,7 @@ struct WorkspaceWindow: View {
           .padding(MacTheme.Space.x16)
           .background(
             MacTheme.onAccent, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
-        Text("Code valid for 10 minutes.").font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        Text("Code valid for 10 minutes.").font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
       } else {
         ProgressView().frame(width: 292, height: 292)
@@ -575,7 +576,7 @@ struct WorkspaceWindow: View {
       if !client.devices.isEmpty {
         VStack(alignment: .leading, spacing: 12) {
           Text(PairingCopy.pairedDevicesTitle)
-            .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+            .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
           ForEach(client.devices, id: \.deviceId) { device in
             HStack {
               Label(device.name, systemImage: "iphone")
@@ -585,8 +586,8 @@ struct WorkspaceWindow: View {
           }
         }.padding(.vertical, 12)
       }
-      Button("Close") { showPairing = false }.buttonStyle(.paneSecondary)
-    }.padding(32).frame(maxWidth: .infinity).background(MacTheme.canvas).foregroundStyle(
+      Button("Close") { showPairing = false }.buttonStyle(.floatingSecondary)
+    }.padding(32).frame(maxWidth: .infinity).foregroundStyle(
       MacTheme.ink
     )
     .confirmationDialog(

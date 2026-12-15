@@ -41,7 +41,7 @@ struct AgentPermissionModeMenu: View {
         ForEach(modes.modes) { mode in
           FloatingMenuRow(
             mode.name, detail: mode.detail,
-            systemImage: mode.fullAccess ? "exclamationmark.shield" : nil,
+            systemImage: mode.fullAccess ? "exclamationmark.shield" : "shield",
             imageColor: mode.fullAccess ? style.warning : nil,
             selected: mode.id == modes.current, reservesCheck: true
           ) {

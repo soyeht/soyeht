@@ -199,6 +199,7 @@ public struct FloatingMenuRow: View {
       .contentShape(shape)
     }
     .buttonStyle(.plain)
+    .focusEffectDisabled()
     .opacity(isEnabled ? 1 : PaneInteriorMetrics.disabledOpacity)
     .onHover { hovering = $0 }
     .accessibilityAddTraits(selected ? .isSelected : [])

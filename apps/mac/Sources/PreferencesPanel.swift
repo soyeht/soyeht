@@ -18,7 +18,7 @@ private enum PreferencesNavigationItem: CaseIterable, Identifiable {
     switch self {
     case .general: "General"
     case .appearance: "Appearance"
-    case .harnesses: "Harnesses"
+    case .harnesses: "Agents"
     case .usage: "Usage"
     case .editor: "Shortcuts"
     case .links: "Links"
@@ -68,7 +68,6 @@ struct PreferencesPanel: View {
         }
       }
       .foregroundStyle(MacTheme.ink)
-      .floatingSurface(.sheet)
       .onAppear { refreshCatalogues() }
       .dictationInstallPrompt {
         section = .dictation
@@ -76,6 +75,7 @@ struct PreferencesPanel: View {
       }
       .onChange(of: client.harnesses.map(\.id)) { _, _ in refreshCatalogues() }
     }
+    .floatingSurface(.sheet)
   }
 
   @ViewBuilder private var compactPreferences: some View {

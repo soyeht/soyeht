@@ -48,8 +48,42 @@ FILES = (
     f"{DESKTOP}views/tasks/detail.rs",
     f"{DESKTOP}views/tasks/new_task.rs",
 )
-# Mac and iPhone files of floating surfaces: none yet; the Mac moves over after the desktop.
-MAC_FILES: tuple[str, ...] = ()
+# Mac and shared files of floating surfaces (ADR 0191). `WorkspaceWindow.swift` and
+# `MacStyle.swift` are left out because they also draw what rests on the window (the tab bar and
+# the rail), which stays raised.
+MAC = "apps/mac/Sources/"
+SHARED = "apps/shared/Sources/SoyehtClient/"
+MAC_FILES: tuple[str, ...] = (
+    f"{MAC}PreferencesPanel.swift",
+    f"{MAC}GeneralPreferencesPanel.swift",
+    f"{MAC}ThemePreferencesPanel.swift",
+    f"{MAC}PreferencesHarnesses.swift",
+    f"{MAC}PreferencesSwitchPanels.swift",
+    f"{MAC}SkillsPreferencesPanel.swift",
+    f"{MAC}HarnessLoadStateRow.swift",
+    f"{MAC}ReadinessChecklistView.swift",
+    f"{MAC}UsageViews.swift",
+    f"{MAC}NewTaskSheet.swift",
+    f"{MAC}NewTaskFields.swift",
+    f"{MAC}TaskDetailSheet.swift",
+    f"{MAC}ProjectTrustSheet.swift",
+    f"{MAC}NeedsYouPicker.swift",
+    f"{MAC}EditorNavigationPalette.swift",
+    f"{MAC}PairApprovalView.swift",
+    f"{MAC}PaneAutomationControls.swift",
+    f"{MAC}CrashNoticeView.swift",
+    f"{MAC}MissingWorkspaceFolderBanner.swift",
+    f"{MAC}AgentHarnessPicker.swift",
+    f"{MAC}AgentHarnessSwitchPicker.swift",
+    f"{MAC}MacAvatarSettingsSheet.swift",
+    f"{MAC}EditorHistoryViews.swift",
+    f"{MAC}PaneExperimentCapture.swift",
+    f"{SHARED}FloatingSurface.swift",
+    f"{SHARED}FloatingControls.swift",
+    f"{SHARED}FloatingMenuPopover.swift",
+    f"{SHARED}AgentComposerControlViews.swift",
+    f"{SHARED}AgentPermissionModeMenu.swift",
+)
 # A floating surface that still draws something raised or inset, and why.
 ALLOWED: dict[str, str] = {}
 

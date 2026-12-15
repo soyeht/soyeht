@@ -50,7 +50,7 @@ struct PreferencesHarnesses: View {
       }
     }
     .padding(.vertical, MacTheme.Space.x16)
-    .padding(.horizontal, MacTheme.Space.x22)
+    .padding(.horizontal, MacTheme.Space.x24)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     .onAppear { client.refreshCustomHarnesses() }
@@ -59,7 +59,7 @@ struct PreferencesHarnesses: View {
         client: client, original: editingHarness, isPresented: $showingEditor)
     }
     .confirmationDialog(
-      "Remove \(pendingRemoval?.name ?? "custom harness")?",
+      "Remove \(pendingRemoval?.name ?? "custom agent")?",
       isPresented: Binding(
         get: { pendingRemoval != nil },
         set: { if !$0 { pendingRemoval = nil } })
@@ -67,7 +67,7 @@ struct PreferencesHarnesses: View {
       Button("Remove", role: .destructive) { removePendingHarness() }
       Button("Cancel", role: .cancel) { pendingRemoval = nil }
     } message: {
-      Text("Open panes using this harness must be closed first.")
+      Text("Open panes using this agent must be closed first.")
     }
   }
 
@@ -150,18 +150,20 @@ private struct HarnessPreferenceRow: View {
   @State private var showingStatus = false
 
   var body: some View {
-    HStack(spacing: MacTheme.Space.x14) {
+    HStack(spacing: MacTheme.Space.x10) {
       identity
       HStack(spacing: MacTheme.Space.x8) {
-        PreferenceChip(icon: "cpu", text: modelLabel)
-        PreferenceChip(icon: "gauge.with.dots.needle.50percent", text: effortLabel)
+        PreferenceChip(icon: "cpu", text: modelLabel).fixedSize()
+        PreferenceChip(icon: "gauge.with.dots.needle.50percent", text: effortLabel).fixedSize()
         Menu {
           PermissionModeChoices(modes: permissionModes, selection: $defaultMode)
         } label: {
           PreferenceChip(
             icon: "checkmark.shield",
-            text: PermissionModeChoices.title(
-              modes: permissionModes, selection: defaultMode, preferred: nil))
+            text: defaultMode == nil
+              ? "Default"
+              : PermissionModeChoices.title(
+                modes: permissionModes, selection: defaultMode, preferred: nil))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -207,7 +209,7 @@ private struct HarnessPreferenceRow: View {
         .foregroundStyle(MacTheme.muted)
         .lineLimit(1)
     }
-    .frame(width: 160, alignment: .leading)
+    .frame(width: 132, alignment: .leading)
   }
 
   private var status: some View {
@@ -220,7 +222,7 @@ private struct HarnessPreferenceRow: View {
           .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
           .foregroundStyle(MacTheme.secondary)
       }
-      .frame(width: 118, alignment: .leading)
+      .frame(width: 100, alignment: .leading)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -258,13 +260,13 @@ private struct HarnessPreferenceRow: View {
     {
       return option.options.first(where: { $0.value == value })?.name ?? value
     }
-    return catalogue?.models.first?.name ?? "Agent default"
+    return catalogue?.models.first?.name ?? "Default"
   }
 
   private var effortLabel: String {
     guard
       let option = options.first(where: \.isEffort), case .v0(let value) = option.currentValue
-    else { return "Default effort" }
+    else { return "Default" }
     return option.options.first(where: { $0.value == value })?.name ?? value.capitalized
   }
 
@@ -345,10 +347,9 @@ private struct CustomHarnessEditor: View {
           .disabled(!valid || submitting)
       }
     }
-    .padding(MacTheme.Space.x22)
+    .padding(MacTheme.Space.x24)
     .macSheetSurface(.harnessEditor)
     .foregroundStyle(MacTheme.ink)
-    .floatingSurface(.sheet)
     .onExitCommand { isPresented = false }
   }
 
@@ -436,9 +437,6 @@ private struct RawTerminalPreferenceRow: View {
       .frame(width: 200, alignment: .leading)
       PreferenceChip(icon: "waveform.path.ecg", text: "Detect agent state heuristically")
       Spacer()
-      Text("Chrome font: Nunito")
-        .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
       PreferenceToggle(isOn: true)
     }
     .preferenceRowSurface()

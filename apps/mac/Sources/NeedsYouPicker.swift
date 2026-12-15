@@ -169,7 +169,7 @@ struct NeedsYouHost: ViewModifier {
       .overlay {
         if shown {
           ZStack {
-            MacTheme.ink.opacity(0.12).contentShape(Rectangle())
+            Color.clear.floatingScrim().contentShape(Rectangle())
               .onTapGesture { shown = false }
             NeedsYouPicker(
               client: client,

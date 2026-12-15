@@ -69,6 +69,7 @@ extension LocalizedStringKey.StringInterpolation {
     static let x18: CGFloat = DesignTokens.Space.x18
     static let x20: CGFloat = DesignTokens.Space.x20
     static let x22: CGFloat = DesignTokens.Space.x22
+    static let x24: CGFloat = DesignTokens.Space.x24
   }
 
   enum TypeScale {
@@ -344,7 +345,8 @@ private struct MacSheetSurfaceModifier: ViewModifier {
   let kind: MacSheetKind
 
   func body(content: Content) -> some View {
-    MacSheetSurface(kind: kind) { _ in content }
+    // A system sheet frames the window and casts its shadow; the sheet draws the `face` (ADR 0191).
+    MacSheetSurface(kind: kind) { _ in content }.background(MacTheme.face)
   }
 }
 
