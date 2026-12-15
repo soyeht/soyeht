@@ -15,9 +15,9 @@ use soyeht_client::{
     pane_header::{Dock, Needs, avatar_place},
     transcript_rows::Rows,
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-type Seen = Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>;
+type Seen = Rc<RefCell<BTreeMap<&'static str, Bounds<Pixels>>>>;
 
 /// Records where the parent was laid out, under `name`, when it is painted.
 fn probe(name: &'static str, seen: &Seen) -> AnyElement {
@@ -107,21 +107,17 @@ fn stacked_panes(width: f32, height: f32, palette: &'static Palette) -> Seen {
         let body = with_avatar(Dock::Left, Some(avatar), conversation)
             .relative()
             .child(probe("body", &recorded));
+        let pane = |title: &'static str, name: &'static str| {
+            let header = div().h(px(36.0)).flex_none().child(title);
+            pane_card_shell(palette)
+                .relative()
+                .child(header)
+                .child(probe(name, &recorded))
+        };
         column()
             .size_full()
-            .child(
-                pane_card_shell(palette)
-                    .relative()
-                    .child(div().h(px(36.0)).flex_none().child("Shell"))
-                    .child(probe("shell", &recorded)),
-            )
-            .child(
-                pane_card_shell(palette)
-                    .relative()
-                    .child(div().h(px(36.0)).flex_none().child("Agent"))
-                    .child(body)
-                    .child(probe("agent", &recorded)),
-            )
+            .child(pane("Shell", "shell"))
+            .child(pane("Agent", "agent").child(body))
             .into_any_element()
     });
     seen
