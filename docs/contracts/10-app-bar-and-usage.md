@@ -86,10 +86,11 @@ source answers. The ring's detail names the source that answered.
   `account/read` with `refreshToken` (so a login the endpoint refused is
   renewed first) and then `account/rateLimits/read`.
 - **Cursor**: (1) the Cursor app's own login in its `state.vscdb`; (2) the
-  login of Cursor's command line (`cursor-agent`): on macOS its keychain item
-  `cursor-access-token`, else its `auth.json` (`~/.cursor` on macOS,
-  `$XDG_CONFIG_HOME/cursor`, else `~/.config/cursor`, on Linux,
-  `%APPDATA%\Cursor` on Windows); (3) on macOS, the cursor.com session cookie
+  login of Cursor's command line (`cursor-agent`): its `auth.json` first
+  (`~/.cursor` on macOS, `$XDG_CONFIG_HOME/cursor`, else `~/.config/cursor`, on
+  Linux, `%APPDATA%\Cursor` on Windows), then on macOS its keychain item
+  `cursor-access-token` (account `cursor-user`), so a working file never asks
+  the keychain; (3) on macOS, the cursor.com session cookie
   from the user's browsers; all sent to cursor.com's usage summary. The
   command line keeps the same kind of access token as the app, and a person
   who runs Cursor in Soyeht has signed in to it.

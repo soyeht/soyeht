@@ -8,7 +8,10 @@ use soyeht_usage::{
     Trigger,
     host::{Cookie, CookieJar, FileRead, Platform, Secret, SecretRead},
 };
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use support::{Call, FakeHost, HOME};
 
 const NOW: u64 = 1_790_000_000;
@@ -111,6 +114,22 @@ fn cli_auth() -> &'static [u8] {
     include_bytes!("fixtures/cursor-cli-auth.json")
 }
 
+/// A host that answers the usage summary and keeps the command line's `auth.json` at `path`.
+fn with_auth_file(platform: Platform, path: PathBuf) -> FakeHost {
+    let mut host = FakeHost::new(platform).respond(SUMMARY, 200, summary());
+    host.files = vec![(path, FileRead::Bytes(cli_auth().to_vec()))];
+    host
+}
+
+/// Whether the fixture login was sent as the session cookie, and only it.
+fn sent_the_fixture_login(host: &FakeHost) -> bool {
+    secret_header(host)
+        == vec![format!(
+            "WorkosCursorSessionToken=user_fixture%3A%3A{}",
+            app_token()
+        )]
+}
+
 fn cli_reading(host: FakeHost) -> (Arc<FakeHost>, soyeht_usage::Reading) {
     let host = Arc::new(host);
     let reading =
@@ -125,17 +144,11 @@ fn the_command_line_login_in_the_macos_keychain_is_sent_as_the_session_cookie() 
     let (host, reading) = cli_reading(host);
     assert_eq!(reading.source, UsageSource::CursorCliLogin);
     assert_eq!(reading.primary.unwrap().used, 0.62);
-    assert!(
-        host.calls()
-            .contains(&Call::Keychain("cursor-access-token".into()))
-    );
-    assert_eq!(
-        secret_header(&host),
-        vec![format!(
-            "WorkosCursorSessionToken=user_fixture%3A%3A{}",
-            app_token()
-        )]
-    );
+    assert!(host.calls().contains(&Call::Keychain(
+        "cursor-access-token".into(),
+        Some("cursor-user".into())
+    )));
+    assert!(sent_the_fixture_login(&host));
     // The login answered: no browser is opened.
     assert!(
         !host
@@ -148,42 +161,27 @@ fn the_command_line_login_in_the_macos_keychain_is_sent_as_the_session_cookie() 
 #[test]
 fn linux_reads_the_command_line_login_from_its_xdg_auth_file() {
     let config = std::env::temp_dir().join("xdg");
-    let mut host = FakeHost::new(Platform::Linux).respond(SUMMARY, 200, summary());
+    let mut host = with_auth_file(Platform::Linux, config.join("cursor/auth.json"));
     host.env = vec![("XDG_CONFIG_HOME".into(), config.to_str().unwrap().into())];
-    host.files = vec![(
-        config.join("cursor/auth.json"),
-        FileRead::Bytes(cli_auth().to_vec()),
-    )];
     let (host, reading) = cli_reading(host);
     assert_eq!(reading.source, UsageSource::CursorCliLogin);
-    assert_eq!(
-        secret_header(&host),
-        vec![format!(
-            "WorkosCursorSessionToken=user_fixture%3A%3A{}",
-            app_token()
-        )]
-    );
+    assert!(sent_the_fixture_login(&host));
 }
 
 #[test]
 fn linux_without_xdg_reads_the_auth_file_under_dot_config() {
-    let mut host = FakeHost::new(Platform::Linux).respond(SUMMARY, 200, summary());
-    host.files = vec![(
+    let host = with_auth_file(
+        Platform::Linux,
         Path::new(HOME).join(".config/cursor/auth.json"),
-        FileRead::Bytes(cli_auth().to_vec()),
-    )];
+    );
     assert_eq!(cli_reading(host).1.source, UsageSource::CursorCliLogin);
 }
 
 #[test]
 fn windows_reads_the_command_line_login_from_appdata() {
     let appdata = std::env::temp_dir().join("roaming");
-    let mut host = FakeHost::new(Platform::Windows).respond(SUMMARY, 200, summary());
+    let mut host = with_auth_file(Platform::Windows, appdata.join("Cursor/auth.json"));
     host.env = vec![("APPDATA".into(), appdata.to_str().unwrap().into())];
-    host.files = vec![(
-        appdata.join("Cursor/auth.json"),
-        FileRead::Bytes(cli_auth().to_vec()),
-    )];
     assert_eq!(cli_reading(host).1.source, UsageSource::CursorCliLogin);
 }
 
@@ -207,4 +205,45 @@ fn browsers_the_system_refuses_read_as_no_access_and_not_as_sign_in() {
         reading.unavailable_reason,
         Some(soyeht_protocol::UsageUnavailableReason::NoAccess)
     );
+}
+
+#[test]
+fn a_refused_keychain_item_with_no_file_is_no_access() {
+    let mut host = FakeHost::new(Platform::MacOs);
+    host.keychain = SecretRead::Denied;
+    let (host, reading) = cli_reading(host);
+    assert_eq!(reading.state, UsageState::NoAccess);
+    assert_eq!(reading.source, UsageSource::CursorCliLogin);
+    assert!(secret_header(&host).is_empty());
+}
+
+/// The macOS file store answers whatever the keychain would say, and the keychain is never
+/// asked: an item another program owns cannot prompt while the file works.
+#[test]
+fn the_macos_file_store_is_read_first_and_never_asks_the_keychain() {
+    for keychain in [SecretRead::Missing, SecretRead::Denied] {
+        let mut host = with_auth_file(Platform::MacOs, Path::new(HOME).join(".cursor/auth.json"));
+        host.keychain = keychain;
+        let (host, reading) = cli_reading(host);
+        assert_eq!(reading.source, UsageSource::CursorCliLogin);
+        assert!(sent_the_fixture_login(&host));
+        assert!(
+            !host
+                .calls()
+                .iter()
+                .any(|call| matches!(call, Call::Keychain(..)))
+        );
+    }
+}
+
+#[test]
+fn an_auth_file_without_an_access_token_is_signed_out() {
+    let mut host = FakeHost::new(Platform::Linux);
+    host.files = vec![(
+        Path::new(HOME).join(".config/cursor/auth.json"),
+        FileRead::Bytes(br#"{"refreshToken":"fixture-refresh-token"}"#.to_vec()),
+    )];
+    let (host, reading) = cli_reading(host);
+    assert_eq!(reading.state, UsageState::LoginNeeded);
+    assert!(secret_header(&host).is_empty());
 }

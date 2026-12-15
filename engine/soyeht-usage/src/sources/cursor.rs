@@ -30,6 +30,7 @@ const COOKIE_DOMAINS: [&str; 2] = ["cursor.com", "cursor.sh"];
 /// The keychain item in which `cursor-agent` keeps its access token on macOS (its
 /// `cli-credentials` store: service `cursor-access-token`, account `cursor-user`).
 pub(crate) const CLI_KEYCHAIN_SERVICE: &str = "cursor-access-token";
+const CLI_KEYCHAIN_ACCOUNT: &str = "cursor-user";
 
 pub(crate) fn chain() -> Vec<Box<dyn Source>> {
     vec![
@@ -88,32 +89,26 @@ fn app_token(host: &dyn Host, _context: &ReadContext) -> Result<Secret, Failure>
     }
 }
 
-/// `cursor-agent`'s access token: on macOS its keychain item, else (and on macOS when it was told
-/// to keep a file) its `auth.json`: `~/.cursor` on macOS, `$XDG_CONFIG_HOME/cursor` (else
-/// `~/.config/cursor`) on Linux, `%APPDATA%\Cursor` on Windows.
+/// `cursor-agent`'s access token: its `auth.json` first (`~/.cursor` on macOS,
+/// `$XDG_CONFIG_HOME/cursor`, else `~/.config/cursor`, on Linux, `%APPDATA%\Cursor` on Windows),
+/// then, on macOS, its keychain item (`ReadContext::file_then_keychain`).
 fn cli_token(host: &dyn Host, context: &ReadContext) -> Result<Secret, Failure> {
-    // A refused keychain read is the answer when no file stands in for it.
-    let mut absent = Failure::NotConfigured;
-    if host.platform() == Platform::MacOs {
-        match context.keychain_password(host, CLI_KEYCHAIN_SERVICE) {
-            SecretRead::Found(token) => return Ok(token),
-            SecretRead::Denied => absent = Failure::NoAccess,
-            SecretRead::Missing | SecretRead::Unsupported => {}
-        }
-    }
-    let document = match cli_auth_file(host)
+    let from_file = cli_auth_file(host)
         .ok_or(Failure::NotConfigured)
         .and_then(|path| read_json_file(host, &path))
-    {
-        Ok(document) => document,
-        Err(Failure::NotConfigured) => return Err(absent),
-        Err(failure) => return Err(failure),
-    };
-    document["accessToken"]
-        .as_str()
-        .filter(|token| !token.is_empty())
-        .map(Secret::new)
-        .ok_or(Failure::NotConfigured)
+        .and_then(|document| {
+            document["accessToken"]
+                .as_str()
+                .filter(|token| !token.is_empty())
+                .map(Secret::new)
+                .ok_or(Failure::NotConfigured)
+        });
+    context.file_then_keychain(
+        host,
+        from_file,
+        (CLI_KEYCHAIN_SERVICE, Some(CLI_KEYCHAIN_ACCOUNT)),
+        Ok,
+    )
 }
 
 fn cli_auth_file(host: &dyn Host) -> Option<PathBuf> {
