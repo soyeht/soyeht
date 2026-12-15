@@ -2,6 +2,10 @@ public enum PaneBoardDirection: Sendable {
   case left, right, up, down
 }
 
+/// How far two edges may be apart and still touch: a layout computes the end of one pane and the
+/// start of the next by different sums, which can differ by a rounding error.
+private let paneEdgeTolerance = 1e-6
+
 /// Which pane has focus on a board, and where a hardware keyboard moves it. Focus follows a tap
 /// on a pane; the keys step through the board in visual order or move to the pane beside.
 extension PaneBoard {
@@ -67,11 +71,14 @@ extension PaneBoard {
       !$0.paneIds.contains(focused) && Self.lies($0.rect, toward: direction, of: origin)
     }
     // A region that shares part of the extent is beside the pane; one that does not is a diagonal.
-    let beside = beyond.filter { Self.score($0.rect, toward: direction, from: origin).overlap > 0 }
+    let beside = beyond.filter {
+      Self.score($0.rect, toward: direction, from: origin).overlap > paneEdgeTolerance
+    }
     let best = (beside.isEmpty ? beyond : beside).min { lhs, rhs in
       let left = Self.score(lhs.rect, toward: direction, from: origin)
       let right = Self.score(rhs.rect, toward: direction, from: origin)
-      return left.gap != right.gap ? left.gap < right.gap : left.overlap > right.overlap
+      return abs(left.gap - right.gap) > paneEdgeTolerance
+        ? left.gap < right.gap : left.overlap > right.overlap
     }
     guard let best else { return nil }
     if let shown, best.paneIds.contains(shown) { return shown }
@@ -82,10 +89,10 @@ extension PaneBoard {
     _ rect: PaneLayoutRect, toward direction: PaneBoardDirection, of origin: PaneLayoutRect
   ) -> Bool {
     switch direction {
-    case .left: rect.origin.x + rect.size.width <= origin.origin.x
-    case .right: rect.origin.x >= origin.origin.x + origin.size.width
-    case .up: rect.origin.y + rect.size.height <= origin.origin.y
-    case .down: rect.origin.y >= origin.origin.y + origin.size.height
+    case .left: rect.origin.x + rect.size.width <= origin.origin.x + paneEdgeTolerance
+    case .right: rect.origin.x + paneEdgeTolerance >= origin.origin.x + origin.size.width
+    case .up: rect.origin.y + rect.size.height <= origin.origin.y + paneEdgeTolerance
+    case .down: rect.origin.y + paneEdgeTolerance >= origin.origin.y + origin.size.height
     }
   }
 

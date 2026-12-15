@@ -197,11 +197,20 @@ struct WorkspaceWindow: View {
     .padding(.bottom, CGFloat(policy.paneVerticalInset))
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
+    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents)
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
       guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
         let paneId = client.selectedPaneId
       else { return }
       presentSplit(paneId, axis)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
+      guard navigation.destination == .agents else { return }
+      presentNewPane()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
+      guard navigation.destination == .agents, let paneId = client.selectedPaneId else { return }
+      askToClosePane(paneId)
     }
     .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in
       guard navigation.destination == .agents, let move = note.object as? PaneFocusMove,
