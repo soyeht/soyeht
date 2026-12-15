@@ -4,16 +4,6 @@ import Testing
 
 @testable import SoyehtClient
 
-/// A saved access to a paired machine, for the tests that need one.
-func savedAccess(
-  engineId: String = "engine", deviceId: String = "device", token: String = "token",
-  address: String = "ws://100.64.0.1:8291"
-) throws -> DeviceCredential {
-  DeviceCredential(
-    engineId: engineId, deviceId: deviceId, address: try #require(URL(string: address)),
-    token: token, key: Data(repeating: 1, count: 32), engineKey: Data(repeating: 2, count: 32))
-}
-
 /// How the route to a paired machine ends and what the person is told, run against
 /// `contracts/vectors/paired-route.json`, which the desktop client passes too (contract 22,
 /// section 5). The addresses that are the machine's own are `own-address.json`.
