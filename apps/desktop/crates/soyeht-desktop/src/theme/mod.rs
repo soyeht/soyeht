@@ -89,7 +89,11 @@ mod tests {
     fn the_seeded_default_is_neo_sunrise_gold() {
         assert_eq!(ThemeName::DEFAULT, ThemeName::NeoSunriseGold);
         assert_eq!(ThemeName::DEFAULT.display_name(), "Neo \u{b7} Sunrise Gold");
-        assert_ne!(ThemeName::DEFAULT, ThemeName::ALL[0], "the default is named, not first");
+        assert_ne!(
+            ThemeName::DEFAULT,
+            ThemeName::ALL[0],
+            "the default is named, not first"
+        );
     }
 
     #[test]

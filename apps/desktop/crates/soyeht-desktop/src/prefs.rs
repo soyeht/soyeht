@@ -345,7 +345,10 @@ mod tests {
         };
         assert_eq!(saved_theme(&milk), ThemeName::NeoMilk);
         assert_ne!(saved_theme(&milk), ThemeName::DEFAULT);
-        assert_eq!(saved_theme(&LocalPreferences::default()), ThemeName::NeoSunriseGold);
+        assert_eq!(
+            saved_theme(&LocalPreferences::default()),
+            ThemeName::NeoSunriseGold
+        );
     }
 
     #[test]
