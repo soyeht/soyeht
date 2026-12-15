@@ -288,7 +288,7 @@ public final class EngineClient {
     // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).
     defer {
       wire.close()
-      channel.dial(nil)
+      channel.endDial(of: wire)
     }
     try Task.checkCancellation()
     try await wire.open()
@@ -303,7 +303,7 @@ public final class EngineClient {
     // only once it is attached here.
     try Task.checkCancellation()
     channel.attach(wire)
-    channel.dial(nil)
+    channel.endDial(of: wire)
     // The reader runs on no actor; this actor applies what it queues (ADR 0173).
     let queue = IncomingQueue(limitBytes: incomingQueueBytes)
     let pending = pending
