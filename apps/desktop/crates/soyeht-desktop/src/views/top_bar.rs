@@ -6,8 +6,8 @@ use super::{
     harness_menu::{Pick, Picker},
     menus,
     ui::{
-        ChromeBold, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row, spacer,
-        text_width, top_bar_button, waiting_badge, working_dot,
+        ChromeBold, OwnPress, Typeface, chrome_text, edge_fades, hidden_ends, hint, icon, id, row,
+        spacer, text_width, top_bar_button, waiting_badge, working_dot,
     },
     window_controls,
 };
@@ -25,7 +25,7 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
     prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::Connection;
+use soyeht_client::{Connection, safe_defaults::TrustChip};
 use std::rc::Rc;
 
 /// Room kept for dragging the window by the bar.
@@ -71,8 +71,8 @@ impl Workbench {
             .children((!hidden.is_empty()).then(|| self.overflow(&hidden, palette, cx)))
             .children(
                 self.state
-                    .trust_marker()
-                    .map(|note| self.trust_shield(note, palette, cx)),
+                    .trust_chip()
+                    .map(|chip| self.trust_shield(&chip, palette, cx)),
             )
             .child(self.new_pane_button(connected, palette, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
@@ -203,26 +203,38 @@ impl Workbench {
         }
     }
 
-    /// While the selected workspace's folder is restricted or undecided: a shield that says what
-    /// that means and asks the question again. The rule is the client state's (`trust_marker`).
+    /// Whether the selected workspace's folder is trusted or restricted, in words, with what that
+    /// means in the tooltip; a click asks the question again. The rule is the client state's
+    /// (`trust_chip`), the Mac's chip says the same.
     fn trust_shield(
         &self,
-        note: &'static str,
+        chip: &TrustChip,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        top_bar_button(
-            palette,
-            radius::PILL,
-            elevation::PILL,
-            layout::TOP_BAR_CONTROL_HEIGHT,
-        )
-        .id("trust-marker")
-        .cursor_pointer()
-        .tooltip(hint(note, palette))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
-        .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, palette.ink))
-        .into_any_element()
+        let tone = if chip.restricted {
+            palette.warning()
+        } else {
+            palette.secondary
+        };
+        neo::raised(palette, radius::PILL, elevation::PILL)
+            .id("trust-marker")
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
+            .tooltip(hint(chip.help.clone(), palette))
+            .h(px(layout::TOP_BAR_CONTROL_HEIGHT))
+            .px(px(space::X10))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(space::X6))
+            .cursor_pointer()
+            .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, tone))
+            .child(
+                chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
+                    .text_color(rgb(palette.ink))
+                    .child(chip.label),
+            )
+            .into_any_element()
     }
 
     fn rail_toggle(&self, palette: &'static Palette, cx: &mut Context<Self>) -> AnyElement {

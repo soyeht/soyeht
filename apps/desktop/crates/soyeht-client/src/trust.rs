@@ -71,6 +71,15 @@ impl Trusts {
         }
     }
 
+    /// What the engine said of the workspace's folder: an undecided one for a workspace it listed
+    /// no entry for, and nothing from an engine that keeps no such state.
+    pub fn state(&self, workspace_id: &str) -> Option<ProjectTrust> {
+        match self.known.get(workspace_id) {
+            Some(trust) => Some(trust.clone()),
+            None => self.announced.then_some(ProjectTrust::Undecided),
+        }
+    }
+
     /// Nobody has answered for this workspace's folder.
     fn is_undecided(&self, workspace_id: &str) -> bool {
         match self.known.get(workspace_id) {

@@ -629,7 +629,7 @@ fn a_workspace_created_on_an_engine_with_no_trust_section_asks_nothing() {
     let (mut state, _) = connected(snapshot(&[], &[]));
     create_workspace(&mut state, "w1");
     assert_eq!(prompt_for(&state), None);
-    assert_eq!(state.trust_marker(), None);
+    assert_eq!(state.trust_chip(), None);
 }
 
 #[test]
@@ -641,18 +641,18 @@ fn a_restricted_or_undecided_workspace_is_marked_and_can_be_asked_about_again() 
             ("w2", ProjectTrust::Trusted),
         ],
     ));
-    let note = Some(soyeht_protocol::client_policy::PROJECT_TRUST_RESTRICTED_NOTE);
-    assert_eq!(state.trust_marker(), note);
+    let restricted = |state: &State| state.trust_chip().map(|chip| chip.restricted);
+    assert_eq!(restricted(&state), Some(true));
     assert_eq!(prompt_for(&state), None, "the person already answered");
     state.reopen_trust_prompt();
     assert_eq!(prompt_for(&state), Some("w1"));
     state.defer_trust_prompt();
     assert_eq!(prompt_for(&state), None);
-    assert_eq!(state.trust_marker(), note, "the marker stays");
+    assert_eq!(restricted(&state), Some(true), "the chip stays");
     state.apply(trust_changed(&["w1"], "trusted"));
-    assert_eq!(state.trust_marker(), None);
+    assert_eq!(restricted(&state), Some(false), "a trusted folder says so");
     state.select_workspace("w2");
-    assert_eq!(state.trust_marker(), None);
+    assert_eq!(restricted(&state), Some(false));
 }
 
 #[test]

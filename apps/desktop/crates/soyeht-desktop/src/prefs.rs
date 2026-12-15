@@ -21,16 +21,18 @@ pub enum Section {
     Usage,
     Skills,
     Voice,
+    Privacy,
 }
 
 impl Section {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Setup,
         Self::Appearance,
         Self::Harnesses,
         Self::Usage,
         Self::Skills,
         Self::Voice,
+        Self::Privacy,
     ];
 
     pub fn title(self) -> &'static str {
@@ -41,6 +43,7 @@ impl Section {
             Self::Usage => "Usage",
             Self::Skills => "Skills",
             Self::Voice => "Voice",
+            Self::Privacy => soyeht_protocol::client_policy::PRIVACY_TITLE,
         }
     }
 }

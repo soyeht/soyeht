@@ -5,8 +5,8 @@ use super::{
     cards::{Role, button},
     editor::strip,
     ui::{
-        OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
-        row, rule,
+        OwnPress, Typeface, chrome_text, column, grow, header_bar, hint, icon, id, pane_card_shell,
+        pressable, row, rule,
     },
 };
 use crate::{
@@ -27,6 +27,7 @@ use gpui::{
 use soyeht_client::{
     agent::{elapsed_text, status_word},
     pane_close::Closing,
+    safe_defaults::{PermissionChip, permission_chip},
     terminal_state::{self, Severity},
 };
 use soyeht_protocol::{
@@ -214,6 +215,13 @@ impl Workbench {
             .filter(|_| pane.state.is_turn_running())
             .and_then(|view| view.turn.elapsed(Instant::now()))
             .map(elapsed_text);
+        let mode_chip = session.and_then(|agent| {
+            let option = agent
+                .options
+                .iter()
+                .find(|option| option.is_permission_mode());
+            permission_chip(option?, agent.operation.as_ref())
+        });
         let buttons: Vec<AnyElement> = actions(&pane.mode)
             .into_iter()
             .map(|action| self.header_button(pane, action, palette, cx))
@@ -257,6 +265,7 @@ impl Workbench {
                             .child(format!("\u{b7} {elapsed}"))
                     })),
             )
+            .children(mode_chip.map(|chip| self.header_mode_chip(pane, &chip, palette, cx)))
             .when(is_agent, |header| {
                 header.child(
                     div()
@@ -307,6 +316,54 @@ impl Workbench {
                 }
             }))
             .child(SharedString::from(pane.name.clone()))
+            .into_any_element()
+    }
+
+    /// The permission mode of an agent pane, in the header: the harness's own name for it, in the
+    /// warning role while it approves every action without asking. A click opens the composer's
+    /// menu of modes, which is the one place a mode is chosen (contract 25).
+    fn header_mode_chip(
+        &mut self,
+        pane: &Pane,
+        chip: &PermissionChip,
+        palette: &'static Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let menu = Menu::Config {
+            pane_id: pane.pane_id.clone(),
+            config_id: chip.config_id.clone(),
+        };
+        let tone = if chip.full_access {
+            palette.warning()
+        } else {
+            palette.secondary
+        };
+        row()
+            .id(id("pane-mode", &pane.pane_id))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.toggle_menu(menu.clone(), cx);
+            }))
+            .tooltip(hint(chip.help.clone(), palette))
+            .flex_none()
+            .max_w(px(pane_layout::HEADER_MODE_CHIP_WIDTH))
+            .h(px(pane_layout::HEADER_HEIGHT))
+            .gap(px(space::X4))
+            .px(px(space::X6))
+            .rounded(px(radius::COMPACT))
+            .hover(|style| style.bg(rgb(palette.hover)))
+            .cursor_pointer()
+            .own_press()
+            .child(icon(Icon::Shield, desktop::HEADER_ACTION_GLYPH, tone))
+            .child(
+                chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(tone))
+                    .when(chip.applying, |text| {
+                        text.opacity(pane_interior::DISABLED_OPACITY)
+                    })
+                    .child(SharedString::from(chip.title.clone())),
+            )
             .into_any_element()
     }
 
