@@ -66,6 +66,22 @@ ADDED_AFTER_GENERATION = {
     ("space", "x20"),
     ("space", "x22"),
     ("typeScale", "label"),
+    ("space", "x24"),
+}
+# Floating surfaces (proposal C, ADR 0191): the menu, popover, tooltip, sheet and Preferences share one
+# flat look. Their shadows, sizes and rows are new, so the contract is their only source.
+ADDED_AFTER_GENERATION |= {
+    (section, key)
+    for section, keys in {
+        "floating": "ambientOffset ambientBlur ambientOpacity menuOffset menuBlur menuOpacity "
+        "sheetOffset sheetBlur sheetOpacity scrimOpacity",
+        "menu": "rowHeight rowHeightDetail rowHeightCommand padding rowRadius minWidth maxWidth "
+        "popoverWidth iconSize checkSize chevronSize",
+        "control": "height radius",
+        "sheet": "width rowHeight closeSize",
+        "preferences": "width height sidebarWidth",
+    }.items()
+    for key in keys.split()
 }
 
 

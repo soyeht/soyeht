@@ -8,8 +8,9 @@
 mod generated;
 
 pub use generated::{
-    ThemeName, composer, desktop, editor, elevation, fonts, glyph, layout, pane_interior,
-    pane_layout, pane_shell, radius, space, type_scale, usage_ring,
+    ThemeName, composer, control, desktop, editor, elevation, floating, fonts, glyph, layout, menu,
+    pane_interior, pane_layout, pane_shell, preferences, radius, sheet, space, type_scale,
+    usage_ring,
 };
 
 use soyeht_client::screen::{CellColor, xterm_color};

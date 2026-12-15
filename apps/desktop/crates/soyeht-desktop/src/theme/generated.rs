@@ -345,6 +345,7 @@ pub mod space {
     pub const X18: f32 = 18.0;
     pub const X20: f32 = 20.0;
     pub const X22: f32 = 22.0;
+    pub const X24: f32 = 24.0;
 }
 pub mod type_scale {
     pub const MICRO: f32 = 10.0;
@@ -547,6 +548,45 @@ pub mod editor {
     pub const PREVIEW_MAX_WIDTH: f32 = 460.0;
     pub const PREVIEW_HEADER_HEIGHT: f32 = 26.0;
 }
+pub mod floating {
+    pub const AMBIENT_OFFSET: f32 = 1.0;
+    pub const AMBIENT_BLUR: f32 = 3.0;
+    pub const AMBIENT_OPACITY: f32 = 0.12;
+    pub const MENU_OFFSET: f32 = 10.0;
+    pub const MENU_BLUR: f32 = 28.0;
+    pub const MENU_OPACITY: f32 = 0.22;
+    pub const SHEET_OFFSET: f32 = 16.0;
+    pub const SHEET_BLUR: f32 = 48.0;
+    pub const SHEET_OPACITY: f32 = 0.28;
+    pub const SCRIM_OPACITY: f32 = 0.24;
+}
+pub mod menu {
+    pub const ROW_HEIGHT: f32 = 32.0;
+    pub const ROW_HEIGHT_DETAIL: f32 = 44.0;
+    pub const ROW_HEIGHT_COMMAND: f32 = 36.0;
+    pub const PADDING: f32 = 6.0;
+    pub const ROW_RADIUS: f32 = 8.0;
+    pub const MIN_WIDTH: f32 = 220.0;
+    pub const MAX_WIDTH: f32 = 320.0;
+    pub const POPOVER_WIDTH: f32 = 380.0;
+    pub const ICON_SIZE: f32 = 16.0;
+    pub const CHECK_SIZE: f32 = 16.0;
+    pub const CHEVRON_SIZE: f32 = 14.0;
+}
+pub mod control {
+    pub const HEIGHT: f32 = 32.0;
+    pub const RADIUS: f32 = 8.0;
+}
+pub mod sheet {
+    pub const WIDTH: f32 = 560.0;
+    pub const ROW_HEIGHT: f32 = 48.0;
+    pub const CLOSE_SIZE: f32 = 28.0;
+}
+pub mod preferences {
+    pub const WIDTH: f32 = 880.0;
+    pub const HEIGHT: f32 = 624.0;
+    pub const SIDEBAR_WIDTH: f32 = 208.0;
+}
 pub mod desktop {
     pub const WINDOW_WIDTH: f32 = 1280.0;
     pub const WINDOW_HEIGHT: f32 = 800.0;
@@ -571,7 +611,6 @@ pub mod desktop {
     pub const DISCLOSURE_GLYPH: f32 = 10.0;
     pub const STATUS_DOT: f32 = 7.0;
     pub const CHIP_MAX_WIDTH: f32 = 180.0;
-    pub const MENU_MIN_WIDTH: f32 = 180.0;
     pub const TOOLTIP_MAX_WIDTH: f32 = 360.0;
     pub const THEME_CARD_WIDTH: f32 = 300.0;
     pub const THEME_CARD_HEIGHT: f32 = 76.0;
@@ -585,8 +624,6 @@ pub mod desktop {
     pub const SWATCH_ACCENT_HEIGHT: f32 = 18.0;
     pub const SWATCH_WELL_LEFT: f32 = 59.0;
     pub const SWATCH_WELL_SIZE: f32 = 22.0;
-    pub const MENU_CHECK_GLYPH: f32 = 14.0;
-    pub const MENU_HARNESS_ROW_HEIGHT: f32 = 42.0;
     pub const PANE_TITLE_MAX_WIDTH: f32 = 260.0;
     pub const RENAME_FIELD_MIN_WIDTH: f32 = 120.0;
     pub const POPUP_GAP: f32 = 4.0;
@@ -625,10 +662,7 @@ pub mod desktop {
     pub const SWITCH_POPOVER_MAXIMUM_HEIGHT: f32 = 780.0;
     pub const SWITCH_POPOVER_PADDING: f32 = 14.0;
     pub const EFFORT_SEGMENT_INSET: f32 = 3.0;
-    pub const PREFERENCES_WIDTH: f32 = 1080.0;
-    pub const PREFERENCES_HEIGHT: f32 = 700.0;
     pub const PREFERENCES_INSET: f32 = 12.0;
-    pub const PREFERENCES_SIDEBAR_WIDTH: f32 = 220.0;
     pub const PREFERENCES_SIDEBAR_ROW_HEIGHT: f32 = 34.0;
     pub const PREFERENCES_SIDE_PADDING: f32 = 22.0;
     pub const PREFERENCES_TITLE_SIZE: f32 = 16.0;

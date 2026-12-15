@@ -342,6 +342,7 @@ object Space {
     const val x18: Float = 18.0f
     const val x20: Float = 20.0f
     const val x22: Float = 22.0f
+    const val x24: Float = 24.0f
 }
 
 object TypeScale {
@@ -552,6 +553,50 @@ object Editor {
     const val previewWidth: Float = 360.0f
     const val previewMaxWidth: Float = 460.0f
     const val previewHeaderHeight: Float = 26.0f
+}
+
+object Floating {
+    const val ambientOffset: Float = 1.0f
+    const val ambientBlur: Float = 3.0f
+    const val ambientOpacity: Float = 0.12f
+    const val menuOffset: Float = 10.0f
+    const val menuBlur: Float = 28.0f
+    const val menuOpacity: Float = 0.22f
+    const val sheetOffset: Float = 16.0f
+    const val sheetBlur: Float = 48.0f
+    const val sheetOpacity: Float = 0.28f
+    const val scrimOpacity: Float = 0.24f
+}
+
+object Menu {
+    const val rowHeight: Float = 32.0f
+    const val rowHeightDetail: Float = 44.0f
+    const val rowHeightCommand: Float = 36.0f
+    const val padding: Float = 6.0f
+    const val rowRadius: Float = 8.0f
+    const val minWidth: Float = 220.0f
+    const val maxWidth: Float = 320.0f
+    const val popoverWidth: Float = 380.0f
+    const val iconSize: Float = 16.0f
+    const val checkSize: Float = 16.0f
+    const val chevronSize: Float = 14.0f
+}
+
+object Control {
+    const val height: Float = 32.0f
+    const val radius: Float = 8.0f
+}
+
+object Sheet {
+    const val width: Float = 560.0f
+    const val rowHeight: Float = 48.0f
+    const val closeSize: Float = 28.0f
+}
+
+object Preferences {
+    const val width: Float = 880.0f
+    const val height: Float = 624.0f
+    const val sidebarWidth: Float = 208.0f
 }
 
 object Eink {

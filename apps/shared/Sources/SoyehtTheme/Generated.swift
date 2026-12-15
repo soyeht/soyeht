@@ -192,6 +192,7 @@ public enum DesignTokens {
     public static let x18: CGFloat = 18
     public static let x20: CGFloat = 20
     public static let x22: CGFloat = 22
+    public static let x24: CGFloat = 24
   }
 
   public enum TypeScale {
@@ -402,6 +403,50 @@ public enum DesignTokens {
     public static let previewWidth: CGFloat = 360
     public static let previewMaxWidth: CGFloat = 460
     public static let previewHeaderHeight: CGFloat = 26
+  }
+
+  public enum Floating {
+    public static let ambientOffset: CGFloat = 1
+    public static let ambientBlur: CGFloat = 3
+    public static let ambientOpacity: CGFloat = 0.12
+    public static let menuOffset: CGFloat = 10
+    public static let menuBlur: CGFloat = 28
+    public static let menuOpacity: CGFloat = 0.22
+    public static let sheetOffset: CGFloat = 16
+    public static let sheetBlur: CGFloat = 48
+    public static let sheetOpacity: CGFloat = 0.28
+    public static let scrimOpacity: CGFloat = 0.24
+  }
+
+  public enum Menu {
+    public static let rowHeight: CGFloat = 32
+    public static let rowHeightDetail: CGFloat = 44
+    public static let rowHeightCommand: CGFloat = 36
+    public static let padding: CGFloat = 6
+    public static let rowRadius: CGFloat = 8
+    public static let minWidth: CGFloat = 220
+    public static let maxWidth: CGFloat = 320
+    public static let popoverWidth: CGFloat = 380
+    public static let iconSize: CGFloat = 16
+    public static let checkSize: CGFloat = 16
+    public static let chevronSize: CGFloat = 14
+  }
+
+  public enum Control {
+    public static let height: CGFloat = 32
+    public static let radius: CGFloat = 8
+  }
+
+  public enum Sheet {
+    public static let width: CGFloat = 560
+    public static let rowHeight: CGFloat = 48
+    public static let closeSize: CGFloat = 28
+  }
+
+  public enum Preferences {
+    public static let width: CGFloat = 880
+    public static let height: CGFloat = 624
+    public static let sidebarWidth: CGFloat = 208
   }
 
   public enum Fonts {

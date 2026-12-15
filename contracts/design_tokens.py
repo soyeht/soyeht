@@ -65,6 +65,11 @@ NUMERIC_SECTIONS = {
     "paneInterior": "PaneInterior",
     "composer": "Composer",
     "editor": "Editor",
+    "floating": "Floating",
+    "menu": "Menu",
+    "control": "Control",
+    "sheet": "Sheet",
+    "preferences": "Preferences",
 }
 # Sections only the Android app reads (its e-ink mode, ADR 0155): the Kotlin output has them and the Swift and
 # Rust outputs do not, so a client that does not use them carries no unused public name.
