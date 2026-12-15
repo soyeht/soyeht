@@ -6,7 +6,7 @@ import SoyehtVoice
 /// `VoiceAudioSession` is the loop's microphone as much as its speaker (one engine owns both), and
 /// a Mac asks for the microphone when it starts one: a person who only wants the replies read
 /// aloud is not asked for it, so that mode plays through this player.
-@MainActor final class SpeakerPlayback: NSObject, @preconcurrency AVAudioPlayerDelegate {
+@MainActor final class SpeakerPlayback: NSObject, AVAudioPlayerDelegate {
   private let player: AVAudioPlayer
   private var continuation: CheckedContinuation<Void, Never>?
   private var finished = false
@@ -25,12 +25,16 @@ import SoyehtVoice
   /// Seconds of the speech that have been played.
   var position: Double { player.currentTime }
 
-  /// Plays the speech and returns when it ends or `finish` cuts it short.
-  func play() async {
+  /// Plays the speech and returns when it ends or `finish` cuts it short. Throws when the system
+  /// cannot start it (no output), so a sentence is not "played" in no time.
+  func play() async throws {
     guard !finished else { return }
+    guard player.play() else {
+      finish()
+      throw VoiceAudioError.noOutput
+    }
     await withCheckedContinuation { continuation in
       self.continuation = continuation
-      if !player.play() { finish() }
     }
   }
 
@@ -42,7 +46,11 @@ import SoyehtVoice
     waiting?.resume()
   }
 
-  func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { finish() }
+  nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    Task { @MainActor in self.finish() }
+  }
 
-  func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) { finish() }
+  nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+    Task { @MainActor in self.finish() }
+  }
 }

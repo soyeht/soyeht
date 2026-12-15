@@ -6,6 +6,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
   case notRunning
   case unsupportedAudio
   case noInput
+  case noOutput
   case busy(String)
 
   var errorDescription: String? {
@@ -13,6 +14,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
     case .notRunning: "The microphone is not running."
     case .unsupportedAudio: "The speech could not be played."
     case .noInput: "There is no microphone to listen with."
+    case .noOutput: "There is no speaker to play the voice on."
     case .busy(let reason): reason
     }
   }
@@ -59,7 +61,26 @@ enum VoiceAudioError: LocalizedError, Equatable {
   private var speaker: SpeakerPlayback?
   private var observers: [any NSObjectProtocol] = []
 
-  public init() {}
+  /// The notifications that end the audio under the speaker alone (the audio session's, on iOS).
+  private let speakerNotifications: [Notification.Name]
+
+  public init() { speakerNotifications = Self.systemNotifications }
+
+  /// For a test to end the speaker with a notification of its own.
+  init(speakerNotifications: [Notification.Name]) {
+    self.speakerNotifications = speakerNotifications
+  }
+
+  private static var systemNotifications: [Notification.Name] {
+    #if os(iOS)
+      [
+        AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification,
+        AVAudioSession.mediaServicesWereResetNotification,
+      ]
+    #else
+      []
+    #endif
+  }
 
   /// The audio engine, which owns the microphone, is running. The speaker alone never starts it.
   var engineIsRunning: Bool { engine.isRunning }
@@ -96,6 +117,9 @@ enum VoiceAudioError: LocalizedError, Equatable {
     #endif
     speakerOnly = true
     running = true
+    // A call, Siri or an alarm pauses the player without a word to its delegate: the session's
+    // notifications are the only way to know (the engine's own change is not this player's).
+    observe(speakerNotifications)
   }
 
   private func configure(_ onSamples: @escaping @Sendable ([Float]) -> Void) throws {
@@ -128,7 +152,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
     try engine.start()
     running = true
     Self.active = self
-    observe()
+    observe([.AVAudioEngineConfigurationChange] + Self.systemNotifications)
   }
 
   public func stop() { tearDown() }
@@ -170,14 +194,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
     onFailure?(reason)
   }
 
-  private func observe() {
-    var names: [Notification.Name] = [.AVAudioEngineConfigurationChange]
-    #if os(iOS)
-      names += [
-        AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification,
-        AVAudioSession.mediaServicesWereResetNotification,
-      ]
-    #endif
+  private func observe(_ names: [Notification.Name]) {
     observers = names.map { name in
       // The engine's own change is this engine's: another engine of the app changing is not.
       let source: AnyObject? = name == .AVAudioEngineConfigurationChange ? engine : nil
@@ -289,12 +306,12 @@ enum VoiceAudioError: LocalizedError, Equatable {
     stopPlayback()
     let playing = try SpeakerPlayback(speech)
     speaker = playing
-    await withTaskCancellationHandler {
-      await playing.play()
+    defer { if speaker === playing { speaker = nil } }
+    try await withTaskCancellationHandler {
+      try await playing.play()
     } onCancel: {
       Task { @MainActor in playing.finish() }
     }
-    if speaker === playing { speaker = nil }
   }
 
   public func stopPlayback() {
