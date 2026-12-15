@@ -29,7 +29,7 @@ struct WorkspaceWindow: View {
           \.macSheetAvailableSize,
           PaneLayoutSize(width: geometry.size.width, height: geometry.size.height))
     }
-    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
+    .background(MacTheme.window).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
     .environment(
       \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
     )
@@ -186,7 +186,7 @@ struct WorkspaceWindow: View {
         if navigation.appBarOpen {
           appRail
             .frame(width: MacPaneLayoutMetrics.railWidth, height: paneViewport.height)
-            .background(placement.railOverlays ? MacTheme.canvas : Color.clear)  // halo shows
+            .background(placement.railOverlays ? MacTheme.window : Color.clear)  // halo shows
             .offset(x: placement.railLeading - horizontalInset)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .zIndex(30)

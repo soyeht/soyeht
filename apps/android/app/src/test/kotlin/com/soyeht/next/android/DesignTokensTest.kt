@@ -27,6 +27,9 @@ class DesignTokensTest {
             assertEquals(argb(source.getString("ink")), palette.ink)
             assertEquals(argb(source.getString("accent")), palette.accent)
             assertEquals(argb(source.getString("well")), palette.well)
+            // `window` and `track` are derived by the generator (`DERIVED_ROLES`), never spelled per palette.
+            assertEquals(argb(source.getString("well")), palette.window)
+            assertEquals(argb(source.getString("shadowLight")), palette.track)
             assertEquals(16, palette.ansi.size)
             assertEquals(source.getString("displayName"), palette.displayName)
         }
