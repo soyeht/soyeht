@@ -1,6 +1,7 @@
 use super::{package_runner, registry, responses, state::Phase};
 use crate::{
     core::Core,
+    dispatch::Outcome,
     errors::{self, Result},
     model,
     ports::StorePort,
@@ -439,6 +440,23 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
 }
 
 impl Core {
+    /// A `harness.list` or `model.list` request, answered from the catalogue off the Core lock. It
+    /// has no idempotency key, so there is no stored result to look up before it is refused.
+    pub(crate) fn catalog_request(
+        &self,
+        connection: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Outcome> {
+        if method == method::HARNESS_LIST {
+            self.refuse_chief_rescan(connection, &params)?;
+        }
+        Ok(Outcome::Catalog {
+            method: method.to_owned(),
+            params,
+        })
+    }
+
     /// Refuses a `harness.list` that asks for a rescan when a chief asks: a rescan reads the
     /// computer's environment again, which is the person's to ask; the chief reads the answer
     /// the engine already holds.

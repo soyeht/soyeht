@@ -601,13 +601,7 @@ impl Core {
             return Ok(outcome);
         }
         if matches!(method, method::HARNESS_LIST | method::MODEL_LIST) {
-            if method == method::HARNESS_LIST {
-                self.refuse_chief_rescan(connection, &params)?;
-            }
-            return Ok(Outcome::Catalog {
-                method: method.to_owned(),
-                params,
-            });
+            return self.catalog_request(connection, method, params);
         }
         if crate::avatars::handles(method) {
             return crate::avatars::avatar_request(
