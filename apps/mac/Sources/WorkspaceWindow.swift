@@ -204,13 +204,12 @@ struct WorkspaceWindow: View {
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
     .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents && !sheetShown)
-    .onChange(of: client.selectedPaneId) { _, paneId in zoom.focusChanged(to: paneId) }
-    .onChange(of: navigation.destination) { _, _ in zoom.leave() }
-    .onChange(of: taskWorkspaceId) { _, _ in zoom.leave() }
-    .onReceive(NotificationCenter.default.publisher(for: .zoomSoyehtPane)) { _ in
-      guard navigation.destination == .agents, !sheetShown else { return }
-      zoom.toggle(focused: client.selectedPaneId)
-    }
+    .modifier(
+      PaneKeysHost(
+        zoom: $zoom, client: client, taskWorkspaceId: taskWorkspaceId,
+        workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
+        agentsPlace: navigation.destination == .agents, sheetShown: sheetShown)
+    )
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
       guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
         let paneId = client.selectedPaneId
@@ -224,16 +223,6 @@ struct WorkspaceWindow: View {
     .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
       guard navigation.destination == .agents, let paneId = client.selectedPaneId else { return }
       askToClosePane(paneId)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in
-      guard navigation.destination == .agents, let move = note.object as? PaneFocusMove,
-        let workspaceId = selectedTaskWorkspaceId,
-        let paneId = client.paneToFocus(
-          move, workspaceId: workspaceId,
-          viewport: PaneLayoutSize(width: contentSize.width, height: contentSize.height),
-          sizing: MacPaneLayoutMetrics.sizing)
-      else { return }
-      client.select(paneId)
     }
   }
 
