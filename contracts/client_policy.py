@@ -102,6 +102,7 @@ SCALAR_GROUPS = (
     "voice",
     "watch",
     "remote",
+    "permission",
 )
 
 

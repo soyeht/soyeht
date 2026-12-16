@@ -10,7 +10,7 @@ read "Status" in the [README](../README.md).
   Linux PC. The terminals and agents run on this computer, and your phone is a window onto it.
 - **Git** and **Node.js**. Soyeht lists them as required, and starts the agents' adapters through
   Node.js. The Setup list (below) shows the command that installs each one that is missing.
-- At least one agent: Claude Code, Codex, Cursor or OpenCode. The list says "one is enough".
+- At least one agent: Claude Code, Codex, Cursor, OpenCode or Antigravity. The list says "one is enough".
 - To use a phone: [Tailscale](https://tailscale.com) on the computer and on the phone, signed in
   to the same tailnet, and a Mac (see "Pair an iPhone or iPad").
 
@@ -60,8 +60,8 @@ choose "Check again".
 
 ## Install and sign in to an agent
 
-Under "Agents · one is enough" the list names the four supported agents (Claude Agent, Codex,
-Cursor and OpenCode) with their install commands. Run the command for the one you use, in a
+Under "Agents · one is enough" the list names the five supported agents (Claude Agent, Codex,
+Cursor, OpenCode and Antigravity) with their install commands. Run the command for the one you use, in a
 terminal, and choose "Check again". You can also use any other program that runs in a terminal;
 open it in a terminal pane.
 

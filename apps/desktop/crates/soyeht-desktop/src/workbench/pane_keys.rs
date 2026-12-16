@@ -109,25 +109,20 @@ mod tests {
     use super::*;
     use gpui::{Keystroke, Modifiers};
 
-    /// The keystroke Linux and Windows deliver for a pane key (`gpui_linux`'s `platform.rs`,
-    /// `gpui_windows`' `keyboard.rs`): a symbol arrives as the character Shift makes of it with
-    /// Shift dropped, a letter and an arrow keep their Shift. The Mac sends the key with both.
+    /// The keystroke GPUI delivers for a pane key on every system (`gpui_linux`'s `platform.rs`,
+    /// `gpui_windows`' `keyboard.rs`, `gpui_macos`' `events.rs`): a symbol arrives as the character
+    /// Shift makes of it with Shift dropped, a letter and an arrow keep their Shift.
     fn delivered(shortcut: PaneShortcut, on_mac: bool) -> Keystroke {
         let typed = shortcut.typed();
         let symbol = typed.chars().count() == 1 && typed != shortcut.key();
-        let key = if symbol && !on_mac {
-            typed
-        } else {
-            shortcut.key()
-        };
         Keystroke {
             modifiers: Modifiers {
                 control: !on_mac,
                 platform: on_mac,
-                shift: on_mac || !symbol,
+                shift: !symbol,
                 ..Modifiers::default()
             },
-            key: key.to_owned(),
+            key: if symbol { typed } else { shortcut.key() }.to_owned(),
             key_char: None,
         }
     }
@@ -160,16 +155,20 @@ mod tests {
     }
 
     #[test]
-    fn the_symbol_keys_are_bound_as_gpui_delivers_them_on_linux_and_windows() {
-        let bound: Vec<String> = PaneShortcut::ALL
-            .iter()
-            .map(|shortcut| shortcuts::pane_binding_on(*shortcut, false))
-            .collect();
-        for symbol in ["ctrl-|", "ctrl-_", "ctrl-}", "ctrl-{"] {
-            assert!(bound.iter().any(|binding| binding == symbol), "{symbol}");
-        }
-        for letter in ["ctrl-shift-w", "ctrl-shift-n", "ctrl-shift-left"] {
-            assert!(bound.iter().any(|binding| binding == letter), "{letter}");
+    fn the_symbol_keys_are_bound_as_gpui_delivers_them_on_every_system() {
+        for (on_mac, window_key) in [(true, "cmd"), (false, "ctrl")] {
+            let bound: Vec<String> = PaneShortcut::ALL
+                .iter()
+                .map(|shortcut| shortcuts::pane_binding_on(*shortcut, on_mac))
+                .collect();
+            for symbol in ["|", "_", "}", "{"] {
+                let binding = format!("{window_key}-{symbol}");
+                assert!(bound.contains(&binding), "{binding}");
+            }
+            for letter in ["w", "n", "left"] {
+                let binding = format!("{window_key}-shift-{letter}");
+                assert!(bound.contains(&binding), "{binding}");
+            }
         }
     }
 

@@ -45,18 +45,9 @@ fn credential(host: &dyn Host, context: &ReadContext) -> Result<Secret, Failure>
         .ok_or(Failure::NotConfigured)
         .and_then(|path| read_json_file(host, &path))
         .and_then(|document| usable_token(&document, now_sec));
-    match from_file {
-        Ok(token) => Ok(token),
-        Err(file_failure) if host.platform() == Platform::MacOs => {
-            match context.keychain_password(host, KEYCHAIN_SERVICE) {
-                SecretRead::Found(secret) => json(secret.expose().as_bytes())
-                    .and_then(|document| usable_token(&document, now_sec)),
-                SecretRead::Denied => Err(Failure::NoAccess),
-                SecretRead::Missing | SecretRead::Unsupported => Err(file_failure),
-            }
-        }
-        Err(failure) => Err(failure),
-    }
+    context.file_then_keychain(host, from_file, (KEYCHAIN_SERVICE, None), |secret| {
+        json(secret.expose().as_bytes()).and_then(|document| usable_token(&document, now_sec))
+    })
 }
 
 /// Whether Claude Code keeps a login on this machine: a stored access or refresh token, in its
@@ -79,7 +70,7 @@ pub(super) fn stored_login(host: &dyn Host, context: &ReadContext) -> Result<(),
     if host.platform() != Platform::MacOs {
         return Err(Failure::LoginNeeded);
     }
-    match context.keychain_password(host, KEYCHAIN_SERVICE) {
+    match context.keychain_password(host, KEYCHAIN_SERVICE, None) {
         SecretRead::Found(secret)
             if json(secret.expose().as_bytes()).is_ok_and(|document| holds_login(&document)) =>
         {

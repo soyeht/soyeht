@@ -289,7 +289,8 @@ problem line naming the missing program when one is not there.
 On Linux the window needs a Vulkan driver; a machine without a graphics card uses Mesa's
 software renderer, which needs an up-to-date Mesa (see "Graphics on Linux" in
 `docs/platforms.md`: `mesa-vulkan-drivers`, and `sudo dnf upgrade mesa-vulkan-drivers` on
-Fedora).
+Fedora). The window's chrome does not mention the software renderer; the log names it, and
+Preferences, under Setup, has a Graphics section with the same facts.
 
 The socket is found in the data directory of the client's profile, in the system's native data
 location (`~/Library/Application Support/Soyeht.next/dev` on macOS, `%LOCALAPPDATA%\Soyeht.next\dev`
@@ -313,8 +314,8 @@ Copy (`c`), Quit (`q`). The pane keys hold Command+Shift on macOS and Control+Sh
 (ADR 0183): split right (`|`) and down (`-`), the focus to the pane beside (the arrows) or the
 next and previous (`]`, `[`), the new pane menu (`n`), zoom (`z`, ADR 0184) and close (`w`). They are in the Pane menu
 and the tooltips of the pane header, and act in the agents' place only (the menu items are disabled
-elsewhere). Linux and Windows deliver Shift with a symbol as the character it makes, so those four
-are bound as `ctrl-|`, `ctrl-_`, `ctrl-}` and `ctrl-{`. In an editor, a text or a composer that
+elsewhere). GPUI delivers Shift with a symbol as the character it makes on every system, so those four
+are bound as `ctrl-|`, `ctrl-_`, `ctrl-}` and `ctrl-{` (`cmd-` on the Mac). In an editor, a text or a composer that
 holds text the arrows keep moving the selection. Ctrl+Shift+minus takes Ctrl+_ (readline's undo)
 and Ctrl+Shift with an arrow takes the key some terminal programs use.
 
@@ -385,6 +386,28 @@ harness), `settings`, `skills`, `commands` (what `pane.commands.list` answers fo
 The same file feeds the Mac's own views, rendered offscreen, so that both clients draw the same
 conversation. The `.pen` frames "Interior da pane" (approved) and `DCzvR`, `OtYMZ` are the
 references for the interior, the composer and the header.
+
+## Layout audit
+
+`crates/soyeht-desktop/src/layout_audit` renders the views headless, with GPUI's test platform and
+the real text system of the machine that runs the test (the Linux one on a Linux host, where it
+matters most), at 1280x800, 1440x900, 1920x1080 and the smallest window, and fails when what a
+window drew collides with itself: two marks (glyphs, icons) sitting on each other, or a mark that
+a box cut off at its left or right (or that the window cut off at its top or bottom). It reads
+the finished frame, so it does not matter how a view was put together; a new view is covered by
+adding a scene to `layout_audit/scenes.rs`. The rules are plain rectangles, with the cases of
+`contracts/vectors/layout-overlap.json`, which only this audit reads so far. It also checks that
+the body of a pane (an agent's transcript, a terminal's screen, an editor's text) lies inside the
+slot the layout gave the pane and paints inside it, which is how a body pushed out over the pane
+above, or out past the last pane, is found. A render asks nobody anything: the update
+check and the crash-report look are off in a replay (`Setup`). Three things
+are not collisions: a button that is not shown (no opacity until the pointer is over it), a mark
+under the fade a scroller draws over an end that has more behind it (the app's own sign that the
+cut is a scroll), and an ellipsis that has no room. When a finding is real, fix the layout
+(`flex_1().min_w_0()` and `truncate()` for a line that must give way, a floor for a box that must
+not shrink, `fade_frame` for a scroller), not the audit. The audit runs with
+`cargo test -p soyeht-desktop --features dev-tools --lib layout_audit -- --test-threads=1`: the
+headless platform is one per process, so it is one test.
 
 ## Assets
 

@@ -63,7 +63,7 @@ fun IconView(icon: Icon, color: Color, size: Float, modifier: Modifier = Modifie
 
 /**
  * A provider's logo, in a palette color: the file the Mac and the iPhone draw (`ProviderGlyph`), tinted as a template.
- * [icon] is the core's name for it (`claude`, `codex`, `cursor`, `opencode`); a name this app has no logo for draws nothing.
+ * [icon] is the core's name for it (`claude`, `codex`, `cursor`, `opencode`, `antigravity`); a name this app has no logo for draws nothing.
  */
 @Composable
 fun ProviderLogo(icon: String, color: Color, size: Float, modifier: Modifier = Modifier) {
@@ -72,6 +72,7 @@ fun ProviderLogo(icon: String, color: Color, size: Float, modifier: Modifier = M
         "codex" -> R.drawable.provider_codex
         "cursor" -> R.drawable.provider_cursor
         "opencode" -> R.drawable.provider_opencode
+        "antigravity" -> R.drawable.provider_antigravity
         else -> return
     }
     Image(painterResource(resource), contentDescription = null, modifier.size(size.dp), colorFilter = ColorFilter.tint(color))

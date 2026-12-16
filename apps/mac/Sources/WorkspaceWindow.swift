@@ -30,7 +30,7 @@ struct WorkspaceWindow: View {
           \.macSheetAvailableSize,
           PaneLayoutSize(width: geometry.size.width, height: geometry.size.height))
     }
-    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
+    .background(MacTheme.window).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
     .environment(
       \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
     )
@@ -155,6 +155,7 @@ struct WorkspaceWindow: View {
       // Escape never let it reach here.
       if showPreferences { showPreferences = false } else { zoom.escape(keyboardOwnsIt: false) }
     }
+    .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
   }
 
@@ -190,7 +191,7 @@ struct WorkspaceWindow: View {
         if navigation.appBarOpen {
           appRail
             .frame(width: MacPaneLayoutMetrics.railWidth, height: paneViewport.height)
-            .background(placement.railOverlays ? MacTheme.canvas : Color.clear)  // halo shows
+            .background(placement.railOverlays ? MacTheme.window : Color.clear)  // halo shows
             .offset(x: placement.railLeading - horizontalInset)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .zIndex(30)
@@ -506,6 +507,12 @@ struct WorkspaceWindow: View {
     navigation.select(.agents)
   }
 
+  private func openNeedsYouRow(_ row: NeedsYouRow) {
+    taskWorkspaceId = row.workspaceId
+    navigation.select(.agents)
+    client.select(row.paneId)
+  }
+
   private func openPendingAgentAttention() {
     guard let route = attentionNotifications.pendingRoute else { return }
     guard client.connected else { return }
@@ -710,6 +717,8 @@ private struct PairedPhoneRow: View {
 
 struct AgentAttentionBadge: View {
   let count: Int
+  /// What a screen reader says; the requests waiting unless the badge counts something else.
+  var label: String?
 
   var body: some View {
     Text(count, format: .number)
@@ -718,7 +727,7 @@ struct AgentAttentionBadge: View {
       .padding(.horizontal, MacTheme.Space.x6)
       .padding(.vertical, MacTheme.Space.x2)
       .background(MacTheme.warning, in: Capsule())
-      .accessibilityLabel(AgentAttentionPolicy.waitingLabel(count: count))
+      .accessibilityLabel(label ?? AgentAttentionPolicy.waitingLabel(count: count))
   }
 }
 

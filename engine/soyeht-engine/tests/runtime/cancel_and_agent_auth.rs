@@ -108,10 +108,6 @@ fn unconfirmed_cancel_stops_the_process_and_returns_owned_work() {
         created["task"]["taskId"].as_str().unwrap(),
     );
     client.call(
-        "pane.queue.resume",
-        json!({"paneId":pane,"idempotencyKey":"resume-after-cancel"}),
-    );
-    client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"ignore-cancel","idempotencyKey":"unresponsive"}),
     );
@@ -686,18 +682,19 @@ fn empty_profile_lists_the_supported_catalogue_and_accepts_an_explicit_rescan() 
     assert!(!rig.path.join("harnesses.json").exists());
     let mut client = rig.client();
     let initial = client.call("harness.list", json!({"limit":64}));
-    // The unchecked built-in harnesses are not listed (ADR 0143); the four supported ones are.
-    assert_eq!(initial["items"].as_array().unwrap().len(), 4);
+    // The unchecked built-in harnesses are not listed (ADR 0143); the five supported ones are.
+    assert_eq!(initial["items"].as_array().unwrap().len(), 5);
 
     let registry = client.call("harness.list", json!({"limit":64,"rescan":true}));
     let items = registry["items"].as_array().unwrap();
-    assert_eq!(items.len(), 4);
+    assert_eq!(items.len(), 5);
     assert!(items.iter().all(|item| item["id"] != "registry.gemini"));
     for id in [
         "registry.claude-acp",
         "registry.codex-acp",
         "registry.cursor",
         "registry.opencode",
+        "registry.antigravity-acp",
     ] {
         let item = items.iter().find(|item| item["id"] == id).unwrap();
         assert_eq!(item["source"], "built_in");

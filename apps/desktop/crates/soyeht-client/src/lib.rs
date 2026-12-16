@@ -43,6 +43,7 @@ mod paging;
 pub mod pairing;
 pub mod pane_close;
 pub mod pane_zoom;
+pub mod pane_header;
 pub mod permission_preview;
 mod preference_requests;
 pub mod preferences;

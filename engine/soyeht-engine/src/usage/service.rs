@@ -85,7 +85,11 @@ pub struct Committed {
 }
 
 pub enum ManualRefusal {
-    RateLimited { retry_after_sec: u32 },
+    RateLimited {
+        retry_after_sec: u32,
+    },
+    /// The provider has a mark and no meter (it is not one of `providers()`): nothing reads it.
+    NoMeter,
 }
 
 /// A manual refresh that meets a background refresh of the same provider waits this long.
@@ -208,7 +212,14 @@ impl Service {
         fetched_at: &str,
         hints: ReadHints,
     ) -> Result<PreparedRefresh, ManualRefusal> {
-        let providers = provider.map_or_else(|| self.providers(), |provider| vec![provider]);
+        let metered = self.providers();
+        if provider
+            .as_ref()
+            .is_some_and(|provider| !metered.contains(provider))
+        {
+            return Err(ManualRefusal::NoMeter);
+        }
+        let providers = provider.map_or(metered, |provider| vec![provider]);
         let mut wait = providers
             .iter()
             .filter_map(|provider| match self.policy.manual(provider, now_sec) {

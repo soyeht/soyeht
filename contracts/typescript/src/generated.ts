@@ -2387,13 +2387,13 @@ export interface ProjectTrustChangedEvent {
   "trust": ProjectTrust;
 }
 
-export type UsageProvider = "claude" | "codex" | "cursor" | "opencode";
+export type UsageProvider = "claude" | "codex" | "cursor" | "opencode" | "antigravity";
 
 export type UsageState = "ok" | "stale" | "login_needed" | "no_access" | "unavailable" | (string & {});
 
 export type UsageUnavailableReason = "not_checked" | "no_data" | "tool_not_found" | "app_server_failed" | "invalid_response" | "rate_limited" | "network_error" | "login_needed" | "no_access" | "source_failed" | "plan_expired" | (string & {});
 
-export type UsageSource = "claude_cli_usage" | "claude_oauth_endpoint" | "claude_desktop_cache" | "claude_web" | "codex_app_server" | "codex_account_endpoint" | "codex_access_token" | "cursor_current_period" | "cursor_app_login" | "cursor_browser_cookies" | "opencode_go_allowance" | "opencode_zai_plan" | "opencode_local_history" | (string & {});
+export type UsageSource = "claude_cli_usage" | "claude_oauth_endpoint" | "claude_desktop_cache" | "claude_web" | "codex_app_server" | "codex_account_endpoint" | "codex_access_token" | "cursor_current_period" | "cursor_app_login" | "cursor_cli_login" | "cursor_browser_cookies" | "opencode_go_allowance" | "opencode_zai_plan" | "opencode_local_history" | (string & {});
 
 export interface UsageWindow {
   "used": number;

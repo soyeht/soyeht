@@ -65,7 +65,7 @@ val copyFonts by tasks.registering(Copy::class) {
 }
 tasks.named("preBuild") { dependsOn(copyFonts) }
 
-// The logos of the four providers are the files the Mac and the iPhone draw (the shared package's asset catalog),
+// The logos of the providers are the files the Mac and the iPhone draw (the shared package's asset catalog),
 // copied flat and named for Android; they are tinted in a palette color, as `ProviderGlyph` does.
 val copyProviderIcons by tasks.registering(Copy::class) {
     from(rootProject.projectDir.resolve("../shared/Sources/SoyehtClient/Resources/ProviderIcons.xcassets")) {

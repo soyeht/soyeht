@@ -416,6 +416,7 @@ struct PaneLayoutNodeSurface: View {
         set: { presentation.onKindChange(PaneLayoutKind(mode: $0)) }),
       onCancel: presentation.onCancel, onCreated: presentation.onCreated
     )
+    .paneSlot(CGSize(width: max(0, width - 2 * halo), height: max(0, height - 2 * halo)))
     .frame(width: max(0, width - 2 * halo), height: max(0, height - 2 * halo))
     .padding(halo)
     .frame(width: width, height: height, alignment: .topLeading)
@@ -482,6 +483,9 @@ struct PaneLayoutNodeSurface: View {
         Color.clear
       }
     }
+    // The card is exactly the slot the layout gave it: its shell takes this size and cuts its
+    // content at it, so a pane whose content asks for more never sits on its neighbour.
+    .paneSlot(CGSize(width: cardWidth, height: max(0, contentHeight - 2 * halo)))
     .frame(
       width: cardWidth,
       height: max(0, contentHeight - 2 * halo)
