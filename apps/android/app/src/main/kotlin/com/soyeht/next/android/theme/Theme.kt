@@ -55,16 +55,16 @@ class Roles(val palette: Palette) {
     val warning = Color(palette.ansi[3])
 }
 
-val LocalRoles = staticCompositionLocalOf { Roles(Palettes.milk) }
+val LocalRoles = staticCompositionLocalOf { Roles(Palettes.seededDefault) }
 
 /**
- * The first palette of the token file is the default, as on the other clients. In e-ink mode the e-ink
+ * The palette the token file names as `defaultPalette` is the default, as on the other clients. In e-ink mode the e-ink
  * palette and sizes replace it, and nothing animates: no ripple, no pressed indication, no overscroll glow.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SoyehtTheme(eink: Boolean = false, content: @Composable () -> Unit) {
-    val roles = Roles(if (eink) Palettes.eink else Palettes.all.first().second)
+    val roles = Roles(if (eink) Palettes.eink else Palettes.seededDefault)
     val scheme = lightColorScheme(
         primary = roles.accent,
         onPrimary = roles.onAccent,
