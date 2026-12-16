@@ -23,6 +23,10 @@ ADDED_ELEVATIONS = {"rail", "flat"}
 # them against, so the contract is their only source. Add one only for a rule that is new.
 ADDED_AFTER_GENERATION = {
     ("paneLayout", "headerTickerMinimumWidth"),
+    # The least width of the list of machines a window can show (contract 22), on the Mac, and the
+    # widest the strip that names the machine on show grows.
+    ("layout", "machineListMinWidth"),
+    ("layout", "machineStripMaxWidth"),
     # The widest the permission mode chip of an agent pane header grows before its name truncates.
     ("paneLayout", "headerModeChipWidth"),
     # The height of the avatar's stage above the conversation, which the Mac and the phone draw.

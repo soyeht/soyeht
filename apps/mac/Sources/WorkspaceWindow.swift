@@ -465,14 +465,8 @@ struct WorkspaceWindow: View {
       destination: navigation.destination)
   }
 
-  /// Only the local engine raises this computer's notifications, whichever engine the window
-  /// shows: another machine's questions say which machine they are about, which is a later slice
-  /// (contract 22, section 7).
-  private func observeAttention() {
-    let local = machines.local
-    attentionNotifications.observe(
-      local.agentAttentionRequests, workspaces: local.workspaces, connected: local.connected)
-  }
+  /// Another machine's questions say which machine they are about, which is a later slice.
+  private func observeAttention() { attentionNotifications.observe(machines.local) }
 
   private func reconcileWebSessions() {
     // A remote engine is shown, never obeyed: no web view is drawn on its word.
