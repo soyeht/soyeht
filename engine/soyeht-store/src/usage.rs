@@ -103,6 +103,7 @@ fn validate(reading: &UsageReading, observed_at_unix_sec: i64) -> Result<()> {
         UsageProvider::Cursor => matches!(
             reading.source,
             UsageSource::CursorAppLogin
+                | UsageSource::CursorCliLogin
                 | UsageSource::CursorBrowserCookies
                 | UsageSource::CursorCurrentPeriod
         ),

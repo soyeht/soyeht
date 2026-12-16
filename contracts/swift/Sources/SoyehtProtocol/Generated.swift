@@ -5384,13 +5384,14 @@ public enum UsageSource: RawRepresentable, Codable, Hashable, Sendable, CaseIter
     case `codex_access_token`
     case `cursor_current_period`
     case `cursor_app_login`
+    case `cursor_cli_login`
     case `cursor_browser_cookies`
     case `opencode_go_allowance`
     case `opencode_zai_plan`
     case `opencode_local_history`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [UsageSource] = [.`claude_cli_usage`, .`claude_oauth_endpoint`, .`claude_desktop_cache`, .`claude_web`, .`codex_app_server`, .`codex_account_endpoint`, .`codex_access_token`, .`cursor_current_period`, .`cursor_app_login`, .`cursor_browser_cookies`, .`opencode_go_allowance`, .`opencode_zai_plan`, .`opencode_local_history`]
+    public static let allCases: [UsageSource] = [.`claude_cli_usage`, .`claude_oauth_endpoint`, .`claude_desktop_cache`, .`claude_web`, .`codex_app_server`, .`codex_account_endpoint`, .`codex_access_token`, .`cursor_current_period`, .`cursor_app_login`, .`cursor_cli_login`, .`cursor_browser_cookies`, .`opencode_go_allowance`, .`opencode_zai_plan`, .`opencode_local_history`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -5403,6 +5404,7 @@ public enum UsageSource: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case "codex_access_token": self = .`codex_access_token`
         case "cursor_current_period": self = .`cursor_current_period`
         case "cursor_app_login": self = .`cursor_app_login`
+        case "cursor_cli_login": self = .`cursor_cli_login`
         case "cursor_browser_cookies": self = .`cursor_browser_cookies`
         case "opencode_go_allowance": self = .`opencode_go_allowance`
         case "opencode_zai_plan": self = .`opencode_zai_plan`
@@ -5421,6 +5423,7 @@ public enum UsageSource: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case .`codex_access_token`: "codex_access_token"
         case .`cursor_current_period`: "cursor_current_period"
         case .`cursor_app_login`: "cursor_app_login"
+        case .`cursor_cli_login`: "cursor_cli_login"
         case .`cursor_browser_cookies`: "cursor_browser_cookies"
         case .`opencode_go_allowance`: "opencode_go_allowance"
         case .`opencode_zai_plan`: "opencode_zai_plan"

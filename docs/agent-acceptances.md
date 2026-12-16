@@ -9,8 +9,12 @@ amendment). Hosted CI runs the fast tier only (`.github/workflows/check-all.yml`
 The suite copies the four built executables into one directory per checkout
 under `~/Library/Caches/soyeht-e2e/`, replacing a file only when the build
 changed it, and loads uniquely named engine and supervisor jobs into launchd (plain
-child processes where launchd is missing) with a disposable data directory. It never uses an installed profile or an
-authenticated provider. Its only peer is the deterministic native test process.
+child processes where launchd is missing) with a disposable data directory and an empty
+`HOME` of the run. The engine reads the subscription usage of the home's person when it
+starts (credential files, the keychain and, on macOS, the browsers' cookies), so with the
+person's own home it would read their accounts, and macOS privacy would see it ask for other
+apps' data. It never uses an installed profile or an authenticated provider; only the
+real-harness checks below keep the person's home. Its only peer is the deterministic native test process.
 Cleanup closes the supervised processes and removes the jobs and data
 directory, including after a failed assertion.
 

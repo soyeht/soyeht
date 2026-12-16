@@ -166,7 +166,7 @@ impl Presentation<'_> {
                 format!("Sign in to {provider} in your terminal.")
             }
             UsageUnavailableReason::NoAccess => {
-                format!("Access to the {provider} login was declined.")
+                format!("Soyeht is not allowed to read your {provider} sign-in.")
             }
             UsageUnavailableReason::SourceFailed => format!("{provider} could not provide usage."),
             UsageUnavailableReason::Unknown => "Usage is unavailable.".to_owned(),
@@ -195,6 +195,7 @@ pub fn source_name(source: &UsageSource) -> &'static str {
         UsageSource::CodexAccountEndpoint => "Codex login (ChatGPT)",
         UsageSource::CodexAppServer => "Codex app server",
         UsageSource::CursorAppLogin => "Cursor app login",
+        UsageSource::CursorCliLogin => "Cursor CLI login",
         UsageSource::CursorBrowserCookies => "cursor.com browser session",
         UsageSource::CursorCurrentPeriod => "Cursor current period",
         UsageSource::OpencodeGoAllowance => "OpenCode Go allowance",

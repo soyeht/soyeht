@@ -370,7 +370,7 @@ def transcript_tail(client, pane_id):
 
 
 def run_harness(binaries, name, adapter, version, report, model=None, only=None):
-    services = Services(binaries)
+    services = Services(binaries, home=Path.home())
     # Harness sandboxes let shell commands write the workspace and temporary
     # directories; a disposable directory under the user cache is outside both.
     outside = Path(tempfile.mkdtemp(
@@ -473,7 +473,7 @@ def last_reply(client, pane_id):
 
 
 def run_skills(binaries, adapter, version, report):
-    services = Services(binaries)
+    services = Services(binaries, home=Path.home())
     author = user = client = None
     try:
         client, author = open_real_agent(services, "codex", adapter, version)
