@@ -1,10 +1,17 @@
 //! Which pane has the keyboard, and moving it.
 
-use super::Workbench;
+use super::{
+    Workbench,
+    input::KeyTarget,
+    pane_keys::{Move, keeps_arrows_for_text},
+};
 use crate::{composer_field::ComposerField, destination::Destination};
 use gpui::{Context, Entity, FocusHandle, Focusable, Window};
-use soyeht_client::{Command, State};
-use soyeht_protocol::PaneMode;
+use soyeht_client::{
+    Command, State,
+    layout::focus::{pane_after, pane_toward},
+};
+use soyeht_protocol::{PaneMode, WorkspacePaneLayoutAxis as Axis};
 
 impl Workbench {
     pub(crate) fn focus_pane(
@@ -20,6 +27,80 @@ impl Workbench {
         self.stage.reveal = Some(pane_id.to_owned());
         self.focus_input(pane_id, window, cx);
         cx.notify();
+    }
+
+    // The pane keys (`pane_keys`): split, move the focus, open and close a pane.
+
+    fn focused_pane_id(&self) -> Option<String> {
+        self.state.focused_pane().map(|pane| pane.pane_id.clone())
+    }
+
+    /// Whether the pane keys act: the agents' place, which shows every pane, with no sheet over
+    /// it. Elsewhere a key that closed or split a pane would act on one that is not on screen.
+    pub(crate) fn pane_keys_enabled(&self) -> bool {
+        !self.sheet_is_modal() && self.arrangement_editable()
+    }
+
+    /// Runs `act` on the focused pane, when the pane keys act.
+    fn on_focused_pane(
+        &mut self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Self, &str, &mut Context<Self>),
+    ) {
+        if !self.pane_keys_enabled() {
+            return;
+        }
+        if let Some(pane_id) = self.focused_pane_id() {
+            act(self, &pane_id, cx);
+        }
+    }
+
+    pub(super) fn split_focused(&mut self, axis: Axis, cx: &mut Context<Self>) {
+        self.on_focused_pane(cx, |this, pane_id, cx| this.split_pane(pane_id, axis, cx));
+    }
+
+    pub(super) fn move_focus(&mut self, step: Move, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pane_keys_enabled() {
+            cx.propagate();
+            return;
+        }
+        let Some(from) = self.focused_pane_id() else {
+            return;
+        };
+        // A text that is edited keeps the arrows: they move its selection.
+        let editing_text = matches!(self.keys_target(window, cx), Some(KeyTarget::Editor(_)))
+            || self.is_document(&from);
+        let composer_is_empty = self
+            .panes
+            .get(&from)
+            .and_then(|ui| ui.field.as_ref())
+            .map(|field| field.read(cx).draft().text().is_empty());
+        if (editing_text && matches!(step, Move::Toward(_)))
+            || keeps_arrows_for_text(step, composer_is_empty)
+        {
+            cx.propagate();
+            return;
+        }
+        let Some((_, tree)) = self.arrangement() else {
+            return;
+        };
+        let target = match step {
+            Move::Toward(direction) => pane_toward(&tree, &from, direction),
+            Move::By(by) => pane_after(&tree, Some(&from), by),
+        };
+        if let Some(target) = target.filter(|target| *target != from) {
+            self.focus_pane(&target, window, cx);
+        }
+    }
+
+    pub(super) fn open_new_pane_menu(&mut self, cx: &mut Context<Self>) {
+        if !self.sheet_is_modal() {
+            self.toggle_menu(crate::open_menu::Menu::NewPane, cx);
+        }
+    }
+
+    pub(super) fn close_focused(&mut self, cx: &mut Context<Self>) {
+        self.on_focused_pane(cx, |this, pane_id, cx| this.request_close_pane(pane_id, cx));
     }
 
     /// Moves keyboard focus to where `pane_id` takes its input: the composer of an agent, the

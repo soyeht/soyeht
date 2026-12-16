@@ -5,7 +5,7 @@
 use super::{
     menus,
     top_bar::with_list,
-    ui::{ChromeBold, Typeface, hint, icon, id, pill_button, status_dot},
+    ui::{ChromeBold, Typeface, hint, icon, id, status_dot, top_bar_button},
 };
 use crate::{
     assets::Icon,
@@ -43,8 +43,9 @@ pub(super) fn machines_button(
         .machines
         .presence()
         .is_some_and(|presence| !presence.is_connected());
-    let button = pill_button(palette)
+    let button = top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
         .id("machines")
+        .bg(rgb(palette.face))
         .w_auto()
         .min_w(px(layout::TOP_BAR_CONTROL_HEIGHT))
         .px(px(space::X12))

@@ -37,7 +37,7 @@ struct AgentAttachmentChips: View {
       preview(item)
       VStack(alignment: .leading, spacing: 0) {
         Text(item.name).lineLimit(1).truncationMode(.middle).foregroundStyle(style.ink)
-        Text(item.detail).foregroundStyle(style.muted)
+        Text(item.detail).foregroundStyle(style.secondary)
       }.frame(maxWidth: AttachmentMetrics.chipNameWidth, alignment: .leading)
       if let remove {
         Button {

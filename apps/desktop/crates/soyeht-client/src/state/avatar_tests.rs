@@ -421,7 +421,7 @@ fn a_pane_says_how_the_avatars_face_is_being_made_and_why_it_was_not() {
     assert!(
         state
             .avatar_face_caption("a1")
-            .starts_with("No face was found in the photo.")
+            .starts_with("No face was found in the picture.")
     );
     build_changed(&mut state, json!({"state": "building"}));
     assert_eq!(state.avatar_face_caption("a1"), "Making the face");

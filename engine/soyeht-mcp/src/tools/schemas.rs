@@ -22,6 +22,10 @@ pub(super) fn report_problem_schema() -> Value {
     )
 }
 
+pub(super) fn list_harnesses_schema() -> Value {
+    object(fields(&[("limit", integer(1, 64)), ("cursor", id())]), &[])
+}
+
 pub(super) fn open_pane_schema() -> Value {
     let mut entries = vec![
         (
@@ -56,7 +60,7 @@ fn agent_fields() -> [(&'static str, Value); 4] {
             "harness",
             described(
                 id(),
-                "The harness id, as list_agents or the harness catalogue shows it",
+                "The harness: its id as list_harnesses shows it (registry.codex-acp), or its name (codex, Claude Code, opencode, cursor)",
             ),
         ),
         ("model", string()),
