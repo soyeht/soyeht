@@ -55,6 +55,11 @@ raw-window-handle = "0.6"
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 notify-rust.workspace = true
 
+# The layout audit renders the views headless: GPUI's test platform, with the system's own text
+# system (`gpui_platform::current_platform`).
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
 
