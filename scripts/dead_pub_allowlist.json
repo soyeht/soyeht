@@ -11,5 +11,5 @@
   "engine/soyeht-store/src/web.rs::web_session_grants": "Read-back of persisted session grants, used by the store tests to check durability; no production reader.",
   "engine/soyeht-store/src/writing.rs::writing_sidecar_versions": "Read-back of persisted sidecar versions, used by the store tests to check retention; no production reader.",
   "apps/desktop/crates/soyeht-client/src/machines/set.rs::removal_warning": "The window's Remove machine action (contract 22, slice F4) asks it before it removes a paired machine and says the words; the set is built before the window that calls it, and the tests of the set call it.",
-  "apps/desktop/crates/soyeht-client/src/engine.rs::keep_avatar_packages_in": "The tests of the avatar package commands call it first, so that none of them can prune or forget the packages of the profile they run as (contract 22, section 7); a client that keeps its data in another folder uses the same call."
+  "apps/desktop/crates/soyeht-client/src/engine.rs::keep_avatar_packages_in": "No production code calls it: only the integration tests of the avatar package commands (tests/remote_refusals.rs) do, first, so that none of them can prune or forget the packages of the profile they run as (contract 22, section 7). An integration test is outside the crate, so the function has to be pub."
 }

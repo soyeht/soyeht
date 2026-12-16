@@ -97,6 +97,9 @@ struct Shared {
     /// The engine is on another machine (`ssh` or paired): the window's own browser, the avatar
     /// packages of this computer and its signed app are not that engine's (contract 22, section 7).
     remote: bool,
+    /// The connection is `ssh` to a Mac, where the engine runs as the unsigned local program: what
+    /// only the signed app may do is refused for the role, and said so (contract 22, section 3).
+    signed_app_machine: AtomicBool,
     /// The folder of avatar packages these commands work in, when it is not the profile's own:
     /// for a client that keeps its data elsewhere, and for a test, which must never prune or
     /// forget the packages of the profile it runs as.
@@ -295,8 +298,9 @@ impl Engine {
         })
     }
 
-    /// Keeps and prunes avatar packages in `root` and not in the profile's folder. A test of the
-    /// package commands calls it first, so that none of them can reach the profile it runs as.
+    /// Keeps and prunes avatar packages in `root` and not in the profile's folder. Only the
+    /// integration tests of the package commands call it, first, so that none of them can reach
+    /// the profile it runs as; it is `pub` because they are outside the crate.
     pub fn keep_avatar_packages_in(&self, root: std::path::PathBuf) {
         *self
             .shared
@@ -495,7 +499,8 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Shared) {
                     .is_none_or(|event| events.send_blocking(event).is_ok());
                 // What only the signed app of the engine's own machine may do is said as that,
                 // wherever the command would have shown its failure.
-                let signed_app_only = shared.remote && remote::signed_app_only(&command, &error);
+                let signed_app_only = shared.signed_app_machine.load(Ordering::Relaxed)
+                    && remote::signed_app_only(&command, &error);
                 // A file the engine refused as text is told in its pane, not as a problem.
                 released
                     && told

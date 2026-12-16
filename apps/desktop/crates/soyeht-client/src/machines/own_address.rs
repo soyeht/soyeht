@@ -14,6 +14,8 @@ use url::{Host, Url};
 /// What a click on `address` does in a pane of a machine that is not this computer: the words for
 /// where the address is when it is the machine's own, none when it can open here.
 pub fn remote_own_address(address: &str) -> Option<&'static str> {
+    // Text the URL rules reject names no host, so it is no address of the machine's own; nothing
+    // opens it either, so there is no link here to refuse.
     let url = Url::parse(address).ok()?;
     let own = match url.host()? {
         Host::Domain(name) => is_own_name(name),

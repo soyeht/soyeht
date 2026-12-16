@@ -10,7 +10,7 @@ use crate::{
     transport::{self, Link},
     web_host::Host,
 };
-use soyeht_protocol::{EngineCapability, ErrorKind};
+use soyeht_protocol::{EngineCapability, ErrorKind, MachineSystem};
 use std::{
     path::PathBuf,
     sync::{
@@ -177,6 +177,13 @@ fn serve(
         let since = snapshot.cursor;
         shared.asks_for_code.store(
             crate::snapshot::offers(&snapshot.capabilities, EngineCapability::PairingCode),
+            Ordering::Relaxed,
+        );
+        shared.signed_app_machine.store(
+            matches!(target, Target::Ssh { .. })
+                && session
+                    .machine()
+                    .is_some_and(|machine| machine.system == MachineSystem::Macos),
             Ordering::Relaxed,
         );
         events
