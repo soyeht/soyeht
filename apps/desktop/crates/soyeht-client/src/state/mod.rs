@@ -55,9 +55,6 @@ pub struct State {
     pub connection: Connection,
     /// The failure line; set only through [`State::report`], so each one is also logged.
     pub(crate) problem: Option<String>,
-    /// A standing note about this client rather than about a request (it draws on a software
-    /// renderer): a connection, which clears `problem`, leaves it. The person dismisses it.
-    pub notice: Option<String>,
     /// What the weights of an arrangement, and the stage, are measured with, by whether the
     /// project panel of an editor is shown; the window sets it.
     sizing: fn(bool) -> crate::layout::Sizing,
@@ -77,8 +74,8 @@ pub struct State {
     pub(crate) loops: HashMap<String, LoopConfig>,
     /// The tasks of every workspace, in the order they arrived.
     pub(crate) tasks: Vec<Task>,
-    /// The detail of each task the person opened.
-    pub(crate) task_details: HashMap<String, TaskShowResult>,
+    /// The detail of each task the person opened, by workspace and task id.
+    pub(crate) task_details: HashMap<(String, String), TaskShowResult>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
@@ -132,7 +129,6 @@ impl Default for State {
         Self {
             connection: Connection::Connecting,
             problem: None,
-            notice: None,
             sizing: |_| crate::layout::Sizing::default(),
             hidden_panels: HashSet::new(),
             workspaces: Vec::new(),
@@ -324,7 +320,7 @@ impl State {
             }
             // The reason a machine's route ended is the machine's, shown with its name where the
             // machines are listed (contract 22, slice F4); this engine's state is the same.
-            Event::RouteEnded(_) => Vec::new(),
+            Event::RouteEnded(_) | Event::Held(_) => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
                 self.terminal_output(output);

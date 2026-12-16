@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-09
+Last updated: 2026-12-14
 
 This policy covers Soyeht Next: the Mac app, the Windows and Linux app, the iPhone and iPad app,
 the Android app (not yet released) and the engine and command line that run on your computer. Soyeht is
@@ -38,7 +38,8 @@ event names and failure kinds, never the text of a message, the output of a term
 
 **On your iPhone or iPad**, the pairing credential (a private key made on the device, the access
 token the Mac issued, the Mac's public key and its address) is stored in the iOS Keychain, readable
-only while the device is unlocked, and it does not move to another device through a backup or
+once the device has been unlocked after it started (so that the iPhone app can answer the watch while
+the phone is locked, ADR 0177), and it does not move to another device through a backup or
 iCloud Keychain (`apps/shared/Sources/SoyehtClient/CredentialVault.swift`). Appearance settings
 such as the theme and the terminal text size are kept in the app's own preferences. The camera
 reads the pairing QR code on the device; the image is not stored or sent. When you pair, the
@@ -56,9 +57,11 @@ you add a picture on the avatar screen (a file, or on an iPhone or iPad a photo 
 makes it smaller if the engine's limit needs it and sends it to your own computer's engine, which keeps
 it; the device that added it keeps a small copy in its own data folder (`avatar-pictures/`) to draw the
 picture list, and nothing is sent before you choose "Add to library". The
-engine does not send a picture back to a phone: what crosses to a paired phone is the avatar's id and
-name, the settings above and the persona text, over the private connection described below
-(`docs/contracts/19-avatar.md`). The read-aloud switch of a workspace is kept in the preferences of the device that has
+engine does not send your original picture back to a phone. What crosses to a paired phone is the avatar's
+id and name, the settings above and the persona text, and the face the engine built from the picture (a
+package of edited pictures of it, `docs/contracts/19-avatar.md`, section 8), which the phone checks by size
+and checksum and keeps in `avatar-faces/`; all of it over the private connection described below. The
+computer makes that face with models it downloads when you ask (see "The avatar and voice conversations"). The read-aloud switch of a workspace is kept in the preferences of the device that has
 the microphone, the microphone switch is not kept at all, and neither is sent to the engine.
 
 **On Android** (the app is not published yet), the credential is sealed with a key in the Android
@@ -203,6 +206,13 @@ to your computer or to us, never written to a setting and never shown again once
 a provider's error is not shown, because it can echo part of what was sent. A redirect is not
 followed, so a key or a recording never goes to another address. The provider's own terms and privacy policy govern what it does next.
 
+**The face models on your computer (optional).** To build a face the engine needs the ONNX Runtime and two
+face networks on your computer. They are downloaded only after you ask (`soyeht avatar models install`, or a
+client that offers it), the runtime from the Python Package Index (`files.pythonhosted.org`) and the
+networks from the Hugging Face model hub (`huggingface.co`), each checked against its size and checksum
+before it is used. The download shows your computer's IP address to those hosts and nothing else about you;
+the models run on your computer and send nothing (`docs/avatar-build.md`).
+
 **An image provider you add (optional).** To make an avatar's frames (the edited copies of one
 picture of a face) the `soyeht avatar` command asks an image provider. A provider on a computer of
 yours (a ComfyUI server, by default on this computer) receives the picture and the instruction, and
@@ -327,6 +337,12 @@ asks that provider's own usage endpoint, read-only, from your computer: `api.ant
 Z.ai quota API (`api.z.ai`, `open.bigmodel.cn`) when OpenCode is set to use them. A credential is sent only to the provider that issued it, is never
 stored by Soyeht, never appears in a log, and is never sent to us
 (`docs/contracts/10-app-bar-and-usage.md`, section 3).
+
+On macOS, when the agent's own login is missing or the provider refuses it, the engine may instead
+read the session cookie your browsers hold for `claude.ai` or `cursor.com` and send it to that same
+site's usage endpoint, from your computer. It is read at the time of the request, used only for
+that request, and goes nowhere else (`engine/soyeht-engine/src/usage/host.rs`,
+`engine/soyeht-usage/src/sources/claude/web.rs`, `engine/soyeht-usage/src/sources/cursor.rs`).
 
 ### Web panes
 

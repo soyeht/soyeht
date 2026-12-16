@@ -240,7 +240,7 @@ notarization with a banner, and writes to `dist/ad-hoc/` so it cannot be taken f
 `--release` fails unless all three variables are set; `--reuse-build` skips the two compiles of an
 earlier run. The run ends with checks that open nothing: `codesign --verify --deep --strict`, the
 identifier, team and runtime flag of every program, the entitlements (exactly
-`com.apple.security.device.audio-input` on the app, none on a program), `lipo -archs`, the bundle's
+`com.apple.security.device.audio-input` on the app, none on a program except `cs.disable-library-validation` on `soyeht-avatar-build`, ADR 0120), `lipo -archs`, the bundle's
 version, a read-only `hdiutil attach -nobrowse` of the image, and `spctl --assess` of the app and
 the image (an ad-hoc build is rejected there, as it should be). The script's exit status is
 non-zero when any check found a problem.
@@ -442,13 +442,13 @@ through the Unix socket or, on Windows, the loopback endpoint file of contract 0
 first; a harness that is not signed in, or whose command is not installed, is skipped by
 name in `e2e_real_harnesses.py` (Claude's adapter starts `soyeht-mcp` even when signed out,
 Codex's creates no session until it is signed in). That script covers Claude Code, Codex,
-Cursor and OpenCode: a streamed reply, the model, effort and permission selectors, a stopped
+Cursor, OpenCode and Antigravity: a streamed reply, the model, effort and permission selectors, a stopped
 turn, messaging between them through `list_agents` and `message_agent`, one pane switched
 through all of them, and an engine kill during turns. On the
 Mac run it with `SOYEHT_REAL_ACP=1 uv run python scripts/e2e_real_harnesses.py`; from a
 Mac into a VM use `scripts/vmpal_check_real_agents.sh linux|windows "<VM>"` (the VM needs
-Node.js 22 or later and Python 3.10 or later besides the engine prerequisites, and the Cursor
-and OpenCode commands on the account's `PATH`; on Windows they are `.cmd` shims or `.exe`
+Node.js 22 or later and Python 3.10 or later besides the engine prerequisites, and the Cursor,
+OpenCode and Antigravity (`agy`) commands on the account's `PATH`; on Windows they are `.cmd` shims or `.exe`
 files, which the engine resolves by extension).
 
 ## Running the Linux check
@@ -501,11 +501,12 @@ Keep Mesa up to date. Fedora 44 on arm64 with Mesa 26.0.3 and LLVM 22.1.8 (what 
 install holds after its updates) crashes with a segmentation fault inside LLVM, in
 `llvmpipe_update_fs`, while compiling the first shader the window draws, so the window never
 appears. `sudo dnf upgrade mesa-vulkan-drivers` (Mesa 26.2.4) fixes it. `vulkaninfo --summary`
-shows the driver in use. The client prints one line to stderr when it draws on a software
-renderer, naming it and its Mesa version (and shows it in a line under the top bar until the
-person dismisses it, which is remembered), and when no driver can open the window it prints the
-packages above. A client started from a menu has no terminal, so the same lines (and every other
-log line) are also written to `desktop.log`; see "The desktop client's log" below.
+shows the driver in use. The window's chrome says nothing when it draws on a software renderer; the
+client logs one `desktop.software_renderer` line naming it and its Mesa version, for support,
+and Preferences, under Setup, has a Graphics section that says it in a sentence.
+When no driver can open the window it prints the packages above. A client started from a menu
+has no terminal, so that text (and every log line) is also written to `desktop.log`; see "The
+desktop client's log" below.
 
 ## A Linux gate host
 

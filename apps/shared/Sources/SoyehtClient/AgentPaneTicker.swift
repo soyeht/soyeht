@@ -69,6 +69,9 @@ public struct AgentACPTickerSource: AgentTickerSource {
     {
       items.append(AgentTickerItem(id: "title", text: title))
     }
+    // An entry that an earlier one already says is left out.
+    var told = Set<String>()
+    items = items.filter { told.insert($0.text).inserted }
     return AgentTickerSnapshot(items: items, elapsed: elapsed(context))
   }
 
@@ -117,13 +120,56 @@ public struct AgentACPTickerSource: AgentTickerSource {
     return AgentTickerItem(id: "now", text: parts.joined(separator: " · "))
   }
 
+  /// How a kind of tool call is told: under way ("Editing") and done ("Edited").
+  private static func words(_ kind: String?) -> (now: String, done: String)? {
+    switch kind {
+    case "read": ("Reading", "Read")
+    case "edit": ("Editing", "Edited")
+    case "delete": ("Deleting", "Deleted")
+    case "move": ("Moving", "Moved")
+    case "search": ("Searching", "Searched")
+    case "execute": ("Running", "Ran")
+    case "fetch": ("Fetching", "Fetched")
+    default: nil
+    }
+  }
+
+  private static func fileName(_ path: String) -> String {
+    let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/\\"))
+    return trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
+      ?? path
+  }
+
+  /// What the call works on: the file name of its first location, else the title as it is, cut
+  /// to its file name when it is a path (no space, a separator in it).
+  static func subject(_ tool: ToolCall) -> String {
+    if let location = tool.locations.first { return fileName(location.path) }
+    let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let isPath =
+      !title.isEmpty && title.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+      && title.contains(where: { $0 == "/" || $0 == "\\" })
+    return isPath ? fileName(title) : title
+  }
+
+  /// A call of a kind with words is told with them ("✓ Edited calc.py", "Editing calc.py",
+  /// "✕ Editing calc.py failed", "Waiting: Editing calc.py"); any other with its status.
   static func describe(_ tool: ToolCall) -> String {
+    let subject = subject(tool)
+    if let words = words(tool.kind) {
+      switch tool.status {
+      case .completed: return "\u{2713} \(words.done) \(subject)"
+      case .failed: return "\u{2715} \(words.now) \(subject) failed"
+      case .pending: return "Waiting: \(words.now) \(subject)"
+      case .in_progress: return "\(words.now) \(subject)"
+      case .unknown: return subject
+      }
+    }
     switch tool.status {
-    case .pending: "Waiting: \(tool.title)"
-    case .in_progress: "Running \(tool.title)"
-    case .completed: "Done: \(tool.title)"
-    case .failed: "Failed: \(tool.title)"
-    case .unknown: tool.title
+    case .pending: return "Waiting: \(subject)"
+    case .in_progress: return "Running \(subject)"
+    case .completed: return "Done: \(subject)"
+    case .failed: return "Failed: \(subject)"
+    case .unknown: return subject
     }
   }
 }

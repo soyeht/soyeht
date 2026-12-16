@@ -117,7 +117,8 @@ private func turnModel(_ model: FakeModel) -> EndOfTurnProvider {
       client: client, workspaceId: "w", kit: kit, makeAudio: { FakeAudio() },
       cache: AvatarPictureCache(
         root: FileManager.default.temporaryDirectory.appending(
-          path: "voice-setup-\(UUID().uuidString)")))
+          path: "voice-setup-\(UUID().uuidString)")),
+      languages: ["en-US"])
   }
 }
 
