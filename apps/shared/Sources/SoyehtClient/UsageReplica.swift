@@ -139,6 +139,7 @@ extension UsageSource {
     case .codex_account_endpoint: "Codex login (ChatGPT)"
     case .codex_app_server: "Codex app server"
     case .cursor_app_login: "Cursor app login"
+    case .cursor_cli_login: "Cursor CLI login"
     case .cursor_browser_cookies: "cursor.com browser session"
     case .cursor_current_period: "Cursor current period"
     case .opencode_go_allowance: "OpenCode Go allowance"

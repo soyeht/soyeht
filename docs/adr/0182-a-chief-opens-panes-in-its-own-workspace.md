@@ -65,3 +65,47 @@ its two types and a tool.
 
 Closing, moving or arranging panes by a chief, a pane count per kind, and whether a worker may one day
 ask its chief to open a pane for it.
+
+## Amendment 2026-12-14: any harness the person has set up
+
+The first version let a chief start its own harness or one already running, because a mode is ranked
+by what a running agent of its harness announces and a harness nothing runs was refused. The demo
+needs a chief that says "I'll open a Codex pane for the review" and does it, whether or not Codex runs.
+
+Decision:
+
+1. **The harness is any one of the catalogue that is ready.** `harness.list` says it (`setupState`
+   `ready`: the program is found and the last session the engine opened on it reached ready, so it is signed
+   in). A harness that is not installed, asks to sign in, failed its last start or was never started is
+   refused with `harness_unavailable`. A chief does not sign a harness in, and a pane it opens starts no
+   download: the acknowledgement of an unchecked package (ADR 0143) stays the person's.
+   The harness is named by its catalogue id or by a name the catalogue holds for it (`codex`, `Claude Code`), because a model writes the second; a wrong name is refused with the ids to use. The check and the catalogue share one function (`setup_of` in `agents/catalog.rs`), so the two cannot disagree.
+2. **The ceiling is the same, and is held by the pane.** A harness no agent runs cannot be ranked at the
+   request. The request is then not refused for that, and the pane keeps the chief's ceiling
+   (`agents::mode_ceiling`) and is held to it when its session opens: a mode above the chief's is replaced
+   by the most permissive one within it, and a harness with none stops the pane. That mechanism already
+   protects a task's executor, whose harness drops a mode it does not offer. The request is still refused up
+   front whenever a running agent of the harness announces modes and none stays within the ceiling.
+   Task dispatch (contract 03, R24) is unchanged: it still refuses a harness nothing runs.
+3. **The chief reads the catalogue.** `harness.list`, read only, joins the methods of a chief (contract 08,
+   section 2.4), and the MCP server offers it as `list_harnesses`, so the chief names a ready harness and
+   says to the person when the one they want is not. Without it the chief would have to guess an id.
+4. **A stop by the ceiling, and a closed pane, are not a fault of the harness.** The engine recorded any
+   pane that ended `Faulted` as the harness needing a check of its setup, and closing a pane ended it that
+   way. A person who closed their last pane of a harness would have found it `check_setup`, and so
+   unavailable to a chief. A pane closed by a person, and one the ceiling stops, now leave the recorded
+   setup as it was.
+
+The person-visible signals are unchanged: the pane appears by `pane.created` with the chief as its `actor`
+and shows its harness, the log line is `engine.chief_pane_opened` with the mode only, the person can close
+it, and the pane count and the rate of contract 23 apply. Clients need no change.
+
+Why not rank by the person's default mode, or let the chief ask for any mode and trust the harness: a
+harness drops or renames modes, and a default the person set for one harness says nothing of another. The
+ceiling at session open is the only check that sees the mode the harness really runs.
+
+Consequence to know: a rank groups modes that differ, so a chief in a standard mode (Claude `default`
+or `acceptEdits`) can open no other harness, whose modes rank the same at best; the pane would stop. A
+chief in a higher mode (`auto`, or a mode the person gave that approves everything) opens the ready
+harnesses in their modes below it. That is the existing rule of contract 03, not a new one; relaxing it
+would be a decision of its own.

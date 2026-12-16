@@ -72,7 +72,7 @@ func step(_ value: JsonValue) throws -> AvatarBuildStep {
   try heard("generate", 3, 16)
   #expect(replica.faceCaption(for: "a1") == "Making the pictures (3 of 16)")
   try changed(#"{"state": "failed", "failure": "no_face"}"#)
-  #expect(replica.faceCaption(for: "a1").hasPrefix("No face was found in the photo."))
+  #expect(replica.faceCaption(for: "a1").hasPrefix("No face was found in the picture."))
   try changed(#"{"state": "building"}"#)
   #expect(replica.faceCaption(for: "a1") == "Making the face")
   #expect(
