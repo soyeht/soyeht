@@ -216,6 +216,7 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
         &json!({"jsonrpc": "2.0", "id": hello["id"], "result": {
         "engineVersion": "0", "protocolVersion": 1, "connectionId": "c1", "role": "human_device",
         "capabilities": [], "dbId": "db",
+        "machine": {"name": "mac", "system": "macos"},
         "engineProof": STANDARD.encode(engine.signer.sign(&answer).to_bytes())}}),
     );
     while let Some(request) = read(socket) {
@@ -248,6 +249,16 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
                 );
                 // The device's connection closes after the answer.
                 return;
+            }
+            method::PROJECT_TRUST_SET => {
+                // What a paired engine says of a decision it does not give this device.
+                send(
+                    socket,
+                    &json!({"jsonrpc": "2.0", "id": request["id"], "error": {
+                    "code": error_code(&ErrorKind::ForbiddenRole), "message": "This device does not decide that",
+                    "data": {"kind": ErrorKind::ForbiddenRole}}}),
+                );
+                continue;
             }
             _ => continue,
         };

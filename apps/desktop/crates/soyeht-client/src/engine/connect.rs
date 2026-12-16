@@ -179,6 +179,10 @@ fn serve(
             crate::snapshot::offers(&snapshot.capabilities, EngineCapability::PairingCode),
             Ordering::Relaxed,
         );
+        shared.signed_app_machine.store(
+            matches!(target, Target::Ssh { .. }) && session.on_a_mac(),
+            Ordering::Relaxed,
+        );
         events
             .send_blocking(Event::Connected(snapshot))
             .map_err(|_| Error::Disconnected)?;

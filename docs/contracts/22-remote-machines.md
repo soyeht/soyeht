@@ -500,8 +500,9 @@ Where each is proved in the Rust client (`apps/desktop/crates/soyeht-client/test
 `ssh_route.rs` (and the paired route's own hello carries no `web_host`); a web pane command that the
 person gives a remote machine is refused with `machineNoWebPane` before it is sent, and a refusal for
 the role (`forbidden_role`) of a decision that is the signed app's (trusting a folder, pairing or
-revoking a device) is shown as `machineSignedAppOnly`, and any other role refusal keeps the engine's
-words, both in `remote_refusals.rs`; the
+revoking a device) is shown as `machineSignedAppOnly` only when the engine is a Mac reached by `ssh`
+(its welcome names `macos`); a paired machine, a Linux or Windows machine and an engine that names
+no machine keep the engine's words, and so does any other role refusal, all in `remote_refusals.rs`; the
 avatar packages of this computer are kept for the local engine only (`remote_refusals.rs`: a remote
 engine's list of avatars cannot prune them); 2 for an address of the machine's own by
 `own-address.json`; 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
