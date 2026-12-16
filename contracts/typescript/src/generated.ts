@@ -17,9 +17,9 @@ export type PaneState = "starting" | "working" | "idle" | "waiting_for_you" | "c
 
 export type StateSource = "protocol" | "hook" | "osc" | "screen" | "none";
 
-export type SnapshotSection = "workspaces" | "panes" | "tasks" | "requests" | "attention" | "loops" | "devices" | "capabilities" | "streams" | "files" | "writing" | "trust";
+export type SnapshotSection = "workspaces" | "panes" | "tasks" | "requests" | "attention" | "loops" | "devices" | "capabilities" | "streams" | "files" | "writing" | "trust" | "moves" | (string & {});
 
-export type ErrorKind = "not_found" | "invalid_params" | "unauthorized" | "forbidden_role" | "pane_busy" | "task_has_owner" | "transition_refused" | "stale_version" | "idempotency_conflict" | "harness_unavailable" | "needs_login" | "cursor_too_old" | "resync_required" | "slow_consumer" | "protocol_version_unsupported" | "disk_full" | "ptyd_unavailable" | "stale_engine_generation" | "internal_error" | "snapshot_too_large" | "engine_identity_changed" | "stale_attempt" | "dependency_cycle" | "dependency_open" | "rate_limited" | "stale_reference" | "human_took_over" | "web_host_unavailable" | "navigation_refused" | "writing_kind_refused" | "writing_limit_exceeded" | "writing_sidecar_conflict" | "writing_line_not_found" | "writing_scene_not_found" | "writing_section_refused" | "harness_switch_failed" | "attachment_limit_exceeded" | "platform_unsupported" | "git_unavailable" | "file_not_text" | "file_too_large" | "adapter_not_acknowledged" | "workspace_folder_missing" | "push_unavailable" | "ink_unsupported" | "ink_language_unavailable" | "ink_limit_exceeded" | "ink_recognition_failed" | "pairing_code_invalid" | "too_many_open_files" | (string & {});
+export type ErrorKind = "not_found" | "invalid_params" | "unauthorized" | "forbidden_role" | "pane_busy" | "task_has_owner" | "transition_refused" | "stale_version" | "idempotency_conflict" | "harness_unavailable" | "needs_login" | "cursor_too_old" | "resync_required" | "slow_consumer" | "protocol_version_unsupported" | "disk_full" | "ptyd_unavailable" | "stale_engine_generation" | "internal_error" | "snapshot_too_large" | "engine_identity_changed" | "stale_attempt" | "dependency_cycle" | "dependency_open" | "rate_limited" | "stale_reference" | "human_took_over" | "web_host_unavailable" | "navigation_refused" | "writing_kind_refused" | "writing_limit_exceeded" | "writing_sidecar_conflict" | "writing_line_not_found" | "writing_scene_not_found" | "writing_section_refused" | "harness_switch_failed" | "attachment_limit_exceeded" | "platform_unsupported" | "git_unavailable" | "file_not_text" | "file_too_large" | "adapter_not_acknowledged" | "workspace_folder_missing" | "push_unavailable" | "ink_unsupported" | "ink_language_unavailable" | "ink_limit_exceeded" | "ink_recognition_failed" | "pairing_code_invalid" | "too_many_open_files" | "move_refused" | (string & {});
 
 export interface RpcError {
   "code": number;
@@ -31,6 +31,8 @@ export interface ErrorData {
   "kind": ErrorKind;
   "detail"?: string;
   "retryAfterSec"?: number;
+  "moveReason"?: MoveRefusal;
+  "side"?: MoveSide;
 }
 
 export interface Actor {
@@ -110,6 +112,7 @@ export interface Pane {
   "writingKind"?: WritingKind;
   "writingSection"?: WritingSection;
   "terminalHarness"?: TerminalHarness;
+  "move"?: PaneMove;
 }
 
 export interface Device {
@@ -3027,7 +3030,7 @@ export interface EditorReviewRequestedEvent {
 
 export type ClientCapability = "web_host";
 
-export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars";
+export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move";
 
 export type WebInteractionMode = "structured" | "human";
 
@@ -3945,6 +3948,285 @@ export interface AvatarModelsProgressEvent {
   "total": number;
 }
 
+export type MoveHash = string;
+
+export type MoveState = "preparing" | "prepared" | "committing" | "committed" | "released" | "receiving" | "received" | "materializing" | "arrived" | "starting" | "started" | "cancelled" | (string & {});
+
+export type MoveSide = "source" | "target";
+
+export type MoveRefusal = "engine_too_old" | "repository_not_found" | "no_origin" | "base_missing" | "harness_not_installed" | "harness_needs_login" | "folder_not_trusted" | "no_space" | "unsafe_path" | "too_many_moves" | "not_an_agent_pane" | "no_repository" | "detached_head" | "no_commits" | "git_busy" | "conflicts" | "nested_repository" | "submodule_unpushed" | "lfs_unpushed" | "too_large" | "turn_running" | "owns_task" | "has_helpers" | "changed_since_prepare" | "already_moving" | "already_moved" | "lease_running" | (string & {});
+
+export type MoveWarningKind = "folder_shared" | "model_not_offered" | "effort_not_offered" | "mode_not_carried" | "worktree_untrusted" | "branch_in_use" | "lfs_pointers" | (string & {});
+
+export type MoveArtifactKind = "git" | "transcript" | "native" | (string & {});
+
+export type MovePhase = "stopping" | "packing" | "sending" | "unpacking" | "starting" | (string & {});
+
+export type MoveContinuation = "native" | "package" | (string & {});
+
+export interface MovePeer {
+  "engineId": Id;
+  "name": string;
+}
+
+export interface MoveFileList {
+  "names": Array<string>;
+  "count": number;
+}
+
+export interface MoveLeftBehind {
+  "ignored": number;
+  "large": MoveFileList;
+  "secret": MoveFileList;
+}
+
+export interface MoveFinding {
+  "reason": MoveRefusal;
+  "subject"?: string;
+  "size"?: Decimal;
+  "limit"?: Decimal;
+}
+
+export interface MoveWarning {
+  "kind": MoveWarningKind;
+  "subject"?: string;
+  "original"?: string;
+}
+
+export interface MoveSummary {
+  "branch": string;
+  "head": string;
+  "repoKey": string;
+  "origin"?: string;
+  "subfolder"?: string;
+  "changedFiles": number;
+  "newFiles": number;
+  "leftBehind": MoveLeftBehind;
+  "estimatedBytes": Decimal;
+  "harness": Id;
+  "model"?: string;
+  "effort"?: string;
+  "mode"?: string;
+  "turnRunning": boolean;
+  "nativeLikely": boolean;
+}
+
+export interface MoveWorkspace {
+  "workspaceId": Id;
+  "name": string;
+  "folder": string;
+  "trust": ProjectTrust;
+  "harness": HarnessSetupState;
+  "origin"?: string;
+}
+
+export interface MoveArtifact {
+  "kind": MoveArtifactKind;
+  "bytes": Decimal;
+  "sha256": MoveHash;
+  "parts": number;
+  "partHashes": Array<MoveHash>;
+}
+
+export interface MovePaneSpec {
+  "name": string;
+  "harness": Id;
+  "model"?: string;
+  "effort"?: string;
+  "mode"?: string;
+}
+
+export interface MoveManifest {
+  "moveId": Id;
+  "repoKey": string;
+  "origin": string;
+  "branch": string;
+  "head": string;
+  "subfolder"?: string;
+  "artifacts": Array<MoveArtifact>;
+  "pane": MovePaneSpec;
+  "harnessVersion"?: string;
+  "harnessFingerprint"?: string;
+  "leftBehind": MoveLeftBehind;
+  "sourceName": string;
+  "at": string;
+}
+
+export interface MoveMissing {
+  "artifact": MoveArtifactKind;
+  "indexes": Array<number>;
+}
+
+export interface MovePart {
+  "index": number;
+  "bytes": Decimal;
+  "sha256": MoveHash;
+  "data": AttachmentRef;
+}
+
+export interface MoveInfo {
+  "moveId": Id;
+  "side": MoveSide;
+  "state": MoveState;
+  "paneId"?: Id;
+  "workspaceId"?: Id;
+  "peer"?: MovePeer;
+  "reason"?: string;
+  "commitSeq"?: Decimal;
+  "branch"?: string;
+  "continuation"?: MoveContinuation;
+}
+
+export interface PaneMove {
+  "moveId": Id;
+  "state": MoveState;
+  "peer": MovePeer;
+}
+
+export interface MoveCheckParams {
+  "paneId": Id;
+}
+
+export interface MoveCheckResult {
+  "movable": boolean;
+  "refusals": Array<MoveFinding>;
+  "warnings": Array<MoveWarning>;
+  "summary"?: MoveSummary;
+}
+
+export interface MoveTargetCheckParams {
+  "repoKey": string;
+  "origin": string;
+  "harness": Id;
+  "estimatedBytes": Decimal;
+}
+
+export interface MoveTargetCheckResult {
+  "ready": boolean;
+  "refusals": Array<MoveFinding>;
+  "workspaces": Array<MoveWorkspace>;
+  "otherOrigins": Array<MoveWorkspace>;
+}
+
+export interface MovePrepareParams {
+  "paneId": Id;
+  "moveId": Id;
+  "peer": MovePeer;
+  "stopTurn"?: boolean;
+  "idempotencyKey": Id;
+}
+
+export interface MovePrepareResult {
+  "moveId": Id;
+  "state": MoveState;
+}
+
+export interface MovePartGetParams {
+  "moveId": Id;
+  "artifact": MoveArtifactKind;
+  "index": number;
+}
+
+export interface MoveReceiveParams {
+  "moveId": Id;
+  "manifest": MoveManifest;
+  "peer": MovePeer;
+  "workspaceId": Id;
+  "confirmSameRepository"?: boolean;
+  "idempotencyKey": Id;
+}
+
+export interface MoveReceiveResult {
+  "state": MoveState;
+  "missing": Array<MoveMissing>;
+}
+
+export interface MovePartPutParams {
+  "moveId": Id;
+  "artifact": MoveArtifactKind;
+  "index": number;
+  "sha256": MoveHash;
+  "data": AttachmentRef;
+  "idempotencyKey": Id;
+}
+
+export interface MovePartPutResult {
+  "received": number;
+  "missing": Array<MoveMissing>;
+}
+
+export interface MoveMaterializeParams {
+  "moveId": Id;
+  "trustWorktree"?: boolean;
+  "idempotencyKey": Id;
+}
+
+export interface MoveStateResult {
+  "state": MoveState;
+}
+
+export interface MoveCommitParams {
+  "moveId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface MoveStartParams {
+  "moveId": Id;
+  "commitSeq": Decimal;
+  "continue": boolean;
+  "idempotencyKey": Id;
+}
+
+export interface MoveCancelParams {
+  "moveId": Id;
+  "targetCancelled"?: boolean;
+  "force"?: boolean;
+  "idempotencyKey": Id;
+}
+
+export interface MoveWorktreeCleanParams {
+  "moveId": Id;
+  "idempotencyKey": Id;
+}
+
+export interface MoveWorktreeCleanResult {
+  "cleaned": boolean;
+  "reason"?: string;
+}
+
+export interface MoveStatusParams {
+  "moveId"?: Id;
+}
+
+export interface MoveStatusResult {
+  "moves": Array<MoveInfo>;
+}
+
+export interface MoveUpdatedEvent {
+  "eventId": Decimal;
+  "at": string;
+  "actor"?: Actor;
+  "moveId": Id;
+  "side": MoveSide;
+  "state": MoveState;
+  "paneId"?: Id;
+  "workspaceId"?: Id;
+  "peer"?: MovePeer;
+  "reason"?: string;
+  "manifest"?: MoveManifest;
+  "warnings"?: Array<MoveWarning>;
+  "continuation"?: MoveContinuation;
+  "commitSeq"?: Decimal;
+  "branch"?: string;
+}
+
+export interface MoveProgressEvent {
+  "moveId": Id;
+  "phase": MovePhase;
+  "done": number;
+  "total": number;
+}
+
 export interface Methods {
   "hello": { params: HelloParams; result: Welcome };
   "state.snapshot": { params: StateSnapshotParams; result: StateSnapshotResult };
@@ -4113,6 +4395,18 @@ export interface Methods {
   "avatar.package.read": { params: AvatarPackageReadParams; result: AvatarPackageReadResult };
   "avatar.models.status": { params: AvatarModelsStatusParams; result: AvatarModelsStatus };
   "avatar.models.install": { params: AvatarModelsInstallParams; result: AvatarModelsStatus };
+  "move.check": { params: MoveCheckParams; result: MoveCheckResult };
+  "move.target.check": { params: MoveTargetCheckParams; result: MoveTargetCheckResult };
+  "move.prepare": { params: MovePrepareParams; result: MovePrepareResult };
+  "move.part.get": { params: MovePartGetParams; result: MovePart };
+  "move.receive": { params: MoveReceiveParams; result: MoveReceiveResult };
+  "move.part.put": { params: MovePartPutParams; result: MovePartPutResult };
+  "move.materialize": { params: MoveMaterializeParams; result: MoveStateResult };
+  "move.commit": { params: MoveCommitParams; result: MoveStateResult };
+  "move.start": { params: MoveStartParams; result: MoveStateResult };
+  "move.cancel": { params: MoveCancelParams; result: MoveStateResult };
+  "move.worktree.clean": { params: MoveWorktreeCleanParams; result: MoveWorktreeCleanResult };
+  "move.status": { params: MoveStatusParams; result: MoveStatusResult };
   "avatar.frames.generate": { params: AvatarFramesGenerateParams; result: AvatarBuildResult };
 }
 
@@ -4198,6 +4492,8 @@ export interface Events {
   "avatar.build.progress": AvatarBuildProgressEvent;
   "avatar.models.changed": AvatarModelsStatus;
   "avatar.models.progress": AvatarModelsProgressEvent;
+  "move.updated": MoveUpdatedEvent;
+  "move.progress": MoveProgressEvent;
 }
 export type EventName = keyof Events;
 export interface EventDescriptor {
@@ -4286,4 +4582,6 @@ export const eventRegistry = {
   "avatar.build.progress": { paramsType: "AvatarBuildProgressEvent", durable: false },
   "avatar.models.changed": { paramsType: "AvatarModelsStatus", durable: false },
   "avatar.models.progress": { paramsType: "AvatarModelsProgressEvent", durable: false },
+  "move.updated": { paramsType: "MoveUpdatedEvent", durable: true },
+  "move.progress": { paramsType: "MoveProgressEvent", durable: false },
 } as const satisfies Record<EventName, EventDescriptor>;
