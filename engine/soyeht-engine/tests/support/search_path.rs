@@ -40,6 +40,12 @@ impl Rig {
             }
         }
         rig.login_shell = Some(shell_directory.join("bash"));
+        // Its own home: an entry also searches the folders the vendors' installers use under the
+        // home (`~/.local/bin`), where this machine may have a real program of the same name.
+        let home = rig.path.join("home");
+        fs::create_dir(&home).unwrap();
+        rig.environment
+            .push(("HOME".to_owned(), home.display().to_string()));
         rig.start();
         rig
     }

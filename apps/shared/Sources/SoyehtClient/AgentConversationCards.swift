@@ -284,7 +284,7 @@ struct AgentWebElementAttachmentCard: View {
 
   private func field(_ label: String, _ value: String, color: Color? = nil) -> some View {
     HStack(alignment: .top, spacing: PaneInteriorMetrics.rowSpacing) {
-      Text(label).font(style.captionFont).foregroundStyle(style.muted)
+      Text(label).font(style.captionFont).foregroundStyle(style.secondary)
         .frame(width: AgentAttachmentMetrics.labelWidth, alignment: .leading)
       Text(value).font(style.monoSmallFont).foregroundStyle(color ?? style.ink).lineLimit(2)
         .textSelection(.enabled)

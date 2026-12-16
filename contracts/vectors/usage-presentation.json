@@ -191,8 +191,29 @@
       "percentage": "—",
       "band": null,
       "emphasis": "none",
-      "unavailableMessage": "Access to the Claude login was declined.",
+      "unavailableMessage": "Soyeht is not allowed to read your Claude sign-in.",
       "staleHint": null
+    },
+    {
+      "name": "a last known reading whose browser session the system refused says so, not sign in",
+      "reading": {
+        "provider": "cursor",
+        "state": "stale",
+        "source": "cursor_browser_cookies",
+        "fetchedAt": "2026-10-11T09:00:00Z",
+        "primary": {
+          "used": 0.4,
+          "resetsAt": "2026-10-20T00:00:00Z",
+          "label": "Billing cycle"
+        },
+        "unavailableReason": "no_access"
+      },
+      "window": "Billing cycle",
+      "percentage": "40%",
+      "band": "success",
+      "emphasis": "lastKnown",
+      "unavailableMessage": "Soyeht is not allowed to read your Cursor sign-in.",
+      "staleHint": "Latest refresh: Soyeht is not allowed to read your Cursor sign-in."
     },
     {
       "name": "unavailable because the tool is missing",
@@ -546,6 +567,10 @@
     [
       "cursor_app_login",
       "Cursor app login"
+    ],
+    [
+      "cursor_cli_login",
+      "Cursor CLI login"
     ],
     [
       "cursor_browser_cookies",

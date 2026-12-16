@@ -130,6 +130,7 @@ impl Core {
             "toHarness":checkpoint.to_harness,"newSessionId":session_id,"markerSeq":marker_seq,
         });
         let mut changes = Changes {
+            events: super::queue_released(pane, &checkpoint, &mut candidate.state),
             completed_user: Some(Completion {
                 user: checkpoint.user,
                 result: Ok(result.clone()),
@@ -204,19 +205,26 @@ impl Core {
         Ok(())
     }
 
+    /// The package takes in the messages that wait, so the new session answers them. Messages an
+    /// interruption was holding stay queued and paused: the person chose to hold them, and a switch
+    /// does not release that choice.
     fn continuation_package(
         &self,
         pane: &str,
         state: &State,
         next_name: &str,
     ) -> Result<Option<(String, Vec<String>)>> {
+        let held = state
+            .harness_switch
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.previous_queue_paused);
         super::super::handover::package(
             &self.store,
             pane,
             &self.pane(pane)?.stored.pane.cwd,
             state,
             next_name,
-            true,
+            !held,
         )
     }
 
@@ -231,7 +239,7 @@ impl Core {
             state.harness_switch.take(),
             "Failed harness switch has no checkpoint",
         )?;
-        state.queue_paused = checkpoint.previous_queue_paused;
+        let released = super::queue_released(pane, &checkpoint, &mut state);
         let mut saved = self.pane(pane)?.stored.clone();
         saved.pane.state = if state.active.is_some() {
             PaneState::Working
@@ -253,6 +261,7 @@ impl Core {
             true,
         )?;
         let mut changes = Changes {
+            events: released,
             completed_user: Some(Completion {
                 user: checkpoint.user,
                 result: Err(errors::wire(errors::harness_switch_failed(reason))),

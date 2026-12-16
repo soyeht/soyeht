@@ -112,7 +112,7 @@ private struct SlashCompletionList: ViewModifier {
       Text("/" + suggestion.name).font(style.bodyFont.weight(.semibold))
         .foregroundStyle(style.ink)
       if let hint = suggestion.hint {
-        Text(hint).font(style.captionFont).foregroundStyle(style.muted)
+        Text(hint).font(style.captionFont).foregroundStyle(style.secondary)
       }
       Text(suggestion.detail).font(style.captionFont).foregroundStyle(style.secondary)
         .lineLimit(1)

@@ -5,6 +5,11 @@
 //!
 //! Safari is not read: its cookie file needs Full Disk Access, which macOS grants only in System
 //! Settings, never through a prompt.
+//!
+//! macOS keeps a program that no app is responsible for, such as the engine started as a launch
+//! agent (ADR 0114), out of other apps' data: listing a browser's profiles fails with a
+//! permission error, and no prompt is shown. That is reported as `denied` (the reading's
+//! `no_access`), never as a browser that is not there, which would read as "sign in".
 
 use super::process;
 use soyeht_usage::foreign_db;
@@ -58,7 +63,7 @@ pub(super) fn cookies(home: &Path, domain: &str) -> CookieRead {
     let support = home.join("Library/Application Support");
     let mut found = CookieRead::default();
     for browser in &CHROMIUM {
-        let databases = profiles(&support.join(browser.root), |profile| {
+        let databases = profiles(&support.join(browser.root), &mut found, |profile| {
             [profile.join("Cookies"), profile.join("Network/Cookies")]
         });
         let mut key = None;
@@ -92,7 +97,7 @@ pub(super) fn cookies(home: &Path, domain: &str) -> CookieRead {
             }
         }
     }
-    let firefox = profiles(&support.join("Firefox/Profiles"), |profile| {
+    let firefox = profiles(&support.join("Firefox/Profiles"), &mut found, |profile| {
         [profile.join("cookies.sqlite"), PathBuf::new()]
     });
     for database in firefox {
@@ -104,10 +109,19 @@ pub(super) fn cookies(home: &Path, domain: &str) -> CookieRead {
     found
 }
 
-/// Existing cookie databases in each profile directory under `root`.
-fn profiles(root: &Path, candidates: impl Fn(&Path) -> [PathBuf; 2]) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return Vec::new();
+/// Existing cookie databases in each profile directory under `root`. A `root` the system does
+/// not let this program list marks `found` as denied.
+fn profiles(
+    root: &Path,
+    found: &mut CookieRead,
+    candidates: impl Fn(&Path) -> [PathBuf; 2],
+) -> Vec<PathBuf> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) => {
+            found.denied |= error.kind() == std::io::ErrorKind::PermissionDenied;
+            return Vec::new();
+        }
     };
     let mut directories: Vec<PathBuf> = entries
         .filter_map(Result::ok)
@@ -282,5 +296,27 @@ mod tests {
             Some("session-value")
         );
         assert_eq!(decrypt(&key, b"v11abc", 0), None);
+    }
+
+    #[test]
+    fn a_browser_folder_the_system_refuses_is_denied_and_a_missing_one_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("soyeht-browser-{}", uuid::Uuid::new_v4()));
+        let support = home.join("Library/Application Support");
+        std::fs::create_dir_all(&support).unwrap();
+        // Nothing installed: no browser, nothing refused, and no keychain item is asked for.
+        assert_eq!(cookies(&home, "cursor.com"), CookieRead::default());
+
+        let chrome = support.join("Google/Chrome");
+        std::fs::create_dir_all(chrome.join("Default")).unwrap();
+        std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let read = cookies(&home, "cursor.com");
+        std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(read.jars.is_empty());
+        assert!(
+            read.denied,
+            "a folder the system will not list is not an absent browser"
+        );
     }
 }
