@@ -7,6 +7,7 @@ from pathlib import Path
 
 from design_tokens import (
     ANDROID_SECTIONS,
+    DEFAULT_PALETTE,
     DESKTOP_SECTION,
     FALLBACKS,
     KOTLIN_OUTPUT,
@@ -260,6 +261,27 @@ class TokenGenerationTests(unittest.TestCase):
         swift = render_tokens(tokens())[SWIFT_OUTPUT]
         for number, line in enumerate(swift.splitlines()[1:], start=2):
             self.assertLessEqual(len(line), 100, f"line {number}")
+
+    def test_every_client_seeds_the_palette_the_file_names(self):
+        """The default is named once, not first: the order and the names of the themes stay as they are."""
+        document = tokens()
+        outputs = render_tokens(document)
+        self.assertEqual(document[DEFAULT_PALETTE], "sunriseGold")
+        self.assertNotEqual(next(iter(document["palettes"])), document[DEFAULT_PALETTE])
+        self.assertIn("seededDefault = TerminalColorTheme.neoSunriseGold\n", outputs[SWIFT_OUTPUT])
+        self.assertIn("pub const DEFAULT: Self = Self::NeoSunriseGold;", outputs[RUST_OUTPUT])
+        self.assertIn("val seededDefault: Palette = sunriseGold\n", outputs[KOTLIN_OUTPUT])
+        again = render_tokens({**document, DEFAULT_PALETTE: "deepHarbor"})
+        self.assertIn("TerminalColorTheme.neoDeepHarbor\n", again[SWIFT_OUTPUT])
+        self.assertIn("Self::NeoDeepHarbor;", again[RUST_OUTPUT])
+        self.assertIn("val seededDefault: Palette = deepHarbor\n", again[KOTLIN_OUTPUT])
+
+    def test_the_default_must_name_a_palette(self):
+        for value in ("nowhere", "", None):
+            missing = copy.deepcopy(tokens())
+            missing[DEFAULT_PALETTE] = value
+            with self.assertRaises(ValueError):
+                validate_tokens(missing)
 
     def test_the_desktop_section_must_come_last(self):
         document = tokens()

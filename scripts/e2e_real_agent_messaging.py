@@ -275,7 +275,7 @@ def print_transcripts(run, key=None):
 
 def run_real(binaries, pair, models, modes):
     with tempfile.TemporaryDirectory(prefix="soyeht-real-messaging-") as directory:
-        services = Services(binaries)
+        services = Services(binaries, home=Path.home())
         run = None
         try:
             adapters = register_adapters(services, pair, Path(directory))
