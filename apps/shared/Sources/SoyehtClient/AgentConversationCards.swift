@@ -16,12 +16,15 @@ struct AgentTranscriptRow: View, Equatable {
   let message: TranscriptMessage
   let revision: UInt64
   let workspaceId: String
+  /// The folder of the pane's workspace, which a tool row's paths are shown relative to.
+  let workspaceRoot: String?
   let style: AgentConversationStyle
   @State private var showsThought = false
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.message.localId == rhs.message.localId && lhs.revision == rhs.revision
-      && lhs.workspaceId == rhs.workspaceId && lhs.style == rhs.style
+      && lhs.workspaceId == rhs.workspaceId && lhs.workspaceRoot == rhs.workspaceRoot
+      && lhs.style == rhs.style
   }
 
   var body: some View {
@@ -45,7 +48,8 @@ struct AgentTranscriptRow: View, Equatable {
         }.foregroundStyle(style.secondary)
       case .tool:
         if let tool = message.tool {
-          AgentToolRow(tool: tool, workspaceId: workspaceId, style: style)
+          AgentToolRow(
+            tool: tool, workspaceId: workspaceId, workspaceRoot: workspaceRoot, style: style)
         }
       case .terminal:
         if let output = message.terminal {
@@ -108,28 +112,28 @@ struct AgentTranscriptRow: View, Equatable {
   }
 }
 
-/// A tool call as a plain row: kind, title and paths in mono, status at the trailing edge.
+/// A tool call as a plain row: kind, title and paths in mono, status at the trailing edge. A path
+/// shows once, relative to the workspace (`ToolRowText`).
 private struct AgentToolRow: View {
   let tool: ToolCall
   let workspaceId: String
+  let workspaceRoot: String?
   let style: AgentConversationStyle
 
   var body: some View {
+    let text = ToolRowText(tool: tool, root: workspaceRoot)
     HStack(alignment: .firstTextBaseline, spacing: PaneInteriorMetrics.rowSpacing) {
       VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
         HStack(alignment: .firstTextBaseline, spacing: PaneInteriorMetrics.rowSpacing) {
           if let kind = tool.kind, !kind.isEmpty {
             Text(kind.capitalized).font(style.monoFont.weight(.bold)).foregroundStyle(style.ink)
           }
-          Text(tool.title).font(style.monoFont).foregroundStyle(style.secondary)
+          Text(text.title).font(style.monoFont).foregroundStyle(style.secondary)
             .lineLimit(2)
         }
-        ForEach(Array(tool.locations.enumerated()), id: \.offset) { _, location in
-          FilePathText(
-            location.line.map { "\(location.path):\(UInt64($0) + 1)" } ?? location.path,
-            workspaceId: workspaceId
-          )
-          .font(style.monoSmallFont).foregroundStyle(style.secondary).textSelection(.enabled)
+        ForEach(Array(text.locations.enumerated()), id: \.offset) { _, location in
+          FilePathText(location, workspaceId: workspaceId)
+            .font(style.monoSmallFont).foregroundStyle(style.secondary).textSelection(.enabled)
         }
       }
       Spacer(minLength: PaneInteriorMetrics.compactSpacing)
