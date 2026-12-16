@@ -35,7 +35,7 @@ struct DictationVocabularyView: View {
       .padding(PaneInteriorMetrics.cardPadding)
       .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.wellRadius))
       if let notice {
-        Text(notice).font(style.captionFont).foregroundStyle(style.muted)
+        Text(notice).font(style.captionFont).foregroundStyle(style.secondary)
       }
       ForEach(store.phrases, id: \.self) { phrase in
         HStack {

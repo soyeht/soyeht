@@ -80,6 +80,9 @@ public final class AgentPaneStore {
   /// whether or not a header is drawn: a header drawn again (its tab was closed and opened) reads
   /// it instead of counting from zero.
   @ObservationIgnored private var turnClocks: [String: AgentTurnClock] = [:]
+  /// What the person has not seen of each pane's last turn (contract 24, section 2). It outlives a
+  /// pane's model, as a reconnect drops the models and not what the person has not read.
+  @ObservationIgnored private var unseen: [String: UnseenTurnOutcome] = [:]
   /// Told when a pane's requests change or a pane appears or goes: the attention summary reads them.
   @ObservationIgnored var attentionChanged: (@MainActor () -> Void)?
 
@@ -97,6 +100,7 @@ public final class AgentPaneStore {
     stale.remove(paneId)
     reading.remove(paneId)
     turnClocks.removeValue(forKey: paneId)
+    unseen.removeValue(forKey: paneId)
   }
 
   func turnClock(_ paneId: String) -> AgentTurnClock { turnClocks[paneId] ?? AgentTurnClock() }
@@ -106,6 +110,22 @@ public final class AgentPaneStore {
     var clock = turnClock(pane.paneId)
     clock.observe(activePromptId: pane.agent?.activePromptId, now: .now)
     turnClocks[pane.paneId] = clock
+    if pane.state.isTurnRunning { clearUnseen(pane.paneId) }
+  }
+
+  func unseenOutcome(of paneId: String) -> UnseenTurnOutcome? { unseen[paneId] }
+
+  /// A turn ended: the person has not seen it unless a view shows the pane.
+  func noteTurnEnded(_ paneId: String, stopReason: TurnStopReason) {
+    let next = isShown(paneId) ? nil : NeedsYouPolicy.unseen(after: stopReason)
+    guard unseen[paneId] != next else { return }
+    unseen[paneId] = next
+    attentionChanged?()
+  }
+
+  private func clearUnseen(_ paneId: String) {
+    guard unseen.removeValue(forKey: paneId) != nil else { return }
+    attentionChanged?()
   }
 
   /// A page is asked for: if it arrives, it covers what made the pane stale until now.
@@ -131,6 +151,7 @@ public final class AgentPaneStore {
     }
     let now = isShown(paneId)
     if let scroll = models[paneId]?.view.scroll { scroll.isShown = now }
+    if now { clearUnseen(paneId) }
     return now != was
   }
 

@@ -3,7 +3,7 @@
     "core_impl_files": 101,
     "core_open_fields": 42,
     "engine_client_extension_files": 44,
-    "workbench_impl_files": 77
+    "workbench_impl_files": 76
   },
   "duplication": {
     "android": {
@@ -19,8 +19,8 @@
       "duplicated_lines": 0
     },
     "desktop_views": {
-      "clones": 110,
-      "duplicated_lines": 500
+      "clones": 106,
+      "duplicated_lines": 484
     },
     "dictation": {
       "clones": 0,
@@ -28,7 +28,7 @@
     },
     "engine": {
       "clones": 262,
-      "duplicated_lines": 1972
+      "duplicated_lines": 1968
     },
     "ios": {
       "clones": 4,

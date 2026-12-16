@@ -117,25 +117,41 @@ private func addition(_ item: JsonValue) throws -> (leaf: PaneLayoutLeaf, axis: 
   }
 }
 
-@Test func panesSitWhereTheVectorSaysAtTheMinimumWidth() throws {
+/// The panes of the cases of `section` laid out at the least room their tree needs along `axis`
+/// (as wide, or as tall, as the tree's minimum, with all the room across), checked against the
+/// case's `spans`: [start, extent] of each pane along that axis.
+private func expectSpans(of section: String, along axis: PaneLayoutAxis) throws {
   let all = try vector()
-  let policy = try sizing(all)
-  for item in ContractVector.cases(all, "paneSpans") {
+  for item in ContractVector.cases(all, section) {
     let name = item["name"].string ?? ""
     let node = try tree(item["tree"])
+    let policy = try sizing(all, floors: item["floors"])
     let minimum = try PaneLayoutMinimumSize.require(
       for: node, floors: policy.floors, gaps: policy.gaps)
-    let rects = try PaneLayoutGeometry.layout(
-      tree: node, viewport: PaneLayoutSize(width: minimum.width, height: 5000), sizing: policy
-    ).paneRects
+    let viewport =
+      axis == .horizontal
+      ? PaneLayoutSize(width: minimum.width, height: 5000)
+      : PaneLayoutSize(width: 5000, height: minimum.height)
+    let rects = try PaneLayoutGeometry.layout(tree: node, viewport: viewport, sizing: policy)
+      .paneRects
     guard case .object(let spans) = item["spans"] else { continue }
     for (id, span) in spans {
       let rect = try #require(rects[id], "\(name): \(id)")
-      #expect(rect.origin.x == span.array?[0].double, "\(name): \(id)")
-      #expect(rect.size.width == span.array?[1].double, "\(name): \(id)")
+      let (start, extent) =
+        axis == .horizontal ? (rect.origin.x, rect.size.width) : (rect.origin.y, rect.size.height)
+      #expect(start == span.array?[0].double, "\(name): \(id)")
+      #expect(extent == span.array?[1].double, "\(name): \(id)")
     }
     #expect(rects["gone"] == nil)
   }
+}
+
+@Test func panesSitWhereTheVectorSaysAtTheMinimumWidth() throws {
+  try expectSpans(of: "paneSpans", along: .horizontal)
+}
+
+@Test func panesStackedInAColumnAreAGapApartAsTheVectorSays() throws {
+  try expectSpans(of: "columnSpans", along: .vertical)
 }
 
 @Test func panesTheTreeDoesNotListAreArrangedAsTheVectorSays() throws {
