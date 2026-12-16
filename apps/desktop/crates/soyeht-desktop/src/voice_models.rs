@@ -238,7 +238,7 @@ impl VoiceModels {
     }
 
     /// Looks at the disk now, on the caller's thread: what a frame that is read in a test needs.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "dev-tools"))]
     pub(crate) fn look_now(&self) {
         self.look();
     }
