@@ -1,7 +1,7 @@
 use soyeht_protocol::{frame::Frame, limits};
 use std::sync::OnceLock;
 use std::sync::{
-    Arc,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
 };
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -9,9 +9,11 @@ use tokio::sync::{Notify, mpsc, oneshot};
 struct Budget {
     used: AtomicUsize,
     close_reason: AtomicU8,
-    /// A close that waits for the answer of the request being served: the connection closes after
-    /// that answer is written and not before (`Outbox::close_after_answer`). Zero when none waits.
-    close_after_answer: AtomicU8,
+    /// A close that waits for the answer of one method's request: the connection closes after the
+    /// answer to that method is written and not before (`Outbox::close_after_answer`). The method
+    /// is there so that the answer of another request, one that runs at the same time, does not
+    /// take it.
+    close_after_answer: Mutex<Option<(CloseReason, &'static str)>>,
     wake: Notify,
     /// What a replay waits for: the level the queue must fall to, `NOT_WAITING` when none does.
     /// See [`Outbox::has_room_or_wake`].
@@ -160,7 +162,7 @@ pub fn channel() -> (Outbox, Receiver) {
     let budget = Arc::new(Budget {
         used: AtomicUsize::new(0),
         close_reason: AtomicU8::new(0),
-        close_after_answer: AtomicU8::new(0),
+        close_after_answer: Mutex::new(None),
         wake: Notify::new(),
         room: AtomicUsize::new(NOT_WAITING),
         room_waker: OnceLock::new(),
@@ -194,14 +196,35 @@ impl Outbox {
         );
         self.budget.wake.notify_one();
     }
-    /// Closes the connection with `reason` right after the answer of the request being served is
-    /// written, so the one who asked reads the answer before the close. [`Outbox::send_answer`]
-    /// takes it; a close that cannot wait for an answer is [`Outbox::close`].
-    pub fn close_after_answer(&self, reason: CloseReason) {
-        self.budget
+    /// Closes the connection with `reason` right after the answer to a request of `method` is
+    /// written, so the one who asked reads the answer before the close. The answer functions
+    /// ([`Outbox::send_answer`] and the others that take a method) take it, and only for that
+    /// method: another request's answer, written first, leaves it armed. A close that cannot wait
+    /// for an answer is [`Outbox::close`].
+    pub fn close_after_answer(&self, reason: CloseReason, method: &'static str) {
+        *self
+            .budget
             .close_after_answer
-            .store(reason as u8, Ordering::Release);
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((reason, method));
     }
+
+    /// The close that waits for the answer to `method`, taken: it closes after that answer only.
+    fn take_close_for(&self, method: &str) -> Option<CloseReason> {
+        let mut armed = self
+            .budget
+            .close_after_answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match *armed {
+            Some((reason, waits_for)) if waits_for == method => {
+                *armed = None;
+                Some(reason)
+            }
+            _ => None,
+        }
+    }
+
     /// The bytes waiting for the writer.
     #[cfg(test)]
     pub fn queued(&self) -> usize {
@@ -235,12 +258,18 @@ impl Outbox {
         self.enqueue(frame, control)
     }
 
-    /// The answer of a request: like [`Outbox::send`], and the last frame of the connection when a
-    /// close waits for it (`close_after_answer`).
-    pub fn send_answer(&self, frame: Frame) -> bool {
-        let closes =
-            CloseReason::from_byte(self.budget.close_after_answer.swap(0, Ordering::AcqRel));
+    /// The answer of a request of `method`: like [`Outbox::send`], and the last frame of the
+    /// connection when a close waits for the answer to that method (`close_after_answer`).
+    pub fn send_answer(&self, frame: Frame, method: &str) -> bool {
+        let closes = self.take_close_for(method);
         self.enqueue_with_current(frame, true, None, closes)
+    }
+
+    /// [`Outbox::send_answer`] for the answer that follows the bytes of an attachment in the
+    /// terminal queue.
+    pub fn send_ordered_answer(&self, frame: Frame, method: &str) -> bool {
+        let closes = self.take_close_for(method);
+        self.enqueue_with_current(frame, false, None, closes)
     }
 
     /// Replay completion must follow its bytes in the terminal queue.
@@ -383,6 +412,7 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_protocol::method;
 
     #[tokio::test]
     async fn replaced_stream_invalidates_queued_bytes_and_completion() {
@@ -410,14 +440,28 @@ mod tests {
     #[tokio::test]
     async fn the_answer_a_close_waits_for_is_the_last_frame_written_and_only_that_one() {
         let (outbox, mut receiver) = channel();
-        outbox.close_after_answer(CloseReason::DeviceRevoked);
+        outbox.close_after_answer(CloseReason::DeviceRevoked, method::DEVICE_REVOKE);
         assert!(!outbox.is_closed());
-        assert!(outbox.send_answer(Frame::Json(b"{}".to_vec())));
-        assert!(outbox.send_answer(Frame::Json(b"{}".to_vec())));
+        // The answer of a request that ran at the same time and finished first is not the one the
+        // close waits for.
+        assert!(outbox.send_answer(Frame::Json(b"{}".to_vec()), method::STATE_SNAPSHOT));
+        assert!(outbox.send_answer(Frame::Json(b"{}".to_vec()), method::DEVICE_REVOKE));
+        assert!(outbox.send_answer(Frame::Json(b"{}".to_vec()), method::DEVICE_REVOKE));
+        let other = receiver.next().await.unwrap().unwrap();
+        assert_eq!(other.closes_connection(), None);
         let first = receiver.next().await.unwrap().unwrap();
         assert_eq!(first.closes_connection(), Some(CloseReason::DeviceRevoked));
         let second = receiver.next().await.unwrap().unwrap();
         assert_eq!(second.closes_connection(), None);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_follows_an_attachment_takes_the_close_too() {
+        let (outbox, mut receiver) = channel();
+        outbox.close_after_answer(CloseReason::DeviceRevoked, method::DEVICE_REVOKE);
+        assert!(outbox.send_ordered_answer(Frame::Json(b"{}".to_vec()), method::DEVICE_REVOKE));
+        let answer = receiver.next().await.unwrap().unwrap();
+        assert_eq!(answer.closes_connection(), Some(CloseReason::DeviceRevoked));
     }
 
     #[tokio::test]
