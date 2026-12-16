@@ -232,12 +232,7 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
                     Revoke::ClosesFirst | Revoke::ClosesFirstAndGoesAway => return,
                     Revoke::Fails => {
                         engine.revoked.store(false, Ordering::Release);
-                        send(
-                            socket,
-                            &json!({"jsonrpc": "2.0", "id": request["id"], "error": {
-                            "code": error_code(&ErrorKind::InternalError), "message": "No",
-                            "data": {"kind": ErrorKind::InternalError}}}),
-                        );
+                        refuse(socket, &request, &ErrorKind::InternalError, "No");
                         continue;
                     }
                     Revoke::AnswersThenCloses => {}
@@ -252,11 +247,11 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
             }
             method::PROJECT_TRUST_SET => {
                 // What a paired engine says of a decision it does not give this device.
-                send(
+                refuse(
                     socket,
-                    &json!({"jsonrpc": "2.0", "id": request["id"], "error": {
-                    "code": error_code(&ErrorKind::ForbiddenRole), "message": "This device does not decide that",
-                    "data": {"kind": ErrorKind::ForbiddenRole}}}),
+                    &request,
+                    &ErrorKind::ForbiddenRole,
+                    "This device does not decide that",
                 );
                 continue;
             }
@@ -267,6 +262,15 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
             &json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
         );
     }
+}
+
+/// Answers `request` with an error of `kind`.
+fn refuse(socket: &mut Socket, request: &Value, kind: &ErrorKind, message: &str) {
+    send(
+        socket,
+        &json!({"jsonrpc": "2.0", "id": request["id"], "error": {
+        "code": error_code(kind), "message": message, "data": {"kind": kind}}}),
+    );
 }
 
 /// The nonce of the device's `hello`, once its proof is checked: the bytes of `device_auth`, signed
