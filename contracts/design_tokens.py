@@ -5,6 +5,7 @@ fonts) are defined once in the JSON. The Mac client and the desktop client consu
 generated forms and keep no copy of their own.
 """
 
+import copy
 import json
 import re
 import subprocess
@@ -23,6 +24,7 @@ COLOR_ROLES = (
     "face",
     "hover",
     "well",
+    "window",
     "ink",
     "secondary",
     "muted",
@@ -32,7 +34,13 @@ COLOR_ROLES = (
     "shadowLight",
     "wellShadow",
     "wellRim",
+    "track",
 )
+# Roles that take the value of another role of the same palette unless the palette spells its own
+# (ADR 0189): `window` is the ground of the window and its chrome, the figure-ground step under the
+# panes (`face`) that a flat well inside a pane (`canvas`) does not give; `track` is the groove of a
+# gauge or a segmented control that sits on the window, where `well` would vanish.
+DERIVED_ROLES = {"window": "well", "track": "shadowLight"}
 # Optional roles of a palette: a missing syntaxType or diffAdded falls back to an ANSI slot,
 # exactly as `SoyehtThemePalette.make` does.
 FALLBACKS = {"syntaxType": 13, "diffAdded": 10}
@@ -41,6 +49,9 @@ FALLBACKS = {"syntaxType": 13, "diffAdded": 10}
 # which is a lighter step there and never an alpha.
 EINK_ROLES = ("border", "dim")
 EINK_PALETTE = "einkPalette"
+# The palette every client seeds an unset theme preference with: the name of one of `palettes`,
+# whatever its place in that list, so that the order of the themes and their names stay as they are.
+DEFAULT_PALETTE = "defaultPalette"
 PALETTE_KEYS = set(COLOR_ROLES) | {
     "displayName",
     "wellLip",
@@ -95,6 +106,8 @@ def validate_palette(name, palette, extra=()):
     if not isinstance(palette.get("displayName"), str) or not palette["displayName"]:
         raise ValueError(f"palette {name}: displayName is required")
     for role in (*COLOR_ROLES, "selection", "presentationLetterbox"):
+        if role in DERIVED_ROLES and role not in palette:
+            continue
         _hex(palette.get(role), f"palette {name} {role}")
     if "wellLip" not in palette:
         raise ValueError(f"palette {name}: wellLip is required (null when absent)")
@@ -116,7 +129,7 @@ def validate_palette(name, palette, extra=()):
 
 def validate_tokens(document):
     expected = {
-        "palettes", EINK_PALETTE, "fonts", "elevation", DESKTOP_SECTION, *NUMERIC_SECTIONS, *ANDROID_SECTIONS
+        "palettes", DEFAULT_PALETTE, EINK_PALETTE, "fonts", "elevation", DESKTOP_SECTION, *NUMERIC_SECTIONS, *ANDROID_SECTIONS
     }
     if set(document) != expected:
         raise ValueError(f"design tokens need exactly {sorted(expected)}")
@@ -126,6 +139,8 @@ def validate_tokens(document):
         raise ValueError("at least one palette is required")
     for name, palette in document["palettes"].items():
         validate_palette(name, palette)
+    if document[DEFAULT_PALETTE] not in document["palettes"]:
+        raise ValueError(f"{DEFAULT_PALETTE} must name one of the palettes")
     validate_palette(EINK_PALETTE, document[EINK_PALETTE], EINK_ROLES)
     for section in (*NUMERIC_SECTIONS, *ANDROID_SECTIONS, DESKTOP_SECTION):
         for key, value in document[section].items():
@@ -142,6 +157,15 @@ def validate_tokens(document):
                 _number(value, name)
         else:
             raise ValueError(f"elevation.{name} needs offset+blur or the four light/dark fields")
+
+
+def expand_roles(document):
+    """A copy of the token file whose palettes all carry the derived roles (`DERIVED_ROLES`)."""
+    expanded = copy.deepcopy(document)
+    for palette in (*expanded["palettes"].values(), expanded[EINK_PALETTE]):
+        for role, source in DERIVED_ROLES.items():
+            palette.setdefault(role, palette[source])
+    return expanded
 
 
 def elevation_fields(entry):
@@ -196,11 +220,11 @@ def swift_themes(document):
     )
     mapping = "\n".join(f"    case .{theme_case(name)}: .{name}" for name in palettes)
     return (
-        "/// The reviewed themes, in the order of `palettes` in the token file. The first one is\n"
-        "/// the seeded default.\n"
+        "/// The reviewed themes, in the order of `palettes` in the token file. `seededDefault` is\n"
+        "/// the one the token file names as `defaultPalette`.\n"
         "public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {\n"
         f"{cases}\n\n"
-        f"  public static let seededDefault = TerminalColorTheme.{theme_case(next(iter(palettes)))}\n\n"
+        f"  public static let seededDefault = TerminalColorTheme.{theme_case(document[DEFAULT_PALETTE])}\n\n"
         f"  public var displayName: String {{\n    switch self {{\n{names}\n    }}\n  }}\n\n"
         f"  public var palette: SoyehtThemePalette {{\n    switch self {{\n{mapping}\n    }}\n  }}\n"
         "}\n"
@@ -223,13 +247,13 @@ def rust_themes(document):
         f"Self::{v} => {json.dumps(theme_case(name))}," for v, name in zip(variants, palettes)
     )
     return (
-        "/// The reviewed themes, in the order of `palettes` in the token file. The first one is the\n"
-        "/// seeded default.\n"
+        "/// The reviewed themes, in the order of `palettes` in the token file. `DEFAULT` is the one the\n"
+        "/// token file names as `defaultPalette`.\n"
         "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n"
         f"pub enum ThemeName {{\n{cases}\n}}\n\n"
         "impl ThemeName {\n"
         f"pub const ALL: &[Self] = &[{listed}];\n"
-        "pub const DEFAULT: Self = Self::ALL[0];\n\n"
+        f"pub const DEFAULT: Self = Self::{variants[list(palettes).index(document[DEFAULT_PALETTE])]};\n\n"
         f"pub fn palette(self) -> &'static Palette {{\nmatch self {{\n{palette_arms}\n}}\n}}\n\n"
         f"pub fn display_name(self) -> &'static str {{\nmatch self {{\n{name_arms}\n}}\n}}\n\n"
         "/// The name a client persists the choice under: the Mac's `TerminalColorTheme` raw value.\n"
@@ -422,8 +446,10 @@ def render_kotlin(document, header):
         "    val border: Long?,\n    val dim: Long?,\n)\n\n"
         f"object Palettes {{\n{palettes}\n\n"
         "    /** The palette of the e-ink mode: not a theme the person picks, so it is not in [all]. */\n"
-        f"{eink}\n\n    /** The themes by name, in the order of the token file; the first is the default. */\n"
-        f"    val all: List<Pair<String, Palette>> = listOf({listed})\n}}\n\n"
+        f"{eink}\n\n    /** The themes by name, in the order of the token file. */\n"
+        f"    val all: List<Pair<String, Palette>> = listOf({listed})\n\n"
+        "    /** The theme the token file names as `defaultPalette`: the one an unset preference gets. */\n"
+        f"    val seededDefault: Palette = {document[DEFAULT_PALETTE]}\n}}\n\n"
         f"{sections}\n\n{kotlin_elevation(document)}\n\nobject Fonts {{\n{fonts}\n}}\n"
     )
 
@@ -431,6 +457,7 @@ def render_kotlin(document, header):
 def render_tokens(document):
     """The generated files for the parsed token file `document`."""
     validate_tokens(document)
+    document = expand_roles(document)
     header = f"// {header_text(TOKENS_PATH)}"
     return {
         SWIFT_OUTPUT: render_swift(document, header),

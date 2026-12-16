@@ -98,6 +98,23 @@
         try values.map { Frame(kind: FrameKind.json, payload: try JSONEncoder().encode($0)) })
     }
 
+    /// A wire to this engine with its greeting read. The greeting deadline runs from `open`, and
+    /// the suites that use this run on the main actor, which on a loaded host the other tests keep
+    /// for minutes between `open` and the read of the greeting: a deadline of a minute closed the
+    /// wire behind a test that had not had its turn yet, and its next read said `.disconnected`.
+    /// What a deadline does is `WireTimeoutTests`'s business, so none can fire here.
+    @MainActor func openedWire() async throws -> Wire {
+      let wire = Wire(socket: path)
+      do {
+        try await wire.open(greetingTimeout: .seconds(86_400))
+        _ = try await wire.next()
+      } catch {
+        wire.close()
+        throw error
+      }
+      return wire
+    }
+
     func stop() {
       let fd = lock.withLock { connection }
       if fd >= 0 { close(fd) }

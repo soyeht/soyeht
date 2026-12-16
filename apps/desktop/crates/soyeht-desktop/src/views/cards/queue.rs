@@ -16,7 +16,7 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !QueuePresentation::shown(&state.queue, state.queue_paused) {
+        if !QueuePresentation::shown(&state.queue) {
             return None;
         }
         let queue = QueuePresentation::new(&state.queue, state.queue_paused);

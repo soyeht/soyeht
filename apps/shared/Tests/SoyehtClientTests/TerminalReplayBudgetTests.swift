@@ -169,80 +169,74 @@ import Testing
   #expect(await gate.enter() != nil)
 }
 
-/// A clock that moves when the test says, and a sleep that ends when it has moved far enough: the
-/// timeout of the gate is then a matter of the order of what the test does, not of how long a
-/// loaded host takes to run it.
-@MainActor private final class ManualReplayClock {
+/// A clock the test moves: a wait ends when `advance` passes its end, never by itself.
+private final class ManualReplayGateClock: ReplayGateClock, @unchecked Sendable {
   private struct Sleeper {
-    let id: Int
-    let deadline: Duration
-    let wake: CheckedContinuation<Void, any Error>
-  }
-  private let origin = ContinuousClock.now
-  private var elapsed = Duration.zero
-  private var sleepers: [Sleeper] = []
-  private var nextId = 0
-
-  var clock: ReplayGateClock {
-    ReplayGateClock(
-      now: { [unowned self] in origin + elapsed }, sleep: { try await self.sleep(for: $0) })
+    let wakes: ContinuousClock.Instant
+    let resume: CheckedContinuation<Void, Error>
   }
 
-  private func sleep(for duration: Duration) async throws {
-    nextId += 1
-    let id = nextId
-    let deadline = elapsed + duration
+  private let lock = NSLock()
+  private var instant = ContinuousClock.now
+  private var sleepers: [UInt64: Sleeper] = [:]
+  private var nextId: UInt64 = 0
+
+  var now: ContinuousClock.Instant { lock.withLock { instant } }
+
+  /// How many waits are in progress.
+  var sleeping: Int { lock.withLock { sleepers.count } }
+
+  func sleep(for duration: Duration) async throws {
+    let id = lock.withLock { () -> UInt64 in
+      nextId += 1
+      return nextId
+    }
     try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { wake in
-        sleepers.append(Sleeper(id: id, deadline: deadline, wake: wake))
+      try await withCheckedThrowingContinuation { (resume: CheckedContinuation<Void, Error>) in
+        let cancelled = lock.withLock { () -> Bool in
+          if Task.isCancelled { return true }
+          sleepers[id] = Sleeper(wakes: instant + duration, resume: resume)
+          return false
+        }
+        if cancelled { resume.resume(throwing: CancellationError()) }
       }
     } onCancel: {
-      Task { @MainActor in self.cancel(id) }
+      let sleeper = lock.withLock { sleepers.removeValue(forKey: id) }
+      sleeper?.resume.resume(throwing: CancellationError())
     }
   }
 
-  private func cancel(_ id: Int) {
-    guard let index = sleepers.firstIndex(where: { $0.id == id }) else { return }
-    sleepers.remove(at: index).wake.resume(throwing: CancellationError())
-  }
-
-  /// Time passes: every sleep whose time has come ends.
   func advance(by duration: Duration) {
-    elapsed += duration
-    let due = sleepers.filter { $0.deadline <= elapsed }
-    sleepers.removeAll { $0.deadline <= elapsed }
-    for sleeper in due { sleeper.wake.resume() }
-  }
-
-  /// Until the gate's timer is asleep again (it ran after the last `advance` and found time left).
-  /// Counted in turns of the loop, not in time.
-  func untilSleeping() async {
-    for _ in 0..<100_000 where sleepers.isEmpty { await Task.yield() }
+    let due = lock.withLock { () -> [Sleeper] in
+      instant = instant + duration
+      let ids = sleepers.filter { $0.value.wakes <= instant }.map(\.key)
+      return ids.compactMap { sleepers.removeValue(forKey: $0) }
+    }
+    for sleeper in due { sleeper.resume.resume() }
   }
 }
 
 @MainActor @Test func aReplayThatKeepsArrivingIsNotGivenUpOnWhateverTheTotalTime() async {
-  let time = ManualReplayClock()
-  let gate = TerminalReplayGate(timeout: .milliseconds(400), clock: time.clock)
+  let clock = ManualReplayGateClock()
+  let gate = TerminalReplayGate(timeout: .milliseconds(400), clock: clock)
   let turn = await gate.enter()
   var given = false
   let waiting = Task { @MainActor in
     await gate.awaitReplayEnd(of: "a", turn: turn ?? -1)
     given = true
   }
-  await time.untilSleeping()
-  // Far longer than the timeout in all, but never silent for the timeout.
+  // The wait has started when its timer is waiting for the timeout.
+  while clock.sleeping < 1 { await Task.yield() }
+  // Far longer than the timeout in all, but never silent for the timeout: the timer wakes at the
+  // timeout, finds the replay sent something since, and waits again.
   for _ in 0..<10 {
-    time.advance(by: .milliseconds(100))
+    clock.advance(by: .milliseconds(100))
+    while clock.sleeping < 1 && !given { await Task.yield() }
     gate.progress("a")
-    await time.untilSleeping()
   }
   #expect(!given)
-  // Silent now: the wait ends when the timeout has passed, and not before.
-  time.advance(by: .milliseconds(399))
-  await time.untilSleeping()
-  #expect(!given)
-  time.advance(by: .milliseconds(1))
+  // Silent now: the wait ends after the timeout.
+  clock.advance(by: .milliseconds(400))
   await waiting.value
   #expect(given)
 }

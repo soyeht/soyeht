@@ -1,5 +1,6 @@
 import Foundation
 import SoyehtProtocol
+import SoyehtTheme
 
 /// The pure rules of an avatar pane (ADR 0166 section 7): which pane is the avatar's, what the
 /// avatar is doing, what the agent is told when the person talks over it, and which of the agent's

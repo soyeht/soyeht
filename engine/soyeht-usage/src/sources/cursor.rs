@@ -1,10 +1,11 @@
-//! Cursor: the Cursor app's own login, then the cursor.com session from the user's browsers,
-//! both sent to cursor.com's usage summary (CodexBar `CursorStatusProbe`, `CursorAppAuth`).
-//! Browsers are read on macOS only, as in CodexBar; Linux uses the app login.
+//! Cursor: the Cursor app's own login, then the login of its command line (`cursor-agent`), then
+//! the cursor.com session from the user's browsers, all sent to cursor.com's usage summary
+//! (CodexBar `CursorStatusProbe`, `CursorAppAuth`). Browsers are read on macOS only, as in
+//! CodexBar; Linux and Windows use the two logins.
 
 use super::{
     Attempt, Failure, ParsedReading, ReadContext, Source, env_dir, first_browser_session,
-    http_body, iso_text, json, jwt, number, percent_window,
+    http_body, iso_text, json, jwt, number, percent_window, read_json_file,
 };
 use crate::host::{CookieJar, Host, HttpRequest, Platform, Secret, SecretRead};
 use serde_json::Value;
@@ -26,9 +27,23 @@ const SESSION_COOKIES: [&str; 7] = [
     "__Secure-authjs.session-token",
 ];
 const COOKIE_DOMAINS: [&str; 2] = ["cursor.com", "cursor.sh"];
+/// The keychain item in which `cursor-agent` keeps its access token on macOS (its
+/// `cli-credentials` store: service `cursor-access-token`, account `cursor-user`).
+pub(crate) const CLI_KEYCHAIN_SERVICE: &str = "cursor-access-token";
+const CLI_KEYCHAIN_ACCOUNT: &str = "cursor-user";
 
 pub(crate) fn chain() -> Vec<Box<dyn Source>> {
-    vec![Box::new(AppLoginSource), Box::new(BrowserSource)]
+    vec![
+        Box::new(LoginSource {
+            id: UsageSource::CursorAppLogin,
+            token: app_token,
+        }),
+        Box::new(LoginSource {
+            id: UsageSource::CursorCliLogin,
+            token: cli_token,
+        }),
+        Box::new(BrowserSource),
+    ]
 }
 
 /// A signed-out or rejected session moves on to the next one; anything else is the answer.
@@ -39,11 +54,18 @@ fn session_problem(failure: &Failure) -> bool {
     )
 }
 
-pub(crate) struct AppLoginSource;
+/// A Cursor login that keeps an access token, sent as the session cookie: the app's own, then
+/// its command line's. The command line's is the one a person who runs Cursor in Soyeht has, and
+/// reading it needs no browser: a launch agent may not read another app's data on macOS, so
+/// the browser session is out of its reach.
+struct LoginSource {
+    id: UsageSource,
+    token: fn(&dyn Host, &ReadContext) -> Result<Secret, Failure>,
+}
 
-impl Source for AppLoginSource {
+impl Source for LoginSource {
     fn id(&self) -> UsageSource {
-        UsageSource::CursorAppLogin
+        self.id.clone()
     }
 
     fn falls_back(&self, failure: &Failure) -> bool {
@@ -51,15 +73,50 @@ impl Source for AppLoginSource {
     }
 
     fn read(&self, host: &dyn Host, context: ReadContext) -> Attempt {
-        let path = state_database(host).ok_or(Failure::NotConfigured)?;
-        let token = match host.state_db_value(&path, ACCESS_TOKEN_KEY) {
-            SecretRead::Found(token) => token,
-            SecretRead::Denied => return Err(Failure::NoAccess),
-            SecretRead::Missing | SecretRead::Unsupported => return Err(Failure::NotConfigured),
-        };
+        let token = (self.token)(host, &context)?;
         let cookie = app_cookie(&token, context.now_sec)?;
         summary(host, cookie)
     }
+}
+
+/// The Cursor app's token in its `state.vscdb`.
+fn app_token(host: &dyn Host, _context: &ReadContext) -> Result<Secret, Failure> {
+    let path = state_database(host).ok_or(Failure::NotConfigured)?;
+    match host.state_db_value(&path, ACCESS_TOKEN_KEY) {
+        SecretRead::Found(token) => Ok(token),
+        SecretRead::Denied => Err(Failure::NoAccess),
+        SecretRead::Missing | SecretRead::Unsupported => Err(Failure::NotConfigured),
+    }
+}
+
+/// `cursor-agent`'s access token: its `auth.json` first (`~/.cursor` on macOS,
+/// `$XDG_CONFIG_HOME/cursor`, else `~/.config/cursor`, on Linux, `%APPDATA%\Cursor` on Windows),
+/// then, on macOS, its keychain item (`ReadContext::file_then_keychain`).
+fn cli_token(host: &dyn Host, context: &ReadContext) -> Result<Secret, Failure> {
+    let from_file = cli_auth_file(host)
+        .ok_or(Failure::NotConfigured)
+        .and_then(|path| read_json_file(host, &path))
+        .and_then(|document| {
+            document["accessToken"]
+                .as_str()
+                .filter(|token| !token.is_empty())
+                .map(Secret::new)
+                .ok_or(Failure::NotConfigured)
+        });
+    context.file_then_keychain(
+        host,
+        from_file,
+        (CLI_KEYCHAIN_SERVICE, Some(CLI_KEYCHAIN_ACCOUNT)),
+        Ok,
+    )
+}
+
+fn cli_auth_file(host: &dyn Host) -> Option<PathBuf> {
+    Some(match host.platform() {
+        Platform::MacOs => host.home()?.join(".cursor/auth.json"),
+        Platform::Windows => user_config(host)?.join("Cursor/auth.json"),
+        Platform::Linux => user_config(host)?.join("cursor/auth.json"),
+    })
 }
 
 pub(crate) struct BrowserSource;
@@ -87,14 +144,21 @@ impl Source for BrowserSource {
 fn state_database(host: &dyn Host) -> Option<PathBuf> {
     let root = match host.platform() {
         Platform::MacOs => host.home()?.join("Library/Application Support"),
-        Platform::Windows => env_dir(host, "APPDATA")
-            .filter(|path| path.is_absolute())
-            .or_else(|| host.home().map(|home| home.join("AppData/Roaming")))?,
-        Platform::Linux => env_dir(host, "XDG_CONFIG_HOME")
-            .filter(|path| path.is_absolute())
-            .or_else(|| host.home().map(|home| home.join(".config")))?,
+        Platform::Windows | Platform::Linux => user_config(host)?,
     };
     Some(root.join("Cursor/User/globalStorage/state.vscdb"))
+}
+
+/// Where Windows (`%APPDATA%`) and Linux (`$XDG_CONFIG_HOME`, else `~/.config`) keep a user's
+/// configuration; an absolute variable only, as Cursor reads it.
+fn user_config(host: &dyn Host) -> Option<PathBuf> {
+    let (variable, default) = match host.platform() {
+        Platform::Windows => ("APPDATA", "AppData/Roaming"),
+        Platform::MacOs | Platform::Linux => ("XDG_CONFIG_HOME", ".config"),
+    };
+    env_dir(host, variable)
+        .filter(|path| path.is_absolute())
+        .or_else(|| host.home().map(|home| home.join(default)))
 }
 
 /// `WorkosCursorSessionToken=<user id>%3A%3A<token>`, the cookie cursor.com sets after login.

@@ -9,8 +9,10 @@ the wire fields (it names its machine, answers about the logout, and keeps the k
 the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`) and the refusal of `web.command` on a connection that hosts no web
-view (section 7). Nothing else of this contract is built yet; each section says which slice builds
-it, and section 9 lists the slices.
+view (section 7). The shared Swift client holds the rules of the `ssh` route (`SSHTarget`,
+`BridgeGreetingReader`, `RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector. Nothing
+else of this contract is built yet; each section says which slice builds it, and section 9 lists
+the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -315,7 +317,11 @@ the rule for it.
 
 ## 5. The `paired` route for a computer
 
-Built in slices F3 to F5. The engine already keeps the kind a device sends.
+Built in slices F3 to F5. The engine already keeps the kind a device sends. The Rust client sends
+it (`device::pair`), and its approval and list of devices say it, in the words `deviceKindPhone`,
+`deviceKindTablet` and `deviceKindComputer` of `x-clientPolicy.texts`, with `pairingFullControl`
+(the line of the last rule below) on the question: "Allow access for the computer ..." when the
+device says a kind, "Allow ..." as before when it says none.
 
 A computer pairs with a remote engine as a phone does (contract 08, section 2.2): the remote
 computer opens the pairing window and shows the link, the computer takes the link as text, both show
@@ -533,5 +539,8 @@ data.
 ## 10. Outside this version
 
 A relay for machines that share no network with the client; a password or a code typed into the app
-for SSH; moving a running pane from one machine to another; local echo; a Windows computer as the
-remote machine; the `ssh://` form of a target.
+for SSH; local echo; a Windows computer as the remote machine; the `ssh://` form of a target.
+
+Moving a running agent pane from one machine to another is not part of this contract's slices. It
+is contract 26 (decision: ADR 0187), which builds on the rules above: the engines still do not know
+each other, and the client that holds both connections carries the move.

@@ -20,9 +20,7 @@
     ) async throws {
       self.channel = channel
       server = try FakeEngineServer(answer: answer)
-      wire = Wire(socket: server.path)
-      try await wire.open(greetingTimeout: .seconds(60))
-      _ = try await wire.next()
+      wire = try await server.openedWire()
       channel.attach(wire)
       let (wire, pending, queue) = (wire, channel.pending, IncomingQueue(limitBytes: queueBytes))
       self.queue = queue
@@ -403,29 +401,49 @@
     }
 
     @Test func aKeyDoesNotWaitBehindABurstOfTheClientsOwnRequests() async throws {
-      // An engine that serves one request at a time and takes 20 ms for each, as under load.
-      let link = try await Link(answer: { _ in
-        Thread.sleep(forTimeInterval: 0.02)
+      // An engine that never answers a refresh, so what is in flight stays in flight, and answers
+      // a key at once. Nothing here depends on how fast the host is: the order the engine reads
+      // the requests in is the order they were put on the wire.
+      let link = try await Link(answer: { request in
+        guard request.method == RequestMethod.paneInput.rawValue else { return nil }
         return .object(["acceptedBytes": .integer(1)])
       })
       defer { link.stop() }
       let channel = link.channel
-      let applier = link.applyingAnswers()
-      defer { applier.cancel() }
-      let burst = (0..<100).map { _ in
+      let server = link.server
+      let burst = 100
+      let inFlight = ClientPolicy.capsRequestsInFlight
+      let refreshes = (0..<burst).map { _ in
         Task.detached {
           _ = try? await channel.response(.harnessList, .object([:]), timeoutSeconds: 30)
         }
       }
-      while link.server.requests.count < 2 { try await Task.sleep(for: .milliseconds(2)) }
-      _ = try await channel.response(
-        .paneInput, .object(["paneId": .string("p"), "bytes": .string("YQ==")]),
-        timeoutSeconds: 30, delivery: .immediate, lane: .priority)
-      // Behind at most the requests already sent, not behind the hundred: the place of the key on
-      // the engine's wire, which no main actor or host load moves.
-      let methods = link.server.requests.map(\.method)
-      #expect(methods.firstIndex(of: RequestMethod.paneInput.rawValue) ?? .max < 50)
-      for task in burst { await task.value }
+      // The places are taken and the rest of the hundred wait in the client's line.
+      while server.requests.count < inFlight || channel.waitingForTheEngine < burst - inFlight {
+        try await Task.sleep(for: .milliseconds(2))
+      }
+      let key = Task.detached {
+        try await channel.response(
+          .paneInput, .object(["paneId": .string("p"), "bytes": .string("YQ==")]),
+          timeoutSeconds: 30, delivery: .immediate, lane: .priority)
+      }
+      // The key reaches the engine behind the requests already sent, not behind the hundred.
+      var attempts = 0
+      while !server.requests.contains(where: { $0.method == RequestMethod.paneInput.rawValue }),
+        attempts < 10_000
+      {
+        attempts += 1
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      let methods = server.requests.map(\.method)
+      #expect(methods.firstIndex(of: RequestMethod.paneInput.rawValue) == inFlight)
+      #expect(channel.waitingForTheEngine == burst - inFlight)
+      // The connection is lost: the held refreshes fail, and each place goes to the next in line,
+      // whose start is refused at once.
+      link.wire.close()
+      channel.pending.failAll(ClientFailure.disconnected)
+      _ = try? await key.value
+      for task in refreshes { await task.value }
     }
 
     @Test func aLongLineOfRequestsOnAClosedWireAllFailAndNoneOverflowsTheStack() async throws {

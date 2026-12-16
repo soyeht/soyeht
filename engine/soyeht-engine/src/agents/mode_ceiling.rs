@@ -91,7 +91,7 @@ impl ModeCeiling {
     }
 
     /// The most permissive mode `options` announces that stays within the ceiling.
-    fn best(&self, harness: &str, options: &Options) -> Option<String> {
+    pub(crate) fn best(&self, harness: &str, options: &Options) -> Option<String> {
         let choices = &options.mode()?.options;
         choices
             .iter()

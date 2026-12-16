@@ -53,7 +53,7 @@ fun UsageRingView(gauge: UsageGauge, modifier: Modifier = Modifier, logo: Boolea
             val inset = maxOf(track, width) / 2
             val side = size.minDimension - 2 * inset
             val corner = Offset(inset, inset)
-            drawArc(roles.well, 0f, 360f, false, corner, Size(side, side), style = Stroke(track))
+            drawArc(roles.track, 0f, 360f, false, corner, Size(side, side), style = Stroke(track))
             gauge.fraction?.let { fraction ->
                 drawArc(
                     arc.copy(alpha = if (faded) gauge.arcOpacity else 1f),
