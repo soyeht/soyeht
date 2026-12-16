@@ -183,12 +183,12 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_still_names_a_dismissed_note_loads() {
+    fn a_file_that_carries_a_name_no_longer_kept_still_loads() {
         let directory = scratch("older");
         fs::create_dir_all(&directory).unwrap();
         fs::write(
             directory.join(FILE),
-            r#"{"theme":"neoMilk","dismissedNotices":["softwareRenderer"]}"#,
+            r#"{"theme":"neoMilk","dismissed_notices":["softwareRenderer"]}"#,
         )
         .unwrap();
         let loaded = LocalPreferences::load(&directory);

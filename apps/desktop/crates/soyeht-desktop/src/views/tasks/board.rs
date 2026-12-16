@@ -7,7 +7,7 @@ use super::chips::{
 };
 use crate::{
     theme::{Palette, layout, pane_interior, space, type_scale},
-    views::{prelude::*, ui::fade_frame},
+    views::{ground::Ground, prelude::*, ui::fade_frame},
 };
 use gpui::{AppContext, Render, Window};
 use soyeht_client::tasks::{self};
@@ -61,7 +61,7 @@ impl Workbench {
             .overflow_scroll()
             .track_scroll(&self.stage.board_scroll)
             .children(columns);
-        fade_frame(board, &self.stage.board_scroll, palette)
+        fade_frame(board, &self.stage.board_scroll, palette, Ground::Window)
             .min_h_0()
             .into_any_element()
     }

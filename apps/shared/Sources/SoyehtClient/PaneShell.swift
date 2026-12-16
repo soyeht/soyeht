@@ -12,13 +12,41 @@ public enum PaneShellMetrics {
   public static var halo: CGFloat { shadowOffset + shadowBlur }
 }
 
+private struct PaneSlotKey: EnvironmentKey {
+  static let defaultValue: CGSize? = nil
+}
+
+extension EnvironmentValues {
+  /// The size of the card the layout gave the pane being drawn (its footprint, which the shell
+  /// fills). Nil outside a laid-out grid.
+  var paneSlotSize: CGSize? {
+    get { self[PaneSlotKey.self] }
+    set { self[PaneSlotKey.self] = newValue }
+  }
+}
+
+extension View {
+  /// Tells the pane shells below this view the size of the card the layout gave their pane. A
+  /// shell takes exactly that size, whatever its content measures: a pane whose content asks for
+  /// more is cut at the card (`PaneShell`), and never grows past its slot onto a neighbour. The
+  /// value is inherited by everything below, a sheet or a popover too: content presented from a
+  /// pane that draws a shell of its own must pass `nil` to leave the slot.
+  public func paneSlot(_ size: CGSize?) -> some View {
+    environment(\.paneSlotSize, size)
+  }
+}
+
 /// Draws the shell behind a pane. SwiftUI's shadow radius is half the design tool's blur: the
 /// rendered halo matches the approved frames pixel for pixel at the pane edges.
 ///
-/// The content is clipped to the card, so whatever a pane's chrome fails to fit is cut at the
-/// card's edge and never paints over a neighbouring pane or into the gap that holds the halos.
-/// The shadows sit in the background, outside the clip.
+/// The card is the size of its slot (`paneSlot`), not the size its content asks for: a stack
+/// whose children together need more than the slot reports that larger size, and a card drawn at
+/// it would sit on the neighbouring pane. The content is then clipped to the card, so whatever a
+/// pane's chrome fails to fit is cut at the card's edge and never paints over a neighbouring pane
+/// or into the gap that holds the halos. The shadows sit in the background, outside the clip.
 public struct PaneShell: ViewModifier {
+  @Environment(\.paneSlotSize) private var slot
+
   let face: Color
   let shadowDark: Color
   let shadowLight: Color
@@ -33,8 +61,18 @@ public struct PaneShell: ViewModifier {
     RoundedRectangle(cornerRadius: PaneShellMetrics.cornerRadius, style: .continuous)
   }
 
+  @ViewBuilder private func bounded(_ content: Content) -> some View {
+    if let slot {
+      // A shell inside this one is not the slot's: the slot is read once.
+      content.environment(\.paneSlotSize, nil)
+        .frame(width: slot.width, height: slot.height, alignment: .topLeading)
+    } else {
+      content
+    }
+  }
+
   public func body(content: Content) -> some View {
-    content.clipShape(cardShape).background {
+    bounded(content).clipShape(cardShape).background {
       cardShape
         .fill(face)
         .compositingGroup()

@@ -132,9 +132,10 @@ mod tests {
     }
 
     #[test]
-    fn dismissing_clears_only_the_failure_line() {
+    fn dismissing_clears_the_failure_line() {
         let mut state = State::default();
         state.report(kind::DISCONNECTED, "Connection interrupted.");
+        assert_eq!(state.problem(), Some("Connection interrupted."));
         state.dismiss_problem();
         assert_eq!(state.problem(), None);
     }

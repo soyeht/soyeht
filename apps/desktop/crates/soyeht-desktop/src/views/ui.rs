@@ -1,5 +1,6 @@
 //! Small pieces every view uses.
 
+use super::ground::Ground;
 use crate::{
     assets::Icon,
     neo,
@@ -363,12 +364,15 @@ pub fn empty_state(
         .children(detail.map(|detail| caption(palette).child(detail)))
 }
 
-/// The card of a pane: the raised shell that holds its header and its body.
+/// The card of a pane: the raised shell that holds its header and its body. It is the size of
+/// the slot the layout gave it and cuts its content there: a body that asks for more than the
+/// slot is clipped, and never draws over the pane beside it or the gap that holds the shadows.
 pub fn pane_card_shell(palette: &Palette) -> Div {
     neo::pane_shell(palette)
         .flex_1()
         .min_w_0()
         .min_h_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .p(px(pane_layout::PANE_CARD_INSET))
@@ -547,18 +551,24 @@ pub fn sideways_scroller_of(
             .track_scroll(handle),
     );
     scroller.style().restrict_scroll_to_axis = Some(true);
-    fade_frame(scroller, handle, palette)
+    fade_frame(scroller, handle, palette, Ground::Canvas)
 }
 
-/// `scroller` in a frame that fills the room it is given and draws its end fades over it.
-pub fn fade_frame(scroller: gpui::Stateful<Div>, handle: &ScrollHandle, palette: &Palette) -> Div {
+/// `scroller` in a frame that fills the room it is given and draws its end fades over it, in the
+/// color of the `ground` behind it.
+pub fn fade_frame(
+    scroller: gpui::Stateful<Div>,
+    handle: &ScrollHandle,
+    palette: &Palette,
+    ground: Ground,
+) -> Div {
     div()
         .relative()
         .flex()
         .flex_1()
         .min_w_0()
         .child(scroller)
-        .children(edge_fades(handle, palette))
+        .children(edge_fades(handle, ground.color(palette)))
 }
 
 /// What a scroller inside a pane does with the wheel. The stage scrolls too when the window is
@@ -639,15 +649,16 @@ pub fn hidden_above_below(handle: &ScrollHandle) -> (bool, bool) {
     (offset < -FADE_THRESHOLD, hidden_below > FADE_THRESHOLD)
 }
 
-/// A fade of the canvas color over each end of a scroller that hides more, so that a clipped
+/// A fade of the `ground` color (the canvas inside a pane, the window outside) over each end of a
+/// scroller that hides more, so that a clipped
 /// control, or a pane cut off by the window, reads as scrollable: at the left and right ends of a
 /// sideways scroller, and above and below one that moves down too. Place the result inside the
 /// `relative` parent of the scroller, after it. The handle is the scroller's own `track_scroll`
 /// handle.
-pub fn edge_fades(handle: &ScrollHandle, palette: &Palette) -> Vec<AnyElement> {
+pub fn edge_fades(handle: &ScrollHandle, ground: u32) -> Vec<AnyElement> {
     let (left, right) = hidden_ends(handle);
     let (above, below) = hidden_above_below(handle);
-    let solid: Hsla = rgb(palette.canvas).into();
+    let solid: Hsla = rgb(ground).into();
     let clear = Hsla { a: 0.0, ..solid };
     let fade = |angle: f32, from: Hsla, to: Hsla| {
         div().absolute().bg(linear_gradient(

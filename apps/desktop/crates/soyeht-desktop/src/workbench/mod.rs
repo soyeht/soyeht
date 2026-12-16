@@ -55,7 +55,7 @@ pub struct Workbench {
     /// Where the choices this device keeps for itself are written; `None` writes nowhere.
     pub(crate) preferences: Option<std::path::PathBuf>,
     /// What the window says about drawing on a software renderer, when it does: the Setup page
-    /// shows it. The log has it too (`graphics::software_note`).
+    /// shows it. The log has it too (`graphics::log_software_renderer`).
     pub(crate) graphics_note: Option<String>,
     /// Keyboard focus of the window; terminals take their keys from it.
     pub(crate) focus: FocusHandle,

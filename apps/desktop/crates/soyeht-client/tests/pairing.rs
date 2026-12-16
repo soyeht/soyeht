@@ -192,7 +192,7 @@ fn a_phone_is_paired_with_the_code_it_shows_after_a_wrong_one() {
     assert!(!request.deciding);
     assert!(
         rig.state.problem().is_none(),
-        "the refusal is in the request, not a problem line"
+        "the refusal is in the request, not a banner"
     );
 
     // The right one: approved, the phone becomes a device and the sheet closes.
@@ -345,7 +345,7 @@ fn an_engine_that_refuses_is_shown_with_its_own_words() {
     assert_eq!(refusal.kind, Some(ErrorKind::ForbiddenRole));
     assert!(
         rig.state.problem().is_none(),
-        "the sheet says it, not a problem line"
+        "the sheet says it, not a banner"
     );
     rig.finish();
 }

@@ -46,7 +46,7 @@ impl Render {
         let extent: Size<Pixels> = size(px(width), px(height));
         let handle = cx
             .open_window(extent, |window, app| {
-                crate::app::build_workbench(setup, |_| {}, window, app)
+                crate::app::build_workbench(setup, window, app)
             })
             .map_err(|error| error.to_string())?;
         Ok(Render { cx, handle, reader })
