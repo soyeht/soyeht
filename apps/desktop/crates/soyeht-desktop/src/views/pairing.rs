@@ -5,10 +5,10 @@
 
 use super::{
     cards::{Role, button},
+    controls::flat_block,
     form_fields::single_line,
     places::{
-        entry_mark, entry_words, flat_block, make_pill, place_card, place_heading, place_page,
-        scrolling_list,
+        entry_mark, entry_words, make_pill, place_card, place_heading, place_page, scrolling_list,
     },
     prelude::*,
     sheet,

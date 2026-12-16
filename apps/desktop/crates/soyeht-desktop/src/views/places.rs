@@ -5,6 +5,7 @@
 
 use super::{
     cards::{Role, button},
+    controls::flat_block,
     form_fields::single_line,
     prelude::*,
     ui::{
@@ -271,16 +272,6 @@ pub(super) fn scrolling_list(key: &'static str, gap: f32, rows: Vec<AnyElement>)
         .overflow_y_scroll()
         .child(column().gap(px(gap)).children(rows))
         .into_any_element()
-}
-
-/// A flat block that holds one thing: a form, a request, a question. A hairline sets it off from
-/// what is above it; there is no card, no fill.
-pub(super) fn flat_block(palette: &Palette) -> Div {
-    column()
-        .gap(px(space::X10))
-        .py(px(space::X14))
-        .border_t_1()
-        .border_color(rgb(palette.well))
 }
 
 /// The mark at the start of a line of a list: `glyph` in a well.

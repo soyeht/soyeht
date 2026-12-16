@@ -1,10 +1,10 @@
 //! The detail of a task: a panel at the side of the surface with what the engine knows of it.
 
-use super::chips::{capsule, flat_block, owner_chip, priority_chip, role_color, state_chip};
+use super::chips::{capsule, owner_chip, priority_chip, role_color, state_chip};
 use crate::{
     neo::{self, Float},
     theme::{Palette, desktop, layout, radius, space, type_scale},
-    views::prelude::*,
+    views::{controls::flat_block, prelude::*},
 };
 use soyeht_client::tasks;
 use soyeht_protocol::Task;
@@ -32,8 +32,7 @@ fn text_block(text: impl Into<SharedString>, color: u32) -> Div {
 /// A list of declarations in a well, or "None declared."
 fn declarations(palette: &Palette, title: &str, values: Vec<String>) -> Div {
     flat_block(palette)
-        .flex()
-        .flex_col()
+        .py(px(space::X12))
         .gap(px(space::X5))
         .child(
             div()
@@ -126,7 +125,9 @@ impl Workbench {
             .child(group(
                 palette,
                 "Must not change",
-                flat_block(palette).child(text_block(task.must_not_change.clone(), palette.ink)),
+                flat_block(palette)
+                    .py(px(space::X12))
+                    .child(text_block(task.must_not_change.clone(), palette.ink)),
             ))
             .children(task.how_to_verify.as_ref().map(|how| {
                 group(

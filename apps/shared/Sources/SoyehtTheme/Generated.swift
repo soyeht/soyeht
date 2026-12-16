@@ -1,8 +1,8 @@
 // Generated from contracts/design-tokens.json. Do not edit.
 import CoreGraphics
 
-/// The reviewed themes, in the order of `palettes` in the token file. The first one is
-/// the seeded default.
+/// The reviewed themes, in the order of `palettes` in the token file. `seededDefault` is
+/// the one the token file names as `defaultPalette`.
 public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {
   case neoMilk
   case neoPaleMist
@@ -14,7 +14,7 @@ public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {
   case neoMidnightTeal
   case neoDeepHarbor
 
-  public static let seededDefault = TerminalColorTheme.neoMilk
+  public static let seededDefault = TerminalColorTheme.neoSunriseGold
 
   public var displayName: String {
     switch self {
@@ -222,6 +222,7 @@ public enum DesignTokens {
     public static let headerHeight: CGFloat = 26
     public static let headerStateDot: CGFloat = 8
     public static let headerActionWidth: CGFloat = 24
+    public static let headerModeChipWidth: CGFloat = 112
     public static let headerTickerMinimumWidth: CGFloat = 80
     public static let terminalFontSize: CGFloat = 13
     public static let terminalFontSizeMinimum: CGFloat = 8
@@ -277,6 +278,7 @@ public enum DesignTokens {
     public static let topBarLeadingInset: CGFloat = 52
     public static let topBarControlHeight: CGFloat = 34
     public static let workspaceTabHeight: CGFloat = 36
+    public static let workspaceTabFace: CGFloat = 28
     public static let workspaceTabMaximumWidth: CGFloat = 216
     public static let workspaceOverflowButtonWidth: CGFloat = 44
     public static let workspaceOverflowPopoverWidth: CGFloat = 340
@@ -313,6 +315,7 @@ public enum DesignTokens {
     public static let taskFieldHeight: CGFloat = 40
     public static let taskToolbarHeight: CGFloat = 34
     public static let avatarStageHeight: CGFloat = 168
+    public static let avatarDockSide: CGFloat = 296
     public static let avatarStageCollapsedHeight: CGFloat = 56
     public static let avatarThumbnailSize: CGFloat = 72
   }

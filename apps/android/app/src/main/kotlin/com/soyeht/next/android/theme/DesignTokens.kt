@@ -335,8 +335,11 @@ object Palettes {
         dim = 0xFF6E7A96,
     )
 
-    /** The themes by name, in the order of the token file; the first is the default. */
+    /** The themes by name, in the order of the token file. */
     val all: List<Pair<String, Palette>> = listOf("milk" to milk, "paleMist" to paleMist, "mistyBlue" to mistyBlue, "sunlitChartreuse" to sunlitChartreuse, "sunriseGold" to sunriseGold, "deepVine" to deepVine, "deepForest" to deepForest, "midnightTeal" to midnightTeal, "deepHarbor" to deepHarbor)
+
+    /** The theme the token file names as `defaultPalette`: the one an unset preference gets. */
+    val seededDefault: Palette = sunriseGold
 }
 
 object Radius {
@@ -394,6 +397,7 @@ object PaneLayout {
     const val headerHeight: Float = 26.0f
     const val headerStateDot: Float = 8.0f
     const val headerActionWidth: Float = 24.0f
+    const val headerModeChipWidth: Float = 112.0f
     const val headerTickerMinimumWidth: Float = 80.0f
     const val terminalFontSize: Float = 13.0f
     const val terminalFontSizeMinimum: Float = 8.0f
@@ -449,6 +453,7 @@ object Layout {
     const val topBarLeadingInset: Float = 52.0f
     const val topBarControlHeight: Float = 34.0f
     const val workspaceTabHeight: Float = 36.0f
+    const val workspaceTabFace: Float = 28.0f
     const val workspaceTabMaximumWidth: Float = 216.0f
     const val workspaceOverflowButtonWidth: Float = 44.0f
     const val workspaceOverflowPopoverWidth: Float = 340.0f
@@ -485,6 +490,7 @@ object Layout {
     const val taskFieldHeight: Float = 40.0f
     const val taskToolbarHeight: Float = 34.0f
     const val avatarStageHeight: Float = 168.0f
+    const val avatarDockSide: Float = 296.0f
     const val avatarStageCollapsedHeight: Float = 56.0f
     const val avatarThumbnailSize: Float = 72.0f
 }

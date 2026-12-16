@@ -54,7 +54,7 @@ struct AgentPermissionModeMenu: View {
   #else
     private var menu: some View {
       Menu {
-        AgentPermissionModeItems(modes: modes, select: select)
+        AgentPermissionModeItems(modes: modes, warning: style.warning, select: select)
       } label: {
         label
       }
@@ -104,17 +104,27 @@ public struct PermissionModeChoices: View {
   }
 }
 
-/// The items of the composer's permission menu.
-struct AgentPermissionModeItems: View {
+/// The items of the permission menu, in the composer and in the header of an agent pane.
+public struct AgentPermissionModeItems: View {
   let modes: AgentPermissionModes
+  let warning: Color?
   let select: (String) -> Void
 
-  var body: some View {
+  /// `warning` is the color of the modes that approve everything, the same as the chip's.
+  public init(
+    modes: AgentPermissionModes, warning: Color? = nil, select: @escaping (String) -> Void
+  ) {
+    self.modes = modes
+    self.warning = warning
+    self.select = select
+  }
+
+  public var body: some View {
     ForEach(modes.modes) { mode in
       Button {
         select(mode.id)
       } label: {
-        PermissionModeItem(mode: mode, current: mode.id == modes.current)
+        PermissionModeItem(mode: mode, current: mode.id == modes.current, warning: warning)
       }
       .help(mode.detail ?? "")
       .disabled(mode.id == modes.current)
@@ -128,12 +138,14 @@ struct AgentPermissionModeItems: View {
 private struct PermissionModeItem: View {
   let mode: AgentPermissionMode
   let current: Bool
+  var warning: Color?
 
   var body: some View {
     if current {
       Label(mode.name, systemImage: "checkmark")
     } else if mode.fullAccess {
       Label(mode.name, systemImage: "exclamationmark.shield")
+        .foregroundStyle(warning ?? .primary)
     } else {
       Text(mode.name)
     }

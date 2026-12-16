@@ -12,5 +12,7 @@
   "apps/shared/Sources/SoyehtTheme/Generated.swift::closeSize": "Generated token of proposal C (ADR 0191): the Windows and Linux app draws floating surfaces with it today and the Mac adopts it in its own follow-up, which removes this entry.",
   "apps/shared/Sources/SoyehtTheme/Generated.swift::searchFieldHeight": "Generated layout token the Windows and Linux app reads (apps/desktop); the Mac draws its fields at the control height now (ADR 0191).",
   "apps/shared/Sources/SoyehtTheme/Generated.swift::modelFieldHeight": "Generated layout token the Windows and Linux app reads (apps/desktop); the Mac draws its fields at the control height now (ADR 0191).",
-  "apps/shared/Sources/SoyehtTheme/Generated.swift::taskFieldHeight": "Generated layout token the Windows and Linux app reads (apps/desktop); the Mac draws its fields at the control height now (ADR 0191)."
+  "apps/shared/Sources/SoyehtTheme/Generated.swift::taskFieldHeight": "Generated layout token the Windows and Linux app reads (apps/desktop); the Mac draws its fields at the control height now (ADR 0191).",
+  "apps/shared/Sources/SoyehtTheme/Generated.swift::workspaceTabFace": "Token of the workspace tab's avatar face that the Windows and Linux app draws today. The Mac redesign (the change that adds the tab's face to the Mac) reads it; the entry fails as soon as it does, and is removed then.",
+  "apps/shared/Sources/SoyehtTheme/Generated.swift::avatarDockSide": "Token of the side of the avatar in an avatar pane that the Windows and Linux app draws today (contracts/vectors/pane-header.json, avatarPlace). Nothing on the Mac reads it yet, because its avatar strip is not docked; the entry fails as soon as the Mac reads the token, and is removed then."
 }

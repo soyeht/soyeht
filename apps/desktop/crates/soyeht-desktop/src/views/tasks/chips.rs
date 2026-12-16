@@ -166,12 +166,3 @@ pub(super) fn comment_count(count: usize, palette: &Palette) -> Div {
         .child(icon(Icon::Comment, CARD_GLYPH, palette.muted))
         .child(count.to_string())
 }
-
-/// A flat block that holds a few lines: a declaration list, what must not change, who needs you. A
-/// hairline sets it off from what is above it; there is no card, no fill.
-pub(super) fn flat_block(palette: &Palette) -> Div {
-    div()
-        .py(px(space::X12))
-        .border_t_1()
-        .border_color(rgb(palette.well))
-}

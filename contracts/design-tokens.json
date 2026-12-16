@@ -201,6 +201,7 @@
       "ansi": ["#192A30", "#F15D5D", "#00D9A3", "#F59E0B", "#8280FF", "#FB00FA", "#00A5B2", "#AEBCC0", "#8C9DA3", "#F15D5D", "#00D9A3", "#FFAA00", "#8380FF", "#FB00FA", "#00E5E5", "#E9F0F2"]
     }
   },
+  "defaultPalette": "sunriseGold",
   "einkPalette": {
     "displayName": "E-ink",
     "screen": "#FFFFFF",
@@ -299,6 +300,7 @@
     "headerHeight": 26,
     "headerStateDot": 8,
     "headerActionWidth": 24,
+    "headerModeChipWidth": 112,
     "headerTickerMinimumWidth": 80,
     "terminalFontSize": 13,
     "terminalFontSizeMinimum": 8,
@@ -353,6 +355,7 @@
     "topBarLeadingInset": 52,
     "topBarControlHeight": 34,
     "workspaceTabHeight": 36,
+    "workspaceTabFace": 28,
     "workspaceTabMaximumWidth": 216,
     "workspaceOverflowButtonWidth": 44,
     "workspaceOverflowPopoverWidth": 340,
@@ -389,6 +392,7 @@
     "taskFieldHeight": 40,
     "taskToolbarHeight": 34,
     "avatarStageHeight": 168,
+    "avatarDockSide": 296,
     "avatarStageCollapsedHeight": 56,
     "avatarThumbnailSize": 72
   },

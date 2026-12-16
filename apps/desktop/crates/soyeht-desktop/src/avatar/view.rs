@@ -12,11 +12,11 @@
 
 use crate::{
     picture::{paint_picture, painted, swap_picture},
-    theme::Palette,
+    theme::{Palette, radius},
 };
 use gpui::{
-    Bounds, Context, IntoElement, ParentElement, Pixels, Render, RenderImage, Styled, Task, Window,
-    div, point, px, rgb, size,
+    Bounds, Context, Corners, IntoElement, ParentElement, Pixels, Render, RenderImage, Styled,
+    Task, Window, div, point, px, rgb, size,
 };
 use soyeht_avatar::{Audio, Frame, Runtime, State, Tune};
 use soyeht_avatar_raster::{Avatar, Pace, Pacer, Rasteriser, Redraw};
@@ -245,6 +245,7 @@ impl Render for AvatarStage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .rounded(px(radius::CARD))
             .bg(rgb(self.palette.face))
             .child(painted(cx.entity(), Self::paint).size_full())
     }
@@ -258,7 +259,7 @@ impl AvatarStage {
             swap_picture(window, &mut self.picture, image, |image| image);
         }
         if let Some(image) = &self.picture {
-            paint_picture(window, shown, image);
+            paint_picture(window, shown, Corners::all(px(radius::CARD)), image);
         }
         self.keep_going(shown, window.scale_factor(), cx);
     }

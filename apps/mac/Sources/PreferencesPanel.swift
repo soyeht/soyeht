@@ -11,6 +11,7 @@ private enum PreferencesNavigationItem: CaseIterable, Identifiable {
   case editor
   case skills
   case dictation
+  case privacy
 
   var id: Self { self }
 
@@ -24,6 +25,7 @@ private enum PreferencesNavigationItem: CaseIterable, Identifiable {
     case .links: "Links"
     case .skills: "Skills"
     case .dictation: "Dictation"
+    case .privacy: ClientPolicy.privacyTitle
     }
   }
 
@@ -37,6 +39,7 @@ private enum PreferencesNavigationItem: CaseIterable, Identifiable {
     case .links: "link"
     case .skills: "wand.and.stars"
     case .dictation: "mic"
+    case .privacy: "hand.raised"
     }
   }
 }
@@ -154,6 +157,7 @@ struct PreferencesPanel: View {
     case .links: WebLinkPreferencesPanel()
     case .skills: SkillsPreferencesPanel(client: client)
     case .dictation: DictationPreferencesPanel()
+    case .privacy: PrivacyPreferencesPanel()
     }
   }
 

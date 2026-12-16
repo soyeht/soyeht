@@ -38,11 +38,28 @@ pub(super) fn choice_row(
         .child(row_label(palette, title).flex_1())
         .child(
             select_box(palette, key, glyph, SharedString::from(value), open).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    ui_state::toggle_choice(this, choice, cx);
+                move |this, _: &ClickEvent, window, cx| {
+                    ui_state::toggle_choice(this, choice, window, cx);
                 },
             )),
         )
+}
+
+/// A choice's row and, while it is open, its list under it, as one block: the block carries the
+/// anchor the sheet scrolls to when the list opens, so the pill is in view with its list.
+pub(super) fn choice_block(
+    drawing: &super::avatar_settings::Drawing,
+    key: &'static str,
+    choice: Choice,
+    row: Div,
+    list: Option<Div>,
+) -> gpui::Stateful<Div> {
+    column()
+        .id(SharedString::from(format!("{key}-block")))
+        .gap(px(space::X8))
+        .anchor_scroll(Some(drawing.ui.anchor(choice)))
+        .child(row)
+        .children(list)
 }
 
 /// `section` with the row of `detail` under it, and its options while the row is open. A list
@@ -73,9 +90,9 @@ pub(super) fn detail_rows(
         .or_else(|| first.map(str::to_owned))
         .unwrap_or_else(|| entries[0].1.clone());
     let open = drawing.ui.choice == Some(choice);
-    let section = section.child(choice_row(palette, key, title, value, open, choice, cx));
+    let row = choice_row(palette, key, title, value, open, choice, cx);
     if !open {
-        return section;
+        return section.child(choice_block(drawing, key, choice, row, None));
     }
     let rows = first
         .map(|name| (String::new(), name.to_owned()))
@@ -88,5 +105,11 @@ pub(super) fn detail_rows(
             })
         })
         .collect();
-    section.child(menus::list(rows))
+    section.child(choice_block(
+        drawing,
+        key,
+        choice,
+        row,
+        Some(menus::list(rows)),
+    ))
 }

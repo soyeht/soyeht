@@ -158,6 +158,21 @@ private final class FakeWebHost: WebHostPort {
   #expect(frames.last?.kind == 1)
 }
 
+/// A picked page element with fixed content, for the tests that need one to be drawn or sent.
+func pickedElement(selector: String, image: AttachmentRef) -> WebPickedElement {
+  WebPickedElement(
+    selector: selector, path: ["html", "body", "button"], outerHtml: "<button>Save</button>",
+    styles: WebComputedStyles(
+      boxSizing: "border-box", color: "rgb(1, 2, 3)", background: "white",
+      font: "12px sans-serif", border: "none", borderRadius: "6px", display: "block",
+      position: "static"),
+    accessibility: WebAccessibility(role: "button", name: "Save", state: "enabled"),
+    viewportRect: WebRect(x: 10, y: 20, width: 96, height: 32),
+    pageRect: WebRect(x: 10, y: 120, width: 96, height: 32), image: image,
+    component: WebComponentSource(
+      framework: "UI", component: "SaveButton", sourceFile: "src/save.tsx", line: 42))
+}
+
 @Test func selectedElementDraftBuildsOneMarkdownBodyAndKeepsImageOrder() {
   let images = [0, 1].map { index in
     let id = String(format: "10000000-0000-0000-0000-%012d", index)
@@ -168,18 +183,7 @@ private final class FakeWebHost: WebHostPort {
         bytes: String(bytes.count)), bytes: bytes)
   }
   let elements = images.enumerated().map { index, image in
-    WebPickedElement(
-      selector: "button:nth-of-type(\(index + 1))", path: ["html", "body", "button"],
-      outerHtml: "<button>Save</button>",
-      styles: WebComputedStyles(
-        boxSizing: "border-box", color: "rgb(1, 2, 3)", background: "white",
-        font: "12px sans-serif", border: "none", borderRadius: "6px", display: "block",
-        position: "static"),
-      accessibility: WebAccessibility(role: "button", name: "Save", state: "enabled"),
-      viewportRect: WebRect(x: 10, y: 20, width: 96, height: 32),
-      pageRect: WebRect(x: 10, y: 120, width: 96, height: 32), image: image.reference,
-      component: WebComponentSource(
-        framework: "UI", component: "SaveButton", sourceFile: "src/save.tsx", line: 42))
+    pickedElement(selector: "button:nth-of-type(\(index + 1))", image: image.reference)
   }
   let draft = AgentWebAttachmentDraft(
     sourcePaneId: "web-1",

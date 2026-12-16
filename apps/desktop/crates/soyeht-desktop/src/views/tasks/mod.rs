@@ -8,13 +8,13 @@ mod detail;
 mod list;
 mod new_task;
 
-use self::chips::flat_block;
 use crate::{
     neo::{self, Float},
     popup_fit,
     tasks_ui::TaskView,
     theme::{Palette, control, desktop, layout, pane_layout, radius, space, type_scale},
     views::{
+        controls::flat_block,
         prelude::*,
         ui::{empty_state, mono_label, select_box},
     },
@@ -322,8 +322,7 @@ impl Workbench {
             .map(|item| {
                 let pane_id = item.pane_id.clone();
                 flat_block(palette)
-                    .flex()
-                    .flex_col()
+                    .py(px(space::X12))
                     .gap(px(space::X8))
                     .child(
                         div()
