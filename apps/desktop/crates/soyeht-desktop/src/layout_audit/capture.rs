@@ -20,8 +20,8 @@ use std::{
 /// The opacity under which a sprite is not seen.
 const INVISIBLE: f32 = 0.05;
 
-/// The corner radius of a pane's shell, and the least a shell measures across: what the cards inside
-/// a pane draw is smaller.
+/// The corner radius of a pane's shell, and the least a shell measures across: what the cards
+/// inside a pane draw is smaller.
 const SHELL_RADIUS: f32 = crate::theme::pane_shell::CORNER_RADIUS;
 const SHELL_MINIMUM: f32 = 120.0;
 

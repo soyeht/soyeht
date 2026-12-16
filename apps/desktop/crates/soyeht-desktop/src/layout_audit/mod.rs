@@ -80,7 +80,8 @@ impl Render {
 
     /// What the workbench says each pane was given, for a workspace laid out as one row or one
     /// column of panes: the slot of the pane (the shell the frame painted for it, found in the
-    /// order of the layout) and the box of its body (transcript, screen or text). Nothing for another arrangement.
+    /// order of the layout) and the box of its body (transcript, screen or text). Nothing for another
+    /// arrangement.
     fn panes(&mut self, shells: &[Rect]) -> Result<Vec<Pane>, String> {
         let layout = self
             .handle

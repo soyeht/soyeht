@@ -61,7 +61,7 @@ impl Workbench {
             .overflow_scroll()
             .track_scroll(&self.stage.board_scroll)
             .children(columns);
-        fade_frame(board, &self.stage.board_scroll, palette, Ground::Window)
+        fade_frame(board, &self.stage.board_scroll, palette, Ground::Face)
             .min_h_0()
             .into_any_element()
     }

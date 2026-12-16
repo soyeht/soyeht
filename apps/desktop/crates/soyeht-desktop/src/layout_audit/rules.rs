@@ -1,7 +1,8 @@
 //! The rules that decide whether what a window drew collides with itself, as plain rectangles.
 //! They are the cases of `contracts/vectors/layout-overlap.json`, which this audit passes: two
 //! drawn marks (a glyph, an icon) that sit on each other, a mark the window or a container cut
-//! off, and a mark a pane's body paints outside the pane's slot. A mark is the ink a glyph or an icon paints (its raster box), in points.
+//! off, and a mark a pane's body paints outside the pane's slot. A mark is the ink a glyph or an
+//! icon paints (its raster box), in points.
 
 use serde_json::Value;
 
@@ -86,8 +87,8 @@ impl Side {
     }
 }
 
-/// A pane: the slot the layout gave it, and the box its body (an agent's transcript) was laid out
-/// in.
+/// A pane: the slot the layout gave it, and the box its body was laid out in (an agent's
+/// transcript, a terminal's screen, an editor's text).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pane {
     pub slot: Rect,
@@ -239,4 +240,23 @@ pub(super) fn spilled(marks: &[Mark], panes: &[Pane], rules: &Rules) -> Vec<(usi
         }
     }
     found
+}
+
+/// The panes whose body was laid out partly outside their slot, as indexes: a body that overflow
+/// clips past the last pane paints nothing outside, so `spilled` cannot see it. The slot is
+/// allowed `clipTolerance` points of rounding.
+pub(super) fn displaced(panes: &[Pane], rules: &Rules) -> Vec<usize> {
+    let tolerance = rules.clip_tolerance;
+    panes
+        .iter()
+        .enumerate()
+        .filter(|(_, pane)| {
+            let (slot, body) = (&pane.slot, &pane.body);
+            body.x < slot.x - tolerance
+                || body.y < slot.y - tolerance
+                || body.right() > slot.right() + tolerance
+                || body.bottom() > slot.bottom() + tolerance
+        })
+        .map(|(index, _)| index)
+        .collect()
 }

@@ -8,9 +8,10 @@
 //! generation bug takes the whole process down on the first frame (Fedora 44 on arm64 with
 //! Mesa 26.0.3 and LLVM 22.1.8 does; Mesa 26.2.4 does not).
 //!
-//! Drawing on the processor is not a failure, so the window says nothing about it: the renderer
-//! is one log line for support (`desktop.software_renderer`). Only a window that cannot open at
-//! all tells the person what to install.
+//! Drawing on the processor is not a failure, so the window's chrome says nothing about it: the
+//! renderer is one log line for support (`desktop.software_renderer`), and Preferences shows a
+//! sentence under Setup (`software_note`), with the packages that keep Mesa current. A window
+//! that cannot open at all tells the person what to install.
 
 use gpui::GpuSpecs;
 use soyeht_platform::log::Line;
@@ -71,6 +72,16 @@ mod tests {
             driver_name: "llvmpipe".into(),
             driver_info: "Mesa 26.0.3 (LLVM 22.1.8)".into(),
         }
+    }
+
+    #[test]
+    fn setup_says_it_only_for_a_software_renderer_and_names_the_device_and_the_packages() {
+        assert_eq!(software_note(Some(&specs(false))), None);
+        assert_eq!(software_note(None), None);
+        let note = software_note(Some(&specs(true))).expect("a note");
+        assert!(note.contains("llvmpipe (LLVM 22.1.8, 128 bits)"));
+        assert!(note.contains("Mesa 26.0.3 (LLVM 22.1.8)"));
+        assert!(note.contains(DRIVER_PACKAGES));
     }
 
     #[test]

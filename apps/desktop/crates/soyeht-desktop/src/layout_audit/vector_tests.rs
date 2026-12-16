@@ -115,5 +115,16 @@ fn the_rules_pass_every_case_of_the_shared_vectors() {
             expected.push((pair[0].as_str().unwrap(), pane));
         }
         assert_eq!(found, expected, "{name}: spilled");
+        let displaced: Vec<usize> = case["displaced"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|index| index.as_u64().unwrap() as usize)
+            .collect();
+        assert_eq!(
+            rules::displaced(&panes, &rules_of),
+            displaced,
+            "{name}: displaced"
+        );
     }
 }

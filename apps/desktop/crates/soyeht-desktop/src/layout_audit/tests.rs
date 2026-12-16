@@ -71,6 +71,17 @@ fn collisions(frame: &Frame, window: &Rect, rules: &Rules) -> Vec<String> {
             .into_iter()
             .map(|(index, _)| format!("outside its pane: {}", place(frame, index))),
     );
+    found.extend(
+        rules::displaced(&frame.panes, rules)
+            .into_iter()
+            .map(|pane| {
+                let body = &frame.panes[pane].body;
+                format!(
+                    "the body of a pane lies outside its slot: {:.0},{:.0} ({:.0}x{:.0})",
+                    body.x, body.y, body.w, body.h
+                )
+            }),
+    );
     found.sort();
     found.dedup();
     found
@@ -90,7 +101,8 @@ fn audit(size: (f32, f32)) -> Vec<String> {
     for scene in scenes::all() {
         match scenes::render(&scene, size) {
             Ok(frame) => {
-                // The smallest window scrolls its panes out of sight, so only the others must show them all.
+                // The smallest window scrolls its panes out of sight, so only the others must show
+                // them all.
                 if scene.bodies > 0 && size.0 >= 1000.0 && frame.panes.len() != scene.bodies {
                     report.push(format!(
                         "{}: the check of the panes' bodies saw {} panes, not {}",

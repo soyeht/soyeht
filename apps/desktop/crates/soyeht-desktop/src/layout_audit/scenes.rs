@@ -148,8 +148,8 @@ pub(super) fn all() -> Vec<Scene> {
         }
     }
     // The cinema workspace holds terminals and an agent (a fourth pane is scrolled out of the
-    // window); the CI workspace two agents; the editor
-    // workspace two editors.
+    // window); the CI workspace two agents; the editor workspace two editors, which share one
+    // slot, so it paints one shell.
     for count in 2..=4 {
         scenes.push(
             Scene::new(
@@ -162,7 +162,7 @@ pub(super) fn all() -> Vec<Scene> {
         );
     }
     scenes.push(
-        Scene::new("2 stacked editors", false, "ws-editor")
+        Scene::new("the two editors of one slot", false, "ws-editor")
             .stacked(2)
             .with_bodies(1),
     );

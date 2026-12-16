@@ -289,8 +289,8 @@ problem line naming the missing program when one is not there.
 On Linux the window needs a Vulkan driver; a machine without a graphics card uses Mesa's
 software renderer, which needs an up-to-date Mesa (see "Graphics on Linux" in
 `docs/platforms.md`: `mesa-vulkan-drivers`, and `sudo dnf upgrade mesa-vulkan-drivers` on
-Fedora). The window's chrome does not mention the software renderer; the log names it, and Preferences,
-under Setup, has a Graphics section with the same facts.
+Fedora). The window's chrome does not mention the software renderer; the log names it, and
+Preferences, under Setup, has a Graphics section with the same facts.
 
 The socket is found in the data directory of the client's profile, in the system's native data
 location (`~/Library/Application Support/Soyeht.next/dev` on macOS, `%LOCALAPPDATA%\Soyeht.next\dev`
@@ -397,8 +397,9 @@ a box cut off at its left or right (or that the window cut off at its top or bot
 the finished frame, so it does not matter how a view was put together; a new view is covered by
 adding a scene to `layout_audit/scenes.rs`. The rules are plain rectangles, with the cases of
 `contracts/vectors/layout-overlap.json`, which only this audit reads so far. It also checks that
-the body of a pane (the agent's transcript) paints inside the slot the layout gave the pane, which
-is how a body pushed out over the pane above is found. A render asks nobody anything: the update
+the body of a pane (an agent's transcript, a terminal's screen, an editor's text) lies inside the
+slot the layout gave the pane and paints inside it, which is how a body pushed out over the pane
+above, or out past the last pane, is found. A render asks nobody anything: the update
 check and the crash-report look are off in a replay (`Setup`). Three things
 are not collisions: a button that is not shown (no opacity until the pointer is over it), a mark
 under the fade a scroller draws over an end that has more behind it (the app's own sign that the
