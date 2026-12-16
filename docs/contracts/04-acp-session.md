@@ -220,6 +220,14 @@ binary with login arguments in a raw terminal pane for the user to authenticate,
 then relaunches the agent; `agent` type = `auth/login` through the protocol.
 Until logged in, the pane shows “login required” with a button.
 
+The command line of a sign-in terminal is the harness's command, the pinned package when the
+command is a package runner, the catalogue entry's `terminalAuthPrefix` (empty for every entry but
+one) and the method's `args`. The launch's own arguments (`--acp`) are not part of it. The prefix is
+for a method whose `args` are an argument of a subcommand: the Antigravity command line (`agy`)
+offers `["--login"]` and signs in with `agy acp --login`, and `agy --login` is refused by its
+parser, so its entry has the prefix `["acp"]` (ADR 0192). The prefix comes from the catalogue,
+never from the agent's answer.
+
 An `agent` method that the person pressed is remembered for the harness, durably. Some
 agents ask every process for it, so the engine sends the same `authenticate` request to each
 new process of any pane of that harness, and to the candidate of a switch into it, before the

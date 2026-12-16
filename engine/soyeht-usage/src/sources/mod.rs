@@ -188,6 +188,8 @@ pub(crate) fn chain(provider: &UsageProvider) -> Vec<Box<dyn Source>> {
         UsageProvider::Codex => codex::chain(),
         UsageProvider::Cursor => cursor::chain(),
         UsageProvider::Opencode => opencode::chain(),
+        // A mark and no meter yet (ADR 0192); the planner does not list it.
+        UsageProvider::Antigravity => Vec::new(),
     }
 }
 

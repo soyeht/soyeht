@@ -10,6 +10,8 @@ pub(crate) struct Stage {
     pub(crate) scroll: ScrollHandle,
     /// The sideways scroll of the workspace tabs.
     pub(crate) tab_scroll: ScrollHandle,
+    /// The scroll of the tasks board, which has a column for each state.
+    pub(crate) board_scroll: ScrollHandle,
     /// The workspace whose tab was last scrolled into view.
     pub(crate) revealed_tab: Option<String>,
     /// How many tabs were not wholly in view when the last frame was laid out.
@@ -28,6 +30,7 @@ impl Stage {
         Self {
             scroll: ScrollHandle::new(),
             tab_scroll: ScrollHandle::new(),
+            board_scroll: ScrollHandle::new(),
             revealed_tab: None,
             hidden_tabs: 0,
             reveal: None,

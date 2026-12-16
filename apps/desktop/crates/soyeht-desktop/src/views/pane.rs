@@ -262,9 +262,13 @@ impl Workbench {
                             })
                             .child(SharedString::from(ticker.unwrap_or_default())),
                     )
+                    // The time gives way after the line does, and ends in an ellipsis: a header
+                    // too narrow for the name, the status and the buttons never draws one text
+                    // over another.
                     .children(elapsed.map(|elapsed| {
                         div()
-                            .flex_none()
+                            .min_w_0()
+                            .truncate()
                             .mono()
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(type_scale::SMALL))
