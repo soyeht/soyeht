@@ -7,7 +7,7 @@ use super::chips::{
 };
 use crate::{
     theme::{Palette, layout, pane_interior, space, type_scale},
-    views::prelude::*,
+    views::{ground::Ground, prelude::*, ui::fade_frame},
 };
 use gpui::{AppContext, Render, Window};
 use soyeht_client::tasks::{self};
@@ -51,14 +51,18 @@ impl Workbench {
                 self.column(state, &cards, palette, cx)
             })
             .collect();
-        row()
+        // The columns are wider than a small window: the board scrolls, and its ends fade where
+        // more is out of sight.
+        let board = row()
             .id("task-board")
             .items_start()
             .gap(px(space::X16))
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_scroll()
-            .children(columns)
+            .track_scroll(&self.stage.board_scroll)
+            .children(columns);
+        fade_frame(board, &self.stage.board_scroll, palette, Ground::Face)
+            .min_h_0()
             .into_any_element()
     }
 
