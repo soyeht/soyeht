@@ -53,17 +53,9 @@ const WEB_PANE_REASON: &str = "This page has no recorded creator to receive mess
 /// Why a message to a terminal pane is refused: delivery into a terminal is not built yet.
 const TERMINAL_PANE_REASON: &str = "A terminal pane cannot receive messages yet";
 
+/// The `pane.queued` event of a pane. A message another pane sent also names the sender and the
+/// recipient, so a client shows it flowing between the two panes (ADR 0188).
 pub(crate) fn queued(
-    pane: &str,
-    state: &super::state::State,
-    now_ms: i64,
-) -> Result<(String, Value)> {
-    queued_from(pane, state, now_ms, None)
-}
-
-/// `queued` for a message another pane sent: the event names the sender and the recipient, so a
-/// client shows the message flowing between the two panes (ADR 0188).
-fn queued_from(
     pane: &str,
     state: &super::state::State,
     now_ms: i64,
@@ -145,7 +137,7 @@ fn prompt_queued(
     now_ms: i64,
     prompt: &soyeht_protocol::PromptItem,
 ) -> Result<()> {
-    changes.events.push(queued(pane, state, now_ms)?);
+    changes.events.push(queued(pane, state, now_ms, None)?);
     super::sign_in::prompt_arrived(state, saved, changes, &prompt.origin)
 }
 
@@ -304,12 +296,10 @@ impl Core {
             ..Changes::default()
         };
         let target_name = text_reduction::name(&target.pane.name);
-        changes.events.push(queued_from(
-            target_id,
-            &state,
-            now_ms,
-            Some((source, target_name)),
-        )?);
+        let flow = Some((source, target_name));
+        changes
+            .events
+            .push(queued(target_id, &state, now_ms, flow)?);
         let result = json!({
             "promptId":prompt.prompt_id,
             "queued":true,
@@ -667,7 +657,7 @@ impl Core {
                 let prompt = errors::param_str(params, "promptId")?;
                 let removed = state.remove(prompt)?;
                 if removed {
-                    changes.events.push(queued(pane, &state, now_ms)?);
+                    changes.events.push(queued(pane, &state, now_ms, None)?);
                     // An interruption holds what waits: with nothing left there is nothing to
                     // hold, and a pause nobody can see must not swallow the next message.
                     if state.queue.is_empty() {
@@ -679,7 +669,7 @@ impl Core {
             method::PANE_DRAFT => {
                 let active = errors::param_bool(params, "active")?;
                 state.draft_until_ms = if active { now_ms + 10_000 } else { 0 };
-                changes.events.push(queued(pane, &state, now_ms)?);
+                changes.events.push(queued(pane, &state, now_ms, None)?);
                 json!({"active":active})
             }
             method::PANE_CANCEL => cancel(
