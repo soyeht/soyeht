@@ -309,6 +309,12 @@ final class AgentAttentionNotifications {
     settings.setEnabled(requested ? await requestAuthorization() : false)
   }
 
+  /// What the engine of this computer asks of the person: only it raises this computer's
+  /// notifications, whichever engine a window shows (contract 22, section 7).
+  func observe(_ local: EngineClient) {
+    observe(local.agentAttentionRequests, workspaces: local.workspaces, connected: local.connected)
+  }
+
   func observe(_ requests: [AgentAttentionRequest], workspaces: [Workspace], connected: Bool) {
     NSApp.dockTile.badgeLabel = requests.isEmpty ? nil : String(requests.count)
     NSApp.dockTile.display()
