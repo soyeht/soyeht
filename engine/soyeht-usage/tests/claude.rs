@@ -138,7 +138,7 @@ fn macos_keychain_is_read_when_the_file_is_absent_or_expired() {
         assert_eq!(outcome.reading.source, UsageSource::ClaudeOauthEndpoint);
         assert_eq!(
             host.calls()[0],
-            Call::Keychain("Claude Code-credentials".into())
+            Call::Keychain("Claude Code-credentials".into(), None)
         );
     }
 }
@@ -401,7 +401,7 @@ fn the_keychain_is_asked_once_per_refresh_whatever_sources_need_it() {
     let asked = host
         .calls()
         .iter()
-        .filter(|call| matches!(call, Call::Keychain(_)))
+        .filter(|call| matches!(call, Call::Keychain(..)))
         .count();
     assert_eq!(asked, 1, "one refresh must show at most one consent prompt");
 }

@@ -1,5 +1,6 @@
 import Foundation
 import SoyehtProtocol
+import SoyehtTheme
 import Testing
 
 @testable import SoyehtClient

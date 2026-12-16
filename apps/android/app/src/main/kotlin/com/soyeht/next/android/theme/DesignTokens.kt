@@ -9,6 +9,7 @@ class Palette(
     val face: Long,
     val hover: Long,
     val well: Long,
+    val window: Long,
     val ink: Long,
     val secondary: Long,
     val muted: Long,
@@ -18,6 +19,7 @@ class Palette(
     val shadowLight: Long,
     val wellShadow: Long,
     val wellRim: Long,
+    val track: Long,
     val selection: Long,
     val presentationLetterbox: Long,
     val wellLip: Long?,
@@ -38,6 +40,7 @@ object Palettes {
         face = 0xFFE8EDF4,
         hover = 0xFFDCE2EA,
         well = 0xFFD8DEE8,
+        window = 0xFFD8DEE8,
         ink = 0xFF3E4A66,
         secondary = 0xFF6E7A96,
         muted = 0xFF8E9AB3,
@@ -47,6 +50,7 @@ object Palettes {
         shadowLight = 0xFFFFFFFF,
         wellShadow = 0xFFA6B4C8,
         wellRim = 0xFFFFFFFF,
+        track = 0xFFFFFFFF,
         selection = 0xFFC9D6EE,
         presentationLetterbox = 0xFF151A24,
         wellLip = null,
@@ -65,6 +69,7 @@ object Palettes {
         face = 0xFFC0C8CA,
         hover = 0xFFB2BABC,
         well = 0xFFAFB7B9,
+        window = 0xFFAFB7B9,
         ink = 0xFF25363B,
         secondary = 0xFF4B6268,
         muted = 0xFF5E8089,
@@ -74,6 +79,7 @@ object Palettes {
         shadowLight = 0xFFD1D9DB,
         wellShadow = 0xFF8C9395,
         wellRim = 0xFFD1D9DB,
+        track = 0xFFD1D9DB,
         selection = 0xFF99B2CC,
         presentationLetterbox = 0xFF172226,
         wellLip = null,
@@ -92,6 +98,7 @@ object Palettes {
         face = 0xFF83A7B4,
         hover = 0xFF769AA7,
         well = 0xFF7296A2,
+        window = 0xFF7296A2,
         ink = 0xFF0C1012,
         secondary = 0xFF37464C,
         muted = 0xFF4A626B,
@@ -101,6 +108,7 @@ object Palettes {
         shadowLight = 0xFF93B7C5,
         wellShadow = 0xFF517480,
         wellRim = 0xFF93B7C5,
+        track = 0xFF93B7C5,
         selection = 0xFF6691AE,
         presentationLetterbox = 0xFF0B151A,
         wellLip = null,
@@ -119,6 +127,7 @@ object Palettes {
         face = 0xFFDCD870,
         hover = 0xFFCDCA63,
         well = 0xFFC6C35C,
+        window = 0xFFC6C35C,
         ink = 0xFF3E3D28,
         secondary = 0xFF6A684C,
         muted = 0xFF88865E,
@@ -128,6 +137,7 @@ object Palettes {
         shadowLight = 0xFFECE77F,
         wellShadow = 0xFFA2A13C,
         wellRim = 0xFFECE77F,
+        track = 0xFFECE77F,
         selection = 0xFFD3BD58,
         presentationLetterbox = 0xFF242315,
         wellLip = null,
@@ -146,6 +156,7 @@ object Palettes {
         face = 0xFFEDB964,
         hover = 0xFFDEAB57,
         well = 0xFFD8A652,
+        window = 0xFFD8A652,
         ink = 0xFF362E22,
         secondary = 0xFF645948,
         muted = 0xFF84755B,
@@ -155,6 +166,7 @@ object Palettes {
         shadowLight = 0xFFFFCA73,
         wellShadow = 0xFFB38531,
         wellRim = 0xFFFFCA73,
+        track = 0xFFFFCA73,
         selection = 0xFFDE9F4E,
         presentationLetterbox = 0xFF241D14,
         wellLip = null,
@@ -173,6 +185,7 @@ object Palettes {
         face = 0xFF3B3D26,
         hover = 0xFF464831,
         well = 0xFF242711,
+        window = 0xFF242711,
         ink = 0xFFF1F2E9,
         secondary = 0xFFBFC0AE,
         muted = 0xFFA1A38C,
@@ -182,6 +195,7 @@ object Palettes {
         shadowLight = 0xFF4A4C35,
         wellShadow = 0xFF131400,
         wellRim = 0xFF3F412A,
+        track = 0xFF4A4C35,
         selection = 0xFF736631,
         presentationLetterbox = 0xFF11120B,
         wellLip = 0xFF060700,
@@ -200,6 +214,7 @@ object Palettes {
         face = 0xFF223D22,
         hover = 0xFF2E482E,
         well = 0xFF0D270E,
+        window = 0xFF0D270E,
         ink = 0xFFE9F2E9,
         secondary = 0xFFAEC0AE,
         muted = 0xFF8CA38C,
@@ -209,6 +224,7 @@ object Palettes {
         shadowLight = 0xFF324C32,
         wellShadow = 0xFF001200,
         wellRim = 0xFF264126,
+        track = 0xFF324C32,
         selection = 0xFF4D6A31,
         presentationLetterbox = 0xFF071008,
         wellLip = 0xFF000100,
@@ -227,6 +243,7 @@ object Palettes {
         face = 0xFF062635,
         hover = 0xFF133140,
         well = 0xFF001019,
+        window = 0xFF001019,
         ink = 0xFFE9EFF2,
         secondary = 0xFFAEBAC0,
         muted = 0xFF8C9CA3,
@@ -236,6 +253,7 @@ object Palettes {
         shadowLight = 0xFF1A3746,
         wellShadow = 0xFF000104,
         wellRim = 0xFF0B2A39,
+        track = 0xFF1A3746,
         selection = 0xFF2A4D72,
         presentationLetterbox = 0xFF000B10,
         wellLip = 0xFF000104,
@@ -254,6 +272,7 @@ object Palettes {
         face = 0xFF2B4851,
         hover = 0xFF37545D,
         well = 0xFF13313A,
+        window = 0xFF13313A,
         ink = 0xFFE9F0F2,
         secondary = 0xFFAEBCC0,
         muted = 0xFF8C9DA3,
@@ -263,6 +282,7 @@ object Palettes {
         shadowLight = 0xFF3B5861,
         wellShadow = 0xFF001E26,
         wellRim = 0xFF304D56,
+        track = 0xFF3B5861,
         selection = 0xFF266885,
         presentationLetterbox = 0xFF0B161A,
         wellLip = 0xFF00151B,
@@ -282,6 +302,7 @@ object Palettes {
         face = 0xFFFFFFFF,
         hover = 0xFFD1D9DB,
         well = 0xFFB8C0C2,
+        window = 0xFFE8EDF4,
         ink = 0xFF0C1012,
         secondary = 0xFF37464C,
         muted = 0xFF37464C,
@@ -291,6 +312,7 @@ object Palettes {
         shadowLight = 0xFFFFFFFF,
         wellShadow = 0xFF8C9395,
         wellRim = 0xFFFFFFFF,
+        track = 0xFFB8C0C2,
         selection = 0xFF99B2CC,
         presentationLetterbox = 0xFF0B151A,
         wellLip = null,
@@ -302,8 +324,11 @@ object Palettes {
         dim = 0xFF6E7A96,
     )
 
-    /** The themes by name, in the order of the token file; the first is the default. */
+    /** The themes by name, in the order of the token file. */
     val all: List<Pair<String, Palette>> = listOf("milk" to milk, "paleMist" to paleMist, "mistyBlue" to mistyBlue, "sunlitChartreuse" to sunlitChartreuse, "sunriseGold" to sunriseGold, "deepVine" to deepVine, "deepForest" to deepForest, "midnightTeal" to midnightTeal, "deepHarbor" to deepHarbor)
+
+    /** The theme the token file names as `defaultPalette`: the one an unset preference gets. */
+    val seededDefault: Palette = sunriseGold
 }
 
 object Radius {
@@ -360,6 +385,7 @@ object PaneLayout {
     const val headerHeight: Float = 26.0f
     const val headerStateDot: Float = 8.0f
     const val headerActionWidth: Float = 24.0f
+    const val headerModeChipWidth: Float = 112.0f
     const val headerTickerMinimumWidth: Float = 80.0f
     const val terminalFontSize: Float = 13.0f
     const val terminalFontSizeMinimum: Float = 8.0f
@@ -415,6 +441,7 @@ object Layout {
     const val topBarLeadingInset: Float = 52.0f
     const val topBarControlHeight: Float = 34.0f
     const val workspaceTabHeight: Float = 36.0f
+    const val workspaceTabFace: Float = 28.0f
     const val workspaceTabMaximumWidth: Float = 216.0f
     const val workspaceOverflowButtonWidth: Float = 44.0f
     const val workspaceOverflowPopoverWidth: Float = 340.0f
@@ -451,6 +478,8 @@ object Layout {
     const val taskFieldHeight: Float = 40.0f
     const val taskToolbarHeight: Float = 34.0f
     const val avatarStageHeight: Float = 168.0f
+    const val avatarDockSide: Float = 296.0f
+    const val avatarStageCollapsedHeight: Float = 56.0f
     const val avatarThumbnailSize: Float = 72.0f
 }
 
@@ -570,6 +599,8 @@ object Elevation {
     val pill = Shadow(6.0f, 10.0f, 6.0f, 10.0f)
     val panel = Shadow(9.0f, 18.0f, 9.0f, 18.0f)
     val balloon = Shadow(4.0f, 10.0f, 6.0f, 14.0f)
+    val rail = Shadow(3.0f, 5.0f, 3.0f, 5.0f)
+    val flat = Shadow(0.0f, 0.0f, 0.0f, 0.0f)
 }
 
 object Fonts {

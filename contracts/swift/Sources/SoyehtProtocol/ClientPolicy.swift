@@ -133,6 +133,30 @@ public enum ClientPolicy {
     public static let projectTrustRestrict = "Keep restricted"
     public static let projectTrustRestrictedNote = "This folder is restricted: language servers run with code execution off, or do not start."
     public static let projectTrustFailed = "Soyeht could not save this choice."
+    public static let projectTrustStateTrusted = "Trusted"
+    public static let projectTrustStateRestricted = "Restricted"
+    public static let projectTrustTrustedNote = "This folder is trusted: language servers may run its build files."
+    public static let projectTrustChipHelp = "Click to review whether this folder is trusted."
+    public static let permissionChipHelp = "Permission mode: how much the agent may do without asking. Click to change it."
+    public static let permissionFullAccessNote = "Full access: the agent runs every action without asking."
+    public static let privacyTitle = "Privacy"
+    public static let privacyNoTelemetry = "Soyeht sends no telemetry. It has no account, no analytics and no advertising."
+    public static let privacyLocal = "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too."
+    public static let privacyListening = "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet."
+    public static let privacyNetworkHeading = "What uses the network"
+    public static let privacyNetworkUpdates = "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences."
+    public static let privacyNetworkModels = "Models: voice, dictation and avatar face models are downloaded only after you ask for them, with an Install button or, for the face models, soyeht avatar models install."
+    public static let privacyNetworkUsage = "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead."
+    public static let privacyNetworkAdapters = "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button."
+    public static let privacyNetworkSpeech = "Apple speech: on the Mac, iPhone and iPad, dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers."
+    public static let privacyNetworkSpeechDesktop = "Voice: on Windows and Linux, what you say is turned into words on this computer by the Whisper model you installed, or by a cloud provider you add yourself. Dictation is not available there."
+    public static let privacyNetworkAgents = "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it."
+    public static let privacyNetworkProviders = "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in."
+    public static let privacyNetworkWeb = "Web panes load the pages you open."
+    public static let privacyCrashes = "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue."
+    public static let privacyLicence = "Soyeht is open source under the Apache License 2.0."
+    public static let privacyPlatforms = "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht."
+    public static let privacyPolicyPointer = "The full policy is PRIVACY.md in github.com/soyeht/soyeht."
     public static let updateSoyeht = "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one."
     public static let pairingCodeTitle = "Type this code on your computer"
     public static let pairingCodeInstruction = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:"
@@ -308,6 +332,7 @@ public enum ClientPolicy {
     public static let remoteSshAliveMisses = 4
     public static let remoteBridgeGreeting = "soyeht-connect 1"
     public static let remoteBridgeCommand = "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+    public static let permissionFullAccessKind = "full_access"
 
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
@@ -341,6 +366,60 @@ extension PaneState {
         case .recovering: .secondary
         case .dead: .muted
         case .unknown: .muted
+        }
+    }
+}
+
+/// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the
+/// Mac, Control and Shift elsewhere.
+public enum PaneShortcut: String, Sendable, CaseIterable {
+    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane
+
+    /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
+    public var key: String {
+        switch self {
+        case .splitRight: "\\"
+        case .splitDown: "-"
+        case .focusLeft: "left"
+        case .focusRight: "right"
+        case .focusUp: "up"
+        case .focusDown: "down"
+        case .nextPane: "]"
+        case .previousPane: "["
+        case .newPane: "n"
+        case .closePane: "w"
+        }
+    }
+
+    /// The character the key types with Shift held (the key itself when Shift changes nothing).
+    public var typed: String {
+        switch self {
+        case .splitRight: "|"
+        case .splitDown: "_"
+        case .focusLeft: "left"
+        case .focusRight: "right"
+        case .focusUp: "up"
+        case .focusDown: "down"
+        case .nextPane: "}"
+        case .previousPane: "{"
+        case .newPane: "n"
+        case .closePane: "w"
+        }
+    }
+
+    /// The key as a menu names it: `|`, `-`, `Left`, `N`.
+    public var label: String {
+        switch self {
+        case .splitRight: "|"
+        case .splitDown: "-"
+        case .focusLeft: "Left"
+        case .focusRight: "Right"
+        case .focusUp: "Up"
+        case .focusDown: "Down"
+        case .nextPane: "]"
+        case .previousPane: "["
+        case .newPane: "N"
+        case .closePane: "W"
         }
     }
 }
@@ -401,6 +480,7 @@ extension UsageProvider {
             case .codex: "Codex"
             case .cursor: "Cursor"
             case .opencode: "OpenCode"
+            case .antigravity: "Antigravity"
         }
     }
 
@@ -413,6 +493,7 @@ extension UsageProvider {
             ("codex", .codex),
             ("cursor", .cursor),
             ("opencode", .opencode),
+            ("antigravity", .antigravity),
         ]
         guard let rule = rules.first(where: { id.contains($0.0) }) else { return nil }
         self = rule.1

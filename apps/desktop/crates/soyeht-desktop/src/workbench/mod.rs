@@ -35,8 +35,13 @@ mod input;
 mod lifecycle;
 mod login_start;
 mod menus;
+mod pane_keys;
 mod text_input;
 mod web;
+pub(crate) use pane_keys::{
+    ClosePane, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight, FocusUp, OpenNewPane,
+    SplitDown, SplitRight, bindings as pane_key_bindings, handlers as pane_key_handlers,
+};
 pub(crate) use text_input::input_surface;
 
 actions!(
@@ -53,8 +58,9 @@ pub struct Workbench {
     pub(crate) theme: ThemeName,
     /// Where the choices this device keeps for itself are written; `None` writes nowhere.
     pub(crate) preferences: Option<std::path::PathBuf>,
-    /// Which standing note `state.notice` holds, so that dismissing it is remembered.
-    pub(crate) notice_id: Option<&'static str>,
+    /// What the window says about drawing on a software renderer, when it does: the Setup page
+    /// shows it. The log has it too (`graphics::log_software_renderer`).
+    pub(crate) graphics_note: Option<String>,
     /// Keyboard focus of the window; terminals take their keys from it.
     pub(crate) focus: FocusHandle,
     pub(crate) destination: Destination,
@@ -193,7 +199,7 @@ impl Workbench {
             state: State::default().with_sizing(crate::views::sizing),
             theme: ThemeName::DEFAULT,
             preferences: None,
-            notice_id: None,
+            graphics_note: None,
             focus: cx.focus_handle(),
             destination: Destination::default(),
             rail_open: true,

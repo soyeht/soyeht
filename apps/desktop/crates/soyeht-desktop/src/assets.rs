@@ -48,6 +48,7 @@ icons! {
     Columns => "columns-2",
     Rows => "rows-2",
     Close => "x",
+    More => "ellipsis",
     Plus => "plus",
     Mic => "mic",
     Volume => "volume-2",
@@ -123,6 +124,7 @@ const LOGOS: &[(&str, &str, &[u8])] = &[
     ("codex", "logos/codex.svg", logo!("codex")),
     ("cursor", "logos/cursor.svg", logo!("cursor")),
     ("opencode", "logos/opencode.svg", logo!("opencode")),
+    ("antigravity", "logos/antigravity.svg", logo!("antigravity")),
 ];
 
 /// The SVG that carries a logo's PNG.
@@ -198,6 +200,10 @@ mod tests {
         assert_eq!(logo_path("registry.claude-acp"), Some("logos/claude.svg"));
         assert_eq!(logo_path("codex"), Some("logos/codex.svg"));
         assert_eq!(logo_path("registry.opencode"), Some("logos/opencode.svg"));
+        assert_eq!(
+            logo_path("registry.antigravity-acp"),
+            Some("logos/antigravity.svg")
+        );
         assert_eq!(logo_path("custom-agent"), None);
     }
 

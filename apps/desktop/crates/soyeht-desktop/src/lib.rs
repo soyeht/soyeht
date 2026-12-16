@@ -31,11 +31,12 @@ mod fonts;
 mod gallery;
 mod graphics;
 mod inbox_flow;
+#[cfg(all(test, feature = "dev-tools"))]
+mod layout_audit;
 mod layout_edit;
 mod logging;
 mod loop_form;
 mod neo;
-mod notices;
 mod open_menu;
 mod os_notify;
 mod pairing_ui;

@@ -364,8 +364,8 @@ desktop's rasteriser (slice 5) measures its own.
   about 20 frames a second the mouth is correct but coarse. The tests hold the limit at 24, 30 and
   60.
 - The voice of the aligner tests is synthetic and tidy. The English letter rules are coarse.
-- A checker pass is not evidence: the look across a whole clip, on a photo-like face, is the
-  owner's.
+- A checker pass is not evidence: the look across a whole clip, on a drawn face (the style of
+  the avatars, `docs/avatar-image-catalogue.md`), is the owner's.
 
 ## What was ported, and from where
 

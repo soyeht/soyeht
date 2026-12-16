@@ -7,26 +7,26 @@ use super::{
     inbox_popover::inbox_popover,
     menus,
     ui::{
-        ChromeBold, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row, spacer,
-        text_width, top_bar_button, waiting_badge, working_dot,
+        ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
+        spacer, text_width, top_bar_button, waiting_badge, working_dot,
     },
     window_controls,
 };
 use crate::{
     assets::Icon,
-    neo,
     open_menu::Menu,
     rename::RenameTarget,
     shortcuts,
-    theme::{Palette, desktop, elevation, glyph, layout, pane_interior, radius, space, type_scale},
+    theme::{Palette, desktop, glyph, layout, pane_interior, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, point,
-    prelude::FluentBuilder, px, rgb,
+    ObjectFit, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    StyledImage, Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::Connection;
+use soyeht_client::{Connection, avatar_settings::initial};
+use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
 /// Room kept for dragging the window by the bar.
@@ -96,6 +96,10 @@ impl Workbench {
             .iter()
             .map(|w| (w.workspace_id.clone(), w.name.clone()))
             .collect();
+        let folders: Vec<String> = workspaces
+            .iter()
+            .map(|w| folder_name(&w.path).to_owned())
+            .collect();
         let selected = self
             .state
             .selected_workspace()
@@ -111,26 +115,7 @@ impl Workbench {
         }
         let active = ids.iter().position(|(id, _)| Some(id) == selected.as_ref());
         let viewport = self.stage.tab_scroll.bounds();
-        // The active tab is brought into view by the smallest move that shows all of it, once the
-        // strip has been laid out and its tab has a place.
-        if self.stage.revealed_tab != selected
-            && viewport.size.width > px(0.0)
-            && let Some(tab) = active.and_then(|index| self.stage.tab_scroll.bounds_for_item(index))
-        {
-            let clearance = px(shadow_clearance());
-            let shift = if tab.left() < viewport.left() + clearance {
-                viewport.left() + clearance - tab.left()
-            } else if tab.right() > viewport.right() - clearance {
-                viewport.right() - clearance - tab.right()
-            } else {
-                px(0.0)
-            };
-            let offset = self.stage.tab_scroll.offset();
-            self.stage
-                .tab_scroll
-                .set_offset(point(offset.x + shift, offset.y));
-            self.stage.revealed_tab.clone_from(&selected);
-        }
+        self.reveal_active_tab(selected, active);
         let hidden: Vec<usize> = (0..ids.len())
             .filter(|&index| {
                 self.stage
@@ -154,10 +139,18 @@ impl Workbench {
             .iter()
             .enumerate()
             .map(|(index, (id, name))| {
-                self.tab(id, name, Some(index) == active, palette, window, cx)
+                let folder = folders.get(index).map_or("", String::as_str);
+                self.tab(
+                    id,
+                    (name, folder),
+                    Some(index) == active,
+                    palette,
+                    window,
+                    cx,
+                )
             })
             .collect();
-        let clearance = shadow_clearance();
+        let clearance = TAB_CLEARANCE;
         let chevron = |key: &'static str, glyph: Icon, target: Option<usize>| {
             row()
                 .id(key)
@@ -195,7 +188,7 @@ impl Workbench {
             .min_w_0()
             .h(px(layout::WORKSPACE_TAB_HEIGHT + 2.0 * clearance))
             .child(strip)
-            .children(edge_fades(&self.stage.tab_scroll, palette))
+            .children(edge_fades(&self.stage.tab_scroll, palette.window))
             .children(left.then(|| chevron("tabs-scroll-left", Icon::ChevronLeft, first_hidden)))
             .children(right.then(|| chevron("tabs-scroll-right", Icon::ChevronRight, last_hidden)))
             .into_any_element();
@@ -203,6 +196,32 @@ impl Workbench {
             element,
             hidden: hidden.into_iter().map(|index| ids[index].clone()).collect(),
         }
+    }
+
+    /// The active tab is brought into view by the smallest move that shows all of it, once the
+    /// strip has been laid out and its tab has a place.
+    fn reveal_active_tab(&mut self, selected: Option<String>, active: Option<usize>) {
+        let viewport = self.stage.tab_scroll.bounds();
+        let tab = active.and_then(|index| self.stage.tab_scroll.bounds_for_item(index));
+        let (true, Some(tab)) = (
+            self.stage.revealed_tab != selected && viewport.size.width > px(0.0),
+            tab,
+        ) else {
+            return;
+        };
+        let clearance = px(TAB_CLEARANCE);
+        let shift = if tab.left() < viewport.left() + clearance {
+            viewport.left() + clearance - tab.left()
+        } else if tab.right() > viewport.right() - clearance {
+            viewport.right() - clearance - tab.right()
+        } else {
+            px(0.0)
+        };
+        let offset = self.stage.tab_scroll.offset();
+        self.stage
+            .tab_scroll
+            .set_offset(point(offset.x + shift, offset.y));
+        self.stage.revealed_tab = selected;
     }
 
     /// While the selected workspace's folder is restricted or undecided: a shield that says what
@@ -213,39 +232,34 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        top_bar_button(
-            palette,
-            radius::PILL,
-            elevation::PILL,
-            layout::TOP_BAR_CONTROL_HEIGHT,
-        )
-        .id("trust-marker")
-        .cursor_pointer()
-        .tooltip(hint(note, palette))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
-        .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, palette.ink))
-        .into_any_element()
+        top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
+            .id("trust-marker")
+            .cursor_pointer()
+            .hover_fill(palette)
+            .tooltip(hint(note, palette))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
+            .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, palette.ink))
+            .into_any_element()
     }
 
     fn rail_toggle(&self, palette: &'static Palette, cx: &mut Context<Self>) -> AnyElement {
-        top_bar_button(
-            palette,
-            radius::CONTROL,
-            elevation::CARD,
-            layout::TOP_BAR_CONTROL_HEIGHT,
-        )
-        .id("toggle-rail")
-        .cursor_pointer()
-        .tooltip(hint("Toggle app bar", palette))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_rail(cx)))
-        .child(icon(Icon::Grid, glyph::TOP_BAR_TOGGLE, palette.ink))
-        .into_any_element()
+        top_bar_button(radius::CONTROL, layout::TOP_BAR_CONTROL_HEIGHT)
+            .id("toggle-rail")
+            .bg(rgb(palette.face))
+            .cursor_pointer()
+            .tooltip(hint("Toggle app bar", palette))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_rail(cx)))
+            .child(icon(Icon::Grid, glyph::TOP_BAR_TOGGLE, palette.ink))
+            .into_any_element()
     }
 
+    /// A workspace's tab, flat: the selected one on the pane's own `face`, the others on the
+    /// window. A workspace with an avatar shows the avatar's face and name with the folder's name
+    /// under it, in ink; one without shows its own name.
     fn tab(
         &self,
         workspace_id: &str,
-        name: &str,
+        (name, folder): (&str, &str),
         selected: bool,
         palette: &'static Palette,
         window: &Window,
@@ -260,11 +274,16 @@ impl Workbench {
         let current_name = name.to_owned();
         let target = RenameTarget::Workspace(workspace_id.to_owned());
         let editing = self.rename_field(&target);
-        let surface = if selected {
-            neo::well(palette, radius::PILL, desktop::WELL_DEPTH)
+        let avatar = self.state.workspace_avatar(workspace_id);
+        let shown = avatar.map_or(name, |(_, avatar_name)| avatar_name);
+        let beside = if waiting > 0 {
+            Beside::Waiting(waiting)
+        } else if working {
+            Beside::Working
         } else {
-            neo::raised(palette, radius::PILL, elevation::PILL)
+            Beside::Nothing
         };
+        let text = tab_text((shown, folder), beside, avatar.is_some(), window);
         let label = div()
             .chrome()
             .font_weight(FontWeight::SEMIBOLD)
@@ -276,27 +295,34 @@ impl Workbench {
                     .min_w(px(desktop::RENAME_FIELD_MIN_WIDTH))
                     .child(field)
             }
-            None => label
-                .min_w_0()
-                .truncate()
-                .text_color(rgb(if selected {
-                    palette.accent
-                } else {
-                    palette.ink
-                }))
-                .child(SharedString::from(name.to_owned())),
+            None => name_label(label, shown, text.name_width, palette),
         };
-        surface
+        let titles = tab_titles(
+            label,
+            (waiting, waiting == 0 && working),
+            avatar
+                .filter(|_| !folder.is_empty())
+                .map(|_| (folder, text.folder_width)),
+            palette,
+        );
+        let face =
+            avatar.map(|(avatar_id, avatar_name)| self.tab_face(avatar_id, avatar_name, palette));
+        row()
             .id(id("workspace-tab", workspace_id))
+            .rounded(px(radius::PILL))
             .h(px(layout::WORKSPACE_TAB_HEIGHT))
             .max_w(px(layout::WORKSPACE_TAB_MAXIMUM_WIDTH))
             .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(space::X6))
-            .px(px(space::X12))
+            .gap(px(space::X8))
+            .pl(px(if face.is_some() {
+                space::X4
+            } else {
+                space::X12
+            }))
+            .pr(px(space::X12))
             .cursor_pointer()
+            .when(selected, |tab| tab.bg(rgb(palette.face)))
+            .when(!selected, |tab| tab.hover_fill(palette))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 // The name is a field while it is edited: a click in it is the caret's.
                 if this.rename_field(&target).is_some() {
@@ -313,17 +339,16 @@ impl Workbench {
             }))
             // The name is in the tooltip only when the tab cuts it short, as the Mac's `.help(name)`
             // is of use only then: a name that is all in view needs no second reading.
-            .when(name_is_cut(name, waiting, working, window), |tab| {
-                tab.tooltip(hint(name.to_owned(), palette))
+            .when(text.name_cut || text.folder_cut, |tab| {
+                let tip = if text.folder_cut {
+                    format!("{shown}\n{folder}")
+                } else {
+                    shown.to_owned()
+                };
+                tab.tooltip(hint(tip, palette))
             })
-            .child(
-                row()
-                    .min_w_0()
-                    .gap(px(space::X8))
-                    .child(label)
-                    .children((waiting > 0).then(|| waiting_badge(waiting, palette)))
-                    .children((waiting == 0 && working).then(|| working_dot(palette))),
-            )
+            .children(face)
+            .child(titles)
             .child(
                 div()
                     .id(id("workspace-close", workspace_id))
@@ -339,6 +364,32 @@ impl Workbench {
                     .child(icon(Icon::Close, glyph::TAB_CLOSE, palette.muted)),
             )
             .into_any_element()
+    }
+
+    /// The avatar's face in a round frame: its picture when this device keeps one, else its
+    /// initial on the well.
+    fn tab_face(&self, avatar_id: &str, name: &str, palette: &Palette) -> AnyElement {
+        let side = layout::WORKSPACE_TAB_FACE;
+        match self.stage.face_of(avatar_id) {
+            Some(file) => img(file)
+                .size(px(side))
+                .flex_none()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+            None => row()
+                .size(px(side))
+                .flex_none()
+                .justify_center()
+                .bg(rgb(palette.canvas))
+                .rounded_full()
+                .chrome()
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(type_scale::CONTROL))
+                .text_color(rgb(palette.secondary))
+                .child(initial(name))
+                .into_any_element(),
+        }
     }
 
     fn overflow(
@@ -371,24 +422,20 @@ impl Workbench {
             ),
             rows,
             cx,
-            top_bar_button(
-                palette,
-                radius::PILL,
-                elevation::PILL,
-                layout::WORKSPACE_OVERFLOW_BUTTON_WIDTH,
-            )
-            .id("workspace-tabs-overflow")
-            .cursor_pointer()
-            .chrome_bold(type_scale::CAPTION)
-            .text_color(rgb(palette.accent))
-            .tooltip(hint(
-                format!("Show {} more workspaces", hidden.len()),
-                palette,
-            ))
-            .on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Overflow, cx)),
-            )
-            .child(format!("+{}", hidden.len())),
+            top_bar_button(radius::PILL, layout::WORKSPACE_OVERFLOW_BUTTON_WIDTH)
+                .id("workspace-tabs-overflow")
+                .bg(rgb(palette.face))
+                .cursor_pointer()
+                .chrome_bold(type_scale::CAPTION)
+                .text_color(rgb(palette.accent))
+                .tooltip(hint(
+                    format!("Show {} more workspaces", hidden.len()),
+                    palette,
+                ))
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Overflow, cx)),
+                )
+                .child(format!("+{}", hidden.len())),
         )
     }
 
@@ -436,10 +483,14 @@ impl Workbench {
     ) -> AnyElement {
         let open = self.menus.is_open(&Menu::NewPane);
         let rows = self.new_pane_rows(open, palette, cx);
+        let new_pane_tip = shortcuts::with_key(
+            "Open a terminal, editor or agent pane",
+            PaneShortcut::NewPane,
+        );
         let button = popup_button(
             palette,
             ("new-pane", Menu::NewPane, Icon::Plus),
-            (connected, "Open a terminal, editor or agent pane"),
+            (connected, new_pane_tip),
             cx,
         );
         // The agents are in this menu: it grows to what the window has room for.
@@ -603,24 +654,20 @@ fn popup_button(
     (connected, note): (bool, impl Into<SharedString>),
     cx: &mut Context<Workbench>,
 ) -> Stateful<Div> {
-    top_bar_button(
-        palette,
-        radius::PILL,
-        elevation::PILL,
-        layout::TOP_BAR_CONTROL_HEIGHT,
-    )
-    .id(key)
-    .when(!connected, |button| {
-        button.opacity(pane_interior::DISABLED_OPACITY)
-    })
-    .when(connected, |button| button.cursor_pointer())
-    .tooltip(hint(note, palette))
-    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-        if connected {
-            this.toggle_menu(menu.clone(), cx);
-        }
-    }))
-    .child(icon(symbol, glyph::TOP_BAR_NEW_PANE, palette.ink))
+    top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
+        .id(key)
+        .hover_fill(palette)
+        .when(!connected, |button| {
+            button.opacity(pane_interior::DISABLED_OPACITY)
+        })
+        .when(connected, |button| button.cursor_pointer())
+        .tooltip(hint(note, palette))
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if connected {
+                this.toggle_menu(menu.clone(), cx);
+            }
+        }))
+        .child(icon(symbol, glyph::TOP_BAR_NEW_PANE, palette.ink))
 }
 
 /// The strip of tabs and the workspaces whose tabs are not wholly in view.
@@ -629,34 +676,117 @@ struct TabStrip {
     hidden: Vec<(String, String)>,
 }
 
-/// Whether a tab cuts `name` short. The name has what the widest tab leaves it beside the padding,
-/// the close mark and, while there is one, the count of waiting requests or the dot of a working
-/// agent; it is cut when its text is wider than that.
-fn name_is_cut(name: &str, waiting: usize, working: bool, window: &Window) -> bool {
-    let beside = if waiting > 0 {
-        space::X8
-            + 2.0 * space::X6
-            + text_width(
-                window,
-                &waiting.to_string(),
-                type_scale::MICRO,
-                FontWeight::BOLD,
-            )
-    } else if working {
-        space::X8 + space::X7
+/// The name of a tab: as wide as its text (`TabText::name_width`), whatever the columns around it
+/// are sized by, and cut with an ellipsis only where the text is wider than the room.
+pub(super) fn name_label(label: Div, name: &str, width: f32, palette: &Palette) -> Div {
+    label
+        .w(px(width))
+        .min_w_0()
+        .truncate()
+        .text_color(rgb(palette.ink))
+        .child(SharedString::from(name.to_owned()))
+}
+
+/// The two lines of a tab: the name with the badge of what waits or the dot of what works beside
+/// it, and under it the folder when there is one to show.
+pub(super) fn tab_titles(
+    label: Div,
+    (waiting, working): (usize, bool),
+    folder: Option<(&str, f32)>,
+    palette: &Palette,
+) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            row()
+                .min_w_0()
+                .gap(px(space::X8))
+                .child(label)
+                .children((waiting > 0).then(|| waiting_badge(waiting, palette)))
+                .children(working.then(|| working_dot(palette))),
+        )
+        .children(folder.map(|(folder, width)| {
+            div()
+                .w(px(width))
+                .min_w_0()
+                .text_size(px(type_scale::SMALL))
+                .chrome()
+                .truncate()
+                .text_color(rgb(palette.secondary))
+                .child(SharedString::from(folder.to_owned()))
+        }))
+}
+
+/// What a tab's text takes: the width of the name and of the folder line, as wide as the text but
+/// no wider than the room the tab leaves it, and whether either is cut short. The widths are given
+/// to the lines, so that a line is as wide as its text however the columns around it are sized.
+struct TabText {
+    name_width: f32,
+    folder_width: f32,
+    name_cut: bool,
+    folder_cut: bool,
+}
+
+/// The tab is as wide as `WORKSPACE_TAB_MAXIMUM_WIDTH` at most; what is left for text is that less
+/// its padding, the avatar's face and the gaps beside it, the close button and, for the name only,
+/// the badge or the dot beside it.
+fn tab_text((name, folder): (&str, &str), beside: Beside, face: bool, window: &Window) -> TabText {
+    let beside_name = match beside {
+        Beside::Waiting(count) => {
+            space::X8
+                + 2.0 * space::X6
+                + text_width(
+                    window,
+                    &count.to_string(),
+                    type_scale::MICRO,
+                    FontWeight::BOLD,
+                )
+        }
+        Beside::Working => space::X8 + space::X7,
+        Beside::Nothing => 0.0,
+    };
+    let close = 2.0 * space::X2 + glyph::TAB_CLOSE;
+    let face_room = if face {
+        layout::WORKSPACE_TAB_FACE + space::X8
     } else {
         0.0
     };
-    let close = 2.0 * space::X2 + glyph::TAB_CLOSE;
-    let room = layout::WORKSPACE_TAB_MAXIMUM_WIDTH - 2.0 * space::X12 - space::X6 - close - beside;
-    text_width(window, name, type_scale::CAPTION, FontWeight::SEMIBOLD) > room
+    let left = if face { space::X4 } else { space::X12 };
+    let room =
+        layout::WORKSPACE_TAB_MAXIMUM_WIDTH - left - space::X12 - face_room - space::X8 - close;
+    let name_text = text_width(window, name, type_scale::CAPTION, FontWeight::SEMIBOLD);
+    let folder_text = if face && !folder.is_empty() {
+        text_width(window, folder, type_scale::SMALL, FontWeight::NORMAL)
+    } else {
+        0.0
+    };
+    TabText {
+        name_width: name_text.min(room - beside_name).ceil(),
+        folder_width: folder_text.min(room).ceil(),
+        name_cut: name_text > room - beside_name,
+        folder_cut: folder_text > room,
+    }
 }
 
-/// How far a raised pill's shadow reaches past its edge: the room a strip that clips its tabs
-/// leaves around them.
-fn shadow_clearance() -> f32 {
-    let pill = elevation::PILL;
-    (pill.light_offset + pill.light_blur).max(pill.dark_offset + pill.dark_blur)
+/// What stands beside a tab's name.
+#[derive(Clone, Copy)]
+enum Beside {
+    Waiting(usize),
+    Working,
+    Nothing,
+}
+
+/// The room a strip that clips its tabs leaves around them.
+const TAB_CLEARANCE: f32 = space::X2;
+
+/// The last folder of a workspace's path.
+fn folder_name(path: &str) -> &str {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
 }
 
 fn reconnecting_note(palette: &Palette) -> AnyElement {

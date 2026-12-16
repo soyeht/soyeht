@@ -75,7 +75,7 @@ public struct UsagePresentation: Sendable {
     switch reading.provider {
     case .claude, .codex, .opencode:
       weeklyWindow ?? reading.secondary ?? reading.primary
-    case .cursor:
+    case .cursor, .antigravity:
       reading.primary
     }
   }
@@ -128,7 +128,7 @@ public struct UsagePresentation: Sendable {
     case .rate_limited: "\(provider.displayName) is limiting usage requests; retrying later."
     case .network_error: "\(provider.displayName) could not be reached."
     case .login_needed: "Sign in to \(provider.displayName) in your terminal."
-    case .no_access: "Access to the \(provider.displayName) login was declined."
+    case .no_access: "Soyeht is not allowed to read your \(provider.displayName) sign-in."
     case .source_failed: "\(provider.displayName) could not provide usage."
     case .plan_expired: "\(provider.displayName)'s plan has expired or is not active."
     case .unknown: "Usage is unavailable."
@@ -207,6 +207,7 @@ extension UsageProvider {
     case .codex: "codex"
     case .cursor: "cursor"
     case .opencode: "opencode"
+    case .antigravity: "antigravity"
     }
   }
 }

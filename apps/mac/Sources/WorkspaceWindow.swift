@@ -29,7 +29,7 @@ struct WorkspaceWindow: View {
           \.macSheetAvailableSize,
           PaneLayoutSize(width: geometry.size.width, height: geometry.size.height))
     }
-    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
+    .background(MacTheme.window).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
     .environment(
       \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
     )
@@ -186,7 +186,7 @@ struct WorkspaceWindow: View {
         if navigation.appBarOpen {
           appRail
             .frame(width: MacPaneLayoutMetrics.railWidth, height: paneViewport.height)
-            .background(placement.railOverlays ? MacTheme.canvas : Color.clear)  // halo shows
+            .background(placement.railOverlays ? MacTheme.window : Color.clear)  // halo shows
             .offset(x: placement.railLeading - horizontalInset)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .zIndex(30)
@@ -198,11 +198,20 @@ struct WorkspaceWindow: View {
     .padding(.bottom, CGFloat(policy.paneVerticalInset))
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
+    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents)
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
       guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
         let paneId = client.selectedPaneId
       else { return }
       presentSplit(paneId, axis)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
+      guard navigation.destination == .agents else { return }
+      presentNewPane()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
+      guard navigation.destination == .agents, let paneId = client.selectedPaneId else { return }
+      askToClosePane(paneId)
     }
     .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in
       guard navigation.destination == .agents, let move = note.object as? PaneFocusMove,

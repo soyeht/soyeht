@@ -14,6 +14,60 @@ public struct SpeechVoice: Identifiable, Hashable, Sendable {
   }
 }
 
+/// Which voice a provider speaks with when nobody picked one: the voice of the language wanted,
+/// never the first voice of a list that spans every language the device has.
+public enum SpeechVoiceDefault {
+  /// The languages the person prefers, most wanted first, as BCP-47 tags.
+  public static func systemLanguages() -> [String] {
+    Locale.preferredLanguages.map(tag)
+  }
+
+  /// `tag` as BCP-47 (`en-US`, not the `en_US` of a locale identifier), without the extensions a
+  /// locale identifier can carry (`en_US@rg=brzzzz`, `en-US-u-rg-brzzzz`).
+  public static func tag(_ tag: String) -> String {
+    let base = tag.split(separator: "@", maxSplits: 1).first.map(String.init) ?? tag
+    var parts: [Substring] = []
+    for part in base.split(whereSeparator: { $0 == "-" || $0 == "_" }) {
+      if part.count == 1 { break }
+      parts.append(part)
+    }
+    return parts.joined(separator: "-")
+  }
+
+  /// The first of `languages` that `voices` speaks, and in it the voice of the same region, else
+  /// the first of the same language. A provider whose voices have no language (`und`, as a cloud
+  /// provider's) offers its first, which is its own default. Nil when none of them speaks.
+  public static func voice(in voices: [SpeechVoice], languages: [String]) -> SpeechVoice? {
+    for wanted in languages.map(tag) where !wanted.isEmpty {
+      if let exact = voices.first(where: {
+        tag($0.language).caseInsensitiveCompare(wanted) == .orderedSame
+      }) {
+        return exact
+      }
+      let primary = primaryLanguage(wanted)
+      if let same = voices.first(where: { primaryLanguage(tag($0.language)) == primary }) {
+        return same
+      }
+    }
+    return voices.first { ["", "und"].contains(primaryLanguage(tag($0.language))) }
+  }
+
+  /// `voices` with those of `languages` first, in the order of `languages`; the rest keep theirs.
+  public static func ranked(_ voices: [SpeechVoice], languages: [String]) -> [SpeechVoice] {
+    let wanted = languages.map { primaryLanguage(tag($0)) }
+    func rank(_ voice: SpeechVoice) -> Int {
+      wanted.firstIndex(of: primaryLanguage(tag(voice.language))) ?? wanted.count
+    }
+    return voices.enumerated()
+      .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+      .map(\.element)
+  }
+
+  private static func primaryLanguage(_ tag: String) -> String {
+    tag.split(separator: "-").first.map { $0.lowercased() } ?? ""
+  }
+}
+
 /// What one utterance needs besides its text.
 public struct SpeechSynthesisOptions: Equatable, Sendable {
   /// A voice id of the provider, or nil for the provider's own default.

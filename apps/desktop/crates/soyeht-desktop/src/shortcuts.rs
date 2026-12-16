@@ -4,6 +4,7 @@
 //! Command on the Mac, Control elsewhere.
 
 use gpui::Modifiers;
+use soyeht_protocol::client_policy::PaneShortcut;
 
 /// Whether this is the Mac, where Command is the command key and a text field moves with
 /// Control+A and Control+E.
@@ -116,6 +117,49 @@ impl Shortcut {
             format!("Ctrl+{}{key}", if self.shifted() { "Shift+" } else { "" })
         }
     }
+}
+
+/// The keystroke of a pane action, as GPUI spells it: Command and Shift on the Mac, Control and
+/// Shift elsewhere (`x-clientPolicy.paneShortcuts`, ADR 0183).
+pub(crate) fn pane_binding(shortcut: PaneShortcut) -> String {
+    pane_binding_on(shortcut, ON_MAC)
+}
+
+/// `pane_binding` for either family of systems. GPUI delivers Shift with a symbol key as the
+/// character it makes, with the Shift dropped, on every system (`gpui_linux`, `gpui_windows` and
+/// `gpui_macos` alike: `Shift+\` arrives as `|`), so the binding of a symbol is the typed
+/// character with the window key alone (`ctrl-|`, `cmd-|`); the letters and the arrows keep their
+/// Shift.
+pub(crate) fn pane_binding_on(shortcut: PaneShortcut, on_mac: bool) -> String {
+    let window_key = if on_mac { "cmd" } else { "ctrl" };
+    let typed = shortcut.typed();
+    if typed.chars().count() == 1 && typed != shortcut.key() {
+        format!("{window_key}-{typed}")
+    } else {
+        format!("{window_key}-shift-{}", shortcut.key())
+    }
+}
+
+/// What the interface shows for a pane action: `\u{21e7}\u{2318}|` on the Mac, `Ctrl+Shift+|`
+/// elsewhere. An arrow is its glyph on the Mac and its name elsewhere.
+pub(crate) fn pane_label(shortcut: PaneShortcut) -> String {
+    let key = shortcut.label();
+    if !ON_MAC {
+        return format!("Ctrl+Shift+{key}");
+    }
+    let key = match key {
+        "Left" => "\u{2190}",
+        "Right" => "\u{2192}",
+        "Up" => "\u{2191}",
+        "Down" => "\u{2193}",
+        other => other,
+    };
+    format!("\u{21e7}\u{2318}{key}")
+}
+
+/// A control's tooltip with the key of its pane action: `Close this pane (Ctrl+Shift+W)`.
+pub(crate) fn with_key(title: &str, shortcut: PaneShortcut) -> String {
+    format!("{title} ({})", pane_label(shortcut))
 }
 
 #[cfg(test)]

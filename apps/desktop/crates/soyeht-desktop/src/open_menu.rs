@@ -20,6 +20,8 @@ pub enum Menu {
     Config { pane_id: String, config_id: String },
     /// The loop button of an agent pane's header: the pane.
     Loop(String),
+    /// The "..." button of a pane's header: the pane.
+    More(String),
     /// The context menu of a terminal pane: the pane.
     Terminal(String),
     /// The folder chip of the "Start with an agent" form: the folders to start in.

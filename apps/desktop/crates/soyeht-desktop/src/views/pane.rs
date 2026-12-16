@@ -4,6 +4,7 @@
 use super::{
     cards::{Role, button},
     editor::strip,
+    menus,
     ui::{
         OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
         row, rule,
@@ -13,7 +14,7 @@ use crate::{
     assets::Icon,
     open_menu::Menu,
     rename::RenameTarget,
-    terminal_view,
+    shortcuts, terminal_view,
     theme::{Palette, desktop, pane_interior, pane_layout, radius, space, type_scale},
     workbench::Workbench,
 };
@@ -25,12 +26,14 @@ use gpui::{
     InteractiveElement, MouseButton, MouseDownEvent, MouseMoveEvent, StatefulInteractiveElement,
 };
 use soyeht_client::{
-    agent::{elapsed_text, status_word},
+    agent::{TICKER_SEPARATOR, elapsed_text, status_word},
     pane_close::Closing,
+    pane_header::cwd_label,
     terminal_state::{self, Severity},
 };
 use soyeht_protocol::{
-    Pane, PaneMode, PaneState, WorkspacePaneLayoutAxis, client_policy::StateDot,
+    Pane, PaneMode, PaneState, WorkspacePaneLayoutAxis,
+    client_policy::{PaneShortcut, StateDot},
 };
 use std::time::Instant;
 
@@ -45,6 +48,8 @@ pub(super) enum Action {
     Tasks,
     SplitColumns,
     SplitRows,
+    /// The "..." button: the controls that are not one of the header's own.
+    More,
     Close,
 }
 
@@ -57,6 +62,7 @@ impl Action {
             Self::Tasks => Icon::List,
             Self::SplitColumns => Icon::Columns,
             Self::SplitRows => Icon::Rows,
+            Self::More => Icon::More,
             Self::Close => Icon::Close,
         }
     }
@@ -69,6 +75,7 @@ impl Action {
             Self::Tasks => "tasks",
             Self::SplitColumns => "split-columns",
             Self::SplitRows => "split-rows",
+            Self::More => "more",
             Self::Close => "close",
         }
     }
@@ -82,24 +89,30 @@ impl Action {
             Self::Tasks => "Open workspace tasks",
             Self::SplitColumns => "Split pane into columns",
             Self::SplitRows => "Split pane into rows",
+            Self::More => "More",
             Self::Close => "Close this pane",
         }
     }
 }
 
-fn actions(mode: &PaneMode) -> Vec<Action> {
-    let mut all = Vec::new();
-    if *mode == PaneMode::Agent {
-        all.push(Action::Loop);
+impl Action {
+    /// The tooltip: the title, and the key that does the same where there is one.
+    fn tooltip(self) -> String {
+        let key = match self {
+            Self::SplitColumns => PaneShortcut::SplitRight,
+            Self::SplitRows => PaneShortcut::SplitDown,
+            Self::Close => PaneShortcut::ClosePane,
+            _ => return self.title().to_owned(),
+        };
+        shortcuts::with_key(self.title(), key)
     }
-    all.extend([
-        Action::Tasks,
-        Action::SplitColumns,
-        Action::SplitRows,
-        Action::Close,
-    ]);
-    all
 }
+
+/// The buttons of a pane's header: split, the "..." menu and close.
+const HEADER_ACTIONS: [Action; 3] = [Action::SplitColumns, Action::More, Action::Close];
+
+/// What a row of the "..." menu does once the menu is closed.
+type MoreAct = Box<dyn Fn(&mut Workbench, &mut Context<Workbench>)>;
 
 impl Workbench {
     pub(super) fn pane_card(
@@ -193,6 +206,9 @@ impl Workbench {
         ))
     }
 
+    /// The header of a terminal, agent or web pane: the state dot and the name, then what the
+    /// pane is doing (a terminal's folder, an agent's last action), the agent's state, and the
+    /// split, "..." and close buttons.
     fn pane_header(
         &mut self,
         pane: &Pane,
@@ -209,15 +225,21 @@ impl Workbench {
             session.is_some_and(|agent| !agent.auth_methods.is_empty()),
             session.is_some_and(|agent| agent.session_id.is_some()),
         );
-        let ticker = view.and_then(|view| view.ticker(pane.title.as_deref()));
+        let ticker = view
+            .map(|view| view.ticker(pane.title.as_deref()))
+            .unwrap_or_default();
         let elapsed = view
             .filter(|_| pane.state.is_turn_running())
             .and_then(|view| view.turn.elapsed(Instant::now()))
             .map(elapsed_text);
-        let buttons: Vec<AnyElement> = actions(&pane.mode)
+        let buttons: Vec<AnyElement> = HEADER_ACTIONS
             .into_iter()
             .map(|action| self.header_button(pane, action, palette, cx))
             .collect();
+        let doing = match pane.mode {
+            PaneMode::Terminal => folder_line(&pane.cwd, palette),
+            _ => ticker_line(&pane.pane_id, &ticker, elapsed, palette),
+        };
         header_bar(pane_layout::HEADER_HEIGHT)
             .font_weight(FontWeight::MEDIUM)
             .text_size(px(type_scale::CONTROL))
@@ -230,33 +252,7 @@ impl Workbench {
                     .bg(rgb(state_color(&pane.state, palette))),
             )
             .child(self.pane_title(palette, cx, pane))
-            .child(
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(space::X4))
-                    .pr(px(space::X12))
-                    .child(
-                        // The line is cut at the pane's width: the whole of it is in the tooltip.
-                        div()
-                            .id(id("ticker", &pane.pane_id))
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when(ticker.is_some(), |line| {
-                                line.tooltip(hint(ticker.clone().unwrap_or_default(), palette))
-                            })
-                            .child(SharedString::from(ticker.unwrap_or_default())),
-                    )
-                    .children(elapsed.map(|elapsed| {
-                        div()
-                            .flex_none()
-                            .mono()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(type_scale::SMALL))
-                            .child(format!("\u{b7} {elapsed}"))
-                    })),
-            )
+            .child(doing)
             .when(is_agent, |header| {
                 header.child(
                     div()
@@ -320,10 +316,19 @@ impl Workbench {
     ) -> AnyElement {
         let pane_id = pane.pane_id.clone();
         let key = id(action.name(), &pane.pane_id);
-        // The loop button opens the loop panel.
-        let menu = (action == Action::Loop).then(|| Menu::Loop(pane.pane_id.clone()));
-        let open = menu.as_ref().is_some_and(|menu| self.menus.is_open(menu));
-        if action == Action::Loop && !open {
+        // The "..." button opens the list of the other controls, and what a row of it opens (the
+        // loop panel) opens under the same button.
+        let menu = match action {
+            Action::Loop => Some(Menu::Loop(pane.pane_id.clone())),
+            Action::More => Some(Menu::More(pane.pane_id.clone())),
+            _ => None,
+        };
+        let loop_open = self.menus.is_open(&Menu::Loop(pane.pane_id.clone()));
+        let open = match action {
+            Action::More => loop_open || self.menus.is_open(&Menu::More(pane.pane_id.clone())),
+            _ => menu.as_ref().is_some_and(|menu| self.menus.is_open(menu)),
+        };
+        if matches!(action, Action::Loop | Action::More) && !loop_open {
             // The panel starts again from the pane's loop each time it opens.
             if let Some(ui) = self.panes.get_mut(&pane.pane_id) {
                 ui.loop_form = None;
@@ -339,7 +344,13 @@ impl Workbench {
             connected
         };
         let enabled = menu.is_some() || usable;
-        let body = open.then(|| self.loop_panel(pane, palette, cx));
+        let body = open.then(|| {
+            if action == Action::More && !loop_open {
+                self.more_list(pane, palette, cx)
+            } else {
+                self.loop_panel(pane, palette, cx)
+            }
+        });
         div()
             .relative()
             .flex_none()
@@ -359,7 +370,7 @@ impl Workbench {
                             .hover(|style| style.bg(rgb(palette.hover)))
                     })
                     .own_press()
-                    .tooltip(hint(action.title(), palette))
+                    .tooltip(hint(action.tooltip(), palette))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Some(menu) = menu.clone() {
                             this.toggle_menu(menu, cx);
@@ -377,7 +388,7 @@ impl Workbench {
                                 Action::Present => this.present(&pane_id, cx),
                                 Action::Companion => this.open_companion(&pane_id, cx),
                                 Action::Tasks => this.open_tasks(cx),
-                                Action::Loop => {}
+                                Action::Loop | Action::More => {}
                             }
                         }
                     }))
@@ -400,6 +411,55 @@ impl Workbench {
                 )
             }))
             .into_any_element()
+    }
+
+    /// The rows of the "..." menu: the controls a header leaves out of its own buttons. A row
+    /// closes the menu, then does what its action says; one that needs the engine is dimmed and
+    /// does nothing while there is no connection, as its button was.
+    fn more_list(&mut self, pane: &Pane, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
+        let pane_id = pane.pane_id.clone();
+        let connected = self.state.connection == soyeht_client::Connection::Connected;
+        let mut row = |(action, key, shortcut): (Action, &str, Option<PaneShortcut>),
+                       enabled: bool,
+                       act: MoreAct| {
+            let item = menus::command(
+                palette,
+                &format!("more-{key}-{pane_id}"),
+                action.title(),
+                shortcut.map(shortcuts::pane_label).unwrap_or_default(),
+                enabled,
+            );
+            if !enabled {
+                return item.into_any_element();
+            }
+            menus::on_pick(item, cx, move |this, cx| {
+                this.close_menu(cx);
+                act(this, cx);
+            })
+        };
+        let mut rows = Vec::new();
+        if pane.mode == PaneMode::Agent {
+            let loop_menu = Menu::Loop(pane.pane_id.clone());
+            rows.push(row(
+                (Action::Loop, "loop", None),
+                true,
+                Box::new(move |this, cx| this.toggle_menu(loop_menu.clone(), cx)),
+            ));
+        }
+        let split = pane.pane_id.clone();
+        rows.push(row(
+            (Action::SplitRows, "rows", Some(PaneShortcut::SplitDown)),
+            connected,
+            Box::new(move |this, cx| {
+                this.split_pane(&split, WorkspacePaneLayoutAxis::Vertical, cx);
+            }),
+        ));
+        rows.push(row(
+            (Action::Tasks, "tasks", None),
+            connected,
+            Box::new(|this, cx| this.open_tasks(cx)),
+        ));
+        menus::list(rows)
     }
 
     /// A terminal: the notice its state calls for above the screen, the screen, and under it the
@@ -476,6 +536,76 @@ impl Workbench {
             }))
             .into_any_element()
     }
+}
+
+/// A terminal's folder after its name, in mono and cut to the room there is.
+fn folder_line(cwd: &str, palette: &Palette) -> AnyElement {
+    let home = std::env::home_dir();
+    let label = cwd_label(cwd, home.as_deref().and_then(std::path::Path::to_str));
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_color(rgb(palette.secondary))
+        .mono()
+        .text_size(px(type_scale::SMALL))
+        .child(SharedString::from(label))
+        .into_any_element()
+}
+
+/// What an agent did last, in one line: a check or a cross in the color of its outcome, the
+/// action in mono, and while a turn runs how long it has. The line is cut at the room there is and
+/// the tooltip holds everything the ticker says (`ticker`, newest first).
+fn ticker_line(
+    pane_id: &str,
+    ticker: &[String],
+    elapsed: Option<String>,
+    palette: &'static Palette,
+) -> AnyElement {
+    let all = ticker.join(TICKER_SEPARATOR);
+    let first = ticker.first().map_or("", String::as_str);
+    let (mark, said) = match first.chars().next() {
+        Some(mark @ ('\u{2713}' | '\u{2715}')) => {
+            (Some(mark), first[mark.len_utf8()..].trim_start())
+        }
+        _ => (None, first),
+    };
+    row()
+        .flex_1()
+        .min_w_0()
+        .gap(px(space::X6))
+        .mono()
+        .text_size(px(type_scale::SMALL))
+        .children(mark.map(|mark| {
+            div()
+                .flex_none()
+                .text_color(rgb(if mark == '\u{2713}' {
+                    palette.success()
+                } else {
+                    palette.danger()
+                }))
+                .child(SharedString::from(mark.to_string()))
+        }))
+        .child(
+            // The line is cut at the pane's width: the whole of it is in the tooltip.
+            div()
+                .id(id("ticker", pane_id))
+                .min_w_0()
+                .truncate()
+                .when(!all.is_empty(), |line| {
+                    line.tooltip(hint(all.clone(), palette))
+                })
+                .child(SharedString::from(said.to_owned())),
+        )
+        // The time gives way after the line does, and ends in an ellipsis: a header too narrow
+        // for the name, the status and the buttons never draws one text over another.
+        .children(elapsed.map(|elapsed| {
+            div()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(format!("\u{b7} {elapsed}")))
+        }))
+        .into_any_element()
 }
 
 /// The line above a terminal's screen: on the pane's face when it only informs, on a well when
@@ -588,11 +718,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agents_have_the_loop_button_and_terminals_do_not() {
-        assert_eq!(actions(&PaneMode::Agent)[0], Action::Loop);
-        assert_eq!(actions(&PaneMode::Terminal)[0], Action::Tasks);
-        assert_eq!(actions(&PaneMode::Agent).len(), 5);
-        assert_eq!(*actions(&PaneMode::Terminal).last().unwrap(), Action::Close);
+    fn a_header_has_split_more_and_close_and_the_loop_is_in_more() {
+        assert_eq!(
+            HEADER_ACTIONS,
+            [Action::SplitColumns, Action::More, Action::Close]
+        );
     }
 
     #[test]
@@ -617,19 +747,13 @@ mod tests {
 
     #[test]
     fn the_header_buttons_are_named_as_the_mac_names_them() {
-        let titles: Vec<_> = actions(&PaneMode::Agent)
-            .iter()
-            .map(|action| action.title())
-            .collect();
+        let titles: Vec<_> = HEADER_ACTIONS.iter().map(|action| action.title()).collect();
         assert_eq!(
             titles,
-            [
-                "Loop and lead controls",
-                "Open workspace tasks",
-                "Split pane into columns",
-                "Split pane into rows",
-                "Close this pane"
-            ]
+            ["Split pane into columns", "More", "Close this pane"]
         );
+        assert_eq!(Action::Loop.title(), "Loop and lead controls");
+        assert_eq!(Action::Tasks.title(), "Open workspace tasks");
+        assert_eq!(Action::SplitRows.title(), "Split pane into rows");
     }
 }
