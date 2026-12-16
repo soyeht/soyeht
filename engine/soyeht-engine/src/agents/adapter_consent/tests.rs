@@ -56,6 +56,7 @@ fn only_a_builtin_package_the_engine_does_not_lock_needs_an_acknowledgement() {
         "registry.codex-acp",
         "registry.cursor",
         "registry.opencode",
+        "registry.antigravity-acp",
     ] {
         assert_eq!(unchecked_package(&launch(id)), None, "{id}");
     }
