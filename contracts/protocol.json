@@ -3193,10 +3193,10 @@
         "workspaceId": { "$ref": "#/$defs/Id", "description": "The chief's own workspace, which is where the pane opens whether this is given or not; any other id is `forbidden_role`." },
         "mode": { "$ref": "#/$defs/ChiefPaneMode" },
         "name": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "harness": { "$ref": "#/$defs/Id", "description": "Required for an agent pane. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role." },
+        "harness": { "$ref": "#/$defs/Id", "description": "Required for an agent pane: any harness `harness.list` shows with setupState ready, whether or not an agent of it runs; any other is refused with harness_unavailable. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role." },
         "model": { "type": "string" },
         "effort": { "type": "string" },
-        "permissionMode": { "$ref": "#/$defs/Id", "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision)." },
+        "permissionMode": { "$ref": "#/$defs/Id", "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision): a mode the engine can rank is refused above it at the request, and the pane is held to it when its session opens." },
         "path": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "An editor pane only (required): a file of the workspace." },
         "idempotencyKey": { "$ref": "#/$defs/Id" }
       },
@@ -8329,7 +8329,8 @@
         "claude",
         "codex",
         "cursor",
-        "opencode"
+        "opencode",
+        "antigravity"
       ]
     },
     "UsageState": {
@@ -8370,6 +8371,7 @@
         "codex_access_token",
         "cursor_current_period",
         "cursor_app_login",
+        "cursor_cli_login",
         "cursor_browser_cookies",
         "opencode_go_allowance",
         "opencode_zai_plan",
@@ -16659,6 +16661,7 @@
       "webLinks": 128,
       "modelPages": 32,
       "tickerHistory": 3,
+      "inboxSummaryChars": 120,
       "heldMessages": 300,
       "offscreenMessages": 50,
       "followedReadTries": 3,
@@ -16820,6 +16823,9 @@
       "bridgeGreeting": "soyeht-connect 1",
       "bridgeCommand": "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
     },
+    "permission": {
+      "fullAccessKind": "full_access"
+    },
     "texts": {
       "harnessSwitchTitle": "Switch agent",
       "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
@@ -16887,6 +16893,30 @@
       "projectTrustRestrict": "Keep restricted",
       "projectTrustRestrictedNote": "This folder is restricted: language servers run with code execution off, or do not start.",
       "projectTrustFailed": "Soyeht could not save this choice.",
+      "projectTrustStateTrusted": "Trusted",
+      "projectTrustStateRestricted": "Restricted",
+      "projectTrustTrustedNote": "This folder is trusted: language servers may run its build files.",
+      "projectTrustChipHelp": "Click to review whether this folder is trusted.",
+      "permissionChipHelp": "Permission mode: how much the agent may do without asking. Click to change it.",
+      "permissionFullAccessNote": "Full access: the agent runs every action without asking.",
+      "privacyTitle": "Privacy",
+      "privacyNoTelemetry": "Soyeht sends no telemetry. It has no account, no analytics and no advertising.",
+      "privacyLocal": "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too.",
+      "privacyListening": "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet.",
+      "privacyNetworkHeading": "What uses the network",
+      "privacyNetworkUpdates": "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences.",
+      "privacyNetworkModels": "Models: voice, dictation and avatar face models are downloaded only after you ask for them, with an Install button or, for the face models, soyeht avatar models install.",
+      "privacyNetworkUsage": "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead.",
+      "privacyNetworkAdapters": "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button.",
+      "privacyNetworkSpeech": "Apple speech: on the Mac, iPhone and iPad, dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers.",
+      "privacyNetworkSpeechDesktop": "Voice: on Windows and Linux, what you say is turned into words on this computer by the Whisper model you installed, or by a cloud provider you add yourself. Dictation is not available there.",
+      "privacyNetworkAgents": "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it.",
+      "privacyNetworkProviders": "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in.",
+      "privacyNetworkWeb": "Web panes load the pages you open.",
+      "privacyCrashes": "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue.",
+      "privacyLicence": "Soyeht is open source under the Apache License 2.0.",
+      "privacyPlatforms": "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht.",
+      "privacyPolicyPointer": "The full policy is PRIVACY.md in github.com/soyeht/soyeht.",
       "updateSoyeht": "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one.",
       "pairingCodeTitle": "Type this code on your computer",
       "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
@@ -16941,13 +16971,15 @@
       "claude": "Claude",
       "codex": "Codex",
       "cursor": "Cursor",
-      "opencode": "OpenCode"
+      "opencode": "OpenCode",
+      "antigravity": "Antigravity"
     },
     "usageHarnesses": {
       "claude": "claude",
       "codex": "codex",
       "cursor": "cursor",
-      "opencode": "opencode"
+      "opencode": "opencode",
+      "antigravity": "antigravity"
     },
     "configRoles": {
       "model": { "category": "model" },
@@ -17091,6 +17123,15 @@
           "debian": "curl -fsSL https://opencode.ai/install | bash",
           "fedora": "curl -fsSL https://opencode.ai/install | bash",
           "windows": "npm install -g opencode-ai"
+        }
+      },
+      {
+        "id": "registry.antigravity-acp",
+        "hints": {
+          "macos": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "debian": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "fedora": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "windows": "irm https://antigravity.google/cli/install.ps1 | iex"
         }
       }
     ],

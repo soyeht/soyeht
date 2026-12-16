@@ -9,8 +9,8 @@ An avatar is one picture of a face plus a set of edited copies of it: eight mout
 blink, seven eye frames and two resting mouths. The app moves the mouth continuously between the
 mouth shapes while the avatar speaks, so every frame must be the same picture with exactly one
 feature changed. A frame where the head moved, the face looks like another person or the lighting
-changed breaks the animation. Your job is to produce a clean set and to say honestly which frames
-you could not get.
+changed breaks the animation, and so does a frame that is no longer in the style of the picture.
+Your job is to produce a clean set and to say honestly which frames you could not get.
 
 You do the looking and the deciding. Two commands do the plumbing:
 
@@ -20,8 +20,11 @@ You do the looking and the deciding. Two commands do the plumbing:
 ## Before the first frame
 
 1. **The picture.** One PNG of one face, looking at the camera, the face centred and large, with
-   the lips closed and relaxed and the eyes open. A square of 1024 by 1024 pixels is best. The
-   provider's `sizeMultiple` (see `soyeht avatar providers`) says what both sides must be a
+   the lips closed and relaxed and the eyes open. A square of 1024 by 1024 pixels is best. Soyeht's
+   own avatars are hand-drawn illustrations (soft painted colours, clean outlines, a warm
+   expression); a person may bring any picture of their own, a photograph included. If you make a
+   picture for them, draw it in that style unless they ask for another. The provider's
+   `sizeMultiple` (see `soyeht avatar providers`) says what both sides must be a
    multiple of. If the picture is not like that, tell the person and prepare a cropped copy with
    the tools you have; never alter the original.
 2. **The provider.** `soyeht avatar providers` lists the image catalogue: each entry says whether
@@ -72,16 +75,19 @@ folder next to the picture and name each file after its frame.
    looks right to you and fails one of those is still accepted, and a frame that passes but looks
    wrong is not. `changedBox` is where the change is.
 3. Look at the frame next to the picture, whatever `check` said. `check` cannot see a face that
-   became another person. Accept a frame only when: the person is recognisably the same; the head,
+   became another person, or a drawing that became a photograph. Accept a frame only when: the person
+   is recognisably the same; it is still the same picture in the same style (a drawing stays a drawing,
+   with the same outlines, colours and texture, and no photographic skin, shine or teeth); the head,
    hair, glasses, lighting, framing and background did not move; only the named feature changed;
    and the feature looks like what the frame asks for (a mouth shape looks like that sound, an
    eye frame looks where it should, a blink has the eyes closed).
 4. If it is wrong, make it again. A cloud service (`takesSeed` false) gives another picture on
    every call, so run the same command again. A provider that `takesSeed` gives the same picture
    for the same seed, so change `--seed`. When the same mistake repeats, change the instruction:
-   add a short correction with `--extra` (for example `--extra "the teeth are not visible"` or
-   `--extra "the head stays exactly where it is"`). After about eight tries on one frame, go on to
-   the next and come back at the end.
+   add a short correction with `--extra` (for example `--extra "the teeth are not visible"`,
+   `--extra "the head stays exactly where it is"` or, for a frame that came back looking like a
+   photograph, `--extra "draw it as the same hand-drawn illustration, with the same outlines"`).
+   After about eight tries on one frame, go on to the next and come back at the end.
 
 Do the mouth frames first, the widest-open ones before the closed one (`A`, `O` and `E` before
 `closed_MBP`). Once several are accepted, give `--region X,Y,WIDTH,HEIGHT` to the next ones: the

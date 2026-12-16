@@ -4,6 +4,7 @@ public struct SoyehtThemeColorSet {
   public let canvas: Color
   public let face: Color
   public let well: Color
+  public let window: Color
   public let hover: Color
   public let ink: Color
   public let secondary: Color
@@ -14,6 +15,7 @@ public struct SoyehtThemeColorSet {
   public let shadowLight: Color
   public let wellShadow: Color
   public let wellRim: Color
+  public let track: Color
   public let wellLip: Color?
   public let selection: Color
   public let success: Color
@@ -34,6 +36,7 @@ public struct SoyehtThemeColorSet {
     canvas = Self.color(palette.canvas)
     face = Self.color(palette.face)
     well = Self.color(palette.well)
+    window = Self.color(palette.window)
     hover = Self.color(palette.hover)
     ink = Self.color(palette.ink)
     secondary = Self.color(palette.secondary)
@@ -44,6 +47,7 @@ public struct SoyehtThemeColorSet {
     shadowLight = Self.color(palette.shadowLight)
     wellShadow = Self.color(palette.wellShadow)
     wellRim = Self.color(palette.wellRim)
+    track = Self.color(palette.track)
     wellLip = palette.wellLip.map(Self.color)
     selection = Self.color(palette.selection)
     success = Self.color(palette.success)
@@ -90,6 +94,7 @@ public struct SoyehtThemeColorSet {
   public static var canvas: Color { active.canvas }
   public static var face: Color { active.face }
   public static var well: Color { active.well }
+  public static var window: Color { active.window }
   public static var hover: Color { active.hover }
   public static var border: Color { active.border }
   public static var ink: Color { active.ink }
@@ -101,6 +106,7 @@ public struct SoyehtThemeColorSet {
   public static var shadowLight: Color { active.shadowLight }
   public static var wellShadow: Color { active.wellShadow }
   public static var wellRim: Color { active.wellRim }
+  public static var track: Color { active.track }
   public static var wellLip: Color? { active.wellLip }
   public static var selection: Color { active.selection }
   public static var success: Color { active.success }

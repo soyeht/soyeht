@@ -45,14 +45,6 @@ fn start_at(path: &Path) {
     }
 }
 
-/// Tells the person `text` through `notice`, and keeps it in the log: advice such as which
-/// driver to install is the line a person without a terminal needs most. `text` is our own
-/// wording, so it may be logged whole.
-pub(crate) fn announce(notice: crate::app::Notice, text: &str) {
-    log::event("desktop.notice", &[("text", text)]);
-    notice(text);
-}
-
 /// Stops the client with `text` for the person: on the terminal and, on Windows, where a release
 /// client has no console, in a message box. `text` may carry the error's own words; the log gets
 /// only the fixed `kind`, since an error's text can carry a path.
@@ -76,7 +68,6 @@ mod tests {
         let root = std::env::temp_dir().join(format!("soyeht-desktop-log-{}", std::process::id()));
         let path = root.join("logs").join(DESKTOP_LOG);
         start_at(&path);
-        announce(|_| (), "soyeht: install a driver");
         log_fatal("window_open_failed");
         log::event("desktop.test_event", &[]);
 
@@ -87,7 +78,6 @@ mod tests {
             .unwrap();
         assert!(located.starts_with(r#"{"event":"desktop.log_file","path":""#));
         assert!(located.contains(DESKTOP_LOG));
-        assert!(text.contains(r#"{"event":"desktop.notice","text":"soyeht: install a driver"}"#));
         assert!(text.contains(r#"{"event":"desktop.fatal","kind":"window_open_failed"}"#));
         assert!(text.contains(r#"{"event":"desktop.test_event"}"#));
         // The open log may keep the directory on Windows; a leftover in the temp directory is

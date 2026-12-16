@@ -21,7 +21,7 @@ shows the avatar screens only when it is offered.
 | Field | Meaning |
 | --- | --- |
 | `avatarId`, `name` | the identifier the engine made, and the person's name for it (1 to `avatarNameChars` characters, trimmed). **Names are not unique**: two avatars may have the same one, and a client tells them apart by the picture and the date |
-| `kind` | `uploaded` or `generated`: where the picture came from. An open string (at most `avatarKindChars`): a client that reads another value shows the avatar as it does an uploaded one. `preset` is reserved for the preset pack: nothing produces it yet, and `avatar.create` refuses it until something does |
+| `kind` | `uploaded` or `generated`: where the picture came from. An open string (at most `avatarKindChars`): a client that reads another value shows the avatar as it does an uploaded one. `preset` is reserved for the preset pack (hand-drawn illustrations, `docs/avatar-image-catalogue.md`): nothing produces it yet, and `avatar.create` refuses it until something does |
 | `sourceHash` | the lowercase hexadecimal SHA-256 of the source picture |
 | `imageProvider`, `imageModel` | the catalogue ids of the image provider and the image model that made the picture or built the avatar, when the person said (ADR 0166 section 2). Open strings (at most `avatarCatalogueIdChars`) that the engine keeps and does not interpret: the client's catalogue names them |
 | `voice` | the default `AvatarVoice {providerId, voiceId}` of the avatar, when it has one |
@@ -402,8 +402,8 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
 - **A frame made again.** A model that redraws a face sometimes draws a mouth the build cannot use. When the build
   refuses a frame of this job with a kind that a new picture of that frame can fix (`lips_outside`: the mouth opens
   wider than the mesh holds; `no_face`: no face is found in the frame; `frame_size`: the frame is not the size of the
-  photo), the engine makes that frame again with another seed and builds again, as the person would by hand. The kinds
-  that name no frame (`face_too_small`, `face_too_large`, `face_near_edge`, `no_face` of the photo itself) and those a new
+  picture), the engine makes that frame again with another seed and builds again, as the person would by hand. The kinds
+  that name no frame (`face_too_small`, `face_too_large`, `face_near_edge`, `no_face` of the picture itself) and those a new
   picture does not fix are the failure at once, and so is a frame this job did not make. It is bounded: **at most three
   pictures of each frame** (the first made it) and **at most six made again in one job**; after that the build fails with
   the kind it was refused with. The remake is the progress step `remake:<frame id>`, with `done` the attempt and

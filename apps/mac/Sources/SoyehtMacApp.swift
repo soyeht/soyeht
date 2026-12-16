@@ -107,6 +107,10 @@ struct SoyehtMacApp: App {
         .keyboardShortcut(Self.keyboardShortcut(.softWrap))
         Button("Switch Dictation Engine", action: Self.switchDictationEngine)
           .keyboardShortcut(DictationShortcut.key, modifiers: DictationShortcut.modifiers)
+        Button("Needs You") {
+          NotificationCenter.default.post(name: .showSoyehtNeedsYou, object: nil)
+        }
+        .keyboardShortcut(KeyEquivalent(NeedsYouPolicy.shortcutKey), modifiers: [.command, .shift])
         Button("Avatar of This Workspace…") {
           NotificationCenter.default.post(name: .showSoyehtAvatarSettings, object: nil)
         }
