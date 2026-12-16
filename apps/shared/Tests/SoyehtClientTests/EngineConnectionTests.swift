@@ -87,12 +87,13 @@
 
   @MainActor private func checkEmbeddedHarnessCatalogue(_ client: EngineClient) async throws {
     client.refreshHarnesses(rescan: true)
-    // The catalogue lists only the four harnesses checked against the real program (ADR 0143).
-    try await until { client.harnesses.count == 4 }
+    // The catalogue lists only the five harnesses of the readiness table (ADR 0143, ADR 0192).
+    try await until { client.harnesses.count == 5 }
     let ids = Set(client.harnesses.map(\.id))
     #expect(
       ids == [
         "registry.claude-acp", "registry.codex-acp", "registry.cursor", "registry.opencode",
+        "registry.antigravity-acp",
       ])
   }
 

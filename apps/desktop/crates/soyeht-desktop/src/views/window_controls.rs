@@ -1,5 +1,5 @@
 //! Window controls for the platforms where the title bar is drawn by the application: minimize,
-//! maximize and close as round raised buttons at the end of the top bar, and the empty part of
+//! maximize and close as flat round buttons at the end of the top bar, and the empty part of
 //! the bar as the area that drags the window.
 //!
 //! On Windows the system hit-tests these areas, so snapping and the caption menu work as in any
@@ -12,11 +12,11 @@
 //! has a tiled edge but can still be minimized and maximized: the edge only takes away the
 //! resize handles.
 
-use super::ui::{icon, id, row, top_bar_button};
+use super::ui::{HoverFill, icon, id, row, top_bar_button};
 use crate::workbench::Workbench;
 use crate::{
     assets::Icon,
-    theme::{Palette, desktop, elevation, layout, radius, space},
+    theme::{Palette, desktop, layout, radius, space},
 };
 use gpui::{
     AnyElement, Context, Decorations, Div, InteractiveElement, IntoElement, ParentElement, Styled,
@@ -243,25 +243,16 @@ pub fn controls(
 
 #[cfg_attr(target_os = "windows", allow(unused_variables))]
 fn button(control: Control, palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyElement {
-    let danger = matches!(control, Control::Close);
-    let button = top_bar_button(
-        palette,
-        radius::PILL,
-        elevation::PILL,
-        layout::TOP_BAR_CONTROL_HEIGHT,
-    )
-    .id(id("window", control.name()))
-    .cursor_pointer()
-    .window_control_area(control.area())
-    .child(icon(
-        control.icon(),
-        desktop::WINDOW_CONTROL_GLYPH,
-        if danger {
-            palette.danger()
-        } else {
-            palette.ink
-        },
-    ));
+    let button = top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
+        .id(id("window", control.name()))
+        .cursor_pointer()
+        .hover_fill(palette)
+        .window_control_area(control.area())
+        .child(icon(
+            control.icon(),
+            desktop::WINDOW_CONTROL_GLYPH,
+            palette.ink,
+        ));
     // Windows acts on the hit-test; elsewhere the click does the work.
     #[cfg(not(target_os = "windows"))]
     let button = button.on_click(

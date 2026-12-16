@@ -28,9 +28,9 @@ key for a split, the focus or closing a pane at all.
 3. **Directions as the old app had them.** `|` splits side by side (the new pane opens to the right,
    a vertical divider) and the minus key splits one above the other (the new pane opens below). The
    Mac menu item is bound to the character Shift makes of the key (`|`, `_`), which is what AppKit
-   matches a Shift chord on; Windows and Linux deliver Shift with a symbol as the character it
-   makes, with the Shift dropped (`Ctrl+Shift+\` arrives as `ctrl` and `|`), so they bind `ctrl-|`,
-   `ctrl-_`, `ctrl-}` and `ctrl-{` (the `typed` character of the table) and keep `ctrl-shift` for the
+   matches a Shift chord on; GPUI delivers Shift with a symbol as the character it makes, with the
+   Shift dropped, on Windows, Linux and the Mac alike (`Ctrl+Shift+\` arrives as `ctrl` and `|`),
+   so the GPUI app binds `ctrl-|`, `ctrl-_`, `ctrl-}` and `ctrl-{` (`cmd-` on the Mac) (the `typed` character of the table) and keep `ctrl-shift` for the
    letters and the arrows.
 4. **A text keeps its arrows.** Shift-Command-arrow and Ctrl+Shift+arrow extend a selection by a
    line or a word. A code editor and a text keep them always (the editor's key handling runs before

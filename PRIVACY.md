@@ -338,6 +338,12 @@ Z.ai quota API (`api.z.ai`, `open.bigmodel.cn`) when OpenCode is set to use them
 stored by Soyeht, never appears in a log, and is never sent to us
 (`docs/contracts/10-app-bar-and-usage.md`, section 3).
 
+On macOS, when the agent's own login is missing or the provider refuses it, the engine may instead
+read the session cookie your browsers hold for `claude.ai` or `cursor.com` and send it to that same
+site's usage endpoint, from your computer. It is read at the time of the request, used only for
+that request, and goes nowhere else (`engine/soyeht-engine/src/usage/host.rs`,
+`engine/soyeht-usage/src/sources/claude/web.rs`, `engine/soyeht-usage/src/sources/cursor.rs`).
+
 ### Web panes
 
 A web pane shows a page you open, in the system's web view on your computer, with the network access

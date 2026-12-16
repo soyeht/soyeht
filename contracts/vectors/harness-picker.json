@@ -47,9 +47,9 @@
       "options": [],
       "authMethods": []
     },
-    "gemini": {
-      "id": "registry.gemini",
-      "name": "Gemini",
+    "antigravity": {
+      "id": "registry.antigravity-acp",
+      "name": "Antigravity",
       "available": true,
       "capabilities": [],
       "options": [],
@@ -153,7 +153,7 @@
         "tool",
         "codex",
         "claude",
-        "gemini",
+        "antigravity",
         "broken",
         "signInRunner"
       ],
@@ -171,7 +171,7 @@
         [
           "Sign in",
           [
-            "registry.gemini",
+            "registry.antigravity-acp",
             "legacy"
           ]
         ],
@@ -194,7 +194,7 @@
       "harnesses": [
         "signInRunner",
         "broken",
-        "gemini",
+        "antigravity",
         "claude",
         "codex",
         "tool",
@@ -217,7 +217,7 @@
         [
           "Sign in",
           [
-            "registry.gemini",
+            "registry.antigravity-acp",
             "legacy"
           ]
         ],
@@ -245,17 +245,17 @@
         "tool",
         "codex",
         "claude",
-        "gemini",
+        "antigravity",
         "broken",
         "signInRunner"
       ],
-      "query": "GEMI",
+      "query": "ANTI",
       "excluding": null,
       "sections": [
         [
           "Sign in",
           [
-            "registry.gemini"
+            "registry.antigravity-acp"
           ]
         ]
       ],
@@ -271,7 +271,7 @@
         "tool",
         "codex",
         "claude",
-        "gemini",
+        "antigravity",
         "broken",
         "signInRunner"
       ],
@@ -292,7 +292,7 @@
         "tool",
         "codex",
         "claude",
-        "gemini",
+        "antigravity",
         "broken",
         "signInRunner"
       ],
@@ -309,7 +309,7 @@
         [
           "Sign in",
           [
-            "registry.gemini",
+            "registry.antigravity-acp",
             "legacy"
           ]
         ],
@@ -371,7 +371,7 @@
     {
       "name": "a harness that needs sign-in is not preselected",
       "harnesses": [
-        "gemini",
+        "antigravity",
         "alpha"
       ],
       "excluding": null,

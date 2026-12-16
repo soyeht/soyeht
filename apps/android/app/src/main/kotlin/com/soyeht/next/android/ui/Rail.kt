@@ -71,7 +71,7 @@ private fun RailButton(icon: Icon, label: String, selected: Boolean, attention: 
     Box(
         Modifier
             .size(metrics.railButton.dp)
-            .then(if (selected) Modifier.panel(roles.well, RoundedCornerShape(Radius.compact.dp)) else Modifier)
+            .then(if (selected) Modifier.raised(roles.face, Radius.compact, Elevation.rail) else Modifier)
             .clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
