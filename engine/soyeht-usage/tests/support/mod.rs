@@ -29,7 +29,8 @@ pub enum Call {
         secret_names: Vec<String>,
         secret_values: Vec<String>,
     },
-    Keychain(String),
+    /// A keychain read: the service and the account.
+    Keychain(String, Option<String>),
     Cookies(String),
     OpencodeCredential {
         database: PathBuf,
@@ -195,8 +196,11 @@ impl Host for FakeHost {
             .map_or(FileRead::Missing, |(_, read)| read.clone())
     }
 
-    fn keychain_password(&self, service: &str, _account: Option<&str>) -> SecretRead {
-        self.record(Call::Keychain(service.to_owned()));
+    fn keychain_password(&self, service: &str, account: Option<&str>) -> SecretRead {
+        self.record(Call::Keychain(
+            service.to_owned(),
+            account.map(str::to_owned),
+        ));
         self.keychain.clone()
     }
 

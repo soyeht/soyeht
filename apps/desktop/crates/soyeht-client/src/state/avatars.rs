@@ -58,6 +58,14 @@ impl State {
         Ok(Vec::new())
     }
 
+    /// The avatar a workspace has, as its tab shows it: its id and its name. A binding whose
+    /// avatar is not in the library yet has none to show.
+    pub fn workspace_avatar(&self, workspace_id: &str) -> Option<(&str, &str)> {
+        let binding = self.avatars.binding_for(workspace_id)?;
+        let avatar = self.avatars.avatar(&binding.avatar_id)?;
+        Some((avatar.avatar_id.as_str(), avatar.name.as_str()))
+    }
+
     /// What a pane says in place of the face of `avatar_id`, which this device does not have.
     pub fn avatar_face_caption(&self, avatar_id: &str) -> String {
         self.avatars.face_caption(avatar_id)

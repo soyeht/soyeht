@@ -164,6 +164,7 @@ fn every_chain_source_stores_and_a_window_may_lack_a_reset_time() {
         (UsageProvider::Codex, UsageSource::CodexAccountEndpoint),
         (UsageProvider::Codex, UsageSource::CodexAppServer),
         (UsageProvider::Cursor, UsageSource::CursorAppLogin),
+        (UsageProvider::Cursor, UsageSource::CursorCliLogin),
         (UsageProvider::Cursor, UsageSource::CursorBrowserCookies),
     ];
     for (index, (provider, source)) in sources.into_iter().enumerate() {

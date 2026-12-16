@@ -21,55 +21,52 @@ struct PaneCardBody: View {
     }
   }
 
+  /// The agent's column is the shared one, so the floor of an agent pane and what it draws are
+  /// measured against each other in the package's tests. This host supplies what is its own.
   private var agentBody: some View {
-    VStack(spacing: MacTheme.Space.x12) {
-      if let task = client.tasks.first(where: { $0.ownerPaneId == pane.paneId }) {
-        HStack(spacing: MacTheme.Space.x8) {
-          Image(systemName: "list.bullet.clipboard").foregroundStyle(MacTheme.accent)
-          Text(task.taskId).font(MacTheme.mono(MacTheme.TypeScale.small, weight: .bold))
+    AgentPaneColumn(
+      client: client, pane: pane, isVisible: isVisible, style: MacTheme.agentConversation,
+      avatar: client.avatarPanes.session(for: pane, in: client),
+      openAvatarSettings: {
+        NotificationCenter.default.post(name: .showSoyehtAvatarSettings, object: pane.workspaceId)
+      },
+      task: { taskRow },
+      banner: {
+        // A dead agent says why, in the engine's words, as the phone does.
+        if let notice = AgentPaneStatusPresentation.endedNotice(
+          state: pane.state, phrase: pane.phrase)
+        {
+          stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")
+        }
+      },
+      stage: { session in MacAvatarStage(session: session, isVisible: isVisible) },
+      harnessControl: {
+        if let agent = pane.agent {
+          PaneHarnessControl(client: client, pane: pane, agent: agent)
+        }
+      })
+  }
+
+  @ViewBuilder private var taskRow: some View {
+    if let task = client.tasks.first(where: { $0.ownerPaneId == pane.paneId }) {
+      HStack(spacing: MacTheme.Space.x8) {
+        Image(systemName: "list.bullet.clipboard").foregroundStyle(MacTheme.accent)
+        Text(task.taskId).font(MacTheme.mono(MacTheme.TypeScale.small, weight: .bold))
+          .foregroundStyle(MacTheme.muted)
+        Text(task.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
+          .lineLimit(1)
+        Spacer()
+        if let branch = task.worktree?.branch {
+          Label(branch, systemImage: "arrow.triangle.branch")
+            .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
             .foregroundStyle(MacTheme.muted)
-          Text(task.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-            .lineLimit(1)
-          Spacer()
-          if let branch = task.worktree?.branch {
-            Label(branch, systemImage: "arrow.triangle.branch")
-              .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
-              .foregroundStyle(MacTheme.muted)
-          }
-          Image(systemName: "chevron.right").foregroundStyle(MacTheme.muted)
         }
-        .padding(.horizontal, MacTheme.Space.x12)
-        .frame(height: PaneLayoutContentMetrics.agentTaskHeight)
-        .paneCard()
+        Image(systemName: "chevron.right").foregroundStyle(MacTheme.muted)
       }
-      // A dead agent says why, in the engine's words, as the phone does.
-      if let notice = AgentPaneStatusPresentation.endedNotice(
-        state: pane.state, phrase: pane.phrase)
-      {
-        stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")
-      }
-      if let session = client.avatarPanes.session(for: pane, in: client) {
-        // Keyed on the session: a session made again, for another avatar or the same, is another stage,
-        // which is told it is shown.
-        MacAvatarStage(session: session, isVisible: isVisible).id(ObjectIdentifier(session))
-        AvatarPaneControls(session: session, style: MacTheme.agentConversation) {
-          NotificationCenter.default.post(
-            name: .showSoyehtAvatarSettings, object: pane.workspaceId)
-        }
-      }
-      AgentConversationView(
-        client: client, paneId: pane.paneId, isVisible: isVisible,
-        showsConfiguration: false,
-        style: MacTheme.agentConversation,
-        harnessControl: {
-          if let agent = pane.agent {
-            PaneHarnessControl(client: client, pane: pane, agent: agent)
-          }
-        })
-    }.padding(
-      EdgeInsets(
-        top: PaneLayoutContentMetrics.agentBodyTopInset, leading: 4, bottom: 0,
-        trailing: 4))
+      .padding(.horizontal, MacTheme.Space.x12)
+      .frame(height: PaneLayoutContentMetrics.agentTaskHeight)
+      .paneCard()
+    }
   }
 
   private var terminalBody: some View {

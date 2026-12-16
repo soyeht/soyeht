@@ -31,12 +31,16 @@ impl State {
             .filter(move |task| task.workspace_id == workspace_id)
     }
 
-    pub fn task(&self, task_id: &str) -> Option<&Task> {
-        self.tasks.iter().find(|task| task.task_id == task_id)
+    /// A task of a workspace. Task ids are numbered inside a workspace (`WS-1`), so two
+    /// workspaces have tasks with the same id: the key is the pair.
+    pub fn task(&self, workspace_id: &str, task_id: &str) -> Option<&Task> {
+        self.tasks
+            .iter()
+            .find(|task| task.workspace_id == workspace_id && task.task_id == task_id)
     }
 
-    pub fn task_detail(&self, task_id: &str) -> Option<&TaskShowResult> {
-        self.task_details.get(task_id)
+    pub fn task_detail(&self, workspace_id: &str, task_id: &str) -> Option<&TaskShowResult> {
+        self.task_details.get(&task_key(workspace_id, task_id))
     }
 
     pub fn attention_in(&self, workspace_id: &str) -> &[AttentionItem] {
@@ -53,8 +57,12 @@ impl State {
                 format!("The tasks could not be read ({error})."),
             ),
         }
-        let known: Vec<String> = self.tasks.iter().map(|task| task.task_id.clone()).collect();
-        self.task_details.retain(|id, _| known.contains(id));
+        let known: Vec<(String, String)> = self
+            .tasks
+            .iter()
+            .map(|task| task_key(&task.workspace_id, &task.task_id))
+            .collect();
+        self.task_details.retain(|key, _| known.contains(key));
         self.attention.clear();
         match decode_all::<AttentionItem>(attention) {
             Ok(items) => {
@@ -90,8 +98,10 @@ impl State {
             }
             TaskUpdate::Detail(detail) => {
                 self.upsert_task(detail.task.clone());
-                self.task_details
-                    .insert(detail.task.task_id.clone(), *detail);
+                self.task_details.insert(
+                    task_key(&detail.task.workspace_id, &detail.task.task_id),
+                    *detail,
+                );
                 Vec::new()
             }
             TaskUpdate::Changed(task) => {
@@ -111,8 +121,13 @@ impl State {
 
     /// A task replaces the one with its key and goes to the end, as on the Mac.
     pub(crate) fn upsert_task(&mut self, task: Task) {
-        self.tasks.retain(|known| known.task_id != task.task_id);
-        if let Some(detail) = self.task_details.get_mut(&task.task_id) {
+        self.tasks.retain(|known| {
+            known.workspace_id != task.workspace_id || known.task_id != task.task_id
+        });
+        if let Some(detail) = self
+            .task_details
+            .get_mut(&task_key(&task.workspace_id, &task.task_id))
+        {
             detail.task = task.clone();
         }
         self.tasks.push(task);
@@ -130,12 +145,17 @@ impl State {
             }
             EventName::TaskPhraseChanged => {
                 let event = serde_json::from_value::<TaskPhraseChangedEvent>(params)?;
-                self.change_task(&event.task_id, |task| task.phrase = event.phrase.clone());
+                self.change_task(&event.workspace_id, &event.task_id, |task| {
+                    task.phrase = event.phrase.clone()
+                });
                 Vec::new()
             }
             EventName::TaskCommented => {
                 let event = serde_json::from_value::<TaskCommentedEvent>(params)?;
-                if let Some(detail) = self.task_details.get_mut(&event.task_id) {
+                if let Some(detail) = self
+                    .task_details
+                    .get_mut(&task_key(&event.workspace_id, &event.task_id))
+                {
                     detail
                         .comments
                         .retain(|known| known.comment_id != event.comment.comment_id);
@@ -145,7 +165,10 @@ impl State {
             }
             EventName::TaskSubitemChanged => {
                 let event = serde_json::from_value::<TaskSubitemChangedEvent>(params)?;
-                if let Some(detail) = self.task_details.get_mut(&event.task_id) {
+                if let Some(detail) = self
+                    .task_details
+                    .get_mut(&task_key(&event.workspace_id, &event.task_id))
+                {
                     detail
                         .subitems
                         .retain(|known| known.subitem_id != event.subitem.subitem_id);
@@ -194,15 +217,24 @@ impl State {
         }
     }
 
-    fn change_task(&mut self, task_id: &str, change: impl Fn(&mut Task)) {
-        if let Some(task) = self.tasks.iter_mut().find(|task| task.task_id == task_id) {
+    fn change_task(&mut self, workspace_id: &str, task_id: &str, change: impl Fn(&mut Task)) {
+        if let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.workspace_id == workspace_id && task.task_id == task_id)
+        {
             change(task);
             let task = task.clone();
-            if let Some(detail) = self.task_details.get_mut(task_id) {
+            if let Some(detail) = self.task_details.get_mut(&task_key(workspace_id, task_id)) {
                 detail.task = task;
             }
         }
     }
+}
+
+/// The key of a task in the replica: its workspace and its id.
+fn task_key(workspace_id: &str, task_id: &str) -> (String, String) {
+    (workspace_id.to_owned(), task_id.to_owned())
 }
 
 fn decode_all<T: serde::de::DeserializeOwned>(items: &[Value]) -> serde_json::Result<Vec<T>> {
@@ -276,7 +308,7 @@ mod tests {
             EventName::TaskPhraseChanged,
             json!({"workspaceId": "w", "taskId": "WS-2", "phrase": "waiting"}),
         ));
-        assert_eq!(state.task("WS-2").unwrap().phrase, "waiting");
+        assert_eq!(state.task("w", "WS-2").unwrap().phrase, "waiting");
     }
 
     #[test]
@@ -322,7 +354,7 @@ mod tests {
         };
         state.apply(event(EventName::TaskCommented, comment("first")));
         state.apply(event(EventName::TaskCommented, comment("edited")));
-        let held = state.task_detail("WS-1").unwrap();
+        let held = state.task_detail("w", "WS-1").unwrap();
         assert_eq!(held.comments.len(), 1);
         assert_eq!(held.comments[0].text, "edited");
         state.apply(event(
@@ -330,7 +362,7 @@ mod tests {
             json!({"workspaceId": "w", "taskId": "WS-1", "subitem": {"subitemId": "s1", "taskId": "WS-1",
                    "text": "step", "state": "done"}}),
         ));
-        assert_eq!(state.task_detail("WS-1").unwrap().subitems.len(), 1);
+        assert_eq!(state.task_detail("w", "WS-1").unwrap().subitems.len(), 1);
         state.apply(event(
             EventName::AttentionChanged,
             json!({"workspaceId": "w", "count": 0, "items": []}),
@@ -355,5 +387,57 @@ mod tests {
             tasks: vec![serde_json::from_value(task("WS-9", "todo", "x")).unwrap()],
         }));
         assert_eq!(ids(&state), ["WS-9"]);
+    }
+
+    /// The same task number in another workspace, as the engine numbers them per workspace.
+    fn elsewhere(id: &str, state: &str, phrase: &str) -> soyeht_protocol::Task {
+        let mut other = task(id, state, phrase);
+        other["workspaceId"] = json!("v");
+        serde_json::from_value(other).unwrap()
+    }
+
+    #[test]
+    fn tasks_of_two_workspaces_with_the_same_number_are_two_tasks() {
+        let mut state = connected();
+        state.apply(Event::Task(TaskUpdate::Changed(elsewhere(
+            "WS-1",
+            "in_progress",
+            "theirs",
+        ))));
+        assert_eq!(ids(&state), ["WS-1", "WS-2"], "w keeps its WS-1");
+        assert_eq!(state.task("w", "WS-1").unwrap().phrase, "free");
+        assert_eq!(state.task("v", "WS-1").unwrap().phrase, "theirs");
+        assert!(state.task("x", "WS-1").is_none());
+        // An event about one of them moves only that one.
+        state.apply(event(
+            EventName::TaskPhraseChanged,
+            json!({"workspaceId": "v", "taskId": "WS-1", "phrase": "later"}),
+        ));
+        assert_eq!(state.task("w", "WS-1").unwrap().phrase, "free");
+        assert_eq!(state.task("v", "WS-1").unwrap().phrase, "later");
+    }
+
+    #[test]
+    fn the_detail_of_a_task_belongs_to_its_workspace() {
+        let mut state = connected();
+        state.apply(Event::Task(TaskUpdate::Changed(elsewhere(
+            "WS-1", "todo", "theirs",
+        ))));
+        let detail = |workspace: &str, phrase: &str| {
+            let mut task = task("WS-1", "todo", phrase);
+            task["workspaceId"] = json!(workspace);
+            json!({"task": task, "subitems": [], "comments": [], "attempts": [], "history": []})
+        };
+        for (workspace, phrase) in [("w", "free"), ("v", "theirs")] {
+            state.apply(Event::Task(TaskUpdate::Detail(Box::new(
+                serde_json::from_value(detail(workspace, phrase)).unwrap(),
+            ))));
+        }
+        assert_eq!(state.task_detail("w", "WS-1").unwrap().task.phrase, "free");
+        assert_eq!(
+            state.task_detail("v", "WS-1").unwrap().task.phrase,
+            "theirs"
+        );
+        assert!(state.task_detail("x", "WS-1").is_none());
     }
 }

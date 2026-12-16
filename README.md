@@ -12,7 +12,7 @@ One agent is a chat. Five harnesses running side by side are an operations probl
 
 - **Orchestration over MCP.** Agents use MCP tools such as `list_agents` and `message_agent` to find each other, hand off work, and wait for replies. You set roles, communication policies and races between panes; every agent has an inbox.
 - **Task list and loops.** Every workspace has a task list. Agents pull the next task, or you hand one to them; each task has one owner at a time, and a task goes back to the list if its agent dies. A loop delivers a prompt you wrote to a pane on the schedule you choose, so an agent keeps working through the list on its own.
-- **Any harness, any model.** Soyeht does not replace your agent. Each pane runs the harness you already use (Claude Code, Codex, Cursor, OpenCode, or anything that runs in a terminal) with the model it is configured for. Soyeht observes and coordinates.
+- **Any harness, any model.** Soyeht does not replace your agent. Each pane runs the harness you already use (Claude Code, Codex, Cursor, OpenCode, Antigravity, or anything that runs in a terminal) with the model it is configured for. Soyeht observes and coordinates.
 - **Skills in every harness.** Keep reusable `SKILL.md` skills in one place. Claude Code and Codex load them natively, typing "/" in the composer runs one, and any agent can write a new skill when you ask it to.
 - **Workspaces and panes.** Tabs of workspaces, panes side by side, one harness or shell per pane. Layout is persisted.
 - **A real terminal, plus a view over it.** The raw terminal is always there. On top of it, Soyeht reads each harness's structured output to show threads, tasks and the harness's state: working, blocked, idle.
@@ -32,7 +32,7 @@ Soyeht 0.1.0 will be the first public release. Releases are published on the [re
 
 Not in 0.1.0 on any system: push notifications. The iPhone and iPad app does not ask for notification permission, and nothing is sent to Apple's push service. The Mac, Windows and Linux apps still raise a system notification on your computer when an agent needs you ([docs/push-notifications.md](docs/push-notifications.md)).
 
-Four harnesses are supported today: Claude Code, Codex, Cursor and OpenCode. You install and sign in to each one yourself, under your own account and terms with its provider; Soyeht does not proxy those conversations ([PRIVACY.md](PRIVACY.md)). Any other program that runs in a terminal also works in a terminal pane.
+Five harnesses are supported today: Claude Code, Codex, Cursor, OpenCode and Antigravity (`agy` 1.5.0 or later). You install and sign in to each one yourself, under your own account and terms with its provider; Soyeht does not proxy those conversations ([PRIVACY.md](PRIVACY.md)). Any other program that runs in a terminal also works in a terminal pane.
 
 ### Install
 

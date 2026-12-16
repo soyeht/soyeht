@@ -70,11 +70,11 @@ pub struct Presentation<'a>(pub &'a UsageReading);
 
 impl Presentation<'_> {
     /// The window the ring follows: the weekly one for Claude, Codex and OpenCode, the only one
-    /// for Cursor.
+    /// for Cursor and Antigravity.
     pub fn window(&self) -> Option<&UsageWindow> {
         let reading = self.0;
         match reading.provider {
-            UsageProvider::Cursor => reading.primary.as_ref(),
+            UsageProvider::Cursor | UsageProvider::Antigravity => reading.primary.as_ref(),
             UsageProvider::Claude | UsageProvider::Codex | UsageProvider::Opencode => {
                 [&reading.primary, &reading.secondary]
                     .into_iter()
@@ -166,7 +166,7 @@ impl Presentation<'_> {
                 format!("Sign in to {provider} in your terminal.")
             }
             UsageUnavailableReason::NoAccess => {
-                format!("Access to the {provider} login was declined.")
+                format!("Soyeht is not allowed to read your {provider} sign-in.")
             }
             UsageUnavailableReason::SourceFailed => format!("{provider} could not provide usage."),
             UsageUnavailableReason::Unknown => "Usage is unavailable.".to_owned(),
@@ -195,6 +195,7 @@ pub fn source_name(source: &UsageSource) -> &'static str {
         UsageSource::CodexAccountEndpoint => "Codex login (ChatGPT)",
         UsageSource::CodexAppServer => "Codex app server",
         UsageSource::CursorAppLogin => "Cursor app login",
+        UsageSource::CursorCliLogin => "Cursor CLI login",
         UsageSource::CursorBrowserCookies => "cursor.com browser session",
         UsageSource::CursorCurrentPeriod => "Cursor current period",
         UsageSource::OpencodeGoAllowance => "OpenCode Go allowance",

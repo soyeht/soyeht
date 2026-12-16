@@ -46,7 +46,7 @@
     #expect(red > 200 && green < 80 && blue < 80, "the card's own content is still drawn")
   }
 
-  private func pixel(_ bitmap: NSBitmapImageRep, x: CGFloat, y: CGFloat) -> (Int, Int, Int) {
+  func pixel(_ bitmap: NSBitmapImageRep, x: CGFloat, y: CGFloat) -> (Int, Int, Int) {
     let px = min(bitmap.pixelsWide - 1, max(0, Int(x * 2)))
     let py = min(bitmap.pixelsHigh - 1, max(0, Int(y * 2)))
     guard let data = bitmap.bitmapData else { return (0, 0, 0) }

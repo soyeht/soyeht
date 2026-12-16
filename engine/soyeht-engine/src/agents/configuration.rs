@@ -434,7 +434,7 @@ impl Core {
         let mut changes = Changes::default();
         let generation = self.pane(pane)?.stored.pane.generation;
         if !hold_mode_ceiling(&mut state, generation, &mut changes)? {
-            return self.fail_agent(pane, MODE_CEILING_STOP);
+            return self.stop_agent_above_ceiling(pane, MODE_CEILING_STOP);
         }
         while !state.initial_config_failed
             && let Some((key, desired)) = state
