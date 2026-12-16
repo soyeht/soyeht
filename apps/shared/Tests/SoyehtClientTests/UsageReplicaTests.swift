@@ -129,8 +129,8 @@ private final class RateLimitRetryProbe {
 @Test func everySourceNamesWhereTheReadingCameFrom() {
   let sources: [UsageSource] = [
     .claude_oauth_endpoint, .claude_cli_usage, .claude_web, .codex_access_token,
-    .codex_account_endpoint, .codex_app_server, .cursor_app_login, .cursor_browser_cookies,
-    .opencode_go_allowance, .opencode_zai_plan, .opencode_local_history,
+    .codex_account_endpoint, .codex_app_server, .cursor_app_login, .cursor_cli_login,
+    .cursor_browser_cookies, .opencode_go_allowance, .opencode_zai_plan, .opencode_local_history,
   ]
   #expect(Set(sources.map(\.displayName)).count == sources.count)
 }

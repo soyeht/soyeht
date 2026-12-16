@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 /// Opens the pane `raw` asks for in the workspace of the chief bound to `connection`.
 pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Outcome> {
-    let params: AgentPaneOpenParams = model::typed_params(raw)?;
+    let mut params: AgentPaneOpenParams = model::typed_params(raw)?;
     let (actor, chief, workspace) = chief_workspace(core, connection)?;
     if params
         .workspace_id
@@ -49,6 +49,17 @@ pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Out
         return Err(errors::forbidden_role(
             "A chief opens a harness as an agent pane, not in a terminal",
         ));
+    }
+    if let Some(requested) = params
+        .harness
+        .as_deref()
+        .filter(|_| mode == ChiefPaneMode::Agent)
+    {
+        // Any harness of the catalogue, by its id or by the name people give it ("codex",
+        // "Claude Code"), once the person has set it up and signed in to it.
+        let harness = super::harness_name::resolve(core, requested)?;
+        core.require_harness_ready(&harness)?;
+        params.harness = Some(harness);
     }
     let (create, ceiling) = pane_to_open(core, &actor, &workspace, &params)?;
     if mode == ChiefPaneMode::Agent {
@@ -110,7 +121,8 @@ fn chief_workspace(core: &Core, connection: &str) -> Result<(Actor, String, Stri
 
 /// The `pane.create` the request stands for, and the ceiling an agent pane keeps: it opens in
 /// no mode above its chief's own, which is what a task's executor gets (contract 03) and never
-/// a mode that approves everything, which only a person gives.
+/// a mode that approves everything, which only a person gives. A harness no agent runs has its
+/// modes ranked when the pane's session opens (`Core::cap_opened_pane_mode`).
 fn pane_to_open(
     core: &Core,
     actor: &Actor,
@@ -130,7 +142,7 @@ fn pane_to_open(
             effort: params.effort.clone(),
             permission_mode: params.permission_mode.clone(),
         };
-        ceiling = core.cap_preset_mode(actor, &mut preset)?;
+        ceiling = core.cap_opened_pane_mode(actor, &mut preset)?;
         core.require_person_for_full_access(&actor.role, [preset.permission_mode.as_deref()])?;
         permission_mode = preset.permission_mode;
     }

@@ -9,7 +9,13 @@ fn the_chief_panes_skill_is_valid_and_names_the_tools_it_relies_on() {
     let text = std::fs::read_to_string(file).unwrap();
     let manifest = soyeht_skills::parse("chief-panes", &text).unwrap();
     assert_eq!(manifest.name, "chief-panes");
-    for tool in ["open_pane", "web_open", "message_agent", "list_agents"] {
+    for tool in [
+        "open_pane",
+        "list_harnesses",
+        "web_open",
+        "message_agent",
+        "list_agents",
+    ] {
         assert!(text.contains(tool), "{tool}");
     }
 }

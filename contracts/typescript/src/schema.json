@@ -3310,7 +3310,7 @@
         },
         "harness": {
           "$ref": "#/$defs/Id",
-          "description": "Required for an agent pane. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role."
+          "description": "Required for an agent pane: any harness `harness.list` shows with setupState ready, whether or not an agent of it runs; any other is refused with harness_unavailable. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role."
         },
         "model": {
           "type": "string"
@@ -3320,7 +3320,7 @@
         },
         "permissionMode": {
           "$ref": "#/$defs/Id",
-          "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision)."
+          "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision): a mode the engine can rank is refused above it at the request, and the pane is held to it when its session opens."
         },
         "path": {
           "type": "string",
@@ -8541,6 +8541,7 @@
         "codex_access_token",
         "cursor_current_period",
         "cursor_app_login",
+        "cursor_cli_login",
         "cursor_browser_cookies",
         "opencode_go_allowance",
         "opencode_zai_plan",

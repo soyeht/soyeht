@@ -319,6 +319,11 @@ check's job (ADR 0122), because stopping the supervisor ends the person's termin
   (a missing entitlement for a code path I did not find) cannot be excluded. The dictation engine
   that downloads a model is the one to try first.
 - **Login Items attribution** and the privacy prompts of the programs a launch agent starts.
+  One part is now known (ADR 0114, amendment of 2026-12-15): the engine a launch agent starts is
+  checked by macOS privacy as itself, with no app responsible for it, and other apps' data
+  (`kTCCServiceSystemPolicyAppDataDetailed`, browsers included) is refused with no prompt. A
+  program in this bundle that the agent starts is expected to be in the same position, so the
+  engine reads no other app's data to work.
 
 ### Manual check for the owner (needs a Mac that is not this one, or a spare account)
 

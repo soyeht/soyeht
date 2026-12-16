@@ -126,7 +126,7 @@ terminal. Typing is `pane.input` in base64; the view size is `pane.resize`.
 
 Colors come only from the palette (ADR 0065). The palettes are not hand-copied: both clients are generated from
 `contracts/design-tokens.json`, and `theme` holds all nine themes as generated
-data, with Neo Milk the seeded default. Views take roles from the active palette and
+data, with Neo Sunrise Gold the seeded default (`defaultPalette` in the token file; Neo Milk until 2026-12-15). Views take roles from the active palette and
 never write a literal. The pane shell is the only raised surface: `face`, radius
 20, two outer shadows at (5, 5) and (-5, -5) with blur 10, as in
 `PaneShellMetrics`. Everything inside a pane is flat. Fonts are the approved
