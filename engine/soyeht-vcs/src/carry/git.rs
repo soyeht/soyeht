@@ -205,3 +205,22 @@ pub(super) fn is_move_id(text: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
+
+/// One entry of `git ls-tree -r -z`: `<mode> <type> <id>\t<path>`.
+pub(super) struct TreeEntry<'a> {
+    pub(super) mode: &'a str,
+    pub(super) id: &'a str,
+    pub(super) path: &'a str,
+}
+
+pub(super) fn tree_entries(listing: &str) -> Vec<TreeEntry<'_>> {
+    listing
+        .split('\0')
+        .filter_map(|entry| {
+            let (meta, path) = entry.split_once('\t')?;
+            let mut fields = meta.split(' ');
+            let (mode, _kind, id) = (fields.next()?, fields.next()?, fields.next()?);
+            Some(TreeEntry { mode, id, path })
+        })
+        .collect()
+}

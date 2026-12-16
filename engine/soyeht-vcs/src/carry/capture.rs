@@ -2,7 +2,7 @@
 
 use super::{
     Error, Refusal, Result,
-    git::{Git, is_move_id, text_of},
+    git::{Git, is_move_id, text_of, tree_entries},
     plan::{FilePlan, LeftBehind, plan},
     rules::Rules,
     source::{Source, discover},
@@ -238,7 +238,11 @@ fn keep_head_versions(source: &Source, secrets: &[String]) -> Result<()> {
         .call(["ls-tree", "-r", "-z", &source.head])
         .run()?;
     let listing = text_of(listing)?;
-    let head = head_entries(&listing);
+    let entries = tree_entries(&listing);
+    let head: HashMap<&str, (&str, &str)> = entries
+        .iter()
+        .map(|entry| (entry.path, (entry.mode, entry.id)))
+        .collect();
     let absent = "0".repeat(source.head.len());
     let mut input = Vec::new();
     for name in secrets {
@@ -255,19 +259,6 @@ fn keep_head_versions(source: &Source, secrets: &[String]) -> Result<()> {
         .input(input)
         .run()?;
     Ok(())
-}
-
-/// `<mode> blob <id>\t<path>` entries of `ls-tree -r -z`, by path.
-fn head_entries(listing: &str) -> HashMap<&str, (&str, &str)> {
-    listing
-        .split('\0')
-        .filter_map(|entry| {
-            let (meta, path) = entry.split_once('\t')?;
-            let mut fields = meta.split(' ');
-            let (mode, _kind, id) = (fields.next()?, fields.next()?, fields.next()?);
-            Some((path, (mode, id)))
-        })
-        .collect()
 }
 
 /// Makes the bundle when the target needs one: the work, and the commits of the branch the

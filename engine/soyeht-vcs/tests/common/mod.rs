@@ -395,3 +395,29 @@ pub fn received_with(head: &str, work: &str) -> Received {
         work: Some(work.to_owned()),
     }
 }
+
+/// The names in a folder, sorted.
+pub fn names_in(directory: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        names.push(entry.unwrap().file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    names
+}
+
+/// Git run as a person would, with no care and nothing but an identity: no override of the
+/// repository's own configuration, so what the repository names is what starts.
+pub fn plain_git(directory: &Path, arguments: &[&str]) {
+    Command::new("git")
+        .current_dir(directory)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "x")
+        .env("GIT_AUTHOR_EMAIL", "x@example.invalid")
+        .env("GIT_COMMITTER_NAME", "x")
+        .env("GIT_COMMITTER_EMAIL", "x@example.invalid")
+        .args(arguments)
+        .output()
+        .unwrap();
+}

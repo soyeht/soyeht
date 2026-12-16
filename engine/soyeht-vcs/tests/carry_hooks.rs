@@ -86,12 +86,7 @@ fn set_traps(repo: &Path, markers: &Path, process: bool, hooks_path: bool) {
 }
 
 fn marks(markers: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(markers)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
+    names_in(markers)
 }
 
 /// Runs git on a clone with the traps set, with no care, and returns the marks it left.
@@ -117,17 +112,7 @@ fn marks_of(
     set_traps(&control, &markers, process, hooks_path);
     write(&control, "a.txt", "changed\n");
     for step in arguments {
-        Command::new("git")
-            .current_dir(&control)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "x")
-            .env("GIT_AUTHOR_EMAIL", "x@example.invalid")
-            .env("GIT_COMMITTER_NAME", "x")
-            .env("GIT_COMMITTER_EMAIL", "x@example.invalid")
-            .args(*step)
-            .output()
-            .unwrap();
+        plain_git(&control, step);
     }
     marks(&markers)
 }

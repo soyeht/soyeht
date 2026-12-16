@@ -54,14 +54,7 @@ fn a_branch_that_is_behind_and_checked_out_nowhere_moves_to_the_head() {
     write(&pair.source, "local.txt", "local\n");
     commit_all(&pair.source, "local");
     let (captured, bundle) = (capture_now(&pair), pair.lab.path("move.bundle"));
-    let received = receive(
-        &pair.target,
-        &rules(),
-        MOVE_ID,
-        &captured.manifest(),
-        Some(&bundle),
-    )
-    .unwrap();
+    let received = receive_bundle(&pair, &captured, &bundle).unwrap();
     let plan = plan_branch(&pair.target, &rules(), &received).unwrap();
     let behind = git(&pair.target, &["rev-parse", "feat/old"]);
     assert_eq!(
@@ -209,6 +202,20 @@ fn moving_back_leaves_the_old_checkout_untouched() {
     assert_eq!(status_of(&there.worktree), status_of(&arrival));
 }
 
+fn receive_bundle(
+    pair: &Pair,
+    captured: &carry::Capture,
+    bundle: &Path,
+) -> carry::Result<carry::Received> {
+    receive(
+        &pair.target,
+        &rules(),
+        MOVE_ID,
+        &captured.manifest(),
+        Some(bundle),
+    )
+}
+
 fn manifest_of(captured: &carry::Capture) -> Manifest {
     captured.manifest()
 }
@@ -301,23 +308,11 @@ fn a_bundle_may_carry_only_the_references_the_manifest_names() {
             "--remotes=origin",
         ],
     );
-    let result = receive(
-        &pair.target,
-        &rules(),
-        MOVE_ID,
-        &captured.manifest(),
-        Some(&bundle),
-    );
+    let result = receive_bundle(&pair, &captured, &bundle);
     assert_eq!(result, Err(Error::BundleInvalid));
     let garbage = pair.lab.path("garbage.bundle");
     fs::write(&garbage, "not a bundle\n\nPACK").unwrap();
-    let result = receive(
-        &pair.target,
-        &rules(),
-        MOVE_ID,
-        &captured.manifest(),
-        Some(&garbage),
-    );
+    let result = receive_bundle(&pair, &captured, &garbage);
     assert_eq!(result, Err(Error::BundleInvalid));
     assert!(git(&pair.target, &["for-each-ref", "refs/soyeht"]).is_empty());
 }
@@ -341,13 +336,7 @@ fn a_bundle_that_builds_on_nothing_is_not_accepted_for_a_repository_that_is_here
             &staged,
         ],
     );
-    let result = receive(
-        &pair.target,
-        &rules(),
-        MOVE_ID,
-        &captured.manifest(),
-        Some(&full),
-    );
+    let result = receive_bundle(&pair, &captured, &full);
     assert_eq!(result, Err(Error::BuildsOnNothing));
 }
 
@@ -368,27 +357,14 @@ fn commits_the_target_cannot_get_are_a_missing_base() {
             pair.lab.path("gone.git").to_str().unwrap(),
         ],
     );
-    let result = receive(
-        &pair.target,
-        &rules(),
-        MOVE_ID,
-        &captured.manifest(),
-        Some(&bundle),
-    );
+    let result = receive_bundle(&pair, &captured, &bundle);
     assert_eq!(result, Err(Error::BaseMissing));
     // With its own origin back, the target gets what the bundle left out.
     git(
         &pair.target,
         &["remote", "set-url", "origin", pair.origin.to_str().unwrap()],
     );
-    let received = receive(
-        &pair.target,
-        &rules(),
-        MOVE_ID,
-        &captured.manifest(),
-        Some(&bundle),
-    )
-    .unwrap();
+    let received = receive_bundle(&pair, &captured, &bundle).unwrap();
     assert_eq!(received.head, captured.head);
     let clean = fresh_head_only(&pair, &captured.head);
     assert_eq!(clean, Ok(()));
@@ -537,12 +513,7 @@ fn names_that_differ_only_by_case_collide_where_case_is_folded() {
 }
 
 fn outside_of(worktree: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(worktree.parent().unwrap())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
+    names_in(worktree.parent().unwrap())
 }
 
 #[test]

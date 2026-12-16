@@ -74,9 +74,11 @@ impl From<std::io::Error> for Error {
     }
 }
 
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
+impl std::error::Error for Error {}
+
+impl Error {
+    fn message(&self) -> &'static str {
+        match self {
             Self::Refused(_) => "the folder cannot be carried exactly",
             Self::UnsafePath(_) => "a path cannot exist safely on this machine",
             Self::BaseMissing => "the commits the work builds on are not available here",
@@ -86,11 +88,17 @@ impl fmt::Display for Error {
             Self::WorktreeNotClean => "the worktree is not a clean checkout of the head",
             Self::BranchChanged => "a branch of the move is not where the move would put it",
             Self::ApplyMismatch => "the written files are not what the source captured",
-            Self::Command(error) => return error.fmt(formatter),
+            Self::Command(_) => "git did not do what the move asked",
             Self::Io(_) => "a file of the move could not be read or written",
-        };
-        formatter.write_str(message)
+        }
     }
 }
 
-impl std::error::Error for Error {}
+impl fmt::Display for Error {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Command(error) => error.fmt(out),
+            other => out.write_str(other.message()),
+        }
+    }
+}

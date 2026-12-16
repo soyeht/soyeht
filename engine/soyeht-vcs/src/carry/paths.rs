@@ -3,7 +3,7 @@
 
 use super::{
     Error, Result,
-    git::{Git, is_move_id, text_of},
+    git::{Git, TreeEntry, is_move_id, text_of, tree_entries},
     receive::Received,
     rules::{Rules, cut},
     source::git_path,
@@ -28,32 +28,14 @@ pub(super) fn check_trees(git: &Git, rules: &Rules, received: &Received) -> Resu
             .call(["ls-tree", "-r", "-z", "--full-tree", commit])
             .run()?;
         let listing = text_of(listing)?;
-        let entries = entries_of(&listing);
+        let entries = tree_entries(&listing);
         check_names(&entries, fold, rules)?;
         check_links(git, &entries, rules)?;
     }
     Ok(())
 }
 
-struct Entry<'a> {
-    mode: &'a str,
-    id: &'a str,
-    path: &'a str,
-}
-
-fn entries_of(listing: &str) -> Vec<Entry<'_>> {
-    listing
-        .split('\0')
-        .filter_map(|entry| {
-            let (meta, path) = entry.split_once('\t')?;
-            let mut fields = meta.split(' ');
-            let (mode, _kind, id) = (fields.next()?, fields.next()?, fields.next()?);
-            Some(Entry { mode, id, path })
-        })
-        .collect()
-}
-
-fn check_names(entries: &[Entry<'_>], fold: bool, rules: &Rules) -> Result<()> {
+fn check_names(entries: &[TreeEntry<'_>], fold: bool, rules: &Rules) -> Result<()> {
     let mut spellings: HashMap<String, &str> = HashMap::new();
     for entry in entries {
         if bad_path(entry.path) {
@@ -112,8 +94,8 @@ fn bad_component(component: &str) -> bool {
 
 /// A link travels as a link and is never followed, but one that points out of the project would
 /// be followed by every program that opens the file.
-fn check_links(git: &Git, entries: &[Entry<'_>], rules: &Rules) -> Result<()> {
-    let links: Vec<&Entry<'_>> = entries
+fn check_links(git: &Git, entries: &[TreeEntry<'_>], rules: &Rules) -> Result<()> {
+    let links: Vec<&TreeEntry<'_>> = entries
         .iter()
         .filter(|entry| entry.mode == "120000")
         .collect();
