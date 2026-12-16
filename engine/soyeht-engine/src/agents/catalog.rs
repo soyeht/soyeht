@@ -442,18 +442,13 @@ impl Core {
     /// Refuses a `harness.list` that asks for a rescan when a chief asks: a rescan reads the
     /// computer's environment again, which is the person's to ask; the chief reads the answer
     /// the engine already holds.
-    pub(crate) fn refuse_chief_rescan(
-        &self,
-        connection: &str,
-        method: &str,
-        params: &Value,
-    ) -> Result<()> {
+    pub(crate) fn refuse_chief_rescan(&self, connection: &str, params: &Value) -> Result<()> {
         let chief = self
             .clients
             .get(connection)
             .and_then(|client| client.actor.as_ref())
             .is_some_and(|actor| actor.role == Role::Chief);
-        if !chief || method != method::HARNESS_LIST {
+        if !chief {
             return Ok(());
         }
         let list: HarnessListParams = model::typed_params(params)?;

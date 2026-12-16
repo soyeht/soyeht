@@ -92,8 +92,8 @@ impl ModeCeiling {
 
     /// Whether the mode `mode` of `harness`, which the harness announces with `kind`, stays
     /// within the ceiling: below its rank; at its rank on another harness, for the ceiling of a
-    /// pane a chief opens; or the very same mode on the very same harness. Full access is never within it, and a mode with no rank only for a
-    /// ceiling that is full access already.
+    /// pane a chief opens; or the very same mode on the very same harness. Full access is never
+    /// within it, and a mode with no rank only for a ceiling that is full access already.
     pub(crate) fn allows(&self, harness: &str, mode: &str, kind: Option<&str>) -> bool {
         let Some(rank) = mode_kind_rank(kind) else {
             return self.rank >= highest_rank();
