@@ -8,3 +8,4 @@ Included files:
 - codex.svg
 - cursor.svg
 - opencode.svg (taken from the package repository's main branch in 2026-11)
+- antigravity.svg
