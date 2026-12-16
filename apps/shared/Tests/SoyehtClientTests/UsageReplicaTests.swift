@@ -129,8 +129,8 @@ private final class RateLimitRetryProbe {
 @Test func everySourceNamesWhereTheReadingCameFrom() {
   let sources: [UsageSource] = [
     .claude_oauth_endpoint, .claude_cli_usage, .claude_web, .codex_access_token,
-    .codex_account_endpoint, .codex_app_server, .cursor_app_login, .cursor_browser_cookies,
-    .opencode_go_allowance, .opencode_zai_plan, .opencode_local_history,
+    .codex_account_endpoint, .codex_app_server, .cursor_app_login, .cursor_cli_login,
+    .cursor_browser_cookies, .opencode_go_allowance, .opencode_zai_plan, .opencode_local_history,
   ]
   #expect(Set(sources.map(\.displayName)).count == sources.count)
 }
@@ -153,13 +153,15 @@ private final class RateLimitRetryProbe {
 
 @Test func usageDetailsClickRefreshesOnlyUncheckedOrStaleForEveryProvider() {
   for provider in [UsageProvider.claude, .codex, .cursor, .opencode] {
-    let source: UsageSource =
+    let source: UsageSource? =
       switch provider {
       case .claude: .claude_desktop_cache
       case .codex: .codex_app_server
       case .cursor: .cursor_current_period
       case .opencode: .opencode_local_history
+      case .antigravity: nil  // a mark and no meter: it has no source to read
       }
+    guard let source else { continue }
     let unchecked = UsageReading(
       provider: provider, state: .unavailable, unavailableReason: .not_checked,
       source: source, fetchedAt: "")

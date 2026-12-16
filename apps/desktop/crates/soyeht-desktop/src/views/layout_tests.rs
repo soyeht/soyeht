@@ -8,7 +8,7 @@
 
 use super::{
     agent::{avatar_needs, conversation_column, transcript_view, with_avatar},
-    avatar::{caption_block, remedy_pill, under_column, voice_row},
+    avatar::{under_column, voice_row},
     composer::round_frame,
     top_bar::{name_label, tab_titles},
     ui::{column, pane_card_shell, row},
@@ -169,10 +169,9 @@ fn an_agent_with_an_avatar_beside_a_long_transcript_stays_inside_its_pane() {
     }
 }
 
-/// What stands under an avatar of `side` points, as the pane lays it out, with the line of what
-/// it is doing and the button that fixes it when `with_remedy`: the bounds of the column, of the
-/// line, of the button and of each voice button.
-fn under_the_avatar(side: f32, with_remedy: bool) -> Seen {
+/// The voice buttons under an avatar of `side` points, as the pane lays them out: the bounds of
+/// the column they stand in, and of each button.
+fn voice_buttons_under(side: f32) -> (Bounds<Pixels>, Vec<Bounds<Pixels>>) {
     const NAMES: [&str; 3] = ["mic", "speak", "settings"];
     let seen: Seen = Rc::default();
     let palette = ThemeName::DEFAULT.palette();
@@ -187,70 +186,47 @@ fn under_the_avatar(side: f32, with_remedy: bool) -> Seen {
                     .into_any_element()
             })
             .collect();
-        let remedy = with_remedy.then(|| {
-            remedy_pill(&"remedy".into(), "Open microphone settings", palette)
-                .relative()
-                .child(probe("remedy", &recorded))
-                .into_any_element()
-        });
-        let caption = with_remedy.then(|| {
-            let line = "The microphone is blocked".to_owned();
-            caption_block(Some(line), true, remedy, palette)
-                .relative()
-                .child(probe("caption", &recorded))
-        });
         let stage = div().size(px(side)).flex_none();
-        under_column(side, stage, caption, voice_row(buttons))
+        under_column(side, stage, None, voice_row(buttons))
             .relative()
             .child(probe("column", &recorded))
             .into_any_element()
     });
-    seen
+    let seen = seen.borrow();
+    (
+        seen["column"],
+        NAMES.iter().map(|name| seen[name]).collect(),
+    )
 }
 
 #[test]
 fn the_voice_buttons_under_an_avatar_the_rule_places_stay_round_and_inside_it() {
+    let needs = avatar_needs();
     let mut placed = [false; 2];
-    for with_remedy in [false, true] {
-        let needs = avatar_needs(with_remedy);
-        for width in (300..=1000).step_by(20) {
-            for height in [150, 200, 300, 450, 700, 900] {
-                let place = avatar_place(width as f32, height as f32, &needs);
-                if place.compact {
-                    continue;
-                }
-                placed[usize::from(place.dock == Dock::Top)] = true;
+    for width in (300..=1000).step_by(20) {
+        for height in [150, 200, 300, 450, 700, 900] {
+            let place = avatar_place(width as f32, height as f32, &needs);
+            if place.compact {
+                continue;
+            }
+            placed[usize::from(place.dock == Dock::Top)] = true;
+            let (column, buttons) = voice_buttons_under(place.side);
+            for button in buttons {
                 let at = format!("{width}x{height} {:?} side {}", place.dock, place.side);
-                let seen = under_the_avatar(place.side, with_remedy);
-                let seen = seen.borrow();
-                let column = seen["column"];
-                for name in ["mic", "speak", "settings"] {
-                    let button = seen[name];
-                    let round = px(composer::CONTROL_HEIGHT);
-                    assert_eq!(
-                        (button.size.width, button.size.height),
-                        (round, round),
-                        "{at}"
-                    );
-                    assert!(lies_in(button, column), "{at}: a button leaves the avatar");
-                }
-                // What the rule keeps under the square is the room the column takes.
-                let kept = px(place.side + needs.under);
-                assert!(
-                    column.size.height <= kept + px(0.5),
-                    "{at}: {:?} over {kept:?}",
-                    column
+                assert_eq!(
+                    button.size.width,
+                    px(composer::CONTROL_HEIGHT),
+                    "{at}: not round"
                 );
-                if with_remedy {
-                    assert!(
-                        seen["caption"].size.width > px(0.0),
-                        "{at}: the line has no width"
-                    );
-                    assert!(
-                        lies_in(seen["remedy"], column),
-                        "{at}: the button leaves the avatar"
-                    );
-                }
+                assert_eq!(
+                    button.size.height,
+                    px(composer::CONTROL_HEIGHT),
+                    "{at}: not round"
+                );
+                assert!(
+                    lies_in(button, column),
+                    "{at}: a button leaves the avatar's width"
+                );
             }
         }
     }

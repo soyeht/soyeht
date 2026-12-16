@@ -17,7 +17,7 @@ const GENERIC_KIND: &str = "build_failed";
 /// the rest are the build's own (section 7).
 const STAGES: [(&str, &str); 6] = [
     ("generate", "Making the pictures"),
-    ("source", "Reading the photo"),
+    ("source", "Reading the picture"),
     ("frame", "Reading the pictures"),
     ("landmarks", "Finding the face"),
     ("mesh", "Shaping the mouth"),
@@ -35,19 +35,19 @@ const FAILURES: [(&str, &str); 26] = [
     ),
     (
         "frame_size",
-        "A picture of the face is not the size of the photo. Make the face again.",
+        "A picture of the face is not the size of the original. Make the face again.",
     ),
     (
         "no_face",
-        "No face was found in the photo. Choose a photo with one face that looks at the camera.",
+        "No face was found in the picture. Choose a picture with one face that looks at the camera.",
     ),
     (
         "face_too_small",
-        "The face in the photo is too small. Choose a closer photo.",
+        "The face in the picture is too small. Choose a closer picture.",
     ),
     (
         "face_too_large",
-        "The face fills too much of the photo. Choose a photo with more room around it.",
+        "The face fills too much of the picture. Choose a picture with more room around it.",
     ),
     (
         "lips_outside",
@@ -55,7 +55,7 @@ const FAILURES: [(&str, &str); 26] = [
     ),
     (
         "face_near_edge",
-        "The face is too close to the edge of the photo. Choose a photo with more room around it.",
+        "The face is too close to the edge of the picture. Choose a picture with more room around it.",
     ),
     (
         "out_not_empty",
@@ -77,7 +77,7 @@ const FAILURES: [(&str, &str); 26] = [
         "package",
         "The face that was made did not check out. Try again.",
     ),
-    ("picture", "This photo cannot be used. Choose another."),
+    ("picture", "This picture cannot be used. Choose another."),
     (
         "runtime",
         "The face models could not start on the engine's computer.",
@@ -122,7 +122,7 @@ const FAILURES: [(&str, &str); 26] = [
     ),
     (
         "picture_size",
-        "The image service needs a photo whose sides are a multiple of 16 pixels. Choose another photo.",
+        "The image service needs a picture whose sides are a multiple of 16 pixels. Choose another picture.",
     ),
 ];
 
