@@ -252,6 +252,8 @@ pub const MOVE_REFUSAL_NO_REPOSITORY: &str =
     "This agent isn't working in a git project, so there is no branch to move.";
 pub const MOVE_REFUSAL_DETACHED_HEAD: &str =
     "This project isn't on a branch. Check out a branch, then move.";
+pub const MOVE_REFUSAL_NO_COMMITS: &str =
+    "This project has no commits yet, so there is no branch to move.";
 pub const MOVE_REFUSAL_GIT_BUSY: &str =
     "A {operation} is in progress here. Finish or abort it, then move.";
 pub const MOVE_REFUSAL_CONFLICTS: &str =

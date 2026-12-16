@@ -7252,6 +7252,8 @@ pub enum MoveRefusal {
     NoRepository,
     #[serde(rename = "detached_head")]
     DetachedHead,
+    #[serde(rename = "no_commits")]
+    NoCommits,
     #[serde(rename = "git_busy")]
     GitBusy,
     #[serde(rename = "conflicts")]

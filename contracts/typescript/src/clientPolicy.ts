@@ -372,6 +372,7 @@ export const clientPolicy = {
     "moveRefusalNotAnAgentPane": "In a terminal, the conversation belongs to the program that runs there.",
     "moveRefusalNoRepository": "This agent isn't working in a git project, so there is no branch to move.",
     "moveRefusalDetachedHead": "This project isn't on a branch. Check out a branch, then move.",
+    "moveRefusalNoCommits": "This project has no commits yet, so there is no branch to move.",
     "moveRefusalGitBusy": "A {operation} is in progress here. Finish or abort it, then move.",
     "moveRefusalConflicts": "Some files have unresolved conflicts. Resolve them, then move.",
     "moveRefusalNestedRepository": "{folder} is a separate git project inside this one. Soyeht can't move its files.",

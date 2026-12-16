@@ -231,6 +231,7 @@ public enum ClientPolicy {
     public static let moveRefusalNotAnAgentPane = "In a terminal, the conversation belongs to the program that runs there."
     public static let moveRefusalNoRepository = "This agent isn't working in a git project, so there is no branch to move."
     public static let moveRefusalDetachedHead = "This project isn't on a branch. Check out a branch, then move."
+    public static let moveRefusalNoCommits = "This project has no commits yet, so there is no branch to move."
     public static let moveRefusalGitBusy = "A {operation} is in progress here. Finish or abort it, then move."
     public static let moveRefusalConflicts = "Some files have unresolved conflicts. Resolve them, then move."
     public static let moveRefusalNestedRepository = "{folder} is a separate git project inside this one. Soyeht can't move its files."

@@ -8748,6 +8748,7 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
     case `not_an_agent_pane`
     case `no_repository`
     case `detached_head`
+    case `no_commits`
     case `git_busy`
     case `conflicts`
     case `nested_repository`
@@ -8763,7 +8764,7 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
     case `lease_running`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`]
+    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`no_commits`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -8780,6 +8781,7 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case "not_an_agent_pane": self = .`not_an_agent_pane`
         case "no_repository": self = .`no_repository`
         case "detached_head": self = .`detached_head`
+        case "no_commits": self = .`no_commits`
         case "git_busy": self = .`git_busy`
         case "conflicts": self = .`conflicts`
         case "nested_repository": self = .`nested_repository`
@@ -8811,6 +8813,7 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case .`not_an_agent_pane`: "not_an_agent_pane"
         case .`no_repository`: "no_repository"
         case .`detached_head`: "detached_head"
+        case .`no_commits`: "no_commits"
         case .`git_busy`: "git_busy"
         case .`conflicts`: "conflicts"
         case .`nested_repository`: "nested_repository"

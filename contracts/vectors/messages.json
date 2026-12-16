@@ -14382,6 +14382,7 @@
   {"name": "MoveProgressEvent", "type": "MoveProgressEvent", "value": {"moveId": "00000000-0000-4000-8000-000000000002", "phase": "sending", "done": 1048576, "total": 2097152}},
   {"name": "MoveStatusParams:all", "type": "MoveStatusParams", "value": {}},
   {"name": "MoveRefusal:lease_running", "type": "MoveRefusal", "value": "lease_running"},
+  {"name": "MoveRefusal:no_commits", "type": "MoveRefusal", "value": "no_commits"},
   {"name": "EngineCapability:session-move", "type": "EngineCapability", "value": "session-move"},
   {"name": "SnapshotSection:moves", "type": "SnapshotSection", "value": "moves"},
   {"name": "ErrorKind:move_refused", "type": "ErrorKind", "value": "move_refused"},

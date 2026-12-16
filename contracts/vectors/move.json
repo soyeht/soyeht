@@ -323,6 +323,12 @@
       "text": "This project isn't on a branch. Check out a branch, then move."
     },
     {
+      "reason": "no_commits",
+      "key": "moveRefusalNoCommits",
+      "fills": {},
+      "text": "This project has no commits yet, so there is no branch to move."
+    },
+    {
       "reason": "git_busy",
       "key": "moveRefusalGitBusy",
       "fills": {

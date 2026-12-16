@@ -391,6 +391,7 @@ way (open decision D1), `trustWorktree` is removed and the worktree is always `u
 | The pane is not an agent pane | `not_an_agent_pane` | "In a terminal, the conversation belongs to the program that runs there." |
 | The pane's folder is not in a git repository | `no_repository` | "This agent isn't working in a git project, so there is no branch to move." |
 | `HEAD` is detached | `detached_head` | "This project isn't on a branch. Check out a branch, then move." |
+| The branch has no commit yet | `no_commits` | "This project has no commits yet, so there is no branch to move." |
 | A rebase, merge, cherry-pick, revert or bisect is in progress | `git_busy` | "A {operation} is in progress here. Finish or abort it, then move." |
 | Unresolved conflicts | `conflicts` | "Some files have unresolved conflicts. Resolve them, then move." |
 | A folder with its own repository inside the project (untracked) | `nested_repository` | "{folder} is a separate git project inside this one. Soyeht can't move its files." |
