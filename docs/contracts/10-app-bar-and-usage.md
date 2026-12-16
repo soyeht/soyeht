@@ -85,9 +85,15 @@ source answers. The ring's detail names the source that answered.
   ChatGPT usage endpoint; (3) a disposable `codex app-server` asked for
   `account/read` with `refreshToken` (so a login the endpoint refused is
   renewed first) and then `account/rateLimits/read`.
-- **Cursor**: (1) the Cursor app's own login in its `state.vscdb`; (2) on
-  macOS, the cursor.com session cookie from the user's browsers; both sent
-  to cursor.com's usage summary.
+- **Cursor**: (1) the Cursor app's own login in its `state.vscdb`; (2) the
+  login of Cursor's command line (`cursor-agent`): its `auth.json` first
+  (`~/.cursor` on macOS, `$XDG_CONFIG_HOME/cursor`, else `~/.config/cursor`, on
+  Linux, `%APPDATA%\Cursor` on Windows), then on macOS its keychain item
+  `cursor-access-token` (account `cursor-user`), so a working file never asks
+  the keychain; (3) on macOS, the cursor.com session cookie
+  from the user's browsers; all sent to cursor.com's usage summary. The
+  command line keeps the same kind of access token as the app, and a person
+  who runs Cursor in Soyeht has signed in to it.
 - **OpenCode**: one meter for a program that talks to many providers. It follows the provider
   OpenCode is set to: the model of the Soyeht pane in use (the most recently active OpenCode pane,
   by its model selector, `provider/model`), else the `model` of OpenCode's configuration, else the
@@ -156,7 +162,15 @@ Rules every source keeps:
   appear in a log, an error, a stored reading or the wire.
 - The macOS consent prompts for Claude Code's keychain item and for a
   browser's cookie key are expected; a declined prompt shows "no access" and
-  is not asked again by the background for 6 hours.
+  is not asked again by the background for 6 hours. `cursor-agent` writes its
+  item with `/usr/bin/security`, the program the engine reads it with, so
+  that read asks nothing.
+- macOS keeps a program no app is responsible for out of other apps' data,
+  with no prompt. The engine started as a launch agent (ADR 0114) is such a
+  program, so it cannot list a browser's profiles. A browser source the
+  system refuses is `no_access` ("Soyeht is not allowed to read your Cursor
+  sign-in."), never `login_needed`: the person is signed in, and "sign in"
+  would be false.
 - A background read never starts anything a person must answer (ADR 0111):
   no browser, no prompt, no stdin. The hidden CLI session starts only when
   Claude Code holds a stored login (an expired one counts), presses a key only on
@@ -169,8 +183,8 @@ Rules every source keeps:
   scratch directory or session transcript behind. Claude Code records the
   fixed scratch path once among its projects in `~/.claude.json`; Soyeht does
   not edit that file.
-- Linux reads the same files and fallbacks; it has no keychain or browser
-  sources (as in CodexBar).
+- Linux and Windows read the same files and fallbacks; they have no keychain
+  or browser sources (as in CodexBar).
 
 Cadence (engine-owned, ADR 0077): every provider is read at engine start and
 then every 5 minutes; after a network failure the next tries come at 15 s,

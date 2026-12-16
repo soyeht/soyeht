@@ -85,6 +85,16 @@ impl Core {
     }
 
     pub fn fail_agent(&mut self, pane: &str, reason: &str) -> Result<()> {
+        self.stop_agent(pane, reason, false)
+    }
+
+    /// Stops a pane whose harness has no mode within the ceiling of the agent that started it. The
+    /// harness itself is fine, so what `harness.list` says of its setup does not change.
+    pub(super) fn stop_agent_above_ceiling(&mut self, pane: &str, reason: &str) -> Result<()> {
+        self.stop_agent(pane, reason, true)
+    }
+
+    fn stop_agent(&mut self, pane: &str, reason: &str, setup_unaffected: bool) -> Result<()> {
         let mut state = self.agent_state(pane)?;
         if state.phase == Phase::Faulted {
             return self.close_agent_processes(pane);
@@ -96,6 +106,7 @@ impl Core {
             retire_instance: saved.instance_id.clone().zip(saved.supervisor_id.clone()),
             clear_replay: true,
             task_owner_loss,
+            setup_unaffected,
             ..Changes::default()
         };
         super::questions::decide_open_as_system(
