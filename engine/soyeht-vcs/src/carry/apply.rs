@@ -2,7 +2,7 @@
 
 use super::{
     Error, Result,
-    git::{Git, text_of},
+    git::{Git, require_modern_git, text_of},
     paths::check_trees,
     receive::Received,
     rules::Rules,
@@ -18,6 +18,7 @@ use std::path::Path;
 /// The paths are checked first, and a refusal leaves the worktree as it was. The worktree is the
 /// engine's to make and to clean; this never touches another folder.
 pub fn apply(worktree: &Path, rules: &Rules, received: &Received) -> Result<()> {
+    require_modern_git(rules.limits.command)?;
     let worktree = soyeht_platform::fs::canonicalize(worktree)?;
     let git = Git::open(&worktree, rules.limits.command)?;
     check_trees(&git, rules, received)?;
@@ -25,8 +26,15 @@ pub fn apply(worktree: &Path, rules: &Rules, received: &Received) -> Result<()> 
     let Some(work) = &received.work else {
         return Ok(());
     };
-    git.call(["read-tree", "-m", "-u", &received.head, work])
-        .run()?;
+    git.call([
+        "read-tree",
+        "--no-recurse-submodules",
+        "-m",
+        "-u",
+        &received.head,
+        work,
+    ])
+    .run()?;
     let index = received.staged.as_deref().unwrap_or(&received.head);
     git.call(["read-tree", index]).run()?;
     // The index was read from a tree, so it holds no file data; a refresh records it.

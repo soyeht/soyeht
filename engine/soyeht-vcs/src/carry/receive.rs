@@ -2,10 +2,10 @@
 //! making the commits of the move exist here, under references of the move, or refusing.
 
 use super::{
-    Error, Result,
+    Error, Refusal, Result,
     bundle::{self, Header},
     capture::{Manifest, reference},
-    git::{Git, is_move_id, is_object_id},
+    git::{Git, is_move_id, is_object_id, require_modern_git},
     rules::Rules,
 };
 use std::{ffi::OsStr, path::Path};
@@ -34,6 +34,7 @@ pub fn receive(
     bundle: Option<&Path>,
 ) -> Result<Received> {
     validate(move_id, manifest, bundle.is_some())?;
+    require_modern_git(rules.limits.command)?;
     let repository = soyeht_platform::fs::canonicalize(repository)?;
     let git = Git::open(&repository, rules.limits.command)?;
     let branch = format!("refs/heads/{}", manifest.branch);
@@ -48,7 +49,10 @@ pub fn receive(
         }
         None => take_head(&git, rules, move_id, manifest)?,
     }
-    check_parents(&git, manifest)?;
+    if let Err(error) = check_parents(&git, manifest) {
+        forget(&git, move_id)?;
+        return Err(error);
+    }
     Ok(Received {
         move_id: move_id.to_owned(),
         branch: manifest.branch.clone(),
@@ -83,6 +87,14 @@ fn take_bundle(
     manifest: &Manifest,
     path: &Path,
 ) -> Result<()> {
+    let bytes = std::fs::metadata(path)?.len();
+    if bytes > rules.limits.git_bytes {
+        return Err(Refusal::TooLarge {
+            bytes,
+            limit: rules.limits.git_bytes,
+        }
+        .into());
+    }
     let header = bundle::read_header(path, rules.limits.command.stdout_bytes)?;
     let refspecs = refspecs(&header, move_id, manifest)?;
     if header.prerequisites == 0 {
@@ -201,6 +213,20 @@ fn fetch_origin(git: &Git, rules: &Rules) -> Result<()> {
         Err(Error::Command(_)) => Ok(()),
         Err(error) => Err(error),
     }
+}
+
+/// Takes back the references a refused move made, so that nothing of it is kept alive.
+fn forget(git: &Git, move_id: &str) -> Result<()> {
+    for part in ["head", "staged", "work"] {
+        let name = reference(move_id, part);
+        if git
+            .call(["rev-parse", "--verify", "-q", &name])
+            .succeeds()?
+        {
+            git.call(["update-ref", "-d", &name]).run()?;
+        }
+    }
+    Ok(())
 }
 
 /// The work's commits are children of the head and of nothing else, so the files they hold are

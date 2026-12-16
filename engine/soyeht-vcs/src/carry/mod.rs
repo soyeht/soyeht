@@ -7,6 +7,12 @@
 //! the contract. Git runs through `soyeht_process`, with every hook and every program the
 //! repository configures switched off.
 //!
+//! Git 2.31 or later is required on the target (`receive` and `apply` refuse an older one): the
+//! hardening reads settings from the environment. The guarantee about paths does not rest on
+//! git's own object checks (`transfer.fsckObjects`, which older versions apply less strictly): the
+//! names and links of every carried tree, the head included, are read and checked before any
+//! file is written.
+//!
 //! Nothing here pushes: the branch reaches the target in a bundle that the carrier passes on.
 
 mod apply;

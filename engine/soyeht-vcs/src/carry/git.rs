@@ -32,6 +32,14 @@ const REDIRECTING_ENVIRONMENT: [&str; 9] = [
     "GIT_QUARANTINE_PATH",
 ];
 
+/// The checks the module makes on the target do not depend on the version of git (the paths are
+/// read from the trees before anything is written), but the hardening of the commands needs git
+/// to read settings from the environment: git 2.31 or later.
+pub(super) fn require_modern_git(limits: Limits) -> Result<()> {
+    soyeht_process::require_config_environment(&Probe::system(), limits)
+        .map_err(|error| Error::Command(process_error(error)))
+}
+
 pub(super) struct Git {
     probe: Probe,
     hardened: ReadOnlyGit,
@@ -127,6 +135,9 @@ impl Call<'_> {
             command.env_remove(name);
         }
         command.env("GIT_TERMINAL_PROMPT", "0");
+        // A carried `.gitattributes` and `.lfsconfig` can name a Git LFS server of the sender's
+        // choosing; a checkout must leave the pointers as they are and contact nobody.
+        command.env("GIT_LFS_SKIP_SMUDGE", "1");
         if let Some(index) = &self.index {
             command.env("GIT_INDEX_FILE", index);
         }

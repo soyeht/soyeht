@@ -216,6 +216,22 @@ fn receive_bundle(
     )
 }
 
+/// The target receives a bundle and a manifest a sender wrote by hand: a head, and a work commit.
+fn receive_written(
+    pair: &Pair,
+    head: String,
+    work: String,
+    bundle: &Path,
+) -> carry::Result<carry::Received> {
+    let manifest = Manifest {
+        branch: "main".into(),
+        head,
+        staged: None,
+        work: Some(work),
+    };
+    receive(&pair.target, &rules(), MOVE_ID, &manifest, Some(bundle))
+}
+
 fn manifest_of(captured: &carry::Capture) -> Manifest {
     captured.manifest()
 }
@@ -512,6 +528,118 @@ fn names_that_differ_only_by_case_collide_where_case_is_folded() {
     );
 }
 
+#[test]
+fn a_link_that_goes_through_a_link_of_the_tree_is_refused() {
+    let pair = pair();
+    let mut chain = String::new();
+    for _ in 0..10 {
+        chain.push_str("r/");
+    }
+    let target: &'static str =
+        Box::leak(format!("{chain}../../../../../../../../../../etc/passwd").into_boxed_str());
+    let entries = vec![("r", Node::Link(".")), ("l", Node::Link(target))];
+    assert_eq!(unsafe_name(&pair, &rules(), &entries), Some("l".to_owned()));
+    // The same where case is folded: the link is found by its folded name.
+    let mut folding = rules();
+    folding.fold_case = Some(true);
+    let folded = vec![
+        ("R", Node::Link(".")),
+        ("l", Node::Link("r/../../etc/passwd")),
+    ];
+    assert_eq!(unsafe_name(&pair, &folding, &folded), Some("l".to_owned()));
+    // A link whose last component is a link is that link's own entry, which is checked alone.
+    let chained = vec![
+        ("r", Node::Link("a.txt")),
+        ("l", Node::Link("r")),
+        ("a.txt", Node::File("x\n")),
+    ];
+    assert_eq!(unsafe_name(&pair, &rules(), &chained), None);
+}
+
+#[test]
+fn the_head_is_checked_when_nothing_is_uncommitted() {
+    let pair = pair();
+    let base = git(&pair.target, &["rev-parse", "HEAD"]);
+    let head = craft_commit(&pair.target, &base, &[("abs", Node::Link("/etc/passwd"))]);
+    let received = carry::Received {
+        move_id: MOVE_ID.to_owned(),
+        branch: "main".to_owned(),
+        head,
+        staged: None,
+        work: None,
+    };
+    assert_eq!(
+        carry::check_paths(&pair.target, &rules(), &received),
+        Err(Error::UnsafePath("abs".to_owned()))
+    );
+}
+
+#[test]
+fn names_that_differ_only_by_how_an_accent_is_written_collide_where_names_are_folded() {
+    let pair = pair();
+    let mut folding = rules();
+    folding.fold_case = Some(true);
+    let two = vec![
+        ("caf\u{e9}", Node::File("1\n")),
+        ("cafe\u{301}", Node::File("2\n")),
+    ];
+    assert!(unsafe_name(&pair, &folding, &two).is_some());
+    assert_eq!(unsafe_name(&pair, &rules(), &two), None);
+}
+
+#[test]
+fn a_bundle_over_the_limit_is_refused_before_it_is_read() {
+    let pair = pair();
+    let (captured, bundle) = captured(&pair);
+    let mut small = rules();
+    small.limits.git_bytes = 100;
+    let result = receive(
+        &pair.target,
+        &small,
+        MOVE_ID,
+        &captured.manifest(),
+        Some(&bundle),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(Error::Refused(carry::Refusal::TooLarge { limit: 100, .. }))
+        ),
+        "{result:?}"
+    );
+    assert!(git(&pair.target, &["for-each-ref", "refs/soyeht"]).is_empty());
+}
+
+#[test]
+fn a_move_refused_for_its_parents_keeps_no_reference() {
+    let pair = pair();
+    let base = git(&pair.source, &["rev-parse", "HEAD"]);
+    write(&pair.source, "local.txt", "local\n");
+    commit_all(&pair.source, "local");
+    let head = git(&pair.source, &["rev-parse", "HEAD"]);
+    // A work commit that is a child of something other than the head.
+    let work = craft_commit(&pair.source, &base, &[("a.txt", Node::File("x\n"))]);
+    let name = format!("refs/soyeht/move/{MOVE_ID}/work");
+    git(&pair.source, &["update-ref", &name, &work]);
+    let bundle = pair.lab.path("parents.bundle");
+    git(
+        &pair.source,
+        &[
+            "bundle",
+            "create",
+            "-q",
+            bundle.to_str().unwrap(),
+            "refs/heads/main",
+            &name,
+            "--not",
+            "--remotes=origin",
+        ],
+    );
+    let result = receive_written(&pair, head, work, &bundle);
+    assert_eq!(result, Err(Error::ManifestInvalid));
+    assert!(git(&pair.target, &["for-each-ref", "refs/soyeht"]).is_empty());
+}
+
 fn outside_of(worktree: &Path) -> Vec<String> {
     names_in(worktree.parent().unwrap())
 }
@@ -630,13 +758,7 @@ fn objects_that_git_itself_rejects_never_enter_the_repository() {
             "--remotes=origin",
         ],
     );
-    let manifest = Manifest {
-        branch: "main".into(),
-        head,
-        staged: None,
-        work: Some(work),
-    };
-    let result = receive(&pair.target, &rules(), MOVE_ID, &manifest, Some(&bundle));
+    let result = receive_written(&pair, head, work, &bundle);
     assert!(result.is_err(), "{result:?}");
     assert!(git(&pair.target, &["for-each-ref", "refs/soyeht"]).is_empty());
 }
