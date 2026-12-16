@@ -784,5 +784,6 @@ fn a_person_cancelling_a_turn_keeps_the_usual_transcript_line() {
     );
 }
 
+mod chief_panes;
 mod codex_modes;
 mod message;

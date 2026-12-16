@@ -63,8 +63,8 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let task_id = self.tasks_ui.selected.clone()?;
-        let task = self.state.task(&task_id).cloned();
+        let (workspace_id, task_id) = self.tasks_ui.selected.clone()?;
+        let task = self.state.task(&workspace_id, &task_id).cloned();
         let body = match &task {
             Some(task) => self.task_content(task, palette),
             None => text_block("Loading\u{2026}", palette.secondary),
@@ -112,7 +112,7 @@ impl Workbench {
     }
 
     fn task_content(&self, task: &Task, palette: &'static Palette) -> Div {
-        let detail = self.state.task_detail(&task.task_id);
+        let detail = self.state.task_detail(&task.workspace_id, &task.task_id);
         let comments = detail.map_or_else(Vec::new, |detail| detail.comments.clone());
         let timeline = detail.map(tasks::timeline).unwrap_or_default();
         column()

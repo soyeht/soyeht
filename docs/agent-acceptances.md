@@ -9,8 +9,12 @@ amendment). Hosted CI runs the fast tier only (`.github/workflows/check-all.yml`
 The suite copies the four built executables into one directory per checkout
 under `~/Library/Caches/soyeht-e2e/`, replacing a file only when the build
 changed it, and loads uniquely named engine and supervisor jobs into launchd (plain
-child processes where launchd is missing) with a disposable data directory. It never uses an installed profile or an
-authenticated provider. Its only peer is the deterministic native test process.
+child processes where launchd is missing) with a disposable data directory and an empty
+`HOME` of the run. The engine reads the subscription usage of the home's person when it
+starts (credential files, the keychain and, on macOS, the browsers' cookies), so with the
+person's own home it would read their accounts, and macOS privacy would see it ask for other
+apps' data. It never uses an installed profile or an authenticated provider; only the
+real-harness checks below keep the person's home. Its only peer is the deterministic native test process.
 Cleanup closes the supervised processes and removes the jobs and data
 directory, including after a failed assertion.
 
@@ -105,9 +109,9 @@ message after it on its own. `--pair SENDER RECIPIENT` chooses other harnesses a
 adapter. A harness that is not signed in fails the run with its name.
 
 The same opt-in check for every system is `scripts/e2e_real_harnesses.py`. It covers the
-four supported harnesses: the two pinned registry adapters (`claude`, `codex`) and the two
+five supported harnesses: the two pinned registry adapters (`claude`, `codex`) and the three
 native ACP commands of the built-in registry (`cursor` is `cursor-agent acp`, `opencode` is
-`opencode acp`), each launched by the engine from its registry id as the app launches it
+`opencode acp`, `antigravity` is `agy acp`), each launched by the engine from its registry id as the app launches it
 (the engine finds the command through the login shell's `PATH`, which the script leaves to
 the person's own shell configuration). Per harness it proves a streamed reply, a change and
 a restore of each model, effort and permission selector the harness exposes without
@@ -119,7 +123,7 @@ the engine kill with every pane mid-turn. The report lists each harness as `pass
 `failed` (with the step) or `skipped` (with the reason): a CLI that is not on the `PATH`,
 a harness that asks for sign-in (the script never signs in), or a provider that ends the
 first turn with an error (an expired plan, no balance) are skipped, never passed, and a run
-where nothing ran fails. `--harness` selects some of the four, `--model HARNESS=MODEL`
+where nothing ran fails. `--harness` selects some of the five, `--model HARNESS=MODEL`
 starts one on a model its account accepts, and `--confirm-sign-in cursor` presses the
 pane's protocol sign-in for a harness that asks every process to confirm the CLI's existing
 login (ADR 0098); the engine remembers that choice for the harness, so the pane the switch

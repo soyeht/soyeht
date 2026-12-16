@@ -58,7 +58,7 @@ struct AvatarFaceProviderCard: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       if let disclosure = model.disclosure {
-        Text(disclosure).font(style.captionFont).foregroundStyle(style.muted)
+        Text(disclosure).font(style.captionFont).foregroundStyle(style.secondary)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("avatar-face-disclosure")
       }
