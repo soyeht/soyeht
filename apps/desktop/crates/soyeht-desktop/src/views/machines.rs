@@ -5,7 +5,7 @@
 use super::{
     menus,
     top_bar::with_list,
-    ui::{ChromeBold, Typeface, hint, icon, id, status_dot, top_bar_button},
+    ui::{ChromeBold, Typeface, hint, icon, id, top_bar_button},
 };
 use crate::{
     assets::Icon,
@@ -18,9 +18,17 @@ use crate::{
 };
 use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, px, rgb,
+    SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_protocol::client_policy::{MACHINE_ENGINE_CHANGED_CONFIRM, TRY_AGAIN};
+
+/// The dot that marks something not as it should be: a connection that is not up.
+pub(super) fn status_dot(palette: &Palette) -> Div {
+    div()
+        .size(px(desktop::STATUS_DOT))
+        .rounded_full()
+        .bg(rgb(palette.warning()))
+}
 
 /// The button that names the machine in view and opens the list of machines. A window with no
 /// machine but this computer looks as it always did: it has none.

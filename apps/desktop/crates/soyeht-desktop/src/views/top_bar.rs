@@ -4,10 +4,11 @@
 
 use super::{
     harness_menu::{Pick, Picker},
+    machines::status_dot,
     menus,
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
-        spacer, status_dot, text_width, top_bar_button, waiting_badge, working_dot,
+        spacer, text_width, top_bar_button, waiting_badge, working_dot,
     },
     window_controls,
 };

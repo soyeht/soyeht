@@ -73,14 +73,6 @@ pub fn top_bar_button(radius: f32, width: f32) -> Div {
         .justify_center()
 }
 
-/// The dot that marks something not as it should be: a connection that is not up.
-pub fn status_dot(palette: &Palette) -> Div {
-    div()
-        .size(px(desktop::STATUS_DOT))
-        .rounded_full()
-        .bg(rgb(palette.warning()))
-}
-
 /// The fill of a flat button under the pointer.
 pub trait HoverFill: StatefulInteractiveElement + Styled + Sized {
     fn hover_fill(self, palette: &Palette) -> Self {
