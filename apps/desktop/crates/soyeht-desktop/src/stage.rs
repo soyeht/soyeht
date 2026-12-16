@@ -4,8 +4,8 @@
 
 use crate::layout_edit::Gestures;
 use gpui::ScrollHandle;
-use soyeht_client::pane_zoom::PaneZoom;
 use soyeht_client::avatar_settings::face_file;
+use soyeht_client::pane_zoom::PaneZoom;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 
 pub(crate) struct Stage {
