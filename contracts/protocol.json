@@ -8370,6 +8370,7 @@
         "codex_access_token",
         "cursor_current_period",
         "cursor_app_login",
+        "cursor_cli_login",
         "cursor_browser_cookies",
         "opencode_go_allowance",
         "opencode_zai_plan",
