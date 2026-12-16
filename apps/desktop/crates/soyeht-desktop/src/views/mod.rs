@@ -8,6 +8,7 @@ mod agent;
 mod attachments;
 mod avatar;
 mod cards;
+mod chip_menu;
 mod composer;
 mod copy_button;
 mod crash_notice;

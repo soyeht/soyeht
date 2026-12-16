@@ -247,11 +247,11 @@ impl Workbench {
                     Icon::ShieldCheck
                 },
                 glyph::TOP_BAR_NEW_PANE,
-                palette.secondary,
+                palette.ink,
             ))
             .child(
                 chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
-                    .text_color(rgb(palette.secondary))
+                    .text_color(rgb(palette.ink))
                     .child(chip.label),
             )
             .into_any_element()

@@ -5,8 +5,9 @@
 use super::{
     agent::notice_line,
     attachments::chip_view,
+    chip_menu::toggles_menu,
     menus,
-    ui::{OwnPress, Typeface, column, hint, icon, id, logo, row, sideways_scroller, toggles_menu},
+    ui::{OwnPress, Typeface, column, hint, icon, id, logo, row, sideways_scroller},
     usage_ring::ring_canvas,
 };
 use crate::{

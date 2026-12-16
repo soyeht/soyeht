@@ -3,11 +3,12 @@
 
 use super::{
     cards::{Role, button},
+    chip_menu::header_mode_chip,
     editor::strip,
     menus,
     ui::{
-        OwnPress, Typeface, chrome_text, column, grow, header_bar, hint, icon, id, pane_card_shell,
-        pressable, row, rule, toggles_menu,
+        OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
+        row, rule,
     },
 };
 use crate::{
@@ -29,7 +30,7 @@ use soyeht_client::{
     agent::{TICKER_SEPARATOR, elapsed_text, status_word},
     pane_close::Closing,
     pane_header::cwd_label,
-    safe_defaults::{PermissionChip, permission_chip},
+    safe_defaults::permission_chip,
     terminal_state::{self, Severity},
 };
 use soyeht_protocol::{
@@ -261,7 +262,7 @@ impl Workbench {
             )
             .child(self.pane_title(palette, cx, pane))
             .child(doing)
-            .children(mode_chip.map(|chip| self.header_mode_chip(pane, &chip, palette, cx)))
+            .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))
             .when(is_agent, |header| {
                 header.child(
                     div()
@@ -312,87 +313,6 @@ impl Workbench {
                 }
             }))
             .child(SharedString::from(pane.name.clone()))
-            .into_any_element()
-    }
-
-    /// The permission mode of an agent pane, in the header: the harness's own name for it, in the
-    /// warning role while it approves every action without asking. A click opens the same menu of
-    /// modes as the composer's chip, under the chip (contract 25).
-    fn header_mode_chip(
-        &mut self,
-        pane: &Pane,
-        chip: &PermissionChip,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let menu = Menu::PaneMode {
-            pane_id: pane.pane_id.clone(),
-            config_id: chip.config_id.clone(),
-        };
-        let open = self.menus.is_open(&menu);
-        let choices: Vec<(String, String, bool)> = chip
-            .modes
-            .iter()
-            .map(|mode| (mode.value.clone(), mode.name.clone(), mode.full_access))
-            .collect();
-        let rows = open.then(|| {
-            super::composer::config_rows(
-                &pane.pane_id,
-                &chip.config_id,
-                &choices,
-                chip.current.as_deref(),
-                palette,
-                cx,
-            )
-        });
-        let tone = if chip.full_access {
-            palette.warning()
-        } else {
-            palette.secondary
-        };
-        let enabled = self.config_enabled(pane);
-        let frame = row()
-            .id(id("pane-mode", &pane.pane_id))
-            .tooltip(hint(chip.help.clone(), palette))
-            .flex_none()
-            .max_w(px(pane_layout::HEADER_MODE_CHIP_WIDTH))
-            .h(px(pane_layout::HEADER_HEIGHT))
-            .gap(px(space::X4))
-            .px(px(space::X6))
-            .rounded(px(radius::COMPACT));
-        let button = toggles_menu(frame, enabled, palette, menu, cx)
-            .child(icon(
-                if chip.full_access {
-                    Icon::ShieldAlert
-                } else {
-                    Icon::Shield
-                },
-                desktop::HEADER_ACTION_GLYPH,
-                tone,
-            ))
-            .child(
-                chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(tone))
-                    .when(chip.applying, |text| {
-                        text.opacity(pane_interior::DISABLED_OPACITY)
-                    })
-                    .child(SharedString::from(chip.title.clone())),
-            );
-        div()
-            .relative()
-            .flex_none()
-            .child(button)
-            .children(rows.map(|rows| {
-                super::menus::popup(
-                    palette,
-                    Anchor::TopLeft,
-                    (0.0, pane_layout::HEADER_HEIGHT + space::X4),
-                    super::menus::list(rows),
-                    cx,
-                )
-            }))
             .into_any_element()
     }
 
