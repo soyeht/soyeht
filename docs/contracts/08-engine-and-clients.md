@@ -334,6 +334,7 @@ only from the engine of its own computer (contract 22, section 7).
 | `task.dispatch`, `task.unblock`, `task.list` | yes | yes | no | yes |
 | `pane.role.set` (appoint lead) | yes | yes | no | no |
 | `agent.pane.open` (a chief opens an agent, a terminal or an editor in its own workspace, contract 23) | no (it has `pane.create`) | no (it has `pane.create`) | no | yes |
+| `harness.list` (the catalogue, read only) | yes | yes | no | yes (to name a ready harness for `agent.pane.open`, contract 23) |
 | `device.list`, `device.notice.list`, `device.notice.dismiss`, `device.panes.list` | yes | yes | no | no |
 | `device.pair.start` (ADR 0163, 0164) | yes, only in the signed app (macOS); in `PersonsCode` mode (§2.2) the local human | no | no | no |
 | `device.pair.decide`, `device.revoke` (ADR 0162, 0164) | yes, only in the signed app (macOS); in `PersonsCode` mode (§2.2) the local human, and a decision only from the connection that opened the window and with the person's code to approve | own device only (`device.revoke`) | no | no |

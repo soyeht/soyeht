@@ -201,6 +201,7 @@
       "ansi": ["#192A30", "#F15D5D", "#00D9A3", "#F59E0B", "#8280FF", "#FB00FA", "#00A5B2", "#AEBCC0", "#8C9DA3", "#F15D5D", "#00D9A3", "#FFAA00", "#8380FF", "#FB00FA", "#00E5E5", "#E9F0F2"]
     }
   },
+  "defaultPalette": "sunriseGold",
   "einkPalette": {
     "displayName": "E-ink",
     "screen": "#FFFFFF",

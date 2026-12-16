@@ -1,8 +1,8 @@
 // Generated from contracts/design-tokens.json. Do not edit.
 import CoreGraphics
 
-/// The reviewed themes, in the order of `palettes` in the token file. The first one is
-/// the seeded default.
+/// The reviewed themes, in the order of `palettes` in the token file. `seededDefault` is
+/// the one the token file names as `defaultPalette`.
 public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {
   case neoMilk
   case neoPaleMist
@@ -14,7 +14,7 @@ public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {
   case neoMidnightTeal
   case neoDeepHarbor
 
-  public static let seededDefault = TerminalColorTheme.neoMilk
+  public static let seededDefault = TerminalColorTheme.neoSunriseGold
 
   public var displayName: String {
     switch self {
