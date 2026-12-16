@@ -133,7 +133,7 @@ private func binding(
     }
     model = AvatarSettingsModel(
       client: client, workspaceId: "w", kit: kit, makeAudio: { audio },
-      cache: AvatarPictureCache(root: directory))
+      cache: AvatarPictureCache(root: directory), languages: ["en-US"])
   }
 }
 

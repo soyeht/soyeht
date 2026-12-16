@@ -2,7 +2,7 @@
 
 A workspace is a project, and it can have one avatar: a face you talk to, by voice or by text. The
 avatar is the workspace's lead agent, so it thinks with the agent you chose (Claude Code, Codex,
-Cursor or OpenCode) and does what that agent does. What the avatar adds is a face, a voice you can
+Cursor, OpenCode or Antigravity) and does what that agent does. What the avatar adds is a face, a voice you can
 talk to, and a voice that reads the replies aloud ([ADR 0166](adr/0166-a-workspace-is-a-project-with-one-avatar-agent.md),
 [contract 19](contracts/19-avatar.md), [contract 20](contracts/20-voice-loop.md)).
 [PRIVACY.md](../PRIVACY.md) says what leaves your devices.
@@ -147,7 +147,10 @@ Each model's licence is in `scripts/third_party/models.json`.
 
 ## The face and the picture
 
-An avatar is one picture of a face. The engine keeps the avatar library on the computer that runs it, and
+An avatar is one picture of a face. Soyeht's own avatars, the presets and every example, are hand-drawn
+illustrations in the style of the Sábio: soft painted colours, clean outlines, a warm expression, head and
+shoulders on a soft painted background ([the style](avatar-image-catalogue.md)). You can still upload any
+picture of your own, a photograph included; the edits then keep the style of your picture. The engine keeps the avatar library on the computer that runs it, and
 the picture is a PNG. The engine does not send that picture back to a device. To draw it speaking, the stage needs a package built from the picture and 16
 edited copies of it (the mouth shapes, a blink and the eyes). The edits are made by an image
 provider you choose, with the `soyeht avatar` command, which an agent drives with the

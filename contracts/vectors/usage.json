@@ -258,6 +258,11 @@
       "provider": "opencode"
     },
     {
+      "name": "Antigravity, which has a mark and no meter yet",
+      "harness": "registry.antigravity-acp",
+      "provider": "antigravity"
+    },
+    {
       "name": "the case of the id does not matter",
       "harness": "Local.CLAUDE-Code",
       "provider": "claude"

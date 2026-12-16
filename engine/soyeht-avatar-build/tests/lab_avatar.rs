@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! The lab drew its first avatar by hand and wrote down where its mouth, its warp regions and its
-//! mouth box are. The landmarks of that avatar's nine mouth drawings (numbers, as the lab's own
-//! landmark model gave them, `tests/data/lab_avatar_landmarks.json`) must give those places back
-//! from the code that derives them for any face.
+//! The lab's first avatar, the Sábio (a hand-drawn illustration; it is the style of every avatar the
+//! product ships, ADR 0166), was set up by hand: the lab wrote down where its mouth, its warp
+//! regions and its mouth box are. The landmarks of that avatar's nine mouth drawings (numbers, as the
+//! lab's own landmark model gave them, `tests/data/lab_avatar_landmarks.json`) must give those places
+//! back from the code that derives them for any face. The numbers are the Sábio's own, made with the
+//! owner's image pipeline, so they are the project's to keep.
 
 mod common;
 

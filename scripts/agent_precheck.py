@@ -20,7 +20,7 @@ No build, no restricted vocabulary needed. When there is one (FORBIDDEN_TERMS, e
 4. `swift format lint --strict` on the changed `.swift` files (line length is 100).
 5. `contracts/generate.py --check` and the contracts unit tests, which prove every design
    token against the commit generated before the Mac used them (a new Mac token goes in
-   `ADDED_AFTER_GENERATION` of `contracts/test_design_tokens.py`).
+   `ADDED_AFTER_GENERATION` of `contracts/test_design_tokens_mac.py`).
 6. `check_quality.py`, last: its duplication scan takes minutes. `--quick` leaves it out.
 
 Every failing check is reported, not only the first. Exit code 1 when any failed, 2 when the

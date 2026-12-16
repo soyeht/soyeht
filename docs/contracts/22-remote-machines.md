@@ -10,8 +10,10 @@ the bridge of section 4.1, `soyeht connect`, the archive of the engine programs 
 (`docs/server.md`) and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`) and the refusal of `web.command` on a connection that hosts no web
-view (section 7). Nothing else of this contract is built yet; each section says which slice builds
-it, and section 9 lists the slices.
+view (section 7). The shared Swift client holds the rules of the `ssh` route (`SSHTarget`,
+`BridgeGreetingReader`, `RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector. Nothing
+else of this contract is built yet; each section says which slice builds it, and section 9 lists
+the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -538,5 +540,8 @@ data.
 ## 10. Outside this version
 
 A relay for machines that share no network with the client; a password or a code typed into the app
-for SSH; moving a running pane from one machine to another; local echo; a Windows computer as the
-remote machine; the `ssh://` form of a target.
+for SSH; local echo; a Windows computer as the remote machine; the `ssh://` form of a target.
+
+Moving a running agent pane from one machine to another is not part of this contract's slices. It
+is contract 26 (decision: ADR 0187), which builds on the rules above: the engines still do not know
+each other, and the client that holds both connections carries the move.

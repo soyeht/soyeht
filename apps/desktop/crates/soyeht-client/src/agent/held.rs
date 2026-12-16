@@ -35,10 +35,11 @@ impl Default for Limits {
 }
 
 /// What the client keeps of a message: a tool call's content and raw input and output are trees
-/// no view reads, and they are the largest part of a long run's tool calls.
+/// no view reads, and they are the largest part of a long run's tool calls. Of the content only
+/// the lines its diffs added and removed are kept, for the transcript's row (`action::line`).
 pub(super) fn light(mut message: TranscriptMessage) -> TranscriptMessage {
     if let Some(tool) = &mut message.tool {
-        tool.content = None;
+        tool.content = super::action::kept_counts(tool);
         tool.raw_input = None;
         tool.raw_output = None;
     }
