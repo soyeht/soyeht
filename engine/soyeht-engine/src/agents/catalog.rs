@@ -304,6 +304,68 @@ pub(crate) fn prepare_catalog(
     })
 }
 
+/// What `harness.list` knows of a harness's setup, and what the engine records when a session
+/// of it opens: the one source of whether a harness is installed and ready to start a pane.
+struct Setup {
+    state: HarnessSetupState,
+    reason: Option<HarnessSetupReason>,
+    recorded: Option<HarnessReadiness>,
+    installed: bool,
+}
+
+/// The setup of `entry`: `resolved` is whether its program is found now, `installed` the answer
+/// of `registry::locally_installed` without and with a start that succeeded, `phase` the
+/// phase of a running agent of it.
+fn setup_of(
+    core: &Core,
+    entry: &registry::RegistryEntry,
+    resolved: bool,
+    installed: (bool, bool),
+    environment_issue: bool,
+    phase: Option<&Phase>,
+) -> Result<Setup> {
+    let recorded = core
+        .store
+        .harness_readiness(&entry.launch.id)
+        .map_err(errors::storage)?;
+    let installed = if recorded
+        .as_ref()
+        .and_then(|value| value.last_ready_ms)
+        .is_some()
+        || phase == Some(&Phase::Ready)
+    {
+        installed.1
+    } else {
+        installed.0
+    };
+    let package_runner = entry.source == HarnessSource::BuiltIn
+        && package_runner::package_runner(&entry.launch.command).is_some();
+    let acknowledged = match super::adapter_consent::unchecked_package(&entry.launch) {
+        Some(package) => soyeht_store::adapter_acknowledgement::acknowledged(&core.store, &package)
+            .map_err(errors::storage)?,
+        None => false,
+    };
+    let download = match (package_runner, acknowledged) {
+        (false, _) => Download::None,
+        (true, true) => Download::Acknowledged,
+        (true, false) => Download::Unacknowledged,
+    };
+    let (state, reason) = setup_state(
+        resolved,
+        installed,
+        download,
+        environment_issue,
+        recorded.as_ref(),
+        phase,
+    );
+    Ok(Setup {
+        state,
+        reason,
+        recorded,
+        installed,
+    })
+}
+
 fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value> {
     let PreparedHarness {
         entry,
@@ -331,41 +393,21 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
         }
     }
     let initialized = known.and_then(|agent| agent.state.initialized.as_ref());
-    let recorded = core
-        .store
-        .harness_readiness(&entry.launch.id)
-        .map_err(errors::storage)?;
-    let installed = if recorded
-        .as_ref()
-        .and_then(|value| value.last_ready_ms)
-        .is_some()
-        || known.is_some_and(|agent| agent.state.phase == Phase::Ready)
-    {
-        installed_with_success
-    } else {
-        installed_without_success
-    };
-    let package_runner = entry.source == HarnessSource::BuiltIn
-        && package_runner::package_runner(&entry.launch.command).is_some();
-    let package = super::adapter_install::runner_package(&entry.launch);
-    let acknowledged = match super::adapter_consent::unchecked_package(&entry.launch) {
-        Some(package) => soyeht_store::adapter_acknowledgement::acknowledged(&core.store, &package)
-            .map_err(errors::storage)?,
-        None => false,
-    };
-    let download = match (package_runner, acknowledged) {
-        (false, _) => Download::None,
-        (true, true) => Download::Acknowledged,
-        (true, false) => Download::Unacknowledged,
-    };
-    let (setup_state, setup_reason) = setup_state(
-        resolved.is_some(),
+    let phase = known.map(|agent| &agent.state.phase);
+    let Setup {
+        state: setup_state,
+        reason: setup_reason,
+        recorded,
         installed,
-        download,
+    } = setup_of(
+        core,
+        &entry,
+        resolved.is_some(),
+        (installed_without_success, installed_with_success),
         issue,
-        recorded.as_ref(),
-        known.map(|agent| &agent.state.phase),
-    );
+        phase,
+    )?;
+    let package = super::adapter_install::runner_package(&entry.launch);
     Ok(json!(HarnessInfo {
         // Pickers show the same label panes are named after ("Claude", not the
         // registry's "Claude Agent"), so clients need no naming rule of their own.
@@ -396,6 +438,42 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
 }
 
 impl Core {
+    /// Refuses a harness an agent pane should not be started on for lack of setup: one the
+    /// catalogue does not list, whose program is not found, or whose setup is not `ready`
+    /// (`setupState` of `harness.list`: it asks to sign in, its last start failed, or no session of it
+    /// ever opened, so nothing says it is signed in). A chief that opens a pane on a harness
+    /// the person never set up would leave them a pane that asks to sign in.
+    pub(crate) fn require_harness_ready(&self, harness: &str) -> Result<()> {
+        let entry = registry::listed_entries(&self.directory)?
+            .into_iter()
+            .find(|entry| entry.launch.id == harness)
+            .ok_or_else(|| {
+                errors::harness_unavailable("Harness is not one this profile can start")
+            })?;
+        let resolved = registry::resolve_entry(entry.clone()).is_some();
+        let installed = (
+            registry::locally_installed(&entry, false),
+            registry::locally_installed(&entry, true),
+        );
+        let phase = self
+            .agents
+            .values()
+            .filter(|agent| agent.state.launch.id == harness)
+            .max_by_key(|agent| agent.state.last_update_ms)
+            .map(|agent| &agent.state.phase);
+        let setup = setup_of(self, &entry, resolved, installed, false, phase)?;
+        match setup.state {
+            HarnessSetupState::Ready => Ok(()),
+            HarnessSetupState::NotInstalled => {
+                Err(errors::harness_unavailable("Harness is not installed"))
+            }
+            state => Err(errors::harness_unavailable(format!(
+                "Harness is not ready ({}): a person sets it up and signs in first",
+                errors::wire_name(&state)
+            ))),
+        }
+    }
+
     pub(crate) fn agent_catalog_prepared(
         &self,
         prepared: PreparedCatalog,
