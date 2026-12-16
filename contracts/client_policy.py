@@ -64,6 +64,24 @@ PANE_STATES = "paneStates"
 STATE_FIELDS = {"turnRunning", "dot"}
 # What a pane state's dot is colored from: a role of the palette, which each client resolves.
 DOT_ROLES = ("success", "accent", "warning", "muted", "secondary")
+# The keys of the window's pane actions: the same on every client, with Command and Shift on the
+# Mac and Control and Shift elsewhere (ADR 0183). Each names a `key` (what the key is called with
+# no modifier held: one character, or an arrow), the `label` a menu shows, and, for a key Shift
+# changes, the character `typed` (what a Mac menu item is told, which matches on that).
+PANE_SHORTCUTS = "paneShortcuts"
+SHORTCUT_ACTIONS = (
+    "splitRight",
+    "splitDown",
+    "focusLeft",
+    "focusRight",
+    "focusUp",
+    "focusDown",
+    "nextPane",
+    "previousPane",
+    "newPane",
+    "closePane",
+)
+SHORTCUT_ARROWS = ("left", "right", "up", "down")
 SCALAR_GROUPS = (
     "timeouts",
     WEB_READ,
@@ -83,6 +101,7 @@ SCALAR_GROUPS = (
     "voice",
     "watch",
     "remote",
+    "permission",
 )
 
 
@@ -121,6 +140,7 @@ def validate(policy, schema):
         EDITOR_PAIRS,
         HIGHLIGHT_ROLES,
         PANE_STATES,
+        PANE_SHORTCUTS,
     }
     if set(policy) != expected:
         raise ValueError(f"x-clientPolicy needs exactly {sorted(expected)}")
@@ -200,6 +220,29 @@ def validate(policy, schema):
         if "category" not in rule or set(rule) - ROLE_FIELDS:
             raise ValueError(f"configRoles.{role} takes {sorted(ROLE_FIELDS)}, category required")
     validate_voice_lists(policy)
+    validate_pane_shortcuts(policy[PANE_SHORTCUTS])
+
+
+def validate_pane_shortcuts(shortcuts):
+    """Every action has one key, nobody shares a key, and a key is a character or an arrow."""
+    if list(shortcuts) != list(SHORTCUT_ACTIONS):
+        raise ValueError(f"paneShortcuts must name exactly {list(SHORTCUT_ACTIONS)}, in order")
+    for action, rule in shortcuts.items():
+        if not set(rule) <= {"key", "typed", "label"} or not {"key", "label"} <= set(rule):
+            raise ValueError(f"paneShortcuts.{action} takes key, label and optionally typed")
+        key = rule["key"]
+        if not isinstance(key, str) or not (len(key) == 1 or key in SHORTCUT_ARROWS):
+            raise ValueError(f"paneShortcuts.{action}.key is one character or an arrow")
+        if key != key.lower():
+            raise ValueError(f"paneShortcuts.{action}.key is spelled in lower case")
+        typed = rule.get("typed")
+        if typed is not None and (not isinstance(typed, str) or len(typed) != 1 or typed == key):
+            raise ValueError(f"paneShortcuts.{action}.typed is the one character Shift makes")
+        if not isinstance(rule["label"], str) or not rule["label"].strip():
+            raise ValueError(f"paneShortcuts.{action}.label must be text")
+    keys = [rule["key"] for rule in shortcuts.values()]
+    if len(set(keys)) != len(keys):
+        raise ValueError("paneShortcuts: two actions share a key")
 
 
 # The `voice` entries that are lists of entries separated by `|`, and which of them are ranges of
@@ -277,6 +320,7 @@ def render_rust(policy, header):
         for provider, name in policy[PROVIDER_NAMES].items()
     )
     lines += render_pane_states_rust(policy[PANE_STATES])
+    lines += render_pane_shortcuts_rust(policy[PANE_SHORTCUTS])
     lines += render_editor_rust(policy)
     harness_rules_rust = "\n".join(
         f"            ({json.dumps(fragment)}, Self::{variant(provider)}),"
@@ -366,6 +410,50 @@ def render_editor_rust(policy):
     ]
 
 
+def render_pane_shortcuts_rust(shortcuts):
+    names = {action: pascal(snake(action)) for action in shortcuts}
+
+    def arms(field):
+        return [
+            f"            Self::{names[action]} => {json.dumps(field(rule))},"
+            for action, rule in shortcuts.items()
+        ]
+
+    return [
+        "",
+        "/// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the",
+        "/// Mac, Control and Shift elsewhere.",
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]",
+        f"pub enum PaneShortcut {{ {', '.join(names.values())} }}",
+        "",
+        "impl PaneShortcut {",
+        "    /// Every shortcut, in the order a menu lists them.",
+        f"    pub const ALL: [Self; {len(shortcuts)}] = [{', '.join('Self::' + n for n in names.values())}];",
+        "",
+        "    /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.",
+        "    pub fn key(&self) -> &'static str {",
+        "        match self {",
+        *arms(lambda rule: rule["key"]),
+        "        }",
+        "    }",
+        "",
+        "    /// The character the key types with Shift held (the key itself when Shift changes nothing).",
+        "    pub fn typed(&self) -> &'static str {",
+        "        match self {",
+        *arms(lambda rule: rule.get("typed", rule["key"])),
+        "        }",
+        "    }",
+        "",
+        "    /// The key as a menu names it: `|`, `-`, `Left`, `N`.",
+        "    pub fn label(&self) -> &'static str {",
+        "        match self {",
+        *arms(lambda rule: rule["label"]),
+        "        }",
+        "    }",
+        "}",
+    ]
+
+
 def render_pane_states_rust(states):
     roles = ", ".join(pascal(role) for role in DOT_ROLES)
     def arms(render):
@@ -442,6 +530,47 @@ def render_pane_states_swift(states):
         f"{dots}\n"
         "        }\n"
         "    }\n"
+        "}"
+    )
+
+
+def render_pane_shortcuts_swift(shortcuts):
+    cases = ", ".join(shortcuts)
+
+    def property(name, doc, field):
+        arms = "\n".join(
+            f"        case .{action}: {json.dumps(field(rule))}" for action, rule in shortcuts.items()
+        )
+        return (
+            f"    /// {doc}\n"
+            f"    public var {name}: String {{\n"
+            "        switch self {\n"
+            f"{arms}\n"
+            "        }\n"
+            "    }"
+        )
+
+    properties = "\n\n".join(
+        [
+            property(
+                "key",
+                "The key with no modifier held: one character, or `left`, `right`, `up` or `down`.",
+                lambda rule: rule["key"],
+            ),
+            property(
+                "typed",
+                "The character the key types with Shift held (the key itself when Shift changes nothing).",
+                lambda rule: rule.get("typed", rule["key"]),
+            ),
+            property("label", "The key as a menu names it: `|`, `-`, `Left`, `N`.", lambda r: r["label"]),
+        ]
+    )
+    return (
+        "/// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the\n"
+        "/// Mac, Control and Shift elsewhere.\n"
+        "public enum PaneShortcut: String, Sendable, CaseIterable {\n"
+        f"    case {cases}\n\n"
+        f"{properties}\n"
         "}"
     )
 
@@ -523,6 +652,7 @@ def render_swift(policy, header):
         f"    public static let inlineImageTypes = [{types}]\n"
         "}\n\n"
         f"{render_pane_states_swift(policy[PANE_STATES])}\n\n"
+        f"{render_pane_shortcuts_swift(policy[PANE_SHORTCUTS])}\n\n"
         f"{render_editor_swift(policy)}\n\n"
         "extension UsageProvider {\n"
         "    /// The name the clients show for the provider.\n"

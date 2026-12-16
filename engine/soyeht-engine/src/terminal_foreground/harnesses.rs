@@ -42,7 +42,7 @@ const fn registry_id(position: usize) -> &'static str {
     HARNESSES[position].id
 }
 
-pub(super) const KNOWN: [Known; 4] = [
+pub(super) const KNOWN: [Known; 5] = [
     Known {
         id: registry_id(0),
         name: "Claude Code",
@@ -83,6 +83,14 @@ pub(super) const KNOWN: [Known; 4] = [
             "caskroom/opencode",
             "node_modules/opencode-ai",
         ],
+    },
+    Known {
+        id: registry_id(4),
+        name: "Antigravity",
+        commands: &["agy"],
+        // A single native file that the installer puts in a folder on the `PATH`: the command
+        // name (rules 2 and 3 above) tells it, and it has no layout of its own.
+        layouts: &[],
     },
 ];
 
@@ -425,8 +433,10 @@ mod tests {
     fn the_registry_ids_are_the_registrys_own() {
         assert_eq!(KNOWN.len(), HARNESSES.len());
         for known in &KNOWN {
-            let stem = known.commands[0].split('-').next().unwrap();
-            assert!(known.id.contains(stem), "{} / {stem}", known.id);
+            // The product's first word ("Cursor" of "Cursor Agent"); the command can be shorter
+            // than the product (`agy` is Antigravity).
+            let product = known.name.split(' ').next().unwrap().to_lowercase();
+            assert!(known.id.contains(&product), "{} / {product}", known.id);
         }
     }
 
@@ -441,6 +451,18 @@ mod tests {
             &["/Users/x/.local/bin/codex"],
         );
         assert_eq!(named(&[in_a_path_folder]), Some("Codex"));
+        // Antigravity's installer puts one native file in `~/.local/bin`: no layout, only the name.
+        let agy = program(
+            1,
+            None,
+            "/Users/x/.local/bin/agy",
+            &["/Users/x/.local/bin/agy"],
+        );
+        assert_eq!(named(&[agy]), Some("Antigravity"));
+        let bare_agy = program(1, None, "/somewhere/odd/agy", &["agy"]);
+        assert_eq!(named(&[bare_agy]), Some("Antigravity"));
+        let in_a_project = program(1, None, "/work/repo/bin/agy", &["/work/repo/bin/agy"]);
+        assert_eq!(named(&[in_a_project]), None);
     }
 
     #[test]

@@ -26,7 +26,8 @@ The key is the folder, not the workspace: the canonical path of the workspace's 
 its workspace was closed, share the answer; a folder replaced by a link to another is a different folder.
 The store keeps one row per folder (`project_trust`, schema 33) with the answer and when it was given.
 There is no default and no inheritance: a subfolder is not trusted because its parent is, and nothing
-trusts a folder except a decision of the person. An engine that is upgraded from a version without the
+trusts a folder except a decision of the person (one exception, by the person's explicit request:
+the worktree of a moved session, contract 26, section 7.1). An engine that is upgraded from a version without the
 state starts every folder `undecided`.
 
 ## 2. Who decides

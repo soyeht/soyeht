@@ -372,7 +372,7 @@ fn an_unknown_binding_gives_no_role_and_ends_the_connection() {
 
 /// What an agent-bound connection may call: the task and web families, the agent roster and
 /// messages, a problem report, and a writing structure, a variant and the loop; a chief also
-/// opens panes of its own workspace. Every other method is the person's alone.
+/// opens panes of its own workspace and reads the harness catalogue to choose one. Every other method is the person's alone.
 fn held_by_agent_binding(method: &str, chief: bool) -> bool {
     method.starts_with("task.")
         || method.starts_with("web.")
@@ -385,7 +385,7 @@ fn held_by_agent_binding(method: &str, chief: bool) -> bool {
                 | "writing.variant.add"
                 | "loop.set"
         )
-        || chief && method == "agent.pane.open"
+        || chief && matches!(method, "agent.pane.open" | "harness.list")
 }
 
 /// Every method of the contract that `held` does not allow is refused to `socket` as

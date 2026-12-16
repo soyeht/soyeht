@@ -29,20 +29,25 @@ import SoyehtVoice
   @ObservationIgnored private let client: EngineClient
   @ObservationIgnored private let kit: AvatarVoiceKit
   @ObservationIgnored private let cache: AvatarPictureCache
+  /// The languages whose voice a new choice starts from, most wanted first.
+  @ObservationIgnored private let languages: [String]
 
   public init(
     client: EngineClient, workspaceId: String, kit: AvatarVoiceKit = .installed,
     makeAudio: @escaping @MainActor () -> any VoiceAudio = { VoiceAudioSession() },
-    cache: AvatarPictureCache = AvatarPictureCache()
+    cache: AvatarPictureCache = AvatarPictureCache(),
+    languages: [String] = SpeechVoiceDefault.systemLanguages()
   ) {
     self.client = client
     self.workspaceId = workspaceId
     self.kit = kit
+    self.languages = languages
     self.cache = cache
     intake = AvatarPictureIntake(client: client, cache: cache)
     voiceTest = AvatarVoiceTest(makeAudio: makeAudio)
     kit.models.loadInstalled()
-    let start = Self.startingDraft(client: client, workspaceId: workspaceId, kit: kit)
+    let start = Self.startingDraft(
+      client: client, workspaceId: workspaceId, kit: kit, languages: languages)
     draft = start
     saved = start
   }
@@ -181,7 +186,7 @@ import SoyehtVoice
   public func chooseVoiceProvider(_ id: String) {
     guard row(of: voiceRows, id)?.isUsable == true, id != draft.voiceProvider else { return }
     draft.voiceProvider = id
-    draft.voiceId = voices(of: id).first?.id ?? ""
+    draft.voiceId = SpeechVoiceDefault.voice(in: voices(of: id), languages: languages)?.id ?? ""
   }
 
   /// The on-device models the person can install or remove, for the models list.
@@ -307,7 +312,8 @@ import SoyehtVoice
 
   /// Replaces the draft by what the engine says the workspace has.
   private func takeWhatTheEngineHas() {
-    let current = Self.startingDraft(client: client, workspaceId: workspaceId, kit: kit)
+    let current = Self.startingDraft(
+      client: client, workspaceId: workspaceId, kit: kit, languages: languages)
     saved = current
     draft = current
   }
@@ -316,7 +322,7 @@ import SoyehtVoice
   /// avatar starts from (the dictation engine in use, the device's own voice, the preferred
   /// agent, and the persona the screen suggests).
   private static func startingDraft(
-    client: EngineClient, workspaceId: String, kit: AvatarVoiceKit
+    client: EngineClient, workspaceId: String, kit: AvatarVoiceKit, languages: [String]
   ) -> AvatarSettingsDraft {
     if let binding = client.avatars.binding(for: workspaceId) {
       return AvatarSettingsDraft(binding: binding)
@@ -328,7 +334,8 @@ import SoyehtVoice
     start.hearingProvider = kit.recognizers.active.id
     let provider = kit.synthesis.fallback
     start.voiceProvider = provider.id
-    start.voiceId = provider.voices().first?.id ?? ""
+    start.voiceId =
+      SpeechVoiceDefault.voice(in: provider.voices(), languages: languages)?.id ?? ""
     start.persona = AvatarSettingsText.personaSuggestion
     return start
   }

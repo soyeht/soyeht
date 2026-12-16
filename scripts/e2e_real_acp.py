@@ -24,10 +24,15 @@ from e2e_platform import (
 # The engine's registry snapshot pins the adapter versions the app launches.
 REGISTRY = ROOT / "engine/soyeht-engine/src/agents/acp_registry_snapshot.json"
 HARNESSES = {"claude": "registry.claude-acp", "codex": "registry.codex-acp"}
-# Harnesses whose registry entry is the CLI itself (`cursor-agent acp`, `opencode acp`): nothing
-# to install, and the engine resolves and launches them from its built-in id exactly as the app
-# does. The pinned-adapter harnesses above are launched through a disposable launcher script.
-NATIVE_HARNESSES = {"cursor": "registry.cursor", "opencode": "registry.opencode"}
+# Harnesses whose registry entry is the CLI itself (`cursor-agent acp`, `opencode acp`,
+# `agy acp`): nothing to install, and the engine resolves and launches them from its built-in id
+# exactly as the app does. The pinned-adapter harnesses above are launched through a disposable
+# launcher script.
+NATIVE_HARNESSES = {
+    "antigravity": "registry.antigravity-acp",
+    "cursor": "registry.cursor",
+    "opencode": "registry.opencode",
+}
 ALL_HARNESSES = (*sorted(HARNESSES), *sorted(NATIVE_HARNESSES))
 FULL_ACCESS = "full_access"
 # A person's own agent extensions (MCP servers, hooks, plugins) often run from
@@ -365,7 +370,7 @@ def transcript_tail(client, pane_id):
 
 
 def run_harness(binaries, name, adapter, version, report, model=None, only=None):
-    services = Services(binaries)
+    services = Services(binaries, home=Path.home())
     # Harness sandboxes let shell commands write the workspace and temporary
     # directories; a disposable directory under the user cache is outside both.
     outside = Path(tempfile.mkdtemp(
@@ -468,7 +473,7 @@ def last_reply(client, pane_id):
 
 
 def run_skills(binaries, adapter, version, report):
-    services = Services(binaries)
+    services = Services(binaries, home=Path.home())
     author = user = client = None
     try:
         client, author = open_real_agent(services, "codex", adapter, version)
