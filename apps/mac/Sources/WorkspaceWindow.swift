@@ -29,7 +29,7 @@ struct WorkspaceWindow: View {
           \.macSheetAvailableSize,
           PaneLayoutSize(width: geometry.size.width, height: geometry.size.height))
     }
-    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
+    .background(MacTheme.window).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
     .environment(
       \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
     )
@@ -150,6 +150,7 @@ struct WorkspaceWindow: View {
     }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
     .onExitCommand { showPreferences = false }
+    .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
   }
 
@@ -185,7 +186,7 @@ struct WorkspaceWindow: View {
         if navigation.appBarOpen {
           appRail
             .frame(width: MacPaneLayoutMetrics.railWidth, height: paneViewport.height)
-            .background(placement.railOverlays ? MacTheme.canvas : Color.clear)  // halo shows
+            .background(placement.railOverlays ? MacTheme.window : Color.clear)  // halo shows
             .offset(x: placement.railLeading - horizontalInset)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .zIndex(30)
@@ -197,11 +198,20 @@ struct WorkspaceWindow: View {
     .padding(.bottom, CGFloat(policy.paneVerticalInset))
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
+    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents)
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
       guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
         let paneId = client.selectedPaneId
       else { return }
       presentSplit(paneId, axis)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
+      guard navigation.destination == .agents else { return }
+      presentNewPane()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
+      guard navigation.destination == .agents, let paneId = client.selectedPaneId else { return }
+      askToClosePane(paneId)
     }
     .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in
       guard navigation.destination == .agents, let move = note.object as? PaneFocusMove,
@@ -477,6 +487,12 @@ struct WorkspaceWindow: View {
     navigation.select(.agents)
   }
 
+  private func openNeedsYouRow(_ row: NeedsYouRow) {
+    taskWorkspaceId = row.workspaceId
+    navigation.select(.agents)
+    client.select(row.paneId)
+  }
+
   private func openPendingAgentAttention() {
     guard let route = attentionNotifications.pendingRoute else { return }
     guard client.connected else { return }
@@ -681,6 +697,8 @@ private struct PairedPhoneRow: View {
 
 struct AgentAttentionBadge: View {
   let count: Int
+  /// What a screen reader says; the requests waiting unless the badge counts something else.
+  var label: String?
 
   var body: some View {
     Text(count, format: .number)
@@ -689,7 +707,7 @@ struct AgentAttentionBadge: View {
       .padding(.horizontal, MacTheme.Space.x6)
       .padding(.vertical, MacTheme.Space.x2)
       .background(MacTheme.warning, in: Capsule())
-      .accessibilityLabel(AgentAttentionPolicy.waitingLabel(count: count))
+      .accessibilityLabel(label ?? AgentAttentionPolicy.waitingLabel(count: count))
   }
 }
 

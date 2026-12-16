@@ -246,6 +246,9 @@ fn role_lists_are_closed_and_the_lead_cannot_complete() {
     // Opening a pane is the chief's: an executor has no tool for it.
     assert!(chief_names.contains(&"open_pane".into()));
     assert!(!agent_names.contains(&"open_pane".into()));
+    // So is the catalogue it opens from.
+    assert!(chief_names.contains(&"list_harnesses".into()));
+    assert!(!agent_names.contains(&"list_harnesses".into()));
     assert!(!chief_names.contains(&"task_complete".into()));
     for name in ["writing_structure", "writing_variant_add"] {
         assert!(agent_names.contains(&name.into()));
@@ -399,6 +402,8 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
             json!({"mode":"agent","harness":"claude-code","permissionMode":"plan"}),
         ),
         ("open_pane", json!({"mode":"editor","path":"README.md"})),
+        ("list_harnesses", json!({})),
+        ("list_harnesses", json!({"limit":8})),
     ] {
         assert!(
             service_call_succeeded(&mut chief, name, arguments),

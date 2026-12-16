@@ -23,7 +23,7 @@ pub use face::{
     KEY_ASKED, KEY_STORED, MODEL, ModelFacts, ProviderFacts, REMOVE_KEY_BUTTON, SAVE_KEY_BUTTON,
     disclosure, key_host, size_text,
 };
-pub use picture::{AvatarPicture, FILE_LIMIT_BYTES, PictureFailure, face_file};
+pub use picture::{AvatarPicture, FILE_LIMIT_BYTES, PictureFailure, face_file, initial};
 pub use rows::{Choices, HearingOption, ProviderRow, VoiceChoice, VoiceOption};
 pub use sheet::{Facts, Intake, Saving, Sheet, VoiceTest};
 pub use text::{Blocker, PERSONA_SUGGESTION, VOICE_TEST_NOT_READY, language_name, sample_line};

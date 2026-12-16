@@ -68,7 +68,7 @@ struct Tool {
     schema: fn() -> Value,
 }
 
-const TOOLS: [Tool; 38] = [
+const TOOLS: [Tool; 39] = [
     Tool {
         name: "list_agents",
         method: method::AGENT_LIST,
@@ -84,10 +84,17 @@ const TOOLS: [Tool; 38] = [
         schema: agent_message_schema,
     },
     Tool {
+        name: "list_harnesses",
+        method: method::HARNESS_LIST,
+        audience: Audience::Chief,
+        description: "List the harnesses this computer can start an agent on: each one's id (such as registry.codex-acp), name and setupState. open_pane starts a harness whose setupState is \"ready\" (installed, and signed in the last time it ran) and refuses any other, so when the one you want is not ready, tell the person to set it up in Soyeht instead of trying.",
+        schema: list_harnesses_schema,
+    },
+    Tool {
         name: "open_pane",
         method: method::AGENT_PANE_OPEN,
         audience: Audience::Chief,
-        description: "Open a pane in your own workspace and return its paneId; the person sees it appear. mode \"agent\" starts another agent (give harness; it runs in no mode above yours and never in full access), \"terminal\" a shell (no harness: to run one, open an agent), \"editor\" a file of the workspace (give path). To open a web page use web_open. You cannot type into a pane you open: give an agent its work with message_agent, or make a task with task_create and dispatch it. A workspace holds a limited number of panes and you may open only a few a minute.",
+        description: "Open a pane in your own workspace and return its paneId; the person sees it appear. mode \"agent\" starts another agent on any harness list_harnesses shows as ready, not only yours or one already running (give harness, by its id such as registry.codex-acp or by its name such as codex, Claude Code, opencode or cursor; a name that matches nothing is refused with the ids to use; it runs in no mode above yours and never in full access, so one that has no mode within yours is stopped), \"terminal\" a shell (no harness: to run one, open an agent), \"editor\" a file of the workspace (give path). To open a web page use web_open. You cannot type into a pane you open: give an agent its work with message_agent, or make a task with task_create and dispatch it. A workspace holds a limited number of panes and you may open only a few a minute.",
         schema: open_pane_schema,
     },
     Tool {

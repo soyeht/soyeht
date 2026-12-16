@@ -24,7 +24,7 @@ enum AvatarBuildText {
   /// What each stage of the job is called: `generate` is the frames being made (section 10), the
   /// rest are the build's own (section 7).
   static let stages: [(stage: String, label: String)] = [
-    ("generate", "Making the pictures"), ("source", "Reading the photo"),
+    ("generate", "Making the pictures"), ("source", "Reading the picture"),
     ("frame", "Reading the pictures"), ("landmarks", "Finding the face"),
     ("mesh", "Shaping the mouth"), ("package", "Putting the face together"),
   ]
@@ -32,20 +32,20 @@ enum AvatarBuildText {
   /// The sentence of each failure kind, in the order of the contract.
   static let failures: [(kind: String, sentence: String)] = [
     ("missing_frame", "One of the face's pictures is missing. Make the face again."),
-    ("frame_size", "A picture of the face is not the size of the photo. Make the face again."),
+    ("frame_size", "A picture of the face is not the size of the original. Make the face again."),
     (
       "no_face",
-      "No face was found in the photo. Choose a photo with one face that looks at the camera."
+      "No face was found in the picture. Choose a picture with one face that looks at the camera."
     ),
-    ("face_too_small", "The face in the photo is too small. Choose a closer photo."),
+    ("face_too_small", "The face in the picture is too small. Choose a closer picture."),
     (
       "face_too_large",
-      "The face fills too much of the photo. Choose a photo with more room around it."
+      "The face fills too much of the picture. Choose a picture with more room around it."
     ),
     ("lips_outside", "The mouth opens wider than the face can show. Make the face again."),
     (
       "face_near_edge",
-      "The face is too close to the edge of the photo. Choose a photo with more room around it."
+      "The face is too close to the edge of the picture. Choose a picture with more room around it."
     ),
     ("out_not_empty", "The place for the face was not empty. Try again."),
     ("model_missing", "The face models are not installed. Install them, then try again."),
@@ -58,7 +58,7 @@ enum AvatarBuildText {
       "The face models could not be downloaded. Check the connection and try again."
     ),
     ("package", "The face that was made did not check out. Try again."),
-    ("picture", "This photo cannot be used. Choose another."),
+    ("picture", "This picture cannot be used. Choose another."),
     ("runtime", "The face models could not start on the engine's computer."),
     ("unsupported", "Making a face is not available on the engine's system yet."),
     (
@@ -85,7 +85,7 @@ enum AvatarBuildText {
     ("provider_failed", "The image service did not make the pictures. Try again."),
     (
       "picture_size",
-      "The image service needs a photo whose sides are a multiple of 16 pixels. Choose another photo."
+      "The image service needs a picture whose sides are a multiple of 16 pixels. Choose another picture."
     ),
   ]
 
