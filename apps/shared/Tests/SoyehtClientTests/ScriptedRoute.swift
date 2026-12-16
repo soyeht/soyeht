@@ -4,8 +4,7 @@
 
   @testable import SoyehtClient
 
-  /// A program a test scripts: what it prints, what it says on standard error and how it ends. It
-  /// keeps every byte the client wrote to it.
+  /// A scripted program: what it prints, says on standard error and how it ends; it keeps input.
   final class ScriptedPipe: ProgramPipe, @unchecked Sendable {
     private let lock = NSLock()
     private var chunks: [Data]
