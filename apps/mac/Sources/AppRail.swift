@@ -110,8 +110,7 @@ private struct AppRailButton: View {
         }
         .background {
           if selected {
-            RoundedRectangle(cornerRadius: MacTheme.Radius.compact, style: .continuous)
-              .fill(MacTheme.well)
+            Color.clear.neoRaised(radius: MacTheme.Radius.compact, elevation: .rail)
           }
         }
         .contentShape(Rectangle())

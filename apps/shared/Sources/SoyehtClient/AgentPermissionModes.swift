@@ -27,8 +27,6 @@ public struct AgentPermissionMode: Equatable, Sendable, Identifiable {
 /// The modes a harness announced, the one it confirmed and the one the engine
 /// is still applying. Nothing here maps modes to a Soyeht vocabulary.
 public struct AgentPermissionModes: Equatable, Sendable {
-  static let fullAccessKind = "full_access"
-
   public let configId: String
   public let modes: [AgentPermissionMode]
   public let current: String?
@@ -42,7 +40,7 @@ public struct AgentPermissionModes: Equatable, Sendable {
     modes = option.options.map {
       AgentPermissionMode(
         id: $0.value, name: $0.name, detail: $0.description,
-        fullAccess: $0.kind == Self.fullAccessKind)
+        fullAccess: $0.kind == ClientPolicy.permissionFullAccessKind)
     }
     current = selection.current
     pending = selection.pending

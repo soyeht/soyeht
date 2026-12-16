@@ -106,6 +106,13 @@ fn accepted_png_size(data: &[u8]) -> Option<(u32, u32)> {
     ((1..=limit).contains(&width) && (1..=limit).contains(&height)).then_some((width, height))
 }
 
+/// The letter an avatar stands for where it has no picture: the first of its name, in capitals.
+pub fn initial(name: &str) -> String {
+    name.chars()
+        .next()
+        .map_or_else(String::new, |first| first.to_uppercase().collect())
+}
+
 /// The file this device keeps the picture of `avatar_id` in, under `data_directory`. An id that is
 /// not a plain name has none.
 pub fn face_file(data_directory: &Path, avatar_id: &str) -> Option<PathBuf> {

@@ -70,6 +70,7 @@ fn carries_nothing_else(changes: &Changes) -> bool {
         workspace_layout,
         closed_login_pane,
         message_rate,
+        setup_unaffected,
         task_owner_loss,
         task_human_move,
         task_blocking,
@@ -98,6 +99,7 @@ fn carries_nothing_else(changes: &Changes) -> bool {
         && workspace_layout.is_none()
         && closed_login_pane.is_none()
         && message_rate.is_none()
+        && !setup_unaffected
         && task_owner_loss.is_none()
         && task_human_move.is_none()
         && task_blocking.is_none()
