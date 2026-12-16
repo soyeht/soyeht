@@ -19,7 +19,10 @@ mod editor_preview;
 mod editor_tabs;
 mod editor_tree;
 mod form_fields;
+mod ground;
 mod harness_menu;
+#[cfg(test)]
+mod layout_tests;
 mod login_start;
 mod loop_panel;
 mod markdown;
@@ -81,7 +84,7 @@ use gpui::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px, relative, rgb,
 };
-use soyeht_client::{Connection, state::problem::Banner};
+use soyeht_client::Connection;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -96,7 +99,7 @@ impl Render for Workbench {
         menus::window_measured(self.window.height, cx);
         overlay::begin_frame(cx);
         let palette = self.theme.palette();
-        let screen = div()
+        let root = div()
             .id("workbench")
             .key_context("Workbench")
             .track_focus(&self.focus)
@@ -115,12 +118,13 @@ impl Render for Workbench {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::create_task_key))
-            .on_action(cx.listener(Self::create_and_dispatch_task_key))
+            .on_action(cx.listener(Self::create_and_dispatch_task_key));
+        let screen = crate::workbench::pane_key_handlers(root, self.pane_keys_enabled(), cx)
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(palette.canvas))
+            .bg(rgb(palette.window))
             .text_color(rgb(palette.ink))
             .font_family(fonts::UI)
             .line_height(relative(desktop::LINE_HEIGHT_UI))
@@ -128,10 +132,7 @@ impl Render for Workbench {
             // The Mac's top inset: the bar floats this far under the window's edge.
             .pt(px(space::X8))
             .child(self.top_bar(palette, window, cx))
-            .children(self.banner(palette, cx))
-            .children(self.crash_notice_row(palette, cx))
-            .children(self.login_start_question(cx))
-            .children(self.workspace_close_question(cx))
+            .children(self.notice_strip(palette, cx))
             .child(
                 div()
                     .flex_1()
@@ -163,44 +164,52 @@ impl Render for Workbench {
 }
 
 impl Workbench {
-    /// The warning line under the top bar, until the person dismisses it. One line at a time, as
-    /// the Mac shows one failure at a time: a request that failed, then, once that is dismissed,
-    /// the client's standing note (a software renderer), which a connection does not clear.
-    fn banner(
+    /// The one line under the top bar, when something asks for it. One at a time, whatever is
+    /// waiting: rows stacked under the bar would take the panes' room and crowd the bar, so the
+    /// others wait for the one in front to be answered. A question the person asked for (closing
+    /// a workspace) comes first, then a failure, then what the window asks on its own (the crash
+    /// report, starting at login).
+    fn notice_strip(
         &mut self,
         palette: &'static crate::theme::Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        Some(match self.state.banner()? {
-            Banner::Problem(text) => {
-                let text = text.to_owned();
-                let repair = self.repair_button(palette, cx);
-                banner_line(
-                    "problem",
-                    text,
-                    "Dismiss",
-                    repair,
-                    palette,
-                    cx,
-                    |this, cx| {
-                        this.state.dismiss_problem();
-                        cx.notify();
-                    },
-                )
-            }
-            Banner::Notice(text) => {
-                let text = text.to_owned();
-                banner_line(
-                    "notice",
-                    text,
-                    "Dismiss for good",
-                    None,
-                    palette,
-                    cx,
-                    |this, cx| this.dismiss_notice(cx),
-                )
-            }
-        })
+        self.workspace_close_question(cx)
+            .or_else(|| self.problem_line(cx, palette))
+            .or_else(|| {
+                self.crash_notice_row(palette, cx)
+                    .map(IntoElement::into_any_element)
+            })
+            .or_else(|| self.login_start_question(cx))
+    }
+
+    /// The failure of a request, until the person dismisses it.
+    fn problem_line(
+        &mut self,
+        cx: &mut Context<Self>,
+        palette: &'static crate::theme::Palette,
+    ) -> Option<AnyElement> {
+        let text = self.state.problem()?.to_owned();
+        let repair = self.repair_button(palette, cx);
+        Some(
+            ui::notice_row()
+                .id("problem")
+                // The close glyph stays at the first line when the text wraps to several.
+                .items_start()
+                .text_size(px(type_scale::CONTROL))
+                .text_color(rgb(palette.warning()))
+                .cursor_pointer()
+                .tooltip(ui::hint("Dismiss", palette))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.state.dismiss_problem();
+                    cx.notify();
+                }))
+                // The whole text, wrapped: a line cut at the window's width loses its end.
+                .child(div().flex_1().min_w_0().child(SharedString::from(text)))
+                .children(repair)
+                .child(ui::icon(Icon::Close, glyph::TAB_CLOSE, palette.warning()))
+                .into_any_element(),
+        )
     }
 
     /// The panes of the selected workspace, tiled as its layout says. The outermost panes keep
@@ -224,38 +233,6 @@ impl Workbench {
             }));
         stage.child(self.tiles(palette, cx))
     }
-}
-
-/// One warning under the top bar, wrapped to as many lines as its text needs; a click dismisses
-/// it through `dismiss`, and `tip` says what the dismissal does. `action` is a button of its own
-/// beside the close glyph, when the line has something to offer.
-fn banner_line(
-    id: &'static str,
-    text: String,
-    tip: &'static str,
-    action: Option<AnyElement>,
-    palette: &'static crate::theme::Palette,
-    cx: &mut Context<Workbench>,
-    dismiss: fn(&mut Workbench, &mut Context<Workbench>),
-) -> AnyElement {
-    ui::row()
-        .id(id)
-        .flex_none()
-        // The close glyph stays at the first line when the text wraps to several.
-        .items_start()
-        .gap(px(space::X8))
-        .px(px(pane_layout::SCREEN_PADDING + pane_layout::GRID_PADDING))
-        .text_size(px(type_scale::CONTROL))
-        .text_color(rgb(palette.warning()))
-        .cursor_pointer()
-        .tooltip(ui::hint(tip, palette))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| dismiss(this, cx)))
-        // The whole text, wrapped: a notice such as the software renderer's names the packages to
-        // install at its end, and a line cut at the window's width loses them.
-        .child(div().flex_1().min_w_0().child(SharedString::from(text)))
-        .children(action)
-        .child(ui::icon(Icon::Close, glyph::TAB_CLOSE, palette.warning()))
-        .into_any_element()
 }
 
 /// What the stage says when the connection is not up, and so there is nothing else to show. A

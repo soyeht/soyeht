@@ -12,6 +12,7 @@
 
 mod arrange;
 mod dock;
+pub mod focus;
 mod resize;
 
 pub use arrange::Sizing;

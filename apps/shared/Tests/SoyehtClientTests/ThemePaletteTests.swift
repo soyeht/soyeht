@@ -9,7 +9,7 @@ import Testing
       "Neo · Sunrise Gold", "Neo · Deep Vine", "Neo · Deep Forest", "Neo · Midnight Teal",
       "Neo · Deep Harbor",
     ])
-  #expect(TerminalColorTheme.seededDefault == .neoMilk)
+  #expect(TerminalColorTheme.seededDefault == .neoSunriseGold)
   #expect(TerminalColorTheme.allCases.allSatisfy { $0.palette.isSelfConsistent })
 }
 

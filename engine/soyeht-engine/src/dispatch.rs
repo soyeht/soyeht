@@ -350,7 +350,8 @@ impl Core {
                 method::WRITING_STRUCTURE | method::WRITING_VARIANT_ADD
             )
             && method != method::LOOP_SET
-            && !(method == method::AGENT_PANE_OPEN && actor.role == Role::Chief)
+            && !(matches!(method, method::AGENT_PANE_OPEN | method::HARNESS_LIST)
+                && actor.role == Role::Chief)
         {
             return Err(errors::forbidden_role(
                 "Agent binding method is not allowed",
