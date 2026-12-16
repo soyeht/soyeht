@@ -306,13 +306,13 @@ public struct ErrorData: Codable, Sendable {
     public var `kind`: ErrorKind
     public var `detail`: String?
     public var `retryAfterSec`: UInt32?
-    public var `reason`: MoveRefusal?
+    public var `moveReason`: MoveRefusal?
     public var `side`: MoveSide?
-    public init(`kind`: ErrorKind, `detail`: String? = nil, `retryAfterSec`: UInt32? = nil, `reason`: MoveRefusal? = nil, `side`: MoveSide? = nil) {
+    public init(`kind`: ErrorKind, `detail`: String? = nil, `retryAfterSec`: UInt32? = nil, `moveReason`: MoveRefusal? = nil, `side`: MoveSide? = nil) {
         self.`kind` = `kind`
         self.`detail` = `detail`
         self.`retryAfterSec` = `retryAfterSec`
-        self.`reason` = `reason`
+        self.`moveReason` = `moveReason`
         self.`side` = `side`
     }
 }

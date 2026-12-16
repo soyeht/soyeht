@@ -12,6 +12,7 @@ phase of a move each have their words, and a word fills only the values the cont
 import json
 import re
 
+from client_policy import pascal
 from generated_header import rustfmt
 
 RUST_OUTPUT = "engine/soyeht-protocol/src/move_rules.rs"
@@ -27,10 +28,6 @@ PLACEHOLDERS = {
 # The enums whose every value has words: the prefix of the text, and the group it is under.
 WORDED = {"MoveRefusal": "moveRefusal", "MoveWarningKind": "moveWarning", "MovePhase": "moveProgress"}
 FALLBACK = "moveRefusalOther"
-
-
-def pascal(value):
-    return "".join(part[:1].upper() + part[1:] for part in value.split("_"))
 
 
 def validate_names(names):

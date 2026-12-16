@@ -203,7 +203,7 @@ def registry_rust(schema):
         route = pane_route_property(schema, method)
         if route is not None:
             pane_routes.append(f'    ("{name}", "{route}"),')
-    return "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\n#[serde(tag = \"method\", content = \"params\")]\npub enum Request {\n" + "\n".join(cases) + "\n}\npub const METHODS: &[(&str, &str, &str, bool)] = &[\n" + "\n".join(rows) + "\n];\npub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[\n" + "\n".join(pane_routes) + "\n];"
+    return "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\n#[serde(tag = \"method\", content = \"params\")]\n// A request is parsed, dispatched and dropped; one large method (`move.receive` carries a manifest) is not worth a box on every other.\n#[allow(clippy::large_enum_variant)]\npub enum Request {\n" + "\n".join(cases) + "\n}\npub const METHODS: &[(&str, &str, &str, bool)] = &[\n" + "\n".join(rows) + "\n];\npub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[\n" + "\n".join(pane_routes) + "\n];"
 
 
 STORE_ASSIGNED = ("eventId", "at", "actor")

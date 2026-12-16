@@ -4,6 +4,7 @@ import re
 import unittest
 from pathlib import Path
 
+from client_policy import pascal
 from generate import render
 from generated_header import header_text
 from move_rules import RUST_OUTPUT, SECRET_NAMES, validate, validate_limits, validate_names, validate_texts
@@ -13,10 +14,6 @@ SCHEMA = json.loads((ROOT / "protocol.json").read_text())
 VECTOR = json.loads((ROOT / "vectors/move.json").read_text())
 CONTRACT = (ROOT.parent / "docs/contracts/26-move-session-between-machines.md").read_text()
 UNITS = {"MiB": 1024 * 1024}
-
-
-def pascal(value):
-    return "".join(part[:1].upper() + part[1:] for part in value.split("_"))
 
 
 def matches(pattern, name):

@@ -31,7 +31,7 @@ export interface ErrorData {
   "kind": ErrorKind;
   "detail"?: string;
   "retryAfterSec"?: number;
-  "reason"?: MoveRefusal;
+  "moveReason"?: MoveRefusal;
   "side"?: MoveSide;
 }
 

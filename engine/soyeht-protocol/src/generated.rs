@@ -227,8 +227,8 @@ pub struct ErrorData {
     pub detail: Option<String>,
     #[serde(rename = "retryAfterSec", skip_serializing_if = "Option::is_none")]
     pub retry_after_sec: Option<u32>,
-    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
-    pub reason: Option<MoveRefusal>,
+    #[serde(rename = "moveReason", skip_serializing_if = "Option::is_none")]
+    pub move_reason: Option<MoveRefusal>,
     #[serde(rename = "side", skip_serializing_if = "Option::is_none")]
     pub side: Option<MoveSide>,
 }
@@ -7770,6 +7770,8 @@ pub struct MoveProgressEvent {
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "method", content = "params")]
+// A request is parsed, dispatched and dropped; one large method (`move.receive` carries a manifest) is not worth a box on every other.
+#[allow(clippy::large_enum_variant)]
 pub enum Request {
     #[serde(rename = "hello")]
     Hello(HelloParams),

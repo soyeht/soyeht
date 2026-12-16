@@ -347,7 +347,7 @@ parameter of `move.start`, a request of the person, and not a field of the manif
 The sheet checks the target as it opens (`move.target.check`) and the source before the person
 presses Move (`move.check`), so the person sees the refusal before anything happens. Each refusal is
 checked again by the step that needs it, because a day can pass between a look and a click.
-A refusal is the error `move_refused` with a `reason` and the `side` it came from; the client
+A refusal is the error `move_refused` with a `moveReason` and the `side` it came from; the client
 chooses its words from the reason (`x-clientPolicy.texts`, keys `moveRefusal<Reason>`). `{machine}`
 and `{harness}` are filled by the client from the saved machine's name and the harness's name.
 
@@ -624,7 +624,7 @@ so a client that connects after a crash finds them.
 
 ### 9.4 Errors
 
-One code is added to `x-errorCodes`: `move_refused`, whose `data` has `kind`, `reason` (a value of
+One code is added to `x-errorCodes`: `move_refused`, whose `data` has `kind`, `moveReason` (a value of
 `MoveRefusal`, an open enum of the reasons in sections 7.1 and 7.2, of which `engine_too_old` is the
 client's own, read from the capabilities) and `side`. Everything else a
 move can meet already has a code: `not_found`, `forbidden_role`, `pane_busy`, `idempotency_conflict`,
@@ -654,8 +654,8 @@ which passes it to `soyeht-vcs`. The clients see only the names the engine retur
 `contracts/vectors/move.json` holds the cases every client and engine passes: the repository keys
 (section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the secret
 names (with case), the words of each refusal and, with the carriers (M7), the order of the carrier's
-steps and what it does at each failure of section 8.3. The engine passes the keys and the names, and
-`contracts/test_move_rules.py` holds the words equal to the texts.
+steps and what it does at each failure of section 8.3. In this slice the engine passes the secret names (the repository
+keys are passed from M3), and `contracts/test_move_rules.py` holds the words equal to the texts.
 
 ### 9.6 The types of the schema
 
@@ -672,7 +672,7 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   `MoveContinuation` are the other enums; every one but `MoveSide` is open, so a client keeps a
   value a later engine adds and shows `moveRefusalOther` for a reason it does not know.
 - **`MoveRefusal`** holds the reasons of sections 7.1 and 7.2 and `lease_running` (section 8.3).
-  `ErrorData` gains `reason` (a `MoveRefusal`) and `side`, which `move_refused` fills. A refusal
+  `ErrorData` gains `moveReason` (a `MoveRefusal`; the name says which refusal it is, so a later kind of error can have its own) and `side`, which `move_refused` fills. A refusal
   that `move.check` or `move.target.check` found is a `MoveFinding`: the reason, and the `subject`,
   `size` and `limit` that fill `{operation}`, `{folder}`, `{name}`, `{size}` and `{limit}` in its
   words. `move.updated` and the `moves` section give `reason` as text: a `MoveRefusal`, or `forced`
