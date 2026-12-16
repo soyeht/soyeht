@@ -4363,6 +4363,8 @@ pub enum UsageProvider {
     Cursor,
     #[serde(rename = "opencode")]
     Opencode,
+    #[serde(rename = "antigravity")]
+    Antigravity,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum UsageState {
@@ -4430,6 +4432,8 @@ pub enum UsageSource {
     CursorCurrentPeriod,
     #[serde(rename = "cursor_app_login")]
     CursorAppLogin,
+    #[serde(rename = "cursor_cli_login")]
+    CursorCliLogin,
     #[serde(rename = "cursor_browser_cookies")]
     CursorBrowserCookies,
     #[serde(rename = "opencode_go_allowance")]

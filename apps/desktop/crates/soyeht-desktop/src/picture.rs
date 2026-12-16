@@ -33,10 +33,15 @@ pub(crate) fn swap_picture<T>(
     }
 }
 
-/// Paints `image` at `at`.
-pub(crate) fn paint_picture(window: &mut Window, at: Bounds<Pixels>, image: &Arc<RenderImage>) {
+/// Paints `image` at `at`, its corners rounded by `corners`.
+pub(crate) fn paint_picture(
+    window: &mut Window,
+    at: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    image: &Arc<RenderImage>,
+) {
     if window
-        .paint_image(at, Corners::default(), Arc::clone(image), 0, false)
+        .paint_image(at, corners, Arc::clone(image), 0, false)
         .is_err()
     {
         // The picture could not be uploaded; the next one is tried at the next frame.

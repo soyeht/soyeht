@@ -149,6 +149,17 @@ fn prompt_queued(
     super::sign_in::prompt_arrived(state, saved, changes, &prompt.origin)
 }
 
+/// Gives a paused queue back and tells the clients; a queue that is not paused changes nothing.
+fn resume_queue(pane: &str, state: &mut super::state::State, changes: &mut Changes) {
+    if state.queue_paused {
+        state.queue_paused = false;
+        changes.events.push((
+            event::PANE_QUEUE_RESUMED.into(),
+            json!({"paneId":pane,"paused":false}),
+        ));
+    }
+}
+
 pub(crate) fn cancel(
     store: &impl StorePort,
     pane: &str,
@@ -158,8 +169,10 @@ pub(crate) fn cancel(
     now_ms: i64,
     timestamp: &str,
 ) -> Result<Value> {
-    // A cancel with no turn to interrupt changes nothing, so it must not hold the queue.
-    if state.active.is_some() && !state.queue_paused {
+    // An interruption holds what already waits, so the person can look at it before it runs.
+    // A cancel with no turn to interrupt changes nothing, and one with nothing waiting holds
+    // nothing: the next message the person sends runs at once, as it does in the plain CLI.
+    if state.active.is_some() && !state.queue_paused && !state.queue.is_empty() {
         state.queue_paused = true;
         changes.events.push((
             event::PANE_QUEUE_PAUSED.into(),
@@ -548,6 +561,8 @@ impl Core {
             retire_instance: instance.clone().zip(saved.supervisor_id.clone()),
             clear_replay: true,
             task_owner_loss,
+            // Closing a pane is the person's choice, not a fault of its harness.
+            setup_unaffected: true,
             ..Changes::default()
         };
         super::questions::decide_open_as_system(
@@ -653,6 +668,11 @@ impl Core {
                 let removed = state.remove(prompt)?;
                 if removed {
                     changes.events.push(queued(pane, &state, now_ms)?);
+                    // An interruption holds what waits: with nothing left there is nothing to
+                    // hold, and a pause nobody can see must not swallow the next message.
+                    if state.queue.is_empty() {
+                        resume_queue(pane, &mut state, &mut changes);
+                    }
                 }
                 json!({"promptId":prompt,"removed":removed})
             }
@@ -672,13 +692,7 @@ impl Core {
                 &timestamp,
             )?,
             method::PANE_QUEUE_RESUME => {
-                if state.queue_paused {
-                    state.queue_paused = false;
-                    changes.events.push((
-                        event::PANE_QUEUE_RESUMED.into(),
-                        json!({"paneId":pane,"paused":false}),
-                    ));
-                }
+                resume_queue(pane, &mut state, &mut changes);
                 json!({"paneId":pane,"paused":false})
             }
             method::PANE_CONFIG_SET => self.set_agent_config(

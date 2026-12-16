@@ -55,9 +55,6 @@ pub struct State {
     pub connection: Connection,
     /// The failure line; set only through [`State::report`], so each one is also logged.
     pub(crate) problem: Option<String>,
-    /// A standing note about this client rather than about a request (it draws on a software
-    /// renderer): a connection, which clears `problem`, leaves it. The person dismisses it.
-    pub notice: Option<String>,
     /// What the weights of an arrangement, and the stage, are measured with, by whether the
     /// project panel of an editor is shown; the window sets it.
     sizing: fn(bool) -> crate::layout::Sizing,
@@ -134,7 +131,6 @@ impl Default for State {
         Self {
             connection: Connection::Connecting,
             problem: None,
-            notice: None,
             sizing: |_| crate::layout::Sizing::default(),
             hidden_panels: HashSet::new(),
             workspaces: Vec::new(),
