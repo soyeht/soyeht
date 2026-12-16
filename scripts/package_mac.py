@@ -77,6 +77,7 @@ from profile_programs import binary_identifiers
 PROFILE = PROFILES[PROFILE_NAME]
 APP_ID = PROFILE["appIds"]["macos"]
 VOLUME_NAME = PRODUCT_NAME
+IMAGE_FILE_SYSTEM = "HFS+"
 OPERATING_SYSTEM = "macos"
 ARCHITECTURE = "arm64"  # what `lipo` and Xcode call it
 ARTIFACT_ARCHITECTURE = "aarch64"  # what the package name and the update manifest call it
@@ -403,7 +404,10 @@ def notarize_and_staple_image(image, signing):
 def make_image(app, destination, scratch):
     """A compressed image holding the app and a link to /Applications, made without Finder (so
     no window opens and no layout is scripted). The format is `ULMO` (LZMA), which macOS has read
-    since 10.15: about a third smaller than `UDZO` (zlib) for this app, and the app needs macOS 15."""
+    since 10.15: about a third smaller than `UDZO` (zlib) for this app, and the app needs macOS 15.
+    The volume is HFS+ and not APFS: the image is read-only, HFS+ is the format macOS mounts from every
+    image, and the same app compresses to 0.8 MB (3.7%) less in it, since an APFS container carries
+    metadata of its own (measured on the image of main at e7dcda71: 21236908 and 20443037 bytes)."""
     folder = scratch / "image"
     if folder.exists():
         shutil.rmtree(folder)
@@ -412,7 +416,7 @@ def make_image(app, destination, scratch):
     (folder / "Applications").symlink_to("/Applications")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.unlink(missing_ok=True)
-    run(["hdiutil", "create", "-volname", VOLUME_NAME, "-srcfolder", folder, "-fs", "APFS",
+    run(["hdiutil", "create", "-volname", VOLUME_NAME, "-srcfolder", folder, "-fs", IMAGE_FILE_SYSTEM,
          "-format", "ULMO", "-ov", destination])
 
 

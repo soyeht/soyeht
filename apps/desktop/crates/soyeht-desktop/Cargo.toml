@@ -34,6 +34,7 @@ soyeht-protocol.workspace = true
 soyeht-platform.workspace = true
 soyeht-avatar.workspace = true
 soyeht-avatar-raster.workspace = true
+soyeht-onnx-runtime.workspace = true
 soyeht-voice = { path = "../soyeht-voice" }
 soyeht-voice-audio = { path = "../soyeht-voice-audio" }
 soyeht-voice-models = { path = "../soyeht-voice-models" }
@@ -53,6 +54,12 @@ raw-window-handle = "0.6"
 # Notifications exist on Linux and Windows. Elsewhere `os_notify` reports `Unsupported`.
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 notify-rust.workspace = true
+
+# The layout tests and the layout audit lay the views out headless, in GPUI's test window and
+# with the system's own text system (`gpui_platform::current_platform`), with no display
+# (`views::layout_tests`, `layout_audit`).
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

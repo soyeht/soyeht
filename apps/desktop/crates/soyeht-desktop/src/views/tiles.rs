@@ -154,10 +154,15 @@ impl Workbench {
             .overflow_scroll()
             .track_scroll(&self.stage.scroll)
             .child(stage);
-        super::ui::fade_frame(scroller, &self.stage.scroll, palette)
-            .min_h_0()
-            .m(px(-halo))
-            .into_any_element()
+        super::ui::fade_frame(
+            scroller,
+            &self.stage.scroll,
+            palette,
+            super::ground::Ground::Window,
+        )
+        .min_h_0()
+        .m(px(-halo))
+        .into_any_element()
     }
 
     /// Scrolls the stage to the pane that was asked to be shown, once the stage has a size.

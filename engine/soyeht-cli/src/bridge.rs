@@ -11,10 +11,14 @@
 
 use soyeht_platform::{
     fs::{self, LockError},
-    local::{Stream, connect},
+    local::{Stream, connect, peer_is_same_user},
     log,
 };
-use soyeht_protocol::{client_policy::REMOTE_BRIDGE_GREETING, data_directory::START_LOCK};
+use soyeht_protocol::{
+    client_policy::REMOTE_BRIDGE_GREETING,
+    data_directory::START_LOCK,
+    limits::{TERMINAL_HEADER_BYTES, TERMINAL_PAYLOAD_BYTES},
+};
 use std::{
     io::{self, Read, Write},
     net::Shutdown,
@@ -23,9 +27,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FAILED_EVENT: &str = "cli.connect_failed";
-/// One read of either side: as much as a terminal frame holds, so a frame is one write.
-const COPY_BYTES: usize = 128 * 1024;
+/// The log event of a run that did not end well; its `kind` says how.
+pub const FAILED_EVENT: &str = "cli.connect_failed";
+/// One read of either side: the most one terminal frame holds, header and payload. A frame the
+/// engine writes in one call is read whole and written whole, so it is not cut in two.
+const COPY_BYTES: usize = TERMINAL_HEADER_BYTES + TERMINAL_PAYLOAD_BYTES;
 /// How often a bridge that asked for a start looks at whether the engine answers.
 const POLL: Duration = Duration::from_millis(100);
 
@@ -34,7 +40,8 @@ const POLL: Duration = Duration::from_millis(100);
 pub enum End {
     /// The connection ended, on either side, after the greeting.
     Ended,
-    /// A failure the bridge does not name.
+    /// A failure the bridge does not name. Whatever failed wrote its own log line, with the kind
+    /// of its error, so this one is the only line of the run.
     Failed,
     /// No engine answered and no start was asked for.
     NoEngine,
@@ -102,19 +109,45 @@ pub struct Bridge<'a> {
     pub wait: Duration,
 }
 
-/// A connection to the engine at `endpoint`, `None` when no engine answers there, or the end
-/// that a connection the engine refused, or one that failed, gives the bridge.
-fn attempt(endpoint: &Path) -> Result<Option<Stream>, End> {
-    match connect(endpoint) {
-        Ok(stream) => Ok(Some(stream)),
-        Err(error) => match error.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Ok(None),
-            io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData => Err(End::Refused),
-            _ => {
-                log::failure(FAILED_EVENT, &error);
-                Err(End::Failed)
-            }
-        },
+/// What a failed connection to the engine's endpoint means for the bridge: no engine (`None`),
+/// or an end. A listener that is there and does not answer yet (`TimedOut` or `WouldBlock`, which
+/// is what a Windows endpoint that is still coming up does) is no engine yet to a bridge that
+/// waits for one, and a failure to a bridge that does not.
+fn classify(error: &io::Error, waiting: bool) -> Result<Option<Stream>, End> {
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Ok(None),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock if waiting => Ok(None),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData => Err(End::Refused),
+        _ => {
+            log::failure(FAILED_EVENT, error);
+            Err(End::Failed)
+        }
+    }
+}
+
+/// A connection to the engine at `endpoint` that runs as this user, `None` when no engine answers
+/// there, or the end that a connection the engine refused, or one that failed, gives the bridge.
+/// The socket's mode and directory already keep another account out; the peer is checked as well,
+/// so a socket that another account bound is never given the client's bytes.
+fn attempt(endpoint: &Path, waiting: bool) -> Result<Option<Stream>, End> {
+    let stream = match connect(endpoint) {
+        Ok(stream) => stream,
+        Err(error) => return classify(&error, waiting),
+    };
+    let same_user = peer_is_same_user(&stream);
+    owned_by_this_user(stream, same_user)
+}
+
+/// `stream` when the kernel said its peer runs as this user; a peer that runs as another is a
+/// refusal, and a kernel that could not say is a failure.
+fn owned_by_this_user(stream: Stream, same_user: io::Result<bool>) -> Result<Option<Stream>, End> {
+    match same_user {
+        Ok(true) => Ok(Some(stream)),
+        Ok(false) => Err(End::Refused),
+        Err(error) => {
+            log::failure(FAILED_EVENT, &error);
+            Err(End::Failed)
+        }
     }
 }
 
@@ -125,7 +158,8 @@ impl Bridge<'_> {
             Ok(stream) => carry(stream, input, output),
             Err(end) => end,
         };
-        if end != End::Ended {
+        // A failure the bridge does not name has said its kind already.
+        if !matches!(end, End::Ended | End::Failed) {
             log::event(FAILED_EVENT, &[("kind", end.kind())]);
         }
         end
@@ -133,7 +167,7 @@ impl Bridge<'_> {
 
     /// A connection to the engine, started first when it is absent and a start was asked for.
     fn open(&self) -> Result<Stream, End> {
-        if let Some(stream) = attempt(self.endpoint)? {
+        if let Some(stream) = attempt(self.endpoint, self.services.is_some())? {
             return Ok(stream);
         }
         let Some(services) = &self.services else {
@@ -152,7 +186,7 @@ impl Bridge<'_> {
         };
         if lock.is_some() {
             // The engine may have come up since the first attempt.
-            if let Some(stream) = attempt(self.endpoint)? {
+            if let Some(stream) = attempt(self.endpoint, true)? {
                 return Ok(stream);
             }
             match ask(Arc::clone(services), deadline) {
@@ -162,7 +196,7 @@ impl Bridge<'_> {
             }
         }
         loop {
-            if let Some(stream) = attempt(self.endpoint)? {
+            if let Some(stream) = attempt(self.endpoint, true)? {
                 return Ok(stream);
             }
             if Instant::now() >= deadline {
@@ -181,8 +215,8 @@ fn ask(services: Arc<dyn Services>, deadline: Instant) -> Started {
         // ignored: past its bound the bridge has stopped waiting for this answer
         answer.send(services.start()).ok();
     });
-    if let Err(error) = asking {
-        log::failure(FAILED_EVENT, &error);
+    // A start that could not even be asked for is one the service manager refused: status 6 says so.
+    if asking.is_err() {
         return Started::Refused;
     }
     answered

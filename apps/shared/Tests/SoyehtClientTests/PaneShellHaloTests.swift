@@ -5,6 +5,8 @@
 
   @testable import SoyehtClient
 
+  @testable import SoyehtTheme
+
   /// The pane shell's halo must reach past every edge of every pane by the design's blur
   /// radius, between panes and at the window edge, and fade out before the window ends: the
   /// approved frames draw the whole halo, so nothing may clip it.

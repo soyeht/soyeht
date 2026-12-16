@@ -1,7 +1,8 @@
 # ADR 0166: A workspace is a project with one avatar agent
 
 - Status: proposed, and being built by slices (slices 1, 3, 6 and 13 are merged, slice 2 is in review,
-  slice 9b part 1, the build in Rust, is in review, the others are not started). The owner decided on 2026-11-14 that it is required for 0.1.0
+  slice 9b part 1, the build in Rust, is in review, slice 12, the clients' fetch of the package, is in
+  review, the others are not started). The owner decided on 2026-11-14 that it is required for 0.1.0
 - Date: 2026-11-14; revised 2026-11-15 with the owner's decisions on the image model (see "Owner
   decisions") and the lab's measurements; slice 2 (this change) added `project.folder.create`, which the
   folder flow needs and the text below did not name, and chose the persona channel by measurement; slice 1 (PR #265) moved the build call, the package read, the
@@ -21,7 +22,8 @@ agent that marks it and makes flashcards plus listening, writing and voice exerc
 personal finances; an app; a work project; a school subject. Each workspace has **one avatar agent**,
 configured like the voice screen of the lab: the harness (the thinking engine: Claude Code, Codex,
 OpenCode, other models), the speech-to-text and the text-to-speech (cloud or local, light models, many
-providers pluggable). The avatar is a 2D photo-like picture: a suggested preset, an upload, or a
+providers pluggable). The avatar is a 2D picture, a hand-drawn illustration in the style of the lab's Sábio (decision of
+2026-12-15, see "Owner decisions"): a suggested preset, an upload of any picture, or a
 candidate generated with an image model that the person picks from a catalogue (see "Owner decisions").
 An agent then generates every frame the animation needs from that picture. The person
 talks to the avatar by voice or by text. Avatars are saved and reused across workspaces.
@@ -33,7 +35,7 @@ Apache-2.0 for what we write and no GPL code linked.
 This is the largest feature left before 0.1.0 and it touches every client, so this ADR also gives the
 honest scope and the estimate the launch date has to be re-planned on.
 
-## Owner decisions (2026-11-15)
+## Owner decisions (2026-11-15, and 2026-12-15 for the style)
 
 1. **The project's own image model is Qwen-Image 2.1.** The project's presets, its tests and its build
    path use Qwen-Image 2.1, the newest model, which is already installed on the project's GPU host. The
@@ -46,6 +48,15 @@ honest scope and the estimate the launch date has to be re-planned on.
    knows a model by name, ADR 0083). No model is hard-wired. A person who builds with a cloud provider
    uses their own key. Qwen-Image 2.1 is one entry of that catalogue and the one the project's own
    recipes name; the code names no model.
+3. **The avatars are hand-drawn illustrations in the style of the Sábio (2026-12-15).** Not photo-like
+   faces. The Sábio is the lab's warm storybook illustration of a woman with glasses and a cardigan: soft
+   painted colours, clean outlines, a warm expression, head and shoulders, centred, on a soft painted
+   background. The presets and the examples (documents, screenshots, fixtures) follow the style description
+   of `docs/avatar-image-catalogue.md`; the frame instruction keeps the style of the picture it edits
+   (`style` in `soyeht-image/data/frames.json`); and a person can still upload any picture of their own.
+   This replaces the 2026-11-15 plan of photo-like presets, and removes the photo-like look test as the gate
+   of section 6: the one face the animation was validated on is a drawing, and the build reads it
+   (`docs/avatar-build.md`).
 
 ## What exists today
 
@@ -86,7 +97,7 @@ is the map). "The voice screen" is its **Laboratorio panel** (`static/index.html
 | Selector | Options |
 | --- | --- |
 | Pipeline | "Simple" (mic, STT, brain, TTS per sentence, avatar) and plug-ins for Pipecat, Hugging Face speech-to-speech and LiveKit (`static/pipelines/`, `frameworks/`) |
-| Avatar | Sabio 2D (whole-frame swapping plus acting), Sabio rig 2D, a mascot, a 3D VRM, voice only, NVIDIA 3D heads |
+| Avatar | Sábio 2D (whole-frame swapping plus acting), Sábio rig 2D, a mascot, a 3D VRM, voice only, NVIDIA 3D heads |
 | Lip sync | HeadAudio (MFCC visemes on the playing audio), volume, TTS timings, NVIDIA Audio2Face-3D |
 | STT | streaming: Nemotron 3.5 and Apple SpeechAnalyzer (Swift helpers in `stt-helper/`); batch: mlx-whisper, parakeet-mlx, and whisper-turbo and parakeet-v3 on the project's GPU host |
 | Brain | Claude Code, Codex and OpenCode as headless CLIs (`llm_cli.py`), OpenCode Go API, ChatGPT sign-in (`api_brains.py`, `chatgpt_auth.py`), exposed to frameworks as an OpenAI-compatible endpoint |
@@ -108,7 +119,7 @@ reply and 5.8 s typically, 12.9 s for a long one (`logs/pipecat-latency.jsonl`);
 `rig/author/mouthmesh.py`). Five parameters (opening, width, rounding, closure, lip-teeth contact)
 follow phoneme targets with critically damped motion; the geometry is a morph between the lip contours
 of nine whole-frame drawings, so exactly one mouth is ever visible. It is used by two avatars: **A**,
-the frame-swap Sabio (a base picture, nine mouth drawings, a blink, seven eye and two resting-mouth
+the frame-swap Sábio (a base picture, nine mouth drawings, a blink, seven eye and two resting-mouth
 frames, a head warp and the acting layer in `static/sabio-acting.js`, `sabio-warp.js`) and **B**, the
 layered rig (23 parts, hair physics).
 
@@ -116,7 +127,7 @@ How I know it is the validated one. The sources are the lab's `docs/mouth-contin
 `docs/mouth-h1.md`, and the owner's verdicts as recorded in the notes of the sessions in which he gave them
 (the lab docs hold the 1/10 and the 2/10; the 8+/10 and the H1b result are in the session notes only):
 
-- 2026-11-05: the owner rated the animation of the 2D Sabio 8+/10 and the first mouth (swapped and
+- 2026-11-05: the owner rated the animation of the 2D Sábio 8+/10 and the first mouth (swapped and
   cross-faded drawings) 1/10. That produced H0.
 - 2026-11-05: **H1** (`docs/mouth-h1.md`) was rejected, 2/10, worse than H0 in both avatars: a second lip
   line drawn as a separate stroke layer. 2026-11-06: **H1b** fixed that and still lost to H0 (flat white
@@ -127,8 +138,8 @@ How I know it is the validated one. The sources are the lab's `docs/mouth-contin
   challengers is.
 
 Caveats the estimate depends on: I found **no recorded score by the owner for H0's mouth itself**
-(it is validated by being the one he kept); it was validated on **one painted illustration**, never on a
-photo-like face; the rig's authoring (`rig/author/*.py`) is Python and Sabio-specific in its layer
+(it is validated by being the one he kept); it was validated on **one painted illustration**, the Sábio, which is the style the
+product now ships (2026-12-15); the rig's authoring (`rig/author/*.py`) is Python and Sábio-specific in its layer
 rules; and nothing in the lab runs outside a browser. Avatar **A** needs far less authoring than **B**
 (no layer split, no inpainting, no hair physics) and has the same mouth, so it is the launch tier.
 
@@ -216,9 +227,11 @@ preset avatar. Everything else is opt-in and says what leaves the device (sectio
 
 **The picture.**
 
-- Presets: 6 to 8 photo-like synthetic people generated by us with Qwen-Image 2.1 (the owner's decision
-  of 2026-11-15), with their packages built, shipped as a downloadable asset pack (not in the app
-  binary). They depict no real person.
+- Presets: 6 to 8 hand-drawn illustrations of imagined characters, in the style of the Sábio (the owner's
+  decision of 2026-12-15, which replaced the photo-like synthetic people of 2026-11-15; the style
+  description is in `docs/avatar-image-catalogue.md`), generated by us with Qwen-Image 2.1, with their
+  packages built, shipped as a downloadable asset pack (not in the app binary). They depict no real
+  person.
 - Upload: any picture of a face. The person is responsible for the likeness of whoever it shows; the
   screen says the picture is sent to the image provider when one is used.
 - Generate: the avatar agent (the workspace's harness, or any chosen one) makes candidates with the image
@@ -390,11 +403,12 @@ Portuguese in the lab.
 **Not at launch**: the layered rig (avatar B), 3D (VRM, NVIDIA heads, MetaHuman), neural talking heads,
 screen and camera sharing from the lab.
 
-**Photo-like pictures are the unvalidated part.** The validated mouth morphs nine **painted** drawings
-whose teeth and tongue blend acceptably; photographic teeth, skin texture and lighting may ghost or look
-uncanny when averaged. If the slice-0 spike fails the owner's look test on photo-like frames, the launch
-falls back to illustrated avatars (presets and uploads converted to the illustration style by the image
-tool), which is the case the lab proved. The estimate does not change; the product claim does.
+**Photo-like pictures are the unvalidated part, and the product no longer asks for them.** The validated
+mouth morphs nine **painted** drawings whose teeth and tongue blend acceptably; photographic teeth, skin
+texture and lighting may ghost or look uncanny when averaged. On 2026-12-15 the owner decided that the
+avatars are hand-drawn illustrations in the style of the Sábio, which is the case the lab proved (the build
+reads the Sábio, `docs/avatar-build.md`). A person's upload of a photograph is still accepted and is the
+unvalidated case; the frame instruction keeps whatever style the picture has.
 
 ### 7. Text chat with the same avatar
 
@@ -477,8 +491,8 @@ unverified.
 
 ## Risks
 
-1. **Photo-like faces** are unvalidated (section 6). Mitigation: slice 0 first, with the owner's look test;
-   fallback to illustrated avatars.
+1. **Photo-like faces** are unvalidated (section 6), and since 2026-12-15 only an upload can be one: the
+   presets and the examples are drawn in the Sábio's style.
 2. **Frame generation quality and cost.** Identity drift and mouth shapes the model refuses (the lab
    needed several seeds). Mitigation: the deterministic `check`, redo loops in the skill, a preset path with
    no generation, and a cost shown before the first build.
@@ -512,7 +526,7 @@ of each slice is included. A slice names its tests.
 
 | # | Slice | Size | Days | Depends on |
 | --- | --- | --- | --- | --- |
-| 0 | **Spike, gate for the whole feature. Not run yet** (the GPU host's driver was not loaded on 2026-11-15). Three photo-like faces through Qwen-Image 2.1 into the 18 frames each, built by hand into the lab's avatar A with the H0 mouth (the regions set by hand, since the lab's build is face-specific), and the owner's look test. Also the software-rasteriser frame cost on a Windows laptop and the Mac, and an ACP-pane brain latency measure, as before. The owner looks and decides. | M | 3 | none |
+| 0 | **Spike. Not run yet** (the GPU host's driver was not loaded on 2026-11-15). It was the gate for the whole feature while the faces were to be photo-like; since decision 3 of "Owner decisions" (2026-12-15) the faces are drawn, the one validated face is a drawing and the build reads it (`docs/avatar-build.md`), so it no longer gates the feature and is a test of the frame tooling on a model's output. Three photo-like faces (since 2026-12-15 the product's faces are drawn, decision 3 of "Owner decisions"; the three faces stay a test of the build) through Qwen-Image 2.1 into the 18 frames each, built by hand into the lab's avatar A with the H0 mouth (the regions set by hand, since the lab's build is face-specific), and the owner's look test. Also the software-rasteriser frame cost on a Windows laptop and the Mac, and an ACP-pane brain latency measure, as before. The owner looks and decides. | M | 3 | none |
 | 1 | Contract 19 and the additive protocol (avatar library, binding with a revision), store migration, engine methods, vectors, generated outputs | M | 3 | 0 |
 | 2 | Workspace as project: folder under the data directory, avatar pane start as chief, persona delivery per harness, per-harness measurement | M | 3 | 1 |
 | 3 | `soyeht-avatar` crate: package format, validator, mouth runtime, driver, aligner (tier 2), vectors `avatar-mouth.json` | L | 5 | 0 |
@@ -586,8 +600,8 @@ Answered on 2026-11-15 (see "Owner decisions"):
 
 Still open. Each one is **assumed until the owner answers**, with the recommendation of this ADR:
 
-1. Is a launch with illustrated avatars acceptable if the photo-like look fails the spike? Assumed: yes
-   (section 6 falls back to illustrated avatars; the estimate does not change).
+1. Is a launch with illustrated avatars acceptable if the photo-like look fails the spike? Answered on
+   2026-12-15: the avatars are illustrated, in the style of the Sábio (see "Owner decisions").
 2. Is half-duplex voice (headphones, a key to interrupt) acceptable on Windows and Linux for 0.1.0?
    Assumed: yes, unless the AEC spike of slice 8 passes.
 3. Is Portuguese local TTS on Windows and Linux required at launch? Assumed: no. It needs a
@@ -595,8 +609,8 @@ Still open. Each one is **assumed until the owner answers**, with the recommenda
 4. Who pays for a build? Assumed: the person, with their own key for a cloud provider (and their own
    computer for a local one). Which providers fill the catalogue's first list is data and is decided in
    slice 9a.
-5. Presets: how many, and in which styles (photo-like, illustrated)? Assumed: 6 to 8, photo-like (section
-   4); illustrated ones only if the look test fails (question 1).
+5. Presets: how many, and in which styles (photo-like, illustrated)? Answered on 2026-12-15: 6 to 8,
+   hand-drawn illustrations in the style of the Sábio (section 4).
 
 ## Consequences
 
@@ -638,7 +652,8 @@ the package hash, the progress event, the ranged read of a ready package) is par
   walked clockwise read the texels of the wrong corners, PR #304).
 - The two resting mouths are not read by the build: format 0.1 has them as parameters, not pictures.
 - Measured on avatar A and the spike's three faces: see "How good is it" in `docs/avatar-build.md`. The
-  owner's look test of the photo-like faces has not been done.
+  owner's look test of the photo-like faces has not been done and no longer gates anything (see
+  "Owner decisions", 2026-12-15).
 - The format stays 0.x: the Swift and the desktop renderers and the build have now all consumed it, but
   the engine's side of a build (part 2) and the phone's fetch have not.
 
@@ -704,3 +719,30 @@ Built, in `apps/shared`, drawn by the same screen on the Mac and the phone:
 
 Not built: editing a cloud provider (remove it and add it again), a native adapter for a provider that does
 not follow the common audio endpoints, and the same screens on Windows and Linux.
+
+## Slice 12: what was built
+
+Built: the package of an avatar on the clients' devices (`docs/contracts/19-avatar.md` section 8), with no
+change to the wire. A client that sees an avatar `ready` that an open workspace has reads its package with
+`avatar.package.read`, checks the listing before reading and each file after, and keeps the package, in one
+step, in `<data>/avatar-faces/<avatarId>/`, where the avatar panes already read a face from. The rules of
+the check are one vector file, `contracts/vectors/avatar-package-fetch.json`, which `soyeht-avatar` (the
+Windows and Linux app) and `SoyehtAvatar` (the Mac, the phone and, through the phone, the watch) pass: at
+most the format's files and sizes, plain paths, no name twice, the listed hash the package's hash, each file the
+size and the SHA-256 it was listed with. The Mac and the phone fetch in `AvatarPackageLibrary`
+(`apps/shared`), the Windows and Linux app in `soyeht_client::avatar_package`; the Rust client learned to
+receive the attachment that comes before an answer (`Rpc::call_download`), which it had ignored. A pane
+that had no picture for the avatar draws the face when it arrives, and draws the new one when the engine
+builds another. The library: `avatar.delete` has its call in the Swift client, which forgets the package and
+the picker's small copy of the picture of an avatar that is deleted, and a client that reads the library
+forgets the packages of avatars it no longer has. The seam for the relay to the watch is
+`AvatarPackageProviding.currentAvatarPackageFolder`: the folder of the package as the phone holds it,
+brought up to date first when the engine can be asked.
+
+Not built: **the export and the import of a package file** that this slice's row lists. It is a stranger's
+file read by the engine: a container to parse (the engine has no archive reader, and the one in the
+workspace belongs to the builder), the library's limits to hold over it and a review of how it is read. It
+is its own change. Not built either: a button that deletes an avatar (the call is there), the fetch of
+packages that no workspace has, and the watch's side of the relay (W2). Not measured: the fetch on a
+device over the tailnet (a package is at most 12 MiB, a request for each 256 KiB); not run: the Windows and Linux
+app's fetch against a real engine on a Linux host.

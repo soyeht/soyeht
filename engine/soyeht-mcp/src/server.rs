@@ -1,6 +1,6 @@
 use crate::{Error, Result, engine::EnginePort, tools::Service};
 use serde_json::{Value, json};
-use soyeht_protocol::{handshake::PANE_BINDING_NOT_CURRENT, ndjson::Decoder};
+use soyeht_protocol::{Role, handshake::PANE_BINDING_NOT_CURRENT, ndjson::Decoder};
 use std::{
     io::{BufRead, Write},
     path::Path,
@@ -12,7 +12,17 @@ const PANE_TOOLS: &str = "These tools act for this agent pane inside its Soyeht 
 To find or message another agent pane of any workspace, use list_agents and message_agent \
 from this server, not from another Soyeht server. A prompt that starts with `[from → you · m:ID]` \
 is a message from another Soyeht pane: answer it with message_agent, targetName set to that \
-name and inReplyTo to the m:ID.";
+name and inReplyTo to the m:ID. If your task or this environment looks broken, say so with \
+report_problem: it needs no task and reaches the person.";
+
+/// What the chief of a workspace is told besides [`PANE_TOOLS`], so it knows the tools that make
+/// it a chief exist and what to call them (contract 23): a model that never reads the tool list
+/// or a skill otherwise says it has no way to open a pane.
+const CHIEF_TOOLS: &str = "You are the chief of this workspace. To get work done by another \
+agent, call open_pane with mode agent (first call list_harnesses; harness takes an id it lists \
+or a name such as codex or claude), or create a task with task_create and dispatch it; to \
+read what an agent answered, use list_agents and message_agent. open_pane is one of your tools: \
+call it, and do not say it is unavailable before you have tried it.";
 
 /// What a harness shows its model about this server when it runs in a terminal pane (ADR 0165).
 const TERMINAL_TOOLS: &str = "These tools act for this Soyeht terminal pane. To find an agent \
@@ -28,8 +38,11 @@ Start the harness in a Soyeht terminal pane to look up and message the other pan
 
 /// What every harness shows its model about this server. The skills part
 /// reaches harnesses that do not load skill folders natively (ADR 0075).
-pub fn instructions(skills: &Path) -> String {
-    with_skills(PANE_TOOLS, skills)
+pub fn instructions(skills: &Path, role: &Role) -> String {
+    match role {
+        Role::Chief => with_skills(&format!("{PANE_TOOLS} {CHIEF_TOOLS}"), skills),
+        _ => with_skills(PANE_TOOLS, skills),
+    }
 }
 
 /// What a harness in a terminal pane is told about this server. It carries no skills part: the
@@ -130,7 +143,9 @@ fn dispatch<P: EnginePort>(
                 .unwrap_or_else(|| json!({}));
             params["name"]
                 .as_str()
-                .ok_or(Error::InvalidArguments("tool name is required"))
+                .ok_or_else(|| {
+                    Error::InvalidArguments("a tool call needs the name of a tool".into())
+                })
                 .and_then(|name| service.call(name, arguments))
         }
         _ => return Some(Ok(failure(id, -32601, "Method not found"))),
@@ -146,20 +161,36 @@ fn dispatch<P: EnginePort>(
             }
         }),
         Err(
-            Error::UnknownTool
-            | Error::ToolForbidden
-            | Error::TaskContextRequired
-            | Error::InvalidArguments(_),
-        ) => failure(id, -32602, "Invalid tool request"),
+            error @ (Error::UnknownTool(_)
+            | Error::ToolForbidden(_)
+            | Error::TaskContextRequired(_)
+            | Error::InvalidArguments(_)),
+        ) => refused(id, &error.to_string()),
         Err(error) => {
             soyeht_platform::log::failure("mcp.request_failed", &error);
-            failure(id, -32603, "Soyeht service unavailable")
+            if method == Some("tools/call") {
+                refused(
+                    id,
+                    &format!(
+                        "The Soyeht engine could not be reached or answered badly ({}): try again; \
+                         if it keeps failing, report it with report_problem or tell the person",
+                        soyeht_platform::log::Failure::failure_kind(&error)
+                    ),
+                )
+            } else {
+                failure(id, -32603, "Soyeht service unavailable")
+            }
         }
     }))
 }
 
 fn valid_id(id: &Value) -> bool {
     id.is_string() || id.is_i64() || id.is_u64()
+}
+
+/// A tool call that failed, as a tool result the model reads (`isError`), with its cause.
+fn refused(id: Value, text: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":text}],"isError":true}})
 }
 
 fn failure(id: Value, code: i64, message: &str) -> Value {
@@ -170,7 +201,6 @@ fn failure(id: Value, code: i64, message: &str) -> Value {
 mod tests {
     use super::*;
     use crate::tools::TaskContext;
-    use soyeht_protocol::Role;
     use std::io::Cursor;
 
     struct FakeEngine {
@@ -261,9 +291,16 @@ mod tests {
 
     #[test]
     fn instructions_point_every_harness_at_the_skills_store() {
-        let text = instructions(Path::new("/data/skills/.agents/skills"));
+        let text = instructions(Path::new("/data/skills/.agents/skills"), &Role::Agent);
         assert!(text.starts_with(PANE_TOOLS));
         assert!(text.contains("/data/skills/.agents/skills/create-skill/SKILL.md"));
+    }
+
+    #[test]
+    fn only_the_chief_is_told_it_can_open_panes() {
+        let skills = Path::new("/data/skills/.agents/skills");
+        assert!(instructions(skills, &Role::Chief).contains("call open_pane"));
+        assert!(!instructions(skills, &Role::Agent).contains("open_pane"));
     }
 
     #[test]
@@ -276,6 +313,27 @@ mod tests {
         let reply: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(reply["id"], 4);
         assert_eq!(reply["result"], json!({}));
+    }
+
+    #[test]
+    fn a_refused_tool_call_is_a_tool_result_with_its_cause() {
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"task_comment\",\"arguments\":{\"text\":\"x\",\"attempt\":9}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"task_dispatch\",\"arguments\":{}}}\n"
+        );
+        let replies = replies(serve_agent(input));
+        for reply in &replies[1..] {
+            assert!(reply.get("error").is_none(), "{reply}");
+            assert_eq!(reply["result"]["isError"], true);
+        }
+        let first = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            first.contains("`task_comment` has no argument `attempt`"),
+            "{first}"
+        );
+        let second = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(second.contains("not offered to this pane"), "{second}");
     }
 
     #[test]

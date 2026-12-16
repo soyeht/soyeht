@@ -55,9 +55,6 @@ pub struct State {
     pub connection: Connection,
     /// The failure line; set only through [`State::report`], so each one is also logged.
     pub(crate) problem: Option<String>,
-    /// A standing note about this client rather than about a request (it draws on a software
-    /// renderer): a connection, which clears `problem`, leaves it. The person dismisses it.
-    pub notice: Option<String>,
     /// What the weights of an arrangement, and the stage, are measured with, by whether the
     /// project panel of an editor is shown; the window sets it.
     sizing: fn(bool) -> crate::layout::Sizing,
@@ -77,8 +74,8 @@ pub struct State {
     pub(crate) loops: HashMap<String, LoopConfig>,
     /// The tasks of every workspace, in the order they arrived.
     pub(crate) tasks: Vec<Task>,
-    /// The detail of each task the person opened.
-    pub(crate) task_details: HashMap<String, TaskShowResult>,
+    /// The detail of each task the person opened, by workspace and task id.
+    pub(crate) task_details: HashMap<(String, String), TaskShowResult>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,
@@ -86,6 +83,8 @@ pub struct State {
     pub(crate) avatars: Avatars,
     /// The avatar screen of a workspace, while it is open.
     pub(crate) avatar_sheet: Option<crate::avatar_settings::Sheet>,
+    /// What the engine says making a face needs: the image providers and the face models.
+    pub(crate) avatar_face: avatar_face::FaceReplica,
     pub(crate) harnesses: Vec<HarnessInfo>,
     /// The engine has answered the request for the harnesses at least once.
     pub(crate) harnesses_loaded: bool,
@@ -130,7 +129,6 @@ impl Default for State {
         Self {
             connection: Connection::Connecting,
             problem: None,
-            notice: None,
             sizing: |_| crate::layout::Sizing::default(),
             hidden_panels: HashSet::new(),
             workspaces: Vec::new(),
@@ -148,6 +146,7 @@ impl Default for State {
             usage: Vec::new(),
             avatars: Avatars::default(),
             avatar_sheet: None,
+            avatar_face: avatar_face::FaceReplica::default(),
             harnesses: Vec::new(),
             harnesses_loaded: false,
             catalogues: HashMap::new(),
@@ -297,6 +296,16 @@ impl State {
         Some(wanted)
     }
 
+    /// The connection ended: a request in flight is lost with it.
+    fn disconnected(&mut self, reason: String) -> Vec<Effect> {
+        self.connection = Connection::Disconnected(reason);
+        self.forget_requests();
+        self.editors.connection_lost();
+        self.trust.connection_lost();
+        self.pairing.connection_lost();
+        Vec::new()
+    }
+
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Connected(snapshot) => {
@@ -304,19 +313,14 @@ impl State {
                 self.problem = None;
                 self.adopt(snapshot)
             }
-            Event::Disconnected(reason) => {
-                self.connection = Connection::Disconnected(reason);
-                // A request in flight is lost with the connection.
-                self.forget_requests();
-                self.editors.connection_lost();
-                self.trust.connection_lost();
-                self.pairing.connection_lost();
-                Vec::new()
-            }
+            Event::Disconnected(reason) => self.disconnected(reason),
             Event::Starting => {
                 self.connection = Connection::Starting;
                 Vec::new()
             }
+            // The reason a machine's route ended is the machine's, shown with its name where the
+            // machines are listed (contract 22, slice F4); this engine's state is the same.
+            Event::RouteEnded(_) | Event::Held(_) => Vec::new(),
             Event::Notification { name, params } => self.notify(name, params),
             Event::Terminal(output) => {
                 self.terminal_output(output);
@@ -370,6 +374,7 @@ impl State {
                 Vec::new()
             }
             Event::Avatars(list) => self.adopt_avatar_list(list),
+            Event::AvatarPackage(report) => self.package_arrived(&report),
             Event::Harnesses(items) => {
                 self.harnesses = items;
                 self.harnesses_loaded = true;
@@ -573,6 +578,9 @@ impl State {
                 Vec::new()
             }
             EventName::AvatarChanged => self.avatar_changed(params)?,
+            EventName::AvatarBuildProgress => self.avatar_build_progress(params)?,
+            EventName::AvatarModelsChanged => self.avatar_models_changed(params)?,
+            EventName::AvatarModelsProgress => self.avatar_models_progress(params)?,
             EventName::ProjectTrustChanged => {
                 let changed = serde_json::from_value::<ProjectTrustChangedEvent>(params)?;
                 self.trust.changed(changed.workspace_ids, changed.trust);
@@ -617,6 +625,7 @@ impl State {
     }
 }
 
+mod avatar_face;
 mod avatar_settings;
 mod avatars;
 mod editor;

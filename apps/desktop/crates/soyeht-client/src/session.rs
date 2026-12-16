@@ -5,7 +5,8 @@ use crate::{
     Error, Result,
     device::Credential,
     event::Event,
-    rpc::{Kind, Rpc},
+    response_attachments::ResponseAttachments,
+    rpc::{Answer, Kind, Rpc},
     snapshot::Snapshot,
     streams::TerminalStreams,
     transport::Link,
@@ -13,10 +14,10 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    AuthChallengeEvent, ClientCapability, EventName, EventsSubscribeParams, HelloParams,
-    PaneClosedEvent, Request, RpcError, StateSnapshotParams, StateSnapshotResult, StreamInfo,
-    WebCommandParams, Welcome, client_policy, frame::Frame, handshake, method,
-    snapshot::SnapshotAssembler,
+    AttachmentRef, AuthChallengeEvent, ClientCapability, EventName, EventsSubscribeParams,
+    HelloParams, PaneClosedEvent, Request, RpcError, StateSnapshotParams, StateSnapshotResult,
+    StreamInfo, WebCommandParams, Welcome, attachment::attachment_header, client_policy,
+    frame::Frame, handshake, method, snapshot::SnapshotAssembler,
 };
 use std::{
     io::Read,
@@ -26,7 +27,7 @@ use std::{
         mpsc,
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The engine must greet within the contract's time, as on the Mac client.
@@ -82,6 +83,7 @@ impl Session {
             cursor: Arc::clone(&cursor),
             events,
             streams: TerminalStreams::default(),
+            attachments: ResponseAttachments::default(),
             host,
         };
         let thread = std::thread::spawn(move || routing.run(reader));
@@ -94,6 +96,12 @@ impl Session {
             challenge,
             accepted,
         })
+    }
+
+    /// The engine id of the greeting: what the engine says it is, which a client checks and never
+    /// keeps anything under (contract 22, section 3).
+    pub fn engine_id(&self) -> &str {
+        &self.challenge.engine_id
     }
 
     /// `hello`, then the full state. Afterwards [`Session::subscribe_events`] starts the feed.
@@ -174,6 +182,8 @@ struct Router {
     cursor: Arc<AtomicU64>,
     events: EventSink,
     streams: TerminalStreams,
+    /// The attachments that come before the answers that name them (`Kind::Download`).
+    attachments: ResponseAttachments,
     host: Option<Arc<Host>>,
 }
 
@@ -209,8 +219,13 @@ impl Router {
                 let output = self.streams.accept(pane_ref, generation, offset, bytes)?;
                 self.emit_terminal(output)
             }
-            // Attachments belong to features this client does not have yet.
-            Frame::Attachment { .. } => Ok(()),
+            // The frames of an answer come before it; one from an engine that is not accepted yet
+            // is not an answer to anything of ours.
+            Frame::Attachment { .. } if !self.accepted.load(Ordering::Acquire) => Ok(()),
+            Frame::Attachment { header, bytes } => {
+                self.attachments.accept(header, &bytes, Instant::now());
+                Ok(())
+            }
         }
     }
 
@@ -244,9 +259,17 @@ impl Router {
 
     /// Runs the engine's `web.command` on a thread of its own: the page may take a while, and
     /// the reader must go on taking what the engine sends. A connection that claimed no host
-    /// role is never asked.
+    /// role is never asked, and one that is, by an engine that is not the local one, is refused
+    /// and nothing is drawn: a remote engine is shown, never obeyed (contract 22, section 7).
     fn web_command(&self, name: &str, id: &Value, message: &Value) {
-        let (Some(host), true) = (&self.host, name == method::WEB_COMMAND) else {
+        if name != method::WEB_COMMAND {
+            return;
+        }
+        let Some(host) = &self.host else {
+            let refusal = Host::refusal("This connection does not host web panes.");
+            if let Err(error) = self.rpc.respond(id, refusal) {
+                soyeht_platform::log::failure("desktop.web_command_refusal_failed", &error);
+            }
             return;
         };
         let (host, rpc, id) = (Arc::clone(host), Arc::clone(&self.rpc), id.clone());
@@ -298,6 +321,11 @@ impl Router {
             return Ok(());
         }
         let result = message.get("result").cloned().unwrap_or(Value::Null);
+        if pending.kind == Kind::Download {
+            let answer = self.download(result);
+            pending.complete_with(answer);
+            return Ok(());
+        }
         if pending.kind == Kind::StreamSubscribe {
             // Frames follow the answer immediately, so the stream is tracked before they do.
             let info = serde_json::from_value::<StreamInfo>(result.clone())?;
@@ -305,6 +333,29 @@ impl Router {
         }
         pending.complete(Ok(result));
         Ok(())
+    }
+
+    /// The answer of a download: its result, and the bytes of the attachment it names in `data`. A
+    /// bad answer fails the call, never the connection.
+    fn download(&mut self, result: Value) -> Result<Answer> {
+        let reference = result
+            .get("data")
+            .cloned()
+            .ok_or(Error::Invalid("the answer names no attachment"))
+            .and_then(|data| Ok(serde_json::from_value::<AttachmentRef>(data)?))?;
+        let id = attachment_header(&reference.attachment_id)?;
+        let declared = reference
+            .bytes
+            .parse::<usize>()
+            .map_err(|_| Error::Invalid("the attachment's size is not a number"))?;
+        let bytes = self
+            .attachments
+            .take(id, declared, Instant::now())
+            .map_err(|missing| Error::Invalid(missing.kind()))?;
+        Ok(Answer {
+            result,
+            attachment: Some(bytes),
+        })
     }
 
     fn notification(&mut self, method: &str, params: Value) -> Result<()> {
@@ -361,3 +412,6 @@ impl Router {
             .map_err(|_| Error::Disconnected)
     }
 }
+
+#[cfg(test)]
+mod tests;

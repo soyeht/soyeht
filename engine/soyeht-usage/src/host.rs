@@ -160,8 +160,9 @@ impl CookieJar {
     }
 }
 
-/// The cookie jars found for a domain. `denied` means a browser's cookie key was refused (the
-/// user declined the keychain prompt), so that browser's cookies could not be read.
+/// The cookie jars found for a domain. `denied` means a browser's cookies could not be read
+/// because something refused it: the person declined the keychain prompt for the browser's
+/// cookie key, or macOS keeps this program out of the browser's data (a launch agent on macOS).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CookieRead {
     pub jars: Vec<CookieJar>,

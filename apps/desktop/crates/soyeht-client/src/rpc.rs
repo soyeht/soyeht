@@ -30,18 +30,35 @@ pub enum Kind {
     Plain,
     /// The result describes a stream the reader must start tracking before more frames arrive.
     StreamSubscribe,
+    /// The result names, in `data`, an attachment whose frames came before it: the reader hands
+    /// the caller its bytes with the result (`avatar.package.read`).
+    Download,
+}
+
+/// What a caller gets back: the result, and the bytes of the attachment of a download.
+pub struct Answer {
+    pub result: Value,
+    pub attachment: Option<Vec<u8>>,
 }
 
 pub struct Pending {
     pub kind: Kind,
-    reply: mpsc::Sender<Result<Value>>,
+    reply: mpsc::Sender<Result<Answer>>,
 }
 
 impl Pending {
     /// Hands the caller its result. False when the caller timed out and left, which is not an
     /// error: nobody is waiting any more.
     pub fn complete(self, result: Result<Value>) -> bool {
-        self.reply.send(result).is_ok()
+        self.complete_with(result.map(|result| Answer {
+            result,
+            attachment: None,
+        }))
+    }
+
+    /// As [`Pending::complete`], for an answer that carries bytes.
+    pub fn complete_with(self, answer: Result<Answer>) -> bool {
+        self.reply.send(answer).is_ok()
     }
 }
 
@@ -97,13 +114,45 @@ impl Rpc {
     /// As [`Rpc::call`], for a request that names attachments: their bytes go first, as binary
     /// frames, with nothing between them and the request.
     pub fn call_with_uploads(&self, request: &Request, uploads: &[Upload]) -> Result<Value> {
+        self.exchange(request, uploads, Kind::Plain)
+            .map(|answer| answer.result)
+    }
+
+    /// As [`Rpc::call`], for a request whose answer carries an attachment (`data`): the result
+    /// and the bytes.
+    pub fn call_download(&self, request: &Request) -> Result<(Value, Vec<u8>)> {
+        let answer = self.exchange(request, &[], Kind::Download)?;
+        let bytes = answer
+            .attachment
+            .ok_or(Error::Invalid("the answer has no attachment"))?;
+        Ok((answer.result, bytes))
+    }
+
+    /// As [`Rpc::call`], waiting `deadline` for the answer instead of the usual time: the probe of a
+    /// route after the system woke (contract 22, section 8).
+    pub fn call_within(&self, request: &Request, deadline: Duration) -> Result<Value> {
+        self.exchange_within(request, &[], Kind::Plain, deadline)
+            .map(|answer| answer.result)
+    }
+
+    fn exchange(&self, request: &Request, uploads: &[Upload], plain: Kind) -> Result<Answer> {
+        self.exchange_within(request, uploads, plain, REQUEST_TIMEOUT)
+    }
+
+    fn exchange_within(
+        &self,
+        request: &Request,
+        uploads: &[Upload],
+        plain: Kind,
+        deadline: Duration,
+    ) -> Result<Answer> {
         let mut frames = Vec::new();
         for upload in uploads {
             frames.extend(attachment_frames(&upload.reference, &upload.bytes)?);
         }
         let kind = match request {
             Request::PaneStreamSubscribe(_) => Kind::StreamSubscribe,
-            _ => Kind::Plain,
+            _ => plain,
         };
         let (method, message, id) = self.envelope(request)?;
         let (reply, answer) = mpsc::channel();
@@ -112,7 +161,7 @@ impl Rpc {
             self.lock_pending().remove(&id);
             return Err(error);
         }
-        match answer.recv_timeout(REQUEST_TIMEOUT) {
+        match answer.recv_timeout(deadline) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.lock_pending().remove(&id);

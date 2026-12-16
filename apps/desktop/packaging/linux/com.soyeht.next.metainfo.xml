@@ -18,6 +18,9 @@
       An engine and a terminal supervisor run in the background so that your terminals and
       agents keep running when you close the window.
     </p>
+    <p>
+      What the voice of an avatar does with the microphone is in PRIVACY-VOICE.txt, in the documentation folder.
+    </p>
   </description>
   <developer id="com.soyeht">
     <name>Soyeht</name>

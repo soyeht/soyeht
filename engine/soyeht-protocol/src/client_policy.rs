@@ -31,6 +31,7 @@ pub const CAPS_FILE_LINKS: usize = 128;
 pub const CAPS_WEB_LINKS: usize = 128;
 pub const CAPS_MODEL_PAGES: usize = 32;
 pub const CAPS_TICKER_HISTORY: usize = 3;
+pub const CAPS_INBOX_SUMMARY_CHARS: usize = 120;
 pub const CAPS_HELD_MESSAGES: usize = 300;
 pub const CAPS_OFFSCREEN_MESSAGES: usize = 50;
 pub const CAPS_FOLLOWED_READ_TRIES: usize = 3;
@@ -38,6 +39,7 @@ pub const CAPS_DIAGNOSTICS_REPORT_BYTES: usize = 4194304;
 pub const CAPS_INCOMING_QUEUE_BYTES: usize = 33554432;
 pub const CAPS_REQUEST_WINDOWS: usize = 2;
 pub const CAPS_REQUESTS_IN_FLIGHT: usize = 2;
+pub const CAPS_REQUESTS_QUEUED: usize = 128;
 pub const CAPS_SERVICE_REPORT_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_PREAMBLE_BYTES: usize = 65536;
 pub const CAPS_BRIDGE_STDERR_BYTES: usize = 16384;
@@ -128,6 +130,35 @@ pub const PROJECT_TRUST_RESTRICT: &str = "Keep restricted";
 pub const PROJECT_TRUST_RESTRICTED_NOTE: &str =
     "This folder is restricted: language servers run with code execution off, or do not start.";
 pub const PROJECT_TRUST_FAILED: &str = "Soyeht could not save this choice.";
+pub const PROJECT_TRUST_STATE_TRUSTED: &str = "Trusted";
+pub const PROJECT_TRUST_STATE_RESTRICTED: &str = "Restricted";
+pub const PROJECT_TRUST_TRUSTED_NOTE: &str =
+    "This folder is trusted: language servers may run its build files.";
+pub const PROJECT_TRUST_CHIP_HELP: &str = "Click to review whether this folder is trusted.";
+pub const PERMISSION_CHIP_HELP: &str =
+    "Permission mode: how much the agent may do without asking. Click to change it.";
+pub const PERMISSION_FULL_ACCESS_NOTE: &str =
+    "Full access: the agent runs every action without asking.";
+pub const PRIVACY_TITLE: &str = "Privacy";
+pub const PRIVACY_NO_TELEMETRY: &str =
+    "Soyeht sends no telemetry. It has no account, no analytics and no advertising.";
+pub const PRIVACY_LOCAL: &str = "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too.";
+pub const PRIVACY_LISTENING: &str = "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet.";
+pub const PRIVACY_NETWORK_HEADING: &str = "What uses the network";
+pub const PRIVACY_NETWORK_UPDATES: &str = "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences.";
+pub const PRIVACY_NETWORK_MODELS: &str = "Models: voice, dictation and avatar face models are downloaded only after you ask for them, with an Install button or, for the face models, soyeht avatar models install.";
+pub const PRIVACY_NETWORK_USAGE: &str = "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead.";
+pub const PRIVACY_NETWORK_ADAPTERS: &str = "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button.";
+pub const PRIVACY_NETWORK_SPEECH: &str = "Apple speech: on the Mac, iPhone and iPad, dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers.";
+pub const PRIVACY_NETWORK_SPEECH_DESKTOP: &str = "Voice: on Windows and Linux, what you say is turned into words on this computer by the Whisper model you installed, or by a cloud provider you add yourself. Dictation is not available there.";
+pub const PRIVACY_NETWORK_AGENTS: &str = "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it.";
+pub const PRIVACY_NETWORK_PROVIDERS: &str = "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in.";
+pub const PRIVACY_NETWORK_WEB: &str = "Web panes load the pages you open.";
+pub const PRIVACY_CRASHES: &str = "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue.";
+pub const PRIVACY_LICENCE: &str = "Soyeht is open source under the Apache License 2.0.";
+pub const PRIVACY_PLATFORMS: &str = "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht.";
+pub const PRIVACY_POLICY_POINTER: &str =
+    "The full policy is PRIVACY.md in github.com/soyeht/soyeht.";
 pub const UPDATE_SOYEHT: &str =
     "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one.";
 pub const PAIRING_CODE_TITLE: &str = "Type this code on your computer";
@@ -167,6 +198,11 @@ pub const MACHINE_REMOVE_STILL_LISTED: &str =
     "This computer stays in that machine's list of devices until it is revoked there.";
 pub const MACHINE_REMOVE_WAITS_A_DAY: &str =
     "After you remove it, this computer cannot pair with that machine again for 24 hours.";
+pub const DEVICE_KIND_PHONE: &str = "phone";
+pub const DEVICE_KIND_TABLET: &str = "tablet";
+pub const DEVICE_KIND_COMPUTER: &str = "computer";
+pub const PAIRING_FULL_CONTROL: &str =
+    "This device will be able to do everything you can do at this computer.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";
 pub const CLIENT_NAME_IPHONE: &str = "iphone";
@@ -184,6 +220,11 @@ pub const USAGE_RING_UNAVAILABLE_OPACITY: f64 = 0.46;
 pub const USAGE_WINDOW_WEEKLY_KEYWORD: &str = "week";
 pub const CRASH_REPORTS_FOLDER: &str = "crashes";
 pub const CRASH_REPORTS_INCOMING_PREFIX: &str = "incoming-";
+pub const RESPONSE_ATTACHMENTS_TRANSFERS: u64 = 4;
+pub const RESPONSE_ATTACHMENTS_BYTES: usize = 4194304;
+pub const RESPONSE_ATTACHMENTS_AGE_MS: u64 = 30000;
+pub const PACKAGE_FETCH_ATTEMPTS: u64 = 4;
+pub const PACKAGE_FETCH_RETRY_BASE_MS: u64 = 2000;
 pub const EDITOR_PREFETCH_LINES: u32 = 160;
 pub const EDITOR_PAGE_LEAD_DIVISOR: u32 = 4;
 pub const EDITOR_TAB_WIDTH: u32 = 4;
@@ -249,6 +290,7 @@ pub const WATCH_ID_CHARS: u64 = 128;
 pub const WATCH_SESSION_CHARS: u64 = 64;
 pub const WATCH_CODECS_MAX: u64 = 8;
 pub const WATCH_CODEC_CHARS: u64 = 16;
+pub const WATCH_TIMING_KIND_CHARS: u64 = 16;
 pub const WATCH_MESSAGE_BYTES: usize = 49152;
 pub const WATCH_SPEECH_CHUNK_BYTES: usize = 32768;
 pub const WATCH_SPEECH_BYTES: usize = 786432;
@@ -273,12 +315,17 @@ pub const WATCH_PROMPTS_REMEMBERED: u64 = 16;
 pub const WATCH_FACE_FILES_MAX: u64 = 65;
 pub const WATCH_FACE_BYTES: usize = 9437184;
 pub const WATCH_FACE_PATH_BYTES: usize = 96;
+pub const WATCH_FACE_MAX_SIDE: u64 = 256;
+pub const WATCH_FACE_IDLE_MS: u64 = 66;
+pub const WATCH_FACE_SPEAKING_MS: u64 = 33;
+pub const WATCH_FACE_HEIGHT_SHARE: f64 = 0.6;
 pub const REMOTE_SSH_CONNECT_SECONDS: u64 = 10;
 pub const REMOTE_SSH_ALIVE_SECONDS: u64 = 15;
 pub const REMOTE_SSH_ALIVE_MISSES: u64 = 4;
 pub const REMOTE_BRIDGE_GREETING: &str = "soyeht-connect 1";
 pub const REMOTE_BRIDGE_COMMAND: &str =
     "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'";
+pub const PERMISSION_FULL_ACCESS_KIND: &str = "full_access";
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -333,6 +380,86 @@ impl PaneState {
             Self::Recovering => StateDot::Secondary,
             Self::Dead => StateDot::Muted,
             Self::Unknown => StateDot::Muted,
+        }
+    }
+}
+
+/// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the
+/// Mac, Control and Shift elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneShortcut {
+    SplitRight,
+    SplitDown,
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
+    NextPane,
+    PreviousPane,
+    NewPane,
+    ClosePane,
+}
+
+impl PaneShortcut {
+    /// Every shortcut, in the order a menu lists them.
+    pub const ALL: [Self; 10] = [
+        Self::SplitRight,
+        Self::SplitDown,
+        Self::FocusLeft,
+        Self::FocusRight,
+        Self::FocusUp,
+        Self::FocusDown,
+        Self::NextPane,
+        Self::PreviousPane,
+        Self::NewPane,
+        Self::ClosePane,
+    ];
+
+    /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::SplitRight => "\\",
+            Self::SplitDown => "-",
+            Self::FocusLeft => "left",
+            Self::FocusRight => "right",
+            Self::FocusUp => "up",
+            Self::FocusDown => "down",
+            Self::NextPane => "]",
+            Self::PreviousPane => "[",
+            Self::NewPane => "n",
+            Self::ClosePane => "w",
+        }
+    }
+
+    /// The character the key types with Shift held (the key itself when Shift changes nothing).
+    pub fn typed(&self) -> &'static str {
+        match self {
+            Self::SplitRight => "|",
+            Self::SplitDown => "_",
+            Self::FocusLeft => "left",
+            Self::FocusRight => "right",
+            Self::FocusUp => "up",
+            Self::FocusDown => "down",
+            Self::NextPane => "}",
+            Self::PreviousPane => "{",
+            Self::NewPane => "n",
+            Self::ClosePane => "w",
+        }
+    }
+
+    /// The key as a menu names it: `|`, `-`, `Left`, `N`.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::SplitRight => "|",
+            Self::SplitDown => "-",
+            Self::FocusLeft => "Left",
+            Self::FocusRight => "Right",
+            Self::FocusUp => "Up",
+            Self::FocusDown => "Down",
+            Self::NextPane => "]",
+            Self::PreviousPane => "[",
+            Self::NewPane => "N",
+            Self::ClosePane => "W",
         }
     }
 }
@@ -394,6 +521,7 @@ impl UsageProvider {
             Self::Codex => "Codex",
             Self::Cursor => "Cursor",
             Self::Opencode => "OpenCode",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -406,6 +534,7 @@ impl UsageProvider {
             ("codex", Self::Codex),
             ("cursor", Self::Cursor),
             ("opencode", Self::Opencode),
+            ("antigravity", Self::Antigravity),
         ]
         .into_iter()
         .find(|(fragment, _)| id.contains(fragment))

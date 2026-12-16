@@ -216,7 +216,7 @@ struct AvatarPackageValidator {
   }
 
   /// `to_ascii_lowercase`: only the ASCII letters change.
-  private static func asciiLowercased(_ s: String) -> String {
+  static func asciiLowercased(_ s: String) -> String {
     String(decoding: s.utf8.map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
   }
 

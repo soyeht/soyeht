@@ -13,7 +13,7 @@ use soyeht_protocol::{
 use soyeht_store::database::{Change, Result as StoreResult};
 use uuid::Uuid;
 
-pub(crate) const RETRY_DELAY_MS: i64 = 30_000;
+pub(crate) const RETRY_DELAY_MS: i64 = limits::TASK_EXTERNAL_RETRY_DELAY_SEC as i64 * 1000;
 
 #[derive(Debug, PartialEq)]
 enum BlockingAction {
@@ -104,7 +104,7 @@ fn external_action(task: &Task, owner_alive: bool) -> Result<BlockingAction> {
     )?;
     let count = blocking.retry_count.unwrap_or(0);
     let mut updated = task.clone();
-    if owner_alive && count < 2 {
+    if owner_alive && count < limits::TASK_EXTERNAL_RETRIES as u32 {
         let value = errors::invariant(
             updated.blocking.as_mut(),
             "Scheduled task lost its blocking value",

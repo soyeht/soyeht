@@ -3160,6 +3160,56 @@
       },
       "required": ["promptId", "queued"], "additionalProperties": true
     },
+    "AgentProblemKind": {
+      "type": "string",
+      "enum": ["tool_failed", "limit_reached", "instruction_unclear", "environment_broken", "other"]
+    },
+    "AgentReportProblemParams": {
+      "type": "object",
+      "properties": {
+        "kind": { "$ref": "#/$defs/AgentProblemKind" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 60000 },
+        "idempotencyKey": { "$ref": "#/$defs/Id" }
+      },
+      "required": ["kind", "text", "idempotencyKey"],
+      "additionalProperties": true
+    },
+    "AgentReportProblemResult": {
+      "type": "object",
+      "properties": {
+        "attentionId": { "$ref": "#/$defs/Id" },
+        "message": { "type": "string" }
+      },
+      "required": ["attentionId", "message"], "additionalProperties": true
+    },
+    "ChiefPaneMode": {
+      "type": "string",
+      "enum": ["agent", "terminal", "editor"],
+      "description": "The kinds of pane a chief opens with `agent.pane.open`. A web pane is `web.open`'s (the same call, with the page rules of the web family)."
+    },
+    "AgentPaneOpenParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "$ref": "#/$defs/Id", "description": "The chief's own workspace, which is where the pane opens whether this is given or not; any other id is `forbidden_role`." },
+        "mode": { "$ref": "#/$defs/ChiefPaneMode" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "harness": { "$ref": "#/$defs/Id", "description": "Required for an agent pane: any harness `harness.list` shows with setupState ready, whether or not an agent of it runs; any other is refused with harness_unavailable. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role." },
+        "model": { "type": "string" },
+        "effort": { "type": "string" },
+        "permissionMode": { "$ref": "#/$defs/Id", "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision): a mode the engine can rank is refused above it at the request, and the pane is held to it when its session opens." },
+        "path": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "An editor pane only (required): a file of the workspace." },
+        "idempotencyKey": { "$ref": "#/$defs/Id" }
+      },
+      "required": ["mode", "idempotencyKey"],
+      "additionalProperties": true
+    },
+    "AgentPaneOpenResult": {
+      "type": "object",
+      "properties": {
+        "paneId": { "$ref": "#/$defs/Id" }
+      },
+      "required": ["paneId"], "additionalProperties": true
+    },
     "PermissionOption": {
       "type": "object",
       "properties": {
@@ -5538,7 +5588,8 @@
           "$ref": "#/$defs/Id"
         },
         "reason": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4096
         },
         "recovery": {
           "$ref": "#/$defs/SessionRecovery"
@@ -8278,7 +8329,8 @@
         "claude",
         "codex",
         "cursor",
-        "opencode"
+        "opencode",
+        "antigravity"
       ]
     },
     "UsageState": {
@@ -8319,6 +8371,7 @@
         "codex_access_token",
         "cursor_current_period",
         "cursor_app_login",
+        "cursor_cli_login",
         "cursor_browser_cookies",
         "opencode_go_allowance",
         "opencode_zai_plan",
@@ -13389,7 +13442,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`, `out_not_empty`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `unsupported`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`. Present only in the state `failed`."
+          "description": "Why the last build failed, a stable kind and never a message. The kinds are: `missing_frame`, `frame_size`, `no_face`, `face_too_small`, `face_too_large`, `lips_outside`, `face_near_edge`, `out_not_empty`, `model_missing`, `model_checksum`, `model_download`, `package`, `picture`, `runtime`, `unsupported`, `io`, `build_program_missing`, `build_failed`, `timed_out`, `interrupted`, `provider_unknown`, `provider_settings`, `provider_key`, `provider_unreachable`, `provider_failed`, `picture_size`. Present only in the state `failed`."
         },
         "packageHash": {
           "type": "string",
@@ -13738,6 +13791,196 @@
       ],
       "additionalProperties": true
     },
+    "AvatarImageProvider": {
+      "type": "object",
+      "description": "One image provider of the catalogue that edits an avatar's picture into its frames (ADR 0166, contract 19 section 11): where it runs, what it receives, its license, and whether the engine holds a key for it. The key itself is never part of it.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of the catalogue entry; what `avatar.frames.generate` calls `providerId`."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "The name the person knows it by."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "What it does and where the picture goes, in a sentence or two, for the screen to show before the first use."
+        },
+        "locality": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "`local` (a computer of the person's own) or `cloud` (someone else's computer). A word this client does not know reads as cloud."
+        },
+        "sends": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "description": "What the provider receives: `picture`, `text`, or both. Empty when nothing leaves the person's computers."
+        },
+        "license": {
+          "$ref": "#/$defs/AvatarImageLicense"
+        },
+        "needsKey": {
+          "type": "boolean",
+          "description": "Whether the provider is used with the person's own key."
+        },
+        "keySet": {
+          "type": "boolean",
+          "description": "Whether the engine holds a key for this provider at any address. Only whether: never the key, or anything made from it."
+        },
+        "keyHosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "description": "The addresses (host and port) the engine holds a key for, sorted. A key belongs to one provider and one address, so a screen that lets the person change the address says whether this address has one."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The address the entry starts with; absent when the person gives it."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The model the entry starts with; absent when the person names it or the protocol takes none."
+        },
+        "takesModel": {
+          "type": "boolean",
+          "description": "Whether the protocol carries a model name. A model sent to a provider that takes none is refused."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "summary",
+        "locality",
+        "sends",
+        "license",
+        "needsKey",
+        "keySet",
+        "keyHosts",
+        "takesModel"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarImageLicense": {
+      "type": "object",
+      "description": "The license of an image provider's model or service, as data for the screen that names it before the first use. Nothing enforces it.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "commercialUse": {
+          "type": "boolean",
+          "description": "False for research-only terms; absent when the terms are not known."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarProvidersParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "AvatarProvidersResult": {
+      "type": "object",
+      "properties": {
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvatarImageProvider"
+          },
+          "description": "Every provider of the catalogue, in the order a screen lists them."
+        }
+      },
+      "required": [
+        "providers"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarProviderKeySetParams": {
+      "type": "object",
+      "description": "Gives the engine the person's own key for an image provider (contract 19 section 11). It carries no `idempotencyKey`: a receipt would hold the call, and the key must be kept in one place only. Setting the same key again is the same call.",
+      "properties": {
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of a catalogue entry that takes a key."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The address the key is for, when the person gives one instead of the entry's own. A key is stored with its address and is found only by a call to that address."
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "The key: printable characters with no space, quote or backslash. Never echoed back, logged or stored anywhere but the engine's vault."
+        }
+      },
+      "required": [
+        "providerId",
+        "key"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarProviderKeyClearParams": {
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of a catalogue entry."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The address whose key goes. Absent: the keys of every address of the provider go."
+        }
+      },
+      "required": [
+        "providerId"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarProviderKeyResult": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/AvatarImageProvider"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": true
+    },
     "AvatarBuildParams": {
       "type": "object",
       "properties": {
@@ -13855,7 +14098,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 32,
-          "description": "What the build is doing: `source`, `frame`, `landmarks`, `mesh` or `package`."
+          "description": "What the job is doing: `generate` (one picture of the frames made, `avatar.frames.generate`), `remake:` and a frame id (that frame made again after the build refused it: `done` is the attempt, `total` the most attempts), then `source`, `frame`, `landmarks`, `mesh` or `package` (the build)."
         },
         "done": {
           "type": "integer",
@@ -13868,6 +14111,135 @@
       },
       "required": [
         "avatarId",
+        "stage",
+        "done",
+        "total"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarModel": {
+      "type": "object",
+      "description": "One thing an avatar's build needs on the engine's computer (ADR 0166 slice 9b, contract 19 section 9): the ONNX Runtime or a face model.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "`onnxruntime`, `face-detector` or `face-landmarker`."
+        },
+        "bytes": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "installed": {
+          "type": "boolean",
+          "description": "Whether it is installed and is the pinned file."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Why it cannot be installed on this system, a stable kind (`unsupported`: no ONNX Runtime is pinned for it). Absent when it can."
+        }
+      },
+      "required": [
+        "id",
+        "installed"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarModelsStatus": {
+      "type": "object",
+      "description": "The face models of the engine's computer, and whether they are being installed (contract 19 section 9).",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvatarModel"
+          }
+        },
+        "installing": {
+          "type": "boolean",
+          "description": "An install is running. It is only ever one that is running: an engine that stops forgets it."
+        },
+        "failure": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Why the last install failed, a stable kind and never a message: `model_checksum`, `model_download`, `unsupported`, `io`, `build_program_missing`, `build_failed` or `timed_out`. Absent while installing and after a success."
+        }
+      },
+      "required": [
+        "models",
+        "installing"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarModelsStatusParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "AvatarModelsInstallParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "AvatarFramesGenerateParams": {
+      "type": "object",
+      "properties": {
+        "avatarId": {
+          "$ref": "#/$defs/Id"
+        },
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of the image provider of the catalogue that edits the picture (`soyeht avatar providers`)."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The address of the provider, when the person gives one instead of the catalogue's own."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The model of the provider, when the person gives one instead of the catalogue's own."
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "avatarId",
+        "providerId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "AvatarModelsProgressEvent": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "The `id` of the one being fetched."
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
         "stage",
         "done",
         "total"
@@ -14287,6 +14659,16 @@
       "result": { "$ref": "#/$defs/AgentMessageResult" },
       "mutation": true,
       "x-paneRoute": "targetPaneId"
+    },
+    "agent.report_problem": {
+      "params": { "$ref": "#/$defs/AgentReportProblemParams" },
+      "result": { "$ref": "#/$defs/AgentReportProblemResult" },
+      "mutation": true
+    },
+    "agent.pane.open": {
+      "params": { "$ref": "#/$defs/AgentPaneOpenParams" },
+      "result": { "$ref": "#/$defs/AgentPaneOpenResult" },
+      "mutation": true
     },
     "pane.queue.list": {
       "params": {
@@ -15360,6 +15742,33 @@
       },
       "mutation": true
     },
+    "avatar.providers": {
+      "params": {
+        "$ref": "#/$defs/AvatarProvidersParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarProvidersResult"
+      },
+      "mutation": false
+    },
+    "avatar.provider.key.set": {
+      "params": {
+        "$ref": "#/$defs/AvatarProviderKeySetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarProviderKeyResult"
+      },
+      "mutation": false
+    },
+    "avatar.provider.key.clear": {
+      "params": {
+        "$ref": "#/$defs/AvatarProviderKeyClearParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarProviderKeyResult"
+      },
+      "mutation": false
+    },
     "avatar.package.read": {
       "params": {
         "$ref": "#/$defs/AvatarPackageReadParams"
@@ -15368,6 +15777,33 @@
         "$ref": "#/$defs/AvatarPackageReadResult"
       },
       "mutation": false
+    },
+    "avatar.models.status": {
+      "params": {
+        "$ref": "#/$defs/AvatarModelsStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarModelsStatus"
+      },
+      "mutation": false
+    },
+    "avatar.models.install": {
+      "params": {
+        "$ref": "#/$defs/AvatarModelsInstallParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarModelsStatus"
+      },
+      "mutation": false
+    },
+    "avatar.frames.generate": {
+      "params": {
+        "$ref": "#/$defs/AvatarFramesGenerateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AvatarBuildResult"
+      },
+      "mutation": true
     }
   },
   "x-events": {
@@ -15844,6 +16280,18 @@
         "$ref": "#/$defs/AvatarBuildProgressEvent"
       },
       "durable": false
+    },
+    "avatar.models.changed": {
+      "params": {
+        "$ref": "#/$defs/AvatarModelsStatus"
+      },
+      "durable": false
+    },
+    "avatar.models.progress": {
+      "params": {
+        "$ref": "#/$defs/AvatarModelsProgressEvent"
+      },
+      "durable": false
     }
   },
   "x-framing": {
@@ -15912,9 +16360,18 @@
     "avatarSettingChars": "The longest model or effort name (in characters) of a binding.",
     "avatarCatalogueIdChars": "The longest image provider or image model catalogue id (in characters) of an avatar.",
     "avatarKindChars": "The longest `Avatar.kind` (in characters).",
-    "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` event; the engine drops a step with a longer one.",
+    "avatarBuildStageChars": "The longest stage name (in characters) of an `avatar.build.progress` or `avatar.models.progress` event, and the longest `id` of an `AvatarModel`; the engine drops a step with a longer one.",
+    "avatarFailureKindChars": "The longest failure kind (in characters) of a build or an install, and the longest `reason` of an `AvatarModel`: a stable word, never a message.",
+    "avatarImageTextChars": "The longest name, summary, license name or key address (in characters) of an `AvatarImageProvider`.",
+    "avatarImageEndpointChars": "The longest provider address (in characters) of `avatar.provider.key.set`, `avatar.provider.key.clear` and an `AvatarImageProvider`.",
+    "avatarImageKeyChars": "The longest image provider key (in characters) `avatar.provider.key.set` takes; a longer one is `invalid_params`. A real key is a hundred characters or so.",
     "projectNameChars": "The longest project name (in characters) of `project.folder.create`.",
-    "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it."
+    "projectFolderNameChars": "The longest folder name (in characters) `project.folder.create` makes from a project name: the name is cut there. A number that tells two folders of one name apart follows it.",
+    "taskExternalRetries": "How many times the engine prompts the executor to retry a task blocked as `external_error`, after the delay, before the block becomes `missing_information` for the person.",
+    "taskExternalRetryDelaySec": "How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.",
+    "taskFeedbackDeliveries": "How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.",
+    "attentionMessageBytes": "The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.",
+    "chiefOpenPanesCeiling": "The number of open panes a workspace holds at or above which `agent.pane.open` is refused: a chief fills a workspace no further. A person's `pane.create` has no such limit."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -16047,8 +16504,17 @@
     "avatarCatalogueIdChars": 128,
     "avatarKindChars": 32,
     "avatarBuildStageChars": 32,
+    "avatarFailureKindChars": 64,
+    "avatarImageTextChars": 1024,
+    "avatarImageEndpointChars": 2048,
+    "avatarImageKeyChars": 1000,
     "projectNameChars": 128,
-    "projectFolderNameChars": 48
+    "projectFolderNameChars": 48,
+    "taskExternalRetries": 2,
+    "taskExternalRetryDelaySec": 30,
+    "taskFeedbackDeliveries": 3,
+    "attentionMessageBytes": 1024,
+    "chiefOpenPanesCeiling": 16
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -16093,6 +16559,19 @@
       "$ref": "#/$defs/ErrorEnvelope"
     }
   ],
+  "x-avatarBuild": {
+    "states": ["none", "building", "ready", "failed"],
+    "programFailures": ["missing_frame", "frame_size", "no_face", "face_too_small", "face_too_large", "lips_outside", "face_near_edge", "out_not_empty", "model_missing", "model_checksum", "model_download", "package", "picture", "runtime", "unsupported", "io"],
+    "engineFailures": ["build_program_missing", "build_failed", "timed_out", "interrupted"],
+    "frameFailures": [
+      "provider_unknown",
+      "provider_settings",
+      "provider_key",
+      "provider_unreachable",
+      "provider_failed",
+      "picture_size"
+    ]
+  },
   "x-errorCodes": {
     "not_found": -32000,
     "invalid_params": -32001,
@@ -16182,6 +16661,7 @@
       "webLinks": 128,
       "modelPages": 32,
       "tickerHistory": 3,
+      "inboxSummaryChars": 120,
       "heldMessages": 300,
       "offscreenMessages": 50,
       "followedReadTries": 3,
@@ -16189,6 +16669,7 @@
       "incomingQueueBytes": 33554432,
       "requestWindows": 2,
       "requestsInFlight": 2,
+      "requestsQueued": 128,
       "serviceReportBytes": 65536,
       "bridgePreambleBytes": 65536,
       "bridgeStderrBytes": 16384
@@ -16219,6 +16700,15 @@
     "crashReports": {
       "folder": "crashes",
       "incomingPrefix": "incoming-"
+    },
+    "responseAttachments": {
+      "transfers": 4,
+      "bytes": 4194304,
+      "ageMs": 30000
+    },
+    "packageFetch": {
+      "attempts": 4,
+      "retryBaseMs": 2000
     },
     "editor": {
       "prefetchLines": 160,
@@ -16286,6 +16776,7 @@
       "sessionChars": 64,
       "codecsMax": 8,
       "codecChars": 16,
+      "timingKindChars": 16,
       "messageBytes": 49152,
       "speechChunkBytes": 32768,
       "speechBytes": 786432,
@@ -16309,7 +16800,11 @@
       "promptsRemembered": 16,
       "faceFilesMax": 65,
       "faceBytes": 9437184,
-      "facePathBytes": 96
+      "facePathBytes": 96,
+      "faceMaxSide": 256,
+      "faceIdleMs": 66,
+      "faceSpeakingMs": 33,
+      "faceHeightShare": 0.6
     },
     "clientName": {
       "mac": "mac",
@@ -16327,6 +16822,9 @@
       "sshAliveMisses": 4,
       "bridgeGreeting": "soyeht-connect 1",
       "bridgeCommand": "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+    },
+    "permission": {
+      "fullAccessKind": "full_access"
     },
     "texts": {
       "harnessSwitchTitle": "Switch agent",
@@ -16395,6 +16893,30 @@
       "projectTrustRestrict": "Keep restricted",
       "projectTrustRestrictedNote": "This folder is restricted: language servers run with code execution off, or do not start.",
       "projectTrustFailed": "Soyeht could not save this choice.",
+      "projectTrustStateTrusted": "Trusted",
+      "projectTrustStateRestricted": "Restricted",
+      "projectTrustTrustedNote": "This folder is trusted: language servers may run its build files.",
+      "projectTrustChipHelp": "Click to review whether this folder is trusted.",
+      "permissionChipHelp": "Permission mode: how much the agent may do without asking. Click to change it.",
+      "permissionFullAccessNote": "Full access: the agent runs every action without asking.",
+      "privacyTitle": "Privacy",
+      "privacyNoTelemetry": "Soyeht sends no telemetry. It has no account, no analytics and no advertising.",
+      "privacyLocal": "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too.",
+      "privacyListening": "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet.",
+      "privacyNetworkHeading": "What uses the network",
+      "privacyNetworkUpdates": "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences.",
+      "privacyNetworkModels": "Models: voice, dictation and avatar face models are downloaded only after you ask for them, with an Install button or, for the face models, soyeht avatar models install.",
+      "privacyNetworkUsage": "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead.",
+      "privacyNetworkAdapters": "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button.",
+      "privacyNetworkSpeech": "Apple speech: on the Mac, iPhone and iPad, dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers.",
+      "privacyNetworkSpeechDesktop": "Voice: on Windows and Linux, what you say is turned into words on this computer by the Whisper model you installed, or by a cloud provider you add yourself. Dictation is not available there.",
+      "privacyNetworkAgents": "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it.",
+      "privacyNetworkProviders": "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in.",
+      "privacyNetworkWeb": "Web panes load the pages you open.",
+      "privacyCrashes": "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue.",
+      "privacyLicence": "Soyeht is open source under the Apache License 2.0.",
+      "privacyPlatforms": "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht.",
+      "privacyPolicyPointer": "The full policy is PRIVACY.md in github.com/soyeht/soyeht.",
       "updateSoyeht": "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one.",
       "pairingCodeTitle": "Type this code on your computer",
       "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
@@ -16425,7 +16947,11 @@
       "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
       "machineLocalAddress": "This address is on that machine, not on this computer.",
       "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
-      "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours."
+      "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
+      "deviceKindPhone": "phone",
+      "deviceKindTablet": "tablet",
+      "deviceKindComputer": "computer",
+      "pairingFullControl": "This device will be able to do everything you can do at this computer."
     },
     "inlineImageTypes": ["image/png", "image/jpeg", "image/gif", "image/webp"],
     "paneStates": {
@@ -16443,13 +16969,15 @@
       "claude": "Claude",
       "codex": "Codex",
       "cursor": "Cursor",
-      "opencode": "OpenCode"
+      "opencode": "OpenCode",
+      "antigravity": "Antigravity"
     },
     "usageHarnesses": {
       "claude": "claude",
       "codex": "codex",
       "cursor": "cursor",
-      "opencode": "opencode"
+      "opencode": "opencode",
+      "antigravity": "antigravity"
     },
     "configRoles": {
       "model": { "category": "model" },
@@ -16475,6 +17003,18 @@
       "punctuation": "ink",
       "constant": "warning",
       "variable": "ink"
+    },
+    "paneShortcuts": {
+      "splitRight": { "key": "\\", "typed": "|", "label": "|" },
+      "splitDown": { "key": "-", "typed": "_", "label": "-" },
+      "focusLeft": { "key": "left", "label": "Left" },
+      "focusRight": { "key": "right", "label": "Right" },
+      "focusUp": { "key": "up", "label": "Up" },
+      "focusDown": { "key": "down", "label": "Down" },
+      "nextPane": { "key": "]", "typed": "}", "label": "]" },
+      "previousPane": { "key": "[", "typed": "{", "label": "[" },
+      "newPane": { "key": "n", "label": "N" },
+      "closePane": { "key": "w", "label": "W" }
     }
   },
   "x-readiness": {
@@ -16581,6 +17121,15 @@
           "debian": "curl -fsSL https://opencode.ai/install | bash",
           "fedora": "curl -fsSL https://opencode.ai/install | bash",
           "windows": "npm install -g opencode-ai"
+        }
+      },
+      {
+        "id": "registry.antigravity-acp",
+        "hints": {
+          "macos": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "debian": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "fedora": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "windows": "irm https://antigravity.google/cli/install.ps1 | iex"
         }
       }
     ],

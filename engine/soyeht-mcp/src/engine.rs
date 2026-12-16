@@ -31,7 +31,7 @@ impl EnginePort for Detached {
     }
 
     fn request(&mut self, _method: &str, _params: Value) -> Result<Value> {
-        Err(Error::ToolForbidden)
+        Err(Error::ToolForbidden("any tool"))
     }
 }
 

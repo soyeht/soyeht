@@ -12,6 +12,7 @@ use soyeht_protocol::client_policy::{
 use soyeht_voice::{
     Authorization, CancelToken, RecognitionSink, SAMPLE_RATE, SpeechError, SpeechEvent,
     SpeechRecognizer, SpeechRecognizing, SpeechSession, SpeechSynthesizing, SynthesizedSpeech,
+    System,
 };
 use soyeht_voice_models::{KOKORO_SAMPLE_RATE, Kokoro, SpeechModelError, Whisper};
 use std::sync::Arc;
@@ -122,6 +123,7 @@ impl SpeechRecognizing for BufferedRecognizing {
             Authorization::Denied(reason) | Authorization::Unavailable(reason) => {
                 Err(SpeechError(reason))
             }
+            Authorization::Fixable(help) => Err(SpeechError(help.text(System::current()))),
         }
     }
 }

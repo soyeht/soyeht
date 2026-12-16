@@ -149,9 +149,17 @@ same number, and the fourth from the revision. The script does not tag, push, bu
 A release made by `package_mac.py`, `package_linux.py` or `package_windows.py` is built with `--remap-path-prefix` for the builder's source, home, cargo and rustup folders (`package_common.release_environment`), so no path of the build machine ends up in a program (the C libraries get `-ffile-prefix-map` too, and a Windows release compiles its C with clang, so LLVM is needed for x64 as well as Arm).
 
 Both cargo workspaces (`engine/` and `apps/desktop/`) have a `[profile.release]` with
-`opt-level = 3`, `codegen-units = 1` and `strip = "symbols"`; the window's has `lto = "fat"` and
-the engine's `lto = "thin"` (fat LTO made the window 7% smaller and 4% faster on the terminal
-reflow, and the engine 4% smaller but 1% slower on the editor, which is not worth the size). `panic` stays
+`codegen-units = 1` and `strip = "symbols"`, and both have `lto = "fat"`. The window's has
+`opt-level = 3` (fat LTO made it 7% smaller and 4% faster on the terminal reflow). The engine's programs have
+`opt-level = "s"`, so they are a fifth smaller (`soyeht-engine` 27.3 MB to 22.1 MB on macOS arm64, which is
+1.2 MB less in the disk image), and the crates that do work in bulk are `opt-level = 3` in
+`[profile.release.package.*]`: the editor and what it scans and parses with (`memchr`, the `regex` family,
+`aho-corasick`, `tree-sitter`), the hash of the executable (`sha2`), SQLite (`libsqlite3-sys`, C compiled by the build
+script at the package's level) and the avatar build's pictures (`soyeht-avatar-build`, `soyeht-avatar` and the PNG
+crates). A crate of generic code, such as the terminal's parser (`vt100`) or JSON (`serde_json`), is compiled
+inside the program that uses it, at that program's level, so an override of it does nothing (the parser measured
+124 MB/s against 146 MB/s). The editor benchmark (`check_editor_performance.py --rust`) measured 38 ms (open 100k
+lines) and 57 ms (search 1 GB) before, and 39 and 58 ms after. `panic` stays
 `"unwind"`, written out so nobody changes it by accident: the engine recovers a poisoned small lock
 (a poisoned Core lock is logged and ends the engine with exit code 70, so the service manager starts a
 new one, ADR 0159), joins a panicked thread and reports a panicked task as a failure of that task, and `abort` would
@@ -232,7 +240,7 @@ notarization with a banner, and writes to `dist/ad-hoc/` so it cannot be taken f
 `--release` fails unless all three variables are set; `--reuse-build` skips the two compiles of an
 earlier run. The run ends with checks that open nothing: `codesign --verify --deep --strict`, the
 identifier, team and runtime flag of every program, the entitlements (exactly
-`com.apple.security.device.audio-input` on the app, none on a program), `lipo -archs`, the bundle's
+`com.apple.security.device.audio-input` on the app, none on a program except `cs.disable-library-validation` on `soyeht-avatar-build`, ADR 0120), `lipo -archs`, the bundle's
 version, a read-only `hdiutil attach -nobrowse` of the image, and `spctl --assess` of the app and
 the image (an ad-hoc build is rejected there, as it should be). The script's exit status is
 non-zero when any check found a problem.
@@ -318,12 +326,13 @@ restarted every second. A running engine keeps its old build after an upgrade un
 `soyeht service stop` and `start`, or the next login.
 
 What the machine must provide, since the AppImage bundles no library and the `.deb` cannot see what
-is loaded at run time: `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0` (linked), Vulkan
+is loaded at run time: `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0` and the sound library `libasound2t64` (`libasound2` before Ubuntu 24.04; `alsa-lib` on Fedora and Arch) (linked), Vulkan
 (`libvulkan1`, and `mesa-vulkan-drivers` on a machine without a vendor driver) and
 `libwayland-client0` (loaded), `libegl1` and `libwayland-egl1` for the OpenGL fallback, and for web
 panes GTK 3 and WebKitGTK 4.1 (`libgtk-3-0t64`, `libwebkit2gtk-4.1-0` on Ubuntu 24.04). The `.deb`
 declares the linked libraries, the first two loaded ones and `curl` (the update check) as `Depends`,
-and the rest, with `git`, `nodejs` and `npm` (the Setup page's required tools), as `Recommends`.
+and the rest, with `git`, `nodejs` and `npm` (the Setup page's required tools), as `Recommends`. An AppImage on a machine
+without the sound library says which package to install and does not start the window.
 
 ## Windows packages
 
@@ -433,13 +442,13 @@ through the Unix socket or, on Windows, the loopback endpoint file of contract 0
 first; a harness that is not signed in, or whose command is not installed, is skipped by
 name in `e2e_real_harnesses.py` (Claude's adapter starts `soyeht-mcp` even when signed out,
 Codex's creates no session until it is signed in). That script covers Claude Code, Codex,
-Cursor and OpenCode: a streamed reply, the model, effort and permission selectors, a stopped
+Cursor, OpenCode and Antigravity: a streamed reply, the model, effort and permission selectors, a stopped
 turn, messaging between them through `list_agents` and `message_agent`, one pane switched
 through all of them, and an engine kill during turns. On the
 Mac run it with `SOYEHT_REAL_ACP=1 uv run python scripts/e2e_real_harnesses.py`; from a
 Mac into a VM use `scripts/vmpal_check_real_agents.sh linux|windows "<VM>"` (the VM needs
-Node.js 22 or later and Python 3.10 or later besides the engine prerequisites, and the Cursor
-and OpenCode commands on the account's `PATH`; on Windows they are `.cmd` shims or `.exe`
+Node.js 22 or later and Python 3.10 or later besides the engine prerequisites, and the Cursor,
+OpenCode and Antigravity (`agy`) commands on the account's `PATH`; on Windows they are `.cmd` shims or `.exe`
 files, which the engine resolves by extension).
 
 ## Running the Linux check
@@ -492,11 +501,12 @@ Keep Mesa up to date. Fedora 44 on arm64 with Mesa 26.0.3 and LLVM 22.1.8 (what 
 install holds after its updates) crashes with a segmentation fault inside LLVM, in
 `llvmpipe_update_fs`, while compiling the first shader the window draws, so the window never
 appears. `sudo dnf upgrade mesa-vulkan-drivers` (Mesa 26.2.4) fixes it. `vulkaninfo --summary`
-shows the driver in use. The client prints one line to stderr when it draws on a software
-renderer, naming it and its Mesa version (and shows it in a line under the top bar until the
-person dismisses it, which is remembered), and when no driver can open the window it prints the
-packages above. A client started from a menu has no terminal, so the same lines (and every other
-log line) are also written to `desktop.log`; see "The desktop client's log" below.
+shows the driver in use. The window's chrome says nothing when it draws on a software renderer; the
+client logs one `desktop.software_renderer` line naming it and its Mesa version, for support,
+and Preferences, under Setup, has a Graphics section that says it in a sentence.
+When no driver can open the window it prints the packages above. A client started from a menu
+has no terminal, so that text (and every log line) is also written to `desktop.log`; see "The
+desktop client's log" below.
 
 ## A Linux gate host
 

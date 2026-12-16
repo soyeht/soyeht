@@ -11,6 +11,9 @@ public final class AvatarReplica: ClientReplica {
   public private(set) var avatars: [Avatar] = []
   /// The binding of each open workspace that has an avatar, by workspace.
   public private(set) var bindings: [String: AvatarBinding] = [:]
+  /// The last step the engine reported for each avatar being built; forgotten when the avatar is
+  /// not being built any more.
+  private(set) var steps: [String: AvatarBuildStep] = [:]
 
   /// Reads the library and the bindings from an engine that offers `avatars`.
   func load(from client: EngineClient) async throws {
@@ -24,6 +27,7 @@ public final class AvatarReplica: ClientReplica {
   /// revision is higher: the answer may have been read before an `avatar.changed` that was applied.
   func load(_ result: AvatarListResult) {
     avatars = result.avatars
+    steps = steps.filter { isBuilding($0.key) }
     let held = bindings
     bindings = Dictionary(
       result.bindings.map { listed in
@@ -38,18 +42,43 @@ public final class AvatarReplica: ClientReplica {
     apply(try params.decoded(AvatarChangedEvent.self))
   }
 
+  /// `avatar.build.progress`: what the engine is doing for an avatar and how far. Heard after the
+  /// avatar's build ended, it is no step of a build that runs.
+  func applyProgress(_ params: JsonValue) throws {
+    let event = try params.decoded(AvatarBuildProgressEvent.self)
+    guard isBuilding(event.avatarId) else { return }
+    steps[event.avatarId] = AvatarBuildStep(
+      stage: event.stage, done: Int(event.done), total: Int(event.total))
+  }
+
+  private func isBuilding(_ avatarId: String) -> Bool {
+    avatar(avatarId)?.build?.state == "building"
+  }
+
+  /// What a pane says in place of the face of an avatar this device has no package for.
+  public func faceCaption(for avatarId: String) -> String {
+    AvatarBuildText.caption(build: avatar(avatarId)?.build, step: steps[avatarId])
+  }
+
   func apply(_ event: AvatarChangedEvent) {
     if event.removed == true {
-      avatars.removeAll { $0.avatarId == event.avatarId }
+      remove(event.avatarId)
       return
     }
     if let avatar = event.avatar { record(avatar) }
     if let binding = event.binding { record(binding) }
   }
 
+  /// An avatar the engine deleted.
+  func remove(_ avatarId: String) {
+    avatars.removeAll { $0.avatarId == avatarId }
+    steps[avatarId] = nil
+  }
+
   /// An avatar the engine made or changed: the call's own answer and `avatar.changed` say the
   /// same thing, and whichever arrives second changes nothing.
   func record(_ avatar: Avatar) {
+    if avatar.build?.state != "building" { steps[avatar.avatarId] = nil }
     if let index = avatars.firstIndex(where: { $0.avatarId == avatar.avatarId }) {
       avatars[index] = avatar
     } else {
@@ -80,6 +109,7 @@ public final class AvatarReplica: ClientReplica {
   func reset() {
     avatars = []
     bindings = [:]
+    steps = [:]
   }
 
   func cancelInFlight() {}

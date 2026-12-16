@@ -127,6 +127,17 @@ pub fn worktree_process(error: soyeht_process::Error) -> Error {
         other => worktree_unavailable(other.to_string()),
     }
 }
+/// What an adapter said of a failure it reported, as the person and the devices read it: its
+/// message and detail (`RpcError::cause`, bounded), reduced to printable characters, since the
+/// words come from another program and can hold anything, a path included.
+pub fn adapter_cause(error: &soyeht_acp::RpcError) -> String {
+    crate::text_reduction::reduce(&error.cause())
+}
+
+/// The engine's error for a failure an adapter reported.
+pub fn adapter_failure(error: &soyeht_acp::RpcError) -> Error {
+    harness_unavailable(adapter_cause(error))
+}
 constructor!(web_host_unavailable, WebHostUnavailable);
 constructor!(writing_kind_refused, WritingKindRefused);
 constructor!(attachment_limit_exceeded, AttachmentLimitExceeded);
@@ -659,6 +670,25 @@ impl From<tokio::task::JoinError> for Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_an_adapter_said_is_bounded_and_has_no_control_characters_when_it_reaches_the_person() {
+        let said = soyeht_acp::RpcError {
+            code: -32603,
+            message: "Internal error".into(),
+            data: Some(serde_json::json!({
+                "details": format!("\u{1b}[31mread /Users/someone/x\u{0}{}", "y".repeat(10_000))
+            })),
+        };
+        let cause = adapter_cause(&said);
+        assert!(
+            cause.starts_with("Internal error: [31mread /Users/someone/x"),
+            "{cause}"
+        );
+        assert!(!cause.contains(['\u{1b}', '\u{0}']));
+        assert!(cause.len() <= soyeht_protocol::limits::MODEL_REFUSAL_REASON_BYTES);
+        assert_eq!(kind(&adapter_failure(&said)), ErrorKind::HarnessUnavailable);
+    }
 
     #[test]
     fn a_startup_failure_names_its_cause_and_a_bare_error_stays_as_it_is() {

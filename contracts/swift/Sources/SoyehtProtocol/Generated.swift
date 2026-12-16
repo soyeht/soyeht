@@ -2299,6 +2299,70 @@ public struct AgentMessageResult: Codable, Sendable {
     }
 }
 
+public enum AgentProblemKind: String, Codable, Sendable, CaseIterable {
+    case `tool_failed` = "tool_failed"
+    case `limit_reached` = "limit_reached"
+    case `instruction_unclear` = "instruction_unclear"
+    case `environment_broken` = "environment_broken"
+    case `other` = "other"
+}
+
+public struct AgentReportProblemParams: Codable, Sendable {
+    public var `kind`: AgentProblemKind
+    public var `text`: String
+    public var `idempotencyKey`: Id
+    public init(`kind`: AgentProblemKind, `text`: String, `idempotencyKey`: Id) {
+        self.`kind` = `kind`
+        self.`text` = `text`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct AgentReportProblemResult: Codable, Sendable {
+    public var `attentionId`: Id
+    public var `message`: String
+    public init(`attentionId`: Id, `message`: String) {
+        self.`attentionId` = `attentionId`
+        self.`message` = `message`
+    }
+}
+
+public enum ChiefPaneMode: String, Codable, Sendable, CaseIterable {
+    case `agent` = "agent"
+    case `terminal` = "terminal"
+    case `editor` = "editor"
+}
+
+public struct AgentPaneOpenParams: Codable, Sendable {
+    public var `workspaceId`: Id?
+    public var `mode`: ChiefPaneMode
+    public var `name`: String?
+    public var `harness`: Id?
+    public var `model`: String?
+    public var `effort`: String?
+    public var `permissionMode`: Id?
+    public var `path`: String?
+    public var `idempotencyKey`: Id
+    public init(`workspaceId`: Id? = nil, `mode`: ChiefPaneMode, `name`: String? = nil, `harness`: Id? = nil, `model`: String? = nil, `effort`: String? = nil, `permissionMode`: Id? = nil, `path`: String? = nil, `idempotencyKey`: Id) {
+        self.`workspaceId` = `workspaceId`
+        self.`mode` = `mode`
+        self.`name` = `name`
+        self.`harness` = `harness`
+        self.`model` = `model`
+        self.`effort` = `effort`
+        self.`permissionMode` = `permissionMode`
+        self.`path` = `path`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct AgentPaneOpenResult: Codable, Sendable {
+    public var `paneId`: Id
+    public init(`paneId`: Id) {
+        self.`paneId` = `paneId`
+    }
+}
+
 public struct PermissionOption: Codable, Sendable {
     public var `optionId`: Id
     public var `kind`: PermissionOptionKind
@@ -5209,6 +5273,7 @@ public enum UsageProvider: String, Codable, Sendable, CaseIterable {
     case `codex` = "codex"
     case `cursor` = "cursor"
     case `opencode` = "opencode"
+    case `antigravity` = "antigravity"
 }
 
 public enum UsageState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
@@ -5319,13 +5384,14 @@ public enum UsageSource: RawRepresentable, Codable, Hashable, Sendable, CaseIter
     case `codex_access_token`
     case `cursor_current_period`
     case `cursor_app_login`
+    case `cursor_cli_login`
     case `cursor_browser_cookies`
     case `opencode_go_allowance`
     case `opencode_zai_plan`
     case `opencode_local_history`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [UsageSource] = [.`claude_cli_usage`, .`claude_oauth_endpoint`, .`claude_desktop_cache`, .`claude_web`, .`codex_app_server`, .`codex_account_endpoint`, .`codex_access_token`, .`cursor_current_period`, .`cursor_app_login`, .`cursor_browser_cookies`, .`opencode_go_allowance`, .`opencode_zai_plan`, .`opencode_local_history`]
+    public static let allCases: [UsageSource] = [.`claude_cli_usage`, .`claude_oauth_endpoint`, .`claude_desktop_cache`, .`claude_web`, .`codex_app_server`, .`codex_account_endpoint`, .`codex_access_token`, .`cursor_current_period`, .`cursor_app_login`, .`cursor_cli_login`, .`cursor_browser_cookies`, .`opencode_go_allowance`, .`opencode_zai_plan`, .`opencode_local_history`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -5338,6 +5404,7 @@ public enum UsageSource: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case "codex_access_token": self = .`codex_access_token`
         case "cursor_current_period": self = .`cursor_current_period`
         case "cursor_app_login": self = .`cursor_app_login`
+        case "cursor_cli_login": self = .`cursor_cli_login`
         case "cursor_browser_cookies": self = .`cursor_browser_cookies`
         case "opencode_go_allowance": self = .`opencode_go_allowance`
         case "opencode_zai_plan": self = .`opencode_zai_plan`
@@ -5356,6 +5423,7 @@ public enum UsageSource: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case .`codex_access_token`: "codex_access_token"
         case .`cursor_current_period`: "cursor_current_period"
         case .`cursor_app_login`: "cursor_app_login"
+        case .`cursor_cli_login`: "cursor_cli_login"
         case .`cursor_browser_cookies`: "cursor_browser_cookies"
         case .`opencode_go_allowance`: "opencode_go_allowance"
         case .`opencode_zai_plan`: "opencode_zai_plan"
@@ -8334,6 +8402,85 @@ public struct AvatarChangedEvent: Codable, Sendable {
     }
 }
 
+public struct AvatarImageProvider: Codable, Sendable {
+    public var `id`: String
+    public var `name`: String
+    public var `summary`: String
+    public var `locality`: String
+    public var `sends`: [String]
+    public var `license`: AvatarImageLicense
+    public var `needsKey`: Bool
+    public var `keySet`: Bool
+    public var `keyHosts`: [String]
+    public var `endpoint`: String?
+    public var `model`: String?
+    public var `takesModel`: Bool
+    public init(`id`: String, `name`: String, `summary`: String, `locality`: String, `sends`: [String], `license`: AvatarImageLicense, `needsKey`: Bool, `keySet`: Bool, `keyHosts`: [String], `endpoint`: String? = nil, `model`: String? = nil, `takesModel`: Bool) {
+        self.`id` = `id`
+        self.`name` = `name`
+        self.`summary` = `summary`
+        self.`locality` = `locality`
+        self.`sends` = `sends`
+        self.`license` = `license`
+        self.`needsKey` = `needsKey`
+        self.`keySet` = `keySet`
+        self.`keyHosts` = `keyHosts`
+        self.`endpoint` = `endpoint`
+        self.`model` = `model`
+        self.`takesModel` = `takesModel`
+    }
+}
+
+public struct AvatarImageLicense: Codable, Sendable {
+    public var `name`: String
+    public var `commercialUse`: Bool?
+    public init(`name`: String, `commercialUse`: Bool? = nil) {
+        self.`name` = `name`
+        self.`commercialUse` = `commercialUse`
+    }
+}
+
+public struct AvatarProvidersParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct AvatarProvidersResult: Codable, Sendable {
+    public var `providers`: [AvatarImageProvider]
+    public init(`providers`: [AvatarImageProvider]) {
+        self.`providers` = `providers`
+    }
+}
+
+public struct AvatarProviderKeySetParams: Codable, Sendable {
+    public var `providerId`: String
+    public var `endpoint`: String?
+    public var `key`: String
+    public init(`providerId`: String, `endpoint`: String? = nil, `key`: String) {
+        self.`providerId` = `providerId`
+        self.`endpoint` = `endpoint`
+        self.`key` = `key`
+    }
+}
+
+public struct AvatarProviderKeyClearParams: Codable, Sendable {
+    public var `providerId`: String
+    public var `endpoint`: String?
+    public init(`providerId`: String, `endpoint`: String? = nil) {
+        self.`providerId` = `providerId`
+        self.`endpoint` = `endpoint`
+    }
+}
+
+public struct AvatarProviderKeyResult: Codable, Sendable {
+    public var `provider`: AvatarImageProvider
+    public init(`provider`: AvatarImageProvider) {
+        self.`provider` = `provider`
+    }
+}
+
 public struct AvatarBuildParams: Codable, Sendable {
     public var `avatarId`: Id
     public var `framesFolder`: String
@@ -8397,6 +8544,70 @@ public struct AvatarBuildProgressEvent: Codable, Sendable {
     }
 }
 
+public struct AvatarModel: Codable, Sendable {
+    public var `id`: String
+    public var `bytes`: Decimal?
+    public var `installed`: Bool
+    public var `reason`: String?
+    public init(`id`: String, `bytes`: Decimal? = nil, `installed`: Bool, `reason`: String? = nil) {
+        self.`id` = `id`
+        self.`bytes` = `bytes`
+        self.`installed` = `installed`
+        self.`reason` = `reason`
+    }
+}
+
+public struct AvatarModelsStatus: Codable, Sendable {
+    public var `models`: [AvatarModel]
+    public var `installing`: Bool
+    public var `failure`: String?
+    public init(`models`: [AvatarModel], `installing`: Bool, `failure`: String? = nil) {
+        self.`models` = `models`
+        self.`installing` = `installing`
+        self.`failure` = `failure`
+    }
+}
+
+public struct AvatarModelsStatusParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct AvatarModelsInstallParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct AvatarFramesGenerateParams: Codable, Sendable {
+    public var `avatarId`: Id
+    public var `providerId`: String
+    public var `endpoint`: String?
+    public var `model`: String?
+    public var `idempotencyKey`: Id
+    public init(`avatarId`: Id, `providerId`: String, `endpoint`: String? = nil, `model`: String? = nil, `idempotencyKey`: Id) {
+        self.`avatarId` = `avatarId`
+        self.`providerId` = `providerId`
+        self.`endpoint` = `endpoint`
+        self.`model` = `model`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct AvatarModelsProgressEvent: Codable, Sendable {
+    public var `stage`: String
+    public var `done`: UInt32
+    public var `total`: UInt32
+    public init(`stage`: String, `done`: UInt32, `total`: UInt32) {
+        self.`stage` = `stage`
+        self.`done` = `done`
+        self.`total` = `total`
+    }
+}
+
 public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case hello = "hello"
     case stateSnapshot = "state.snapshot"
@@ -8438,6 +8649,8 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case panePrompt = "pane.prompt"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
+    case agentReportProblem = "agent.report_problem"
+    case agentPaneOpen = "agent.pane.open"
     case paneQueueList = "pane.queue.list"
     case paneQueueRemove = "pane.queue.remove"
     case paneCancel = "pane.cancel"
@@ -8557,7 +8770,13 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case avatarDelete = "avatar.delete"
     case avatarAssign = "avatar.assign"
     case avatarBuild = "avatar.build"
+    case avatarProviders = "avatar.providers"
+    case avatarProviderKeySet = "avatar.provider.key.set"
+    case avatarProviderKeyClear = "avatar.provider.key.clear"
     case avatarPackageRead = "avatar.package.read"
+    case avatarModelsStatus = "avatar.models.status"
+    case avatarModelsInstall = "avatar.models.install"
+    case avatarFramesGenerate = "avatar.frames.generate"
 }
 
 public enum EventName: String, Codable, Sendable, CaseIterable {
@@ -8640,6 +8859,8 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case writingChanged = "writing.changed"
     case avatarChanged = "avatar.changed"
     case avatarBuildProgress = "avatar.build.progress"
+    case avatarModelsChanged = "avatar.models.changed"
+    case avatarModelsProgress = "avatar.models.progress"
 }
 
 public struct EventDescriptor: Sendable {
@@ -8731,4 +8952,6 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .writingChanged: EventDescriptor(paramsType: "WritingChangedEvent", durable: true),
     .avatarChanged: EventDescriptor(paramsType: "AvatarChangedEvent", durable: true),
     .avatarBuildProgress: EventDescriptor(paramsType: "AvatarBuildProgressEvent", durable: false),
+    .avatarModelsChanged: EventDescriptor(paramsType: "AvatarModelsStatus", durable: false),
+    .avatarModelsProgress: EventDescriptor(paramsType: "AvatarModelsProgressEvent", durable: false),
 ]

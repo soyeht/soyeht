@@ -117,6 +117,27 @@ The newer installer runs over the older one. The install folder, the tasks and t
   A `/VERYSILENT` run without `/SUPPRESSMSGBOXES` can still meet a message box of Setup's own (a file in use
   during the copy, for example); `/SUPPRESSMSGBOXES` is what a script passes.
 
+### The Visual C++ runtime is neither carried nor checked by the installer
+
+The voice models run on the ONNX Runtime (ADR 0174), whose library imports the Visual C++ runtime
+(`MSVCP140`, `VCRUNTIME140`, and `VCRUNTIME140_1` on x64), which the runtime's own wheel does not carry. Many
+Windows computers have it, because most programs ship it, and a fresh one may not. The installer does not carry
+it and does not check for it, for three reasons:
+
+- the redistributable's own installer needs an administrator, and this installer is per user and asks for none
+  (`PrivilegesRequired=lowest`): running it would end the property the whole design rests on, and a UAC prompt
+  in the middle of an install of a program that never needed one is the surprise this ADR avoids;
+- the voice is optional, and the runtime is itself downloaded only when the person asks for a model, so the
+  moment the library is needed is the moment the person is in the app, where a sentence and a button can say
+  what to install (`soyeht_voice::guidance`: the sentence names the Microsoft Visual C++ Redistributable and
+  its official address, and the button opens it; the Arm64 build points at the Arm64 file);
+- bundling is a licence and size decision that is not made here: the redistributable is Microsoft's, under the
+  terms of the Visual Studio redistribution rights, and adds about 18 MB for x64 and about 11 MB for Arm64 to a
+  download that every person pays for, whether or not they ever turn the voice on.
+
+The wizard shows `PRIVACY-VOICE.txt` before the install (`InfoBeforeFile`; a silent install does not show it)
+and the folder carries it with `PRIVACY.md`.
+
 ### Uninstall
 
 After Inno's own "are you sure", the uninstaller asks one question, "Also delete your data?", with No as the

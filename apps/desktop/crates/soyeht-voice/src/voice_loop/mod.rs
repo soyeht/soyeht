@@ -25,13 +25,14 @@ pub(crate) mod tests;
 use self::core::{Clock, Event, LoopCore, Spawn};
 pub use self::ports::{
     AudioError, Authorization, CancelToken, MicSink, Microphone, PlaybackDone, RecognitionSink,
-    Speaker, SpeechError, SpeechEvent, SpeechRecognizer, SpeechRecognizing, SpeechSession,
-    SpeechSynthesizing, SynthesizedSpeech, VoiceTurn,
+    SetupFailure, Speaker, SpeechError, SpeechEvent, SpeechRecognizer, SpeechRecognizing,
+    SpeechSession, SpeechSynthesizing, SynthesizedSpeech, VoiceTurn,
 };
 pub use self::session::{LoopSession, RefusedSession};
 use crate::chunker::SentenceChunker;
 use crate::config::VoiceTurnConfig;
 use crate::front_end::{EndOfTurn, VoiceActivity};
+use crate::guidance::Help;
 use crate::machine::{VoiceTurnPhase, VoiceTurnState};
 use soyeht_protocol::client_policy::{VOICE_FIRST_BUFFER_MS, VOICE_WATCHDOG_MS};
 use std::fmt;
@@ -59,12 +60,29 @@ pub struct LoopStatus {
     /// Why the last thing failed (a recognizer, a voice, a model, the audio), until the next turn
     /// starts. A failure of the audio ends the loop.
     pub failure: Option<String>,
+    /// What the person can do about `failure`, when there is something (`Help`).
+    pub help: Option<Help>,
 }
 
 /// A level that moved by less than this is not a change the stage can show.
 const LEVEL_STEP: f32 = 0.01;
 
 impl LoopStatus {
+    /// A failure with nothing the person can do about it but read it.
+    pub(crate) fn fail(&mut self, reason: String) {
+        self.fail_with(reason, None);
+    }
+
+    pub(crate) fn fail_with(&mut self, reason: String, help: Option<Help>) {
+        self.failure = Some(reason);
+        self.help = help;
+    }
+
+    pub(crate) fn clear_failure(&mut self) {
+        self.failure = None;
+        self.help = None;
+    }
+
     /// Whether the stage would draw something else for `shown`: the loudness counts when it moved by
     /// a step the stage can see, and the sentence that plays by its identity.
     pub(crate) fn differs_on_stage(&self, shown: &Self) -> bool {
@@ -80,6 +98,7 @@ impl LoopStatus {
             || !same_speech
             || self.playback_position != shown.playback_position
             || self.failure != shown.failure
+            || self.help != shown.help
             || (self.input_level - shown.input_level).abs() >= LEVEL_STEP
             || (self.output_level - shown.output_level).abs() >= LEVEL_STEP
     }
@@ -97,6 +116,7 @@ impl Default for LoopStatus {
             current_speech: None,
             playback_position: 0.0,
             failure: None,
+            help: None,
         }
     }
 }
@@ -106,13 +126,27 @@ impl Default for LoopStatus {
 pub enum VoiceLoopError {
     /// The recognizer is not available, or the person refused: the reason, in words for them.
     NotAuthorized(String),
+    /// Not available, for a reason the person can fix.
+    Help(Help),
     Audio(AudioError),
+}
+
+impl VoiceLoopError {
+    /// What the person can do about it, when there is something.
+    pub fn help(&self) -> Option<Help> {
+        match self {
+            Self::Help(help) => Some(*help),
+            Self::Audio(error) => error.help(),
+            Self::NotAuthorized(_) => None,
+        }
+    }
 }
 
 impl fmt::Display for VoiceLoopError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotAuthorized(reason) => formatter.write_str(reason),
+            Self::Help(help) => help.fmt(formatter),
             Self::Audio(error) => error.fmt(formatter),
         }
     }
@@ -327,7 +361,7 @@ impl VoiceLoop {
     /// built (a recognizer that is not installed) are the reason in `LoopStatus::failure`, with the
     /// phase left `Off`, and the loop's thread ends. Nothing listens until `start`.
     pub fn spawn(
-        ports: impl FnOnce() -> Result<VoicePorts, String> + Send + 'static,
+        ports: impl FnOnce() -> Result<VoicePorts, SetupFailure> + Send + 'static,
         options: VoiceLoopOptions,
         mut hooks: VoiceHooks,
     ) -> std::io::Result<Self> {
@@ -355,10 +389,11 @@ impl VoiceLoop {
                     let ports = match ports() {
                         Ok(ports) => ports,
                         Err(reason) => {
-                            own_status
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .failure = Some(reason);
+                            {
+                                let mut status =
+                                    own_status.lock().unwrap_or_else(PoisonError::into_inner);
+                                status.fail_with(reason.text, reason.help);
+                            }
                             (hooks.on_change)();
                             return;
                         }
@@ -466,7 +501,7 @@ impl Drop for DiedGuard {
             status.playback_position = 0.0;
             status.input_level = 0.0;
             status.output_level = 0.0;
-            status.failure = Some(LOOP_DIED.to_owned());
+            status.fail(LOOP_DIED.to_owned());
         }
         // A hook that panics while this thread already is would abort the process: it is not let, and
         // there is nothing more to do for a pane whose own hook failed.

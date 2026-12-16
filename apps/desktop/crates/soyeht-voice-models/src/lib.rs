@@ -29,7 +29,9 @@ mod speech_model;
 mod whisper;
 mod whisper_text;
 
-pub use install::{InstallError, VoiceModelStore};
+pub use install::{
+    InstallError, REDIRECTS, RuntimeDownload, VoiceModelStore, install_failure_text,
+};
 pub use kokoro::{Kokoro, SAMPLE_RATE as KOKORO_SAMPLE_RATE, voice_ids as kokoro_voice_ids};
 pub use loaded::{LoadedModels, load_installed_models};
 pub use runtime::{RuntimeError, installed_environment};

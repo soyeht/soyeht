@@ -192,6 +192,27 @@ pub fn task_turn(runtime: &Runtime, session: &str, instruction: &str) -> Option<
     })
 }
 
+/// A chief opening a pane of its workspace through its own MCP server, like a harness calling its
+/// tools: `open-pane:<mode>` or `open-pane:<mode>:<harness for an agent, file for an editor>`.
+pub fn pane_turn(runtime: &Runtime, session: &str, instruction: &str) -> Option<String> {
+    let rest = instruction.strip_prefix("open-pane:")?;
+    let (mode, argument) = rest.split_once(':').unwrap_or((rest, ""));
+    let arguments = match mode {
+        "agent" => json!({"mode":mode,"harness":argument}),
+        "editor" => json!({"mode":mode,"path":argument}),
+        _ => json!({"mode":mode}),
+    };
+    let mut clients = runtime.mcp_clients.lock().ok()?;
+    let client = clients.get_mut(session)?;
+    Some(match client.call_tool("open_pane", arguments) {
+        Ok(opened) => format!(
+            "Opened pane {}",
+            opened["paneId"].as_str().unwrap_or_default()
+        ),
+        Err(error) => format!("Pane operation failed: {error}"),
+    })
+}
+
 /// A peer exchange through the pane's own MCP server, like a harness calling its tools.
 ///
 /// `list-peers` lists the other agent panes. `peer-send:<paneId>:<text>` queues `<text>` for that

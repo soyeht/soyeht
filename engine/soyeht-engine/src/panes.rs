@@ -239,7 +239,11 @@ impl Core {
     pub fn pane_create(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
         let create: PaneCreateParams = model::typed_params(params)?;
         let editor_like = match create.mode {
-            PaneMode::Editor => Some(self.editor_pane_create(connection, params)),
+            PaneMode::Editor => Some(self.editor_pane_create(
+                connection,
+                (method::PANE_CREATE, params),
+                &create.workspace_id,
+            )),
             PaneMode::Web => Some(self.web_pane_create(connection, params)),
             PaneMode::Writing => Some(self.writing_pane_create(connection, params)),
             PaneMode::Terminal | PaneMode::Agent => None,

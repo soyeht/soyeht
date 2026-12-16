@@ -91,11 +91,12 @@ extension EngineClient {
   }
 
   /// Settles the failure of a load nobody asked for. A failure that says the connection failed (a
-  /// request whose deadline passed, a connection that was lost: `ClientFailure.canRetry`) is
-  /// logged, once for each `kind`, `key` and kind of failure in a run, and never shown: a modal
-  /// over the window takes the keys of the person typing (the Return that was to send a prompt
-  /// dismisses it), `connectionText` already shows the connection and the app reconnects, and the
-  /// next event or connection loads it again. Any other failure is shown, as it was.
+  /// request whose deadline passed, a connection that was lost, a line of requests that is full:
+  /// `ClientFailure.isTransient`) is logged, once for each `kind`, `key` and kind of failure in a
+  /// run, and never shown: a modal over the window takes the keys of the person typing (the Return
+  /// that was to send a prompt dismisses it), `connectionText` already shows the connection and the
+  /// app reconnects, and the next event or connection loads it again. Any other failure is shown,
+  /// as it was.
   ///
   /// Nothing retries a load that failed this way while the connection stays up, so a pane whose
   /// read it was (`rereading`) is marked stale: the next view of it, or its next event, reads it
@@ -103,7 +104,7 @@ extension EngineClient {
   func settleUnrequested(
     _ error: any Error, kind: String, key: String, rereading paneId: String? = nil
   ) {
-    guard let failure = error as? ClientFailure, failure.canRetry else {
+    guard let failure = error as? ClientFailure, failure.isTransient else {
       problem = error.localizedDescription
       return
     }
@@ -124,11 +125,13 @@ extension EngineClient {
 
   /// Runs a refresh of a pane that nobody asked for, without waiting for it: a failure settles as
   /// above, and the engine not holding the pane drops it quietly (as `perform(onPane:)` does).
+  /// With `coalescing`, refreshes with the same key do not pile up: one runs, and one more waits
+  /// for it and reads what the engine holds then (`ReadFlights`).
   func refresh(
     onPane paneId: String, kind: String = "pane_refresh", rereading: Bool = false,
-    _ action: @escaping @MainActor () async throws -> Void
+    coalescing key: String? = nil, _ action: @escaping @MainActor () async throws -> Void
   ) {
-    Task {
+    let load: @MainActor () async -> Void = { [self] in
       do { try await action() } catch {
         if !absorbMissingPane(paneId, error) {
           settleUnrequested(
@@ -136,19 +139,27 @@ extension EngineClient {
         }
       }
     }
+    if let key {
+      readFlights.run(key, load)
+    } else {
+      Task { await load() }
+    }
   }
 
   /// The transcript of an agent pane read again after an event of it.
   func refreshAgent(_ paneId: String, replacing: Bool = false) {
-    refresh(onPane: paneId, rereading: true) {
-      try await self.loadAgentPane(paneId, replacing: replacing)
-    }
+    let kind = replacing ? "replace" : "merge"
+    refresh(
+      onPane: paneId, rereading: true,
+      coalescing: "\(RequestMethod.paneTranscript.rawValue):\(kind):\(paneId)"
+    ) { try await self.loadAgentPane(paneId, replacing: replacing) }
   }
 
   func refreshAgentQueue(_ paneId: String) {
-    refresh(onPane: paneId, kind: "queue_refresh", rereading: true) {
-      try await self.loadAgentQueue(paneId)
-    }
+    refresh(
+      onPane: paneId, kind: "queue_refresh", rereading: true,
+      coalescing: "\(RequestMethod.paneQueueList.rawValue):\(paneId)"
+    ) { try await self.loadAgentQueue(paneId) }
   }
 
   /// The beat that says the person is typing in this pane (the engine holds an agent's queue while

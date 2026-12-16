@@ -31,6 +31,18 @@ pub(crate) fn handles(method: &str) -> bool {
     )
 }
 
+/// The methods an agent or chief binding calls on its own account and on the other panes: the roster,
+/// a message, a problem report and a chief's opening of a pane.
+pub(crate) fn handles_peer(method: &str) -> bool {
+    matches!(
+        method,
+        method::AGENT_LIST
+            | method::AGENT_MESSAGE
+            | method::AGENT_REPORT_PROBLEM
+            | method::AGENT_PANE_OPEN
+    )
+}
+
 /// How many of the panes a name matches an error lists.
 const LISTED: usize = 8;
 
@@ -54,7 +66,7 @@ pub(crate) fn queued(
     )
 }
 
-fn message_retry_after(times: &[i64], now_ms: i64) -> Option<u32> {
+pub(super) fn message_retry_after(times: &[i64], now_ms: i64) -> Option<u32> {
     if times.len() < limits::AGENT_MESSAGES_PER_WINDOW {
         return None;
     }
@@ -125,6 +137,17 @@ fn prompt_queued(
     super::sign_in::prompt_arrived(state, saved, changes, &prompt.origin)
 }
 
+/// Gives a paused queue back and tells the clients; a queue that is not paused changes nothing.
+fn resume_queue(pane: &str, state: &mut super::state::State, changes: &mut Changes) {
+    if state.queue_paused {
+        state.queue_paused = false;
+        changes.events.push((
+            event::PANE_QUEUE_RESUMED.into(),
+            json!({"paneId":pane,"paused":false}),
+        ));
+    }
+}
+
 pub(crate) fn cancel(
     store: &impl StorePort,
     pane: &str,
@@ -134,8 +157,10 @@ pub(crate) fn cancel(
     now_ms: i64,
     timestamp: &str,
 ) -> Result<Value> {
-    // A cancel with no turn to interrupt changes nothing, so it must not hold the queue.
-    if state.active.is_some() && !state.queue_paused {
+    // An interruption holds what already waits, so the person can look at it before it runs.
+    // A cancel with no turn to interrupt changes nothing, and one with nothing waiting holds
+    // nothing: the next message the person sends runs at once, as it does in the plain CLI.
+    if state.active.is_some() && !state.queue_paused && !state.queue.is_empty() {
         state.queue_paused = true;
         changes.events.push((
             event::PANE_QUEUE_PAUSED.into(),
@@ -165,7 +190,7 @@ pub(crate) fn cancel(
 impl Core {
     /// The pane a connection is bound to: an agent pane, or a terminal pane whose process the
     /// connection presented the binding of (checked at every request, `authenticated_scope`).
-    fn agent_sender(&self, connection: &str) -> Result<Pane> {
+    pub(super) fn agent_sender(&self, connection: &str) -> Result<Pane> {
         let sender_id = self
             .clients
             .get(connection)
@@ -185,8 +210,10 @@ impl Core {
             .clone())
     }
 
-    /// `agent.list` and `agent.message`, which an agent binding may call. A list may wait for a
-    /// scan of the terminals (`terminal_foreground`), so it can be an offloaded request.
+    /// The methods an agent binding may call: `agent.list`, `agent.message`,
+    /// `agent.report_problem` and, for a chief, `agent.pane.open`. A list may wait for a scan of the
+    /// terminals (`terminal_foreground`), and a pane with a process replies once the supervisor has
+    /// started it, so either can be an offloaded request.
     pub(crate) fn agent_peer(
         &mut self,
         connection: &str,
@@ -196,6 +223,12 @@ impl Core {
         if method == method::AGENT_LIST {
             let sender = self.agent_sender(connection)?;
             return self.agent_list(sender);
+        }
+        if method == method::AGENT_REPORT_PROBLEM {
+            return super::problem::report(self, connection, params).map(Outcome::Reply);
+        }
+        if method == method::AGENT_PANE_OPEN {
+            return super::pane_open::open(self, connection, params);
         }
         self.agent_peer_method(connection, method, params)
             .map(Outcome::Reply)
@@ -510,6 +543,8 @@ impl Core {
             retire_instance: instance.clone().zip(saved.supervisor_id.clone()),
             clear_replay: true,
             task_owner_loss,
+            // Closing a pane is the person's choice, not a fault of its harness.
+            setup_unaffected: true,
             ..Changes::default()
         };
         super::questions::decide_open_as_system(
@@ -615,6 +650,11 @@ impl Core {
                 let removed = state.remove(prompt)?;
                 if removed {
                     changes.events.push(queued(pane, &state, now_ms)?);
+                    // An interruption holds what waits: with nothing left there is nothing to
+                    // hold, and a pause nobody can see must not swallow the next message.
+                    if state.queue.is_empty() {
+                        resume_queue(pane, &mut state, &mut changes);
+                    }
                 }
                 json!({"promptId":prompt,"removed":removed})
             }
@@ -634,13 +674,7 @@ impl Core {
                 &timestamp,
             )?,
             method::PANE_QUEUE_RESUME => {
-                if state.queue_paused {
-                    state.queue_paused = false;
-                    changes.events.push((
-                        event::PANE_QUEUE_RESUMED.into(),
-                        json!({"paneId":pane,"paused":false}),
-                    ));
-                }
+                resume_queue(pane, &mut state, &mut changes);
                 json!({"paneId":pane,"paused":false})
             }
             method::PANE_CONFIG_SET => self.set_agent_config(

@@ -120,17 +120,40 @@ an already owned task is refused with a reason.
   `available to claim` > `blocked: <reason>` > `completed`.
 - Agent comments = report. The first prompt says that subitems are shown on the
   task board (add them where they help, close each one you add before
-  requesting review), and requests: “comment at each milestone; request
-  review when done; if blocked, state the type”.
+  requesting review), and requests: “comment at each milestone; when the work is
+  done, call `task_request_review` and then `task_complete` (the review closes
+  only after both, and the task completes when the reviewer agrees); if it
+  comes back, address each line and request review again; if blocked, state the
+  type”.
 - Typed blocking: `dependency` (waiting for another task; returns to
   `todo` automatically when the other closes), `missing_information`
   (waiting for you; enters the attention inbox), `external_error` (network,
-  quota; the engine retries twice with a delay, then becomes `missing_information`).
+  quota; after `taskExternalRetryDelaySec` seconds the engine prompts the executor to retry, `taskExternalRetries`
+  times, then the block becomes `missing_information`). The `task_block` tool says so.
 - CI and review feedback: when the task PR has red CI, a change request or a
   conflict, the engine delivers a message to the owning pane with a summary
   and log tail, once per fingerprint (the same error does not repeat),
-  at most 3 times per task, rearmed when CI turns green, and never over a
-  permission dialog or human draft in the pane.
+  at most `taskFeedbackDeliveries` times per task, rearmed when CI turns green, and never over a
+  permission dialog or human draft in the pane. Each message says which delivery it is ("Feedback 2 of 3"),
+  and the last says that no more will follow.
+  CI feedback that does not fit the prompt keeps the end of its log, and a mark ahead of it says that
+  earlier lines were left out.
+- What a chief is told. The workspace's chief panes get one prompt from the engine ("Update from the
+  workspace: ...") when a task that an agent created is completed or cancelled, goes back to the list
+  (its executor released it, or lost the pane) or is blocked, so a chief that dispatched work hears the
+  result instead of listing tasks. The prompt holds only what the engine knows: the task id, its state,
+  the kind of a block, the limit a turn reached. What the executor wrote (the title, the summary, the
+  reason of a block) is text from another agent, and the chief reads it with `task_show`. A chief is
+  not told of what it did itself. A task a person made is the person's to follow. When the turn of a
+  task's executor ends for a limit or a refusal (`max_tokens`, `max_turn_requests`, `refusal`) the task
+  gets a `system` comment that says which, and the chief hears of it too; the task does not move.
+  `agent.report_problem` (contract 08) is how an agent, a chief included, says that something is broken
+  when it has no task to comment on.
+- Tool errors. The MCP tools a pane has answer a call they refuse as a tool result with `isError: true`
+  and the cause in its text: the tool is unknown or not offered to the pane's role, the pane has no
+  task for a tool that needs one, an argument is unknown, missing or of the wrong shape (the text
+  names it), or the engine could not be reached (with the class of the failure, never a path or
+  message). A tool's description gives the numbers it works within, taken from the contract's limits.
 
 ## 7. Review and complete
 
@@ -141,6 +164,14 @@ an already owned task is refused with a reason.
 - Agent review (DECIDED by Caio, 2026-09-11: in v1): entering `in_review`
   opens a second reviewer pane, which runs the contract-drift step (2026-09-11
   addendum) first and then approves or returns the task with a reason.
+  The reviewer's answer is its last message, and only that message: what it
+  writes between reading files is not read. In that message the answer is the
+  JSON array that ends it, bare or in one `json` fence, after any text that
+  explains it. Its prompt never exceeds the prompt
+  limit: every touched surface is named, the patches share the room left, and a
+  patch that is cut ends in a marker and tells the reviewer to read the rest in
+  the working tree. A review with more surfaces than the prompt can name is
+  refused with that cause, and the task is to be split.
 - Complete: the agent calls `task_complete` with a summary, or you drag.
   With the PR contract enabled (PENDING Q4), completion requires a merged
   PR or green required checks on the current commit.
@@ -176,7 +207,8 @@ It does not move tasks to `completed`; that belongs to the executor or you.
 ## 11. MCP tools (final names)
 
 `task_create`, `task_next`, `task_show`, `task_list` (lead and you),
-`task_update` (title/description/priority/dependencies), `task_comment`,
+`task_update` (title/description/priority/dependencies for the executor and the lead; `howToVerify` and
+`mustNotChange` too, but for the lead only, and an executor that sends them is `forbidden_role`), `task_comment`,
 `task_subitem_add`, `task_subitem_done`, `task_block {type, reason}`,
 `task_release` (return), `task_request_review`, `task_complete {summary,
 contractChanges, outOfScopeEdits}` (fields defined in the 2026-09-11 addendum),

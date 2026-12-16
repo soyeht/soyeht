@@ -1,8 +1,8 @@
 //! Building an avatar's package, and reading it back (ADR 0166 slice 9b, contract 19 section 7).
 //!
 //! `avatar.build` takes a folder of frames on the engine's computer and starts the build as a
-//! background job of its own: the program is the `soyeht` command line the engine ships next to
-//! itself (`soyeht avatar build`), run by the bounded runner with a deadline, so the ONNX runtime
+//! background job of its own: the program is `soyeht-avatar-build`, which the engine ships next to
+//! itself, run by the bounded runner with a deadline, so the ONNX runtime
 //! never loads into the engine and a crash of it cannot take the engine down. The Core lock is held
 //! for the two changes of state only (to `building`, then to `ready` or `failed`), never while the
 //! build runs. The build writes its package into a folder of its own, `<avatar>/package.building-<id>`, and the finished
@@ -21,7 +21,7 @@
 
 use super::{avatar_directory, changed, engine_change, stored_avatar};
 use crate::{
-    avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Step},
+    avatar_builder::{AvatarBuilder, BuildJob, BuildReport, FramesJob, Step},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -29,59 +29,35 @@ use crate::{
     model,
 };
 use serde_json::Value;
-use soyeht_platform::fs::read_regular_under;
+use soyeht_platform::fs::{read_regular_range_under, read_regular_under};
 use soyeht_protocol::{
     AttachmentRef, AvatarBuild, AvatarBuildParams, AvatarBuildProgressEvent, AvatarBuildResult,
-    AvatarPackageReadParams, AvatarPackageReadResult, event, limits, method,
+    AvatarFramesGenerateParams, AvatarPackageReadParams, AvatarPackageReadResult, avatar_build,
+    event, limits, method,
 };
 use soyeht_store::avatars as library;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 use uuid::Uuid;
 
 const PACKAGE: &str = "package";
 const BUILDING: &str = "package.building";
-const PROGRESS_FILE: &str = "build-progress.json";
+/// The folder the frames of a build are made in, which is removed when the build ends.
+const FRAMES: &str = "frames.building";
+/// The progress file of a build is `build-progress-<id>.json`, with the id of the build, so a program
+/// that outlived its build writes to a file no later build reads.
+const PROGRESS_PREFIX: &str = "build-progress-";
 /// The most a file of a package may be: the loader's own limit.
 const MAX_FILE_BYTES: u64 = soyeht_avatar::MAX_FILE_BYTES;
 
-/// The states of a build.
-const NONE: &str = "none";
-const BUILDING_STATE: &str = "building";
-const READY: &str = "ready";
-const FAILED: &str = "failed";
-
-/// The kinds a failure may have, which the contract lists. The program reports the first fifteen
-/// (`soyeht_avatar_build::Error::KINDS`); the engine itself finds the rest.
-pub(crate) const FAILURE_KINDS: [&str; 20] = [
-    "missing_frame",
-    "frame_size",
-    "no_face",
-    "face_too_small",
-    "face_too_large",
-    "lips_outside",
-    "out_not_empty",
-    "face_near_edge",
-    "model_missing",
-    "model_checksum",
-    "model_download",
-    "package",
-    "picture",
-    "runtime",
-    "unsupported",
-    "io",
-    "build_program_missing",
-    "build_failed",
-    "timed_out",
-    "interrupted",
-];
-
-/// The kind of the list that a program's word names, or `build_failed` for any other.
+/// The kind of the contract's list that a program's word names, or `build_failed` for any other
+/// (`x-avatarBuild` of `protocol.json`: the program reports its own, the engine finds the rest).
 pub(crate) fn kind_named(word: &str) -> &'static str {
-    FAILURE_KINDS
+    avatar_build::FAILURES
         .iter()
         .find(|kind| **kind == word)
         .copied()
@@ -89,11 +65,13 @@ pub(crate) fn kind_named(word: &str) -> &'static str {
 }
 
 mod cli;
+pub(super) mod frames;
+pub(crate) mod retry;
 pub(crate) use cli::CliBuilder;
 
 fn building() -> AvatarBuild {
     AvatarBuild {
-        state: BUILDING_STATE.to_owned(),
+        state: avatar_build::STATE_BUILDING.to_owned(),
         failure: None,
         package_hash: None,
         files: None,
@@ -102,7 +80,7 @@ fn building() -> AvatarBuild {
 
 pub(crate) fn none() -> AvatarBuild {
     AvatarBuild {
-        state: NONE.to_owned(),
+        state: avatar_build::STATE_NONE.to_owned(),
         failure: None,
         package_hash: None,
         files: None,
@@ -111,7 +89,7 @@ pub(crate) fn none() -> AvatarBuild {
 
 fn failed(kind: &str) -> AvatarBuild {
     AvatarBuild {
-        state: FAILED.to_owned(),
+        state: avatar_build::STATE_FAILED.to_owned(),
         failure: Some(kind_named(kind).to_owned()),
         package_hash: None,
         files: None,
@@ -123,21 +101,12 @@ pub(crate) fn is_building(avatar: &soyeht_protocol::Avatar) -> bool {
     avatar
         .build
         .as_ref()
-        .is_some_and(|build| build.state == BUILDING_STATE)
+        .is_some_and(|build| build.state == avatar_build::STATE_BUILDING)
 }
 
 /// `avatar.build`: starts the build of the avatar's package from a folder of frames.
 pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
     let request: AvatarBuildParams = model::typed_params(params)?;
-    let avatar = stored_avatar(core, &request.avatar_id)?;
-    // One build at a time: it is CPU work of seconds, and a second would only slow the first.
-    if library::list(&core.store)
-        .map_err(errors::storage)?
-        .iter()
-        .any(is_building)
-    {
-        return Err(errors::pane_busy("A build is already running"));
-    }
     let frames = PathBuf::from(&request.frames_folder);
     if !frames.is_absolute() {
         return Err(errors::invalid("The frames folder is an absolute path"));
@@ -146,12 +115,81 @@ pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) ->
         Ok(path) if path.is_dir() => path,
         _ => return Err(errors::invalid("The frames folder is not a folder")),
     };
+    begin(
+        core,
+        connection,
+        method::AVATAR_BUILD,
+        params,
+        &request.avatar_id,
+        Frames::Folder(frames),
+    )
+}
+
+/// `avatar.frames.generate`: makes the frames of the avatar's package from its source picture with an
+/// image provider of the catalogue, then builds the package from them.
+pub(crate) fn avatar_frames_generate(
+    core: &mut Core,
+    connection: &str,
+    params: &Value,
+) -> Result<Value> {
+    let request: AvatarFramesGenerateParams = model::typed_params(params)?;
+    let made = Frames::Made {
+        provider: request.provider_id,
+        endpoint: request.endpoint,
+        model: request.model,
+        seed_key: request.idempotency_key,
+    };
+    begin(
+        core,
+        connection,
+        method::AVATAR_FRAMES_GENERATE,
+        params,
+        &request.avatar_id,
+        made,
+    )
+}
+
+/// What the job answers: the report of the package it built, or the stable kind it failed with.
+type Finished = std::result::Result<BuildReport, &'static str>;
+
+/// Where the frames of a build come from.
+enum Frames {
+    /// A folder of the engine's computer that holds them.
+    Folder(PathBuf),
+    /// The image provider edits the source picture to make them.
+    Made {
+        provider: String,
+        endpoint: Option<String>,
+        model: Option<String>,
+        /// What the seeds of the pictures are made from: the request's idempotency key.
+        seed_key: String,
+    },
+}
+
+/// Records the build as running, tells the clients, and starts the job.
+fn begin(
+    core: &mut Core,
+    connection: &str,
+    called: &str,
+    params: &Value,
+    avatar_id: &str,
+    frames: Frames,
+) -> Result<Value> {
+    let avatar = stored_avatar(core, avatar_id)?;
+    // One build at a time: it is CPU work of seconds, and a second would only slow the first.
+    if library::list(&core.store)
+        .map_err(errors::storage)?
+        .iter()
+        .any(is_building)
+    {
+        return Err(errors::pane_busy("A build is already running"));
+    }
     let started = changed_with(&avatar, building());
     let result = model::to_value(&AvatarBuildResult {
         avatar: started.clone(),
     })?;
     let event = changed(&started)?;
-    core.mutate(connection, method::AVATAR_BUILD, params, |tx| {
+    core.mutate(connection, called, params, |tx| {
         library::set_build_in(tx, &started.avatar_id, &building())?;
         Ok((result.clone(), vec![event]))
     })?;
@@ -172,14 +210,40 @@ fn job_key(avatar_id: &str) -> String {
 }
 
 /// Starts the job that builds. A job that cannot start fails the build at once.
-fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
+fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
     let directory = avatar_directory(core, avatar_id);
+    let id = Uuid::new_v4();
+    let ends_at = Instant::now() + retry::JOB_DEADLINE;
+    let (frames, made) = match frames {
+        Frames::Folder(folder) => (folder, None),
+        Frames::Made {
+            provider,
+            endpoint,
+            model,
+            seed_key,
+        } => {
+            let out = directory.join(format!("{FRAMES}-{}", Uuid::new_v4()));
+            let job = FramesJob {
+                ends_at,
+                seed_key,
+                data: core.directory.clone(),
+                source: directory.join(super::SOURCE_FILE),
+                out: out.clone(),
+                provider,
+                endpoint,
+                model,
+                takes_seed: Default::default(),
+            };
+            (out, Some(job))
+        }
+    };
     let job = BuildJob {
+        ends_at,
         data: core.directory.clone(),
         source: directory.join(super::SOURCE_FILE),
         frames,
-        out: directory.join(format!("{BUILDING}-{}", Uuid::new_v4())),
-        progress_file: directory.join(PROGRESS_FILE),
+        out: directory.join(format!("{BUILDING}-{id}")),
+        progress_file: directory.join(format!("{PROGRESS_PREFIX}{id}.json")),
     };
     let builder = core
         .hooks
@@ -199,11 +263,19 @@ fn start(core: &mut Core, avatar_id: &str, frames: PathBuf) {
     core.background.run_alone(&key);
     let started = core.spawn_background(
         key,
-        move || Ok(run(builder.as_ref(), &job, &directory, &worker_id, &posts)),
+        move || {
+            Ok(run(
+                builder.as_ref(),
+                (&job, made.as_ref()),
+                &directory,
+                &worker_id,
+                &posts,
+            ))
+        },
         move |core, finished| {
             let build = match finished {
                 Ok(Ok(report)) => AvatarBuild {
-                    state: READY.to_owned(),
+                    state: avatar_build::STATE_READY.to_owned(),
                     failure: None,
                     package_hash: Some(report.hash),
                     files: Some(report.files),
@@ -237,14 +309,14 @@ fn record(core: &mut Core, avatar_id: &str, build: AvatarBuild) {
 /// package into place.
 fn run(
     builder: &dyn AvatarBuilder,
-    job: &BuildJob,
+    (job, made): (&BuildJob, Option<&FramesJob>),
     directory: &Path,
     avatar_id: &str,
     posts: &crate::offload::Posts,
-) -> crate::avatar_builder::Built {
-    // The package of an earlier build goes at once: the state says `building`, and a build that
-    // fails leaves none. So does the folder an earlier build left when the engine stopped.
-    remove(&directory.join(PACKAGE));
+) -> Finished {
+    // The folder an earlier build left when the engine stopped goes at once. The package of an
+    // earlier build goes when the job knows it can run (the models are installed): the state says
+    // `building`, and a build that fails leaves none.
     sweep(directory);
     remove(&job.progress_file);
     let posted = std::sync::atomic::AtomicU32::new(0);
@@ -267,7 +339,14 @@ fn run(
             Ok(())
         });
     };
-    let outcome = builder.build(job, &post);
+    // The frames are made first when the build asked for them, and are not kept: they are only what
+    // the package is built from.
+    let outcome = retry::produce(builder, job, made, &post, &|| {
+        remove(&directory.join(PACKAGE))
+    });
+    if made.is_some() {
+        remove(&job.frames);
+    }
     remove(&job.progress_file);
     let report = match outcome {
         Ok(report) => report,
@@ -290,7 +369,7 @@ fn run(
     Ok(report)
 }
 
-/// Removes every folder a build made in the avatar's folder: `package.building-<id>`, and the
+/// Removes every folder a build made in the avatar's folder and every progress file: `package.building-<id>`, and the
 /// `.package.building-<id>.building-<pid>` the program writes beside the one it was given before it
 /// renames it. At the start of a build and when the engine starts, since a program that outlives
 /// the engine may be writing in one until it ends.
@@ -306,7 +385,11 @@ fn sweep(directory: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.trim_start_matches('.').starts_with(BUILDING) {
+        let unfinished = name.trim_start_matches('.');
+        if unfinished.starts_with(BUILDING)
+            || unfinished.starts_with(FRAMES)
+            || name.starts_with(PROGRESS_PREFIX)
+        {
             remove(&entry.path());
         }
     }
@@ -339,7 +422,11 @@ pub(crate) fn verify(out: &Path, report: &BuildReport) -> std::result::Result<()
     if listed == 0 || listed > soyeht_avatar::MAX_FILES + 1 {
         return Err("file_count");
     }
-    if !report.files.iter().any(|f| f.path == "avatar.json") {
+    if !report
+        .files
+        .iter()
+        .any(|f| f.path == soyeht_avatar::DOCUMENT)
+    {
         return Err("no_document");
     }
     let mut paths: Vec<&str> = report.files.iter().map(|f| f.path.as_str()).collect();
@@ -404,7 +491,6 @@ pub(crate) fn interrupt_builds(core: &mut Core) {
         let directory = avatar_directory(core, &avatar.avatar_id);
         sweep(&directory);
         remove(&directory.join(PACKAGE));
-        remove(&directory.join(PROGRESS_FILE));
     }
 }
 
@@ -414,7 +500,7 @@ pub(crate) fn package_read(core: &Core, params: &Value) -> Result<Outcome> {
     let avatar = stored_avatar(core, &request.avatar_id)?;
     let build = avatar
         .build
-        .filter(|build| build.state == READY)
+        .filter(|build| build.state == avatar_build::STATE_READY)
         .ok_or_else(|| errors::not_found("The avatar has no package"))?;
     if build.package_hash.as_deref() != Some(request.package_hash.as_str()) {
         return Err(errors::stale_version(
@@ -438,16 +524,21 @@ pub(crate) fn package_read(core: &Core, params: &Value) -> Result<Outcome> {
         )));
     }
     let package = avatar_directory(core, &request.avatar_id).join(PACKAGE);
-    let all =
-        read_regular_under(&package, Path::new(&file.path), MAX_FILE_BYTES).map_err(errors::io)?;
-    let size = all.len() as u64;
+    // Only the range is read (at most one attachment payload), from the file opened without following
+    // a link; the state and the hash were checked above. This one bounded read is still under the lock.
+    let (size, bytes) = read_regular_range_under(
+        &package,
+        Path::new(&file.path),
+        offset,
+        length,
+        MAX_FILE_BYTES,
+    )
+    .map_err(errors::io)?;
     if offset >= size {
         return Err(errors::invalid(
             "The read starts at or past the end of the file",
         ));
     }
-    let end = size.min(offset + length);
-    let bytes = all[offset as usize..end as usize].to_vec();
     let reference = AttachmentRef {
         attachment_id: Uuid::new_v4().to_string(),
         mime_type: if file.path.ends_with(".png") {

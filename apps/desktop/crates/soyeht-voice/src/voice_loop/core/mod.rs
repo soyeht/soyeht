@@ -336,7 +336,7 @@ impl LoopCore {
             }
             Event::AudioFailed { generation, error } => {
                 if generation == self.generation() {
-                    self.audio_failed(&error.to_string());
+                    self.audio_error(error);
                 }
             }
             Event::Recognition { id, event } => self.recognized(id, event),
@@ -353,8 +353,8 @@ impl LoopCore {
     pub(super) fn begin(&mut self, listening: bool, stops: u64) -> Result<(), VoiceLoopError> {
         let result = self.start(listening, stops);
         if let Err(error) = &result {
-            let reason = error.to_string();
-            self.publish(|status| status.failure = Some(reason));
+            let (reason, help) = (error.to_string(), error.help());
+            self.publish(|status| status.fail_with(reason, help));
         }
         result
     }
@@ -368,7 +368,7 @@ impl LoopCore {
         if !listening {
             self.listening = false;
             self.mic_ms = 0;
-            self.publish(|status| status.failure = None);
+            self.publish(|status| status.clear_failure());
             self.send(VoiceTurnInput::Start);
             return Ok(());
         }
@@ -377,6 +377,7 @@ impl LoopCore {
             Authorization::Denied(reason) | Authorization::Unavailable(reason) => {
                 return Err(VoiceLoopError::NotAuthorized(reason));
             }
+            Authorization::Fixable(help) => return Err(VoiceLoopError::Help(help)),
         }
         // The permission may have taken as long as the person's answer: a stop that came meanwhile
         // is not undone by opening the microphone.
@@ -418,7 +419,7 @@ impl LoopCore {
         self.recognizer = None;
         self.feeding = false;
         self.fed_until = 0;
-        self.publish(|status| status.failure = None);
+        self.publish(|status| status.clear_failure());
         self.send(VoiceTurnInput::Start);
         Ok(())
     }
@@ -445,7 +446,14 @@ impl LoopCore {
     fn audio_failed(&mut self, reason: &str) {
         self.stop();
         let reason = reason.to_owned();
-        self.publish(|status| status.failure = Some(reason));
+        self.publish(|status| status.fail(reason));
+    }
+
+    /// The device failed with `error`: the loop ended, and the person is told what they can do.
+    fn audio_error(&mut self, error: AudioError) {
+        self.stop();
+        let (reason, help) = (error.to_string(), error.help());
+        self.publish(|status| status.fail_with(reason, help));
     }
 
     /// The wake-up of the loop's clock: the output level of what plays, and the watch over the
@@ -523,7 +531,7 @@ impl LoopCore {
         }
         let result = self.front_end.process(samples);
         if let Some(error) = result.failure {
-            self.publish(|status| status.failure = Some(error.to_string()));
+            self.publish(|status| status.fail(error.to_string()));
         }
         for frame in result.frames {
             self.mic_ms = frame.at;
@@ -569,7 +577,7 @@ impl LoopCore {
             .iter()
             .any(|action| matches!(action, VoiceTurnAction::Submit { .. }));
         if waiting && dropped && !sent {
-            self.publish(|status| status.failure = Some(RECOGNIZER_TOO_SLOW.to_owned()));
+            self.publish(|status| status.fail(RECOGNIZER_TOO_SLOW.to_owned()));
         }
         for action in actions {
             self.perform(action);
@@ -603,7 +611,7 @@ impl LoopCore {
         if !probe {
             self.publish(|status| {
                 status.partial_transcript.clear();
-                status.failure = None;
+                status.clear_failure();
             });
         }
         let id = self.recognition;
@@ -617,7 +625,7 @@ impl LoopCore {
                 let from = usize::try_from(from_ms.max(0)).unwrap_or(0) * SAMPLE_RATE / 1_000;
                 self.fed_until = from;
             }
-            Err(error) => self.publish(|status| status.failure = Some(error.0)),
+            Err(error) => self.publish(|status| status.fail(error.0)),
         }
     }
 
@@ -660,7 +668,7 @@ impl LoopCore {
             SpeechEvent::Partial(text) => self.hear(&text, false),
             SpeechEvent::Final(text) => self.hear(&text, true),
             SpeechEvent::Failed(reason) => {
-                self.publish(|status| status.failure = Some(reason));
+                self.publish(|status| status.fail(reason));
                 let text = self.last_partial.clone();
                 self.hear(&text, true);
             }
@@ -719,7 +727,7 @@ impl LoopCore {
         let complete = match result {
             Ok(complete) => complete,
             Err(error) => {
-                self.publish(|status| status.failure = Some(error.to_string()));
+                self.publish(|status| status.fail(error.to_string()));
                 true
             }
         };

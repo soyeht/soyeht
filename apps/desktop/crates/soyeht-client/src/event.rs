@@ -16,6 +16,12 @@ pub enum Event {
     Connected(Snapshot),
     /// The connection ended. The supervisor is already reconnecting.
     Disconnected(String),
+    /// A route to a machine ended, and why (contract 22, section 4.5). It comes before the
+    /// `Disconnected` of the same end.
+    RouteEnded(crate::machines::RouteEnd),
+    /// A connection was closed, with nothing said to the engine, because of which engine answered
+    /// (contract 22, section 3). It comes before the `Disconnected` of the same end.
+    Held(crate::machines::Held),
     /// No engine answered and the window is starting one (`autostart`).
     Starting,
     /// A notification the engine pushed after the snapshot.
@@ -72,6 +78,8 @@ pub enum Event {
     Usage(Vec<UsageReading>),
     /// The avatar library and the avatar each workspace has.
     Avatars(AvatarListResult),
+    /// What became of the package of an avatar a window has to have.
+    AvatarPackage(PackageReport),
     /// The agent harnesses the engine can start.
     Harnesses(Vec<HarnessInfo>),
     /// The models and options a harness offers.
@@ -112,4 +120,22 @@ pub enum Event {
     Pairing(pairing::Event),
     /// What the engine answered the avatar screen, or why it did not.
     Avatar(crate::avatar_settings::Event),
+}
+
+/// What became of the package of one avatar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackageReport {
+    pub avatar_id: String,
+    pub outcome: PackageOutcome,
+}
+
+/// What became of the fetch of an avatar's package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageOutcome {
+    /// The package is new on this device.
+    Kept,
+    /// The device had it already.
+    Unchanged,
+    /// It was not brought; the next change of the avatar asks again.
+    Failed,
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::agents::{pending::UserOperation, state::HarnessSwitchCheckpoint};
+use crate::ports::StorePort;
 use crate::{
     agents::state::State,
     model::{RunningPane, StoredPane},
@@ -8,10 +9,9 @@ use crate::{
 use soyeht_protocol::{AvatarBinding, HarnessLaunch, Pane, PaneMode, PaneState};
 use std::fs;
 
-/// Records a switch of the test agent to "other" that must be ready by `deadline`.
-fn arm_switch(core: &mut Core, deadline: Instant) {
-    let mut state = core.agents.agent("agent").state.clone();
-    state.harness_switch = Some(HarnessSwitchCheckpoint {
+/// The record of a switch of the test agent to "other", with the queue paused or not before it.
+fn checkpoint(previous_queue_paused: bool) -> HarnessSwitchCheckpoint {
+    HarnessSwitchCheckpoint {
         user: UserOperation {
             scope: "scope".into(),
             key: "key".into(),
@@ -20,10 +20,16 @@ fn arm_switch(core: &mut Core, deadline: Instant) {
         to_harness: "other".into(),
         to_name: "Other".into(),
         candidate_instance_key: "candidate-key".into(),
-        previous_queue_paused: false,
+        previous_queue_paused,
         model: None,
         effort: None,
-    });
+    }
+}
+
+/// Records a switch of the test agent to "other" that must be ready by `deadline`.
+fn arm_switch(core: &mut Core, deadline: Instant) {
+    let mut state = core.agents.agent("agent").state.clone();
+    state.harness_switch = Some(checkpoint(false));
     core.agents.get_mut("agent").unwrap().state = state;
     core.agents.set_switch(
         "agent".into(),
@@ -155,22 +161,65 @@ fn a_switch_step_waits_for_the_supervisor_off_the_lock() {
     assert_eq!(*asked.lock().unwrap(), ["spawn", "initialize"]);
 }
 
-#[test]
-fn a_switch_past_its_deadline_restores_the_pane_and_retires_the_candidate() {
-    let (mut core, _directory) = crate::test_panes::core_with_agent(&[]);
+/// The events the store holds under `name`.
+fn events_named(core: &mut Core, name: &str) -> Vec<soyeht_store::database::Event> {
+    core.store
+        .replay(0)
+        .unwrap()
+        .1
+        .into_iter()
+        .filter(|event| event.method == name)
+        .collect()
+}
+
+/// A switch past its deadline with a candidate that is still starting, advanced once; the queue
+/// was `paused_before` when the switch began.
+fn expire_a_switch(core: &mut Core, paused_before: bool) {
     let past = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .expect("the clock has run for a second");
-    arm_switch(&mut core, past);
-    await_switch_result(&mut core);
+    arm_switch(core, past);
+    let agent = core.agents.get_mut("agent").unwrap();
+    agent.state.queue_paused = true;
+    if let Some(checkpoint) = agent.state.harness_switch.as_mut() {
+        checkpoint.previous_queue_paused = paused_before;
+    }
+    await_switch_result(core);
     let candidate = candidate_with(
         core.panes["agent"].stored.clone(),
         core.agents.agent("agent").state.clone(),
         CandidatePhase::Initializing,
     );
     core.agents.switch_mut("agent").unwrap().candidate = Some(candidate);
-
     core.advance_harness_switches().unwrap();
+}
+
+#[test]
+fn a_queue_paused_before_a_switch_stays_paused_when_the_switch_fails() {
+    let (mut core, _directory) = crate::test_panes::core_with_agent(&[]);
+    core.agents
+        .get_mut("agent")
+        .unwrap()
+        .state
+        .enqueue(
+            "held".into(),
+            soyeht_protocol::PromptOrigin::Human,
+            "now".into(),
+        )
+        .unwrap();
+    expire_a_switch(&mut core, true);
+
+    assert!(core.agents.agent("agent").state.queue_paused);
+    assert!(
+        events_named(&mut core, event::PANE_QUEUE_RESUMED).is_empty(),
+        "the switch did not pause this queue, so it does not give it back"
+    );
+}
+
+#[test]
+fn a_switch_past_its_deadline_restores_the_pane_and_retires_the_candidate() {
+    let (mut core, _directory) = crate::test_panes::core_with_agent(&[]);
+    expire_a_switch(&mut core, false);
 
     assert!(!core.agents.has_switches());
     let state = &core.agents.agent("agent").state;
@@ -181,15 +230,12 @@ fn a_switch_past_its_deadline_restores_the_pane_and_retires_the_candidate() {
     let pane = &core.panes["agent"].stored.pane;
     assert_eq!(pane.state, PaneState::Idle);
     assert_eq!(pane.phrase, "Original agent session restored");
-    let failed = core
-        .store
-        .replay(0)
-        .unwrap()
-        .1
-        .into_iter()
-        .filter(|event| event.method == event::PANE_HARNESS_SWITCH_FAILED)
-        .collect::<Vec<_>>();
+    assert!(!state.queue_paused);
+    let failed = events_named(&mut core, event::PANE_HARNESS_SWITCH_FAILED);
     assert_eq!(failed.len(), 1);
+    let resumed = events_named(&mut core, event::PANE_QUEUE_RESUMED);
+    assert_eq!(resumed.len(), 1, "the queue the switch held is given back");
+    assert_eq!(resumed[0].params["paused"], false);
     assert_eq!(failed[0].params["restored"], true);
     assert_eq!(failed[0].params["toHarness"], "other");
     assert!(
@@ -431,4 +477,29 @@ fn a_switch_the_assignment_recorded_already_is_not_recorded_again() {
     let (binding, changes) = after_the_commit("other", Some("m2"), Some("high"));
     assert_eq!(binding.revision, "1");
     assert_eq!(changes, 0);
+}
+
+#[test]
+fn a_switch_never_leaves_an_empty_queue_paused() {
+    let (core, _directory) = crate::test_panes::core_with_agent(&[]);
+    let held_before = checkpoint(true);
+    let mut state = core.agents.agent("agent").state.clone();
+    state.queue_paused = true;
+
+    let events = queue_released("agent", &held_before, &mut state);
+    assert!(!state.queue_paused);
+    assert_eq!(events.len(), 1, "nothing waits, so nothing is held");
+    assert_eq!(events[0].0, event::PANE_QUEUE_RESUMED);
+
+    state.queue_paused = true;
+    state
+        .enqueue(
+            "held".into(),
+            soyeht_protocol::PromptOrigin::Human,
+            "now".into(),
+        )
+        .unwrap();
+    let events = queue_released("agent", &held_before, &mut state);
+    assert!(state.queue_paused, "the interruption still holds a message");
+    assert!(events.is_empty());
 }

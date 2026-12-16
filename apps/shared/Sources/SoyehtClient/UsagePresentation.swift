@@ -75,7 +75,7 @@ public struct UsagePresentation: Sendable {
     switch reading.provider {
     case .claude, .codex, .opencode:
       weeklyWindow ?? reading.secondary ?? reading.primary
-    case .cursor:
+    case .cursor, .antigravity:
       reading.primary
     }
   }
@@ -128,7 +128,7 @@ public struct UsagePresentation: Sendable {
     case .rate_limited: "\(provider.displayName) is limiting usage requests; retrying later."
     case .network_error: "\(provider.displayName) could not be reached."
     case .login_needed: "Sign in to \(provider.displayName) in your terminal."
-    case .no_access: "Access to the \(provider.displayName) login was declined."
+    case .no_access: "Soyeht is not allowed to read your \(provider.displayName) sign-in."
     case .source_failed: "\(provider.displayName) could not provide usage."
     case .plan_expired: "\(provider.displayName)'s plan has expired or is not active."
     case .unknown: "Usage is unavailable."
@@ -184,11 +184,19 @@ public struct ProviderGlyph: View {
     self.provider = provider
   }
 
+  /// The glyph is the foreground style filled through the icon's alpha, not a template image:
+  /// macOS 27 draws a template image lighter than its tint (a dark palette's ink came out
+  /// near white), and the mask paints exactly the palette role the caller sets. The icons are
+  /// square, so the fill takes the square the template image fitted.
   public var body: some View {
-    Image(provider.resourceName, bundle: .module)
-      .resizable()
-      .renderingMode(.template)
-      .aspectRatio(contentMode: .fit)
+    Rectangle()
+      .fill(.foreground)
+      .aspectRatio(1, contentMode: .fit)
+      .mask {
+        Image(provider.resourceName, bundle: .module)
+          .resizable()
+          .aspectRatio(contentMode: .fit)
+      }
   }
 }
 
@@ -199,6 +207,7 @@ extension UsageProvider {
     case .codex: "codex"
     case .cursor: "cursor"
     case .opencode: "opencode"
+    case .antigravity: "antigravity"
     }
   }
 }

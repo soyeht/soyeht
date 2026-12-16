@@ -52,6 +52,10 @@ pub struct Frame {
 #[serde(deny_unknown_fields)]
 pub struct Spec {
     pub check: Measure,
+    /// The sentence that ends every instruction: the frame keeps the exact art style of the
+    /// picture it is made from. The avatars are hand-drawn illustrations (ADR 0166), and an image
+    /// model left to itself turns the changed part toward a photograph.
+    pub style: String,
     pub groups: BTreeMap<String, Group>,
     pub frames: Vec<Frame>,
 }
@@ -84,14 +88,16 @@ impl Spec {
             .ok_or(Error::Data("a frame names a group that does not exist"))
     }
 
-    /// The instruction for one edit: the group's template with the frame's change, then `extra`
-    /// when the agent adds a correction after a frame was rejected.
+    /// The instruction for one edit: the group's template with the frame's change, the style
+    /// sentence, then `extra` when the agent adds a correction after a frame was rejected.
     pub fn prompt(&self, frame: &Frame, extra: Option<&str>) -> Result<String> {
         let group = self.group(frame)?;
         let mut text = group
             .template
             .replace("{change}", &frame.change)
             .replace("{keep}", &group.keep);
+        text.push(' ');
+        text.push_str(&self.style);
         if let Some(extra) = extra.map(str::trim).filter(|extra| !extra.is_empty()) {
             text.push(' ');
             text.push_str(extra);

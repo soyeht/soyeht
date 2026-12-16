@@ -1,15 +1,16 @@
 //! The avatar screen of a workspace, as the Mac's sheet draws it (ADR 0166 section 3): the title,
-//! the sections in the order of the design (picture, agent, hearing, voice, persona), and the bar
+//! the sections in the order of the design (picture, face, agent, hearing, voice, persona), and the bar
 //! with Cancel and Save. What it says and decides is `soyeht_client::avatar_settings`; the hearing
 //! and the voice are `avatar_voice_sections`; what the window keeps and what a click does is
 //! `avatar_settings_ui`.
 
 use super::{
+    avatar_face::face_section,
     avatar_voice_sections as voice,
     form_fields::{editor, label, single_line},
     harness_menu::{Pick, Picker},
     menus,
-    option_row::{Detail, choice_row, detail_rows},
+    option_row::{Detail, choice_block, choice_row, detail_rows},
     prelude::*,
     sheet,
     ui::caption,
@@ -19,7 +20,7 @@ use crate::{
     theme::{Palette, layout, pane_interior, space, type_scale},
 };
 use gpui::{ImageFormat, ImageSource, ObjectFit, StyledImage, img};
-use soyeht_client::avatar_settings::{Facts, Sheet};
+use soyeht_client::avatar_settings::{Facts, Sheet, initial};
 use soyeht_protocol::{Avatar, limits};
 use std::{rc::Rc, sync::Arc};
 
@@ -57,6 +58,7 @@ pub(super) fn sheet(
     let body = column()
         .gap(px(space::X14))
         .child(picture_section(&drawing, cx))
+        .child(face_section(wb, &drawing, cx))
         .child(agent_section(wb, &drawing, cx))
         .child(voice::hearing_section(&drawing, cx))
         .child(voice::voice_section(&drawing, cx))
@@ -76,6 +78,7 @@ pub(super) fn sheet(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&drawing.ui.scroll)
                 .child(body),
         )
         .child(bar(&drawing, cx));
@@ -124,7 +127,7 @@ fn agent_section(wb: &Workbench, drawing: &Drawing, cx: &mut Context<Workbench>)
     let (palette, sheet, ui) = (drawing.palette, drawing.sheet, drawing.ui);
     let harness = sheet.draft.harness.as_str();
     let agent_name = wb.state.harness_name(harness).unwrap_or("Choose an agent");
-    let mut section = group(palette, "Agent").child(choice_row(
+    let row = choice_row(
         palette,
         "avatar-agent",
         (Icon::Cpu, "Thinks with"),
@@ -132,15 +135,22 @@ fn agent_section(wb: &Workbench, drawing: &Drawing, cx: &mut Context<Workbench>)
         ui.choice == Some(Choice::Agent),
         Choice::Agent,
         cx,
-    ));
-    if ui.choice == Some(Choice::Agent) {
+    );
+    let list = (ui.choice == Some(Choice::Agent)).then(|| {
         let pick: Pick = Rc::new(ui_state::choose_agent);
         let picker = Picker {
             chosen: Some(harness),
             ..Picker::default()
         };
-        section = section.child(menus::list(wb.harness_rows(picker, palette, &pick, cx)));
-    }
+        menus::list(wb.harness_rows(picker, palette, &pick, cx))
+    });
+    let mut section = group(palette, "Agent").child(choice_block(
+        drawing,
+        "avatar-agent",
+        Choice::Agent,
+        row,
+        list,
+    ));
     let Some(catalogue) = wb.state.catalogue(harness) else {
         return section;
     };
@@ -188,6 +198,23 @@ pub(super) fn small(palette: &Palette, text: &str) -> Div {
     caption(palette).child(SharedString::from(text.to_owned()))
 }
 
+/// A line of small text in the accent that does `act` when pressed.
+pub(super) fn link(
+    cx: &mut Context<Workbench>,
+    palette: &'static Palette,
+    (key, text): (&'static str, &'static str),
+    act: fn(&mut Workbench, &mut Context<Workbench>),
+) -> gpui::Stateful<Div> {
+    row()
+        .id(key)
+        .cursor_pointer()
+        .text_size(px(type_scale::CAPTION))
+        .text_color(rgb(palette.accent))
+        .child(text)
+        .own_press()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| act(this, cx)))
+}
+
 /// A line of small text in `color`.
 pub(super) fn caption_in(text: &str, color: u32) -> Div {
     div()
@@ -214,13 +241,7 @@ fn tile(
         None => centered(side)
             .text_size(px(type_scale::SUBHEADING))
             .text_color(rgb(palette.secondary))
-            .child(
-                avatar
-                    .name
-                    .chars()
-                    .next()
-                    .map_or(String::new(), |c| c.to_uppercase().collect()),
-            )
+            .child(initial(&avatar.name))
             .into_any_element(),
     };
     tile_frame(
@@ -368,16 +389,12 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let used = sheet.draft.persona.chars().count();
     let over = used > limits::AVATAR_PERSONA_CHARS;
     let suggest = (!sheet.persona_is_suggestion()).then(|| {
-        row()
-            .id("avatar-persona-suggest")
-            .cursor_pointer()
-            .text_size(px(type_scale::CAPTION))
-            .text_color(rgb(palette.accent))
-            .child("Use the suggested text")
-            .own_press()
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                ui_state::choose(this, cx, |sheet, _| sheet.use_suggested_persona());
-            }))
+        link(
+            cx,
+            palette,
+            ("avatar-persona-suggest", "Use the suggested text"),
+            |this, cx| ui_state::choose(this, cx, |sheet, _| sheet.use_suggested_persona()),
+        )
     });
     let size = format!("{used} of {}", limits::AVATAR_PERSONA_CHARS);
     column()

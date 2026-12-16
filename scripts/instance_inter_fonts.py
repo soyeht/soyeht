@@ -23,7 +23,7 @@ from fontTools.varLib import instancer
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "apps/mac/Resources/Fonts/Inter.ttf"
 OUT = ROOT / "apps/desktop/crates/soyeht-desktop/assets/fonts"
-WEIGHTS = {"Medium": 500, "SemiBold": 600, "Bold": 700, "ExtraBold": 800}
+WEIGHTS = {"Regular": 400, "Medium": 500, "SemiBold": 600, "Bold": 700, "ExtraBold": 800}
 ITALICS = {"Italic": 400, "BoldItalic": 700}
 SLANT = -10
 RANGES = (

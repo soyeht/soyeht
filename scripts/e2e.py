@@ -204,12 +204,23 @@ def stage_programs(binaries, names=PRODUCT_EXECUTABLES):
 
 
 class Services:
-    def __init__(self, binaries, engine="soyeht-engine"):
+    def __init__(self, binaries, engine="soyeht-engine", home=None):
+        """`home` is the services' home directory: by default an empty one of this run.
+
+        The engine reads the subscription usage of the home's person as soon as it starts: their
+        credential files, their keychain and, on macOS, their browsers' cookies. With the
+        person's own home an acceptance would read their accounts, and macOS privacy would see
+        the engine ask for other apps' data (`tcc_guard.py`). Only a run that drives the
+        person's real harnesses passes `Path.home()`.
+        """
         identity = str(uuid.uuid4())
         # Keep Unix socket paths below the macOS sockaddr_un limit.
         self.data = short_temp_root() / f"sn-e2e-{identity}"
         self.data.mkdir(mode=0o700)
         self.data = self.data.resolve()
+        if home is None:
+            home = self.data / "home"
+            home.mkdir(mode=0o700)
         shell_config=self.data/"shell-config"
         shell_config.mkdir(mode=0o700)
         (shell_config/".zshrc").write_text("PROMPT='E2E_READY> '\nRPROMPT=''\nHISTFILE=''\nSAVEHIST=0\n")
@@ -231,7 +242,8 @@ class Services:
             argv = [self.programs / executable(program), "--data-dir", self.data]
             if component == "engine":
                 argv.extend(["--listen", "127.0.0.1:0"])
-            self.definitions[component] = (argv, {"ZDOTDIR": str(shell_config)})
+            self.definitions[component] = (
+                argv, {"HOME": str(home), "ZDOTDIR": str(shell_config)})
             self.set_environment(component)
 
     def set_environment(self, component, **values):
@@ -443,6 +455,14 @@ def argument_parser(description, bin_dir=ROOT / "engine/target/debug"):
 
 def require_binaries(binaries, names, hint):
     require(all((binaries / executable(name)).is_file() for name in names), hint)
+
+
+def staged_programs(bin_dir, names, hint):
+    """The folder a test starts `names` from: `bin_dir` as it is, or on macOS the stable copy of them
+    that the suites start, so the TCC guard around the suites sees this run too."""
+    binaries = bin_dir.resolve()
+    require_binaries(binaries, names, hint)
+    return stage_programs(binaries, tuple(map(executable, names))) if MACOS else binaries
 
 
 def finish_report(report, path):

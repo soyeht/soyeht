@@ -1547,6 +1547,7 @@ dependencies = [
  "soyeht-image",
  "soyeht-onnx-runtime",
  "soyeht-platform",
+ "soyeht-protocol",
 ]
 
 [[package]]
@@ -1616,6 +1617,7 @@ dependencies = [
  "soyeht-avatar",
  "soyeht-editor",
  "soyeht-engine",
+ "soyeht-image",
  "soyeht-ink",
  "soyeht-lsp",
  "soyeht-pane-state",

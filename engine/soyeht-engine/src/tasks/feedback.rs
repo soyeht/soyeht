@@ -1,5 +1,6 @@
 //! Pure CI and review feedback decisions.
 
+use super::clip::TRUNCATED;
 use crate::{
     agents::Changes,
     core::Core,
@@ -8,6 +9,7 @@ use crate::{
     tasks::{PhraseFacts, events, next_version, phrase, review_badge, revision::RevisionSnapshot},
 };
 use serde_json::{Value, json};
+use soyeht_protocol::text::bounded;
 use soyeht_protocol::{
     AttentionItem, Comment, PaneState, Task, TaskCheckState, TaskPullRequest, TaskReviewBadge,
     TaskReviewState,
@@ -15,7 +17,7 @@ use soyeht_protocol::{
 use soyeht_store::{agents, database::Change, tasks::FeedbackState};
 use uuid::Uuid;
 
-const DELIVERY_LIMIT: u32 = 3;
+const DELIVERY_LIMIT: u32 = soyeht_protocol::limits::TASK_FEEDBACK_DELIVERIES as u32;
 const FEEDBACK_TEXT_LIMIT: usize = 64 * 1024;
 const REVISION_POLL_INTERVAL_MS: i64 = 30_000;
 
@@ -201,7 +203,7 @@ impl Core {
                 request_id: None,
                 message: bounded_owned(
                     &format!("{}: {}", decision.task.task_id, decision.task.phrase),
-                    1024,
+                    soyeht_protocol::limits::ATTENTION_MESSAGE_BYTES,
                 ),
                 created_at: prior
                     .as_ref()
@@ -443,34 +445,47 @@ fn rearmed(previous: Option<&FeedbackState>, revision: &RevisionSnapshot) -> Fee
 }
 
 fn message(task: &Task, revision: &RevisionSnapshot, delivery: u32) -> FeedbackMessage {
-    let text = bounded_owned(
-        &format!(
-            "{}\n\nLog tail:\n{}",
-            revision.summary,
-            bounded(&revision.log_tail, FEEDBACK_TEXT_LIMIT)
-        ),
-        soyeht_protocol::limits::PROMPT_BYTES,
+    let head = format!(
+        "{}\n\nLog tail:\n",
+        feedback_heading(&revision.summary, delivery)
     );
+    let room = soyeht_protocol::limits::PROMPT_BYTES.saturating_sub(head.len());
     FeedbackMessage {
         prompt_id: format!("task-feedback:{}:{delivery}", task.task_id),
-        text,
+        text: format!(
+            "{head}{}",
+            log_end(&revision.log_tail, room.min(FEEDBACK_TEXT_LIMIT))
+        ),
     }
+}
+
+/// The end of `log` that fits in `limit` bytes: a log is read from its last lines, so a cut keeps
+/// them, and a mark ahead of what is kept says that earlier lines were left out.
+fn log_end(log: &str, limit: usize) -> String {
+    if log.len() <= limit {
+        return log.into();
+    }
+    let room = limit.saturating_sub(TRUNCATED.len() + 1);
+    let mut start = log.len() - room;
+    while !log.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("{TRUNCATED}\n{}", &log[start..])
+}
+
+/// The summary, with which of the deliveries it is: the engine sends at most `DELIVERY_LIMIT`
+/// for a task, and the last one says nothing will follow.
+fn feedback_heading(summary: &str, delivery: u32) -> String {
+    let ending = if delivery >= DELIVERY_LIMIT {
+        "; the engine sends no more for this task, so check the CI result yourself"
+    } else {
+        ""
+    };
+    format!("{summary}\n\nFeedback {delivery} of {DELIVERY_LIMIT}{ending}.")
 }
 
 fn bounded_owned(text: &str, limit: usize) -> String {
     bounded(text, limit).to_owned()
-}
-
-/// `text` cut on a character boundary to at most `limit` bytes.
-pub(super) fn bounded(text: &str, limit: usize) -> &str {
-    if text.len() <= limit {
-        return text;
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 #[cfg(test)]

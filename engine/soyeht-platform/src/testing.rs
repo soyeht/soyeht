@@ -24,6 +24,19 @@ pub(crate) fn serialize_processes() -> std::sync::MutexGuard<'static, ()> {
     PROCESSES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Tries `done` until it is true, for up to a minute. A test that expects a lock free right after it was
+/// released asks through this: a child another thread is starting still shares the descriptor of the lock
+/// until it runs its program, so the first try can find the lock held (`serialize_processes` keeps
+/// the tests that know of it apart, not every thread that starts a process).
+#[cfg(test)]
+pub(crate) fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// `path`, when it is written as an absolute Unix path, as an absolute path of this system:
 /// Windows needs a drive before a path is absolute, and writes its separators another way. Any
 /// other text is the path as it is.

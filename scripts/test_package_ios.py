@@ -297,11 +297,34 @@ class ExportTests(unittest.TestCase):
     def test_a_profile_of_the_environment_replaces_the_committed_one(self):
         signing = package_ios.resolve_signing({**FULL, package_ios.PROFILE_VARIABLE: "Other profile"})
         options = package_ios.export_options(package_ios.EXPORT_OPTIONS.read_bytes(), signing)
-        self.assertEqual(options["provisioningProfiles"], {package_ios.APP_ID: "Other profile"})
+        profiles = options["provisioningProfiles"]
+        self.assertEqual(profiles[package_ios.APP_ID], "Other profile")
+        self.assertNotEqual(profiles[package_ios.WATCH_APP_ID], "Other profile")
+
+    def test_the_watch_app_has_its_own_identifier_and_profile(self):
+        self.assertEqual(package_ios.WATCH_APP_ID, package_ios.APP_ID + ".watchkitapp")
+        signing = package_ios.resolve_signing({**FULL, package_ios.WATCH_PROFILE_VARIABLE: "Watch profile"})
+        options = package_ios.export_options(package_ios.EXPORT_OPTIONS.read_bytes(), signing)
+        self.assertEqual(options["provisioningProfiles"][package_ios.WATCH_APP_ID], "Watch profile")
+        entitlements = package_ios.signing_entitlements({}, TEAM, package_ios.WATCH_APP_ID)
+        self.assertEqual(entitlements["application-identifier"], f"{TEAM}.{package_ios.WATCH_APP_ID}")
+        problems = package_ios.check_entitlements(
+            {**entitlements, "get-task-allow": False}, TEAM, set(), package_ios.WATCH_APP_ID
+        )
+        self.assertEqual(problems, [])
+        profile = {"Entitlements": {"application-identifier": f"{TEAM}.{package_ios.APP_ID}"}}
+        self.assertIn("not for", "\n".join(package_ios.check_profile(profile, TEAM, package_ios.WATCH_APP_ID)))
+
+    def test_options_without_a_profile_for_the_watch_app_are_refused(self):
+        template = plistlib.dumps(
+            {"method": "app-store-connect", "provisioningProfiles": {package_ios.APP_ID: "x"}}
+        )
+        with self.assertRaisesRegex(PackagingError, "watchkitapp"):
+            package_ios.export_options(template, package_ios.resolve_signing(FULL))
 
     def test_options_without_a_profile_for_the_app_are_refused(self):
         template = plistlib.dumps({"method": "app-store-connect", "provisioningProfiles": {"com.example": "x"}})
-        with self.assertRaisesRegex(PackagingError, "no profile"):
+        with self.assertRaisesRegex(PackagingError, "no profile for"):
             package_ios.export_options(template, package_ios.resolve_signing(FULL))
 
     def test_the_export_runs_exportarchive_and_wants_exactly_one_ipa(self):
@@ -364,6 +387,19 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(calls[2][-1], str(app))
             self.assertEqual(seen["com.apple.developer.team-identifier"], TEAM)
             self.assertFalse(seen["entitlements_file"].exists(), "the entitlements hold the team")
+
+    def test_the_watch_app_is_signed_with_entitlements_of_its_own_before_the_phone_app(self):
+        signing = package_ios.resolve_signing(FULL)
+        with tempfile.TemporaryDirectory() as temporary:
+            app = Path(temporary) / "Soyeht Next.app"
+            (app / "Watch/Soyeht Next.app/Frameworks/Inner.framework").mkdir(parents=True)
+            calls, _ = self.sign(app, signing)
+        order = [Path(call[-1]).name for call in calls]
+        self.assertEqual(order, ["Inner.framework", "Soyeht Next.app", "Soyeht Next.app"])
+        self.assertNotIn("--entitlements", calls[0])
+        self.assertIn("--entitlements", calls[1])
+        self.assertIn("--entitlements", calls[2])
+        self.assertIn("Watch", calls[1][-1])
 
     def test_nested_code_is_signed_deepest_first(self):
         signing = package_ios.resolve_signing(FULL)
@@ -473,6 +509,42 @@ class VerifyTests(unittest.TestCase):
                 problems = package_ios.verify_app(app, TEAM, made)
             self.assertEqual(len(problems), 4, problems)
 
+    def test_the_watch_app_inside_is_checked_for_its_own_identifier_and_its_companion(self):
+        made = package_ios.release.current()
+        with tempfile.TemporaryDirectory() as temporary:
+            app = Path(temporary) / "Soyeht Next.app"
+            app.mkdir()
+            self.assertIn("0 watch apps", "\n".join(package_ios.verify_watch_app(app, TEAM, made)))
+            watch = app / "Watch/Soyeht Next.app"
+            watch.mkdir(parents=True)
+            (watch / "Info.plist").write_bytes(plistlib.dumps({"WKCompanionAppBundleIdentifier": "com.example"}))
+            calls = []
+            with patch.object(package_ios, "verify_app", side_effect=lambda *args: calls.append(args) or []):
+                problems = package_ios.verify_watch_app(app, TEAM, made)
+            self.assertIn("not a companion", "\n".join(problems))
+            self.assertEqual(calls, [(watch, TEAM, made, package_ios.WATCH_APP_ID, set())])
+
+    def test_the_watch_apps_binary_must_hold_both_slices_a_watch_runs(self):
+        made = package_ios.release.current()
+        for archs, expected in (("arm64 arm64_32\n", []), ("arm64\n", ["arm64_32"]), ("arm64_32\n", ["arm64"])):
+            with self.subTest(archs), tempfile.TemporaryDirectory() as temporary:
+                app = Path(temporary) / "Soyeht Next.app"
+                watch = app / "Watch/Soyeht Next.app"
+                watch.mkdir(parents=True)
+                (watch / "Info.plist").write_bytes(plistlib.dumps({"WKCompanionAppBundleIdentifier": package_ios.APP_ID, "CFBundleExecutable": "Watch"}))
+                (watch / "Watch").write_bytes(b"\0")
+                with (
+                    patch.object(package_ios, "run", return_value=result(stdout=archs)),
+                    patch.object(package_ios, "verify_app", return_value=[]),
+                ):
+                    problems = package_ios.verify_watch_app(app, TEAM, made)
+                self.assertEqual(len(problems), len(expected), problems)
+                for slice_name in expected:
+                    self.assertIn(f"lacks the {slice_name} slice", problems[0])
+                (watch / "Watch").unlink()
+                with patch.object(package_ios, "verify_app", return_value=[]):
+                    self.assertIn("no binary", "\n".join(package_ios.verify_watch_app(app, TEAM, made)))
+
     def test_an_app_without_its_profile_stops_the_check(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(PackagingError, "embedded.mobileprovision"):
@@ -488,6 +560,7 @@ class VerifyTests(unittest.TestCase):
                     patch.object(package_ios.tempfile, "TemporaryDirectory", return_value=contextlib.nullcontext(str(root))),
                     patch.object(package_ios, "run", return_value=result()),
                     patch.object(package_ios, "verify_app", return_value=[]),
+                    patch.object(package_ios, "verify_watch_app", return_value=[]),
                 ):
                     problems = package_ios.verify_ipa(Path("x.ipa"), TEAM, made)
                 self.assertEqual(any(expected in problem for problem in problems) if expected else problems, True if expected else [])

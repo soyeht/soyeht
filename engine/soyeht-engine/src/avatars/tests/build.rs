@@ -3,7 +3,10 @@
 
 use super::*;
 
-use crate::avatar_builder::{AvatarBuilder, BuildJob, BuildReport, Built, Step};
+use crate::avatar_builder::{
+    AvatarBuilder, BuildError, BuildJob, BuildReport, Built, Framed, FramesJob, Installed,
+    ModelState, Step,
+};
 use soyeht_protocol::AvatarPackageFile;
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -19,23 +22,95 @@ enum Defect {
     WrongHash,
 }
 
+/// Holds a stand-in program until the test sends on the gate.
+pub(super) fn wait_at(gate: &Mutex<mpsc::Receiver<()>>) {
+    gate.lock()
+        .unwrap()
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+}
+
+/// Applies the engine's background work and collects what the watcher hears, until `done` (told what
+/// was heard so far) says the job went far enough, then the rest that is still to be heard.
+pub(super) async fn heard_until(
+    rig: &mut Rig,
+    receiver: &mut outbox::Receiver,
+    mut done: impl FnMut(&mut Rig, &[(String, Value)]) -> bool,
+) -> Vec<(String, Value)> {
+    let mut all = Vec::new();
+    for _ in 0..500 {
+        rig.core.apply_background();
+        all.extend(heard(receiver).await);
+        if done(rig, &all) {
+            break;
+        }
+    }
+    all.extend(heard(receiver).await);
+    all
+}
+
+/// A client that hears the events the engine publishes, as a watcher does.
+pub(super) fn watching(rig: &mut Rig) -> outbox::Receiver {
+    let (outbox, receiver) = outbox::channel();
+    let watcher = rig.core.connect(true, true, outbox).unwrap();
+    rig.core
+        .dispatch(
+            &watcher,
+            json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+            "client":"watcher","clientVersion":"1","protocolVersion":1}}),
+        )
+        .unwrap();
+    rig.core.clients.get_mut(&watcher).unwrap().events = true;
+    receiver
+}
+
+/// What the frames were asked of: the provider, the address and the model.
+pub(super) type Asked = (String, Option<String>, Option<String>);
+
 /// A program that makes a package of two files, or fails with a kind, and reports steps.
-struct StandIn {
+pub(super) struct StandIn {
     fails: Option<&'static str>,
     /// What the package holds, so two builds make two packages.
     payload: Vec<u8>,
     defect: Option<Defect>,
     /// The build waits for a message here after its first step.
     gate: Option<Mutex<mpsc::Receiver<()>>>,
+    /// Making the frames fails with this kind.
+    pub(super) frames_fail: Option<&'static str>,
+    /// The frames it makes, by id.
+    pub(super) frame_ids: Vec<&'static str>,
+    /// What the next builds refuse, one each: a kind and the frame it is about, when it is about one.
+    pub(super) refusals: Mutex<std::collections::VecDeque<(&'static str, Option<&'static str>)>>,
+    /// The frames made again, with the attempt.
+    pub(super) remade: Mutex<Vec<(String, u32)>>,
+    pub(super) framed: Mutex<Vec<Asked>>,
+    /// What the program says is installed: all of it, unless a test says otherwise.
+    pub(super) models: std::result::Result<Vec<ModelState>, &'static str>,
+    /// The frames the program makes before it fails with `frames_fail`.
+    pub(super) frames_before_failing: usize,
 }
 
 impl StandIn {
-    fn new(fails: Option<&'static str>, payload: Vec<u8>) -> Self {
+    pub(super) fn new(fails: Option<&'static str>, payload: Vec<u8>) -> Self {
         Self {
             fails,
             payload,
             defect: None,
             gate: None,
+            frames_fail: None,
+            frame_ids: vec!["A", "blink"],
+            refusals: Mutex::default(),
+            remade: Mutex::default(),
+            framed: Mutex::default(),
+            models: Ok(["onnxruntime", "face-detector", "face-landmarker"]
+                .map(|id| ModelState {
+                    id: id.to_owned(),
+                    bytes: Some(1),
+                    installed: true,
+                    reason: None,
+                })
+                .to_vec()),
+            frames_before_failing: 0,
         }
     }
 }
@@ -49,15 +124,18 @@ impl AvatarBuilder for StandIn {
         };
         step(at(1));
         if let Some(gate) = &self.gate {
-            gate.lock()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(30))
-                .unwrap();
+            wait_at(gate);
         }
         step(at(2));
         assert!(job.frames.is_dir() && job.source.is_file());
         if let Some(kind) = self.fails {
-            return Err(kind);
+            return Err(kind.into());
+        }
+        if let Some((kind, frame)) = self.refusals.lock().unwrap().pop_front() {
+            return Err(BuildError {
+                kind,
+                frame: frame.map(str::to_owned),
+            });
         }
         let document = br#"{"format":"soyeht-avatar"}"#.to_vec();
         std::fs::create_dir_all(job.out.join("eyes")).unwrap();
@@ -108,9 +186,55 @@ impl AvatarBuilder for StandIn {
         };
         Ok(BuildReport { hash, files })
     }
+
+    fn remake_frame(&self, job: &FramesJob, frame: &str, attempt: u32) -> Installed {
+        self.remade
+            .lock()
+            .unwrap()
+            .push((frame.to_owned(), attempt));
+        std::fs::copy(&job.source, job.out.join(format!("{frame}.png"))).unwrap();
+        Ok(())
+    }
+
+    fn make_frames(&self, job: &FramesJob, step: &(dyn Fn(Step) + Sync)) -> Framed {
+        self.framed.lock().unwrap().push((
+            job.provider.clone(),
+            job.endpoint.clone(),
+            job.model.clone(),
+        ));
+        std::fs::create_dir_all(&job.out).unwrap();
+        let total = u32::try_from(self.frame_ids.len()).unwrap();
+        for (index, id) in self.frame_ids.iter().enumerate() {
+            if let Some(kind) = self.frames_fail
+                && index >= self.frames_before_failing
+            {
+                return Err(kind);
+            }
+            std::fs::copy(&job.source, job.out.join(format!("{id}.png"))).unwrap();
+            step(Step {
+                stage: "generate".into(),
+                done: u32::try_from(index + 1).unwrap(),
+                total,
+            });
+        }
+        Ok(self.frame_ids.iter().map(|id| (*id).to_owned()).collect())
+    }
+
+    fn models(&self, _: &Path) -> std::result::Result<Vec<ModelState>, &'static str> {
+        self.models.clone()
+    }
+
+    fn install_models(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &(dyn Fn(Step) + Sync),
+    ) -> std::result::Result<Vec<ModelState>, &'static str> {
+        Err("build_failed")
+    }
 }
 
-struct Builds(Arc<StandIn>);
+pub(super) struct Builds(pub(super) Arc<StandIn>);
 
 impl crate::hooks::Hooks for Builds {
     fn avatar_builder(&self) -> Option<Arc<dyn AvatarBuilder>> {
@@ -170,14 +294,14 @@ impl Rig {
     }
 
     /// The build of `avatar` has failed with `kind` and holds no package.
-    fn assert_failed(&mut self, avatar: &str, kind: &str) {
+    pub(super) fn assert_failed(&mut self, avatar: &str, kind: &str) {
         let build = self.build_of(avatar);
         assert_eq!(build["state"], "failed");
         assert_eq!(build["failure"], kind);
         assert!(build.get("packageHash").is_none() && build.get("files").is_none());
     }
 
-    fn build_of(&mut self, avatar: &str) -> Value {
+    pub(super) fn build_of(&mut self, avatar: &str) -> Value {
         let listed = self.call("avatar.list", json!({})).unwrap();
         let found = listed["avatars"]
             .as_array()
@@ -394,11 +518,12 @@ fn a_folder_a_build_left_and_a_package_nobody_listed_are_swept_when_the_engine_s
     for name in [
         "package.building-one",
         ".package.building-one.building-4242",
+        "frames.building-one",
         "package",
     ] {
         std::fs::create_dir_all(folder.join(name)).unwrap();
     }
-    std::fs::write(folder.join("build-progress.json"), b"{}").unwrap();
+    std::fs::write(folder.join("build-progress-an-earlier-build.json"), b"{}").unwrap();
     rig.left_running(&avatar);
     rig.restart();
     assert_eq!(rig.build_of(&avatar)["failure"], "interrupted");
@@ -414,27 +539,8 @@ fn only_one_build_runs_at_a_time() {
     assert_eq!(rig.build_of(&second)["state"], "none");
 }
 
-/// The kinds of the engine are the kinds the contract lists.
-#[test]
-fn the_failure_kinds_of_the_engine_are_the_ones_the_contract_lists() {
-    let schema: Value = serde_json::from_str(soyeht_protocol::SCHEMA).unwrap();
-    let text = schema
-        .pointer("/$defs/AvatarBuild/properties/failure/description")
-        .and_then(Value::as_str)
-        .unwrap();
-    let (_, after) = text.split_once("The kinds are: ").unwrap();
-    let (list, _) = after.split_once(". Present").unwrap();
-    for kind in crate::avatars::build::FAILURE_KINDS {
-        assert!(list.contains(&format!("`{kind}`")), "{kind}");
-    }
-    assert_eq!(
-        list.matches('`').count(),
-        2 * crate::avatars::build::FAILURE_KINDS.len()
-    );
-}
-
 /// Frames the watcher was sent since the last call, as `(method, detail)`.
-async fn heard(receiver: &mut outbox::Receiver) -> Vec<(String, Value)> {
+pub(super) async fn heard(receiver: &mut outbox::Receiver) -> Vec<(String, Value)> {
     let mut found = Vec::new();
     while let Ok(Ok(Some(packet))) =
         tokio::time::timeout(std::time::Duration::from_millis(20), receiver.next()).await
@@ -456,16 +562,7 @@ async fn a_build_runs_on_its_own_thread_and_its_steps_arrive_before_its_end() {
     let mut rig = Rig::new();
     rig.core.background = crate::offload::Background::default();
     let avatar = rig.avatar("Sabio").avatar_id;
-    let (outbox, mut receiver) = outbox::channel();
-    let watcher = rig.core.connect(true, true, outbox).unwrap();
-    rig.core
-        .dispatch(
-            &watcher,
-            json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
-            "client":"watcher","clientVersion":"1","protocolVersion":1}}),
-        )
-        .unwrap();
-    rig.core.clients.get_mut(&watcher).unwrap().events = true;
+    let mut receiver = watching(&mut rig);
     let (release, gate) = mpsc::channel();
     let mut stand_in = StandIn::new(None, vec![4; 10]);
     stand_in.gate = Some(Mutex::new(gate));

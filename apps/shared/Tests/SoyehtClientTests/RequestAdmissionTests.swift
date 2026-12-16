@@ -24,6 +24,22 @@ private func enter(
 }
 
 @Suite struct RequestAdmissionTests {
+  @Test func aFullLineRefusesTheNextRequestAndAFreedPlaceTakesOneAgain() {
+    let admission = RequestAdmission(1, lineLimit: 2)
+    let started = Started()
+    #expect(admission.enter(id: "a", lane: .normal) { started.add("a") })
+    #expect(admission.enter(id: "b", lane: .normal) { started.add("b") })
+    #expect(admission.enter(id: "c", lane: .normal) { started.add("c") })
+    #expect(!admission.enter(id: "d", lane: .normal) { started.add("d") }, "the line is full")
+    #expect(admission.waiting == 2)
+    admission.finish("a")
+    #expect(started.values == ["a", "b"] && admission.waiting == 1)
+    #expect(admission.enter(id: "e", lane: .normal) { started.add("e") })
+    #expect(
+      admission.enter(id: "key", lane: .priority) { started.add("key") }, "keys skip the line")
+    #expect(!started.values.contains("d"))
+  }
+
   @Test func onlyAsManyAsTheLimitStartAndTheRestStartInTheOrderTheyWereMade() {
     let admission = RequestAdmission(2)
     let started = Started()

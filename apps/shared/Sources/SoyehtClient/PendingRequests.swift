@@ -73,6 +73,11 @@ enum ReplyDelivery: Sendable { case ordered, immediate }
 /// also cancels its deadline, so a deadline can never fire for an answer the app already holds,
 /// however long the main actor takes to apply it (ADR 0173).
 ///
+/// A request's deadline starts when it leaves the client's own line for the wire (`armDeadline`),
+/// not when it is made: a request still waiting for a place in `RequestAdmission` has not been
+/// given to the engine, so it is never timed out as the engine's fault. The line has its own
+/// limit (`ClientPolicy.capsRequestsQueued`).
+///
 /// The engine serves one connection's requests one at a time, so a request can wait behind the
 /// others the client sent. A deadline that passes while the engine has answered other requests
 /// since this one was sent does not mean a silent engine: it waits another window, up to
@@ -82,6 +87,7 @@ final class PendingRequests: Sendable {
   struct Entry: Sendable {
     var method: RequestMethod
     var params: JsonValue
+    /// When the request was sent (set again by `armDeadline` when its deadline starts then).
     var startedAtNs: UInt64
     var continuation: CheckedContinuation<EngineResponse, Error>
     var timeout: Task<Void, Never>?
@@ -90,6 +96,8 @@ final class PendingRequests: Sendable {
     var release: (@Sendable () -> Void)?
     /// Fired when the caller of an `ordered` request is back on its actor with the answer.
     var acknowledged: Acknowledgement
+    /// Starts the deadline of a request whose deadline waits for its send; `nil` once started.
+    var arm: (@Sendable () -> Void)?
   }
 
   private struct State {
@@ -208,13 +216,15 @@ final class PendingRequests: Sendable {
   /// Waits for the answer to the request `id`. It is registered and its deadline started now, in
   /// the calling context (so that callers on the main actor resume on it, in the order of the
   /// answers), and `start` is called there too, once, to put the request on the wire; it must not
-  /// block. A request that outlives its deadline fails and is logged; when the connection answered
-  /// nothing meanwhile it runs `onTimeout` too (the caller closes the wire).
+  /// block. The deadline starts at once, or with `deadlineAtSend` when the sender calls
+  /// `armDeadline` as the request leaves the line. A request that outlives its deadline fails and
+  /// is logged; when the connection answered nothing meanwhile it runs `onTimeout` too (the caller
+  /// closes the wire).
   func response(
     id: String = UUID().uuidString,
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double,
     delivery: ReplyDelivery = .ordered, windows: Int = ClientPolicy.capsRequestWindows,
-    release: (@Sendable () -> Void)? = nil,
+    release: (@Sendable () -> Void)? = nil, deadlineAtSend: Bool = false,
     waitForTimeout: @escaping @Sendable (RequestMethod, Double) async throws -> Void,
     onTimeout: @escaping @Sendable () -> Void,
     isolation: isolated (any Swift.Actor)? = #isolation,
@@ -228,21 +238,35 @@ final class PendingRequests: Sendable {
     // not wait until that actor is free, which can be for ever (ADR 0173).
     if isolation !== MainActor.shared { acknowledged.fire() }
     return try await withCheckedThrowingContinuation { continuation in
+      let arm: @Sendable () -> Void = { [self] in
+        let timeout = deadline(
+          id, method: method, timeoutSeconds: timeoutSeconds, windowsLeft: windows,
+          waitForTimeout: waitForTimeout, onTimeout: onTimeout)
+        if !setDeadline(id, timeout) { timeout.cancel() }
+      }
       state.withLock {
         $0.entries[id] = Entry(
           method: method, params: params, startedAtNs: Self.now(),
           continuation: continuation, timeout: nil, delivery: delivery, release: release,
-          acknowledged: acknowledged)
+          acknowledged: acknowledged, arm: deadlineAtSend ? arm : nil)
       }
-      // The deadline starts once the request is registered, so one that fires at once finds it.
-      let timeout = deadline(
-        id, method: method, timeoutSeconds: timeoutSeconds, windowsLeft: windows,
-        waitForTimeout: waitForTimeout, onTimeout: onTimeout)
-      guard setDeadline(id, timeout) else {
-        timeout.cancel()
-        return
+      if !deadlineAtSend {
+        // The deadline starts once the request is registered, so one that fires at once finds it.
+        arm()
+        guard state.withLock({ $0.entries[id]?.timeout != nil }) else { return }
       }
       start(id)
     }
+  }
+
+  /// Starts the deadline of request `id`, which has just left the line for the wire.
+  func armDeadline(_ id: String) {
+    let arm = state.withLock { state -> (@Sendable () -> Void)? in
+      guard let arm = state.entries[id]?.arm else { return nil }
+      state.entries[id]?.arm = nil
+      state.entries[id]?.startedAtNs = Self.now()
+      return arm
+    }
+    arm?()
   }
 }

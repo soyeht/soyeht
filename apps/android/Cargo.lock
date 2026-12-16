@@ -1091,6 +1091,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "soyeht-avatar"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "soyeht-client"
 version = "0.1.0"
 dependencies = [
@@ -1105,6 +1114,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "soyeht-avatar",
  "soyeht-platform",
  "soyeht-process",
  "soyeht-protocol",

@@ -920,6 +920,37 @@ export interface AgentMessageResult {
   "messageId"?: string;
 }
 
+export type AgentProblemKind = "tool_failed" | "limit_reached" | "instruction_unclear" | "environment_broken" | "other";
+
+export interface AgentReportProblemParams {
+  "kind": AgentProblemKind;
+  "text": string;
+  "idempotencyKey": Id;
+}
+
+export interface AgentReportProblemResult {
+  "attentionId": Id;
+  "message": string;
+}
+
+export type ChiefPaneMode = "agent" | "terminal" | "editor";
+
+export interface AgentPaneOpenParams {
+  "workspaceId"?: Id;
+  "mode": ChiefPaneMode;
+  "name"?: string;
+  "harness"?: Id;
+  "model"?: string;
+  "effort"?: string;
+  "permissionMode"?: Id;
+  "path"?: string;
+  "idempotencyKey": Id;
+}
+
+export interface AgentPaneOpenResult {
+  "paneId": Id;
+}
+
 export interface PermissionOption {
   "optionId": Id;
   "kind": PermissionOptionKind;
@@ -2356,13 +2387,13 @@ export interface ProjectTrustChangedEvent {
   "trust": ProjectTrust;
 }
 
-export type UsageProvider = "claude" | "codex" | "cursor" | "opencode";
+export type UsageProvider = "claude" | "codex" | "cursor" | "opencode" | "antigravity";
 
 export type UsageState = "ok" | "stale" | "login_needed" | "no_access" | "unavailable" | (string & {});
 
 export type UsageUnavailableReason = "not_checked" | "no_data" | "tool_not_found" | "app_server_failed" | "invalid_response" | "rate_limited" | "network_error" | "login_needed" | "no_access" | "source_failed" | "plan_expired" | (string & {});
 
-export type UsageSource = "claude_cli_usage" | "claude_oauth_endpoint" | "claude_desktop_cache" | "claude_web" | "codex_app_server" | "codex_account_endpoint" | "codex_access_token" | "cursor_current_period" | "cursor_app_login" | "cursor_browser_cookies" | "opencode_go_allowance" | "opencode_zai_plan" | "opencode_local_history" | (string & {});
+export type UsageSource = "claude_cli_usage" | "claude_oauth_endpoint" | "claude_desktop_cache" | "claude_web" | "codex_app_server" | "codex_account_endpoint" | "codex_access_token" | "cursor_current_period" | "cursor_app_login" | "cursor_cli_login" | "cursor_browser_cookies" | "opencode_go_allowance" | "opencode_zai_plan" | "opencode_local_history" | (string & {});
 
 export interface UsageWindow {
   "used": number;
@@ -3800,6 +3831,49 @@ export interface AvatarChangedEvent {
   "removed"?: boolean;
 }
 
+export interface AvatarImageProvider {
+  "id": string;
+  "name": string;
+  "summary": string;
+  "locality": string;
+  "sends": Array<string>;
+  "license": AvatarImageLicense;
+  "needsKey": boolean;
+  "keySet": boolean;
+  "keyHosts": Array<string>;
+  "endpoint"?: string;
+  "model"?: string;
+  "takesModel": boolean;
+}
+
+export interface AvatarImageLicense {
+  "name": string;
+  "commercialUse"?: boolean;
+}
+
+export interface AvatarProvidersParams {
+
+}
+
+export interface AvatarProvidersResult {
+  "providers": Array<AvatarImageProvider>;
+}
+
+export interface AvatarProviderKeySetParams {
+  "providerId": string;
+  "endpoint"?: string;
+  "key": string;
+}
+
+export interface AvatarProviderKeyClearParams {
+  "providerId": string;
+  "endpoint"?: string;
+}
+
+export interface AvatarProviderKeyResult {
+  "provider": AvatarImageProvider;
+}
+
 export interface AvatarBuildParams {
   "avatarId": Id;
   "framesFolder": string;
@@ -3829,6 +3903,41 @@ export interface AvatarPackageReadResult {
 
 export interface AvatarBuildProgressEvent {
   "avatarId": Id;
+  "stage": string;
+  "done": number;
+  "total": number;
+}
+
+export interface AvatarModel {
+  "id": string;
+  "bytes"?: Decimal;
+  "installed": boolean;
+  "reason"?: string;
+}
+
+export interface AvatarModelsStatus {
+  "models": Array<AvatarModel>;
+  "installing": boolean;
+  "failure"?: string;
+}
+
+export interface AvatarModelsStatusParams {
+
+}
+
+export interface AvatarModelsInstallParams {
+
+}
+
+export interface AvatarFramesGenerateParams {
+  "avatarId": Id;
+  "providerId": string;
+  "endpoint"?: string;
+  "model"?: string;
+  "idempotencyKey": Id;
+}
+
+export interface AvatarModelsProgressEvent {
   "stage": string;
   "done": number;
   "total": number;
@@ -3875,6 +3984,8 @@ export interface Methods {
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
+  "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };
+  "agent.pane.open": { params: AgentPaneOpenParams; result: AgentPaneOpenResult };
   "pane.queue.list": { params: PaneQueueListParams; result: PaneQueueListResult };
   "pane.queue.remove": { params: PaneQueueRemoveParams; result: PaneQueueRemoveResult };
   "pane.cancel": { params: PaneCancelParams; result: PaneCancelResult };
@@ -3994,7 +4105,13 @@ export interface Methods {
   "avatar.delete": { params: AvatarDeleteParams; result: AvatarDeleteResult };
   "avatar.assign": { params: AvatarAssignParams; result: AvatarAssignResult };
   "avatar.build": { params: AvatarBuildParams; result: AvatarBuildResult };
+  "avatar.providers": { params: AvatarProvidersParams; result: AvatarProvidersResult };
+  "avatar.provider.key.set": { params: AvatarProviderKeySetParams; result: AvatarProviderKeyResult };
+  "avatar.provider.key.clear": { params: AvatarProviderKeyClearParams; result: AvatarProviderKeyResult };
   "avatar.package.read": { params: AvatarPackageReadParams; result: AvatarPackageReadResult };
+  "avatar.models.status": { params: AvatarModelsStatusParams; result: AvatarModelsStatus };
+  "avatar.models.install": { params: AvatarModelsInstallParams; result: AvatarModelsStatus };
+  "avatar.frames.generate": { params: AvatarFramesGenerateParams; result: AvatarBuildResult };
 }
 
 export interface Events {
@@ -4077,6 +4194,8 @@ export interface Events {
   "writing.changed": WritingChangedEvent;
   "avatar.changed": AvatarChangedEvent;
   "avatar.build.progress": AvatarBuildProgressEvent;
+  "avatar.models.changed": AvatarModelsStatus;
+  "avatar.models.progress": AvatarModelsProgressEvent;
 }
 export type EventName = keyof Events;
 export interface EventDescriptor {
@@ -4163,4 +4282,6 @@ export const eventRegistry = {
   "writing.changed": { paramsType: "WritingChangedEvent", durable: true },
   "avatar.changed": { paramsType: "AvatarChangedEvent", durable: true },
   "avatar.build.progress": { paramsType: "AvatarBuildProgressEvent", durable: false },
+  "avatar.models.changed": { paramsType: "AvatarModelsStatus", durable: false },
+  "avatar.models.progress": { paramsType: "AvatarModelsProgressEvent", durable: false },
 } as const satisfies Record<EventName, EventDescriptor>;

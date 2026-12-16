@@ -20,7 +20,7 @@ struct AvatarLoadedPackage: Sendable {
 /// the bytes that are measured are the bytes that are decoded, and a file larger than its limit
 /// is reported with its true size and never read.
 enum AvatarPackageFolder {
-  static let documentName = "avatar.json"
+  static let documentName = AvatarPackageFetch.document
 
   /// Just the paths a document lists, to find the files to measure before it is validated.
   private struct Listed: Decodable {

@@ -31,7 +31,7 @@ pub use adapter::{Edit, edit};
 pub use catalogue::{Adapter, Choice, Descriptor, find, host_of, registry};
 pub use check::{MAX_SIDE, Picture, Problem, Rect, Report, check};
 pub use decode::{DecodeError, Rgba, decode_png};
-pub use error::{Error, Result};
+pub use error::{Error, KINDS, Result};
 pub use frames::{Frame, Spec, spec};
 pub use soyeht_platform::secret::Secret;
 pub use vault::Vault;

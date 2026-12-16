@@ -183,7 +183,7 @@ fn harness_info_shows_an_unacknowledged_registry_package_and_the_acknowledgement
 }
 
 #[test]
-fn only_the_four_checked_harnesses_are_supported_and_they_are_the_readiness_table() {
+fn only_the_five_listed_harnesses_are_supported_and_they_are_the_readiness_table() {
     let supported = registry::builtin_entries()
         .unwrap()
         .into_iter()
@@ -195,7 +195,7 @@ fn only_the_four_checked_harnesses_are_supported_and_they_are_the_readiness_tabl
         .map(|harness| harness.id.to_owned())
         .collect::<BTreeSet<_>>();
     assert_eq!(supported, readiness);
-    assert_eq!(supported.len(), 4);
+    assert_eq!(supported.len(), 5);
 }
 
 #[test]
@@ -216,8 +216,11 @@ fn an_unchecked_harness_is_not_listed_for_a_new_pane_but_still_resolves_for_a_bo
     // A custom entry is listed; the unchecked built-in ones are not.
     assert!(listed.contains("mine"));
     assert!(listed.contains("registry.opencode"));
+    // Antigravity takes the place the Gemini command line had; Gemini stays an ordinary entry
+    // that no picker offers (ADR 0192).
+    assert!(listed.contains("registry.antigravity-acp"));
     assert!(!listed.contains("registry.gemini"));
-    assert_eq!(listed.len(), 5);
+    assert_eq!(listed.len(), 6);
     // Every lookup by id, which a restored pane or a model list uses, reads the whole catalogue.
     let all = registry::entries(&directory).unwrap();
     assert!(all.iter().any(|launch| launch.id == "registry.gemini"));
