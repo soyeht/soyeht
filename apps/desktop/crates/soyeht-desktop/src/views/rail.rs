@@ -131,7 +131,8 @@ impl Workbench {
         let open = self.menus.is_open(&Menu::Settings);
         rail_slot("rail-settings".into(), open, palette)
             .relative()
-            .tooltip(hint("Settings", palette))
+            // The tooltip of a button whose menu is open stays under the menu's rows: no tooltip then.
+            .when(!open, |button| button.tooltip(hint("Settings", palette)))
             .on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Settings, cx)),
             )
