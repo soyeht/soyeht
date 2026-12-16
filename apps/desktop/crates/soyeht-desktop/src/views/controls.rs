@@ -38,8 +38,8 @@ pub fn field_box(
 /// leave it.
 fn focus_ring(field: gpui::FocusHandle, accent: u32) -> impl IntoElement {
     canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
+        |_, _, _| {},
+        move |bounds, _, window, _| {
             if field.is_focused(window) {
                 window.paint_quad(quad(
                     bounds.dilate(px(desktop::HAIRLINE)),
@@ -58,12 +58,14 @@ fn focus_ring(field: gpui::FocusHandle, accent: u32) -> impl IntoElement {
     .size_full()
 }
 
+/// A control box whose children sit in a row, centered across it.
+fn inline_box(palette: &Palette) -> Div {
+    control_box(palette).flex().flex_row().items_center()
+}
+
 /// A line of a field's box: its content centered, the padding of a field, the face of a field's text.
 pub fn field_row(palette: &Palette) -> Div {
-    control_box(palette)
-        .flex()
-        .flex_row()
-        .items_center()
+    inline_box(palette)
         .px(px(space::X10))
         .ui_medium(type_scale::CAPTION)
 }
@@ -83,10 +85,7 @@ pub fn flat_block(palette: &Palette) -> Div {
 
 /// The box that holds the choices of a segmented control side by side.
 pub fn segments_box(palette: &Palette) -> Div {
-    control_box(palette)
-        .flex()
-        .flex_row()
-        .items_center()
+    inline_box(palette)
         .p(px(desktop::EFFORT_SEGMENT_INSET))
         .gap(px(space::X2))
 }
