@@ -114,8 +114,12 @@ the protocol:
   the bundle, the checks of section 7.2, the safe apply, and the branch rules of section 5.3. It
   depends, as the crate may, on `soyeht-platform` and `soyeht-process` only. It takes every limit and
   name as an argument (`moveFileBytes`, the secret names, the byte limits), so it holds no number of
-  this contract. It runs git through `soyeht-process` (`git::run_git`, whose bounded runner the
-  engine already uses) and the crate's `CommandPort`.
+  this contract. It runs every git command through `soyeht-process`: `ReadOnlyGit` switches off the
+  hooks, the file monitor and every filter program the repository's own configuration names, and
+  the module adds no signing and no background upkeep. The filter drivers of the person's own global
+  and system configuration (Git LFS) stay, as for every other use of `ReadOnlyGit`, so a tracked
+  file under such a driver is read as that driver reads it. The module has a runner of its own and
+  does not use `CommandPort`, which is the editor's seam.
 - **`soyeht-engine`** owns the worktree: it makes and removes the move's worktree through
   `tasks::worktree::WorktreePort` (`prepare` and `clean`, which run `wt`, ADR 0029), and passes the
   carry module the limits and names the generated `soyeht_protocol` code holds.
@@ -255,7 +259,7 @@ The old copy is yours to remove."
    (one object: its tree is the tree of the work, its parent the head), so a later look at the folder
    can say "these changes moved" without comparing files. The branch and the target are in the move's
    row in the store. The reference is a note for the person's sheets (section 5.3), not a rule that
-   resets anything.
+   resets anything. A move with nothing uncommitted has no commit of the work and writes no note.
 
 ## 6. The conversation
 
@@ -389,6 +393,7 @@ way (open decision D1), `trustWorktree` is removed and the worktree is always `u
 | The pane is not an agent pane | `not_an_agent_pane` | "In a terminal, the conversation belongs to the program that runs there." |
 | The pane's folder is not in a git repository | `no_repository` | "This agent isn't working in a git project, so there is no branch to move." |
 | `HEAD` is detached | `detached_head` | "This project isn't on a branch. Check out a branch, then move." |
+| The branch has no commit yet | `no_commits` | "This project has no commits yet, so there is no branch to move." |
 | A rebase, merge, cherry-pick, revert or bisect is in progress | `git_busy` | "A {operation} is in progress here. Finish or abort it, then move." |
 | Unresolved conflicts | `conflicts` | "Some files have unresolved conflicts. Resolve them, then move." |
 | A folder with its own repository inside the project (untracked) | `nested_repository` | "{folder} is a separate git project inside this one. Soyeht can't move its files." |
