@@ -23,3 +23,17 @@ fn the_avatar_builder_is_a_valid_skill_that_names_the_commands_it_relies_on() {
         assert!(text.contains(command), "{command}");
     }
 }
+
+/// The avatars are hand-drawn illustrations (ADR 0166): the skill says so, and tells the agent to
+/// reject a frame that stopped being the same drawing.
+#[test]
+fn the_avatar_builder_keeps_the_drawn_style_of_the_picture() {
+    let text = std::fs::read_to_string(FILE).unwrap();
+    for needle in [
+        "hand-drawn illustrations",
+        "a drawing stays a drawing",
+        "draw it as the same hand-drawn illustration",
+    ] {
+        assert!(text.contains(needle), "{needle}");
+    }
+}

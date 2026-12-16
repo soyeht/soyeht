@@ -69,7 +69,7 @@ struct WorkspaceTopBar: View {
               width: MacPaneLayoutMetrics.topBarControlHeight,
               height: MacPaneLayoutMetrics.topBarControlHeight
             )
-            .neoRaised(radius: MacTheme.Radius.control)
+            .neoRaised(radius: MacTheme.Radius.control, elevation: .flat)
         }
         .help("Toggle app bar")
         .accessibilityLabel("Toggle app bar")
@@ -85,7 +85,7 @@ struct WorkspaceTopBar: View {
               width: MacPaneLayoutMetrics.workspaceOverflowButtonWidth,
               height: MacPaneLayoutMetrics.topBarControlHeight
             )
-            .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
+            .neoRaised(radius: MacTheme.Radius.pill, elevation: .flat)
             .help("Show \(plan.hiddenCount) more workspaces")
             .accessibilityLabel("\(plan.hiddenCount) more workspaces")
             .accessibilityIdentifier("workspace-tabs-overflow")
@@ -100,17 +100,12 @@ struct WorkspaceTopBar: View {
             }
         }
 
-        Button(action: onNewPane) {
-          Image(systemName: "plus")
-            .font(.system(size: WorkspaceTabBarGlyph.newPane, weight: .semibold))
-            .frame(
-              width: MacPaneLayoutMetrics.topBarControlHeight,
-              height: MacPaneLayoutMetrics.topBarControlHeight
-            ).neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
-        }
-        .help("Open a terminal or agent pane").disabled(!client.connected)
-        .accessibilityLabel("Open a terminal or agent pane")
-        .accessibilityIdentifier("new-pane")
+        Button(action: onNewPane) { TopBarGlyph(name: "plus") }
+          .help("Open a terminal or agent pane").disabled(!client.connected)
+          .accessibilityLabel("Open a terminal or agent pane")
+          .accessibilityIdentifier("new-pane")
+        WorkspaceTrustChip(client: client, workspaceId: workspaceId)
+        NeedsYouButton(count: client.needsYouCount)
         if !client.connected {
           HStack(spacing: MacTheme.Space.x6) {
             Circle().fill(MacTheme.warning).frame(width: 7, height: 7)
@@ -257,8 +252,8 @@ struct WorkspaceTopBar: View {
     return ZStack {
       LinearGradient(
         colors: leading
-          ? [MacTheme.canvas, MacTheme.canvas.opacity(0)]
-          : [MacTheme.canvas.opacity(0), MacTheme.canvas],
+          ? [MacTheme.window, MacTheme.window.opacity(0)]
+          : [MacTheme.window.opacity(0), MacTheme.window],
         startPoint: .leading, endPoint: .trailing
       )
       .allowsHitTesting(false)
@@ -353,19 +348,19 @@ struct WorkspaceTopBar: View {
     let opaqueWidth = max(0, width - fadeWidth)
     HStack(spacing: 0) {
       if edge == .leading {
-        MacTheme.canvas.frame(width: opaqueWidth)
+        MacTheme.window.frame(width: opaqueWidth)
         LinearGradient(
-          colors: [MacTheme.canvas, MacTheme.canvas.opacity(0)],
+          colors: [MacTheme.window, MacTheme.window.opacity(0)],
           startPoint: .leading, endPoint: .trailing
         )
         .frame(width: fadeWidth)
       } else {
         LinearGradient(
-          colors: [MacTheme.canvas.opacity(0), MacTheme.canvas],
+          colors: [MacTheme.window.opacity(0), MacTheme.window],
           startPoint: .leading, endPoint: .trailing
         )
         .frame(width: fadeWidth)
-        MacTheme.canvas.frame(width: opaqueWidth)
+        MacTheme.window.frame(width: opaqueWidth)
       }
     }
     .frame(width: width, height: MacPaneLayoutMetrics.workspaceTabViewportHeight)
@@ -519,10 +514,12 @@ private struct WorkspaceTabSurface: ViewModifier {
   let selected: Bool
 
   func body(content: Content) -> some View {
+    // Flat chrome (ADR 0189): the selected tab is a plate of the pane's colour on the window, the
+    // others sit on the window itself.
     if selected {
-      content.neoWell(radius: MacTheme.Radius.pill)
+      content.neoRaised(radius: MacTheme.Radius.pill, elevation: .flat)
     } else {
-      content.neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
+      content
     }
   }
 }
@@ -720,5 +717,42 @@ private struct WorkspaceOverflowList: View {
     .padding(MacTheme.Space.x14)
     .frame(width: MacPaneLayoutMetrics.workspaceOverflowPopoverWidth)
     .background(MacTheme.canvas)
+  }
+}
+
+/// Opens the needs-you inbox; its badge counts the agents that wait for the person (contract 24).
+private struct NeedsYouButton: View {
+  let count: Int
+
+  var body: some View {
+    Button {
+      NotificationCenter.default.post(name: .showSoyehtNeedsYou, object: nil)
+    } label: {
+      TopBarGlyph(name: "tray")
+        .overlay(alignment: .topTrailing) {
+          if count > 0 {
+            AgentAttentionBadge(
+              count: count, label: "\(count) \(NeedsYouState.needsYou.label.lowercased())")
+          }
+        }
+    }
+    .help("Needs you")
+    .accessibilityLabel("Needs you")
+    .accessibilityIdentifier("needs-you")
+  }
+}
+
+/// The round glyph of a top bar button: a flat plate on the window (ADR 0189).
+private struct TopBarGlyph: View {
+  let name: String
+
+  var body: some View {
+    Image(systemName: name)
+      .font(.system(size: WorkspaceTabBarGlyph.newPane, weight: .semibold))
+      .frame(
+        width: MacPaneLayoutMetrics.topBarControlHeight,
+        height: MacPaneLayoutMetrics.topBarControlHeight
+      )
+      .neoRaised(radius: MacTheme.Radius.pill, elevation: .flat)
   }
 }
