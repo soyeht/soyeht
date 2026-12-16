@@ -87,9 +87,7 @@ fn parse_usage(args: &[&str], key: &str) -> Result<Request> {
                 json!({"provider":provider,"idempotencyKey":key}),
             ))
         }
-        ["refresh", _] => Err(invalid(
-            "Provider must be claude, codex, cursor or opencode",
-        )),
+        ["refresh", _] => Err(invalid("Provider must be one that usage list shows")),
         _ => Err(invalid(crate::commands::USAGE)),
     }
 }

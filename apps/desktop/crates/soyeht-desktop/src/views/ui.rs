@@ -1,12 +1,12 @@
 //! Small pieces every view uses.
 
+use super::ground::Ground;
 use crate::{
     assets::Icon,
     neo,
     theme::{
-        Palette, desktop,
-        elevation::{self, Elevation},
-        fonts, layout, pane_interior, pane_layout, radius, space, type_scale,
+        Palette, desktop, elevation, fonts, layout, pane_interior, pane_layout, radius, space,
+        type_scale,
     },
     workbench::Workbench,
 };
@@ -60,10 +60,11 @@ pub trait Typeface: Styled + Sized {
 
 impl<T: Styled> Typeface for T {}
 
-/// A raised button of the top bar, `width` wide and as tall as the bar's controls, its content
-/// centered. The caller says what a click does.
-pub fn top_bar_button(palette: &Palette, radius: f32, elevation: Elevation, width: f32) -> Div {
-    neo::raised(palette, radius, elevation)
+/// A flat button of the top bar, `width` wide and as tall as the bar's controls, its content
+/// centered. The caller says what a click does, and a fill goes on with `.bg`.
+pub fn top_bar_button(radius: f32, width: f32) -> Div {
+    div()
+        .rounded(px(radius))
         .w(px(width))
         .h(px(layout::TOP_BAR_CONTROL_HEIGHT))
         .flex_none()
@@ -71,6 +72,16 @@ pub fn top_bar_button(palette: &Palette, radius: f32, elevation: Elevation, widt
         .items_center()
         .justify_center()
 }
+
+/// The fill of a flat button under the pointer.
+pub trait HoverFill: StatefulInteractiveElement + Styled + Sized {
+    fn hover_fill(self, palette: &Palette) -> Self {
+        let fill = rgb(palette.hover);
+        self.hover(move |style| style.bg(fill))
+    }
+}
+
+impl<T: StatefulInteractiveElement + Styled> HoverFill for T {}
 
 /// A block of window text: Nunito at `weight` and `size` points.
 pub fn chrome_text(weight: FontWeight, size: f32) -> Div {
@@ -363,23 +374,27 @@ pub fn empty_state(
         .children(detail.map(|detail| caption(palette).child(detail)))
 }
 
-/// The card of a pane: the raised shell that holds its header and its body.
+/// The card of a pane: the raised shell that holds its header and its body. It is the size of
+/// the slot the layout gave it and cuts its content there: a body that asks for more than the
+/// slot is clipped, and never draws over the pane beside it or the gap that holds the shadows.
 pub fn pane_card_shell(palette: &Palette) -> Div {
     neo::pane_shell(palette)
         .flex_1()
         .min_w_0()
         .min_h_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .p(px(pane_layout::PANE_CARD_INSET))
 }
 
-/// The bar at the top of a pane card, `height` tall, for its title and buttons.
+/// The bar at the top of a pane card, `height` tall, for its title and buttons. Its text starts
+/// where the pane's body starts (`CARD_PADDING`), so a pane has one left inset.
 pub fn header_bar(height: f32) -> Div {
     row()
         .h(px(height))
         .flex_none()
-        .px(px(space::X12))
+        .px(px(pane_interior::CARD_PADDING))
         .gap(px(space::X7))
 }
 
@@ -434,14 +449,14 @@ pub fn row() -> Div {
 
 /// A block of a panel: its title and the sentence that says what it is for, with the room the
 /// rows under them take.
-pub fn section(palette: &Palette, title: &'static str, summary: &'static str) -> Div {
+pub fn section(palette: &Palette, title: &'static str, summary: impl Into<SharedString>) -> Div {
     column()
         .gap(px(space::X8))
         .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(title))
         .child(
             chrome_text(FontWeight::NORMAL, type_scale::CAPTION)
                 .text_color(rgb(palette.secondary))
-                .child(summary),
+                .child(summary.into()),
         )
 }
 
@@ -546,18 +561,24 @@ pub fn sideways_scroller_of(
             .track_scroll(handle),
     );
     scroller.style().restrict_scroll_to_axis = Some(true);
-    fade_frame(scroller, handle, palette)
+    fade_frame(scroller, handle, palette, Ground::Canvas)
 }
 
-/// `scroller` in a frame that fills the room it is given and draws its end fades over it.
-pub fn fade_frame(scroller: gpui::Stateful<Div>, handle: &ScrollHandle, palette: &Palette) -> Div {
+/// `scroller` in a frame that fills the room it is given and draws its end fades over it, in the
+/// color of the `ground` behind it.
+pub fn fade_frame(
+    scroller: gpui::Stateful<Div>,
+    handle: &ScrollHandle,
+    palette: &Palette,
+    ground: Ground,
+) -> Div {
     div()
         .relative()
         .flex()
         .flex_1()
         .min_w_0()
         .child(scroller)
-        .children(edge_fades(handle, palette))
+        .children(edge_fades(handle, ground.color(palette)))
 }
 
 /// What a scroller inside a pane does with the wheel. The stage scrolls too when the window is
@@ -638,15 +659,16 @@ pub fn hidden_above_below(handle: &ScrollHandle) -> (bool, bool) {
     (offset < -FADE_THRESHOLD, hidden_below > FADE_THRESHOLD)
 }
 
-/// A fade of the canvas color over each end of a scroller that hides more, so that a clipped
+/// A fade of the `ground` color (the canvas inside a pane, the window outside) over each end of a
+/// scroller that hides more, so that a clipped
 /// control, or a pane cut off by the window, reads as scrollable: at the left and right ends of a
 /// sideways scroller, and above and below one that moves down too. Place the result inside the
 /// `relative` parent of the scroller, after it. The handle is the scroller's own `track_scroll`
 /// handle.
-pub fn edge_fades(handle: &ScrollHandle, palette: &Palette) -> Vec<AnyElement> {
+pub fn edge_fades(handle: &ScrollHandle, ground: u32) -> Vec<AnyElement> {
     let (left, right) = hidden_ends(handle);
     let (above, below) = hidden_above_below(handle);
-    let solid: Hsla = rgb(palette.canvas).into();
+    let solid: Hsla = rgb(ground).into();
     let clear = Hsla { a: 0.0, ..solid };
     let fade = |angle: f32, from: Hsla, to: Hsla| {
         div().absolute().bg(linear_gradient(
