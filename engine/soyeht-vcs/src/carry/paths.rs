@@ -189,9 +189,13 @@ fn escapes(path: &str, target: &str, links: &HashSet<String>, fold: bool) -> boo
             if stack.pop().is_none() {
                 return true;
             }
-        } else if component.eq_ignore_ascii_case(".git") || component.ends_with(['.', ' ']) {
-            // A name that ends in a dot or a space is the name without it on Windows, so it could
-            // stand for a link (`r./r./..`) that this lookup does not see.
+        } else if component.eq_ignore_ascii_case(".git")
+            || component.ends_with(['.', ' '])
+            || has_short_name_mark(component)
+        {
+            // A name that ends in a dot or a space is the name without it on Windows, and a
+            // `~` and a digit is the form of an 8.3 short name (`LONGLI~1`): either could stand
+            // for a link (`r./r./..`) that this lookup does not see.
             return true;
         } else {
             stack.push(component);
@@ -202,6 +206,14 @@ fn escapes(path: &str, target: &str, links: &HashSet<String>, fold: bool) -> boo
         }
     }
     false
+}
+
+/// A `~` followed by a digit, as in the short name Windows gives a long one.
+fn has_short_name_mark(component: &str) -> bool {
+    component
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
 }
 
 static PROBES: AtomicU64 = AtomicU64::new(0);

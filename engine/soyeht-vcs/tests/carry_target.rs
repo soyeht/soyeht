@@ -572,13 +572,28 @@ fn a_target_with_a_trailing_dot_or_space_cannot_stand_for_a_link() {
 }
 
 #[test]
+fn a_short_name_cannot_stand_for_a_link() {
+    let pair = pair();
+    for target in ["LONGLI~1/../../x", "a/LONGLI~1", "x~2"] {
+        let entries = vec![("longlink", Node::Link(".")), ("l", Node::Link(target))];
+        assert_eq!(
+            unsafe_name(&pair, &rules(), &entries),
+            Some("l".to_owned()),
+            "{target}"
+        );
+    }
+    let plain = vec![("a.txt", Node::File("x\n")), ("l", Node::Link("a~b"))];
+    assert_eq!(unsafe_name(&pair, &rules(), &plain), None);
+}
+
+#[test]
 fn a_link_is_found_by_its_normalized_name_on_a_machine_that_keeps_case() {
     let pair = pair();
     // `caf\u{e9}` as one character, and the target as a letter and a mark: one name for the file
     // system, so the link on the way is found although case is kept.
     let entries = vec![
         ("caf\u{e9}", Node::Link(".")),
-        ("l", Node::Link("cafe\u{301}/../../x")),
+        ("l", Node::Link("cafe\u{301}/cafe\u{301}/../../x")),
     ];
     assert_eq!(unsafe_name(&pair, &rules(), &entries), Some("l".to_owned()));
 }
