@@ -23,9 +23,7 @@ VIEWS = "apps/desktop/crates/soyeht-desktop/src/views"
 # A resting surface (or a picture of one) that draws something raised or inset, and why. The key is
 # a file, or `file::function` when only that function of the file may.
 ALLOWED: dict[str, str] = {
-    f"{VIEWS}/top_bar.rs": "the top bar rests on the window: the selected tab is a plate",
     f"{VIEWS}/rail.rs": "the active rail item rests on the window and is raised",
-    f"{VIEWS}/ui.rs::top_bar_button": "the raised button of the top bar",
     f"{VIEWS}/theme_swatch.rs": "the Appearance swatch is a picture of a theme's own surfaces",
 }
 
