@@ -5,9 +5,8 @@ use crate::{
     assets::Icon,
     neo,
     theme::{
-        Palette, desktop,
-        elevation::{self, Elevation},
-        fonts, layout, pane_interior, pane_layout, radius, space, type_scale,
+        Palette, desktop, elevation, fonts, layout, pane_interior, pane_layout, radius, space,
+        type_scale,
     },
     workbench::Workbench,
 };
@@ -61,10 +60,11 @@ pub trait Typeface: Styled + Sized {
 
 impl<T: Styled> Typeface for T {}
 
-/// A raised button of the top bar, `width` wide and as tall as the bar's controls, its content
-/// centered. The caller says what a click does.
-pub fn top_bar_button(palette: &Palette, radius: f32, elevation: Elevation, width: f32) -> Div {
-    neo::raised(palette, radius, elevation)
+/// A flat button of the top bar, `width` wide and as tall as the bar's controls, its content
+/// centered. The caller says what a click does, and a fill goes on with `.bg`.
+pub fn top_bar_button(radius: f32, width: f32) -> Div {
+    div()
+        .rounded(px(radius))
         .w(px(width))
         .h(px(layout::TOP_BAR_CONTROL_HEIGHT))
         .flex_none()
@@ -72,6 +72,16 @@ pub fn top_bar_button(palette: &Palette, radius: f32, elevation: Elevation, widt
         .items_center()
         .justify_center()
 }
+
+/// The fill of a flat button under the pointer.
+pub trait HoverFill: StatefulInteractiveElement + Styled + Sized {
+    fn hover_fill(self, palette: &Palette) -> Self {
+        let fill = rgb(palette.hover);
+        self.hover(move |style| style.bg(fill))
+    }
+}
+
+impl<T: StatefulInteractiveElement + Styled> HoverFill for T {}
 
 /// A block of window text: Nunito at `weight` and `size` points.
 pub fn chrome_text(weight: FontWeight, size: f32) -> Div {

@@ -21,6 +21,8 @@ mod editor_tree;
 mod form_fields;
 mod ground;
 mod harness_menu;
+#[cfg(test)]
+mod layout_tests;
 mod login_start;
 mod loop_panel;
 mod markdown;
