@@ -2,7 +2,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use soyeht_vcs::carry::{
-    self, Author, Capture, CaptureRequest, Limits, Received, Rules, capture, receive,
+    self, Author, Capture, CaptureRequest, Error, Limits, Received, Rules, capture, receive,
 };
 use std::{
     fs,
@@ -418,4 +418,24 @@ pub fn plain_git(directory: &Path, arguments: &[&str]) {
         .args(arguments)
         .output()
         .unwrap();
+}
+
+/// A commit on the target's head with the given entries, as a received move.
+pub fn crafted(pair: &Pair, entries: &[(&'static str, Node)]) -> carry::Received {
+    let head = git(&pair.target, &["rev-parse", "HEAD"]);
+    let work = craft_commit(&pair.target, &head, entries);
+    received_with(&head, &work)
+}
+
+pub fn unsafe_name(
+    pair: &Pair,
+    rules: &carry::Rules,
+    entries: &[(&'static str, Node)],
+) -> Option<String> {
+    let received = crafted(pair, entries);
+    match carry::check_paths(&pair.target, rules, &received) {
+        Ok(()) => None,
+        Err(Error::UnsafePath(name)) => Some(name),
+        Err(other) => panic!("{other:?}"),
+    }
 }
