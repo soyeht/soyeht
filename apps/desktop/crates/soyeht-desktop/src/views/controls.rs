@@ -32,23 +32,17 @@ pub fn field_box(
     )
 }
 
-/// The border of a field that has the keyboard, painted over the box's hairline. It is drawn, not
-/// styled through a focus handle of the box: the field is already a tab stop on its own handle, and
-/// a second node for the same handle makes Shift+Tab from the field land on its own box and never
-/// leave it.
+/// The border of a field that has the keyboard, drawn just inside the box's hairline. It is drawn,
+/// not styled through a focus handle of the box: the field is already a tab stop on its own handle,
+/// and a second node for the same handle makes Shift+Tab from the field land on its own box and
+/// never leave it. The box clips its children to the inside of its border, so the ring stays inside
+/// that: a ring over the hairline would lose it to the clip, and at 100% scale all of it.
 fn focus_ring(field: gpui::FocusHandle, accent: u32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             if field.is_focused(window) {
-                window.paint_quad(quad(
-                    bounds.dilate(px(desktop::HAIRLINE)),
-                    px(control::RADIUS),
-                    transparent_black(),
-                    px(control::FOCUS_WIDTH),
-                    rgb(accent),
-                    BorderStyle::Solid,
-                ));
+                window.paint_quad(ring_quad(bounds, accent));
             }
         },
     )
@@ -56,6 +50,19 @@ fn focus_ring(field: gpui::FocusHandle, accent: u32) -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// The ring of a field box whose inside (within the hairline) is `bounds`: its stroke is painted
+/// within `bounds`, its corners the hairline's inner curve.
+fn ring_quad(bounds: gpui::Bounds<gpui::Pixels>, accent: u32) -> gpui::PaintQuad {
+    quad(
+        bounds,
+        px(control::RADIUS - desktop::HAIRLINE),
+        transparent_black(),
+        px(control::FOCUS_WIDTH),
+        rgb(accent),
+        BorderStyle::Solid,
+    )
 }
 
 /// A control box whose children sit in a row, centered across it.
@@ -71,8 +78,9 @@ pub fn field_row(palette: &Palette) -> Div {
 }
 
 /// A flat block that holds one thing or a few lines (a form, a request, a declaration list): a
-/// hairline sets it off from what is above it; there is no card and no fill. The caller says how
-/// its content flows.
+/// hairline sets it off from what is above it; there is no card and no fill. Its content is a
+/// column of `X10` gaps and the block is `X14` above and below; a caller that wants other spacing
+/// sets `.py` or `.gap` over it.
 pub fn flat_block(palette: &Palette) -> Div {
     div()
         .flex()
@@ -182,7 +190,8 @@ mod tests {
         composer_field::{ComposerField, new_form_field},
         theme::ThemeName,
     };
-    use gpui::{Context, Entity, IntoElement, Render, TestAppContext, Window, div};
+    use gpui::{Bounds, Context, Entity, IntoElement, Pixels, Render, TestAppContext, Window, div};
+    use std::{cell::RefCell, rc::Rc};
 
     /// Three fields of a form, each in the box every form draws.
     struct Form(Vec<Entity<ComposerField>>);
@@ -205,6 +214,59 @@ mod tests {
                 .iter()
                 .position(|field| field.focus_handle(cx).is_focused(window))
         })
+    }
+
+    /// What a probe saw: the bounds it was given and the clip it was painted under.
+    type Seen = Rc<RefCell<Vec<(Bounds<Pixels>, Bounds<Pixels>)>>>;
+
+    /// The boxes of a form with a probe next to each ring, which records the bounds the ring is
+    /// given and the clip it is painted under.
+    struct Probed(Vec<Entity<ComposerField>>, Seen);
+
+    impl Render for Probed {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let palette = ThemeName::DEFAULT.palette();
+            let seen = self.1.clone();
+            div().children(self.0.iter().map(|field| {
+                let seen = seen.clone();
+                field_box(palette, field, control::HEIGHT, cx).child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            seen.borrow_mut()
+                                .push((bounds, window.content_mask().bounds));
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn the_ring_is_painted_inside_the_clip_of_its_box(cx: &mut TestAppContext) {
+        let palette = ThemeName::DEFAULT.palette();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let probe = seen.clone();
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            Probed((0..2).map(|_| new_form_field(palette, cx)).collect(), probe)
+        });
+        draw(cx);
+        let seen = seen.borrow();
+        assert!(!seen.is_empty(), "the probe painted");
+        for (bounds, clip) in seen.iter() {
+            let ring = ring_quad(*bounds, palette.accent).bounds;
+            assert_eq!(
+                ring.intersect(clip),
+                ring,
+                "ring {ring:?} is cut by clip {clip:?}"
+            );
+            // The clip is the inside of the hairline: the box is one hairline wider on each side.
+            assert!(clip.size.width < bounds.size.width + px(2.0 * desktop::HAIRLINE) + px(0.01));
+        }
     }
 
     /// Draws the form's window once, as the platform does between two key presses.

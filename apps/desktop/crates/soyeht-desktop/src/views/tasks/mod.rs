@@ -322,8 +322,7 @@ impl Workbench {
             .map(|item| {
                 let pane_id = item.pane_id.clone();
                 flat_block(palette)
-                    .flex()
-                    .flex_col()
+                    .py(px(space::X12))
                     .gap(px(space::X8))
                     .child(
                         div()

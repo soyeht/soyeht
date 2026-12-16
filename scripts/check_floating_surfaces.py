@@ -45,8 +45,8 @@ def violations(source: str) -> list[int]:
 
 def split_function(source: str, name: str) -> tuple[str, str]:
     """`source` with the function `name` blanked out (its lines kept, so line numbers hold), and the
-    function itself. A function with no match is all of the source's remainder: the second part is
-    empty."""
+    function itself. It finds only a function that starts at column 0 (not one in an `impl`). A
+    function with no match leaves the source whole and the second part empty."""
     start = re.search(rf"^(?:pub(?:\([^)]*\))?\s+)?fn {re.escape(name)}\b", source, re.M)
     if not start:
         return source, ""
