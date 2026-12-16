@@ -398,7 +398,7 @@ def run_real(binaries, keys, models, confirmed, report):
     outcomes = Outcomes(keys)
     report["harnesses"] = outcomes.harnesses
     with tempfile.TemporaryDirectory(prefix="soyeht-real-", ignore_cleanup_errors=True) as directory:
-        services = Services(binaries)
+        services = Services(binaries, home=Path.home())
         run = None
         try:
             packaged = [key for key in keys if key in HARNESSES and shutil.which("npm")

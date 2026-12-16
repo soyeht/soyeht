@@ -4426,6 +4426,8 @@ pub enum UsageSource {
     CursorCurrentPeriod,
     #[serde(rename = "cursor_app_login")]
     CursorAppLogin,
+    #[serde(rename = "cursor_cli_login")]
+    CursorCliLogin,
     #[serde(rename = "cursor_browser_cookies")]
     CursorBrowserCookies,
     #[serde(rename = "opencode_go_allowance")]
