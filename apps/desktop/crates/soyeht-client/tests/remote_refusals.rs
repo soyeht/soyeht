@@ -171,10 +171,10 @@ fn what_only_the_signed_app_of_a_machine_may_do_is_said_so_when_a_remote_engine_
     finish(engine, remote, &ssh);
 }
 
-#[test]
-fn a_linux_machine_reached_by_ssh_keeps_the_engines_own_refusal_for_the_same_decision() {
-    // The signed app is a Mac's: a Linux engine that refuses for the role says why itself.
-    let (engine, inbox, mut remote, ssh) = remote_on("signed-app-linux", Some("linux"));
+/// The engine of the machine `system` names (none when its welcome names none) refuses a decision
+/// for the role: the window says nothing of a signed app, and the choice is told in place.
+fn refusal_keeps_the_engines_own_words(name: &str, system: Option<&str>) {
+    let (engine, inbox, mut remote, ssh) = remote_on(name, system);
     engine.send(trust()).unwrap();
     let asked = remote.request();
     forbidden(&mut remote, &asked);
@@ -184,14 +184,14 @@ fn a_linux_machine_reached_by_ssh_keeps_the_engines_own_refusal_for_the_same_dec
 }
 
 #[test]
+fn a_linux_machine_reached_by_ssh_keeps_the_engines_own_refusal_for_the_same_decision() {
+    // The signed app is a Mac's: a Linux engine that refuses for the role says why itself.
+    refusal_keeps_the_engines_own_words("signed-app-linux", Some("linux"));
+}
+
+#[test]
 fn an_engine_that_names_no_machine_keeps_the_engines_own_refusal_for_the_same_decision() {
-    let (engine, inbox, mut remote, ssh) = remote("signed-app-unnamed");
-    engine.send(trust()).unwrap();
-    let asked = remote.request();
-    forbidden(&mut remote, &asked);
-    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
-    told_in_place(&inbox);
-    finish(engine, remote, &ssh);
+    refusal_keeps_the_engines_own_words("signed-app-unnamed", None);
 }
 
 #[test]
