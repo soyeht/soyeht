@@ -68,6 +68,8 @@ impl HostError {
                 kind,
                 detail: None,
                 retry_after_sec: None,
+                reason: None,
+                side: None,
             },
         }
     }

@@ -1,19 +1,21 @@
 # Contract 26 · Move a live agent session to another computer
 
-Status: PROPOSED. Nothing in this file exists in the engine, the protocol or the clients yet.
+Status: PROPOSED. The protocol of section 9 is in `contracts/protocol.json` (slice M2): the methods,
+events, error code, limits, texts, client policy, secret names and the vector
+`contracts/vectors/move.json`, with their generated forms. The engine and the clients do not use
+them yet (section 13), and no engine lists `session-move` in its `capabilities` until it can be the
+source or the target of a move.
 Decision: ADR 0187. Built on contract 22 (remote machines, which left this out of its version),
 contract 01 (the continuation package), contract 04 (the ACP session and its resume, section 6),
 contract 07 (what survives a restart), contract 03 (worktrees and tasks), contract 18 (project
 trust) and contract 08 (roles, attachments and the wire). Worktrees: ADR 0029. Permission modes:
 ADR 0070.
 
-Every method, event, error code, limit and text of the `move` family is new, and so are the fields
-of the objects of section 9. The `move` namespace is new, so `scripts/check_doc_names.py` does not
-read these names until the first one lands in `contracts/protocol.json`; from then on it checks every
-one of them, and this file must then match the schema (the same arrangement as contract 17). The
-names of other families (`pane.create`, `project.trust.set`, `harness.list`, ...) exist today. The
-limits and texts named here are the ones the slices of section 13 add to `contracts/protocol.json`,
-and their values are proposals until then.
+The `move` namespace is in the schema, so `scripts/check_doc_names.py` checks every name of the
+family in this file against it, and the schema is what decides when this file and it differ (the
+same arrangement as contract 17). Section 9.6 names the types the schema gives to what sections 7
+and 9 describe. The limits and texts named here are `x-limits` and `x-clientPolicy` of
+`contracts/protocol.json`.
 
 ## 1. What the contract promises
 
@@ -635,7 +637,8 @@ words of `moveRefusalOther`, never as a failure to decode.
 `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
 `moveBringBack`, `moveArrived`, `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveNothingLost`,
-`moveRefusal<Reason>`), and `x-clientPolicy.move` holds the rules both carriers share:
+`moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
+`moveDifferentOrigin` and `moveSameProject`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250) and `forceReleaseAfterMs` (120000: the
 wait before the person may force a release), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
@@ -648,9 +651,50 @@ own, `x-moveSecretNames`, generated into `soyeht_protocol` like the limits, and 
 which passes it to `soyeht-vcs`. The clients see only the names the engine returns.
 
 `contracts/vectors/move.json` holds the cases every client and engine passes: the repository keys
-(section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the order of
-the carrier's steps and what it does at each failure of section 8.3, the secret names (with case),
-and the words of each refusal.
+(section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the secret
+names (with case), the words of each refusal and, with the carriers (M7), the order of the carrier's
+steps and what it does at each failure of section 8.3. The engine passes the keys and the names, and
+`contracts/test_move_rules.py` holds the words equal to the texts.
+
+### 9.6 The types of the schema
+
+The schema names what sections 7 and 9 describe, and where it had to choose it chose as follows.
+
+- **Parameters and results** are `Move<Method>Params` and `Move<Method>Result` for each method
+  (`MoveCheckParams`, `MoveTargetCheckResult`, ...); `move.part.get` answers a `MovePart`, and
+  `move.materialize`, `move.commit`, `move.start` and `move.cancel` answer a `MoveStateResult`
+  (`{state}`). The events are `MoveUpdatedEvent` (durable) and `MoveProgressEvent` (live).
+- **`MoveState`** is one open enum for both ends: `preparing`, `prepared`, `committing`,
+  `committed`, `released`, `receiving`, `received`, `materializing`, `arrived`, `starting`,
+  `started`, `cancelled` (`materializing` and `starting` are what those two methods answer).
+  `MoveSide`, `MoveRefusal`, `MoveWarningKind`, `MoveArtifactKind`, `MovePhase` and
+  `MoveContinuation` are the other enums; every one but `MoveSide` is open, so a client keeps a
+  value a later engine adds and shows `moveRefusalOther` for a reason it does not know.
+- **`MoveRefusal`** holds the reasons of sections 7.1 and 7.2 and `lease_running` (section 8.3).
+  `ErrorData` gains `reason` (a `MoveRefusal`) and `side`, which `move_refused` fills. A refusal
+  that `move.check` or `move.target.check` found is a `MoveFinding`: the reason, and the `subject`,
+  `size` and `limit` that fill `{operation}`, `{folder}`, `{name}`, `{size}` and `{limit}` in its
+  words. `move.updated` and the `moves` section give `reason` as text: a `MoveRefusal`, or `forced`
+  or `expired`.
+- **A warning** is a `MoveWarning`: a `MoveWarningKind` and the values that fill its words. The
+  kinds are `folder_shared` (section 7.2), `model_not_offered` and `effort_not_offered` (6.3),
+  `mode_not_carried` (6.3, `subject` is the mode that applies), `worktree_untrusted` (7.1),
+  `branch_in_use` (5.3, `subject` is the branch the arrival is on and `original` the one that is
+  in use) and `lfs_pointers` (5.2). Each has its words in `x-clientPolicy.texts.moveWarning<Kind>`.
+- **The words** of every `MoveRefusal`, `MoveWarningKind` and `MovePhase` are texts of
+  `x-clientPolicy.texts` (`moveRefusal<Reason>`, `moveWarning<Kind>`, `moveProgress<Phase>`), and
+  `contracts/generate.py` fails when one is missing or a word fills a value no move supplies. The
+  vector holds the words each refusal comes out as, once filled.
+- **Hashes** are `MoveHash`, 64 lower-case hexadecimal characters; the engine refuses another
+  spelling. **A part** travels as an `AttachmentRef`: `move.part.get` answers it as the attachment
+  of the response and `move.part.put` takes the frames before the request, so `move.part.put` is a
+  method that takes attachments (`method_family::ATTACHMENTS`).
+- **`MoveInfo`** is a move as `move.status` and the `moves` section list it, and `PaneMove` is
+  `Pane.move`. `SnapshotSection` is now an open enum, so a client that reads a snapshot keeps the
+  pages of a section it does not know instead of failing, which lets an engine add the `moves`
+  section.
+- **The secret names** are `x-moveSecretNames`; `soyeht_protocol::move_rules::SECRET_NAMES` is the
+  generated list, and a test holds it equal to the schema's and the names of section 5.4.
 
 ## 10. The clients
 

@@ -366,6 +366,8 @@ fn a_binding_changed_elsewhere_is_taken_and_the_person_makes_the_change_again() 
                 kind: ErrorKind::StaleVersion,
                 detail: None,
                 retry_after_sec: None,
+                reason: None,
+                side: None,
             },
         }),
     );

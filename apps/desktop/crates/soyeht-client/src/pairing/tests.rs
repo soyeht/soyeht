@@ -24,6 +24,8 @@ fn refusal(kind: ErrorKind, message: &str) -> Refusal {
             kind,
             detail: None,
             retry_after_sec: None,
+            reason: None,
+            side: None,
         },
     }))
 }

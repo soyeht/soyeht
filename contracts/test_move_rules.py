@@ -1,0 +1,114 @@
+import copy
+import json
+import re
+import unittest
+from pathlib import Path
+
+from generate import render
+from generated_header import header_text
+from move_rules import RUST_OUTPUT, SECRET_NAMES, validate, validate_limits, validate_names, validate_texts
+
+ROOT = Path(__file__).resolve().parent
+SCHEMA = json.loads((ROOT / "protocol.json").read_text())
+VECTOR = json.loads((ROOT / "vectors/move.json").read_text())
+CONTRACT = (ROOT.parent / "docs/contracts/26-move-session-between-machines.md").read_text()
+UNITS = {"MiB": 1024 * 1024}
+
+
+def pascal(value):
+    return "".join(part[:1].upper() + part[1:] for part in value.split("_"))
+
+
+def matches(pattern, name):
+    """The rule of section 5.4: `*` is any run of characters, and case does not matter."""
+    expression = ".*".join(re.escape(part) for part in pattern.lower().split("*"))
+    return re.fullmatch(expression, name.lower()) is not None
+
+
+class MoveRulesTests(unittest.TestCase):
+    def test_the_generated_list_is_the_contracts_list_in_the_contracts_order(self):
+        generated = render(SCHEMA)[RUST_OUTPUT]
+        self.assertTrue(generated.startswith(f"// {header_text('contracts/protocol.json')}\n"))
+        listed = re.search(r"SECRET_NAMES: \[&str; (\d+)\] = \[(.*?)\];", generated, re.S)
+        names = re.findall(r'"([^"]*)"', listed.group(2))
+        self.assertEqual(names, SCHEMA[SECRET_NAMES])
+        self.assertEqual(int(listed.group(1)), len(names))
+
+    def test_the_prose_of_the_contract_names_the_same_patterns(self):
+        """Section 5.4 lists the patterns for the reader; the section of the schema is the rule."""
+        paragraph = CONTRACT.split("The names are compared\n  without regard to case:", 1)[1].split("For a tracked file", 1)[0]
+        written = [name for name in re.findall(r"`([^`]+)`", paragraph)]
+        self.assertEqual(written, SCHEMA[SECRET_NAMES])
+
+    def test_a_name_pattern_is_lower_case_and_listed_once(self):
+        for bad in ([], [".Env"], ["a/b"], [".env", ".env"], ["id_?"], [7]):
+            with self.assertRaises(ValueError, msg=bad):
+                validate_names(bad)
+        validate_names(SCHEMA[SECRET_NAMES])
+
+    def test_the_vector_names_are_decided_by_the_listed_patterns(self):
+        for case in VECTOR["secretNames"]:
+            found = any(matches(pattern, case["name"]) for pattern in SCHEMA[SECRET_NAMES])
+            self.assertEqual(found, case["secret"], f"{case['name']} ({case['note']})")
+        # Every pattern has a name in the vector that only it matches.
+        for pattern in SCHEMA[SECRET_NAMES]:
+            alone = [
+                case["name"]
+                for case in VECTOR["secretNames"]
+                if matches(pattern, case["name"]) and case["secret"]
+            ]
+            self.assertTrue(alone, f"{pattern} has no case in contracts/vectors/move.json")
+
+    def test_every_refusal_has_its_words_and_the_vector_says_them(self):
+        texts = SCHEMA["x-clientPolicy"]["texts"]
+        listed = [case["reason"] for case in VECTOR["refusals"]]
+        self.assertEqual(listed, SCHEMA["$defs"]["MoveRefusal"]["enum"])
+        for case in VECTOR["refusals"]:
+            self.assertEqual(case["key"], "moveRefusal" + pascal(case["reason"]))
+            said = texts[case["key"]]
+            for name, value in case["fills"].items():
+                said = said.replace("{" + name + "}", value)
+            self.assertEqual(said, case["text"], case["reason"])
+            self.assertNotRegex(case["text"], r"\{[a-zA-Z]+\}", f"{case['reason']} leaves a value unfilled")
+
+    def test_a_missing_word_or_an_unknown_value_fails_the_generator(self):
+        for key in ("moveRefusalTooLarge", "moveWarningFolderShared", "moveProgressPacking", "moveRefusalOther"):
+            changed = copy.deepcopy(SCHEMA)
+            del changed["x-clientPolicy"]["texts"][key]
+            with self.assertRaises(ValueError, msg=key):
+                validate_texts(changed)
+        changed = copy.deepcopy(SCHEMA)
+        changed["x-clientPolicy"]["texts"]["moveDone"] = "Moved to {computer}."
+        with self.assertRaises(ValueError):
+            validate_texts(changed)
+        validate(SCHEMA)
+
+    def test_the_limits_agree_with_one_another(self):
+        for broken in ({"moveParts": 95}, {"moveGitBytes": 100 * 1024 * 1024}, {"moveListedFiles": 3000}):
+            limits = {**SCHEMA["x-limits"], **broken}
+            with self.assertRaises(ValueError, msg=broken):
+                validate_limits(limits)
+        validate_limits(SCHEMA["x-limits"])
+
+    def test_the_limits_are_the_ones_the_contract_tabulates(self):
+        rows = re.findall(r"^\| `(move[A-Za-z]+)` \| (\d+)(?: (MiB))? \|", CONTRACT, re.M)
+        written = {name: int(number) * UNITS.get(unit, 1) for name, number, unit in rows}
+        found = {name: value for name, value in SCHEMA["x-limits"].items() if name.startswith("move")}
+        self.assertEqual(found, written)
+
+    def test_the_rules_both_carriers_share_are_the_contracts(self):
+        self.assertEqual(
+            SCHEMA["x-clientPolicy"]["move"],
+            {"partsInFlight": 2, "partRetries": 3, "progressMs": 250, "forceReleaseAfterMs": 120000},
+        )
+
+    def test_a_part_fits_what_a_client_holds_of_a_response(self):
+        """Contract 26, section 8.4: the parts in flight stay inside the response attachments policy."""
+        policy = SCHEMA["x-clientPolicy"]
+        held = policy["move"]["partsInFlight"] * SCHEMA["x-limits"]["movePartBytes"]
+        self.assertLessEqual(held, policy["responseAttachments"]["bytes"])
+        self.assertLessEqual(policy["move"]["partsInFlight"], policy["responseAttachments"]["transfers"])
+
+
+if __name__ == "__main__":
+    unittest.main()

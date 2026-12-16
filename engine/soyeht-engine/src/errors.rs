@@ -524,6 +524,8 @@ pub fn wire(error: Error) -> RpcError {
             kind,
             detail: detail(&error),
             retry_after_sec,
+            reason: None,
+            side: None,
         },
     }
 }

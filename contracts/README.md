@@ -133,6 +133,12 @@ what the client reads, and the reason of every way the route can end. It is writ
 `contracts/ssh_route_vectors.py` from `x-clientPolicy.remote` (`--check` fails when it is stale), and
 the Rust and Swift clients pass it from the slices that start `ssh`.
 
+`vectors/move.json` holds the rules of moving a live session to another computer (contract 26): the
+repository key of an origin, which file names look like secrets and stay behind (the list is
+`x-moveSecretNames`, generated into `soyeht_protocol::move_rules`), and the words of each refusal.
+The engine crate and `contracts/test_move_rules.py` pass it; the carriers add the order of their
+steps.
+
 `vectors/agent-cards.json`, `attachments.json`, `loop-panel.json` and `tasks.json` fix what
 the clients compute for the person rather than what travels: the wording of the transcript's
 cards, how an attachment is prepared and sized, how the loop panel reads a pane's loop, and how

@@ -1,0 +1,417 @@
+{
+  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), and the words of each refusal (section 7). The steps of the carrier and its failures (sections 8.3 and 10.1) are added with the carriers.",
+  "repoKeys": [
+    {
+      "name": "https with a .git suffix",
+      "origin": "https://github.com/soyeht/soyeht.git",
+      "repoKey": "github.com/soyeht/soyeht"
+    },
+    {
+      "name": "the user@host:path form of the same repository",
+      "origin": "git@github.com:soyeht/soyeht.git",
+      "repoKey": "github.com/soyeht/soyeht"
+    },
+    {
+      "name": "ssh scheme",
+      "origin": "ssh://git@github.com/soyeht/soyeht.git",
+      "repoKey": "github.com/soyeht/soyeht"
+    },
+    {
+      "name": "no .git suffix",
+      "origin": "https://github.com/soyeht/soyeht",
+      "repoKey": "github.com/soyeht/soyeht"
+    },
+    {
+      "name": "a trailing slash",
+      "origin": "https://github.com/soyeht/soyeht/",
+      "repoKey": "github.com/soyeht/soyeht"
+    },
+    {
+      "name": "the host is lower-cased and the path is not",
+      "origin": "https://GitHub.com/Soyeht/Soyeht.git",
+      "repoKey": "github.com/Soyeht/Soyeht"
+    },
+    {
+      "name": "credentials are dropped",
+      "origin": "https://person:secret-token@github.com/soyeht/soyeht.git",
+      "repoKey": "github.com/soyeht/soyeht"
+    },
+    {
+      "name": "subgroups keep every segment",
+      "origin": "https://gitlab.com/group/subgroup/project.git",
+      "repoKey": "gitlab.com/group/subgroup/project"
+    },
+    {
+      "name": "subgroups in the user@host:path form",
+      "origin": "git@gitlab.com:group/subgroup/project.git",
+      "repoKey": "gitlab.com/group/subgroup/project"
+    },
+    {
+      "name": "a host that is an alias of someone's ssh configuration has another key",
+      "origin": "work:soyeht/soyeht.git",
+      "repoKey": "work/soyeht/soyeht"
+    },
+    {
+      "name": "a fork has another key",
+      "origin": "https://github.com/person/soyeht.git",
+      "repoKey": "github.com/person/soyeht"
+    },
+    {
+      "name": "a local path is the canonical path with the prefix file:",
+      "origin": "/srv/git/soyeht.git",
+      "canonical": "/srv/git/soyeht.git",
+      "repoKey": "file:/srv/git/soyeht.git"
+    }
+  ],
+  "secretNames": [
+    {
+      "name": ".env",
+      "secret": true,
+      "note": "exact"
+    },
+    {
+      "name": ".env.local",
+      "secret": true,
+      "note": ".env.*"
+    },
+    {
+      "name": ".ENV.PRODUCTION",
+      "secret": true,
+      "note": "compared without regard to case"
+    },
+    {
+      "name": ".envrc",
+      "secret": true,
+      "note": "exact"
+    },
+    {
+      "name": ".netrc",
+      "secret": true,
+      "note": "exact"
+    },
+    {
+      "name": ".npmrc",
+      "secret": true,
+      "note": "exact"
+    },
+    {
+      "name": ".pypirc",
+      "secret": true,
+      "note": "exact"
+    },
+    {
+      "name": ".git-credentials",
+      "secret": true,
+      "note": "exact"
+    },
+    {
+      "name": "id_rsa",
+      "secret": true,
+      "note": "id_*"
+    },
+    {
+      "name": "ID_ED25519",
+      "secret": true,
+      "note": "id_* without regard to case"
+    },
+    {
+      "name": "id_ed25519.pub",
+      "secret": true,
+      "note": "id_* matches a public key too: it is a name rule"
+    },
+    {
+      "name": "server.pem",
+      "secret": true,
+      "note": "*.pem"
+    },
+    {
+      "name": "Server.PEM",
+      "secret": true,
+      "note": "*.pem without regard to case"
+    },
+    {
+      "name": "signing.key",
+      "secret": true,
+      "note": "*.key"
+    },
+    {
+      "name": "store.p12",
+      "secret": true,
+      "note": "*.p12"
+    },
+    {
+      "name": "store.pfx",
+      "secret": true,
+      "note": "*.pfx"
+    },
+    {
+      "name": "release.jks",
+      "secret": true,
+      "note": "*.jks"
+    },
+    {
+      "name": "prod.tfvars",
+      "secret": true,
+      "note": "*.tfvars"
+    },
+    {
+      "name": "credentials",
+      "secret": true,
+      "note": "credentials*"
+    },
+    {
+      "name": "credentials.json",
+      "secret": true,
+      "note": "credentials*"
+    },
+    {
+      "name": "Credentials.yaml",
+      "secret": true,
+      "note": "credentials* without regard to case"
+    },
+    {
+      "name": "deploy.token",
+      "secret": true,
+      "note": "*.token"
+    },
+    {
+      "name": "environment.ts",
+      "secret": false,
+      "note": ".env is not a prefix rule"
+    },
+    {
+      "name": ".environment",
+      "secret": false,
+      "note": ".env.* needs the dot after env"
+    },
+    {
+      "name": "env",
+      "secret": false,
+      "note": "no dot"
+    },
+    {
+      "name": "identity.rs",
+      "secret": false,
+      "note": "id_* needs the underscore"
+    },
+    {
+      "name": "monkey.keys",
+      "secret": false,
+      "note": "*.key ends the name"
+    },
+    {
+      "name": "tokenizer.rs",
+      "secret": false,
+      "note": "*.token ends the name"
+    },
+    {
+      "name": "pem.rs",
+      "secret": false,
+      "note": "*.pem ends the name"
+    },
+    {
+      "name": "my-credentials",
+      "secret": false,
+      "note": "credentials* starts the name"
+    },
+    {
+      "name": "README.md",
+      "secret": false,
+      "note": "an ordinary file"
+    }
+  ],
+  "refusals": [
+    {
+      "reason": "engine_too_old",
+      "key": "moveRefusalEngineTooOld",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "Linux box runs a version of Soyeht that can't receive a session. Update it there."
+    },
+    {
+      "reason": "repository_not_found",
+      "key": "moveRefusalRepositoryNotFound",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "Linux box doesn't have this project open. Open it there first, then move."
+    },
+    {
+      "reason": "no_origin",
+      "key": "moveRefusalNoOrigin",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "This project has no origin remote, so Soyeht can't tell whether Linux box has the same one."
+    },
+    {
+      "reason": "base_missing",
+      "key": "moveRefusalBaseMissing",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "Linux box can't get the commits this branch is built on. Push the branch from this computer, then move."
+    },
+    {
+      "reason": "harness_not_installed",
+      "key": "moveRefusalHarnessNotInstalled",
+      "fills": {
+        "harness": "Claude Code",
+        "machine": "Linux box"
+      },
+      "text": "Claude Code isn't installed on Linux box. Set it up there, then move."
+    },
+    {
+      "reason": "harness_needs_login",
+      "key": "moveRefusalHarnessNeedsLogin",
+      "fills": {
+        "harness": "Claude Code",
+        "machine": "Linux box"
+      },
+      "text": "Claude Code isn't signed in on Linux box. Sign in there. Logins never travel with a session."
+    },
+    {
+      "reason": "folder_not_trusted",
+      "key": "moveRefusalFolderNotTrusted",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "You haven't trusted this folder on Linux box yet. Trust it there, then move."
+    },
+    {
+      "reason": "no_space",
+      "key": "moveRefusalNoSpace",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "Linux box doesn't have room for this move."
+    },
+    {
+      "reason": "unsafe_path",
+      "key": "moveRefusalUnsafePath",
+      "fills": {
+        "machine": "Linux box",
+        "name": "Readme.md"
+      },
+      "text": "A file in this move can't exist on Linux box (Readme.md): it would be written outside the project, or its name collides with another or is not allowed there. Nothing was changed."
+    },
+    {
+      "reason": "too_many_moves",
+      "key": "moveRefusalTooManyMoves",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "Linux box is busy with other moves. Wait for one to finish."
+    },
+    {
+      "reason": "not_an_agent_pane",
+      "key": "moveRefusalNotAnAgentPane",
+      "fills": {},
+      "text": "In a terminal, the conversation belongs to the program that runs there."
+    },
+    {
+      "reason": "no_repository",
+      "key": "moveRefusalNoRepository",
+      "fills": {},
+      "text": "This agent isn't working in a git project, so there is no branch to move."
+    },
+    {
+      "reason": "detached_head",
+      "key": "moveRefusalDetachedHead",
+      "fills": {},
+      "text": "This project isn't on a branch. Check out a branch, then move."
+    },
+    {
+      "reason": "git_busy",
+      "key": "moveRefusalGitBusy",
+      "fills": {
+        "operation": "rebase"
+      },
+      "text": "A rebase is in progress here. Finish or abort it, then move."
+    },
+    {
+      "reason": "conflicts",
+      "key": "moveRefusalConflicts",
+      "fills": {},
+      "text": "Some files have unresolved conflicts. Resolve them, then move."
+    },
+    {
+      "reason": "nested_repository",
+      "key": "moveRefusalNestedRepository",
+      "fills": {
+        "folder": "vendor/lib"
+      },
+      "text": "vendor/lib is a separate git project inside this one. Soyeht can't move its files."
+    },
+    {
+      "reason": "submodule_unpushed",
+      "key": "moveRefusalSubmoduleUnpushed",
+      "fills": {
+        "name": "docs-theme"
+      },
+      "text": "The submodule docs-theme has work that isn't pushed. Push it, then move."
+    },
+    {
+      "reason": "lfs_unpushed",
+      "key": "moveRefusalLfsUnpushed",
+      "fills": {},
+      "text": "Some large files managed by Git LFS aren't pushed. Push them, then move."
+    },
+    {
+      "reason": "too_large",
+      "key": "moveRefusalTooLarge",
+      "fills": {
+        "size": "104 MB",
+        "limit": "96 MB"
+      },
+      "text": "This move is 104 MB, and a move carries up to 96 MB. Push the branch and move again, or commit less."
+    },
+    {
+      "reason": "turn_running",
+      "key": "moveRefusalTurnRunning",
+      "fills": {},
+      "text": "The agent is working. Stop its turn and move, or wait until it finishes."
+    },
+    {
+      "reason": "owns_task",
+      "key": "moveRefusalOwnsTask",
+      "fills": {},
+      "text": "This agent owns a task on the board. Release the task first."
+    },
+    {
+      "reason": "has_helpers",
+      "key": "moveRefusalHasHelpers",
+      "fills": {},
+      "text": "This agent has helpers running. Let them finish or stop them first."
+    },
+    {
+      "reason": "changed_since_prepare",
+      "key": "moveRefusalChangedSincePrepare",
+      "fills": {},
+      "text": "Files changed while the session was moving, so it stayed here. Try again."
+    },
+    {
+      "reason": "already_moving",
+      "key": "moveRefusalAlreadyMoving",
+      "fills": {},
+      "text": "This session is already being moved."
+    },
+    {
+      "reason": "already_moved",
+      "key": "moveRefusalAlreadyMoved",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "This session already moved to Linux box."
+    },
+    {
+      "reason": "lease_running",
+      "key": "moveRefusalLeaseRunning",
+      "fills": {
+        "machine": "Linux box"
+      },
+      "text": "It is too soon to release this session by force: Linux box may still be starting it. Try again in a few minutes."
+    }
+  ]
+}

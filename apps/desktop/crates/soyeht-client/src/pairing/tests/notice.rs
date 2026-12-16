@@ -195,6 +195,8 @@ fn refused_with_kind(command: &Command, kind: ErrorKind) -> Event {
             kind,
             detail: None,
             retry_after_sec: None,
+            reason: None,
+            side: None,
         },
     }))
 }
