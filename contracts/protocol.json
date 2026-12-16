@@ -8342,7 +8342,8 @@
         "claude",
         "codex",
         "cursor",
-        "opencode"
+        "opencode",
+        "antigravity"
       ]
     },
     "UsageState": {
@@ -18337,13 +18338,15 @@
       "claude": "Claude",
       "codex": "Codex",
       "cursor": "Cursor",
-      "opencode": "OpenCode"
+      "opencode": "OpenCode",
+      "antigravity": "Antigravity"
     },
     "usageHarnesses": {
       "claude": "claude",
       "codex": "codex",
       "cursor": "cursor",
-      "opencode": "opencode"
+      "opencode": "opencode",
+      "antigravity": "antigravity"
     },
     "configRoles": {
       "model": { "category": "model" },
@@ -18487,6 +18490,15 @@
           "debian": "curl -fsSL https://opencode.ai/install | bash",
           "fedora": "curl -fsSL https://opencode.ai/install | bash",
           "windows": "npm install -g opencode-ai"
+        }
+      },
+      {
+        "id": "registry.antigravity-acp",
+        "hints": {
+          "macos": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "debian": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "fedora": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "windows": "irm https://antigravity.google/cli/install.ps1 | iex"
         }
       }
     ],

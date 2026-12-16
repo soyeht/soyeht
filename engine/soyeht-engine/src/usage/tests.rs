@@ -319,6 +319,31 @@ fn a_click_is_read_outside_the_lock_stored_published_and_limited() {
 }
 
 #[test]
+fn a_provider_with_a_mark_and_no_meter_is_refused_and_publishes_nothing() {
+    let mut engine = Engine::open(Vec::new(), 100_000_000);
+    let before = engine.core.store.replay(0).unwrap().1.len();
+    let params = json!({"provider": "antigravity", "idempotencyKey": "no-meter"});
+    let Err(error) = engine
+        .core
+        .usage_refresh_prepare(&engine.connection, &params)
+    else {
+        panic!("a provider with no meter was refreshed");
+    };
+    let wire = crate::errors::wire(error);
+    assert_eq!(wire.data.kind, soyeht_protocol::ErrorKind::InvalidParams);
+    assert_eq!(engine.core.store.replay(0).unwrap().1.len(), before);
+    assert!(
+        engine
+            .core
+            .store
+            .usage_reading(&UsageProvider::Antigravity)
+            .unwrap()
+            .is_none()
+    );
+    engine.close();
+}
+
+#[test]
 fn the_background_schedule_reads_at_startup_and_after_five_minutes() {
     let mut engine = Engine::open(vec![usage_answer(10), usage_answer(20)], 100_000_000);
     engine.background();

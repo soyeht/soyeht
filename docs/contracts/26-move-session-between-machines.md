@@ -381,8 +381,9 @@ program, contract 18, section 2). Otherwise it ignores the parameter. On a Mac r
 carrier is not that role: the worktree is left `undecided` like any new folder, the arrival says
 "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it
 there", and the move goes on. The answer is never inherited by any other folder, and a repository
-folder that is `undecided` or `restricted` is `folder_not_trusted`. If the owner decides the other
-way (open decision D1), `trustWorktree` is removed and the worktree is always `undecided`.
+folder that is `undecided` or `restricted` is `folder_not_trusted`. The owner decided
+yes (decision D1, section 12), so `trustWorktree` stays. Had it been no, the parameter would go
+and the worktree would always be `undecided`.
 
 ### 7.2 About the source
 
@@ -547,15 +548,19 @@ size is known only after packing, which is after the fence (section 8.1): a `mov
 it over a limit ends `released` with the reason `too_large` and the size, so nothing is lost, and
 the words say what the person can do: push the branch (a push shrinks the bundle, because origin
 then has the commits), or commit less. A transcript or a native artifact over its limit does not
-refuse the move.
+refuse the move. This refusal is the first version's behaviour: the owner decided yes to decision
+D3 (section 12), and slice M14 adds a "Push the branch" step to the sheet, with the person's own
+git credentials on the source, visible and never silent. Until M14 lands, the refusal and its
+words are the whole of it.
 
 ## 9. The wire
 
 ### 9.1 Roles and capability
 
 Every `move.*` method is for `human_local` and `human_device`, like `pane.create`; an `agent` or a
-`chief` gets `forbidden_role` (an agent cannot move itself in this version, open decision D4), and
-none of them needs the signed app. The engine lists `session-move` in its `capabilities`. A client
+`chief` gets `forbidden_role` (an agent cannot move itself in the first version; the owner decided yes to decision D4, so slice
+M15 changes this: the agent asks through a card the person answers, and the move is still started
+by the person's role), and none of them needs the signed app. The engine lists `session-move` in its `capabilities`. A client
 offers "Move to..." for a pair of machines only when both list it.
 
 ### 9.2 Methods
@@ -758,7 +763,8 @@ and can finish it from the engines' states alone.
 ### 10.3 The phone
 
 A phone holds one computer's credential today (contract 22, section 9), and a move needs a carrier
-with both machines. So in this version:
+with both machines. So in the first version (the owner decided yes to decision D2, section 12, and
+slice M13 lets the phone start a move that a computer client carries, which changes this section):
 
 - the phone shows what a move leaves in the panes it sees: the fence ("Moving to {machine}..." with
   the phase, from `move.progress`), the record with its words, and the arrival with its marker. It
@@ -835,16 +841,21 @@ every harness (the first adapters are in section 13, the rest are slices of thei
 than `moveBytes`; carrying credentials, logins or the permission mode `full_access`; keeping the old
 and the new in step; and a phone that carries a move before it holds two machines.
 
-**Four decisions are the owner's and are not yet made.** The text above is written for the first and
-for "no" on the other three, which is the smaller version; the recommendation is "yes" to all four,
-and what each "yes" adds is a slice in section 13.
+**Four decisions were the owner's, and the owner has decided yes to all four.** The text above is
+the first version, which is the smaller one: it is written for D1 and for "no" on D2, D3 and D4. Each
+"yes" after D1 adds a slice in section 13 (M13, M14 and M15), and when one of them lands it changes the
+text it names (sections 8.4, 9.1 and 10.3) in its own pull request, so the text and the code do not
+disagree.
 
-| # | Decision | In this text | If yes |
-|---|---|---|---|
-| D1 | The worktree a move makes takes the trust of the repository folder, as a decision the sheet states (section 7.1) | yes, as `trustWorktree` | nothing more. If no: the parameter goes, the worktree is `undecided`, and the arrival asks |
-| D2 | A phone may start a move that a computer client carries | no: the phone only watches (section 10.3) | M13: a durable request on the phone's engine that a computer client connected to both machines offers to the person and carries |
-| D3 | A move may push the branch for the person when the bundle is over the limit | no: refused with the way out (section 8.4) | M14: the sheet offers "Push the branch" with the person's own git credentials on the source, a visible step, never silent |
-| D4 | An agent may ask to be moved, with a card the person answers | no: `forbidden_role` (section 9.1) | M15: a card in the agent's pane that names a machine; the person's answer starts the move |
+| # | Decision | Decided | In the first version | What the decision adds |
+|---|---|---|---|---|
+| D1 | The worktree a move makes takes the trust of the repository folder, as a decision the sheet states (section 7.1) | yes | `trustWorktree`, as written | nothing more |
+| D2 | A phone may start a move that a computer client carries | yes | the phone only watches (section 10.3) | M13: a durable request on the phone's engine that a computer client connected to both machines offers to the person and carries |
+| D3 | A move may push the branch for the person when the bundle is over the limit | yes | refused with the way out (section 8.4) | M14: the sheet offers "Push the branch" with the person's own git credentials on the source, a visible step, never silent |
+| D4 | An agent may ask to be moved, with a card the person answers | yes | `forbidden_role` (section 9.1) | M15: a card in the agent's pane that names a machine; the person's answer starts the move |
+
+The protocol slice (M2) holds only what the first version needs. A method, event, field or word that
+M13, M14 or M15 needs is added by that slice, with its own entry in section 9 and in the vector.
 
 ## 13. Slices
 
@@ -865,11 +876,11 @@ agent working alone; the review column is what `gate_plan.py` will say.
 | M10 | **native resume**: the adapter trait for a harness's session files, the allow-list and the checks of 6.2, the path rewrite, and the first harness whose session is a single folder. Each further harness is one more slice | M5 | 2.5 for the first, 1 for each next | required (security) | a native move resumes with the harness's own memory; a harness version that does not fit falls back to the package; no file outside the session's folder, no credential name |
 | M11 | **clone on the target**: `repository_not_found` becomes "Clone it there" with the target's own credentials, through `soyeht_process::run`, with a progress phase | M5 | 1.5 | required | a clean target with no workspace of the repository receives the move |
 | M12 | **a phone as carrier**, when the phones hold several machines (contract 22, section 9) | M9 and that slice | 2 | optional | the vector on the phone, the metered-connection question |
-| M13 to M15 | **only if the owner says yes** to D2, D3 or D4 (section 12) | M9 | 2, 1.5 and 1.5 | required | each decision's own acceptance |
+| M13 to M15 | **in scope, the owner having said yes** to D2, D3 and D4 (section 12): M13 a phone starts a move that a computer client carries, M14 "Push the branch" on the sheet, M15 an agent asks to be moved with a card | M9 | 2, 1.5 and 1.5 | required | each decision's own acceptance |
 
 The critical path is M3, M4, M5, M6: 3 + 4 + 3.5 + 1.5 = 12 agent-days in series, with M2 (1.5) running beside
 M3 and finishing first. Review, rework and the gate on each of them (they are all `review: required`) make
 it **14 to 17 calendar days**, with the carriers in parallel (M7 after M2, M8 and M9 after M7). The contract is complete for a
 person with M2 to M9: all of the move, with the harness package. Native resume and cloning improve it
-and come after. The total is 26.5 agent-days for M2 to M11, 28.5 with the phone, and up to 33.5 with the
-three optional decisions.
+and come after. The total is 26.5 agent-days for M2 to M11, 28.5 with the phone, and 33.5 with the
+three decisions of the owner (M13 to M15, 5 agent-days).
