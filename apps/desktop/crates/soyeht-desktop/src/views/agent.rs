@@ -23,12 +23,14 @@ use gpui::{
 use soyeht_client::{
     agent::{owner_of, terminal_text},
     markdown::{EARLIER_HIDDEN, SHOW_MORE, Shown, text_weight},
+    tool_row::row_text,
     transcript_rows::Viewport,
 };
 use soyeht_protocol::{
     PlanStatus, TerminalOutput, ToolCall, ToolStatus, TranscriptKind, TranscriptMessage,
     TranscriptRole,
 };
+use std::path::Path;
 
 /// What a message row is drawn from: the message, whether its thought is open, and how many pages
 /// of its reply are drawn.
@@ -38,6 +40,8 @@ pub(super) struct MessageRow<'a> {
     pub message: &'a TranscriptMessage,
     pub open: bool,
     pub pages: usize,
+    /// The folder of the pane's workspace, which a tool row's paths are shown relative to.
+    pub root: Option<&'a Path>,
 }
 
 /// How far from the end of the transcript, in pixels, still counts as at the newest message.
@@ -219,10 +223,14 @@ pub(super) fn transcript_row(
         pane_id,
         message,
         open,
+        root,
         ..
     } = line;
     match message.kind {
-        TranscriptKind::Tool => message.tool.as_ref().map(|tool| tool_row(tool, palette)),
+        TranscriptKind::Tool => message
+            .tool
+            .as_ref()
+            .map(|tool| tool_row(tool, root, palette)),
         TranscriptKind::Thought => {
             let body = open.then(|| markdown_body(line, markdown, palette, palette.secondary, cx));
             Some(thought_row(pane_id, message, body, palette, cx))
@@ -417,19 +425,16 @@ fn status_text(status: &ToolStatus, palette: &'static Palette) -> (&'static str,
 }
 
 /// A tool call as a plain row: kind, title and paths in mono, the status at the trailing edge,
-/// a thin line under it.
-fn tool_row(tool: &ToolCall, palette: &'static Palette) -> AnyElement {
+/// a thin line under it. A path is shown once, relative to the workspace (`tool_row`).
+fn tool_row(tool: &ToolCall, root: Option<&Path>, palette: &'static Palette) -> AnyElement {
     let (status, color) = status_text(&tool.status, palette);
-    let locations = tool.locations.iter().map(|location| {
-        let text = match location.line {
-            Some(line) => format!("{}:{}", location.path, u64::from(line) + 1),
-            None => location.path.clone(),
-        };
+    let text = row_text(tool, root);
+    let locations = text.locations.into_iter().map(|location| {
         div()
             .mono()
             .text_size(px(pane_interior::MONO_SMALL_POINT_SIZE))
             .text_color(rgb(palette.secondary))
-            .child(SharedString::from(text))
+            .child(SharedString::from(location))
     });
     row()
         .items_start()
@@ -464,7 +469,7 @@ fn tool_row(tool: &ToolCall, palette: &'static Palette) -> AnyElement {
                             grow()
                                 .line_clamp(2)
                                 .text_color(rgb(palette.secondary))
-                                .child(SharedString::from(tool.title.clone())),
+                                .child(SharedString::from(text.title)),
                         ),
                 )
                 .children(locations),
@@ -624,6 +629,7 @@ mod tests {
                     message,
                     open: false,
                     pages: 1,
+                    root: None,
                 },
                 &mut markdown,
             )
