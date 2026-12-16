@@ -1,8 +1,8 @@
 // Generated from contracts/design-tokens.json. Do not edit.
 use super::Palette;
 
-/// The reviewed themes, in the order of `palettes` in the token file. The first one is the
-/// seeded default.
+/// The reviewed themes, in the order of `palettes` in the token file. `DEFAULT` is the one the
+/// token file names as `defaultPalette`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeName {
     NeoMilk,
@@ -28,7 +28,7 @@ impl ThemeName {
         Self::NeoMidnightTeal,
         Self::NeoDeepHarbor,
     ];
-    pub const DEFAULT: Self = Self::ALL[0];
+    pub const DEFAULT: Self = Self::NeoSunriseGold;
 
     pub fn palette(self) -> &'static Palette {
         match self {
@@ -84,6 +84,7 @@ pub(super) static MILK: Palette = Palette {
     face: 0xE8EDF4,
     hover: 0xDCE2EA,
     well: 0xD8DEE8,
+    window: 0xD8DEE8,
     ink: 0x3E4A66,
     secondary: 0x6E7A96,
     muted: 0x8E9AB3,
@@ -93,6 +94,7 @@ pub(super) static MILK: Palette = Palette {
     shadow_light: 0xFFFFFF,
     well_shadow: 0xA6B4C8,
     well_rim: 0xFFFFFF,
+    track: 0xFFFFFF,
     selection: 0xC9D6EE,
     presentation_letterbox: 0x151A24,
     well_lip: None,
@@ -110,6 +112,7 @@ pub(super) static PALE_MIST: Palette = Palette {
     face: 0xC0C8CA,
     hover: 0xB2BABC,
     well: 0xAFB7B9,
+    window: 0xAFB7B9,
     ink: 0x25363B,
     secondary: 0x4B6268,
     muted: 0x5E8089,
@@ -119,6 +122,7 @@ pub(super) static PALE_MIST: Palette = Palette {
     shadow_light: 0xD1D9DB,
     well_shadow: 0x8C9395,
     well_rim: 0xD1D9DB,
+    track: 0xD1D9DB,
     selection: 0x99B2CC,
     presentation_letterbox: 0x172226,
     well_lip: None,
@@ -136,6 +140,7 @@ pub(super) static MISTY_BLUE: Palette = Palette {
     face: 0x83A7B4,
     hover: 0x769AA7,
     well: 0x7296A2,
+    window: 0x7296A2,
     ink: 0x0C1012,
     secondary: 0x37464C,
     muted: 0x4A626B,
@@ -145,6 +150,7 @@ pub(super) static MISTY_BLUE: Palette = Palette {
     shadow_light: 0x93B7C5,
     well_shadow: 0x517480,
     well_rim: 0x93B7C5,
+    track: 0x93B7C5,
     selection: 0x6691AE,
     presentation_letterbox: 0x0B151A,
     well_lip: None,
@@ -162,6 +168,7 @@ pub(super) static SUNLIT_CHARTREUSE: Palette = Palette {
     face: 0xDCD870,
     hover: 0xCDCA63,
     well: 0xC6C35C,
+    window: 0xC6C35C,
     ink: 0x3E3D28,
     secondary: 0x6A684C,
     muted: 0x88865E,
@@ -171,6 +178,7 @@ pub(super) static SUNLIT_CHARTREUSE: Palette = Palette {
     shadow_light: 0xECE77F,
     well_shadow: 0xA2A13C,
     well_rim: 0xECE77F,
+    track: 0xECE77F,
     selection: 0xD3BD58,
     presentation_letterbox: 0x242315,
     well_lip: None,
@@ -188,6 +196,7 @@ pub(super) static SUNRISE_GOLD: Palette = Palette {
     face: 0xEDB964,
     hover: 0xDEAB57,
     well: 0xD8A652,
+    window: 0xD8A652,
     ink: 0x362E22,
     secondary: 0x645948,
     muted: 0x84755B,
@@ -197,6 +206,7 @@ pub(super) static SUNRISE_GOLD: Palette = Palette {
     shadow_light: 0xFFCA73,
     well_shadow: 0xB38531,
     well_rim: 0xFFCA73,
+    track: 0xFFCA73,
     selection: 0xDE9F4E,
     presentation_letterbox: 0x241D14,
     well_lip: None,
@@ -214,6 +224,7 @@ pub(super) static DEEP_VINE: Palette = Palette {
     face: 0x3B3D26,
     hover: 0x464831,
     well: 0x242711,
+    window: 0x242711,
     ink: 0xF1F2E9,
     secondary: 0xBFC0AE,
     muted: 0xA1A38C,
@@ -223,6 +234,7 @@ pub(super) static DEEP_VINE: Palette = Palette {
     shadow_light: 0x4A4C35,
     well_shadow: 0x131400,
     well_rim: 0x3F412A,
+    track: 0x4A4C35,
     selection: 0x736631,
     presentation_letterbox: 0x11120B,
     well_lip: Some(0x060700),
@@ -240,6 +252,7 @@ pub(super) static DEEP_FOREST: Palette = Palette {
     face: 0x223D22,
     hover: 0x2E482E,
     well: 0x0D270E,
+    window: 0x0D270E,
     ink: 0xE9F2E9,
     secondary: 0xAEC0AE,
     muted: 0x8CA38C,
@@ -249,6 +262,7 @@ pub(super) static DEEP_FOREST: Palette = Palette {
     shadow_light: 0x324C32,
     well_shadow: 0x001200,
     well_rim: 0x264126,
+    track: 0x324C32,
     selection: 0x4D6A31,
     presentation_letterbox: 0x071008,
     well_lip: Some(0x000100),
@@ -266,6 +280,7 @@ pub(super) static MIDNIGHT_TEAL: Palette = Palette {
     face: 0x062635,
     hover: 0x133140,
     well: 0x001019,
+    window: 0x001019,
     ink: 0xE9EFF2,
     secondary: 0xAEBAC0,
     muted: 0x8C9CA3,
@@ -275,6 +290,7 @@ pub(super) static MIDNIGHT_TEAL: Palette = Palette {
     shadow_light: 0x1A3746,
     well_shadow: 0x000104,
     well_rim: 0x0B2A39,
+    track: 0x1A3746,
     selection: 0x2A4D72,
     presentation_letterbox: 0x000B10,
     well_lip: Some(0x000104),
@@ -292,6 +308,7 @@ pub(super) static DEEP_HARBOR: Palette = Palette {
     face: 0x2B4851,
     hover: 0x37545D,
     well: 0x13313A,
+    window: 0x13313A,
     ink: 0xE9F0F2,
     secondary: 0xAEBCC0,
     muted: 0x8C9DA3,
@@ -301,6 +318,7 @@ pub(super) static DEEP_HARBOR: Palette = Palette {
     shadow_light: 0x3B5861,
     well_shadow: 0x001E26,
     well_rim: 0x304D56,
+    track: 0x3B5861,
     selection: 0x266885,
     presentation_letterbox: 0x0B161A,
     well_lip: Some(0x00151B),
@@ -362,6 +380,7 @@ pub mod pane_layout {
     pub const HEADER_HEIGHT: f32 = 26.0;
     pub const HEADER_STATE_DOT: f32 = 8.0;
     pub const HEADER_ACTION_WIDTH: f32 = 24.0;
+    pub const HEADER_MODE_CHIP_WIDTH: f32 = 112.0;
     pub const HEADER_TICKER_MINIMUM_WIDTH: f32 = 80.0;
     pub const TERMINAL_FONT_SIZE: f32 = 13.0;
     pub const TERMINAL_FONT_SIZE_MINIMUM: f32 = 8.0;
@@ -416,6 +435,7 @@ pub mod layout {
     pub const TOP_BAR_LEADING_INSET: f32 = 52.0;
     pub const TOP_BAR_CONTROL_HEIGHT: f32 = 34.0;
     pub const WORKSPACE_TAB_HEIGHT: f32 = 36.0;
+    pub const WORKSPACE_TAB_FACE: f32 = 28.0;
     pub const WORKSPACE_TAB_MAXIMUM_WIDTH: f32 = 216.0;
     pub const WORKSPACE_OVERFLOW_BUTTON_WIDTH: f32 = 44.0;
     pub const WORKSPACE_OVERFLOW_POPOVER_WIDTH: f32 = 340.0;
@@ -430,6 +450,9 @@ pub mod layout {
     pub const TASK_SHEET_WIDTH: f32 = 460.0;
     pub const TASK_SHEET_HEIGHT: f32 = 826.0;
     pub const ATTENTION_POPOVER_WIDTH: f32 = 340.0;
+    pub const NEEDS_YOU_PICKER_WIDTH: f32 = 560.0;
+    pub const NEEDS_YOU_ROW_HEIGHT: f32 = 48.0;
+    pub const NEEDS_YOU_LIST_MAXIMUM_HEIGHT: f32 = 336.0;
     pub const SWITCH_POPOVER_WIDTH: f32 = 448.0;
     pub const HARNESS_PICKER_WIDTH: f32 = 420.0;
     pub const HARNESS_LIST_HEIGHT: f32 = 260.0;
@@ -451,6 +474,8 @@ pub mod layout {
     pub const TASK_FIELD_HEIGHT: f32 = 40.0;
     pub const TASK_TOOLBAR_HEIGHT: f32 = 34.0;
     pub const AVATAR_STAGE_HEIGHT: f32 = 168.0;
+    pub const AVATAR_DOCK_SIDE: f32 = 296.0;
+    pub const AVATAR_STAGE_COLLAPSED_HEIGHT: f32 = 56.0;
     pub const AVATAR_THUMBNAIL_SIZE: f32 = 72.0;
 }
 pub mod glyph {
@@ -748,6 +773,18 @@ pub mod elevation {
         light_blur: 10.0,
         dark_offset: 6.0,
         dark_blur: 14.0,
+    };
+    pub const RAIL: Elevation = Elevation {
+        light_offset: 3.0,
+        light_blur: 5.0,
+        dark_offset: 3.0,
+        dark_blur: 5.0,
+    };
+    pub const FLAT: Elevation = Elevation {
+        light_offset: 0.0,
+        light_blur: 0.0,
+        dark_offset: 0.0,
+        dark_blur: 0.0,
     };
 }
 pub mod fonts {

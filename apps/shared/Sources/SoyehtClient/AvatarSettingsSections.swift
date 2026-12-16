@@ -162,7 +162,7 @@ struct AvatarUploadForm: View {
           .disabled(!intake.canAdd)
           .accessibilityIdentifier("avatar-add")
         if let blocker = intake.blocker {
-          Text(blocker).font(style.captionFont).foregroundStyle(style.muted)
+          Text(blocker).font(style.captionFont).foregroundStyle(style.secondary)
         }
       }
       if let failure = intake.failure {
@@ -172,7 +172,7 @@ struct AvatarUploadForm: View {
         "The picture is kept by your Soyeht engine. You are responsible for the likeness of "
           + "whoever it shows."
       )
-      .font(style.captionFont).foregroundStyle(style.muted)
+      .font(style.captionFont).foregroundStyle(style.secondary)
     }
     .settingsCard(style: style)
     .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image]) { result in
@@ -235,7 +235,7 @@ struct AvatarAgentSection: View {
       }
       if model.hasBinding {
         Text(HarnessSwitchModel.handoverExplanation)
-          .font(style.captionFont).foregroundStyle(style.muted)
+          .font(style.captionFont).foregroundStyle(style.secondary)
       }
     }
   }
@@ -260,7 +260,7 @@ struct AvatarPersonaSection: View {
         .accessibilityIdentifier("avatar-persona")
       HStack {
         Text("\(model.persona.count) of \(ProtocolLimits.avatarPersonaChars)")
-          .font(style.captionFont).foregroundStyle(style.muted)
+          .font(style.captionFont).foregroundStyle(style.secondary)
         Spacer()
         if !model.personaIsSuggestion {
           Button("Use the suggested text") { model.useSuggestedPersona() }

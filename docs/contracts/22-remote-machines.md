@@ -566,5 +566,8 @@ data.
 ## 10. Outside this version
 
 A relay for machines that share no network with the client; a password or a code typed into the app
-for SSH; moving a running pane from one machine to another; local echo; a Windows computer as the
-remote machine; the `ssh://` form of a target.
+for SSH; local echo; a Windows computer as the remote machine; the `ssh://` form of a target.
+
+Moving a running agent pane from one machine to another is not part of this contract's slices. It
+is contract 26 (decision: ADR 0187), which builds on the rules above: the engines still do not know
+each other, and the client that holds both connections carries the move.

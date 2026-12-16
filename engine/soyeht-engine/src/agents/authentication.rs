@@ -90,6 +90,14 @@ fn verified_terminal_auth(
     if current != state.launch || digest != state.binary_digest {
         return Err(errors::invalid("Harness changed; restart the agent pane"));
     }
+    // The entry's own subcommand (`agy acp --login`) comes from the catalogue, never from the
+    // method the agent sent, so it cannot name another program or a runner option.
+    let auth_args = entry
+        .terminal_auth_prefix
+        .iter()
+        .cloned()
+        .chain(auth_args)
+        .collect();
     Ok(TerminalAuth {
         argv: terminal_auth_argv(&state.launch, &entry.launch.command, auth_args)?,
         in_engine_folder: package_runner::starts_in_engine_folder(&entry.launch),

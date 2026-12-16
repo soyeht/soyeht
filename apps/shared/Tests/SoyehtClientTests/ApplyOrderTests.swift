@@ -17,9 +17,7 @@
 
       init() async throws {
         server = try FakeEngineServer(answer: { _ in nil })
-        wire = Wire(socket: server.path)
-        try await wire.open(greetingTimeout: .seconds(60))
-        _ = try await wire.next()
+        wire = try await server.openedWire()
         client.channel.attach(wire)
       }
 
