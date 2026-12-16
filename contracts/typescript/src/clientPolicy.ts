@@ -385,13 +385,15 @@ export const clientPolicy = {
     "claude": "Claude",
     "codex": "Codex",
     "cursor": "Cursor",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "usageHarnesses": {
     "claude": "claude",
     "codex": "codex",
     "cursor": "cursor",
-    "opencode": "opencode"
+    "opencode": "opencode",
+    "antigravity": "antigravity"
   },
   "configRoles": {
     "model": {

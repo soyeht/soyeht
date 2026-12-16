@@ -212,7 +212,7 @@ fn only_a_frame_this_job_made_and_a_new_picture_can_fix_is_made_again() {
     let mut rig = Rig::new();
     let avatar = rig.avatar("Sabio").avatar_id;
     for (kind, frame) in [
-        // About the face or the photo, not about one frame.
+        // About the face or the picture, not about one frame.
         ("face_too_small", None),
         ("no_face", None),
         // A kind a new picture does not fix, though it names a frame.

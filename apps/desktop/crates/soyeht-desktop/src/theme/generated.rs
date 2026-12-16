@@ -1,8 +1,8 @@
 // Generated from contracts/design-tokens.json. Do not edit.
 use super::Palette;
 
-/// The reviewed themes, in the order of `palettes` in the token file. The first one is the
-/// seeded default.
+/// The reviewed themes, in the order of `palettes` in the token file. `DEFAULT` is the one the
+/// token file names as `defaultPalette`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeName {
     NeoMilk,
@@ -28,7 +28,7 @@ impl ThemeName {
         Self::NeoMidnightTeal,
         Self::NeoDeepHarbor,
     ];
-    pub const DEFAULT: Self = Self::ALL[0];
+    pub const DEFAULT: Self = Self::NeoSunriseGold;
 
     pub fn palette(self) -> &'static Palette {
         match self {

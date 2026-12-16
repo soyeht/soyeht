@@ -2,7 +2,7 @@
 
 use soyeht_mcp::{
     Error, Result,
-    engine::Client,
+    engine::{Client, EnginePort},
     server,
     tools::{Service, TaskContext},
 };
@@ -129,11 +129,15 @@ fn run_pane(config: Config) -> Result<()> {
     // ignored: an unset or non-Unicode variable is reported by `required` as a missing binding
     let binding = required(std::env::var(BINDING_ENV).ok(), "binding is required")?;
     let client = Client::connect(&config.data_dir.join(ENGINE_SOCKET), &binding)?;
+    let instructions = server::instructions(
+        &soyeht_skills::home::user_store(&config.data_dir),
+        client.role(),
+    );
     server::serve(
         io::stdin().lock(),
         io::stdout().lock(),
         Service::new(client, config.context),
-        &server::instructions(&soyeht_skills::home::user_store(&config.data_dir)),
+        &instructions,
     )
 }
 

@@ -3,6 +3,7 @@
 mod api;
 pub(crate) mod blocking;
 pub(crate) mod clip;
+mod dispatch_checks;
 pub(crate) mod dispatching;
 pub mod drift;
 mod events;

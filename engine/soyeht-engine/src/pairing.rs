@@ -580,9 +580,10 @@ impl Core {
         {
             // A device that revokes itself reads the answer first: its connection closes after it.
             if key == connection {
-                client
-                    .outbox
-                    .close_after_answer(crate::outbox::CloseReason::DeviceRevoked);
+                client.outbox.close_after_answer(
+                    crate::outbox::CloseReason::DeviceRevoked,
+                    method::DEVICE_REVOKE,
+                );
             } else {
                 client
                     .outbox

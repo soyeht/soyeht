@@ -43,6 +43,9 @@ mod adapter_directory;
 #[cfg(unix)]
 mod agent_cli_choice;
 mod agent_message_names;
+// Its fake `agy` is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod antigravity_harness;
 mod attack_floods;
 mod attack_pairing;
 mod attack_pairing_code;
