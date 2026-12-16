@@ -19,6 +19,7 @@ pub mod failures;
 pub mod filesystem;
 pub mod forms;
 mod handover;
+pub(crate) mod harness_name;
 mod harness_sign_in;
 mod held_updates;
 pub mod hooks;
@@ -115,6 +116,9 @@ pub struct Changes {
     /// A sign-in terminal closed with this commit once the agent confirmed sign-in.
     pub closed_login_pane: Option<StoredPane>,
     pub(crate) message_rate: Option<(String, String, i64, i64)>,
+    /// The commit stops the pane for a reason that says nothing of the harness's setup (the
+    /// mode ceiling of the agent that started it), so what is recorded of the harness stays.
+    pub(crate) setup_unaffected: bool,
     pub(crate) task_owner_loss: Option<crate::tasks::TaskOwnerLoss>,
     pub(crate) task_human_move: Option<crate::tasks::TaskHumanMove>,
     pub(crate) task_blocking: Option<crate::tasks::blocking::TaskBlockingChange>,
@@ -199,6 +203,9 @@ fn persist_harness_readiness(
     state: &State,
     changes: &Changes,
 ) -> soyeht_store::database::Result<()> {
+    if changes.setup_unaffected {
+        return Ok(());
+    }
     if let Some((status, reason)) = readiness_after_changes(state, changes) {
         agents::save_harness_readiness(tx, &state.launch.id, status, reason, state.last_update_ms)?;
     }
