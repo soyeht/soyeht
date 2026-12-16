@@ -237,10 +237,6 @@ fn exercise_cancel_and_tools(rig: &Rig, client: &mut Client, pane: &str) {
     });
     assert_eq!(client.pane(pane)["pid"], pid);
     client.call(
-        "pane.queue.resume",
-        json!({"paneId":pane,"idempotencyKey":"resume-tools"}),
-    );
-    client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"tools","idempotencyKey":"native-tools"}),
     );

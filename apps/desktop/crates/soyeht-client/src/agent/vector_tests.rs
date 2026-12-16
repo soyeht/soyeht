@@ -52,12 +52,7 @@ fn the_ticker_says_what_the_vector_says() {
             view.merge(message(update)).unwrap();
         }
         let expected = strings(&case["items"]);
-        let said = view.ticker(case["title"].as_str());
-        assert_eq!(
-            said,
-            (!expected.is_empty()).then(|| expected.join(TICKER_SEPARATOR)),
-            "{name}"
-        );
+        assert_eq!(view.ticker(case["title"].as_str()), expected, "{name}");
     }
 }
 
@@ -220,5 +215,32 @@ fn a_pane_reads_the_newest_page_when_the_vector_says_it_does() {
             slack,
         );
         assert_eq!(wants, case["expect"] == true, "{}", case["name"]);
+    }
+}
+
+#[test]
+fn a_tool_row_tells_what_the_vector_says() {
+    for case in cases("agent-transcript", "toolLines") {
+        let name = case["name"].as_str().unwrap();
+        let tool: ToolCall = serde_json::from_value(case["tool"].clone()).unwrap();
+        // What the row tells is the same before the replica lets go of the content and after.
+        let mut view = AgentView::default();
+        view.merge(message(&json!({
+            "localId": "t", "generation": 1, "seq": "1", "role": "assistant", "kind": "tool",
+            "text": "", "complete": true, "tool": case["tool"]
+        })))
+        .unwrap();
+        let held = view.messages()[0].tool.as_ref().unwrap();
+        assert_eq!(action::line(held).diff, action::line(&tool).diff, "{name}");
+        let line = action::line(&tool);
+        assert_eq!(line.kind.as_deref(), case["kind"].as_str(), "{name}");
+        assert_eq!(line.subject, case["subject"].as_str().unwrap(), "{name}");
+        let diff = case["diff"].as_array().map(|counts| {
+            (
+                counts[0].as_u64().unwrap() as usize,
+                counts[1].as_u64().unwrap() as usize,
+            )
+        });
+        assert_eq!(line.diff, diff, "{name}");
     }
 }

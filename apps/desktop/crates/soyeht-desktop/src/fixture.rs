@@ -7,7 +7,7 @@
 //! real engine could send, and no engine is needed.
 
 use crate::{
-    app::{self, Setup, TasksStart},
+    app::{self, TasksStart},
     destination::Destination,
     open_menu::Menu,
     prefs::Section,
@@ -352,16 +352,28 @@ fn avatars(section: Value) -> Result<Option<Event>, String> {
     }
 }
 
-/// Opens the window on `fixture`, in `theme`, with the menu `open` names open (see [`menu`]) or the
-/// place of the rail it names (see [`place`]),
-/// in a window of `size` points when given, and runs until it closes.
-pub fn run(
+/// What a replay shows: the events an engine would send, and how the window starts from them.
+pub(crate) struct Replay {
+    events: Vec<Event>,
+    staged: Vec<(String, Staged)>,
+    drafts: Vec<(String, String)>,
+    tasks: Option<TasksStart>,
+    panel: Option<Section>,
+    destination: Option<Destination>,
+    avatar_sheet: Option<String>,
+    menu: Option<Menu>,
+    theme: ThemeName,
+    size: Option<(f32, f32)>,
+}
+
+/// The replay of `fixture` in `theme`, with the menu `open` names open (see [`menu`]) or the
+/// place of the rail it names (see [`place`]), in a window of `size` points when given.
+pub(crate) fn replay(
     fixture: &Value,
     theme: ThemeName,
-    open: Option<&str>,
     size: Option<(f32, f32)>,
-    notice: app::Notice,
-) -> Result<(), String> {
+    open: Option<&str>,
+) -> Result<Replay, String> {
     let events = events(fixture)?;
     let staged = staged(fixture)?;
     let drafts = drafts(fixture);
@@ -385,36 +397,68 @@ pub fn run(
         }
         _ => None,
     };
-    app::launch(notice, move || {
-        // The engine the window holds has nothing to reach: the window draws the replay only.
+    Ok(Replay {
+        events,
+        staged,
+        drafts,
+        tasks,
+        panel,
+        destination,
+        avatar_sheet,
+        menu,
+        theme,
+        size,
+    })
+}
+
+impl Replay {
+    /// What the window starts from. The engine it holds has nothing to reach: the window draws
+    /// the replay only.
+    pub(crate) fn into_setup(self) -> app::Setup {
         let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
         // Its threads stop when nobody listens, and then every command would fail: the window
         // keeps the receiver for as long as the process lives.
         std::mem::forget(unreached);
         let (sender, inbox) = async_channel::unbounded();
-        for event in events {
+        for event in self.events {
             if sender.try_send(event).is_err() {
                 break;
             }
         }
-        Setup {
+        app::Setup {
             app_id: soyeht_protocol::profile::DEV.linux_app_id,
             engine,
             inbox,
-            theme,
+            theme: self.theme,
             preferences: None,
-            menu,
-            panel,
-            size,
-            staged,
-            drafts,
-            tasks,
-            destination,
-            avatar_sheet,
+            menu: self.menu,
+            panel: self.panel,
+            size: self.size,
+            staged: self.staged,
+            drafts: self.drafts,
+            tasks: self.tasks,
+            destination: self.destination,
+            avatar_sheet: self.avatar_sheet,
             web: None,
             login_start: false,
+            update_checks: false,
+            crash_reports: false,
         }
-    });
+    }
+}
+
+/// Opens the window on `fixture`, in `theme`, with the menu `open` names open (see [`menu`]) or the
+/// place of the rail it names (see [`place`]),
+/// in a window of `size` points when given, and runs until it closes.
+pub fn run(
+    fixture: &Value,
+    theme: ThemeName,
+    open: Option<&str>,
+    size: Option<(f32, f32)>,
+    notice: app::Notice,
+) -> Result<(), String> {
+    let replay = replay(fixture, theme, size, open)?;
+    app::launch(notice, move || replay.into_setup());
     Ok(())
 }
 

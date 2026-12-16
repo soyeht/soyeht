@@ -15,8 +15,8 @@ use crate::{
     },
 };
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PlatformDisplay, TitlebarOptions,
-    WindowBounds, WindowDecorations, WindowOptions, point, px, size,
+    App, AppContext, Bounds, Entity, KeyBinding, Menu, MenuItem, PlatformDisplay, TitlebarOptions,
+    Window, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
 };
 use gpui_platform::application;
 use soyeht_client::{
@@ -75,6 +75,11 @@ pub(crate) struct Setup {
     /// Whether the window asks about starting Soyeht at login: it does when it starts an engine
     /// of its own, and a replay or an engine chosen by the environment has none to register.
     pub login_start: bool,
+    /// Whether the window asks GitHub once a day for a newer version: a replay asks nobody.
+    pub update_checks: bool,
+    /// Whether the window looks for the report a crash left and offers to send it: a replay has
+    /// no crash to report.
+    pub crash_reports: bool,
 }
 
 /// Where the application prints what it tells the person (the program's `main` owns the
@@ -131,6 +136,8 @@ pub fn run(notice: Notice) {
             avatar_sheet: None,
             web,
             login_start,
+            update_checks: true,
+            crash_reports: true,
         }
     });
 }
@@ -251,62 +258,7 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         }),
         ..WindowOptions::default()
     };
-    let opened = cx.open_window(options, |window, cx| {
-        let workbench = cx.new(|cx| {
-            let mut workbench = Workbench::new(setup.engine, setup.inbox, cx);
-            workbench.theme = setup.theme;
-            workbench.voice_models = setup.preferences.as_deref().map(|folder| {
-                crate::voice_models::VoiceModels::over(folder, workbench.avatar_wake())
-            });
-            workbench.voice = workbench
-                .voice_models
-                .clone()
-                .map(crate::voice_session::session_factory);
-            workbench.preferences = setup.preferences;
-            workbench.start_update_checks(cx);
-            workbench.check_crash_reports(cx);
-            if setup.login_start {
-                workbench.check_login_start(cx);
-            }
-            workbench.prefs.section = setup.panel;
-            for (pane_id, staged) in setup.staged {
-                workbench.panes.of(&pane_id).staged = Some(staged);
-            }
-            for (pane_id, text) in setup.drafts {
-                let field = workbench.composer_field(&pane_id, cx);
-                field.update(cx, |field, cx| field.insert(&text, cx));
-            }
-            if let Some(place) = setup.destination {
-                workbench.destination = place;
-            }
-            if let Some((registry, signals)) = setup.web {
-                workbench.attach_web(registry, signals, cx);
-            }
-            if let Some(start) = setup.tasks {
-                workbench.destination = crate::destination::Destination::Tasks;
-                workbench.tasks_ui.view = start.view;
-                workbench.tasks_ui.selected = start
-                    .task
-                    .zip(workbench.tasks_workspace())
-                    .map(|(task, workspace)| (workspace, task));
-                if start.new_task {
-                    workbench.open_new_task(cx);
-                }
-            }
-            if let Some(menu) = setup.menu {
-                workbench.toggle_menu(menu, cx);
-            }
-            if let Some(workspace_id) = setup.avatar_sheet {
-                crate::avatar_settings_ui::open_sheet(&mut workbench, &workspace_id, cx);
-            }
-            workbench
-        });
-        let focus = workbench.read(cx).focus.clone();
-        window.focus(&focus, cx);
-        workbench.update(cx, |workbench, cx| workbench.listen_for_alerts(window, cx));
-        graphics::log_software_renderer(window.gpu_specs().as_ref());
-        workbench
-    });
+    let opened = cx.open_window(options, |window, cx| build_workbench(setup, window, cx));
     if let Err(error) = opened {
         logging::announce_fatal(
             notice,
@@ -316,4 +268,78 @@ fn open_window(cx: &mut App, setup: Setup, notice: Notice) {
         cx.quit();
     }
     cx.activate(true);
+}
+
+/// The window's one view, the workbench, built from `setup`: it holds the engine, replays the
+/// state the inbox carries, and shows what `setup` says is open. A headless render builds the
+/// same view (`layout_audit`).
+pub(crate) fn build_workbench(
+    setup: Setup,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Workbench> {
+    let workbench = cx.new(|cx| {
+        let mut workbench = Workbench::new(setup.engine, setup.inbox, cx);
+        workbench.theme = setup.theme;
+        workbench.voice_models = setup
+            .preferences
+            .as_deref()
+            .map(|folder| crate::voice_models::VoiceModels::over(folder, workbench.avatar_wake()));
+        workbench.voice = workbench
+            .voice_models
+            .clone()
+            .map(crate::voice_session::session_factory);
+        workbench.preferences = setup.preferences;
+        if setup.update_checks {
+            workbench.start_update_checks(cx);
+        }
+        if setup.crash_reports {
+            workbench.check_crash_reports(cx);
+        }
+        if setup.login_start {
+            workbench.check_login_start(cx);
+        }
+        workbench.prefs.section = setup.panel;
+        for (pane_id, staged) in setup.staged {
+            workbench.panes.of(&pane_id).staged = Some(staged);
+        }
+        for (pane_id, text) in setup.drafts {
+            let field = workbench.composer_field(&pane_id, cx);
+            field.update(cx, |field, cx| field.insert(&text, cx));
+        }
+        if let Some(place) = setup.destination {
+            workbench.destination = place;
+        }
+        if let Some((registry, signals)) = setup.web {
+            workbench.attach_web(registry, signals, cx);
+        }
+        if let Some(start) = setup.tasks {
+            workbench.destination = crate::destination::Destination::Tasks;
+            workbench.tasks_ui.view = start.view;
+            workbench.tasks_ui.selected = start
+                .task
+                .zip(workbench.tasks_workspace())
+                .map(|(task, workspace)| (workspace, task));
+            if start.new_task {
+                workbench.open_new_task(cx);
+            }
+        }
+        if let Some(menu) = setup.menu {
+            workbench.toggle_menu(menu, cx);
+        }
+        if let Some(workspace_id) = setup.avatar_sheet {
+            crate::avatar_settings_ui::open_sheet(&mut workbench, &workspace_id, cx);
+        }
+        workbench
+    });
+    let focus = workbench.read(cx).focus.clone();
+    window.focus(&focus, cx);
+    workbench.update(cx, |workbench, cx| workbench.listen_for_alerts(window, cx));
+    let specs = window.gpu_specs();
+    graphics::log_software_renderer(specs.as_ref());
+    // Setup shows it too, under "Graphics": a line in the window would crowd the panes of a
+    // window that is slow already, and nothing in the window can fix a driver.
+    let note = graphics::software_note(specs.as_ref());
+    workbench.update(cx, |workbench, _| workbench.graphics_note = note);
+    workbench
 }

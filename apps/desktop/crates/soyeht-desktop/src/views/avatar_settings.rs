@@ -20,7 +20,7 @@ use crate::{
     theme::{Palette, desktop, layout, pane_interior, space, type_scale},
 };
 use gpui::{ImageFormat, ImageSource, ObjectFit, StyledImage, img};
-use soyeht_client::avatar_settings::{Facts, Sheet};
+use soyeht_client::avatar_settings::{Facts, Sheet, initial};
 use soyeht_protocol::{Avatar, limits};
 use std::{rc::Rc, sync::Arc};
 
@@ -240,13 +240,7 @@ fn tile(
         None => centered(side)
             .text_size(px(type_scale::SUBHEADING))
             .text_color(rgb(palette.secondary))
-            .child(
-                avatar
-                    .name
-                    .chars()
-                    .next()
-                    .map_or(String::new(), |c| c.to_uppercase().collect()),
-            )
+            .child(initial(&avatar.name))
             .into_any_element(),
     };
     tile_frame(

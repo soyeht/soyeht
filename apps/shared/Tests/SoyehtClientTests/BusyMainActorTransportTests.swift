@@ -20,9 +20,7 @@
     ) async throws {
       self.channel = channel
       server = try FakeEngineServer(answer: answer)
-      wire = Wire(socket: server.path)
-      try await wire.open(greetingTimeout: .seconds(60))
-      _ = try await wire.next()
+      wire = try await server.openedWire()
       channel.attach(wire)
       let (wire, pending, queue) = (wire, channel.pending, IncomingQueue(limitBytes: queueBytes))
       self.queue = queue

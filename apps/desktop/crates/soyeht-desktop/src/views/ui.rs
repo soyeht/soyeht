@@ -9,8 +9,8 @@ use crate::{
     assets::Icon,
     neo,
     theme::{
-        Palette, control, desktop, elevation::Elevation, fonts, layout, pane_interior, pane_layout,
-        sheet, space, type_scale,
+        Palette, control, desktop, fonts, layout, pane_interior, pane_layout, sheet, space,
+        type_scale,
     },
     workbench::Workbench,
 };
@@ -71,10 +71,11 @@ pub trait Typeface: Styled + Sized {
 
 impl<T: Styled> Typeface for T {}
 
-/// A raised button of the top bar, `width` wide and as tall as the bar's controls, its content
-/// centered. The caller says what a click does.
-pub fn top_bar_button(palette: &Palette, radius: f32, elevation: Elevation, width: f32) -> Div {
-    neo::raised(palette, radius, elevation)
+/// A flat button of the top bar, `width` wide and as tall as the bar's controls, its content
+/// centered. The caller says what a click does, and a fill goes on with `.bg`.
+pub fn top_bar_button(radius: f32, width: f32) -> Div {
+    div()
+        .rounded(px(radius))
         .w(px(width))
         .h(px(layout::TOP_BAR_CONTROL_HEIGHT))
         .flex_none()
@@ -82,6 +83,16 @@ pub fn top_bar_button(palette: &Palette, radius: f32, elevation: Elevation, widt
         .items_center()
         .justify_center()
 }
+
+/// The fill of a flat button under the pointer.
+pub trait HoverFill: StatefulInteractiveElement + Styled + Sized {
+    fn hover_fill(self, palette: &Palette) -> Self {
+        let fill = rgb(palette.hover);
+        self.hover(move |style| style.bg(fill))
+    }
+}
+
+impl<T: StatefulInteractiveElement + Styled> HoverFill for T {}
 
 /// A block of window text: Nunito at `weight` and `size` points.
 pub fn chrome_text(weight: FontWeight, size: f32) -> Div {
@@ -335,12 +346,13 @@ pub fn pane_card_shell(palette: &Palette) -> Div {
         .p(px(pane_layout::PANE_CARD_INSET))
 }
 
-/// The bar at the top of a pane card, `height` tall, for its title and buttons.
+/// The bar at the top of a pane card, `height` tall, for its title and buttons. Its text starts
+/// where the pane's body starts (`CARD_PADDING`), so a pane has one left inset.
 pub fn header_bar(height: f32) -> Div {
     row()
         .h(px(height))
         .flex_none()
-        .px(px(space::X12))
+        .px(px(pane_interior::CARD_PADDING))
         .gap(px(space::X7))
 }
 
@@ -395,14 +407,14 @@ pub fn row() -> Div {
 
 /// A block of a panel: its title and the sentence that says what it is for, with the room the
 /// rows under them take.
-pub fn section(palette: &Palette, title: &'static str, summary: &'static str) -> Div {
+pub fn section(palette: &Palette, title: &'static str, summary: impl Into<SharedString>) -> Div {
     column()
         .gap(px(space::X8))
         .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(title))
         .child(
             chrome_text(FontWeight::NORMAL, type_scale::CAPTION)
                 .text_color(rgb(palette.secondary))
-                .child(summary),
+                .child(summary.into()),
         )
 }
 

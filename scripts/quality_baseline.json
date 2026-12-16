@@ -19,8 +19,8 @@
       "duplicated_lines": 0
     },
     "desktop_views": {
-      "clones": 101,
-      "duplicated_lines": 460
+      "clones": 98,
+      "duplicated_lines": 448
     },
     "dictation": {
       "clones": 0,
@@ -28,7 +28,7 @@
     },
     "engine": {
       "clones": 262,
-      "duplicated_lines": 1970
+      "duplicated_lines": 1968
     },
     "ios": {
       "clones": 4,

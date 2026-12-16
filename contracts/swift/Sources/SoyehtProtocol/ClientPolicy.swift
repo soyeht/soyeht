@@ -480,6 +480,7 @@ extension UsageProvider {
             case .codex: "Codex"
             case .cursor: "Cursor"
             case .opencode: "OpenCode"
+            case .antigravity: "Antigravity"
         }
     }
 
@@ -492,6 +493,7 @@ extension UsageProvider {
             ("codex", .codex),
             ("cursor", .cursor),
             ("opencode", .opencode),
+            ("antigravity", .antigravity),
         ]
         guard let rule = rules.first(where: { id.contains($0.0) }) else { return nil }
         self = rule.1

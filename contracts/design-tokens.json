@@ -355,6 +355,7 @@
     "topBarLeadingInset": 52,
     "topBarControlHeight": 34,
     "workspaceTabHeight": 36,
+    "workspaceTabFace": 28,
     "workspaceTabMaximumWidth": 216,
     "workspaceOverflowButtonWidth": 44,
     "workspaceOverflowPopoverWidth": 340,
@@ -391,6 +392,7 @@
     "taskFieldHeight": 40,
     "taskToolbarHeight": 34,
     "avatarStageHeight": 168,
+    "avatarDockSide": 296,
     "avatarStageCollapsedHeight": 56,
     "avatarThumbnailSize": 72
   },
