@@ -147,7 +147,10 @@ Each model's licence is in `scripts/third_party/models.json`.
 
 ## The face and the picture
 
-An avatar is one picture of a face. The engine keeps the avatar library on the computer that runs it, and
+An avatar is one picture of a face. Soyeht's own avatars, the presets and every example, are hand-drawn
+illustrations in the style of the Sábio: soft painted colours, clean outlines, a warm expression, head and
+shoulders on a soft painted background ([the style](avatar-image-catalogue.md)). You can still upload any
+picture of your own, a photograph included; the edits then keep the style of your picture. The engine keeps the avatar library on the computer that runs it, and
 the picture is a PNG. The engine does not send that picture back to a device. To draw it speaking, the stage needs a package built from the picture and 16
 edited copies of it (the mouth shapes, a blink and the eyes). The edits are made by an image
 provider you choose, with the `soyeht avatar` command, which an agent drives with the
