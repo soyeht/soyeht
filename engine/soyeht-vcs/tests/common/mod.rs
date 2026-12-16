@@ -73,9 +73,7 @@ pub fn rules() -> Rules {
         name: "Soyeht Move".to_owned(),
         email: "move@example.invalid".to_owned(),
     };
-    let mut rules = Rules::new(limits, author, SECRET_NAMES);
-    rules.fold_case = Some(false);
-    rules
+    Rules::new(limits, author, SECRET_NAMES, Some(false))
 }
 
 fn command(directory: &Path) -> Command {

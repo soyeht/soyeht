@@ -557,6 +557,33 @@ fn a_link_that_goes_through_a_link_of_the_tree_is_refused() {
 }
 
 #[test]
+fn a_target_with_a_trailing_dot_or_space_cannot_stand_for_a_link() {
+    let pair = pair();
+    let mut folding = rules();
+    folding.fold_case = Some(true);
+    for target in ["r./r./../../x", "r /../x", "r./x"] {
+        let entries = vec![("r", Node::Link(".")), ("l", Node::Link(target))];
+        assert_eq!(
+            unsafe_name(&pair, &folding, &entries),
+            Some("l".to_owned()),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn a_link_is_found_by_its_normalized_name_on_a_machine_that_keeps_case() {
+    let pair = pair();
+    // `caf\u{e9}` as one character, and the target as a letter and a mark: one name for the file
+    // system, so the link on the way is found although case is kept.
+    let entries = vec![
+        ("caf\u{e9}", Node::Link(".")),
+        ("l", Node::Link("cafe\u{301}/../../x")),
+    ];
+    assert_eq!(unsafe_name(&pair, &rules(), &entries), Some("l".to_owned()));
+}
+
+#[test]
 fn the_head_is_checked_when_nothing_is_uncommitted() {
     let pair = pair();
     let base = git(&pair.target, &["rev-parse", "HEAD"]);

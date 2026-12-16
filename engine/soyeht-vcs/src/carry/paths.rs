@@ -155,11 +155,16 @@ fn next_body(batch: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((body.get(..size)?, body.get(size + 1..).unwrap_or_default()))
 }
 
+/// How a link's path is looked up: always as one normalization (a case-sensitive file system
+/// still treats a letter with a mark written as one character or as two as one name), and with
+/// case folded where the machine folds case.
 fn key_of(path: &str, fold: bool) -> String {
     if fold {
         fold_key(path)
     } else {
-        path.to_owned()
+        ComposingNormalizerBorrowed::new_nfc()
+            .normalize(path)
+            .into_owned()
     }
 }
 
@@ -184,7 +189,9 @@ fn escapes(path: &str, target: &str, links: &HashSet<String>, fold: bool) -> boo
             if stack.pop().is_none() {
                 return true;
             }
-        } else if component.eq_ignore_ascii_case(".git") {
+        } else if component.eq_ignore_ascii_case(".git") || component.ends_with(['.', ' ']) {
+            // A name that ends in a dot or a space is the name without it on Windows, so it could
+            // stand for a link (`r./r./..`) that this lookup does not see.
             return true;
         } else {
             stack.push(component);
@@ -200,8 +207,10 @@ fn escapes(path: &str, target: &str, links: &HashSet<String>, fold: bool) -> boo
 static PROBES: AtomicU64 = AtomicU64::new(0);
 
 /// Whether this machine holds two names that differ only by case as one, from the rules or by
-/// asking the file system the worktree will be on: the folder beside the repository's, where the
-/// engine makes worktrees. A folder that cannot be written to is taken as folding.
+/// asking the file system the worktree will be on. The answer belongs to the caller, which knows
+/// where the worktree is made; the probe is only the fallback when it gives none, and it writes
+/// (and removes) a hidden file in the folder above the repository. A folder that cannot be
+/// written to is taken as folding.
 fn fold_case(git: &Git, rules: &Rules) -> Result<bool> {
     if let Some(fold) = rules.fold_case {
         return Ok(fold);
