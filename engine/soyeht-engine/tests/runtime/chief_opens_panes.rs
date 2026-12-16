@@ -47,11 +47,59 @@ impl Scene {
         }
     }
 
+    /// The person opens editors until the workspace holds as many panes as a chief may fill it to.
+    fn fill_the_workspace(&mut self, rig: &Rig) {
+        let open = self.human.section("panes").len();
+        for number in 0..limits::CHIEF_OPEN_PANES_CEILING - open {
+            fs::write(rig.path.join(format!("{number}.md")), "x").unwrap();
+            self.human.call(
+                "pane.create",
+                json!({"workspaceId":self.workspace,"mode":"editor","path":format!("{number}.md"),
+                    "idempotencyKey":format!("fill-{number}")}),
+            );
+        }
+    }
+
+    /// The chief makes a task and dispatches it to a pane of its own, in the same step.
+    fn dispatch(&mut self) -> Value {
+        let key = format!("dispatch-{}", self.next + 1);
+        self.dispatch_keyed(&key)
+    }
+
+    /// As `dispatch`, under `key`: the same key twice is the same call sent again.
+    fn dispatch_keyed(&mut self, key: &str) -> Value {
+        self.next += 1;
+        let params = json!({
+            "workspaceId":self.workspace,"title":format!("Task {key}"),
+            "mustNotChange":"Nothing outside the task",
+            "executor":{"workspaceDefault":false,"harness":"test-agent"},
+            "createWorktree":false,"dispatch":true,
+            "idempotencyKey":key
+        });
+        binding_request(&mut self.socket, self.next, "task.create", params)
+    }
+
+    /// The tasks of the workspace, as the person sees them.
+    fn tasks(&mut self) -> usize {
+        let page = self.human.call(
+            "task.list",
+            json!({"workspaceId":self.workspace,"limit":100}),
+        );
+        page["items"].as_array().map_or(0, Vec::len)
+    }
+
     fn open(&mut self, mut params: Value) -> Value {
         self.next += 1;
         params["idempotencyKey"] = json!(format!("open-{}", self.next));
         binding_request(&mut self.socket, self.next, "agent.pane.open", params)
     }
+}
+
+/// The refusal of a chief that would make a pane in a workspace that is full.
+fn assert_pane_limit(refused: &Value) {
+    assert_eq!(kind(refused), "invalid_params", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains("pane limit"), "{refused}");
 }
 
 #[test]
@@ -194,24 +242,9 @@ fn a_chief_opens_a_few_panes_a_minute() {
 fn a_chief_adds_no_pane_to_a_workspace_that_is_full() {
     let rig = Rig::new();
     let mut scene = Scene::new(&rig);
-    let open = scene.human.section("panes").len();
-    for number in 0..limits::CHIEF_OPEN_PANES_CEILING - open {
-        fs::write(rig.path.join(format!("{number}.md")), "x").unwrap();
-        scene.human.call(
-            "pane.create",
-            json!({"workspaceId":scene.workspace,"mode":"editor","path":format!("{number}.md"),
-                "idempotencyKey":format!("fill-{number}")}),
-        );
-    }
+    scene.fill_the_workspace(&rig);
     let full = scene.open(json!({"mode":"terminal"}));
-    assert_eq!(kind(&full), "invalid_params", "{full}");
-    assert!(
-        full["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("pane limit"),
-        "{full}"
-    );
+    assert_pane_limit(&full);
 }
 
 #[test]
@@ -302,6 +335,109 @@ impl Scene {
     fn pane_count(&mut self) -> usize {
         self.human.section("panes").len()
     }
+}
+
+#[test]
+fn a_chief_that_dispatches_tasks_shares_the_few_panes_a_minute_of_opening_them() {
+    let rig = Rig::new();
+    fs::write(rig.path.join("notes.md"), "# Notes\n").unwrap();
+    let mut scene = Scene::new(&rig);
+    let opened = limits::AGENT_MESSAGES_PER_WINDOW / 2;
+    for number in 0..opened {
+        let pane = scene.open(json!({"mode":"editor","path":"notes.md"}));
+        assert!(pane["result"]["paneId"].is_string(), "{number}: {pane}");
+    }
+    for number in opened..limits::AGENT_MESSAGES_PER_WINDOW {
+        let task = scene.dispatch();
+        assert!(task["result"]["paneId"].is_string(), "{number}: {task}");
+    }
+    let stored = scene.tasks();
+    let flooded = scene.dispatch();
+    assert_eq!(kind(&flooded), "rate_limited", "{flooded}");
+    assert!(flooded["error"]["data"]["retryAfterSec"].is_number());
+    assert_eq!(
+        scene.tasks(),
+        stored,
+        "a refused create stores no task (R24)"
+    );
+    // Opening is held by the same window.
+    let refused = scene.open(json!({"mode":"editor","path":"notes.md"}));
+    assert_eq!(kind(&refused), "rate_limited", "{refused}");
+}
+
+#[test]
+fn a_chief_dispatches_no_task_into_a_workspace_that_is_full() {
+    let rig = Rig::new();
+    let mut scene = Scene::new(&rig);
+    scene.fill_the_workspace(&rig);
+    let full = scene.dispatch();
+    assert_pane_limit(&full);
+    assert_eq!(
+        scene.human.section("panes").len(),
+        limits::CHIEF_OPEN_PANES_CEILING
+    );
+    assert_eq!(scene.tasks(), 0, "a refused create stores no task (R24)");
+    // The person is not held to the chief's ceiling: their dispatch still opens a pane.
+    let task = scene.human.call(
+        "task.create",
+        json!({"workspaceId":scene.workspace,"title":"Person's","mustNotChange":"Nothing",
+            "executor":{"workspaceDefault":false,"harness":"test-agent"},
+            "createWorktree":false,"dispatch":true,"idempotencyKey":"person-dispatch"}),
+    );
+    assert!(task["paneId"].is_string(), "{task}");
+}
+
+#[test]
+fn a_dispatch_sent_again_by_its_key_is_answered_and_counts_nothing_more() {
+    let rig = Rig::new();
+    let mut scene = Scene::new(&rig);
+    let mut last = Value::Null;
+    for number in 0..limits::AGENT_MESSAGES_PER_WINDOW {
+        last = scene.dispatch_keyed(&format!("lost-reply-{number}"));
+        assert!(last["result"]["paneId"].is_string(), "{number}: {last}");
+    }
+    let stored = scene.tasks();
+    // The reply of the last call was lost, so the client sends it again: the window is spent,
+    // and the answer is still the first one (contract 23).
+    let again = scene.dispatch_keyed(&format!(
+        "lost-reply-{}",
+        limits::AGENT_MESSAGES_PER_WINDOW - 1
+    ));
+    assert_eq!(again["result"], last["result"], "{again}");
+    assert_eq!(scene.tasks(), stored, "the repeat stores no second task");
+    let flooded = scene.dispatch();
+    assert_eq!(kind(&flooded), "rate_limited", "{flooded}");
+}
+
+#[test]
+fn a_dispatch_the_task_refuses_uses_none_of_the_few_panes_a_minute() {
+    let rig = Rig::new();
+    let mut scene = Scene::new(&rig);
+    let first = scene.dispatch();
+    let task = first["result"]["task"]["taskId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The task has an owner now: every dispatch of it is refused before anything is counted.
+    for number in 0..limits::AGENT_MESSAGES_PER_WINDOW {
+        scene.next += 1;
+        let refused = binding_request(
+            &mut scene.socket,
+            scene.next,
+            "task.dispatch",
+            json!({"workspaceId":scene.workspace,"taskId":task,
+                "preset":{"workspaceDefault":false,"harness":"test-agent"},
+                "idempotencyKey":format!("again-{number}")}),
+        );
+        assert_eq!(kind(&refused), "task_has_owner", "{number}: {refused}");
+    }
+    // The window holds the first dispatch only: the rest of it is still free.
+    for number in 1..limits::AGENT_MESSAGES_PER_WINDOW {
+        let next = scene.dispatch();
+        assert!(next["result"]["paneId"].is_string(), "{number}: {next}");
+    }
+    let flooded = scene.dispatch();
+    assert_eq!(kind(&flooded), "rate_limited", "{flooded}");
 }
 
 #[test]
