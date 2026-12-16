@@ -35,8 +35,10 @@ enum EngineReader {
         }
         guard queue.push(incoming, bytes: weight) else {
           // The main actor is further behind than the app keeps: resynchronize.
-          queue.finish(failing: ClientFailure.invalidStream)
+          // Close first: finishing the queue resumes the requests whose answers were dropped, and
+          // a caller that sees that failure must find the connection already ended.
           wire.close(ClientFailure.invalidStream)
+          queue.finish(failing: ClientFailure.invalidStream)
           return
         }
       }

@@ -321,12 +321,15 @@ pub fn question(
         .child(caption(palette).child(detail.into()))
 }
 
-/// The card of a pane: the raised shell that holds its header and its body.
+/// The card of a pane: the raised shell that holds its header and its body. It is the size of
+/// the slot the layout gave it and cuts its content there: a body that asks for more than the
+/// slot is clipped, and never draws over the pane beside it or the gap that holds the shadows.
 pub fn pane_card_shell(palette: &Palette) -> Div {
     neo::pane_shell(palette)
         .flex_1()
         .min_w_0()
         .min_h_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .p(px(pane_layout::PANE_CARD_INSET))
