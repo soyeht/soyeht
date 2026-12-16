@@ -1,5 +1,5 @@
 {
-  "_comment": "Cases of contract 19 section 10 (the face of an avatar, made from a photo) that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarBuildVectorTests, soyeht-client avatar_build tests): what each failure kind of a build says, how a step of the build reads, and what an avatar pane says in place of a face. A failure kind this client does not know says what `build_failed` says. A step with no total says no count, and a stage this client does not know is \"Making the face\".",
+  "_comment": "Cases of contract 19 section 10 (the face of an avatar, made from a picture, drawn or photographed) that the Apple clients and the Windows and Linux app both pass (apps/shared AvatarBuildVectorTests, soyeht-client avatar_build tests): what each failure kind of a build says, how a step of the build reads, and what an avatar pane says in place of a face. A failure kind this client does not know says what `build_failed` says. A step with no total says no count, and a stage this client does not know is \"Making the face\".",
   "failures": [
     {
       "kind": "missing_frame",
@@ -7,19 +7,19 @@
     },
     {
       "kind": "frame_size",
-      "text": "A picture of the face is not the size of the photo. Make the face again."
+      "text": "A picture of the face is not the size of the original. Make the face again."
     },
     {
       "kind": "no_face",
-      "text": "No face was found in the photo. Choose a photo with one face that looks at the camera."
+      "text": "No face was found in the picture. Choose a picture with one face that looks at the camera."
     },
     {
       "kind": "face_too_small",
-      "text": "The face in the photo is too small. Choose a closer photo."
+      "text": "The face in the picture is too small. Choose a closer picture."
     },
     {
       "kind": "face_too_large",
-      "text": "The face fills too much of the photo. Choose a photo with more room around it."
+      "text": "The face fills too much of the picture. Choose a picture with more room around it."
     },
     {
       "kind": "lips_outside",
@@ -27,7 +27,7 @@
     },
     {
       "kind": "face_near_edge",
-      "text": "The face is too close to the edge of the photo. Choose a photo with more room around it."
+      "text": "The face is too close to the edge of the picture. Choose a picture with more room around it."
     },
     {
       "kind": "out_not_empty",
@@ -51,7 +51,7 @@
     },
     {
       "kind": "picture",
-      "text": "This photo cannot be used. Choose another."
+      "text": "This picture cannot be used. Choose another."
     },
     {
       "kind": "runtime",
@@ -103,7 +103,7 @@
     },
     {
       "kind": "picture_size",
-      "text": "The image service needs a photo whose sides are a multiple of 16 pixels. Choose another photo."
+      "text": "The image service needs a picture whose sides are a multiple of 16 pixels. Choose another picture."
     }
   ],
   "unknownFailure": {
@@ -117,7 +117,7 @@
     },
     {
       "stage": "source",
-      "label": "Reading the photo"
+      "label": "Reading the picture"
     },
     {
       "stage": "frame",

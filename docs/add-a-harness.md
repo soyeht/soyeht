@@ -89,18 +89,28 @@ its entry count are checked.
 
 1. Add the entry to `agents` in the snapshot: `id` (must start with `registry.`), `name`,
    `version`, `support`, `command`, `args`, and optionally `environment`, `userDirectories` (folders
-   under the home directory that show a local install) and `localCommands` (program names
-   that show a local install).
+   under the home directory that show a local install, and are searched when the launch `PATH`
+   lacks them) and `localCommands` (program names that show a local install). A harness whose
+   terminal sign-in method gives arguments for a subcommand of the program (`--login` for
+   `agy acp`) adds `terminalAuthPrefix`, the subcommand (`["acp"]`), so the sign-in terminal runs
+   `agy acp --login` (ADR 0192, contract 04 section 7).
    `support` is `experimental` until the harness has been run against the real program by
    `scripts/e2e_real_harnesses.py`; `harness.list` offers only `supported` entries (ADR 0143).
-   Making it `supported` also adds its row to `harnesses` in `x-readiness`.
+   Making it `supported` also adds its row to `harnesses` in `x-readiness` (the install commands
+   of the checklist and of the empty picker) and its row to the terminal harness table
+   (`engine/soyeht-engine/src/terminal_foreground/harnesses.rs`); a test holds the three equal.
+   An entry that is the program itself (`cursor-agent acp`, `opencode acp`, `agy acp`) needs no
+   package and no `localCommands`: it counts as installed when its command resolves.
 2. A package-runner entry must pin its package: `npx` with `--yes` and `name@version`, or
    `uvx` with `name==version`, never `latest`. Any other command is a single program name.
 3. Update the constants at the top of `registry.rs`: `BUILTIN_AGENT_COUNT`, `SNAPSHOT_DIGEST`
    (the SHA-256 of the snapshot file) and, when you move to a newer upstream registry, the
    snapshot's `sourceVersion` and `sourceSha256` together with `SOURCE_DIGEST` and the version
    literal that `builtin_entries` compares. A hand-added entry that does not come from a reviewed
-   upstream version must say so in the pull request.
+   upstream version must say so in the pull request. Nothing refreshes the snapshot: an upstream
+   entry that is a binary distribution is edited here into the program and its arguments, as
+   `cursor`, `opencode` and `antigravity-acp` are (ADR 0192), and a move to a newer registry keeps
+   those three.
 4. Extend `embedded_catalogue_is_pinned_complete_and_contains_required_agents` in `registry.rs`
    with your id, and any test that names the harness.
 5. A catalogue entry is launchable, not necessarily installed: a runner-backed entry counts as
@@ -135,6 +145,12 @@ one place.
   (`uv run python contracts/generate.py`); both clients pick it up through
   `UsageProvider::for_harness` and `UsageProvider(harnessId:)`. A harness no rule matches has no
   ring.
+- **The mark.** The glyph in the picker, the tab and the rail is the provider's: the same rule
+  picks it. A provider needs the enum value (`UsageProvider` in `contracts/protocol.json`), a 192
+  pixel black-on-transparent PNG in `apps/shared/Sources/SoyehtClient/Resources/ProviderIcons.xcassets`
+  from Lobe Icons (MIT; name it in `Licenses/Provider-Icons-NOTICE.txt`), and a row in the
+  desktop client's `LOGOS` (`assets.rs`). A provider with a mark and no meter has an empty chain in
+  `soyeht-usage` and no entry in the planner (ADR 0192).
 - **Terminal hook labels.** Session-scoped hooks for experiment ground truth exist for one
   harness (`engine/soyeht-engine/src/agents/hooks.rs`, `terminal_harness.rs`). A second one
   adds its own settings builder there and its id to the check in `TerminalHarnessSession::prepare`.
