@@ -29,13 +29,21 @@
     },
     {
       "id": "registry.antigravity-acp",
-      "name": "Google Antigravity",
-      "version": "1.1.1",
-      "support": "experimental",
-      "command": "agy_acp_server.par",
-      "args": [],
+      "name": "Antigravity",
+      "version": "1.5.31",
+      "support": "supported",
+      "command": "agy",
+      "args": [
+        "acp"
+      ],
       "environment": [],
-      "userDirectories": []
+      "userDirectories": [
+        ".local/bin",
+        "AppData/Local/agy/bin"
+      ],
+      "terminalAuthPrefix": [
+        "acp"
+      ]
     },
     {
       "id": "registry.auggie",

@@ -128,6 +128,7 @@ impl Core {
                 "Usage refresh is limited per provider",
                 retry_after_sec,
             )),
+            Err(ManualRefusal::NoMeter) => Err(errors::invalid("That provider has no usage meter")),
         }
     }
 

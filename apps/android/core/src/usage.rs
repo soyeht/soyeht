@@ -41,6 +41,7 @@ pub(crate) fn icon_key(provider: &UsageProvider) -> &'static str {
         UsageProvider::Codex => "codex",
         UsageProvider::Cursor => "cursor",
         UsageProvider::Opencode => "opencode",
+        UsageProvider::Antigravity => "antigravity",
     }
 }
 

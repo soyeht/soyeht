@@ -141,6 +141,7 @@ fn the_catalogue_names_the_package_of_a_runner_adapter_and_whether_it_is_locked(
     // Not a package runner: nothing to download.
     assert_eq!(package("registry.cursor"), None);
     assert_eq!(package("registry.opencode"), None);
+    assert_eq!(package("registry.antigravity-acp"), None);
     // A custom entry runs as its author wrote it, whatever its command.
     let mut custom = entries
         .iter()
