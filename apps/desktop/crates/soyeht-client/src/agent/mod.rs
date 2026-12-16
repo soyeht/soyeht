@@ -166,9 +166,10 @@ impl AgentView {
         (&self.messages[hidden..], hidden)
     }
 
-    /// What the header's ticker says, newest first and one entry after the other: the plan step in
-    /// progress with the latest tool call, the tool calls before it, then the session's title.
-    pub fn ticker(&self, title: Option<&str>) -> Option<String> {
+    /// What the header's ticker says, newest first: the plan step in progress with the latest tool
+    /// call, the tool calls before it, then the session's title. An entry that an earlier one
+    /// already says is left out, so the same file read twice is told once.
+    pub fn ticker(&self, title: Option<&str>) -> Vec<String> {
         let tools: Vec<&ToolCall> = self.tools().collect();
         let mut items = Vec::new();
         let mut now = Vec::new();
@@ -195,7 +196,7 @@ impl AgentView {
                 ));
             }
         }
-        now.extend(tools.first().map(|tool| describe(tool)));
+        now.extend(tools.first().map(|tool| action::describe(tool)));
         let current = !now.is_empty();
         if current {
             items.push(now.join(" \u{b7} "));
@@ -205,11 +206,17 @@ impl AgentView {
                 .iter()
                 .skip(usize::from(current))
                 .take(CAPS_TICKER_HISTORY)
-                .map(|tool| describe(tool)),
+                .map(|tool| action::describe(tool)),
         );
         let title = title.map(str::trim).filter(|title| !title.is_empty());
         items.extend(title.map(str::to_owned));
-        (!items.is_empty()).then(|| items.join(TICKER_SEPARATOR))
+        let mut told: Vec<String> = Vec::new();
+        for item in items {
+            if !told.contains(&item) {
+                told.push(item);
+            }
+        }
+        told
     }
 
     /// The messages since the person's last prompt. An earlier turn's tool calls and plan say
@@ -312,16 +319,6 @@ fn supersedes(incoming: &TranscriptMessage, known: &TranscriptMessage) -> bool {
         (Some(new), Some(old), _, _) => progress(&new.status) >= progress(&old.status),
         (_, _, Some(new), Some(old)) => new.bytes.len() >= old.bytes.len(),
         _ => incoming.text.len() >= known.text.len(),
-    }
-}
-
-fn describe(tool: &ToolCall) -> String {
-    match tool.status {
-        ToolStatus::Pending => format!("Waiting: {}", tool.title),
-        ToolStatus::InProgress => format!("Running {}", tool.title),
-        ToolStatus::Completed => format!("Done: {}", tool.title),
-        ToolStatus::Failed => format!("Failed: {}", tool.title),
-        ToolStatus::Unknown => tool.title.clone(),
     }
 }
 
@@ -534,6 +531,22 @@ pub enum Action {
     Stop { enabled: bool },
 }
 
+/// A model as its chip names it: without the provider that lists it ("OpenCode/Big Pickle" is "Big
+/// Pickle"). Only a first part that is one word, up to a slash with something after it, is a
+/// provider (`contracts/vectors/pane-header.json`, `modelLabel`).
+pub fn model_label(name: &str) -> &str {
+    match name.split_once('/') {
+        Some((provider, model))
+            if !provider.is_empty()
+                && !provider.contains(char::is_whitespace)
+                && !model.trim().is_empty() =>
+        {
+            model.trim()
+        }
+        _ => name,
+    }
+}
+
 /// The composer's control row, built from the pane's session: harness, model, effort,
 /// permission mode, the context ring, and the send button.
 #[derive(Debug, Clone, PartialEq)]
@@ -605,6 +618,7 @@ pub fn status_word(state: &PaneState, needs_authentication: bool, has_session: b
     state.as_str().replace('_', " ")
 }
 
+pub mod action;
 pub mod disclosure;
 mod held;
 pub mod window;

@@ -2,6 +2,7 @@
 
 use super::{
     api::parameters,
+    dispatch_checks::preflight,
     events, looping, next_version, poll_once,
     worktree::{self, PreparedWorktree, WorktreePort},
 };
@@ -83,17 +84,12 @@ impl Core {
         }
         let actor = self.task_actor(connection)?;
         require_dispatch_role(&actor)?;
-        self.require_person_for_full_access(
-            &actor.role,
-            [params.preset.permission_mode.as_deref()],
-        )?;
         let current = super::api::task(&self.store, &params.workspace_id, &params.task_id)?;
-        ensure_dependencies_closed(self, &current)?;
-        let mut preset = self.resolve_new_preset(&params.preset)?;
-        let ceiling = self.cap_preset_mode(&actor, &mut preset)?;
-        // The mode the executor takes from its dispatcher is full access only if the
-        // dispatcher is in full access, which is a person's decision to give, not an agent's.
-        self.require_person_for_full_access(&actor.role, [preset.permission_mode.as_deref()])?;
+        let (preset, ceiling) = preflight(self, &actor, &current, &params.preset)?;
+        // The chief's call counts once it passed every check that needs no process.
+        if let (Role::Chief, Some(chief)) = (&actor.role, actor.pane_id.as_deref()) {
+            crate::agents::chief_panes::admit(self, chief, &params.workspace_id)?;
+        }
         let pane_id = Uuid::new_v4().to_string();
         let actor_name = self.actor_name(&actor)?;
         let result = self.reserve_selected(
@@ -190,19 +186,6 @@ impl Core {
             actor,
             ceiling,
         } = executor;
-        if current.owner_pane_id.is_some() {
-            return Err(errors::task_has_owner("Task is unavailable for dispatch"));
-        }
-        if current.blocking.is_some() {
-            return Err(errors::transition_refused(
-                "Blocked task cannot be dispatched",
-            ));
-        }
-        if !matches!(current.state, TaskState::Todo | TaskState::InReview) {
-            return Err(errors::transition_refused(
-                "Task state cannot be dispatched",
-            ));
-        }
         let workspace = current.workspace_id.clone();
         let task_id = current.task_id.clone();
         let prior_state = current.state.clone();
@@ -410,16 +393,6 @@ fn require_dispatch_role(actor: &Actor) -> Result<()> {
     }
 }
 
-fn ensure_dependencies_closed(core: &Core, task: &Task) -> Result<()> {
-    for dependency in &task.dependencies {
-        let dependency = super::api::task(&core.store, &task.workspace_id, dependency)?;
-        if dependency.state != TaskState::Completed {
-            return Err(errors::dependency_open("Task has an open dependency"));
-        }
-    }
-    Ok(())
-}
-
 fn validate_next_caller(core: &Core, actor: &Actor, params: &TaskNextParams) -> Result<String> {
     if actor.role != Role::Agent || actor.pane_id.as_deref() != Some(&params.pane_id) {
         return Err(errors::forbidden_role(
@@ -471,7 +444,7 @@ fn reserved_checkpoint(pane: &str, task: &str) -> DispatchCheckpoint {
     }
 }
 
-fn required_harness(preset: &TaskExecutor) -> Result<&str> {
+pub(super) fn required_harness(preset: &TaskExecutor) -> Result<&str> {
     preset
         .harness
         .as_deref()

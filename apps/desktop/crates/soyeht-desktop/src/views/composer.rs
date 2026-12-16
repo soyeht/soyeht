@@ -21,7 +21,7 @@ use gpui::{
     div, prelude::FluentBuilder, px, rgb,
 };
 use soyeht_client::{
-    agent::{Action, Controls, Menu as ConfigMenu},
+    agent::{Action, Controls, Menu as ConfigMenu, model_label},
     attachments::Chip,
     harness_picker,
     switch::{self, Phase},
@@ -146,16 +146,31 @@ impl Workbench {
 
         let mut chips: Vec<AnyElement> = Vec::new();
         chips.push(self.harness_chip(pane, connected, palette, cx));
-        let model_or_effort = controls.model.is_some() || controls.effort.is_some();
-        if model_or_effort {
-            chips.push(separator(palette));
+        if let Some(menu) = &controls.model {
+            // The model is named without the provider that lists it: "Big Pickle", not
+            // "OpenCode/Big Pickle".
+            let label = model_label(menu.label()).to_owned();
+            chips.push(self.config_chip(&pane_id, (menu, &label), None, enabled, palette, cx));
         }
-        for menu in [&controls.model, &controls.effort].into_iter().flatten() {
-            chips.push(self.config_chip(&pane_id, menu, None, enabled, palette, cx));
+        if let Some(menu) = &controls.effort {
+            chips.push(self.config_chip(
+                &pane_id,
+                (menu, menu.label()),
+                None,
+                enabled,
+                palette,
+                cx,
+            ));
         }
         if let Some(menu) = &controls.permission {
-            chips.push(separator(palette));
-            chips.push(self.config_chip(&pane_id, menu, Some(Icon::Shield), enabled, palette, cx));
+            chips.push(self.config_chip(
+                &pane_id,
+                (menu, menu.label()),
+                Some(Icon::Shield),
+                enabled,
+                palette,
+                cx,
+            ));
         }
 
         let notice_for = |button: &'static str| Menu::Notice {
@@ -331,7 +346,7 @@ impl Workbench {
     fn config_chip(
         &mut self,
         pane_id: &str,
-        menu: &ConfigMenu,
+        (menu, label): (&ConfigMenu, &str),
         leading: Option<Icon>,
         enabled: bool,
         palette: &'static Palette,
@@ -363,7 +378,7 @@ impl Workbench {
         );
         ControlChip {
             key: id("config-chip", &format!("{pane_id}-{}", menu.config_id)),
-            label: menu.label(),
+            label,
             emphasized: false,
             leading: leading.map(|glyph| {
                 icon(glyph, composer::SHIELD_SIZE, palette.secondary).into_any_element()
@@ -428,6 +443,8 @@ pub(super) fn round_frame(
     row()
         .id(id("composer", name))
         .size(px(composer::CONTROL_HEIGHT))
+        // Round whatever the row around it has room for.
+        .flex_none()
         .justify_center()
         .rounded_full()
         .cursor_pointer()
@@ -601,15 +618,6 @@ pub fn minimum_pane_width() -> f32 {
     // The composer card sits inside the pane's body with its own margin and padding.
     let card = 4.0 * pane_interior::CARD_PADDING;
     row + card + 2.0 * pane_layout::PANE_CARD_INSET
-}
-
-fn separator(palette: &Palette) -> AnyElement {
-    div()
-        .flex_none()
-        .text_size(px(pane_interior::CAPTION_POINT_SIZE))
-        .text_color(rgb(palette.secondary))
-        .child("\u{b7}")
-        .into_any_element()
 }
 
 /// The context ring and its percentage; empty until the harness reports its context use.

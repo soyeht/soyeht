@@ -341,6 +341,20 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_chosen_before_the_default_changed_is_kept() {
+        let milk = LocalPreferences {
+            theme: Some("neoMilk".into()),
+            ..LocalPreferences::default()
+        };
+        assert_eq!(saved_theme(&milk), ThemeName::NeoMilk);
+        assert_ne!(saved_theme(&milk), ThemeName::DEFAULT);
+        assert_eq!(
+            saved_theme(&LocalPreferences::default()),
+            ThemeName::NeoSunriseGold
+        );
+    }
+
+    #[test]
     fn a_theme_this_build_does_not_know_falls_back_to_the_default() {
         let removed = LocalPreferences {
             theme: Some("neoRemovedYesterday".into()),

@@ -11,7 +11,7 @@ pub(crate) mod opencode;
 
 use crate::{
     Activity, ReadHints, Window,
-    host::{CookieJar, CookieRead, FileRead, Host, HttpResult, Platform, SecretRead},
+    host::{CookieJar, CookieRead, FileRead, Host, HttpResult, Platform, Secret, SecretRead},
 };
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde_json::Value;
@@ -34,8 +34,11 @@ pub enum Trigger {
 pub(crate) struct ReadContext {
     pub now_sec: u64,
     pub hints: ReadHints,
-    keychain: Arc<Mutex<Vec<(String, SecretRead)>>>,
+    keychain: Arc<Mutex<Vec<(KeychainItem, SecretRead)>>>,
 }
+
+/// A keychain item: its service and, when the reader names one, its account.
+type KeychainItem = (String, Option<String>);
 
 impl ReadContext {
     pub(crate) fn new(now_sec: u64, hints: ReadHints) -> Self {
@@ -48,14 +51,43 @@ impl ReadContext {
 
     /// A keychain item, asked for at most once per refresh: every ask can show the person a
     /// consent prompt, and two sources of one refresh may need the same item.
-    pub(crate) fn keychain_password(&self, host: &dyn Host, service: &str) -> SecretRead {
+    pub(crate) fn keychain_password(
+        &self,
+        host: &dyn Host,
+        service: &str,
+        account: Option<&str>,
+    ) -> SecretRead {
+        let key = (service.to_owned(), account.map(str::to_owned));
         let mut asked = self.keychain.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, read)) = asked.iter().find(|(name, _)| name == service) {
+        if let Some((_, read)) = asked.iter().find(|(item, _)| *item == key) {
             return read.clone();
         }
-        let read = host.keychain_password(service, None);
-        asked.push((service.to_owned(), read.clone()));
+        let read = host.keychain_password(service, account);
+        asked.push((key, read.clone()));
         read
+    }
+
+    /// A login's file first and then, on macOS, its keychain item, read by `from_item`. A file
+    /// that answers never asks the keychain, so an item another program owns cannot prompt at
+    /// every refresh while the file works; a missing item keeps the file's failure.
+    pub(crate) fn file_then_keychain<T>(
+        &self,
+        host: &dyn Host,
+        from_file: Result<T, Failure>,
+        item: (&str, Option<&str>),
+        from_item: impl FnOnce(Secret) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        match from_file {
+            Ok(value) => Ok(value),
+            Err(file_failure) if host.platform() == Platform::MacOs => {
+                match self.keychain_password(host, item.0, item.1) {
+                    SecretRead::Found(secret) => from_item(secret),
+                    SecretRead::Denied => Err(Failure::NoAccess),
+                    SecretRead::Missing | SecretRead::Unsupported => Err(file_failure),
+                }
+            }
+            Err(failure) => Err(failure),
+        }
     }
 }
 
@@ -156,6 +188,8 @@ pub(crate) fn chain(provider: &UsageProvider) -> Vec<Box<dyn Source>> {
         UsageProvider::Codex => codex::chain(),
         UsageProvider::Cursor => cursor::chain(),
         UsageProvider::Opencode => opencode::chain(),
+        // A mark and no meter yet (ADR 0192); the planner does not list it.
+        UsageProvider::Antigravity => Vec::new(),
     }
 }
 

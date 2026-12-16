@@ -62,7 +62,7 @@ fn a_tool_update_carries_the_call_and_completes_with_it() {
     assert!(message.complete);
     let mut view = AgentView::default();
     view.merge(message).unwrap();
-    assert_eq!(view.ticker(None).as_deref(), Some("Done: ls"));
+    assert_eq!(view.ticker(None), ["\u{2713} Ran ls"]);
 }
 
 #[test]
@@ -75,16 +75,16 @@ fn a_tool_status_this_build_does_not_know_is_under_way_and_keeps_its_title() {
         .unwrap()
     };
     for (status, reached, text) in [
-        ("pending", 0, "Waiting: ls"),
+        ("pending", 0, "Waiting: Running ls"),
         ("in_progress", 1, "Running ls"),
-        ("completed", 2, "Done: ls"),
-        ("failed", 2, "Failed: ls"),
+        ("completed", 2, "\u{2713} Ran ls"),
+        ("failed", 2, "\u{2715} Running ls failed"),
         // A value a later engine adds: under way, with nothing claimed about it.
         ("paused", 1, "ls"),
     ] {
         let call = tool(status);
         assert_eq!(progress(&call.status), reached);
-        assert_eq!(describe(&call), text);
+        assert_eq!(action::describe(&call), text);
     }
     assert_eq!(tool("paused").status, ToolStatus::Unknown);
 }

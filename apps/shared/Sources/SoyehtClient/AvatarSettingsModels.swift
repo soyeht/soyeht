@@ -11,7 +11,7 @@ struct AvatarModelsSection: View {
   var body: some View {
     AvatarSettingsGroup(title: "On-device models", style: style) {
       Text(AvatarSettingsText.modelsIntro)
-        .font(style.captionFont).foregroundStyle(style.muted)
+        .font(style.captionFont).foregroundStyle(style.secondary)
       ForEach(model.modelEntries) { entry in
         AvatarModelRow(entry: entry, style: style)
       }
@@ -54,7 +54,7 @@ struct AvatarCloudSection: View {
 
   var body: some View {
     AvatarSettingsGroup(title: "Cloud providers", style: style) {
-      Text(AvatarSettingsText.cloudIntro).font(style.captionFont).foregroundStyle(style.muted)
+      Text(AvatarSettingsText.cloudIntro).font(style.captionFont).foregroundStyle(style.secondary)
         .onAppear { store.refreshKeys() }
       ForEach(store.configurations) { configuration in
         AvatarCloudRow(configuration: configuration, store: store, style: style)
@@ -91,7 +91,7 @@ struct AvatarCloudRow: View {
       Text(configuration.name).font(style.bodyFont).foregroundStyle(style.ink)
       Text("\(configuration.offers) through \(configuration.host)")
         .font(style.captionFont).foregroundStyle(style.secondary)
-      Text(keyNote).font(style.captionFont).foregroundStyle(style.muted)
+      Text(keyNote).font(style.captionFont).foregroundStyle(style.secondary)
       if let problem = configuration.problem {
         Text(problem).font(style.captionFont).foregroundStyle(style.danger)
       }
@@ -125,7 +125,7 @@ struct AvatarCloudRow: View {
         if let problem = line.problem {
           Text("\(line.what): \(problem)").font(style.captionFont).foregroundStyle(style.danger)
         } else {
-          Text("\(line.what) works.").font(style.captionFont).foregroundStyle(style.muted)
+          Text("\(line.what) works.").font(style.captionFont).foregroundStyle(style.secondary)
         }
       }
     }
@@ -146,7 +146,8 @@ struct AvatarCloudForm: View {
       field("Name", $form.name, "avatar-cloud-name")
       field(
         "Address, for example https://api.example.com/v1", $form.address, "avatar-cloud-address")
-      Text(AvatarSettingsText.addressStored).font(style.captionFont).foregroundStyle(style.muted)
+      Text(AvatarSettingsText.addressStored).font(style.captionFont).foregroundStyle(
+        style.secondary)
       field("Model that hears (leave empty if none)", $form.hearingModel, "avatar-cloud-hearing")
       field("Model that speaks (leave empty if none)", $form.speechModel, "avatar-cloud-speech")
       field("Voices, separated by commas", $form.voices, "avatar-cloud-voices")
@@ -157,7 +158,7 @@ struct AvatarCloudForm: View {
         AvatarTextField(
           text: $form.key, label: "API key", style: style, identifier: "avatar-cloud-key",
           secret: true)
-        Text(AvatarSettingsText.keyStays).font(style.captionFont).foregroundStyle(style.muted)
+        Text(AvatarSettingsText.keyStays).font(style.captionFont).foregroundStyle(style.secondary)
       }
       if let failure { Text(failure).font(style.captionFont).foregroundStyle(style.danger) }
       HStack(spacing: PaneInteriorMetrics.rowSpacing) {

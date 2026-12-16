@@ -16,7 +16,7 @@ import com.soyeht.next.android.theme.LocalRoles
 fun SoyehtApp(model: AppModel) {
     val roles = LocalRoles.current
     val column = LocalMetrics.current.readingColumn
-    Box(Modifier.fillMaxSize().background(roles.canvas).safeDrawingPadding()) {
+    Box(Modifier.fillMaxSize().background(roles.window).safeDrawingPadding()) {
         BackHandler(enabled = model.scanning) { model.stopScanning() }
         BackHandler(enabled = model.paired && !model.scanning && model.phoneWorkspaceId != null) { model.enterWorkspace(null) }
         when {

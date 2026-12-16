@@ -18,6 +18,13 @@ class DesignTokensTest {
     private fun argb(hex: String) = 0xFF000000L or hex.removePrefix("#").toLong(16)
 
     @Test
+    fun theSeededDefaultIsTheOneTheFileNames() {
+        val name = tokens.getString("defaultPalette")
+        assertEquals("sunriseGold", name)
+        assertEquals(Palettes.all.single { it.first == name }.second, Palettes.seededDefault)
+    }
+
+    @Test
     fun everyPaletteOfTheFileIsHereWithItsRoles() {
         val palettes = tokens.getJSONObject("palettes")
         // The order is the file's and `generate.py --check` holds it; a JSON object here has none.
@@ -27,6 +34,9 @@ class DesignTokensTest {
             assertEquals(argb(source.getString("ink")), palette.ink)
             assertEquals(argb(source.getString("accent")), palette.accent)
             assertEquals(argb(source.getString("well")), palette.well)
+            // `window` and `track` are derived by the generator (`DERIVED_ROLES`), never spelled per palette.
+            assertEquals(argb(source.getString("well")), palette.window)
+            assertEquals(argb(source.getString("shadowLight")), palette.track)
             assertEquals(16, palette.ansi.size)
             assertEquals(source.getString("displayName"), palette.displayName)
         }
