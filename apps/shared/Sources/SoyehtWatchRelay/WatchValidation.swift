@@ -118,7 +118,7 @@ extension WatchMessage {
       speech.timings.map {
         $0.count <= ClientPolicy.watchTimingsMax
           && $0.allSatisfy {
-            (1...ClientPolicy.watchCodecChars).contains($0.kind.utf8.count) && $0.ms >= 0
+            (1...ClientPolicy.watchTimingKindChars).contains($0.kind.utf8.count) && $0.ms >= 0
           }
       } ?? true, "timings")
   }

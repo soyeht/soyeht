@@ -8,7 +8,7 @@ engine and no network once the face models are installed.
 
 ```
 soyeht avatar models status                the ONNX Runtime and the two face models, and whether each is installed
-soyeht avatar models install               download the ones that are not, each checked by SHA-256 (the runtime's
+soyeht avatar models install [--progress-file FILE]   download the ones that are not, each checked by SHA-256 (the runtime's
                                            wheel is 22.5 MB on a Mac, 27.8 MB on Linux x86_64, 23.2 MB on Linux
                                            arm64, 16.7 MB on Windows x64 and 16.0 MB on Windows arm64; the two
                                            models add 5.3 MB)
@@ -117,8 +117,10 @@ with `model_download`; a mirror under the project's control is a follow-up for t
 
 ## How good is it
 
-Judged on the lab's avatar A (rebuilt from the lab's own frames) and the spike's three photo-like
-faces (rebuilt from their accepted frames), 1024 by 1024 pixels, release build:
+Judged on the lab's avatar A, the Sábio (a hand-drawn illustration, rebuilt from the lab's own frames), and the
+spike's three photo-like faces (rebuilt from their accepted frames), 1024 by 1024 pixels, release build. The
+Sábio is the style of the avatars the product ships (ADR 0166, decision of 2026-12-15); the photo-like faces
+are an earlier experiment that is kept as a test of the build, not as a goal:
 
 | Check | Result |
 | --- | --- |
@@ -129,24 +131,45 @@ faces (rebuilt from their accepted frames), 1024 by 1024 pixels, release build:
 | Frames shifted by (3.4, -2.3) px with a tone drift and noise, put back by the compositing | shift found 3.40, -2.30 (within 0.02 px); the package differs from the clean one by 0.4 to 0.7 gray levels in the mouth box |
 | Warp regions of avatar A from its landmarks against the lab's hand-set constants | pivot within 8 px, jaw 3 px, cheek 5 px, head radii 5 % larger |
 | Mouth model of avatar A against the lab's own mouth mesh | same triangulation and vertex order; lips and inner mouth within 1 px on average at rest, the skin's far ring within 4.5 px (the lab set its boundary by hand) |
-| Time | 3.2 to 4.7 s for a face in a release build, with the runtime and the models loaded (under a second of it); a debug build takes about 35 s |
+| Time | 3.2 to 4.7 s for a face in a release build, with the runtime and the models loaded (under a second of it) |
 
-What this does not prove: faces the three spike faces do not look like (glasses, a beard, a head
-turned, a hand), a frame set from a real image model that was not already composited (the compositing
-was proved on shifted and noisy copies of good frames, not on a model's actual redrawing), the look on a
-phone or on Windows and Linux, and the owner's look test of the photo-like faces (the spike's open
-question, ADR 0166 section 6).
+What this does not prove: faces the three spike faces do not look like (a beard, a head turned, a hand), a
+frame set from a real image model that was not already composited (the compositing was proved on shifted and
+noisy copies of good frames, not on a model's actual redrawing), and the look on a phone or on Windows and
+Linux. The Sábio has glasses and builds, so glasses are proved on a drawing.
+
+### A drawn face (the Sábio)
+
+The build reads a drawn face as it reads any other: the two networks find the face, its 478 points and its
+lips on a hand-drawn illustration without a setting. Measured on 2026-12-15 on the lab's Sábio (a woman with
+round glasses and a cardigan, soft painted background; `rest.png` and the lab's eight mouth frames, its blink
+and its seven eye frames, each 1024 by 1024), with `soyeht avatar build --source rest.png --frames DIR --out
+DIR` in a scratch data folder, a dev build of the program (its crate is optimised in the dev profile):
+
+- the build was accepted at the first try, in 5.6 s, with no `no_face`, `face_too_small`, `face_too_large`,
+  `face_near_edge` or `lips_outside`; the 16 frames moved by 0.0 pixels (the lab composited them) and
+  differed from the picture in 7,900 to 18,200 pixels each;
+- `soyeht avatar check` on a Sábio frame says `face.found: true`;
+- the outer lip contour the build derived from `rest.png` matches the lab's own landmarks of the Sábio
+  (`tests/data/lab_avatar_landmarks.json`, the numbers the lab's landmark model gave) within 1.2 pixels on
+  average and 2.4 at most, over its 20 points;
+- the face is about 300 pixels wide in the 1024 and the lips about 120: well inside the 40 to 270 pixel
+  range of the lips that builds.
+
+What this does not prove: a frame set that an image model redrew from a drawing (`lips_outside` is the failure
+that a model's wide mouths cause, `docs/avatar-image-catalogue.md`), which needs a run on the GPU host, and
+the other presets, which are not drawn yet.
 
 ## The engine's side (part 2)
 
 `avatar.build`, `avatar.package.read`, `Avatar.build` and the event `avatar.build.progress`
 (`docs/contracts/19-avatar.md` section 7). The engine does not link the ONNX runtime: it starts the
-`soyeht` program that is next to it, with `--data-dir`, `--progress-file` and the avatar's own folder, through
+`soyeht-avatar-build` program that is next to it, with `--data-dir`, `--progress-file` and the avatar's own folder, through
 the bounded runner (`soyeht_process::run`, a deadline of ten minutes), as a background job on a thread of
 its own, so the Core lock is held for two changes of state and never while the program runs. A crash of
 the runtime ends the program and fails the build with a kind. While the program runs a thread of the job
-reads its progress file every 250 ms and has each new step published under the lock as a
+reads its progress file (a file of its own for each build, read as a regular file of a small size, never through a link) every 100 ms and has each new step published under the lock as a
 `avatar.build.progress` event (`Posts` of `offload.rs`). The program's report (the package hash and every
 file with its size and SHA-256) is checked by reading every file back before the package replaces the
 one before. A test replaces the program with `Hooks::avatar_builder` (a stand-in that makes a package of
-two files); `CliBuilder` itself is tested against a shell script that plays `soyeht avatar build`.
+two files); `CliBuilder` is tested against a shell script that plays `soyeht-avatar-build build`, and the real program is run once with the engine's own argument list (`soyeht_avatar::build_arguments`) so that a renamed flag fails a test. `avatar.package.read` opens the file without following a link and reads only the range asked (at most one attachment payload), not the whole file; that read of one range still happens under the Core lock.

@@ -2,7 +2,7 @@
 //! through a link and never by waiting on a pipe.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use soyeht_platform::fs::read_regular_under;
+use soyeht_platform::fs::{read_regular_range_under, read_regular_under};
 use std::{fs, io, path::Path};
 
 fn folder(name: &str) -> std::path::PathBuf {
@@ -32,6 +32,31 @@ fn a_regular_file_is_read_whole_and_one_over_the_limit_is_not() {
     assert_eq!(
         kind(read_regular_under(&root, Path::new("file.txt"), 4)),
         Some(io::ErrorKind::InvalidData)
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_range_of_a_regular_file_is_read_with_its_size_and_the_rest_is_not() {
+    let root = folder("range");
+    let range = |offset, length, limit| {
+        read_regular_range_under(&root, Path::new("file.txt"), offset, length, limit)
+    };
+    assert_eq!(range(1, 3, 100).unwrap(), (5, b"ell".to_vec()));
+    // A range that runs past the end is cut at it, and one that starts there is empty.
+    assert_eq!(range(3, 100, 100).unwrap(), (5, b"lo".to_vec()));
+    assert_eq!(range(5, 10, 100).unwrap(), (5, Vec::new()));
+    assert_eq!(range(0, 0, 100).unwrap(), (5, Vec::new()));
+    // A file over the limit is refused, whatever the range.
+    assert_eq!(
+        range(0, 1, 4).err().map(|error| error.kind()),
+        Some(io::ErrorKind::InvalidData)
+    );
+    assert_eq!(
+        read_regular_range_under(&root, Path::new("../file.txt"), 0, 1, 100)
+            .err()
+            .map(|error| error.kind()),
+        Some(io::ErrorKind::InvalidInput)
     );
     fs::remove_dir_all(&root).unwrap();
 }

@@ -1,6 +1,6 @@
 //! Worktree process boundary and the first prompt of a dispatch.
 
-use super::feedback::bounded;
+use super::clip::{DESCRIPTION_BYTES, FIELD_BYTES, clipped};
 use crate::errors::{self, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -386,10 +386,6 @@ pub(crate) fn task_branch(task: &str) -> String {
     format!("task/{}", task.to_ascii_lowercase())
 }
 
-/// The room the first prompt gives to one line or field written by a person or an agent, as a
-/// share of the prompt limit, so the fixed frame stays far below it.
-const FIELD_BYTES: usize = limits::PROMPT_BYTES / 16;
-const DESCRIPTION_BYTES: usize = limits::PROMPT_BYTES / 4;
 const SUBITEMS_BYTES: usize = limits::PROMPT_BYTES / 8;
 /// The comments a first prompt lists at most; the caller loads one more to learn that there
 /// are older ones.
@@ -397,8 +393,7 @@ pub(crate) const PROMPT_COMMENTS: usize = 200;
 const COMMENT_BYTES: usize = limits::PROMPT_BYTES / 32;
 /// Kept free after the comments for the line that counts the ones left out.
 const OMISSION_RESERVE: usize = 64;
-const TRUNCATED: &str = "... [truncated]";
-const INSTRUCTIONS: &str = "Create subitems before starting. Comment at each milestone. Request review when done. If blocked, state the blocking kind.";
+const INSTRUCTIONS: &str = "Create subitems before starting. Comment at each milestone. When the work is done and every subitem is closed, call task_request_review and then task_complete with your summary and declarations: the review closes only after both, and the task completes when the reviewer agrees. If it comes back to you, address each line and request review again. If blocked, state the blocking kind.";
 
 /// The first prompt of a dispatched task, never longer than `limits::PROMPT_BYTES`. The frame
 /// (title, must-not-change, how to verify, worktree, instructions) comes first and whole; the
@@ -455,15 +450,6 @@ pub(crate) fn first_prompt(
     ))
 }
 
-/// `text` cut on a character boundary to at most `limit` bytes, ending in a marker when cut.
-fn clipped(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.into();
-    }
-    let kept = bounded(text, limit.saturating_sub(TRUNCATED.len()));
-    format!("{kept}{TRUNCATED}")
-}
-
 /// The comments (newest first, as given) that fit in `room` bytes, each cut to its share, then
 /// the count of those left out.
 fn comments_section(comments: &[Comment], room: usize) -> String {
@@ -514,7 +500,7 @@ mod hardening_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::clip::TRUNCATED, *};
     use serde_json::json;
 
     fn comment(n: usize, text: String) -> Comment {
@@ -549,6 +535,20 @@ mod tests {
             pane_id: Some("pane-1".into()),
         };
         first_prompt(&request, &checkpoint).unwrap()
+    }
+
+    #[test]
+    fn the_instructions_name_both_calls_that_close_a_review() {
+        let text = prompt_for(
+            &crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress),
+            &[],
+        );
+        for call in ["task_request_review", "task_complete"] {
+            assert!(
+                text.ends_with(INSTRUCTIONS) && INSTRUCTIONS.contains(call),
+                "{call}"
+            );
+        }
     }
 
     #[test]

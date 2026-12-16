@@ -2,6 +2,8 @@ import Foundation
 
 @testable import SoyehtClient
 
+@testable import SoyehtTheme
+
 /// The checks the palette tests make on the generated palettes: their shape, and the contrast of
 /// the roles that sit on each other. They are test-only because nothing in the apps needs them.
 extension SoyehtThemePalette {

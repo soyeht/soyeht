@@ -8,7 +8,7 @@
 //! developer unless the program that loads it says it may take one (ADR 0120), and no other
 //! program should hold that exception.
 //!
-//! `[--data-dir DIR] models status | models install | build --source PNG --frames DIR --out DIR
+//! `[--data-dir DIR] models status | models install [--progress-file FILE] | build --source PNG --frames DIR --out DIR
 //! [--progress true] | face --image PNG`; it answers with JSON, or fails with one line of JSON on
 //! standard error that carries the stable `kind` of a failed build.
 
@@ -19,7 +19,7 @@ use soyeht_cli::{Error, Result, flags::invalid};
 use soyeht_protocol::{data_directory::resolve, profile::SELECTION_ENV};
 use std::path::PathBuf;
 
-const USAGE: &str = "[--data-dir DIR] models status | models install | \
+const USAGE: &str = "[--data-dir DIR] models status | models install [--progress-file FILE] | \
 build --source PNG --frames DIR --out DIR [--progress true] | face --image PNG";
 
 fn run() -> Result<Value> {

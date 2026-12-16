@@ -17,18 +17,11 @@ use crate::supervisor_handle::Supervisor;
 use crate::{
     core::Core,
     errors::{self, Result},
-    ports::StorePort,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use soyeht_acp::{
-    Message,
-    config::Options,
-    continuation::{self, Fields, Message as ContinuationMessage, Role as ContinuationRole},
-    rpc::decode,
-    session,
-};
+use soyeht_acp::{Message, config::Options, rpc::decode, session};
 use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{
     ConfigValue, PaneHarnessSwitchParams, PaneState, StateSource, TranscriptKind, TranscriptRole,
@@ -43,6 +36,36 @@ mod commit;
 #[cfg(test)]
 mod tests;
 
+/// The `reason` of the queue events a switch publishes: the person's own choice holds the queue
+/// while the new session starts, and the end of the switch gives it back.
+const HARNESS_SWITCH_REASON: &str = "harness_switch";
+
+/// The queue event a switch publishes: both events share one params type, so one place builds it.
+fn queue_event(name: &str, pane: &str, paused: bool) -> (String, Value) {
+    (
+        name.into(),
+        json!({"paneId":pane,"paused":paused,"reason":HARNESS_SWITCH_REASON}),
+    )
+}
+
+/// What a switch tells the clients about the queue when it ends (done or failed), and the queue
+/// it leaves in `state`. The switch paused the queue and told the clients, so it tells them again
+/// unless the person's own interruption held it before the switch and still holds something. A
+/// queue is never left paused with nothing in it once no switch is in progress: nothing would say
+/// so, and the next message the person sends would wait for ever.
+fn queue_released(
+    pane: &str,
+    checkpoint: &HarnessSwitchCheckpoint,
+    state: &mut State,
+) -> Vec<(String, Value)> {
+    let held_by_the_person = checkpoint.previous_queue_paused && !state.queue.is_empty();
+    state.queue_paused = held_by_the_person;
+    (!held_by_the_person)
+        .then(|| queue_event(event::PANE_QUEUE_RESUMED, pane, false))
+        .into_iter()
+        .collect()
+}
+
 /// How long a switch waits for the candidate to become ready (`harnessSwitchTimeoutSec`) before
 /// it is abandoned and the original session is restored. Until then the pane is locked: it
 /// accepts no prompt, configuration change or close, and the switch cannot be cancelled
@@ -50,8 +73,6 @@ mod tests;
 /// is not the wait the engine gives an open, which has no deadline and only turns to `no_signal`
 /// after `noSignalSec`.
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(limits::HARNESS_SWITCH_TIMEOUT_SEC as u64);
-const CONTINUATION_TEMPLATE: &str =
-    include_str!("../../../../docs/contracts/prompts/harness-switch.en.md");
 
 pub(crate) struct HarnessSwitchRuntime {
     params: PaneHarnessSwitchParams,
@@ -154,10 +175,9 @@ impl Core {
         };
         if !state.queue_paused {
             state.queue_paused = true;
-            changes.events.push((
-                event::PANE_QUEUE_PAUSED.into(),
-                json!({"paneId":pane,"paused":true,"reason":"harness_switch"}),
-            ));
+            changes
+                .events
+                .push(queue_event(event::PANE_QUEUE_PAUSED, pane, true));
         }
         if state.active.is_some() {
             super::methods::cancel(
@@ -419,7 +439,9 @@ impl Core {
                 forget = Some(SignInChange::forget(&candidate.state.launch.id));
             }
         }
-        let reason = bounded_reason(&error.to_string());
+        let reason =
+            soyeht_protocol::text::bounded(&error.to_string(), super::failures::REASON_BYTES)
+                .to_owned();
         self.restore_failed_switch(pane, &reason, forget)
     }
 
@@ -632,14 +654,6 @@ fn candidate_rpc_error(error: soyeht_acp::RpcError) -> errors::Error {
     if soyeht_acp::rpc::is_auth_required(&error) {
         errors::harness_unavailable("The selected harness requires sign-in")
     } else {
-        errors::harness_unavailable(error.message)
+        errors::adapter_failure(&error)
     }
-}
-
-fn bounded_reason(reason: &str) -> String {
-    let mut end = reason.len().min(512);
-    while !reason.is_char_boundary(end) {
-        end -= 1;
-    }
-    reason[..end].to_owned()
 }

@@ -80,4 +80,52 @@ if [ "${1:-}" = soyeht ]; then
     exec "$programs/soyeht" "$@"
 fi
 
+# The window links the system's sound library (ALSA: the voice, ADR 0174), and a program whose
+# library is missing does not start at all. An AppImage opened from a menu has no terminal to say
+# so, so this says it, with the package to install, before the program is asked to start.
+missing_sound_library() {
+    command -v ldd >/dev/null 2>&1 || return 1
+    LC_ALL=C ldd "$programs/soyeht-desktop" 2>/dev/null | grep -q 'libasound\.so\.2 => not found'
+}
+
+# The file that says which distribution this is, read for its `ID` and `ID_LIKE` lines (not run: a file
+# in that format is data, and its quoting is undone here).
+os_release=/etc/os-release
+
+# The command that installs the sound library on the distribution the machine says it is (or is
+# like); any other gets the name of the library.
+sound_library_hint() {
+    ids=
+    if [ -r "$os_release" ]; then
+        ids=$(sed -n -e 's/^ID=//p' -e 's/^ID_LIKE=//p' "$os_release" 2>/dev/null | tr -d "\"'" | tr '\n' ' ')
+    fi
+    case " $ids " in
+        *" debian "* | *" ubuntu "*)
+            echo "sudo apt install libasound2t64   (the package is libasound2 on Ubuntu 22.04 and Debian 12)" ;;
+        *" fedora "* | *" rhel "* | *" centos "*) echo "sudo dnf install alsa-lib" ;;
+        *" arch "*) echo "sudo pacman -S alsa-lib" ;;
+        *" suse "* | *" opensuse "*) echo "sudo zypper install libasound2" ;;
+        *) echo "install the ALSA library (libasound.so.2) with your package manager" ;;
+    esac
+}
+
+# Said on the terminal, and in a dialog when the session has a screen and a tool to draw one.
+say_and_stop() {
+    printf '%s\n' "$1" >&2
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        if command -v zenity >/dev/null 2>&1; then
+            zenity --error --title=Soyeht --no-markup --text="$1" 2>/dev/null || true
+        elif command -v kdialog >/dev/null 2>&1; then
+            kdialog --title Soyeht --error "$1" 2>/dev/null || true
+        elif command -v notify-send >/dev/null 2>&1; then
+            notify-send Soyeht "$1" 2>/dev/null || true
+        fi
+    fi
+    exit 1
+}
+
+if missing_sound_library; then
+    say_and_stop "Soyeht needs the system's sound library, which this computer does not have. To install it: $(sound_library_hint)"
+fi
+
 exec "$programs/soyeht-desktop" "$@"

@@ -18,7 +18,7 @@
 
 # Outputs of contracts/generate.py: collapsed in review diffs. Regenerate them, never edit them.
 apps/desktop/crates/soyeht-desktop/src/theme/generated.rs linguist-generated=true
-apps/shared/Sources/SoyehtClient/Generated.swift linguist-generated=true
+apps/shared/Sources/SoyehtTheme/Generated.swift linguist-generated=true
 contracts/swift/Sources/ProtocolVectors/Dispatch.swift linguist-generated=true
 contracts/swift/Sources/SoyehtProtocol/ClientPolicy.swift linguist-generated=true
 contracts/swift/Sources/SoyehtProtocol/Generated.swift linguist-generated=true

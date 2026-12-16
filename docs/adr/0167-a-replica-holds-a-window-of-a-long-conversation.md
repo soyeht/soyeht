@@ -62,7 +62,8 @@ not looking at.
 - **Payload is dropped on ingest.** A tool call keeps its title, kind, status and locations, which the
   views and the ticker read. `content`, `rawInput` and `rawOutput` are dropped when a message is merged,
   from an update or from a page, on every client. No view and no copy action reads them (Swift
-  `AgentConversationCards`, the desktop `tool_row`, the Android item).
+  `AgentConversationCards`, the Android item). The Windows and Linux client keeps one thing of `content`: the lines
+  the diffs in it added and removed, two numbers, for the "+3 -0" of a tool call's row in the transcript.
 - **When the rule runs**: after every merge that adds or places a message, after a page, and when a pane
   stops being shown. The Swift conversation view reports that it is shown or not (`isVisible`, mounted or
   not), and where the person was (`AgentTranscriptScroll.place`). The Windows and Linux client takes a pane

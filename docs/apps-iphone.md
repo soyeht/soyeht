@@ -1,6 +1,6 @@
 # iPhone and iPad app in the Dev profile
 
-One iOS app runs on iPhone and iPad (`TARGETED_DEVICE_FAMILY = 1,2`).
+One iOS app runs on iPhone and iPad (`TARGETED_DEVICE_FAMILY = 1,2`). It carries the Apple Watch app inside it (see "Apple Watch" below).
 
 Simulator build, matching CI. The generic simulator destination builds the
 binary both devices share, and the script fails if the built app stops
@@ -9,6 +9,12 @@ declaring the iPad family or its four orientations:
 ```sh
 bash scripts/check_ios.sh
 ```
+
+The iPhone app embeds the watch app (contract 21), so building it needs the watchOS platform of the Xcode's
+own version (Xcode > Settings > Components, or `xcodebuild -downloadPlatform watchOS`, about 4 GB); without it Xcode
+refuses the scheme with "watchOS must be installed". The script also checks that the watch app is inside the phone's
+app and a companion of it, and `scripts/check_watchos.sh` builds the watch app itself for the watch simulator and both
+device slices and checks that its icon was compiled.
 
 To run in Simulator with Keychain access, use local signing:
 
@@ -53,6 +59,9 @@ uv run python scripts/package_ios.py --verify-only <file.ipa>    # check a file 
 It needs a distribution certificate in the keychain and an App Store profile for the identifier,
 both made in the developer account and never kept here. The profile is named in
 `apps/ios/ExportOptions.plist` (`Soyeht Next iOS App Store`); `SOYEHT_IOS_PROFILE` names another.
+The watch app inside the app (contract 21, `<identifier>.watchkitapp`) has an App Store profile of its own
+(`Soyeht Next iOS Watch App Store`; `SOYEHT_IOS_WATCH_PROFILE` names another), and the check of the `.ipa`
+reads the watch app too: its identifier, its companion, its signature, its entitlements and its profile.
 The team and the identity are added to a copy of that file from the environment; neither is written
 in the repository. The result is `dist/ios/soyeht-<version>-ios-aarch64.ipa` with its `.sha256`, and
 the app's debug symbols in `dist/ios/symbols/` (keep them with the release). The `.ipa` is not part of
@@ -88,7 +97,7 @@ The app declares the answers the store asks for in the repository:
 
 - `ITSAppUsesNonExemptEncryption` is `false` in `apps/ios/Info.plist`. The app encrypts no content
   of its own. The wire to the Mac is `ws://` over the tailnet, which Tailscale encrypts; the app
-  uses the system's TLS only for the `https` downloads of the optional dictation models, and
+  uses the system's TLS only for the `https` downloads of the optional models (dictation, voices and turn-taking), and
   CryptoKit only to authenticate the device and the Mac: Ed25519 signatures, SHA-256 hashes and an
   HMAC in the pairing challenge. None of it protects the confidentiality of data.
 - `apps/ios/Resources/PrivacyInfo.xcprivacy` says the app does not track and collects no data. It
@@ -218,3 +227,21 @@ on the Mac ends access at the engine and closes existing connections.
 Without a compatible camera, the same link can be pasted or opened in the app.
 The QR expires in ten minutes and only one approval consumes the code.
 Never put the link, token or private key in a report or issue.
+
+## Avatar and voice
+
+A workspace's menu in the sidebar has "Avatar…", which opens the avatar sheet; an avatar pane has the
+microphone ("Talk by voice") and speaker ("Read replies aloud") buttons next to the agent's conversation.
+The microphone and speech-recognition prompts appear on the first tap of a microphone, and the text of both
+strings is in `apps/ios/Info.plist`. What each part does, the models and what leaves the device are in
+[avatar.md](avatar.md) and [PRIVACY.md](../PRIVACY.md); the store text is in [app-store.md](app-store.md).
+
+## Apple Watch
+
+The watch app (`apps/ios/Sources/Watch`, target `SoyehtWatch`, ADR 0176, contract 21) is a dependent app:
+`apps/ios/WatchInfo.plist` makes it a companion of the phone's identifier (`<identifier>.watchkitapp`) and says
+it does not run without it. It is embedded in the phone app and reads and sends only through
+WatchConnectivity, so it has no credential, no network code and no microphone permission. It needs
+watchOS 11 or later. `scripts/check_ios.sh` and `scripts/check_watchos.sh` build it. The store build signs
+it with its own profile (see "Store build").
+

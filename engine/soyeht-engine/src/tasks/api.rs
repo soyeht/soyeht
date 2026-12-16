@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use soyeht_protocol::{
     Actor, Comment, Role, Subitem, SubitemState, Task, TaskCommentParams, TaskCommentsParams,
     TaskCommentsResult, TaskCreateParams, TaskCreateResult, TaskDispatchParams, TaskDispatchResult,
-    TaskExecutor, TaskListParams, TaskListResult, TaskShowParams, TaskSubitemAddParams,
-    TaskSubitemDoneParams, TaskUpdateParams, method,
+    TaskListParams, TaskListResult, TaskShowParams, TaskSubitemAddParams, TaskSubitemDoneParams,
+    TaskUpdateParams, method,
 };
 use soyeht_store::database::Error as StoreError;
 use uuid::Uuid;
@@ -269,6 +269,23 @@ impl Core {
             &template.task_id,
             &template.dependencies,
         )?;
+        // A repeat by its key replays the first answer and counts nothing again (contract 23): the
+        // checks below are for a call that is new.
+        let repeated = self
+            .repeated_mutation(connection, method::TASK_CREATE, raw)?
+            .is_some();
+        if should_dispatch && !repeated {
+            // Nothing is stored for a call the dispatch would refuse (contract 03, R24).
+            super::dispatch_checks::preflight(
+                self,
+                &actor,
+                &template,
+                &super::dispatch_checks::dispatch_preset(&template),
+            )?;
+            if let (Role::Chief, Some(chief)) = (&actor.role, actor.pane_id.as_deref()) {
+                crate::agents::chief_panes::require_room(self, chief, &params.workspace_id)?;
+            }
+        }
         let workspace = params.workspace_id.clone();
         let mutation = self.mutate(connection, method::TASK_CREATE, raw, move |change| {
             let mut created = template;
@@ -293,13 +310,7 @@ impl Core {
     ) -> Result<Outcome> {
         let created: TaskCreateResult = serde_json::from_value(result)
             .map_err(|_| errors::internal("Stored task creation result is invalid"))?;
-        let preset = created.task.executor.clone().unwrap_or(TaskExecutor {
-            workspace_default: true,
-            harness: None,
-            model: None,
-            effort: None,
-            permission_mode: None,
-        });
+        let preset = super::dispatch_checks::dispatch_preset(&created.task);
         let key = URL_SAFE_NO_PAD.encode(crate::auth::token_hash(create_key));
         let request = TaskDispatchParams {
             workspace_id: created.task.workspace_id,
@@ -331,6 +342,15 @@ impl Core {
         let current = task(&self.store, &params.workspace_id, &params.task_id)?;
         self.authorize_task_read(&actor, &current)?;
         self.authorize_executor(&actor, &current, raw)?;
+        // What a task must not change and how it is verified are what the executor's work is
+        // judged by: the executor does not write its own.
+        if actor.role == Role::Agent
+            && (params.how_to_verify.is_some() || params.must_not_change.is_some())
+        {
+            return Err(errors::forbidden_role(
+                "An executor cannot change how its task is verified or what it must not change",
+            ));
+        }
         if let Some(dependencies) = &params.dependencies {
             validate_dependencies(
                 &self.store,

@@ -2,6 +2,8 @@
 
 mod api;
 pub(crate) mod blocking;
+pub(crate) mod clip;
+mod dispatch_checks;
 pub(crate) mod dispatching;
 pub mod drift;
 mod events;
@@ -10,6 +12,7 @@ mod lifecycle;
 pub(crate) mod looping;
 mod mode_cap;
 mod movement;
+pub(crate) mod notices;
 mod phrase;
 pub mod ports;
 mod review;

@@ -267,7 +267,7 @@ pub fn save_attention(
 ) -> Result<()> {
     let tx = change.connection();
     let raw = serde_json::to_string(item)?;
-    if raw.len() > 4096 || item.message.len() > 1024 {
+    if raw.len() > 4096 || item.message.len() > soyeht_protocol::limits::ATTENTION_MESSAGE_BYTES {
         return Err(Error::AttentionItemTooLarge);
     }
     let belongs: bool = tx.query_row(

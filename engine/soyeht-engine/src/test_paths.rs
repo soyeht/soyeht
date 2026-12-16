@@ -9,6 +9,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// A folder of its own under the system's temporary folder, named for `purpose` and removed when the
+/// value is dropped.
+#[cfg(test)]
+pub(crate) fn scratch_folder(purpose: &str) -> Folder {
+    let path = std::env::temp_dir().join(format!("soyeht-{purpose}-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&path)
+        .unwrap_or_else(|error| panic!("cannot make {}: {error}", path.display()));
+    Folder::new(path)
+}
+
 /// [`soyeht_platform::testing::rooted`] as text.
 pub(crate) fn rooted_text(path: &str) -> String {
     soyeht_platform::testing::rooted(path)

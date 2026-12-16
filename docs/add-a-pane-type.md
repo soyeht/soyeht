@@ -49,7 +49,7 @@ In `contracts/protocol.json`:
    each new method and event. The Rust, Swift and TypeScript tests all read it.
 6. Run `uv run python contracts/generate.py`, and commit the generated files with the source
    (`engine/soyeht-protocol/src/generated.rs`, `contracts/swift/...`,
-   `contracts/typescript/src/...`, `apps/shared/Sources/SoyehtClient/Generated.swift`).
+   `contracts/typescript/src/...`, `apps/shared/Sources/SoyehtTheme/Generated.swift`).
    Use `method::*`, `event::*` and `limits::*` in Rust, and `RequestMethod`, `EventName` and
    `ProtocolLimits` in Swift. `scripts/check_wire_names.py` fails on a hand-typed name.
 
@@ -152,6 +152,15 @@ interior is flat. `scripts/check_mac_view_colors.py`, `check_pane_interior.py` a
   A mode the desktop does not draw yet shows the notice from `mode_notice` in `views/pane.rs`,
   which is the honest first step: ship the engine and the Mac, then the desktop view, and
   say so in the contract. Logic that both clients share is a vector both pass.
+
+A pane draws inside its slot: the grid tells every pane shell the size of the card the layout
+gave it (`paneSlot`), and the shell takes that size and clips its content to it (ADR 0190). That
+contains a pane whose body asks for more than its floor; it does not make the floor right. Put
+the body in a shared view when you can and add a case to `PaneContentFloorTests` that lays it
+out at the floor of its kind (`PaneLayoutFloorFormula`) in each state that changes its height and
+checks that the controls a person must reach (the send button, the buttons of a request) are
+whole inside the pane. A view that is Mac-only has no such test, so say which states you
+measured by hand.
 
 ## 8. Check it
 

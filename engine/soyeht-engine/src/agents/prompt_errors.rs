@@ -176,16 +176,9 @@ fn observed_model_refusal(code: i32, reason: &str) -> bool {
 }
 
 fn bounded_refusal_reason(reason: &str) -> Option<String> {
-    if reason.is_empty() {
-        return None;
-    }
-    let mut end = reason
-        .len()
-        .min(soyeht_protocol::limits::MODEL_REFUSAL_REASON_BYTES);
-    while !reason.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    let reason = reason.get(..end)?.trim_end();
+    let reason =
+        soyeht_protocol::text::bounded(reason, soyeht_protocol::limits::MODEL_REFUSAL_REASON_BYTES)
+            .trim_end();
     (!reason.is_empty()).then(|| reason.to_owned())
 }
 

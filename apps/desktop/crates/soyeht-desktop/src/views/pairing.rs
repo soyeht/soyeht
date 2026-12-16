@@ -176,7 +176,10 @@ fn entry_row(
     let (name, note, status, button) = match entry {
         Entry::Waiting(request) => (
             request.device_name.clone(),
-            request.comparison.clone().unwrap_or_default(),
+            copy::with_kind(
+                request.kind.as_ref(),
+                request.comparison.clone().unwrap_or_default(),
+            ),
             (copy::WAITING_FOR_APPROVAL, palette.warning()),
             Some(deny_button(cx, palette, request, "deny-waiting")),
         ),
@@ -201,6 +204,7 @@ fn entry_row(
                 Some(added) => format!("{added} \u{b7} {}", compact(&device.fingerprint)),
                 None => compact(&device.fingerprint),
             };
+            let note = copy::with_kind(device.kind.as_ref(), note);
             (device.name.clone(), note, status, revoke)
         }
     };
@@ -535,12 +539,12 @@ fn request_card(
             .text_size(px(type_scale::HEADING))
             .child(SharedString::from(code.clone()))
     });
-    let mut card = well_card(palette)
-        .child(
-            chrome_text(FontWeight::BOLD, type_scale::SUBHEADING)
-                .child(copy::allow_question(&request.device_name)),
-        )
-        .children(code);
+    let mut card =
+        well_card(palette)
+            .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(
+                copy::allow_question(&request.device_name, request.kind.as_ref()),
+            ))
+            .children(code);
     if request.comparison.is_none() {
         card = card.child(warning(palette, copy::NO_COMPARISON));
     }
@@ -559,6 +563,7 @@ fn request_card(
     if request.comparison.is_some() {
         card = card.child(caption(palette).child(copy::COMPARE));
     }
+    card = card.child(caption(palette).child(copy::FULL_CONTROL));
     if asks_code {
         let field = wb.pairing_ui.code_field(&id, palette, cx);
         field.update(cx, |field, _| field.style(palette, copy::CODE_PLACEHOLDER));

@@ -18,7 +18,7 @@ use std::{io::Read as _, path::Path, time::Duration};
 /// file sends it from another address).
 const DOWNLOAD_BASE_SECONDS: u64 = 120;
 const DOWNLOAD_BYTES_PER_SECOND: u64 = 256 << 10;
-const REDIRECTS: u32 = 5;
+pub const REDIRECTS: u32 = 5;
 
 /// Why a file did not install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

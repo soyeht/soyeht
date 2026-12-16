@@ -75,7 +75,7 @@ The package is arm64 only, and the script asserts it with `lipo -archs`. The rea
   paths to test, on machines the project has none of.
 - No Intel Mac is available to test on, and macOS 26 is the last release that runs on one.
 - The engine programs would need the `x86_64-apple-darwin` target, a second release build of
-  every crate (thin LTO with one codegen unit is the slowest build of the project) and `lipo`.
+  every crate (fat LTO with one codegen unit is the slowest build of the project) and `lipo`.
 
 If the owner wants Intel back, the Rust side is a second `--target` and a `lipo -create`; the
 Swift side is `ARCHS="arm64 x86_64"` once the dictation package allows it. I did not build
@@ -87,7 +87,8 @@ A `.dmg` is what a person expects ("drag to Applications"), it can be signed, no
 **stapled itself** (a zip cannot carry a ticket), and it keeps the app's extended attributes and
 links exactly. The app inside is notarized and stapled first, so the ticket also travels with the
 app when it is copied out and the Mac is offline. The image is made with `hdiutil create
--srcfolder` in the LZMA format (`ULMO`, read since macOS 10.15; the app needs 15) and no Finder
+-srcfolder` in the LZMA format (`ULMO`, read since macOS 10.15; the app needs 15) on an HFS+ volume (an
+APFS one is 3.7% larger for the same app) and no Finder
 script: it has the app and a link to `/Applications` and no custom layout, which would need a
 GUI session. A zip may still be right for the update check (ADR 0122);
 this ADR does not decide that.
@@ -318,6 +319,11 @@ check's job (ADR 0122), because stopping the supervisor ends the person's termin
   (a missing entitlement for a code path I did not find) cannot be excluded. The dictation engine
   that downloads a model is the one to try first.
 - **Login Items attribution** and the privacy prompts of the programs a launch agent starts.
+  One part is now known (ADR 0114, amendment of 2026-12-15): the engine a launch agent starts is
+  checked by macOS privacy as itself, with no app responsible for it, and other apps' data
+  (`kTCCServiceSystemPolicyAppDataDetailed`, browsers included) is refused with no prompt. A
+  program in this bundle that the agent starts is expected to be in the same position, so the
+  engine reads no other app's data to work.
 
 ### Manual check for the owner (needs a Mac that is not this one, or a spare account)
 

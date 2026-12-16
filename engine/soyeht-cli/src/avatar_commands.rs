@@ -34,7 +34,7 @@ avatar frame --provider ID --frame FRAME --source PNG --out PNG [--endpoint URL]
 [--seed N] [--extra TEXT] [--timeout SECONDS] | \
 avatar check --frame FRAME --source PNG --image PNG [--region X,Y,WIDTH,HEIGHT] | \
 avatar key set PROVIDER [--endpoint URL] | avatar key clear PROVIDER [--endpoint URL] | \
-avatar models status | avatar models install | \
+avatar models status | avatar models install [--progress-file FILE] | \
 avatar build --source PNG --frames DIR --out DIR [--progress true]";
 
 pub fn execute(directory: PathBuf, args: &[String]) -> Result<Value> {

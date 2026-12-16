@@ -28,6 +28,8 @@ public enum ClientPolicy {
     public static let bridgeStartSeconds: Double = 20.0
     public static let bridgeGreetingMs = 45000
     public static let bridgeGreetingSeconds: Double = 45.0
+    public static let machineProbeMs = 3000
+    public static let machineProbeSeconds: Double = 3.0
     public static let webReadSettlePollMs = 80
     public static let webReadSettlePollSeconds: Double = 0.08
     public static let webReadDeadlineShare: Double = 0.8
@@ -47,6 +49,7 @@ public enum ClientPolicy {
     public static let capsWebLinks = 128
     public static let capsModelPages = 32
     public static let capsTickerHistory = 3
+    public static let capsInboxSummaryChars = 120
     public static let capsHeldMessages = 300
     public static let capsOffscreenMessages = 50
     public static let capsFollowedReadTries = 3
@@ -54,8 +57,10 @@ public enum ClientPolicy {
     public static let capsIncomingQueueBytes = 33554432
     public static let capsRequestWindows = 2
     public static let capsRequestsInFlight = 2
+    public static let capsRequestsQueued = 128
     public static let capsServiceReportBytes = 65536
     public static let capsBridgePreambleBytes = 65536
+    public static let capsBridgeStderrBytes = 16384
     public static let pageSizeQueue: UInt32 = 64
     public static let pageSizeHarnesses: UInt32 = 64
     public static let pageSizeModels: UInt32 = 64
@@ -128,6 +133,30 @@ public enum ClientPolicy {
     public static let projectTrustRestrict = "Keep restricted"
     public static let projectTrustRestrictedNote = "This folder is restricted: language servers run with code execution off, or do not start."
     public static let projectTrustFailed = "Soyeht could not save this choice."
+    public static let projectTrustStateTrusted = "Trusted"
+    public static let projectTrustStateRestricted = "Restricted"
+    public static let projectTrustTrustedNote = "This folder is trusted: language servers may run its build files."
+    public static let projectTrustChipHelp = "Click to review whether this folder is trusted."
+    public static let permissionChipHelp = "Permission mode: how much the agent may do without asking. Click to change it."
+    public static let permissionFullAccessNote = "Full access: the agent runs every action without asking."
+    public static let privacyTitle = "Privacy"
+    public static let privacyNoTelemetry = "Soyeht sends no telemetry. It has no account, no analytics and no advertising."
+    public static let privacyLocal = "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too."
+    public static let privacyListening = "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet."
+    public static let privacyNetworkHeading = "What uses the network"
+    public static let privacyNetworkUpdates = "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences."
+    public static let privacyNetworkModels = "Models: voice, dictation and avatar face models are downloaded only after you ask for them, with an Install button or, for the face models, soyeht avatar models install."
+    public static let privacyNetworkUsage = "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead."
+    public static let privacyNetworkAdapters = "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button."
+    public static let privacyNetworkSpeech = "Apple speech: on the Mac, iPhone and iPad, dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers."
+    public static let privacyNetworkSpeechDesktop = "Voice: on Windows and Linux, what you say is turned into words on this computer by the Whisper model you installed, or by a cloud provider you add yourself. Dictation is not available there."
+    public static let privacyNetworkAgents = "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it."
+    public static let privacyNetworkProviders = "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in."
+    public static let privacyNetworkWeb = "Web panes load the pages you open."
+    public static let privacyCrashes = "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue."
+    public static let privacyLicence = "Soyeht is open source under the Apache License 2.0."
+    public static let privacyPlatforms = "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht."
+    public static let privacyPolicyPointer = "The full policy is PRIVACY.md in github.com/soyeht/soyeht."
     public static let updateSoyeht = "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one."
     public static let pairingCodeTitle = "Type this code on your computer"
     public static let pairingCodeInstruction = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:"
@@ -140,6 +169,8 @@ public enum ClientPolicy {
     public static let machineNotRegisteredCommand = "soyeht service install"
     public static let machineNotStarted = "Soyeht's engine did not start on this machine."
     public static let machineRefused = "Soyeht's engine on this machine refused the connection."
+    public static let machineFailed = "Soyeht on this machine could not open the connection."
+    public static let machineSshUnusable = "SSH on this computer could not start: its configuration has an error, or the program is missing."
     public static let machineVersion = "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both."
     public static let machineUnreachable = "This machine cannot be reached. Soyeht keeps trying."
     public static let machineNotSoyeht = "This machine answered with something that is not Soyeht."
@@ -148,6 +179,7 @@ public enum ClientPolicy {
     public static let machineSameEngine = "This is the same Soyeht as another machine in your list."
     public static let machineLingerWarning = "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:"
     public static let machineLingerCommand = "sudo loginctl enable-linger \"$USER\""
+    public static let machineLingerCommandFor = "sudo loginctl enable-linger --"
     public static let machineRevoked = "This computer's access to this machine was revoked there. Pair again to use it."
     public static let machineNotPairedEngine = "The engine that answered is not the one this computer paired with. Soyeht keeps trying."
     public static let machineNoTailnet = "Tailscale is not connected on this computer."
@@ -156,6 +188,10 @@ public enum ClientPolicy {
     public static let machineLocalAddress = "This address is on that machine, not on this computer."
     public static let machineRemoveStillListed = "This computer stays in that machine's list of devices until it is revoked there."
     public static let machineRemoveWaitsADay = "After you remove it, this computer cannot pair with that machine again for 24 hours."
+    public static let deviceKindPhone = "phone"
+    public static let deviceKindTablet = "tablet"
+    public static let deviceKindComputer = "computer"
+    public static let pairingFullControl = "This device will be able to do everything you can do at this computer."
     public static let clientNameMac = "mac"
     public static let clientNameMacDev = "mac-dev"
     public static let clientNameIphone = "iphone"
@@ -173,6 +209,13 @@ public enum ClientPolicy {
     public static let usageWindowWeeklyKeyword = "week"
     public static let crashReportsFolder = "crashes"
     public static let crashReportsIncomingPrefix = "incoming-"
+    public static let responseAttachmentsTransfers = 4
+    public static let responseAttachmentsBytes = 4194304
+    public static let responseAttachmentsAgeMs = 30000
+    public static let responseAttachmentsAgeSeconds: Double = 30.0
+    public static let packageFetchAttempts = 4
+    public static let packageFetchRetryBaseMs = 2000
+    public static let packageFetchRetryBaseSeconds: Double = 2.0
     public static let editorPrefetchLines = 160
     public static let editorPageLeadDivisor = 4
     public static let editorTabWidth = 4
@@ -249,6 +292,7 @@ public enum ClientPolicy {
     public static let watchSessionChars = 64
     public static let watchCodecsMax = 8
     public static let watchCodecChars = 16
+    public static let watchTimingKindChars = 16
     public static let watchMessageBytes = 49152
     public static let watchSpeechChunkBytes = 32768
     public static let watchSpeechBytes = 786432
@@ -277,11 +321,18 @@ public enum ClientPolicy {
     public static let watchFaceFilesMax = 65
     public static let watchFaceBytes = 9437184
     public static let watchFacePathBytes = 96
+    public static let watchFaceMaxSide = 256
+    public static let watchFaceIdleMs = 66
+    public static let watchFaceIdleSeconds: Double = 0.066
+    public static let watchFaceSpeakingMs = 33
+    public static let watchFaceSpeakingSeconds: Double = 0.033
+    public static let watchFaceHeightShare: Double = 0.6
     public static let remoteSshConnectSeconds = 10
     public static let remoteSshAliveSeconds = 15
     public static let remoteSshAliveMisses = 4
     public static let remoteBridgeGreeting = "soyeht-connect 1"
     public static let remoteBridgeCommand = "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+    public static let permissionFullAccessKind = "full_access"
 
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
@@ -315,6 +366,60 @@ extension PaneState {
         case .recovering: .secondary
         case .dead: .muted
         case .unknown: .muted
+        }
+    }
+}
+
+/// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the
+/// Mac, Control and Shift elsewhere.
+public enum PaneShortcut: String, Sendable, CaseIterable {
+    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane
+
+    /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
+    public var key: String {
+        switch self {
+        case .splitRight: "\\"
+        case .splitDown: "-"
+        case .focusLeft: "left"
+        case .focusRight: "right"
+        case .focusUp: "up"
+        case .focusDown: "down"
+        case .nextPane: "]"
+        case .previousPane: "["
+        case .newPane: "n"
+        case .closePane: "w"
+        }
+    }
+
+    /// The character the key types with Shift held (the key itself when Shift changes nothing).
+    public var typed: String {
+        switch self {
+        case .splitRight: "|"
+        case .splitDown: "_"
+        case .focusLeft: "left"
+        case .focusRight: "right"
+        case .focusUp: "up"
+        case .focusDown: "down"
+        case .nextPane: "}"
+        case .previousPane: "{"
+        case .newPane: "n"
+        case .closePane: "w"
+        }
+    }
+
+    /// The key as a menu names it: `|`, `-`, `Left`, `N`.
+    public var label: String {
+        switch self {
+        case .splitRight: "|"
+        case .splitDown: "-"
+        case .focusLeft: "Left"
+        case .focusRight: "Right"
+        case .focusUp: "Up"
+        case .focusDown: "Down"
+        case .nextPane: "]"
+        case .previousPane: "["
+        case .newPane: "N"
+        case .closePane: "W"
         }
     }
 }
@@ -375,6 +480,7 @@ extension UsageProvider {
             case .codex: "Codex"
             case .cursor: "Cursor"
             case .opencode: "OpenCode"
+            case .antigravity: "Antigravity"
         }
     }
 
@@ -387,6 +493,7 @@ extension UsageProvider {
             ("codex", .codex),
             ("cursor", .cursor),
             ("opencode", .opencode),
+            ("antigravity", .antigravity),
         ]
         guard let rule = rules.first(where: { id.contains($0.0) }) else { return nil }
         self = rule.1

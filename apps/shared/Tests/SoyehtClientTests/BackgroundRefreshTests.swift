@@ -61,6 +61,18 @@ private let refused: @MainActor (RequestMethod) throws -> JsonValue = { _ in
   #expect(client.problem == nil)
 }
 
+@MainActor @Test func aReadTheFullLineRefusesRaisesNoAlertAndIsReadAgainWhenTheNextViewComes()
+  async
+{
+  let client = engine(Asked()) { _ in throw ClientFailure.requestLineFull("pane.queue.list") }
+  client.refreshAgentQueue("a")
+  client.refreshAgent("a")
+  await settle { client.quietFailures == 2 }
+  #expect(client.quietFailures == 2)
+  #expect(client.problem == nil, "a line that is full is the client's own, never a dialog")
+  #expect(client.agentPanes.isStale("a"), "the read that was refused is made again")
+}
+
 @MainActor @Test func aRefreshThatFindsTheConnectionLostRaisesNoAlert() async {
   let client = engine(Asked()) { _ in throw ClientFailure.disconnected }
   client.refreshAgentQueue("a")
@@ -159,7 +171,7 @@ private let refused: @MainActor (RequestMethod) throws -> JsonValue = { _ in
   }
   let queued = PaneQueuedEvent(
     eventId: "1", at: "2026-12-10T00:00:00Z", paneId: "a", n: 1, promptIds: ["p"], draft: false)
-  for _ in 0..<20 { try client.applyAgentEvent(.paneQueued, .encoded(queued)) }
+  for _ in 0..<2000 { try client.applyAgentEvent(.paneQueued, .encoded(queued)) }
   #expect(client.agentPanes.isStale("a"), "the pane waits to be read")
   #expect(queueReads == 0, "a pane no view shows does not read its queue at each event")
 
@@ -196,4 +208,68 @@ private let refused: @MainActor (RequestMethod) throws -> JsonValue = { _ in
   client.agentPaneShown(viewer, "a", true)
   await settle { !client.agentPanes.isStale("a") }
   #expect(!client.agentPanes.isStale("a"))
+}
+
+/// What an engine holds its answers on.
+@MainActor private final class Gate {
+  var held = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+  func pass() async {
+    guard held else { return }
+    await withCheckedContinuation { waiters.append($0) }
+  }
+  func release() {
+    held = false
+    for waiter in waiters { waiter.resume() }
+    waiters.removeAll()
+  }
+}
+
+@MainActor @Test func aFloodOfEventsForAShownPaneIsOneReadInFlightAndOneWaiting() async throws {
+  let gate = Gate()
+  var reads = 0
+  let client = engine(Asked()) { _ in throw ClientFailure.invalidFrame }
+  client.requestStub = { method, _ in
+    switch method {
+    case .paneQueueList:
+      reads += 1
+      await gate.pass()
+      return try .encoded(PaneQueueListResult(items: [], draft: false))
+    default: return try .encoded(PaneTranscriptResult(items: [], nextCursor: nil))
+    }
+  }
+  client.agentPaneShown(AgentPaneViewer(), "a", true)
+  await settle { client.readFlights.isIdle }
+  reads = 0
+  gate.held = true
+  let queued = PaneQueuedEvent(
+    eventId: "1", at: "2026-12-10T00:00:00Z", paneId: "a", n: 1, promptIds: ["p"], draft: false)
+  for _ in 0..<2000 { try client.applyAgentEvent(.paneQueued, .encoded(queued)) }
+  await settle { reads == 1 }
+  #expect(reads == 1, "one read is in flight and the 1999 other events wait behind it")
+  gate.release()
+  await settle { client.readFlights.isIdle }
+  #expect(reads == 2, "and they read once more, what the engine holds by then")
+  #expect(client.problem == nil)
+}
+
+@MainActor @Test func readFlightsKeepOnlyTheLatestWaitingLoadOfAKeyAndKeysDoNotWaitForEachOther()
+  async
+{
+  let flights = ReadFlights()
+  let gate = Gate()
+  gate.held = true
+  var log: [String] = []
+  flights.run("k") {
+    log.append("first")
+    await gate.pass()
+  }
+  flights.run("k") { log.append("second") }
+  flights.run("k") { log.append("third") }
+  flights.run("other") { log.append("other") }
+  await settle { log.count == 2 }
+  #expect(Set(log) == ["first", "other"])
+  gate.release()
+  await settle { flights.isIdle }
+  #expect(log.suffix(1) == ["third"] && log.count == 3, "the second was replaced by the third")
 }

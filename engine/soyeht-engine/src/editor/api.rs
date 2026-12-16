@@ -39,16 +39,23 @@ impl Core {
         self.open_editor(connection, method::FILE_OPEN, params, request, false)
     }
 
-    pub fn editor_pane_create(&mut self, connection: &str, params: &Value) -> Result<Value> {
+    /// The editor pane of `workspace` that `params` asks for, as the reply of `method`, the request
+    /// that made it.
+    pub fn editor_pane_create(
+        &mut self,
+        connection: &str,
+        (method, params): (&str, &Value),
+        workspace: &str,
+    ) -> Result<Value> {
         let request = FileOpenParams {
-            workspace_id: errors::param_str(params, "workspaceId")?.into(),
+            workspace_id: workspace.into(),
             path: errors::param_str(params, "path")?.into(),
             line: None,
             column: None,
             preview: None,
             idempotency_key: errors::param_str(params, "idempotencyKey")?.into(),
         };
-        self.open_editor(connection, method::PANE_CREATE, params, request, true)
+        self.open_editor(connection, method, params, request, true)
     }
 
     fn open_editor(

@@ -1,7 +1,7 @@
 //! What the replica asks its application to do.
 
 use crate::commands::Command;
-use soyeht_protocol::WorkspacePaneLayoutEnvelope;
+use soyeht_protocol::{Avatar, WorkspacePaneLayoutEnvelope};
 
 /// Work the application must do because the state changed.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +17,12 @@ pub enum Effect {
     LoadUsage,
     /// Fetch the avatar library and each workspace's avatar.
     LoadAvatars,
+    /// Bring the package of an avatar a workspace has to this device.
+    FetchAvatarPackage(Box<Avatar>),
+    /// Remove the packages of the avatars that are not in the library.
+    KeepAvatarPackages(Vec<String>),
+    /// The avatar was deleted: remove its package.
+    ForgetAvatarPackage(String),
     /// Fetch the agent harnesses the engine can start.
     LoadHarnesses,
     /// Fetch the skills again: they changed on the engine, or a pane that lists them arrived.
@@ -66,6 +72,11 @@ impl Effect {
             ],
             Self::LoadUsage => vec![Command::LoadUsage],
             Self::LoadAvatars => vec![Command::LoadAvatars],
+            Self::FetchAvatarPackage(avatar) => {
+                vec![Command::FetchAvatarPackage(avatar.clone())]
+            }
+            Self::KeepAvatarPackages(ids) => vec![Command::KeepAvatarPackages(ids.clone())],
+            Self::ForgetAvatarPackage(id) => vec![Command::ForgetAvatarPackage(id.clone())],
             Self::LoadHarnesses => vec![Command::LoadHarnesses { rescan: false }],
             Self::LoadSkills(workspace_id) => vec![Command::LoadSkills {
                 workspace_id: workspace_id.clone(),

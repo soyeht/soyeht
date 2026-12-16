@@ -24,7 +24,7 @@ pane queue ID [--cursor CURSOR] | pane queue-resume ID | pane queue-remove ID PR
 harness list [--cursor CURSOR] | model list HARNESS [--pane ID] [--cursor CURSOR]\n\
 device list\n\
 service install [--component engine|ptyd] [--programs DIR] | service uninstall|start|stop [--component engine|ptyd] | service status [--component engine|ptyd] [--programs DIR]\n\
-uninstall [--delete-data [--yes]] | diagnostics [--lines COUNT]\n\
+uninstall [--delete-data [--yes]] | diagnostics [--lines COUNT] | connect [--start]\n\
 crash-reports status | crash-reports acknowledge [NAME...] | crash-reports import FILE\n\
 service render --system macos|linux|windows --name NAME [--description TEXT] [--log PATH] [--after NAME] [--user ID] [--env KEY=VALUE]... -- PROGRAM [ARGUMENT]...\n\
 task create WORKSPACE TITLE --must-not-change TEXT [OPTIONS]\n\
@@ -43,7 +43,7 @@ file symbols FILE REVISION | file diff FILE REVISION | usage list | usage refres
 avatar providers | avatar frames | avatar key set PROVIDER | avatar key clear PROVIDER\n\
 avatar frame --provider ID --frame FRAME --source PNG --out PNG [--endpoint URL] [--model NAME] [--seed N] [--extra TEXT] [--timeout SECONDS]\n\
 avatar check --frame FRAME --source PNG --image PNG [--region X,Y,WIDTH,HEIGHT]\n\
-avatar models status | avatar models install\n\
+avatar models status | avatar models install [--progress-file FILE]\n\
 avatar build --source PNG --frames DIR --out DIR [--progress true]\n\
 Task create options: --description, --how-to-verify, --harness, --model, --effort,\n\
   --priority, --create-worktree true|false, --permission-mode, --dependencies WS-1,WS-2.\n\

@@ -55,11 +55,13 @@ indent), the pairs it closes (`editorPairs`) and the palette role of each syntax
 `design-tokens.json` is the single source for the design tokens: the nine
 palettes (colors per role, ANSI slots, agent plates), radii, spacing, type scale,
 elevations, layout metrics, composer metrics and font families. The generator emits
-`apps/shared/Sources/SoyehtClient/Generated.swift` (`TerminalColorTheme`, the palettes and `DesignTokens`)
+`apps/shared/Sources/SoyehtTheme/Generated.swift` (`TerminalColorTheme`, the palettes and `DesignTokens`)
 and `apps/desktop/crates/soyeht-desktop/src/theme/generated.rs` (`ThemeName`, the palettes and
-`f32` constants per section). Names are the JSON keys: `radius.compact` is
+`f32` constants per section). `defaultPalette` names the palette an unset theme preference gets (Swift
+`TerminalColorTheme.seededDefault`, Rust `ThemeName::DEFAULT`, Kotlin `Palettes.seededDefault`); it is a name, not a
+position, so the order and the display names of the themes do not depend on it. Names are the JSON keys: `radius.compact` is
 `DesignTokens.Radius.compact` in Swift and `theme::radius::COMPACT` in Rust. The
-Mac values are pinned to the pre-generation ones by `test_design_tokens.py`.
+Mac values are pinned to the pre-generation ones by `test_design_tokens_mac.py`.
 
 `profiles.json` is the single source for installed profile values. It defines the Dev and
 production profiles: their data directory on each system (below the system's native data

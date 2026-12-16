@@ -33,6 +33,7 @@ from legacy_guard import require_next
 from package_common import (
     HOMEPAGE,
     LICENSE_DOCUMENTS,
+    PRIVACY_DOCUMENTS,
     PROFILE_NAME,
     ROOT,
     PackagingError,
@@ -44,6 +45,7 @@ from package_common import (
     host_arch,
     license_document,
     make_plan,
+    privacy_document,
     run,
     stream,
 )
@@ -278,6 +280,8 @@ def stage(plan, out):
         shutil.copy2(source, staging / f"{name}.exe")
     for name in LICENSE_FILES:
         (staging / name).write_bytes(license_document(name))
+    for name in PRIVACY_DOCUMENTS:
+        (staging / name).write_bytes(privacy_document(name))
     return staging
 
 

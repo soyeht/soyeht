@@ -76,6 +76,13 @@ These are stated, not hidden, and are revisited after launch:
   that file holds the bindings of the running terminals. The binding ends when the pane's process
   is replaced. The harm is bounded by the attribution (a message names the pane it comes from)
   and by the rate limit of 6 messages a minute per sender and recipient.
+- **Whoever can sign in to the account over SSH is the person to the engine there.** `soyeht connect`
+  joins its standard streams to the engine's local endpoint, so that a client on another computer
+  reaches the engine through the person's own `ssh` (`docs/contracts/22-remote-machines.md`,
+  section 4). It adds no listener, no secret and no check of its own: SSH is the login, the host
+  check and the encryption, and a key that opens a shell on the account opens the engine of that
+  account, with every pane and file it holds. It was already so for any program run there, which
+  is the first limitation above; the command makes it a use, not only a consequence.
 - **A message between agents is text another agent read somewhere.** The engine attributes it,
   names its sender and its recipient in a one-line header whose names the sender cannot forge,
   removes the characters that hide or reorder text, and limits the rate, but it does not judge

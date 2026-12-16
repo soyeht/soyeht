@@ -3,6 +3,7 @@ import Foundation
 import Testing
 
 @testable import SoyehtClient
+@testable import SoyehtVoice
 
 private struct FakeSynthesizer: SpeechSynthesizing {
   let name: String
@@ -212,4 +213,33 @@ private final class FakeVoiceModel: @unchecked Sendable {
   #expect(
     AppleSpeechSynthesizer.timings(of: marks, in: "Hi", sampleRate: 22_050, bytesPerFrame: 4) == nil
   )
+}
+
+private let someVoices = [
+  SpeechVoice(id: "ar", name: "Maged", language: "ar-001"),
+  SpeechVoice(id: "en-gb", name: "Daniel", language: "en-GB"),
+  SpeechVoice(id: "en-us", name: "Samantha", language: "en-US"),
+  SpeechVoice(id: "pt-br", name: "Luciana", language: "pt-BR"),
+]
+
+@Test func theDefaultVoiceIsOfTheLanguageWantedNeverTheFirstOfTheList() {
+  func pick(_ languages: [String]) -> String? {
+    SpeechVoiceDefault.voice(in: someVoices, languages: languages)?.id
+  }
+  #expect(pick(["en-US"]) == "en-us")
+  #expect(pick(["en_US"]) == "en-us")
+  #expect(pick(["en-AU"]) == "en-gb")
+  #expect(pick(["pt-PT", "en-US"]) == "pt-br")
+  #expect(pick(["de-DE", "en-US"]) == "en-us")
+  #expect(pick(["en-US-u-rg-brzzzz"]) == "en-us")
+  #expect(pick(["de-DE"]) == nil)
+  #expect(pick([]) == nil)
+  let cloud = [SpeechVoice(id: "river", name: "river", language: "und")]
+  #expect(SpeechVoiceDefault.voice(in: cloud, languages: ["pt-BR"])?.id == "river")
+}
+
+@Test func theVoicesOfThePreferredLanguagesComeFirstWhateverTheLocaleLooksLike() {
+  let ranked = SpeechVoiceDefault.ranked(someVoices, languages: ["pt-BR", "en-US"])
+  #expect(ranked.map(\.id) == ["pt-br", "en-gb", "en-us", "ar"])
+  #expect(SpeechVoiceDefault.tag("en_US@rg=brzzzz") == "en-US")
 }

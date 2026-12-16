@@ -241,8 +241,7 @@ async fn write_frames(
         if !packet.is_current() {
             continue;
         }
-        if packet.closes_connection() {
-            let reason = receiver.close_reason().unwrap_or(CloseReason::SlowConsumer);
+        if let Some(reason) = packet.closes_connection() {
             if matches!(
                 tokio::time::timeout(Duration::from_secs(5), writer.write(&packet.frame)).await,
                 Ok(Ok(()))
@@ -405,6 +404,15 @@ async fn answer_concurrent(
     }
 }
 
+/// `Ok` when a frame was queued, the reason the connection closed when it was not.
+fn queued(outbox: &Outbox, sent: bool) -> Result<(), CloseReason> {
+    if sent {
+        Ok(())
+    } else {
+        Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped))
+    }
+}
+
 async fn send_outcome(
     outbox: &Outbox,
     method: &str,
@@ -417,9 +425,7 @@ async fn send_outcome(
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send(frame) {
-                return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
-            }
+            queued(outbox, outbox.send_answer(frame, method))?;
         }
         Ok(Outcome::Attachment {
             result,
@@ -440,9 +446,7 @@ async fn send_outcome(
             let Ok(frame) = model::response(method, request_id, result) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send(frame) {
-                return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
-            }
+            queued(outbox, outbox.send_answer(frame, method))?;
         }
         Ok(Outcome::Offload(_)) | Ok(Outcome::Catalog { .. }) | Err(Error::Join(_)) => {
             return Err(CloseReason::WorkerFailed);
@@ -459,9 +463,7 @@ async fn send_outcome(
             let Ok(frame) = model::failure(request_id, errors::wire(error)) else {
                 return Err(CloseReason::WorkerFailed);
             };
-            if !outbox.send(frame) {
-                return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
-            }
+            queued(outbox, outbox.send_answer(frame, method))?;
         }
     }
     Ok(())
@@ -612,7 +614,7 @@ fn send_attachment_response(
     }
     let frame =
         model::response(method, request_id, result).map_err(|_| CloseReason::WorkerFailed)?;
-    if !outbox.send_ordered(frame) {
+    if !outbox.send_ordered_answer(frame, method) {
         return Err(outbox.close_reason().unwrap_or(CloseReason::WriterStopped));
     }
     Ok(())
@@ -622,6 +624,37 @@ fn send_attachment_response(
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that
+    /// request: whether the frame sent is the one that closes the connection.
+    async fn closes_after(outcome: crate::errors::Result<Outcome>) -> bool {
+        let (outbox, mut receiver) = outbox::channel();
+        outbox.close_after_answer(CloseReason::DeviceRevoked, method::DEVICE_REVOKE);
+        send_outcome(
+            &outbox,
+            method::DEVICE_REVOKE,
+            serde_json::json!(1),
+            false,
+            outcome,
+        )
+        .await
+        .unwrap();
+        let packet = receiver.next().await.unwrap().unwrap();
+        packet.closes_connection() == Some(CloseReason::DeviceRevoked)
+    }
+
+    #[tokio::test]
+    async fn the_answer_of_a_request_that_failed_takes_the_close_armed_for_it_too() {
+        assert!(closes_after(Err(errors::not_found("Device not found"))).await);
+        // A result the contract accepts: with `contract-checks` a result that does not match
+        // `DeviceRevokeResult` is not an answer at all.
+        assert!(
+            closes_after(Ok(Outcome::Reply(
+                serde_json::json!({"deviceId": "device-1"})
+            )))
+            .await
+        );
+    }
 
     #[test]
     fn repeated_catalog_requests_share_the_active_scan_but_distinct_requests_wait() {

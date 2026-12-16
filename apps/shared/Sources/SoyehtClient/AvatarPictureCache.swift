@@ -29,6 +29,17 @@ public struct AvatarPictureCache: Sendable {
     try small.write(to: file(for: avatarId), options: .atomic)
   }
 
+  /// Forgets the face kept for `avatarId`: the avatar is gone.
+  func forget(_ avatarId: String) {
+    do {
+      try FileManager.default.removeItem(at: file(for: avatarId))
+    } catch CocoaError.fileNoSuchFile {
+      // None was kept: the avatar was made on another device.
+    } catch {
+      ClientDiagnostics.reportOnce("avatar_face_not_removed", key: avatarId, error: error)
+    }
+  }
+
   /// The kept face of `avatarId`, or nil when this device has none.
   public func face(for avatarId: String) -> CGImage? {
     guard let source = CGImageSourceCreateWithURL(file(for: avatarId) as CFURL, nil) else {

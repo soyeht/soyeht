@@ -300,3 +300,82 @@ private func changeAtTheThreshold(inner: AvatarFixture.Inner) throws -> Int {
   // The same package with its mouth left alone loads.
   _ = try AvatarPackage.load(json: made.json, assets: assets)
 }
+
+@Test func aCellThatMovesNothingIsCopiedAndEveryOtherCellIsRead() {
+  // A picture of 24 by 16 pixels, a grid of 8-pixel cells, and a vertex read a third of a pixel to
+  // the right: the cells that touch it are read, and every other cell reads the places it is at.
+  let (width, height, cell, columns, rows) = (24, 16, 8, 4, 3)
+  let picture = AvatarFixture.bitmap(width, height) { x, y in
+    [UInt8(x * 10), UInt8(y * 15), UInt8((x * 7 + y * 3) % 256), UInt8(255 - x)]
+  }
+  var gridX = (0..<columns * rows).map { Double(($0 % columns) * cell) }
+  let gridY = (0..<columns * rows).map { Double(($0 / columns) * cell) }
+  gridX[1 * columns + 1] += 1.0 / 3
+  var out = [UInt8](repeating: 0, count: width * height * 4)
+  picture.pixels.withUnsafeBufferPointer { from in
+    out.withUnsafeMutableBufferPointer { to in
+      gridX.withUnsafeBufferPointer { gx in
+        gridY.withUnsafeBufferPointer { gy in
+          AvatarRasterizer.warp(
+            picture: from.baseAddress!, pictureSize: (width, height), output: to.baseAddress!,
+            outputSize: (width, height), gridX: gx.baseAddress!, gridY: gy.baseAddress!,
+            grid: (columns: columns, rows: rows, cell: cell))
+        }
+      }
+    }
+  }
+  var read = 0
+  for y in 0..<height {
+    for x in 0..<width {
+      let a = (y * width + x) * 4
+      // The cells that have the moved vertex (cell columns 0 and 1, cell rows 0 and 1) are read.
+      let touched = x < 2 * cell && y < 2 * cell
+      if touched {
+        read += 1
+      } else {
+        #expect(Array(out[a..<a + 4]) == Array(picture.pixels[a..<a + 4]), "\(x),\(y)")
+      }
+    }
+  }
+  // The pixel (8, 7) is in the cell right of the vertex's column and above its row: it reads
+  // the picture a third of a pixel, weighted by its place in the cell, to the right. Every channel
+  // is the mix of its own.
+  let a = (7 * width + 8) * 4
+  let shift = (1.0 / 3) * (7.5 / 8) * (1 - 0.5 / 8)
+  for channel in 0..<4 {
+    let (here, next) = (
+      Double(picture.pixels[a + channel]), Double(picture.pixels[a + 4 + channel])
+    )
+    #expect(abs(Double(out[a + channel]) - (here * (1 - shift) + next * shift)) <= 2, "\(channel)")
+  }
+  #expect(read == 4 * cell * cell)
+}
+
+@Test func theWholeNumberReadOfAPixelIsWithinTwoLevelsOfTheReadInFloats() {
+  // A picture of noise, and positions all over it and past its edges.
+  let (width, height) = (37, 29)
+  var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+  func next() -> UInt64 {
+    state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+    return state >> 33
+  }
+  let picture = AvatarFixture.bitmap(width, height) { _, _ in
+    (0..<4).map { _ in UInt8(next() % 256) }
+  }
+  var worst = 0.0
+  picture.pixels.withUnsafeBufferPointer { texture in
+    guard let texture = texture.baseAddress else { return }
+    for _ in 0..<200_000 {
+      let u = Float(next() % 100_000) / 100_000 * Float(width + 4) - 2
+      let v = Float(next() % 100_000) / 100_000 * Float(height + 4) - 2
+      let exact = AvatarRasterizer.sample(texture, width: width, height: height, u: u, v: v)
+      let packed = AvatarRasterizer.samplePacked(texture, width: width, height: height, u: u, v: v)
+      for channel in 0..<4 {
+        let byte = Float((packed >> UInt32(8 * channel)) & 255)
+        worst = max(worst, Double(abs(byte - exact[channel])))
+      }
+    }
+  }
+  print("whole number read: worst difference \(worst) levels")
+  #expect(worst <= 2)
+}

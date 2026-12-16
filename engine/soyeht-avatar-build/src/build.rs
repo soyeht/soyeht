@@ -130,7 +130,7 @@ pub fn build(
     let source = shrink(original);
     let source_landmarks = landmarker
         .landmarks(&source)?
-        .ok_or_else(|| Error::NoFace("the source picture".to_owned()))?;
+        .ok_or_else(|| Error::NoFace(crate::error::SOURCE_PICTURE.to_owned()))?;
     let geometry = Geometry::of(&source_landmarks);
     if geometry.mouth_width < SMALLEST_MOUTH {
         return Err(Error::FaceTooSmall);

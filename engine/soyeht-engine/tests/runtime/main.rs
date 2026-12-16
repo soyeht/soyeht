@@ -43,6 +43,9 @@ mod adapter_directory;
 #[cfg(unix)]
 mod agent_cli_choice;
 mod agent_message_names;
+// Its fake `agy` is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod antigravity_harness;
 mod attack_floods;
 mod attack_pairing;
 mod attack_pairing_code;
@@ -53,6 +56,8 @@ mod attack_web;
 mod attack_wire;
 mod beat_board_and_messages;
 mod cancel_and_agent_auth;
+mod chief_notices;
+mod chief_opens_panes;
 mod editor_agent_writes;
 mod editor_drafts_and_web_panes;
 mod harness_catalogue_and_mcp;
@@ -65,6 +70,7 @@ mod language_and_project_search;
 mod many_terminals_subscribed_at_once;
 mod native_permissions_and_modes;
 mod permissions_and_queue;
+mod report_problem;
 mod task_attempts;
 mod task_dispatch;
 mod terminal_hooks_and_phone;
@@ -292,6 +298,25 @@ impl TaskLifecycleRig {
         )
         .unwrap();
         task
+    }
+
+    /// The executor asks for the review and then proposes completing with no declarations; the
+    /// task as the review request returned it.
+    fn request_review_and_complete(&mut self, task: &Task, summary: &str, key: &str) -> Task {
+        let review = self.executor_request(
+            "task.request_review",
+            task,
+            json!({"reason":"Ready"}),
+            &format!("request-{key}"),
+        );
+        let review: Task = serde_json::from_value(review["result"]["task"].clone()).unwrap();
+        self.executor_request(
+            "task.complete",
+            &review,
+            json!({"summary":summary,"contractChanges":[],"outOfScopeEdits":[]}),
+            &format!("propose-{key}"),
+        );
+        review
     }
 
     fn executor_request(&mut self, method: &str, task: &Task, fields: Value, key: &str) -> Value {

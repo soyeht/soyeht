@@ -16,7 +16,9 @@ enum RequestLane: Sendable {
 /// the client's own requests (a queue refresh for every pane that changed) makes whatever is sent
 /// after it wait for the whole burst: a key typed behind a hundred refreshes reached the engine 25
 /// seconds late. The requests over the limit wait here, in the order they were made, and a request
-/// in the priority lane skips the line (ADR 0173).
+/// in the priority lane skips the line (ADR 0173). The line is bounded too: at
+/// `ClientPolicy.capsRequestsQueued` waiting, a request that would join it is refused, so a flood
+/// of the client's own requests cannot grow it without end.
 ///
 /// `enter` runs `start`, which puts the request on the wire, in the calling context when the
 /// request may go out at once, so requests made one after the other are queued for sending in that
@@ -72,34 +74,43 @@ final class RequestAdmission: Sendable {
   }
 
   private let state: OSAllocatedUnfairLock<State>
+  private let lineLimit: Int
 
-  init(_ count: Int = ClientPolicy.capsRequestsInFlight) {
+  init(
+    _ count: Int = ClientPolicy.capsRequestsInFlight,
+    lineLimit: Int = ClientPolicy.capsRequestsQueued
+  ) {
     state = OSAllocatedUnfairLock(initialState: State(free: count))
+    self.lineLimit = lineLimit
   }
 
-  /// Admits request `id` to its lane. `start` is called once, now or when a slot is free.
-  func enter(id: String, lane: RequestLane, start: @escaping @Sendable () -> Void) {
+  /// Admits request `id` to its lane. `start` is called once, now or when a slot is free. False
+  /// when the line is full: the request was refused and `start` will not be called.
+  @discardableResult
+  func enter(id: String, lane: RequestLane, start: @escaping @Sendable () -> Void) -> Bool {
     guard lane == .normal else {
       start()
-      return
+      return true
     }
-    let now = state.withLock { state -> Bool in
+    let (admitted, now) = state.withLock { state -> (Bool, Bool) in
       if state.queued.isEmpty && state.free > 0 {
         state.free -= 1
         // While a thread is starting waiters that have a place, a new request goes out behind
         // them, started by that thread: it would otherwise pass one not on the wire yet.
         if state.starting {
           state.hand(Waiter(id: id, start: start))
-          return false
+          return (true, false)
         }
         state.holding.insert(id)
-        return true
+        return (true, true)
       }
+      guard state.queued.count < lineLimit else { return (false, false) }
       state.line.append(Waiter(id: id, start: start))
       state.queued.insert(id)
-      return false
+      return (true, false)
     }
     if now { start() }
+    return admitted
   }
 
   /// Request `id` no longer waits for the engine (answered, failed or timed out): its slot goes to

@@ -11,6 +11,8 @@ let package = Package(
     .library(name: "SoyehtVoice", targets: ["SoyehtVoice"]),
     // The watch relay's rules (contract 21): the phone and the watch link both.
     .library(name: "SoyehtWatchRelay", targets: ["SoyehtWatchRelay"]),
+    // The palettes and the design tokens, which the watch app draws with too.
+    .library(name: "SoyehtTheme", targets: ["SoyehtTheme"]),
   ],
   dependencies: [
     .package(path: "../../contracts/swift"),
@@ -34,6 +36,7 @@ let package = Package(
         .product(name: "Markdown", package: "swift-markdown"),
       ]
     ),
+    .target(name: "SoyehtTheme"),
     .target(
       name: "SoyehtWatchRelay",
       dependencies: [
@@ -47,6 +50,7 @@ let package = Package(
         "SoyehtAvatar",
         "SoyehtVoice",
         "SoyehtWatchRelay",
+        "SoyehtTheme",
         .product(name: "SoyehtProtocol", package: "swift"),
         .product(name: "SwiftTerm", package: "SwiftTerm"),
       ],
@@ -57,6 +61,7 @@ let package = Package(
       name: "SoyehtClientTests",
       dependencies: [
         "SoyehtClient", "SoyehtAvatar", "SoyehtAvatarRaster", "SoyehtVoice", "SoyehtWatchRelay",
+        "SoyehtTheme",
       ]
     ),
   ]

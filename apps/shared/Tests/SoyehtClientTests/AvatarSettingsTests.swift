@@ -133,7 +133,7 @@ private func binding(
     }
     model = AvatarSettingsModel(
       client: client, workspaceId: "w", kit: kit, makeAudio: { audio },
-      cache: AvatarPictureCache(root: directory))
+      cache: AvatarPictureCache(root: directory), languages: ["en-US"])
   }
 }
 
@@ -388,4 +388,16 @@ private func binding(
   model.chooseVoiceProvider("local")
   #expect(model.voiceProviderId == "local")
   #expect(!model.voiceChoices.contains { $0.name == "Set up on another device" })
+}
+
+@MainActor @Test func deletingAnAvatarTakesItOutOfTheLibraryAndAsksTheEngineOnce() async throws {
+  let bench = Bench()
+  let client = bench.client
+  client.requestStub = { method, params in
+    #expect(method == .avatarDelete)
+    return try .encoded(
+      AvatarDeleteResult(avatarId: params["avatarId"].string ?? "", removed: true))
+  }
+  try await client.avatars.delete("a1", through: client)
+  #expect(client.avatars.avatars.map(\.avatarId) == ["a2"])
 }

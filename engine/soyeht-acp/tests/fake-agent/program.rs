@@ -165,6 +165,25 @@ impl Runtime {
             self.error(id, -32602, "Session ID required");
             return;
         };
+        // An adapter of one harness keeps no rollout for a session that was opened and never prompted, and
+        // answers its load with an internal error that names the cause in its data. The capability
+        // probe loads with no MCP server; a pane's own load always names one.
+        if self.settings.load == "no-rollout"
+            && params["mcpServers"]
+                .as_array()
+                .is_some_and(|servers| !servers.is_empty())
+            && Session::load(&self.settings, session_id)
+                .is_ok_and(|session| session.history.is_empty())
+        {
+            let details = format!("no rollout found for thread id {session_id}");
+            self.error_with_data(
+                id,
+                -32603,
+                "Internal error",
+                Some(json!({"details": details})),
+            );
+            return;
+        }
         match Session::load(&self.settings, session_id) {
             Ok(mut session) => {
                 // Like real adapters, a reloaded session starts in the default mode.

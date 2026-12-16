@@ -29,8 +29,20 @@ whole lines. Messages are encoded as a JSON data array with explicit roles insid
 template's untrusted historical-data boundary, so message text cannot close or replace that
 boundary. The final UTF-8 payload is at most 15,999 bytes, which also satisfies the settled
 limit of fewer than 16,000 characters. It drops oldest whole messages until the payload
-fits, never truncates a message, and fails when metadata or even one whole message cannot
-fit. Tool calls, tool results, thoughts, permissions and native sessions never enter it.
+fits, and cuts the delivered message it dropped last to what room is left, so a long reply
+followed by a short prompt is not lost whole (it keeps its start and end only when that is at
+least half of what it could keep alone). When even the newest message alone does not fit, it
+cuts that one message instead, to its first quarter and last three quarters around a marker
+that states the omitted size, and the receipt counts the cut (at most one message is cut). The
+older messages stay while the newest keeps at least half of what it could keep alone. Only a
+delivered message is cut. The queue keeps its order: the package never carries a pending
+prompt while an older one is left out (beyond the six messages, too long to fit whole, or
+dropped for room), so that prompt and every pending prompt after it stay queued behind the
+package, which then holds the last six messages before it and is empty only when nothing comes
+before it. A prompt that stays
+queued is neither lost nor duplicated, so the guarantee above holds. The builder fails only
+when the metadata, or the marker alone, cannot fit. Tool calls, tool results, thoughts,
+permissions and native sessions never enter it.
 The template, its historical-data label and its boundary markers form a security boundary;
 editing them requires security review, and tests pin the markers relied on by the framing.
 

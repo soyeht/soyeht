@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 import Testing
 
@@ -82,6 +83,25 @@ import Testing
         eventId: "1", at: "2026-09-20T12:00:00Z", pane: terminal,
         file: document.file))
   }
+}
+
+@MainActor @Test func paneCreatedByAChiefIsAPaneLikeAnyOther() throws {
+  let json = """
+    {"eventId":"7","at":"2026-12-11T12:00:00Z",
+     "actor":{"role":"chief","client":"binding-test","paneId":"chief-pane"},
+     "pane":{"paneId":"opened-pane","workspaceId":"workspace-1","name":"Shell","cwd":"/repo",
+       "mode":"terminal","state":"idle","source":"none","confidence":0,"phrase":"",
+       "generation":1,"cols":80,"rows":24,"record":false}}
+    """
+  let event = try JSONDecoder().decode(PaneCreatedEvent.self, from: Data(json.utf8))
+  #expect(event.actor?.role == .chief)
+  #expect(event.actor?.paneId == "chief-pane")
+
+  let client = EngineClient(socket: "/tmp/pane-created-chief.sock")
+  try client.applyPaneCreated(event)
+
+  #expect(client.panes.map(\.paneId) == ["opened-pane"])
+  #expect(client.panes.first?.workspaceId == "workspace-1")
 }
 
 private func createdWritingPane() -> Pane {

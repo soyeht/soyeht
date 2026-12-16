@@ -210,3 +210,20 @@ rendered and the host exercised on the Mac only, and `clippy` ran for
 logon order of the two tasks. If the program is killed from outside the task (not by `End`), the host
 exits with a failure and the task restarts it a minute later. A host started by hand outside a
 task leaves its child running if the host is killed.
+
+## Amendment: a launch agent cannot read other apps' data on macOS (2026-12-15)
+
+**What was seen.** The Dev engine, started at login by its launch agent, has no app responsible
+for it. When it lists a browser's profiles to read a usage session (`usage/browser.rs`), macOS
+checks `kTCCServiceSystemPolicyAppDataDetailed` for `com.google.Chrome` and `org.mozilla.firefox`
+on behalf of the engine's own path, and refuses it on every refresh. The unified log shows
+`authValue=0` with no prompt. The same read from a program a terminal or an app started is
+checked against that app's grants. The refusal reached the person as "sign in", because
+a folder that could not be listed was taken for a browser that is not installed.
+
+**Decision.** A service this seam registers is not expected to read another app's data on macOS.
+A reader that needs it treats the permission error as a refusal (`no_access`, worded "Soyeht is
+not allowed to read your ... sign-in"), and a provider gets a source that needs no other app's
+data where one exists: Cursor's command-line login, in the keychain item its command line writes
+with `/usr/bin/security` (contract 10, section 3). The engine is not asked to hold Full Disk
+Access. The browser sources stay for a program that an app with the grant started.

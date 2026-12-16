@@ -40,6 +40,7 @@ from package_common import (  # noqa: E402
     HOMEPAGE,
     LICENSE_DOCUMENTS,
     PACKAGE,
+    PRIVACY_DOCUMENTS,
     PROFILE_NAME,
     ROOT,
     PackagingError,
@@ -50,6 +51,7 @@ from package_common import (  # noqa: E402
     host_arch,
     license_document,
     make_plan,
+    privacy_document,
     sha256_of,
 )
 from package_common import Plan as BasePlan  # noqa: E402
@@ -84,7 +86,9 @@ DESCRIPTION = (
     " terminals and agents keep running when the window closes.\n"
     " .\n"
     " The command line, soyeht, registers them to start at login (soyeht service install)\n"
-    " and removes them again (soyeht uninstall)."
+    " and removes them again (soyeht uninstall).\n"
+    " .\n"
+    " What the voice of an avatar does with the microphone is in /usr/share/doc/soyeht/PRIVACY-VOICE.txt."
 )
 
 # The libraries a program is linked against, by name, and the Debian package that holds each. A
@@ -102,6 +106,10 @@ LINKED_PACKAGES = {
     "libxcb.so.1": "libxcb1",
     "libxkbcommon.so.0": "libxkbcommon0",
     "libxkbcommon-x11.so.0": "libxkbcommon-x11-0",
+    # The sound library of the voice (ADR 0174). Ubuntu 24.04 renamed the package with the 64-bit
+    # time change; the first name serves it and every newer release, the second the older ones. A
+    # machine with no sound server still has the library, which is all the window needs to start.
+    "libasound.so.2": "libasound2t64 | libasound2",
 }
 # What the window loads when it runs (`dlopen`: the graphics stack, the Wayland client, and the
 # web view of ADR 0110), which no linker records. It cannot open without the first group, so they
@@ -227,6 +235,8 @@ def stage_shared(root, plan):
     write_file(root / f"usr/share/metainfo/{APPLICATION_ID}.metainfo.xml", text.encode())
     for name in LICENSE_DOCUMENTS:
         write_file(root / "usr/share/doc" / PACKAGE / name, license_document(name))
+    for name in PRIVACY_DOCUMENTS:
+        write_file(root / "usr/share/doc" / PACKAGE / name, privacy_document(name))
 
 
 def copyright_text():

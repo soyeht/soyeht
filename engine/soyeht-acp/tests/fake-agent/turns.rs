@@ -348,8 +348,28 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
     let counted = text
         .strip_prefix("count ")
         .and_then(|limit| limit.trim().parse::<u32>().ok());
+    // `long-reply N`: a reply of about N bytes in 1 KiB chunks, numbered lines, so a test can see
+    // which end of it survived a cut.
+    let long_reply = text
+        .strip_prefix("long-reply ")
+        .and_then(|bytes| bytes.trim().parse::<usize>().ok());
     let chunks = if let Some(limit) = counted {
         (1..=limit).map(|number| format!("{number}\n")).collect()
+    } else if let Some(bytes) = long_reply {
+        let lines = (1..).map(|number| format!("reply line {number}\n"));
+        let mut chunks = Vec::new();
+        let mut total = 0;
+        for line in lines {
+            if total >= bytes {
+                break;
+            }
+            total += line.len();
+            match chunks.last_mut() {
+                Some(chunk) if String::len(chunk) < 1024 => chunk.push_str(&line),
+                _ => chunks.push(line),
+            }
+        }
+        chunks
     } else if text == "slow" {
         (0..30).map(|number| format!("chunk-{number} ")).collect()
     } else {
@@ -365,11 +385,18 @@ fn ordinary_turn(runtime: &Runtime, session: &str, text: &str, cancelled: &Atomi
         thread::sleep(Duration::from_millis(match (text == "slow", counted) {
             (true, _) => 100,
             (_, Some(_)) => 2,
+            _ if long_reply.is_some() => 0,
             _ => 20,
         }));
     }
     output
 }
+
+/// A prompt that is exactly this ends its turn with `max_tokens`, as a model that ran out of output does.
+const STOP_AT_LIMIT: &str = "stop-at-limit";
+
+/// A task whose title holds this makes the fake reviewer write a sentence before its findings.
+const REVIEWER_NARRATES: &str = "narrate before findings";
 
 fn review_turn(text: &str) -> Option<String> {
     if !text.starts_with("Run the contract-drift review before any other review.") {
@@ -451,6 +478,22 @@ fn execute_turn(
         return format!("Checking the account.\n\n{reply}");
     }
     if let Some(output) = review_turn(text) {
+        if text.contains(REVIEWER_NARRATES) {
+            // A reviewer that thinks aloud, as a harness does between its reads of the files: a
+            // sentence in a message of its own, then a last message that explains and ends in
+            // the findings in a fence.
+            let last = format!("The changed files match the patch.\n\n```json\n{output}\n```");
+            for (id, chunk) in [
+                ("narration", "I will read the changed files first."),
+                ("findings", &last),
+            ] {
+                runtime.update(
+                    session,
+                    json!({"sessionUpdate":"agent_message_chunk","messageId":id,"content":{"type":"text","text":chunk}}),
+                );
+            }
+            return format!("I will read the changed files first.\n\n{last}");
+        }
         emit(runtime, session, &output);
         return output;
     }
@@ -470,6 +513,7 @@ fn execute_turn(
     }
     if let Some(output) = crate::mcp::task_turn(runtime, session, text)
         .or_else(|| crate::mcp::peer_turn(runtime, session, text))
+        .or_else(|| crate::mcp::pane_turn(runtime, session, text))
     {
         emit(runtime, session, &output);
         return output;
@@ -532,6 +576,7 @@ pub fn run(
     if text != "silent-no-output" {
         runtime.update(&session,json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking the test request."}}));
     }
+    let stops_at_limit = text == STOP_AT_LIMIT;
     let output = execute_turn(&runtime, &session, &text, &cancelled);
     let mut sessions = runtime.sessions.lock().unwrap();
     if let Some(saved) = sessions.get_mut(&session) {
@@ -550,6 +595,6 @@ pub fn run(
     runtime.active.lock().unwrap().remove(&session);
     runtime.answer(
         id,
-        json!({"stopReason":if cancelled.load(Ordering::SeqCst){"cancelled"}else{"end_turn"}}),
+        json!({"stopReason":if cancelled.load(Ordering::SeqCst){"cancelled"}else if stops_at_limit{"max_tokens"}else{"end_turn"}}),
     );
 }

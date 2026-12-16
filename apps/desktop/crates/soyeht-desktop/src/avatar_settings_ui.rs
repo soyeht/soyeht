@@ -5,10 +5,10 @@
 
 use crate::{
     avatar_voice_test::VoiceTestRun,
-    composer_field::{ComposerEvent, ComposerField, new_form_field},
+    composer_field::{ComposerEvent, ComposerField, new_form_field, new_secret_field},
     workbench::Workbench,
 };
-use gpui::{AppContext, Context, Entity, Focusable, Window, actions};
+use gpui::{AppContext, Context, Entity, Focusable, ScrollAnchor, ScrollHandle, Window, actions};
 use soyeht_client::{
     avatar_settings::{AvatarPicture, Choices, FILE_LIMIT_BYTES, PictureFailure, Sheet, face_file},
     profile,
@@ -25,6 +25,31 @@ pub(crate) enum Choice {
     Effort,
     Language,
     Voice,
+    /// The image service that makes the face.
+    Provider,
+}
+
+impl Choice {
+    /// Every choice, in the order the sheet keeps their scroll anchors.
+    const ALL: [Choice; 6] = [
+        Choice::Agent,
+        Choice::Model,
+        Choice::Effort,
+        Choice::Language,
+        Choice::Voice,
+        Choice::Provider,
+    ];
+
+    /// Where the sheet keeps the scroll anchor of this choice's row.
+    const fn slot(self) -> usize {
+        self as usize
+    }
+}
+
+/// The list of choices after `clicked` was pressed while `open` was: the same pill closes its list,
+/// any other opens its own.
+fn toggled(open: Option<Choice>, clicked: Choice) -> Option<Choice> {
+    (open != Some(clicked)).then_some(clicked)
 }
 
 /// What the text fields held when the sheet last read them: a field is read when the person typed,
@@ -34,6 +59,8 @@ struct Synced {
     name: String,
     persona: String,
     upload_name: String,
+    endpoint: String,
+    model: String,
 }
 
 /// What the window keeps of the open avatar screen.
@@ -41,8 +68,18 @@ pub(crate) struct AvatarSheetUi {
     pub(crate) name: Entity<ComposerField>,
     pub(crate) persona: Entity<ComposerField>,
     pub(crate) upload_name: Entity<ComposerField>,
+    /// The address and model of the image service, under "Advanced", and its key. The key lives
+    /// in its field until it is sent and is not part of the draft.
+    pub(crate) endpoint: Entity<ComposerField>,
+    pub(crate) model: Entity<ComposerField>,
+    pub(crate) key: Entity<ComposerField>,
     synced: Synced,
     pub(crate) choice: Option<Choice>,
+    /// The sheet's scroller.
+    pub(crate) scroll: ScrollHandle,
+    /// One anchor per choice, on the row that holds the pill and its list (`Choice::slot`): a list
+    /// that opens under a row near the edge brings that row, not its section, into view.
+    anchors: [ScrollAnchor; Choice::ALL.len()],
     /// The "Upload" form is open.
     pub(crate) uploading: bool,
     /// The avatars this device keeps a picture of, found when the sheet opened.
@@ -54,6 +91,11 @@ pub(crate) struct AvatarSheetUi {
 }
 
 impl AvatarSheetUi {
+    /// The anchor the row of `choice` carries: the target of the scroll when its list opens.
+    pub(crate) fn anchor(&self, choice: Choice) -> ScrollAnchor {
+        self.anchors[choice.slot()].clone()
+    }
+
     /// The file that holds the picture of `avatar_id` when this device has one.
     pub(crate) fn face_of(&self, avatar_id: &str) -> Option<PathBuf> {
         let folder = self.face_folder.as_ref()?;
@@ -99,7 +141,18 @@ pub(crate) fn open(wb: &mut Workbench, workspace_id: &str, cx: &mut Context<Work
     let effects = wb.state.open_avatar_settings(workspace_id, &choices(wb));
     wb.run_effects(effects);
     let ui = sheet_ui(wb, cx);
-    wb.field_request = Some(ui.name.focus_handle(cx));
+    // The name field is drawn only once an avatar is chosen. Until then the window holds the
+    // keyboard, so that Escape reaches its key handler: a field that is not drawn has no keys.
+    let choices = choices(wb);
+    let name_drawn = wb
+        .state
+        .avatar_settings()
+        .is_some_and(|sheet| sheet.selected(&wb.state.avatar_facts(&choices)).is_some());
+    wb.field_request = Some(if name_drawn {
+        ui.name.focus_handle(cx)
+    } else {
+        wb.focus.clone()
+    });
     wb.avatar_ui = Some(ui);
     find_faces(wb, cx);
     cx.notify();
@@ -109,8 +162,12 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
     let palette = wb.theme.palette();
     let field = |cx: &mut Context<Workbench>, multiline: bool| {
         let field = new_form_field(palette, cx);
+        watch(cx, &field, multiline);
+        field
+    };
+    fn watch(cx: &mut Context<Workbench>, field: &Entity<ComposerField>, multiline: bool) {
         cx.subscribe(
-            &field,
+            field,
             move |this, field, event: &ComposerEvent, cx| match event {
                 // Return adds a line to the persona, and ends the name where the person is.
                 ComposerEvent::Submit if multiline => {
@@ -121,14 +178,21 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
             },
         )
         .detach();
-        field
-    };
+    }
+    let key = new_secret_field(palette, cx);
+    watch(cx, &key, false);
+    let scroll = ScrollHandle::new();
     AvatarSheetUi {
         name: field(cx, false),
         persona: field(cx, true),
         upload_name: field(cx, false),
+        endpoint: field(cx, false),
+        model: field(cx, false),
+        key,
         synced: Synced::default(),
         choice: None,
+        anchors: Choice::ALL.map(|_| ScrollAnchor::for_handle(scroll.clone())),
+        scroll,
         uploading: false,
         faces: HashSet::new(),
         face_folder: faces_folder(),
@@ -137,7 +201,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
 }
 
 /// Where this device keeps the pictures of its avatars, when the profile has a data directory.
-fn faces_folder() -> Option<PathBuf> {
+pub(crate) fn faces_folder() -> Option<PathBuf> {
     match profile::data_directory_of_profile() {
         Ok(folder) => Some(folder),
         Err(error) => {
@@ -149,6 +213,7 @@ fn faces_folder() -> Option<PathBuf> {
 
 /// Looks, off the window's thread, for the pictures this device keeps.
 fn find_faces(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    wb.stage.forget_faces();
     let Some(folder) = wb.avatar_ui.as_ref().and_then(|ui| ui.face_folder.clone()) else {
         return;
     };
@@ -190,17 +255,45 @@ pub(crate) fn shown(wb: &Workbench) -> bool {
     wb.state.avatar_settings().is_some() && wb.avatar_ui.is_some()
 }
 
+/// Whether `key` closes the screen like its Cancel button, when no field of it holds the keyboard
+/// (a field closes it itself, `ComposerEvent::Dismiss`). Every other key is the field's, or nobody's.
+pub(crate) fn closes_sheet(key: &str) -> bool {
+    key == "escape"
+}
+
 /// Takes what the person typed into the draft, and puts into the fields what the draft changed
 /// under them. Called as the sheet is drawn.
 pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let choices = choices(wb);
     let effects = wb.state.settle_avatar_settings(&choices);
     wb.run_effects(effects);
+    // A key typed for one provider is never stored under another: the field is emptied when the
+    // provider in use changes (with `clear`, so that undo cannot bring the key back).
+    let key_stale = wb.state.avatar_face_key_field_stale();
     let Some(ui) = wb.avatar_ui.as_mut() else {
         return;
     };
-    let typed = [&ui.name, &ui.persona, &ui.upload_name]
-        .map(|field| field.read(cx).draft().text().to_owned());
+    if key_stale {
+        ui.key.update(cx, |field, cx| field.clear(cx));
+    }
+    let typed = [
+        &ui.name,
+        &ui.persona,
+        &ui.upload_name,
+        &ui.endpoint,
+        &ui.model,
+    ]
+    .map(|field| field.read(cx).draft().text().to_owned());
+    // What an empty address or model means: the entry's own, which the fields show filled in.
+    let (default_endpoint, default_model) =
+        wb.state
+            .avatar_face_provider()
+            .map_or_else(Default::default, |provider| {
+                (
+                    provider.endpoint.clone().unwrap_or_default(),
+                    provider.model.clone().unwrap_or_default(),
+                )
+            });
     let mut writes: Vec<(Entity<ComposerField>, String)> = Vec::new();
     wb.state.edit_avatar_settings(&choices, |sheet, facts| {
         let synced = &mut ui.synced;
@@ -225,6 +318,34 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
             |text| text.clone_into(&mut sheet.intake.name),
             |text| writes.push((ui.upload_name.clone(), text)),
         );
+        let own = |text: &str, default: &str| {
+            if text == default {
+                String::new()
+            } else {
+                text.to_owned()
+            }
+        };
+        let shown = |draft: &str, default: &str| {
+            if draft.is_empty() {
+                default.to_owned()
+            } else {
+                draft.to_owned()
+            }
+        };
+        sync_text(
+            &mut synced.endpoint,
+            &typed[3],
+            shown(&sheet.face.endpoint, &default_endpoint),
+            |text| sheet.face.endpoint = own(text, &default_endpoint),
+            |text| writes.push((ui.endpoint.clone(), text)),
+        );
+        sync_text(
+            &mut synced.model,
+            &typed[4],
+            shown(&sheet.face.model, &default_model),
+            |text| sheet.face.model = own(text, &default_model),
+            |text| writes.push((ui.model.clone(), text)),
+        );
     });
     for (field, text) in writes {
         field.update(cx, |field, cx| field.replace(&text, cx));
@@ -239,6 +360,45 @@ pub(crate) fn save(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     cx.notify();
 }
 
+/// The person pressed the button the face section offers.
+pub(crate) fn face_perform(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    sync_fields(wb, cx);
+    let effects = wb.state.avatar_face_perform();
+    wb.run_effects(effects);
+    cx.notify();
+}
+
+/// "Save the key": the key goes in one request and the field is emptied at once.
+pub(crate) fn face_save_key(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    sync_fields(wb, cx);
+    let Some(ui) = wb.avatar_ui.as_ref() else {
+        return;
+    };
+    let key = ui.key.read(cx).draft().text().to_owned();
+    let effects = wb.state.avatar_face_save_key(key);
+    if !effects.is_empty() {
+        // `clear`, not a replace by nothing: a replace is an undo step that holds the key.
+        ui.key.update(cx, |field, cx| field.clear(cx));
+    }
+    wb.run_effects(effects);
+    cx.notify();
+}
+
+pub(crate) fn face_clear_key(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    sync_fields(wb, cx);
+    let effects = wb.state.avatar_face_clear_key();
+    wb.run_effects(effects);
+    cx.notify();
+}
+
+/// "Advanced" opens or closes.
+pub(crate) fn face_toggle_advanced(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    wb.state.edit_avatar_settings(&choices(wb), |sheet, _| {
+        sheet.face.advanced = !sheet.face.advanced
+    });
+    cx.notify();
+}
+
 /// The person chose another agent; its models are read when this window has not.
 pub(crate) fn choose_agent(wb: &mut Workbench, id: &str, cx: &mut Context<Workbench>) {
     let effects = wb.state.choose_avatar_harness(id);
@@ -246,10 +406,28 @@ pub(crate) fn choose_agent(wb: &mut Workbench, id: &str, cx: &mut Context<Workbe
     close_choice(wb, cx);
 }
 
-/// Opens the list of `choice` under its row, or closes it when it is open.
-pub(crate) fn toggle_choice(wb: &mut Workbench, choice: Choice, cx: &mut Context<Workbench>) {
+/// Opens the list of `choice` under its row, or closes it when it is open. An opened list may land
+/// near the bottom of what the sheet shows: the sheet scrolls to the row that holds it, so the
+/// pill and its list are in view, or the row is at the top when they do not fit together.
+pub(crate) fn toggle_choice(
+    wb: &mut Workbench,
+    choice: Choice,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) {
     if let Some(ui) = wb.avatar_ui.as_mut() {
-        ui.choice = (ui.choice != Some(choice)).then_some(choice);
+        ui.choice = toggled(ui.choice, choice);
+        if let Some(open) = ui.choice {
+            // The anchor remembers where its row was drawn last, and a list that closes above the
+            // row (another pill was open) moves it: the scroll is asked for after the frame that
+            // draws the new lists, so it reads the row's place there, and a redraw follows it.
+            // (`request_animation_frame` is for a view being drawn: from a click it panics.)
+            let (anchor, sheet) = (ui.anchor(open), cx.entity_id());
+            window.on_next_frame(move |window, cx| {
+                anchor.scroll_to(window, cx);
+                window.on_next_frame(move |_, cx| cx.notify(sheet));
+            });
+        }
     }
     cx.notify();
 }
@@ -393,5 +571,37 @@ mod tests {
     fn a_picture_file_that_is_not_there_is_unreadable() {
         let missing = std::path::Path::new("/definitely/not/here.png");
         assert_eq!(read_picture(missing), Err(PictureFailure::Unreadable));
+    }
+
+    #[test]
+    fn only_escape_closes_the_avatar_screen_from_outside_its_fields() {
+        assert!(closes_sheet("escape"));
+        for key in ["enter", "tab", "backspace", "a", "left", "space"] {
+            assert!(!closes_sheet(key), "{key}");
+        }
+    }
+
+    /// A list opens under its row and the sheet scrolls to that row, not to its section: the
+    /// Voice and Language rows are the last of their sections, below the provider cards, so a scroll
+    /// to the section would leave the pill and its list below the fold. Each choice has its own
+    /// anchor slot (two rows sharing one would scroll to whichever was drawn last), and pressing a
+    /// pill scrolls to the pill that was pressed.
+    #[test]
+    fn the_scroll_goes_to_the_row_of_the_choice_that_was_pressed() {
+        let slots: HashSet<usize> = Choice::ALL.into_iter().map(Choice::slot).collect();
+        assert_eq!(slots.len(), Choice::ALL.len());
+        for (place, choice) in Choice::ALL.into_iter().enumerate() {
+            assert_eq!(choice.slot(), place, "{choice:?}");
+        }
+        for open in [None, Some(Choice::Agent), Some(Choice::Voice)] {
+            for clicked in Choice::ALL {
+                let after = toggled(open, clicked);
+                if open == Some(clicked) {
+                    assert_eq!(after, None, "{clicked:?} closes its own list");
+                } else {
+                    assert_eq!(after, Some(clicked), "{clicked:?} opens its list");
+                }
+            }
+        }
     }
 }

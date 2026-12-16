@@ -37,6 +37,16 @@ INFO="$DERIVED/Build/Products/Debug-$PLATFORM/Soyeht Dev.app/Info.plist"
     exit 1
 }
 
+# The phone's app carries the watch app (contract 21), a companion of it.
+if [[ "$PLATFORM" == iphonesimulator ]]; then
+    WATCH="$(dirname "$INFO")/Watch/Soyeht Dev.app"
+    [[ "$(plutil -extract WKCompanionAppBundleIdentifier raw -o - "$WATCH/Info.plist")" == \
+        "$(plutil -extract CFBundleIdentifier raw -o - "$INFO")" ]] || {
+        echo 'check_ios: the app must carry the watch app, a companion of it' >&2
+        exit 1
+    }
+fi
+
 # The store needs the privacy manifest in the app and the export-compliance answer in Info.plist.
 APP=$(dirname "$INFO")
 [[ -f "$APP/PrivacyInfo.xcprivacy" ]] || {

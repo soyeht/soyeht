@@ -3,6 +3,8 @@ import Testing
 
 @testable import SoyehtClient
 
+@testable import SoyehtTheme
+
 #if os(macOS)
   import AppKit
   import CoreText

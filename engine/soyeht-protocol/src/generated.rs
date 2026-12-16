@@ -1786,6 +1786,70 @@ pub struct AgentMessageResult {
     pub message_id: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentProblemKind {
+    #[serde(rename = "tool_failed")]
+    ToolFailed,
+    #[serde(rename = "limit_reached")]
+    LimitReached,
+    #[serde(rename = "instruction_unclear")]
+    InstructionUnclear,
+    #[serde(rename = "environment_broken")]
+    EnvironmentBroken,
+    #[serde(rename = "other")]
+    Other,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentReportProblemParams {
+    #[serde(rename = "kind")]
+    pub kind: AgentProblemKind,
+    #[serde(rename = "text")]
+    pub text: String,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentReportProblemResult {
+    #[serde(rename = "attentionId")]
+    pub attention_id: Id,
+    #[serde(rename = "message")]
+    pub message: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum ChiefPaneMode {
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "terminal")]
+    Terminal,
+    #[serde(rename = "editor")]
+    Editor,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentPaneOpenParams {
+    #[serde(rename = "workspaceId", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Id>,
+    #[serde(rename = "mode")]
+    pub mode: ChiefPaneMode,
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "harness", skip_serializing_if = "Option::is_none")]
+    pub harness: Option<Id>,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "effort", skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(rename = "permissionMode", skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<Id>,
+    #[serde(rename = "path", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentPaneOpenResult {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PermissionOption {
     #[serde(rename = "optionId")]
     pub option_id: Id,
@@ -4295,6 +4359,8 @@ pub enum UsageProvider {
     Cursor,
     #[serde(rename = "opencode")]
     Opencode,
+    #[serde(rename = "antigravity")]
+    Antigravity,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum UsageState {
@@ -4362,6 +4428,8 @@ pub enum UsageSource {
     CursorCurrentPeriod,
     #[serde(rename = "cursor_app_login")]
     CursorAppLogin,
+    #[serde(rename = "cursor_cli_login")]
+    CursorCliLogin,
     #[serde(rename = "cursor_browser_cookies")]
     CursorBrowserCookies,
     #[serde(rename = "opencode_go_allowance")]
@@ -6943,6 +7011,68 @@ pub struct AvatarChangedEvent {
     pub removed: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarImageProvider {
+    #[serde(rename = "id")]
+    pub id: String,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "summary")]
+    pub summary: String,
+    #[serde(rename = "locality")]
+    pub locality: String,
+    #[serde(rename = "sends")]
+    pub sends: Vec<String>,
+    #[serde(rename = "license")]
+    pub license: AvatarImageLicense,
+    #[serde(rename = "needsKey")]
+    pub needs_key: bool,
+    #[serde(rename = "keySet")]
+    pub key_set: bool,
+    #[serde(rename = "keyHosts")]
+    pub key_hosts: Vec<String>,
+    #[serde(rename = "endpoint", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "takesModel")]
+    pub takes_model: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarImageLicense {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "commercialUse", skip_serializing_if = "Option::is_none")]
+    pub commercial_use: Option<bool>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProvidersParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProvidersResult {
+    #[serde(rename = "providers")]
+    pub providers: Vec<AvatarImageProvider>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProviderKeySetParams {
+    #[serde(rename = "providerId")]
+    pub provider_id: String,
+    #[serde(rename = "endpoint", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(rename = "key")]
+    pub key: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProviderKeyClearParams {
+    #[serde(rename = "providerId")]
+    pub provider_id: String,
+    #[serde(rename = "endpoint", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarProviderKeyResult {
+    #[serde(rename = "provider")]
+    pub provider: AvatarImageProvider,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AvatarBuildParams {
     #[serde(rename = "avatarId")]
     pub avatar_id: Id,
@@ -6988,6 +7118,52 @@ pub struct AvatarPackageReadResult {
 pub struct AvatarBuildProgressEvent {
     #[serde(rename = "avatarId")]
     pub avatar_id: Id,
+    #[serde(rename = "stage")]
+    pub stage: String,
+    #[serde(rename = "done")]
+    pub done: u32,
+    #[serde(rename = "total")]
+    pub total: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModel {
+    #[serde(rename = "id")]
+    pub id: String,
+    #[serde(rename = "bytes", skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<Decimal>,
+    #[serde(rename = "installed")]
+    pub installed: bool,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsStatus {
+    #[serde(rename = "models")]
+    pub models: Vec<AvatarModel>,
+    #[serde(rename = "installing")]
+    pub installing: bool,
+    #[serde(rename = "failure", skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsStatusParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsInstallParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarFramesGenerateParams {
+    #[serde(rename = "avatarId")]
+    pub avatar_id: Id,
+    #[serde(rename = "providerId")]
+    pub provider_id: String,
+    #[serde(rename = "endpoint", skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AvatarModelsProgressEvent {
     #[serde(rename = "stage")]
     pub stage: String,
     #[serde(rename = "done")]
@@ -7078,6 +7254,10 @@ pub enum Request {
     AgentList(AgentListParams),
     #[serde(rename = "agent.message")]
     AgentMessage(AgentMessageParams),
+    #[serde(rename = "agent.report_problem")]
+    AgentReportProblem(AgentReportProblemParams),
+    #[serde(rename = "agent.pane.open")]
+    AgentPaneOpen(AgentPaneOpenParams),
     #[serde(rename = "pane.queue.list")]
     PaneQueueList(PaneQueueListParams),
     #[serde(rename = "pane.queue.remove")]
@@ -7316,8 +7496,20 @@ pub enum Request {
     AvatarAssign(AvatarAssignParams),
     #[serde(rename = "avatar.build")]
     AvatarBuild(AvatarBuildParams),
+    #[serde(rename = "avatar.providers")]
+    AvatarProviders(AvatarProvidersParams),
+    #[serde(rename = "avatar.provider.key.set")]
+    AvatarProviderKeySet(AvatarProviderKeySetParams),
+    #[serde(rename = "avatar.provider.key.clear")]
+    AvatarProviderKeyClear(AvatarProviderKeyClearParams),
     #[serde(rename = "avatar.package.read")]
     AvatarPackageRead(AvatarPackageReadParams),
+    #[serde(rename = "avatar.models.status")]
+    AvatarModelsStatus(AvatarModelsStatusParams),
+    #[serde(rename = "avatar.models.install")]
+    AvatarModelsInstall(AvatarModelsInstallParams),
+    #[serde(rename = "avatar.frames.generate")]
+    AvatarFramesGenerate(AvatarFramesGenerateParams),
 }
 pub const METHODS: &[(&str, &str, &str, bool)] = &[
     ("hello", "HelloParams", "Welcome", false),
@@ -7498,6 +7690,18 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "agent.message",
         "AgentMessageParams",
         "AgentMessageResult",
+        true,
+    ),
+    (
+        "agent.report_problem",
+        "AgentReportProblemParams",
+        "AgentReportProblemResult",
+        true,
+    ),
+    (
+        "agent.pane.open",
+        "AgentPaneOpenParams",
+        "AgentPaneOpenResult",
         true,
     ),
     (
@@ -8005,10 +8209,46 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         true,
     ),
     (
+        "avatar.providers",
+        "AvatarProvidersParams",
+        "AvatarProvidersResult",
+        false,
+    ),
+    (
+        "avatar.provider.key.set",
+        "AvatarProviderKeySetParams",
+        "AvatarProviderKeyResult",
+        false,
+    ),
+    (
+        "avatar.provider.key.clear",
+        "AvatarProviderKeyClearParams",
+        "AvatarProviderKeyResult",
+        false,
+    ),
+    (
         "avatar.package.read",
         "AvatarPackageReadParams",
         "AvatarPackageReadResult",
         false,
+    ),
+    (
+        "avatar.models.status",
+        "AvatarModelsStatusParams",
+        "AvatarModelsStatus",
+        false,
+    ),
+    (
+        "avatar.models.install",
+        "AvatarModelsInstallParams",
+        "AvatarModelsStatus",
+        false,
+    ),
+    (
+        "avatar.frames.generate",
+        "AvatarFramesGenerateParams",
+        "AvatarBuildResult",
+        true,
     ),
 ];
 pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
@@ -8231,6 +8471,10 @@ pub enum EventName {
     AvatarChanged,
     #[serde(rename = "avatar.build.progress")]
     AvatarBuildProgress,
+    #[serde(rename = "avatar.models.changed")]
+    AvatarModelsChanged,
+    #[serde(rename = "avatar.models.progress")]
+    AvatarModelsProgress,
 }
 impl EventName {
     pub const fn as_str(self) -> &'static str {
@@ -8314,6 +8558,8 @@ impl EventName {
             Self::WritingChanged => "writing.changed",
             Self::AvatarChanged => "avatar.changed",
             Self::AvatarBuildProgress => "avatar.build.progress",
+            Self::AvatarModelsChanged => "avatar.models.changed",
+            Self::AvatarModelsProgress => "avatar.models.progress",
         }
     }
 }
@@ -8717,6 +8963,16 @@ pub const EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         name: EventName::AvatarBuildProgress,
         params_type: "AvatarBuildProgressEvent",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::AvatarModelsChanged,
+        params_type: "AvatarModelsStatus",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::AvatarModelsProgress,
+        params_type: "AvatarModelsProgressEvent",
         durable: false,
     },
 ];
@@ -9538,6 +9794,12 @@ impl EventParams for AvatarChangedDraft {
 impl EventParams for AvatarBuildProgressEvent {
     const NAME: EventName = EventName::AvatarBuildProgress;
 }
+impl EventParams for AvatarModelsStatus {
+    const NAME: EventName = EventName::AvatarModelsChanged;
+}
+impl EventParams for AvatarModelsProgressEvent {
+    const NAME: EventName = EventName::AvatarModelsProgress;
+}
 pub mod method {
     pub const HELLO: &str = "hello";
     pub const STATE_SNAPSHOT: &str = "state.snapshot";
@@ -9579,6 +9841,8 @@ pub mod method {
     pub const PANE_PROMPT: &str = "pane.prompt";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
+    pub const AGENT_REPORT_PROBLEM: &str = "agent.report_problem";
+    pub const AGENT_PANE_OPEN: &str = "agent.pane.open";
     pub const PANE_QUEUE_LIST: &str = "pane.queue.list";
     pub const PANE_QUEUE_REMOVE: &str = "pane.queue.remove";
     pub const PANE_CANCEL: &str = "pane.cancel";
@@ -9698,7 +9962,13 @@ pub mod method {
     pub const AVATAR_DELETE: &str = "avatar.delete";
     pub const AVATAR_ASSIGN: &str = "avatar.assign";
     pub const AVATAR_BUILD: &str = "avatar.build";
+    pub const AVATAR_PROVIDERS: &str = "avatar.providers";
+    pub const AVATAR_PROVIDER_KEY_SET: &str = "avatar.provider.key.set";
+    pub const AVATAR_PROVIDER_KEY_CLEAR: &str = "avatar.provider.key.clear";
     pub const AVATAR_PACKAGE_READ: &str = "avatar.package.read";
+    pub const AVATAR_MODELS_STATUS: &str = "avatar.models.status";
+    pub const AVATAR_MODELS_INSTALL: &str = "avatar.models.install";
+    pub const AVATAR_FRAMES_GENERATE: &str = "avatar.frames.generate";
 }
 pub mod method_family {
     pub const PAIR: &[&str] = &[super::method::PAIR_BEGIN, super::method::PAIR_PROVE];
@@ -9835,6 +10105,80 @@ pub mod event {
     pub const WRITING_CHANGED: &str = "writing.changed";
     pub const AVATAR_CHANGED: &str = "avatar.changed";
     pub const AVATAR_BUILD_PROGRESS: &str = "avatar.build.progress";
+    pub const AVATAR_MODELS_CHANGED: &str = "avatar.models.changed";
+    pub const AVATAR_MODELS_PROGRESS: &str = "avatar.models.progress";
+}
+pub mod avatar_build {
+    pub const STATE_NONE: &str = "none";
+    pub const STATE_BUILDING: &str = "building";
+    pub const STATE_READY: &str = "ready";
+    pub const STATE_FAILED: &str = "failed";
+    /// The states of a build, in the order the contract lists them.
+    pub const STATES: [&str; 4] = ["none", "building", "ready", "failed"];
+    /// The kinds the program that builds reports.
+    pub const PROGRAM_FAILURES: [&str; 16] = [
+        "missing_frame",
+        "frame_size",
+        "no_face",
+        "face_too_small",
+        "face_too_large",
+        "lips_outside",
+        "face_near_edge",
+        "out_not_empty",
+        "model_missing",
+        "model_checksum",
+        "model_download",
+        "package",
+        "picture",
+        "runtime",
+        "unsupported",
+        "io",
+    ];
+    /// The kinds the engine itself finds.
+    pub const ENGINE_FAILURES: [&str; 4] = [
+        "build_program_missing",
+        "build_failed",
+        "timed_out",
+        "interrupted",
+    ];
+    /// The kinds the making of the frames adds: the provider's and the picture's.
+    pub const FRAME_FAILURES: [&str; 6] = [
+        "provider_unknown",
+        "provider_settings",
+        "provider_key",
+        "provider_unreachable",
+        "provider_failed",
+        "picture_size",
+    ];
+    /// Every kind a failed build may have.
+    pub const FAILURES: [&str; 26] = [
+        "missing_frame",
+        "frame_size",
+        "no_face",
+        "face_too_small",
+        "face_too_large",
+        "lips_outside",
+        "face_near_edge",
+        "out_not_empty",
+        "model_missing",
+        "model_checksum",
+        "model_download",
+        "package",
+        "picture",
+        "runtime",
+        "unsupported",
+        "io",
+        "build_program_missing",
+        "build_failed",
+        "timed_out",
+        "interrupted",
+        "provider_unknown",
+        "provider_settings",
+        "provider_key",
+        "provider_unreachable",
+        "provider_failed",
+        "picture_size",
+    ];
 }
 
 pub fn error_code(kind: &ErrorKind) -> i64 {

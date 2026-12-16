@@ -29,7 +29,7 @@ impl State {
         );
         let harness = sheet.draft.harness.clone();
         self.avatar_sheet = Some(sheet);
-        let mut effects = Vec::new();
+        let mut effects = vec![send(AvatarCommand::LoadFace)];
         if !self.harnesses_loaded {
             effects.push(Effect::LoadHarnesses);
         }
@@ -195,6 +195,9 @@ impl State {
 
     /// What the engine answered the screen.
     pub(super) fn avatar_event(&mut self, event: Event) -> Vec<Effect> {
+        let Some(event) = self.avatar_face_event(event) else {
+            return Vec::new();
+        };
         match event {
             Event::Created(avatar) => {
                 self.avatars.record_avatar(avatar.clone());
@@ -226,9 +229,16 @@ impl State {
                 Vec::new()
             }
             Event::Failed { step, refusal } => {
-                self.avatar_failed(step, &refusal);
+                if !self.avatar_face_failed(step, &refusal) {
+                    self.avatar_failed(step, &refusal);
+                }
                 Vec::new()
             }
+            // The face section's answers are taken before (`avatar_face_event`).
+            Event::FaceRead { .. }
+            | Event::ModelsInstalling(_)
+            | Event::KeyChanged(_)
+            | Event::FaceStarted(_) => Vec::new(),
         }
     }
 

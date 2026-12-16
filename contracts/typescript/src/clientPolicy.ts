@@ -13,7 +13,8 @@ export const clientPolicy = {
     "copiedFeedbackMs": 1500,
     "serviceCommandMs": 60000,
     "bridgeStartMs": 20000,
-    "bridgeGreetingMs": 45000
+    "bridgeGreetingMs": 45000,
+    "machineProbeMs": 3000
   },
   "webRead": {
     "settlePollMs": 80,
@@ -35,6 +36,7 @@ export const clientPolicy = {
     "webLinks": 128,
     "modelPages": 32,
     "tickerHistory": 3,
+    "inboxSummaryChars": 120,
     "heldMessages": 300,
     "offscreenMessages": 50,
     "followedReadTries": 3,
@@ -42,8 +44,10 @@ export const clientPolicy = {
     "incomingQueueBytes": 33554432,
     "requestWindows": 2,
     "requestsInFlight": 2,
+    "requestsQueued": 128,
     "serviceReportBytes": 65536,
-    "bridgePreambleBytes": 65536
+    "bridgePreambleBytes": 65536,
+    "bridgeStderrBytes": 16384
   },
   "pageSize": {
     "queue": 64,
@@ -71,6 +75,15 @@ export const clientPolicy = {
   "crashReports": {
     "folder": "crashes",
     "incomingPrefix": "incoming-"
+  },
+  "responseAttachments": {
+    "transfers": 4,
+    "bytes": 4194304,
+    "ageMs": 30000
+  },
+  "packageFetch": {
+    "attempts": 4,
+    "retryBaseMs": 2000
   },
   "editor": {
     "prefetchLines": 160,
@@ -138,6 +151,7 @@ export const clientPolicy = {
     "sessionChars": 64,
     "codecsMax": 8,
     "codecChars": 16,
+    "timingKindChars": 16,
     "messageBytes": 49152,
     "speechChunkBytes": 32768,
     "speechBytes": 786432,
@@ -161,7 +175,11 @@ export const clientPolicy = {
     "promptsRemembered": 16,
     "faceFilesMax": 65,
     "faceBytes": 9437184,
-    "facePathBytes": 96
+    "facePathBytes": 96,
+    "faceMaxSide": 256,
+    "faceIdleMs": 66,
+    "faceSpeakingMs": 33,
+    "faceHeightShare": 0.6
   },
   "clientName": {
     "mac": "mac",
@@ -179,6 +197,9 @@ export const clientPolicy = {
     "sshAliveMisses": 4,
     "bridgeGreeting": "soyeht-connect 1",
     "bridgeCommand": "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
+  },
+  "permission": {
+    "fullAccessKind": "full_access"
   },
   "texts": {
     "harnessSwitchTitle": "Switch agent",
@@ -247,6 +268,30 @@ export const clientPolicy = {
     "projectTrustRestrict": "Keep restricted",
     "projectTrustRestrictedNote": "This folder is restricted: language servers run with code execution off, or do not start.",
     "projectTrustFailed": "Soyeht could not save this choice.",
+    "projectTrustStateTrusted": "Trusted",
+    "projectTrustStateRestricted": "Restricted",
+    "projectTrustTrustedNote": "This folder is trusted: language servers may run its build files.",
+    "projectTrustChipHelp": "Click to review whether this folder is trusted.",
+    "permissionChipHelp": "Permission mode: how much the agent may do without asking. Click to change it.",
+    "permissionFullAccessNote": "Full access: the agent runs every action without asking.",
+    "privacyTitle": "Privacy",
+    "privacyNoTelemetry": "Soyeht sends no telemetry. It has no account, no analytics and no advertising.",
+    "privacyLocal": "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too.",
+    "privacyListening": "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet.",
+    "privacyNetworkHeading": "What uses the network",
+    "privacyNetworkUpdates": "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences.",
+    "privacyNetworkModels": "Models: voice, dictation and avatar face models are downloaded only after you ask for them, with an Install button or, for the face models, soyeht avatar models install.",
+    "privacyNetworkUsage": "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead.",
+    "privacyNetworkAdapters": "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button.",
+    "privacyNetworkSpeech": "Apple speech: on the Mac, iPhone and iPad, dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers.",
+    "privacyNetworkSpeechDesktop": "Voice: on Windows and Linux, what you say is turned into words on this computer by the Whisper model you installed, or by a cloud provider you add yourself. Dictation is not available there.",
+    "privacyNetworkAgents": "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it.",
+    "privacyNetworkProviders": "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in.",
+    "privacyNetworkWeb": "Web panes load the pages you open.",
+    "privacyCrashes": "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue.",
+    "privacyLicence": "Soyeht is open source under the Apache License 2.0.",
+    "privacyPlatforms": "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht.",
+    "privacyPolicyPointer": "The full policy is PRIVACY.md in github.com/soyeht/soyeht.",
     "updateSoyeht": "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one.",
     "pairingCodeTitle": "Type this code on your computer",
     "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
@@ -259,6 +304,8 @@ export const clientPolicy = {
     "machineNotRegisteredCommand": "soyeht service install",
     "machineNotStarted": "Soyeht's engine did not start on this machine.",
     "machineRefused": "Soyeht's engine on this machine refused the connection.",
+    "machineFailed": "Soyeht on this machine could not open the connection.",
+    "machineSshUnusable": "SSH on this computer could not start: its configuration has an error, or the program is missing.",
     "machineVersion": "This machine runs a version of Soyeht that this app cannot speak to. Update Soyeht on both.",
     "machineUnreachable": "This machine cannot be reached. Soyeht keeps trying.",
     "machineNotSoyeht": "This machine answered with something that is not Soyeht.",
@@ -267,6 +314,7 @@ export const clientPolicy = {
     "machineSameEngine": "This is the same Soyeht as another machine in your list.",
     "machineLingerWarning": "Programs on this machine stop when you log out of it. To keep them running, an administrator runs this there once:",
     "machineLingerCommand": "sudo loginctl enable-linger \"$USER\"",
+    "machineLingerCommandFor": "sudo loginctl enable-linger --",
     "machineRevoked": "This computer's access to this machine was revoked there. Pair again to use it.",
     "machineNotPairedEngine": "The engine that answered is not the one this computer paired with. Soyeht keeps trying.",
     "machineNoTailnet": "Tailscale is not connected on this computer.",
@@ -274,7 +322,11 @@ export const clientPolicy = {
     "machineNoWebPane": "A web pane opens on the machine itself. This window cannot show one from another machine yet.",
     "machineLocalAddress": "This address is on that machine, not on this computer.",
     "machineRemoveStillListed": "This computer stays in that machine's list of devices until it is revoked there.",
-    "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours."
+    "machineRemoveWaitsADay": "After you remove it, this computer cannot pair with that machine again for 24 hours.",
+    "deviceKindPhone": "phone",
+    "deviceKindTablet": "tablet",
+    "deviceKindComputer": "computer",
+    "pairingFullControl": "This device will be able to do everything you can do at this computer."
   },
   "inlineImageTypes": [
     "image/png",
@@ -324,13 +376,15 @@ export const clientPolicy = {
     "claude": "Claude",
     "codex": "Codex",
     "cursor": "Cursor",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "antigravity": "Antigravity"
   },
   "usageHarnesses": {
     "claude": "claude",
     "codex": "codex",
     "cursor": "cursor",
-    "opencode": "opencode"
+    "opencode": "opencode",
+    "antigravity": "antigravity"
   },
   "configRoles": {
     "model": {
@@ -364,5 +418,51 @@ export const clientPolicy = {
     "punctuation": "ink",
     "constant": "warning",
     "variable": "ink"
+  },
+  "paneShortcuts": {
+    "splitRight": {
+      "key": "\\",
+      "typed": "|",
+      "label": "|"
+    },
+    "splitDown": {
+      "key": "-",
+      "typed": "_",
+      "label": "-"
+    },
+    "focusLeft": {
+      "key": "left",
+      "label": "Left"
+    },
+    "focusRight": {
+      "key": "right",
+      "label": "Right"
+    },
+    "focusUp": {
+      "key": "up",
+      "label": "Up"
+    },
+    "focusDown": {
+      "key": "down",
+      "label": "Down"
+    },
+    "nextPane": {
+      "key": "]",
+      "typed": "}",
+      "label": "]"
+    },
+    "previousPane": {
+      "key": "[",
+      "typed": "{",
+      "label": "["
+    },
+    "newPane": {
+      "key": "n",
+      "label": "N"
+    },
+    "closePane": {
+      "key": "w",
+      "label": "W"
+    }
   }
 } as const;

@@ -19,6 +19,7 @@ use crate::{
     ports::{PortScanError, PortScanObservation, PortScanPort, SupervisorPort},
     usage::FixtureHost,
 };
+mod avatar_packages;
 mod peers;
 pub use peers::{
     FIXTURE_COMPUTER_NODE, FIXTURE_NODE_KEY, FIXTURE_PHONE_ADDRESS, FIXTURE_PHONE_NODE,
@@ -42,6 +43,13 @@ const DROP_AGENT_BEFORE_POLL: &str = "test-drop-current-agent-before-poll";
 const ADVANCE_SCREEN_BEFORE_SWITCH: &str = "test-advance-screen-before-harness-switch-commit";
 /// Makes closing the process a harness switch retired fail.
 const FAIL_OLD_CLOSE: &str = "test-fail-harness-switch-old-close";
+/// Makes the stand-in avatar builder say the face models are not installed while it holds `missing`
+/// (its install writes `installed` into it).
+const AVATAR_MODELS: &str = "test-avatar-models";
+/// Makes the stand-in avatar builder wait at its install and at its third picture while it exists.
+const AVATAR_HOLD: &str = "test-avatar-hold";
+/// Makes the stand-in avatar builder fail the making of the pictures with the kind it holds.
+const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
 /// While this marker exists every local client counts as the signed Mac app.
@@ -78,6 +86,9 @@ const TICK_CEILING_VARIABLE: &str = "SOYEHT_TEST_TICK_CEILING_MS";
 /// Takes the scan of the local servers out of the engine: it cannot list, so it is never run.
 const NO_PORT_SCAN_VARIABLE: &str = "SOYEHT_TEST_NO_PORT_SCAN";
 
+/// Set, the engine builds an avatar with a stand-in program that makes a small package (ADR 0166).
+const AVATAR_BUILDER_VARIABLE: &str = "SOYEHT_TEST_AVATAR_BUILDER";
+
 /// Leaves the user's skill folder unfollowed (see [`Hooks::follows_user_skills`]).
 const NO_USER_SKILLS_VARIABLE: &str = "SOYEHT_TEST_NO_USER_SKILLS";
 
@@ -104,6 +115,7 @@ pub struct FileHooks {
     tick_ceiling: Option<std::time::Duration>,
     no_port_scan: bool,
     no_user_skills: bool,
+    builds_avatars: bool,
     measures_cost: bool,
 }
 
@@ -140,6 +152,7 @@ impl FileHooks {
             tick_ceiling,
             no_port_scan: std::env::var_os(NO_PORT_SCAN_VARIABLE).is_some(),
             no_user_skills: std::env::var_os(NO_USER_SKILLS_VARIABLE).is_some(),
+            builds_avatars: std::env::var_os(AVATAR_BUILDER_VARIABLE).is_some(),
             measures_cost: std::env::var_os(MEASURE_COST_VARIABLE).is_some(),
             usage_fixtures: std::env::var_os(USAGE_FIXTURES_VARIABLE).map(PathBuf::from),
             poll_skills: std::env::var_os(POLL_SKILLS_VARIABLE).is_some(),
@@ -220,6 +233,13 @@ impl Hooks for FileHooks {
 
     fn fail_old_close(&self) -> bool {
         self.marker(FAIL_OLD_CLOSE).is_file()
+    }
+
+    fn avatar_builder(&self) -> Option<Arc<dyn crate::avatar_builder::AvatarBuilder>> {
+        self.builds_avatars.then(|| {
+            Arc::new(avatar_packages::StandInBuilder)
+                as Arc<dyn crate::avatar_builder::AvatarBuilder>
+        })
     }
 
     fn pause_editor_autosave(&self) -> bool {

@@ -3,8 +3,9 @@
 //! on a thread of its own. Every call returns at once; what the loop does behind it (a permission, a
 //! device, the models) comes back as the phase, the failure, and the outputs of `poll`.
 
-use super::{VoiceHooks, VoiceLoop, VoiceLoopOptions, VoicePorts};
+use super::{SetupFailure, VoiceHooks, VoiceLoop, VoiceLoopOptions, VoicePorts};
 use crate::conversation::{LoopOutput, StageVoice, VoiceSession, Wake};
+use crate::guidance::Help;
 use crate::machine::VoiceTurnPhase;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -22,7 +23,7 @@ impl LoopSession {
     /// there, not on the caller's thread). `wake` is called, from the loop's thread, whenever the
     /// window has something to see: a turn, a cancel, a change of what the stage reads.
     pub fn spawn(
-        ports: impl FnOnce() -> Result<VoicePorts, String> + Send + 'static,
+        ports: impl FnOnce() -> Result<VoicePorts, SetupFailure> + Send + 'static,
         options: VoiceLoopOptions,
         wake: &Wake,
     ) -> std::io::Result<Self> {
@@ -93,6 +94,15 @@ impl VoiceSession for LoopSession {
 
     fn failure(&self) -> Option<String> {
         self.voice_loop.status().failure
+    }
+
+    fn help(&self) -> Option<Help> {
+        self.voice_loop.status().help
+    }
+
+    fn failure_and_help(&self) -> (Option<String>, Option<Help>) {
+        let status = self.voice_loop.status();
+        (status.failure, status.help)
     }
 
     fn heard(&self) -> Option<StageVoice> {
@@ -218,6 +228,48 @@ mod tests {
         eventually(|| session.failure().is_some());
         assert_eq!(session.failure().as_deref(), Some("No microphone for you."));
         assert_eq!(session.phase(), VoiceTurnPhase::Off);
+    }
+
+    #[test]
+    fn a_microphone_the_system_refuses_is_the_failure_with_its_help_and_the_pane_offers_the_button()
+    {
+        use crate::conversation::{Conversation, Look, SessionConfig};
+        use crate::guidance::{Help, System};
+        use crate::voice_loop::AudioError;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let (session, fakes, _) = session();
+        fakes.mic.lock().unwrap().fail_to_start = Some(AudioError::Denied);
+        let session = RefCell::new(Some(session));
+        let factory: crate::conversation::SessionFactory =
+            Rc::new(move |_, _| Box::new(session.borrow_mut().take().expect("one session")));
+        let mut conversation = Conversation::new(Some(factory), Arc::new(|| {}), false);
+        conversation.toggle_voice();
+        let config = SessionConfig::default();
+        let look = |current| Look {
+            messages: &[],
+            current,
+            epoch: 0,
+            active_prompt: None,
+            config: &config,
+        };
+        conversation.observe(look(false));
+        conversation.observe(look(true));
+        for _ in 0..2_000 {
+            conversation.observe(look(true));
+            if conversation.notice().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The audio's own failure, through the loop, to the sentence and the button of each system.
+        assert_eq!(
+            conversation.notice(),
+            Some(Help::MicrophoneDenied.text(System::current()).as_str())
+        );
+        let windows = conversation.remedy_on(System::Windows).unwrap();
+        assert_eq!(windows.address, "ms-settings:privacy-microphone");
+        assert_eq!(conversation.remedy_on(System::Linux), None);
     }
 
     #[test]

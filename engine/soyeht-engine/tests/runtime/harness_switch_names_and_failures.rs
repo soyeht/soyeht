@@ -1,4 +1,5 @@
 use super::*;
+use soyeht_protocol::limits;
 
 #[test]
 fn unnamed_agent_panes_take_unique_harness_names_in_their_workspace() {
@@ -132,50 +133,133 @@ fn induced_candidate_failure_leaves_the_original_session_serving_prompts() {
     let pane_after_failure = client.pane(&pane);
     assert_eq!(pane_after_failure["agent"]["harness"], "test-agent");
     assert_eq!(pane_after_failure["agent"]["sessionId"], original_session);
+    // The failed switch gave back the queue it held, and told the clients.
+    assert_eq!(pane_after_failure["agent"]["queuePaused"], false);
+    let probe = rig.database_probe();
+    assert_eq!(probe.event_count("pane.queue.paused").unwrap(), 1);
+    assert_eq!(probe.event_count("pane.queue.resumed").unwrap(), 1);
 
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"original-still-live","idempotencyKey":"original-after-failure"}),
     );
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
-    loop {
-        if rig.native_session(&original_session)["history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|turn| turn[0] == "original-still-live")
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the original session did not serve a prompt after candidate failure"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    super::harness_switch::wait_for_native_turn(&rig, &original_session, "original-still-live");
     assert_open_processes(&rig, 1);
 }
 
 #[test]
-fn continuation_build_failure_leaves_the_original_session_serving_prompts() {
-    let mut rig = Rig::new();
+fn a_pending_prompt_too_long_for_the_package_stays_queued_and_runs_whole_after_the_switch() {
+    let rig = Rig::new();
     let (mut client, pane) = rig.agent();
     rig.install_switch_harnesses();
-    let original_session = client.pane(&pane)["agent"]["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"slow","idempotencyKey":"continuation-active"}),
     );
     client.wait_state(&pane, "working");
-    let oversized = client.call(
+    let short = "short-pending-prompt";
+    client.call(
         "pane.prompt",
+        json!({"paneId":pane,"text":short,"idempotencyKey":"continuation-short"}),
+    );
+    let oversized = format!("pending-start {} pending-end", "x".repeat(20_000));
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":oversized,"idempotencyKey":"continuation-too-large"}),
+    );
+    let result = client.call(
+        "pane.harness.switch",
+        json!({"paneId":pane,"harness":"next-agent","idempotencyKey":"switch-long-pending"}),
+    );
+    assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
+    let new_session = result["newSessionId"].as_str().unwrap();
+    let package = super::harness_switch::continuation_package(&rig, new_session);
+    // The short prompt left the queue inside the package; the long one stays and runs whole.
+    assert!(package.contains(short));
+    assert!(!package.contains("pending-start") && !package.contains("omitted"));
+    let path = rig
+        .path
+        .join("next-native")
+        .join(format!("{new_session}.json"));
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    loop {
+        let delivered = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|value| value["history"].as_array().cloned())
+            .map_or(0, |history| {
+                history.iter().filter(|turn| turn[0] == oversized).count()
+            });
+        if delivered > 0 {
+            assert_eq!(delivered, 1, "the long prompt was delivered more than once");
+            let history = fs::read(&path).unwrap();
+            let history = serde_json::from_slice::<Value>(&history).unwrap();
+            assert!(
+                history["history"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|turn| turn[0] != short),
+                "the short prompt ran again after the package carried it"
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the long pending prompt was never delivered whole to the new session"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    client.wait_state(&pane, "idle");
+    assert!(
+        soyeht_store::agents::queue(&Store::open(&rig.path).unwrap(), &pane)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn continuation_build_failure_leaves_the_original_session_serving_prompts() {
+    let mut rig = Rig::new();
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "Pull", &rig.path, "failure-workspace");
+    let (mut client, pane) = rig.open_agent(client, &json!(workspace));
+    rig.install_switch_harnesses();
+    let before = client.pane(&pane);
+    // The title of the pane's active task goes into the package; a title as long as the whole
+    // bound leaves no room for the messages around it.
+    let title = "T".repeat(limits::HARNESS_CONTINUATION_BYTES);
+    client.call(
+        "task.create",
         json!({
-            "paneId":pane,"text":"x".repeat(20_000),
-            "idempotencyKey":"continuation-too-large"
+            "workspaceId":workspace,"title":title,"mustNotChange":"Keep the pane",
+            "idempotencyKey":"continuation-failure-task"
         }),
+    );
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"task-claim","idempotencyKey":"continuation-claim"}),
+    );
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    let original_session = loop {
+        let current = client.pane(&pane);
+        if current["agent"]["sessionId"].is_string()
+            && current["agent"]["sessionId"] != before["agent"]["sessionId"]
+        {
+            break current["agent"]["sessionId"].as_str().unwrap().to_owned();
+        }
+        assert!(Instant::now() < deadline, "the pane did not claim the task");
+        thread::sleep(Duration::from_millis(20));
+    };
+    client.wait_state(&pane, "idle");
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"slow","idempotencyKey":"continuation-active"}),
+    );
+    client.wait_state(&pane, "working");
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"frozen-pending","idempotencyKey":"continuation-pending"}),
     );
     let failed = client.request(
         "pane.harness.switch",
@@ -187,36 +271,7 @@ fn continuation_build_failure_leaves_the_original_session_serving_prompts() {
     assert_eq!(failed["error"]["data"]["kind"], "harness_switch_failed");
     assert_eq!(client.pane(&pane)["agent"]["harness"], "test-agent");
     assert_eq!(client.pane(&pane)["agent"]["sessionId"], original_session);
-    client.call(
-        "pane.queue.remove",
-        json!({
-            "paneId":pane,"promptId":oversized["promptId"],
-            "idempotencyKey":"remove-oversized-continuation"
-        }),
-    );
-    client.call(
-        "pane.prompt",
-        json!({
-            "paneId":pane,"text":"original-after-package-failure",
-            "idempotencyKey":"prompt-after-package-failure"
-        }),
-    );
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
-    loop {
-        if rig.native_session(&original_session)["history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|turn| turn[0] == "original-after-package-failure")
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the original session did not serve a prompt after continuation failure"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    super::harness_switch::wait_for_native_turn(&rig, &original_session, "frozen-pending");
     assert_open_processes(&rig, 1);
     drop(client);
     rig.kill_engine();
@@ -353,24 +408,33 @@ fn configuration_timeout_preserves_late_confirmation_without_retrying_or_restart
     client.call("pane.config.set", json!({"paneId":pane,"configId":"model","value":"model-b","idempotencyKey":"after-timeout"}));
 }
 
-#[test]
-fn cancellation_pauses_the_durable_queue_until_explicit_resume() {
-    let mut rig = Rig::new();
-    let (mut client, pane) = rig.agent();
+/// Runs a turn that does not end by itself, optionally queues `waiting` behind it, interrupts the
+/// turn and waits for the pane to be idle again. Returns the queued message, if any.
+fn interrupt_a_turn(client: &mut Client, pane: &str, waiting: Option<&str>) -> Option<Value> {
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"silent","idempotencyKey":"first"}),
     );
-    client.wait_state(&pane, "working");
-    let waiting = client.call(
-        "pane.prompt",
-        json!({"paneId":pane,"text":"after-resume","idempotencyKey":"second"}),
-    );
+    client.wait_state(pane, "working");
+    let queued = waiting.map(|text| {
+        client.call(
+            "pane.prompt",
+            json!({"paneId":pane,"text":text,"idempotencyKey":"second"}),
+        )
+    });
     client.call(
         "pane.cancel",
         json!({"paneId":pane,"idempotencyKey":"interrupt"}),
     );
-    client.wait_state(&pane, "idle");
+    client.wait_state(pane, "idle");
+    queued
+}
+
+#[test]
+fn cancellation_pauses_the_durable_queue_until_explicit_resume() {
+    let mut rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let waiting = interrupt_a_turn(&mut client, &pane, Some("after-resume")).unwrap();
     let queue = client.call("pane.queue.list", json!({"paneId":pane}));
     assert_eq!(queue["paused"], true);
     assert_eq!(queue["items"].as_array().unwrap().len(), 1);
@@ -408,4 +472,106 @@ fn cancellation_pauses_the_durable_queue_until_explicit_resume() {
         .event_count("pane.queue.resumed")
         .unwrap();
     assert_eq!(events, 1);
+}
+
+/// Waits until the prompt `prompt` has ended its turn.
+fn wait_for_turn_end(rig: &Rig, prompt: &Value) {
+    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
+    while rig
+        .database_probe()
+        .event_count_by_field("pane.turn_ended", "promptId", prompt.as_str().unwrap())
+        .unwrap()
+        != 1
+    {
+        assert!(Instant::now() < deadline, "the prompt did not run");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn cancelling_with_nothing_queued_lets_the_next_message_run_at_once() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    interrupt_a_turn(&mut client, &pane, None);
+    let queue = client.call("pane.queue.list", json!({"paneId":pane}));
+    assert_eq!(queue["paused"], false, "an interruption held nothing");
+    assert!(queue["items"].as_array().unwrap().is_empty());
+
+    let correction = client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"correction","idempotencyKey":"second"}),
+    );
+    wait_for_turn_end(&rig, &correction["promptId"]);
+    assert!(
+        client.call("pane.queue.list", json!({"paneId":pane}))["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        rig.database_probe()
+            .event_count("pane.queue.paused")
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn removing_the_last_waiting_message_gives_an_interrupted_queue_back() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    let waiting = interrupt_a_turn(&mut client, &pane, Some("never-mind")).unwrap();
+    assert_eq!(client.pane(&pane)["agent"]["queuePaused"], true);
+
+    client.call(
+        "pane.queue.remove",
+        json!({"paneId":pane,"promptId":waiting["promptId"],"idempotencyKey":"remove"}),
+    );
+    assert_eq!(client.pane(&pane)["agent"]["queuePaused"], false);
+    assert_eq!(
+        rig.database_probe()
+            .event_count("pane.queue.resumed")
+            .unwrap(),
+        1
+    );
+    let next = client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"next","idempotencyKey":"third"}),
+    );
+    wait_for_turn_end(&rig, &next["promptId"]);
+}
+
+#[test]
+fn messages_held_by_an_interruption_wait_through_a_switch_and_run_when_resumed() {
+    let rig = Rig::new();
+    let (mut client, pane) = rig.agent();
+    rig.install_switch_harnesses();
+    let held = interrupt_a_turn(&mut client, &pane, Some("held-by-the-interruption")).unwrap();
+    assert_eq!(client.pane(&pane)["agent"]["queuePaused"], true);
+
+    client.call(
+        "pane.harness.switch",
+        json!({"paneId":pane,"harness":"next-agent","idempotencyKey":"switch-while-paused"}),
+    );
+    assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
+    // The switch does not release what the person chose to hold: the message stays queued and
+    // paused, so the card shows it with Resume, and the new session answers nothing yet.
+    let queue = client.call("pane.queue.list", json!({"paneId":pane}));
+    assert_eq!(queue["paused"], true);
+    assert_eq!(queue["items"].as_array().unwrap().len(), 1);
+    assert_eq!(queue["items"][0]["promptId"], held["promptId"]);
+    let probe = rig.database_probe();
+    assert_eq!(probe.event_count("pane.queue.paused").unwrap(), 1);
+    assert_eq!(probe.event_count("pane.queue.resumed").unwrap(), 0);
+
+    let after = client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"after-the-switch","idempotencyKey":"third"}),
+    );
+    client.call(
+        "pane.queue.resume",
+        json!({"paneId":pane,"idempotencyKey":"resume-after-switch"}),
+    );
+    wait_for_turn_end(&rig, &held["promptId"]);
+    wait_for_turn_end(&rig, &after["promptId"]);
 }

@@ -62,6 +62,38 @@ class LaunchdDefinition(unittest.TestCase):
             self.assertEqual((data / "engine.plist").stat().st_mode & 0o777, 0o600)
 
 
+class ServiceHome(unittest.TestCase):
+    """The services run in a home of their own, so the engine reads none of the person's accounts."""
+
+    def definitions(self, **arguments):
+        defined = {}
+
+        class FakeLauncher:
+            def define(self, component, argv, environment, log):
+                defined[component] = dict(environment)
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        with mock.patch.object(e2e, "short_temp_root", return_value=Path(temporary.name)), \
+                mock.patch.object(e2e, "stage_programs", return_value=Path("/programs")), \
+                mock.patch.object(e2e.subprocess, "check_output", return_value="1"), \
+                mock.patch.object(e2e, "make_launcher", return_value=FakeLauncher()):
+            services = e2e.Services(Path("/programs"), **arguments)
+        return services, defined
+
+    def test_by_default_both_services_get_an_empty_private_home_inside_the_run(self):
+        services, defined = self.definitions()
+        home = services.data / "home"
+        self.assertEqual({component: environment["HOME"] for component, environment in
+                          defined.items()}, {"ptyd": str(home), "engine": str(home)})
+        self.assertEqual(list(home.iterdir()), [])
+        self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+
+    def test_a_run_of_the_real_harnesses_passes_the_home_it_needs(self):
+        _, defined = self.definitions(home=Path("/person"))
+        self.assertEqual(defined["engine"]["HOME"], "/person")
+
+
 class LaunchdBootstrap(unittest.TestCase):
     def launcher(self, directory):
         with mock.patch.object(platform.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):

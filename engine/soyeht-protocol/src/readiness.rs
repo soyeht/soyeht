@@ -197,4 +197,25 @@ pub const HARNESSES: &[Harness] = &[
             (ReadinessSystem::Windows, "npm install -g opencode-ai"),
         ]),
     },
+    Harness {
+        id: "registry.antigravity-acp",
+        hints: Hints(&[
+            (
+                ReadinessSystem::Macos,
+                "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            ),
+            (
+                ReadinessSystem::Debian,
+                "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            ),
+            (
+                ReadinessSystem::Fedora,
+                "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            ),
+            (
+                ReadinessSystem::Windows,
+                "irm https://antigravity.google/cli/install.ps1 | iex",
+            ),
+        ]),
+    },
 ];
