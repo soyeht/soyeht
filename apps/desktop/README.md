@@ -289,7 +289,7 @@ problem line naming the missing program when one is not there.
 On Linux the window needs a Vulkan driver; a machine without a graphics card uses Mesa's
 software renderer, which needs an up-to-date Mesa (see "Graphics on Linux" in
 `docs/platforms.md`: `mesa-vulkan-drivers`, and `sudo dnf upgrade mesa-vulkan-drivers` on
-Fedora).
+Fedora). The window does not mention the software renderer; the log names it.
 
 The socket is found in the data directory of the client's profile, in the system's native data
 location (`~/Library/Application Support/Soyeht.next/dev` on macOS, `%LOCALAPPDATA%\Soyeht.next\dev`
