@@ -77,7 +77,8 @@ Which route a machine takes:
   `soyeht connect` is not the signed app.
 - **A Mac reached by `ssh`** works, as the unsigned local program it is there: the engine refuses it
   what only the signed app may do (trusting a folder, `project.trust.set` of contract 18; opening or
-  deciding a pairing; `pane.experiment.*`). The client shows such a refusal with `machineSignedAppOnly`
+  deciding a pairing, `device.pair.start` and `device.pair.decide`; revoking a device,
+  `device.revoke`; `pane.experiment.*`). The client shows such a refusal with `machineSignedAppOnly`
   and does not ask again.
 - **A Linux computer with a screen** takes either: `ssh`, or `paired` when the person approves at that
   computer with the code (ADR 0164).
@@ -324,7 +325,13 @@ Built in slices F3 to F5. The engine already keeps the kind a device sends. The 
 it (`device::pair`), and its approval and list of devices say it, in the words `deviceKindPhone`,
 `deviceKindTablet` and `deviceKindComputer` of `x-clientPolicy.texts`, with `pairingFullControl`
 (the line of the last rule below) on the question: "Allow access for the computer ..." when the
-device says a kind, "Allow ..." as before when it says none.
+device says a kind, "Allow ..." as before when it says none. A computer pairs through `Set::pair`,
+which sends `computer`; the credential it returns is kept with `Set::keep_paired`. `Set::add` says
+whether the machine was written to the file (`Unsaved` when it was not). A machine a pairing made
+that cannot be written is of no use and leaves a device in the other machine's list that the person
+cannot see, so `keep_paired` removes it again, which revokes the device, and tells the person
+(`machineNotSaved`, with `machineRemoveStillListed` when the device could not be revoked). A request
+that has a kind and no comparison code shows the kind alone.
 
 A computer pairs with a remote engine as a phone does (contract 08, section 2.2): the remote
 computer opens the pairing window and shows the link, the computer takes the link as text, both show
@@ -467,6 +474,12 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 5. **An address of the machine's own is not the client's.** A link to `localhost` or a loopback
    address in a remote terminal or a remote agent's reply points at that machine. The client does
    not open it on its own computer; it says where the address is (`machineLocalAddress`).
+   The rule is `machines::remote_own_address`, and its cases are `contracts/vectors/own-address.json`,
+   which every client passes. The address is read the way a browser reads it (the WHATWG rules: short,
+   decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, `\` as `/`, the host after the last
+   `@`), and these hosts are the machine's own: `localhost` and `*.localhost`, `127.0.0.0/8`,
+   `0.0.0.0/8`, `169.254.0.0/16`, `::`, `::1`, `fe80::/10` and an IPv4 address of those carried in
+   IPv6. A tailnet address and any other address are another machine's.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
@@ -490,6 +503,18 @@ word alone the client does none of these:
 5. **Start, change or update the client.** The update of the app is the app's own (contract 15).
 6. **Choose a credential.** Which token or key the client presents is decided by the saved machine
    (section 3), never by an id or a name the other side sends.
+
+Where each is proved in the Rust client (`apps/desktop/crates/soyeht-client/tests/`): 1 by
+`ssh_route.rs` (and the paired route's own hello carries no `web_host`); a web pane command that the
+person gives a remote machine is refused with `machineNoWebPane` before it is sent, and a refusal for
+the role (`forbidden_role`) of a decision that is the signed app's (trusting a folder, pairing or
+revoking a device) is shown as `machineSignedAppOnly` only when the engine is a Mac reached by `ssh`
+(its welcome names `macos`); a paired machine, a Linux or Windows machine and an engine that names
+no machine keep the engine's words, and so does any other role refusal, all in `remote_refusals.rs`; the
+avatar packages of this computer are kept for the local engine only (`remote_refusals.rs`: a remote
+engine's list of avatars cannot prune them); 2 for an address of the machine's own by
+`own-address.json`; 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+`hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine
 keeps what it keeps per local client (the focused workspace and pane) in the scope it gives every

@@ -6,7 +6,7 @@
 
 use soyeht_client::{
     Event,
-    machines::{Held, MachineId, Reason, Removal, Route},
+    machines::{Held, MachineId, NotKept, Reason, Removal, Route, Unsaved},
 };
 use soyeht_protocol::{DeviceRevokeParams, Request, client_policy, frame::read_json};
 use std::time::Duration;
@@ -54,12 +54,15 @@ fn a_paired_route_wins_over_an_ssh_route_to_the_same_engine_whichever_came_first
     let mut route = FakeEngine::greeting(first.pipes[0].open(), "mac");
     route.handshake();
     connected(&first, &ssh);
-    let paired = first.set.add(
-        "mac",
-        Route::Paired {
-            credential: paired_engine("mac").credential,
-        },
-    );
+    let paired = first
+        .set
+        .add(
+            "mac",
+            Route::Paired {
+                credential: paired_engine("mac").credential,
+            },
+        )
+        .unwrap();
     connected(&first, &paired);
     assert!(
         read_json::<serde_json::Value>(&mut route.0)
@@ -74,12 +77,15 @@ fn a_paired_route_wins_over_an_ssh_route_to_the_same_engine_whichever_came_first
 
     // The paired route is first: the ssh route that answers with its engine is closed.
     let mut second = session("paired-first", &["a-box"]);
-    let paired = second.set.add(
-        "mac",
-        Route::Paired {
-            credential: paired_engine("mac").credential,
-        },
-    );
+    let paired = second
+        .set
+        .add(
+            "mac",
+            Route::Paired {
+                credential: paired_engine("mac").credential,
+            },
+        )
+        .unwrap();
     connected(&second, &paired);
     let ssh = second.add("a-box");
     ssh_is_closed_as_the_same_engine(&second, &ssh, "mac");
@@ -89,12 +95,7 @@ fn a_paired_route_wins_over_an_ssh_route_to_the_same_engine_whichever_came_first
 #[test]
 fn the_local_engine_wins_over_a_paired_route_that_was_connected_first() {
     let mut session = session("paired-local", &[]);
-    let paired = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: paired_engine("mac").credential,
-        },
-    );
+    let paired = session.add_paired("mac", paired_engine("mac").credential);
     connected(&session, &paired);
     let _local = local_answers_as(&session, "mac");
     wait_for(&session.events(&paired), |e| {
@@ -107,12 +108,7 @@ fn the_local_engine_wins_over_a_paired_route_that_was_connected_first() {
 fn removing_a_paired_machine_revokes_this_computers_device_there_first() {
     let mut session = session("paired-revoke", &[]);
     let engine = paired_engine("mac");
-    let paired = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: engine.credential,
-        },
-    );
+    let paired = session.add_paired("mac", engine.credential);
     connected(&session, &paired);
     assert_eq!(session.set.remove(&paired), Removal::Removed);
     let revoke = engine.asked.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -124,12 +120,7 @@ fn removing_a_paired_machine_revokes_this_computers_device_there_first() {
 #[test]
 fn a_paired_machine_that_cannot_be_reached_is_forgotten_and_still_listed_there() {
     let mut session = session("paired-dead", &[]);
-    let paired = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: dead_credential("mac"),
-        },
-    );
+    let paired = session.add_paired("mac", dead_credential("mac"));
     assert_eq!(session.set.remove(&paired), Removal::StillListed);
     assert!(session.set.machine(&paired).is_none() && session.set.saved().is_empty());
     session.finish();
@@ -139,12 +130,7 @@ fn a_paired_machine_that_cannot_be_reached_is_forgotten_and_still_listed_there()
 fn removal_with(name: &str, revoke: Revoke) -> (Removal, serde_json::Value) {
     let mut session = session(name, &[]);
     let engine = paired_engine_that("mac", revoke);
-    let paired = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: engine.credential,
-        },
-    );
+    let paired = session.add_paired("mac", engine.credential);
     connected(&session, &paired);
     let removal = session.set.remove(&paired);
     let revoke = engine.asked.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -200,12 +186,7 @@ fn route_ended(session: &Session, id: &MachineId) -> Reason {
 fn a_machine_that_revoked_this_computer_says_so_and_is_not_dialled_again() {
     let mut session = session("paired-revoked", &[]);
     let engine = paired_engine_that("mac", Revoke::ClosesFirst);
-    let paired = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: engine.credential,
-        },
-    );
+    let paired = session.add_paired("mac", engine.credential);
     connected(&session, &paired);
     // The device is revoked there while it is connected: the line ends, and the next `hello` is
     // refused as `unauthorized`.
@@ -231,12 +212,7 @@ fn a_machine_that_revoked_this_computer_says_so_and_is_not_dialled_again() {
 /// dials it again, nothing waits for the person.
 fn is_not_the_paired_engine_and_is_dialled_again(name: &str, engine: paired_engine::Paired) {
     let mut session = session(name, &[]);
-    let paired = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: engine.credential,
-        },
-    );
+    let paired = session.add_paired("mac", engine.credential);
     assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
     assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
     assert!(Reason::NotPairedEngine.retried_by_timer());
@@ -261,19 +237,9 @@ fn an_address_that_answers_as_another_engine_is_not_the_paired_one_and_is_dialle
 fn removing_a_machine_that_asks_for_a_code_warns_that_it_cannot_pair_again_that_day() {
     let mut session = session("paired-warning", &[]);
     let asking = paired_engine_asking_for_a_code("mac");
-    let asking = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: asking.credential,
-        },
-    );
+    let asking = session.add_paired("mac", asking.credential);
     let plain = paired_engine("other");
-    let plain = session.set.add(
-        "other",
-        Route::Paired {
-            credential: plain.credential,
-        },
-    );
+    let plain = session.add_paired("other", plain.credential);
     connected(&session, &asking);
     connected(&session, &plain);
     assert_eq!(
@@ -290,18 +256,8 @@ fn removing_a_machine_that_asks_for_a_code_warns_that_it_cannot_pair_again_that_
 fn pairing_with_a_second_machine_keeps_the_first_and_each_keeps_its_own_credential() {
     let mut session = session("paired-two", &[]);
     let (mac, box_) = (paired_engine("mac"), paired_engine("box"));
-    let first = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: mac.credential.clone(),
-        },
-    );
-    let second = session.set.add(
-        "box",
-        Route::Paired {
-            credential: box_.credential.clone(),
-        },
-    );
+    let first = session.add_paired("mac", mac.credential.clone());
+    let second = session.add_paired("box", box_.credential.clone());
     connected(&session, &first);
     connected(&session, &second);
     let credentials = |set: &soyeht_client::machines::Set| -> Vec<_> {
@@ -338,4 +294,87 @@ fn pairing_with_a_second_machine_keeps_the_first_and_each_keeps_its_own_credenti
     drop(reopened);
     std::fs::remove_dir_all(&ssh.directory).unwrap();
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// Makes the file the machines are written to unwritable: a folder with something in it is in its
+/// place, so the write that replaces it fails.
+fn make_saving_fail(session: &Session) {
+    let file = session.directory.join("machines.json");
+    let _ = std::fs::remove_file(&file);
+    std::fs::create_dir_all(file.join("blocked")).unwrap();
+}
+
+#[test]
+fn a_machine_that_could_not_be_saved_is_said_so_by_add_and_a_removal_that_worked_leaves_no_words_of_the_list()
+ {
+    let mut session = session("paired-unsaved", &[]);
+    make_saving_fail(&session);
+    let engine = paired_engine("mac");
+    // `add` says the machine is running for this session only.
+    let added = session.set.add(
+        "mac",
+        Route::Paired {
+            credential: engine.credential,
+        },
+    );
+    assert!(matches!(added, Err(Unsaved(_))), "{added:?}");
+    // What the person is told when the machine was taken out again and the device was revoked.
+    let words = NotKept {
+        removal: Removal::Removed,
+    }
+    .words();
+    assert_eq!(words, client_policy::MACHINE_NOT_SAVED);
+    session.finish();
+}
+
+#[test]
+fn a_machine_that_could_not_be_saved_and_cannot_be_reached_to_revoke_says_it_stays_listed() {
+    let mut session = session("paired-unsaved-gone", &[]);
+    make_saving_fail(&session);
+    let Err(not_kept) = session.set.keep_paired("gone", dead_credential("gone")) else {
+        panic!("a machine that could not be saved was kept");
+    };
+    assert_eq!(not_kept.removal, Removal::StillListed);
+    assert_eq!(
+        not_kept.words(),
+        format!(
+            "{} {}",
+            client_policy::MACHINE_NOT_SAVED,
+            client_policy::MACHINE_REMOVE_STILL_LISTED
+        )
+    );
+    session.finish();
+}
+
+#[test]
+fn a_pairing_that_is_saved_is_kept() {
+    let mut session = session("paired-saved", &[]);
+    let engine = paired_engine("mac");
+    let id = session.set.keep_paired("mac", engine.credential).unwrap();
+    assert_eq!(session.set.saved().len(), 1);
+    assert_eq!(session.set.saved()[0].id, id);
+    session.finish();
+}
+
+#[test]
+fn an_engine_that_greets_as_another_machine_gets_no_credential_of_that_one_or_of_this() {
+    let mut session = session("paired-greets-as", &[]);
+    let other = paired_engine("box");
+    let other_id = other.credential.engine_id().to_owned();
+    // The engine at the address of "mac" says it is "box", for which this computer has a
+    // credential too: nothing it says picks a credential, and none is sent.
+    let liar = greeting_as("mac", &other_id);
+    let hellos = liar.hellos;
+    let paired = session.add_paired("mac", liar.credential);
+    session.add_paired("box", other.credential);
+    // The route ends, held or refused, and never connects.
+    let events = session.events(&paired);
+    wait_for(&events, |e| matches!(e, Event::RouteEnded(_)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, Event::Connected(_)))
+    );
+    // The client sent no `hello`, which would carry the token of a credential.
+    assert!(hellos.recv_timeout(Duration::from_millis(300)).is_err());
+    session.finish();
 }
