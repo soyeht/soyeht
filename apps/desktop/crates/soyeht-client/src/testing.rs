@@ -151,3 +151,16 @@ pub fn scratch(name: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&path);
     path
 }
+
+/// The error of an engine that refuses a request with `kind`.
+pub fn refused(kind: soyeht_protocol::ErrorKind) -> crate::Error {
+    crate::Error::Remote(soyeht_protocol::RpcError {
+        code: soyeht_protocol::error_code(&kind),
+        message: "no".into(),
+        data: soyeht_protocol::ErrorData {
+            kind,
+            detail: None,
+            retry_after_sec: None,
+        },
+    })
+}

@@ -75,19 +75,7 @@ pub(super) fn without_local_face(command: Command) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soyeht_protocol::{ErrorData, RpcError, error_code};
-
-    fn refused(kind: ErrorKind) -> Error {
-        Error::Remote(RpcError {
-            code: error_code(&kind),
-            message: "no".into(),
-            data: ErrorData {
-                kind,
-                detail: None,
-                retry_after_sec: None,
-            },
-        })
-    }
+    use crate::testing::refused;
 
     #[test]
     fn only_the_decisions_of_the_signed_app_are_said_so_when_refused_for_the_role() {
