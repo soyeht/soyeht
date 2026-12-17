@@ -84,22 +84,8 @@ fn source_of(peer: SocketAddr) -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::refused;
     use crate::testing::{cases, strings, vector};
-    use soyeht_protocol::{ErrorData, RpcError, error_code};
-
-    fn refused(kind: ErrorKind) -> Error {
-        Error::Remote(RpcError {
-            code: error_code(&kind),
-            message: "no".into(),
-            data: ErrorData {
-                kind,
-                detail: None,
-                retry_after_sec: None,
-                move_reason: None,
-                side: None,
-            },
-        })
-    }
 
     /// The error that ends a connection the way `cause` of the vector says.
     fn ending(cause: &str) -> Error {

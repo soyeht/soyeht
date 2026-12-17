@@ -339,3 +339,36 @@ fn pairing_with_a_second_machine_keeps_the_first_and_each_keeps_its_own_credenti
     std::fs::remove_dir_all(&ssh.directory).unwrap();
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+#[test]
+fn an_engine_that_greets_as_another_machine_gets_no_credential_of_that_one_or_of_this() {
+    let mut session = session("paired-greets-as", &[]);
+    let other = paired_engine("box");
+    let other_id = other.credential.engine_id().to_owned();
+    // The engine at the address of "mac" says it is "box", for which this computer has a
+    // credential too: nothing it says picks a credential, and none is sent.
+    let liar = greeting_as("mac", &other_id);
+    let hellos = liar.hellos;
+    let paired = session.set.add(
+        "mac",
+        Route::Paired {
+            credential: liar.credential,
+        },
+    );
+    session.set.add(
+        "box",
+        Route::Paired {
+            credential: other.credential,
+        },
+    );
+    // The route ends, held or refused, and never connects.
+    let events = session.events(&paired);
+    wait_for(&events, |e| matches!(e, Event::RouteEnded(_)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, Event::Connected(_)))
+    );
+    // The client sent no `hello`, which would carry the token of a credential.
+    assert!(hellos.recv_timeout(Duration::from_millis(300)).is_err());
+    session.finish();
+}
