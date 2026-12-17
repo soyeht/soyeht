@@ -366,7 +366,7 @@ struct AddMachineSheet: View {
       } catch is CancellationError {
         // The person cancelled: nothing to say.
       } catch MachineError.alreadyHere {
-        failure = "This window already reaches that engine."
+        failure = ClientPolicy.machineSameEngine
       } catch {
         failure = error.localizedDescription
       }
