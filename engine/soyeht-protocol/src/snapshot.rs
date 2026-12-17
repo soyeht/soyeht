@@ -90,6 +90,10 @@ fn section_name(section: &SnapshotSection) -> &'static str {
         SnapshotSection::Files => "files",
         SnapshotSection::Writing => "writing",
         SnapshotSection::Trust => "trust",
+        SnapshotSection::Moves => "moves",
+        // A section a later engine adds: its pages are kept under a name no client reads.
+        #[cfg(feature = "open-enums")]
+        SnapshotSection::Unknown => "unknown",
     }
 }
 
