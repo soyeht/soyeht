@@ -132,14 +132,7 @@ impl Carrier<'_> {
     /// is asked to release (an engine that holds nothing of the move has nothing to release).
     fn prepare_failed(&self, run: &Run, halt: Halt) -> Next {
         match halt {
-            Halt::Person => self.release(
-                run,
-                Undo::Source,
-                Outcome::Stopped {
-                    cause: Cause::Cancelled,
-                    try_again: false,
-                },
-            ),
+            Halt::Person => self.release(run, Undo::Source, cancelled()),
             halt => Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
         }
     }
@@ -243,12 +236,7 @@ impl Carrier<'_> {
     /// The person's "Bring it back", and the cancel of a commit that was not heard: the target is
     /// asked to cancel, and the source is released only after the target's own answer.
     pub(super) fn bring_back(&self, run: &Run) -> Next {
-        let request = Request::MoveCancel(MoveCancelParams {
-            move_id: run.move_id.clone(),
-            target_cancelled: None,
-            force: None,
-            idempotency_key: run.key("cancel"),
-        });
+        let request = cancel_request(&run.move_id, End::Target, Cancel::Plain);
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         let answer = self.ask::<MoveStateResult>(End::Target, &request, tries);
         match answer.map(|answer| answer.state) {
@@ -265,17 +253,9 @@ impl Carrier<'_> {
             }
             Err(halt) => return Next::End(self.ended_by(End::Target, halt, Cause::Cancelled)),
         }
-        let released = Request::MoveCancel(MoveCancelParams {
-            move_id: run.move_id.clone(),
-            target_cancelled: Some(true),
-            force: None,
-            idempotency_key: run.key("cancel.source"),
-        });
+        let released = cancel_request(&run.move_id, End::Source, Cancel::TargetCancelled);
         match self.ask::<MoveStateResult>(End::Source, &released, tries) {
-            Ok(_) => Next::End(Outcome::Stopped {
-                cause: Cause::Cancelled,
-                try_again: false,
-            }),
+            Ok(_) => Next::End(cancelled()),
             Err(Halt::Failed(error)) if is_lost(&error) => {
                 Next::End(Outcome::Paused(Pause::Cancelling))
             }
@@ -290,8 +270,10 @@ impl Carrier<'_> {
             &run.move_id,
             Persist::Times(client_policy::MOVE_PART_RETRIES),
         ) {
-            Ok(Some(info)) => Outcome::Moved(started_arrival(&run.arrival, Seen::from(info))),
-            _ => Outcome::Moved(run.arrival.clone()),
+            Ok(Some(info)) => {
+                Outcome::Moved(Box::new(started_arrival(&run.arrival, Seen::from(info))))
+            }
+            _ => Outcome::Moved(Box::new(run.arrival.clone())),
         }
     }
 
@@ -312,16 +294,8 @@ impl Carrier<'_> {
         }
     }
 
-    fn cancel(&self, end: End, run: &Run, persist: Persist) -> Result<(), Halt> {
-        let request = Request::MoveCancel(MoveCancelParams {
-            move_id: run.move_id.clone(),
-            target_cancelled: None,
-            force: None,
-            idempotency_key: run.key(match end {
-                End::Source => "cancel.source",
-                End::Target => "cancel",
-            }),
-        });
+    pub(super) fn cancel(&self, end: End, run: &Run, persist: Persist) -> Result<(), Halt> {
+        let request = cancel_request(&run.move_id, end, Cancel::Plain);
         match self.ask::<MoveStateResult>(end, &request, persist) {
             Ok(_) => Ok(()),
             // An engine that holds nothing of the move has nothing to cancel.
@@ -359,6 +333,41 @@ impl Carrier<'_> {
                     })
             }
         }
+    }
+}
+
+/// What a `move.cancel` says besides the move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cancel {
+    Plain,
+    /// The source is released after the target's own answer `cancelled` (section 8.3).
+    TargetCancelled,
+    /// The source is released by force, whatever the target says.
+    Force,
+}
+
+/// A `move.cancel` for `end`. The key says which end and which kind, so a plain cancel and one that
+/// says the target cancelled are not taken for the same request.
+pub(super) fn cancel_request(move_id: &str, end: End, kind: Cancel) -> Request {
+    let step = match (end, kind) {
+        (_, Cancel::Force) => "force",
+        (End::Source, Cancel::TargetCancelled) => "cancel.source.after-target",
+        (End::Source, Cancel::Plain) => "cancel.source",
+        (End::Target, _) => "cancel",
+    };
+    Request::MoveCancel(MoveCancelParams {
+        move_id: move_id.to_owned(),
+        target_cancelled: (kind == Cancel::TargetCancelled).then_some(true),
+        force: (kind == Cancel::Force).then_some(true),
+        idempotency_key: format!("{move_id}.{step}"),
+    })
+}
+
+/// The person cancelled, and the session is where it was.
+pub(super) fn cancelled() -> Outcome {
+    Outcome::Stopped {
+        cause: Cause::Cancelled,
+        try_again: false,
     }
 }
 

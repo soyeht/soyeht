@@ -310,7 +310,17 @@ impl Engine {
         self.inbox.accept(EventName::MoveUpdated, &params);
     }
 
-    pub(super) fn missing(&self, held: &State) -> Value {
+    /// What the target lacks; when it lacks nothing it has received the move.
+    pub(super) fn lacking(&self, held: &mut State) -> Value {
+        let missing = self.missing(held);
+        if missing.as_array().is_some_and(Vec::is_empty) && held.state == Some(MoveState::Receiving)
+        {
+            self.push(held, MoveState::Received, json!({}));
+        }
+        missing
+    }
+
+    fn missing(&self, held: &State) -> Value {
         let mut lacking: Vec<Value> = Vec::new();
         for (kind, count) in artifacts(&self.world.scenario) {
             let indexes: Vec<u32> = (0..count)
@@ -433,10 +443,7 @@ impl Machine for Engine {
             *held.drops.get_mut(&kind).unwrap() -= 1;
             held.held.retain(|(k, _)| *k != kind);
         }
-        let missing = self.missing(&held);
-        if missing.as_array().unwrap().is_empty() && held.state == Some(MoveState::Receiving) {
-            self.push(&mut held, MoveState::Received, json!({}));
-        }
+        let missing = self.lacking(&mut held);
         Ok(json!({"received": held.held.len(), "missing": missing}))
     }
 

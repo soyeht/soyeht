@@ -5,12 +5,11 @@ use super::{
     carrier::{Carrier, Choice, End},
     outcome::{Cause, Outcome, Pause, Report},
     seen::Seen,
-    steps::{Next, Run, Step, Undo, started_arrival},
+    steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, started_arrival},
     wait::{Halt, Persist, is_lost},
 };
 use soyeht_protocol::{
-    MoveCancelParams, MoveInfo, MovePhase, MoveRefusal, MoveState, MoveStateResult, Request,
-    client_policy,
+    MoveInfo, MovePhase, MoveRefusal, MoveState, MoveStateResult, Request, client_policy,
 };
 
 impl Carrier<'_> {
@@ -23,26 +22,23 @@ impl Carrier<'_> {
             Err(halt) => return Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
         };
         let committed = source.filter(|info| info.state == MoveState::Committed);
-        let Some(seq) = committed.and_then(|info| info.commit_seq) else {
-            // The source did not commit (or someone released it): the target never starts.
+        let seq = committed.and_then(|info| info.commit_seq);
+        // The source did not commit (or someone released it), or says another `commitSeq` than the
+        // one the carrier heard: the target never starts.
+        let heard = run.commit_seq.as_ref();
+        let Some(seq) = seq.filter(|seq| heard.is_none_or(|heard| heard == seq)) else {
             let outcome = Outcome::Stopped {
                 cause: Cause::NotCommitted,
                 try_again: false,
             };
             return self.release_target(run, outcome);
         };
-        if run.commit_seq.as_ref().is_some_and(|heard| *heard != seq) {
-            let outcome = Outcome::Stopped {
-                cause: Cause::NotCommitted,
-                try_again: false,
-            };
-            return self.release_target(run, outcome);
-        }
         (self.report)(Report::Phase(MovePhase::Starting));
         match self.start_target(run, &seq) {
-            Started::Done(started) => {
-                Next::End(Outcome::Moved(started_arrival(&run.arrival, *started)))
-            }
+            Started::Done(started) => Next::End(Outcome::Moved(Box::new(started_arrival(
+                &run.arrival,
+                *started,
+            )))),
             Started::Person => self.bring_back(run),
             Started::Nowhere => Next::End(Outcome::Paused(Pause::Nowhere)),
         }
@@ -104,15 +100,9 @@ impl Carrier<'_> {
 
     /// The target is cancelled and the source is left as it is: the move never committed.
     fn release_target(&self, run: &Run, outcome: Outcome) -> Next {
-        let request = Request::MoveCancel(MoveCancelParams {
-            move_id: run.move_id.clone(),
-            target_cancelled: None,
-            force: None,
-            idempotency_key: run.key("cancel"),
-        });
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
-        match self.ask::<MoveStateResult>(End::Target, &request, tries) {
-            Ok(_) => Next::End(outcome),
+        match self.cancel(End::Target, run, tries) {
+            Ok(()) => Next::End(outcome),
             Err(halt) => Next::End(self.ended_by(End::Target, halt, Cause::Cancelled)),
         }
     }
@@ -131,14 +121,12 @@ impl Carrier<'_> {
     /// Takes up a move a client left (section 10.5, "Finish"): it asks both engines where the move
     /// is and goes on from there.
     fn take_up(&self, move_id: &str, choice: &Choice) -> Outcome {
-        let (source, target) = match self.states(move_id) {
-            Ok(states) => states,
-            Err(halt) => return self.ended_by(End::Source, halt, Cause::Cancelled),
+        let (mut run, source, target) = match self.open(move_id, choice) {
+            Ok(open) => open,
+            Err(outcome) => return outcome,
         };
-        let mut run = Run::new(move_id.to_owned(), choice);
         run.manifest = self.source.machine.prepared_manifest(move_id);
-        let at = |info: &Option<MoveInfo>| info.as_ref().map(|info| info.state.clone());
-        match resume_at(at(&source).as_ref(), at(&target).as_ref()) {
+        match resume_at(state_of(&source).as_ref(), state_of(&target).as_ref()) {
             Resume::Go(step) => {
                 run.commit_seq = source.and_then(|info| info.commit_seq);
                 self.advance(run, step)
@@ -147,33 +135,25 @@ impl Carrier<'_> {
                 let arrival = target
                     .map(Seen::from)
                     .map(|seen| started_arrival(&run.arrival, seen));
-                Outcome::Moved(arrival.unwrap_or(run.arrival))
+                Outcome::Moved(Box::new(arrival.unwrap_or(run.arrival)))
             }
             Resume::Release(undo) => {
-                let outcome = Outcome::Stopped {
-                    cause: Cause::Cancelled,
-                    try_again: false,
-                };
+                let outcome = cancelled();
                 self.finish_release(&run, undo, outcome)
             }
             Resume::Nowhere => Outcome::Paused(Pause::Nowhere),
-            Resume::Nothing => Outcome::Stopped {
-                cause: Cause::Cancelled,
-                try_again: false,
-            },
+            Resume::Nothing => cancelled(),
         }
     }
 
     /// "Cancel the move" for a move that is open: before the commit both engines are cancelled; after
     /// it, this is "Bring it back" (section 8.3).
     fn cancel_move(&self, move_id: &str, choice: &Choice) -> Outcome {
-        let (source, target) = match self.states(move_id) {
-            Ok(states) => states,
-            Err(halt) => return self.ended_by(End::Source, halt, Cause::Cancelled),
+        let (run, source, target) = match self.open(move_id, choice) {
+            Ok(open) => open,
+            Err(outcome) => return outcome,
         };
-        let run = Run::new(move_id.to_owned(), choice);
-        let at = |info: &Option<MoveInfo>| info.as_ref().map(|info| info.state.clone());
-        let next = match (at(&source), at(&target)) {
+        let next = match (state_of(&source), state_of(&target)) {
             (Some(MoveState::Committed), _) => self.bring_back(&run),
             (Some(state), target) if !is_final(&state) => {
                 let undo = if target.is_some() {
@@ -181,23 +161,14 @@ impl Carrier<'_> {
                 } else {
                     Undo::Source
                 };
-                let outcome = Outcome::Stopped {
-                    cause: Cause::Cancelled,
-                    try_again: false,
-                };
+                let outcome = cancelled();
                 self.release(&run, undo, outcome)
             }
             (_, Some(state)) if !is_final(&state) => {
-                let outcome = Outcome::Stopped {
-                    cause: Cause::Cancelled,
-                    try_again: false,
-                };
+                let outcome = cancelled();
                 self.release_target(&run, outcome)
             }
-            _ => Next::End(Outcome::Stopped {
-                cause: Cause::Cancelled,
-                try_again: false,
-            }),
+            _ => Next::End(cancelled()),
         };
         match next {
             Next::End(outcome) => outcome,
@@ -222,12 +193,7 @@ impl Carrier<'_> {
         if !waited {
             return Outcome::Paused(Pause::TooSoon);
         }
-        let request = Request::MoveCancel(MoveCancelParams {
-            move_id: move_id.to_owned(),
-            target_cancelled: None,
-            force: Some(true),
-            idempotency_key: format!("{move_id}.force"),
-        });
+        let request = cancel_request(move_id, End::Source, Cancel::Force);
         match self.ask::<MoveStateResult>(
             End::Source,
             &request,
@@ -253,11 +219,18 @@ impl Carrier<'_> {
         }
     }
 
-    /// Where each engine says the move is.
-    fn states(&self, move_id: &str) -> Result<(Option<MoveInfo>, Option<MoveInfo>), Halt> {
-        let source = self.status(End::Source, move_id, Persist::Patient)?;
-        let target = self.status(End::Target, move_id, Persist::Patient)?;
-        Ok((source, target))
+    /// The move as the two engines say it: what the carrier holds of it, and each end's status.
+    fn open(
+        &self,
+        move_id: &str,
+        choice: &Choice,
+    ) -> Result<(Run, Option<MoveInfo>, Option<MoveInfo>), Outcome> {
+        let read = |end| {
+            self.status(end, move_id, Persist::Patient)
+                .map_err(|halt| self.ended_by(end, halt, Cause::Cancelled))
+        };
+        let (source, target) = (read(End::Source)?, read(End::Target)?);
+        Ok((Run::new(move_id.to_owned(), choice), source, target))
     }
 }
 
@@ -270,6 +243,10 @@ pub enum Decision {
     Cancel,
     /// Release the source by force, because the target cannot be asked.
     Force,
+}
+
+fn state_of(info: &Option<MoveInfo>) -> Option<MoveState> {
+    info.as_ref().map(|info| info.state.clone())
 }
 
 enum Started {

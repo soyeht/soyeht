@@ -18,12 +18,7 @@ impl Engine {
                     held.manifest = Some(params.manifest.clone());
                     self.push(&mut held, MoveState::Receiving, json!({}));
                 }
-                let missing = self.missing(&held);
-                if missing.as_array().is_some_and(Vec::is_empty)
-                    && held.state == Some(MoveState::Receiving)
-                {
-                    self.push(&mut held, MoveState::Received, json!({}));
-                }
+                let missing = self.lacking(&mut held);
                 Ok(json!({"state": held.state, "missing": missing}))
             }
             (Request::MoveMaterialize(_), End::Target) => Ok(self.materialize()),

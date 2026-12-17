@@ -66,7 +66,7 @@ pub enum Pause {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     /// The agent runs on the target, and the source is the record.
-    Moved(Arrival),
+    Moved(Box<Arrival>),
     /// An engine refused, by a reason of the contract, before the session left: nothing changed.
     Refused(Refused),
     /// The session is where it was. `try_again` says that a new move may be offered.
