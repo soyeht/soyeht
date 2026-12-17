@@ -4,8 +4,8 @@
 
 use super::{
     harness_menu::{Pick, Picker},
-    inbox_popover::inbox_popover,
     menus,
+    top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
         spacer, text_width, top_bar_button, waiting_badge, working_dot,
@@ -17,13 +17,13 @@ use crate::{
     open_menu::Menu,
     rename::RenameTarget,
     shortcuts,
-    theme::{Palette, desktop, glyph, layout, pane_interior, radius, space, type_scale},
+    theme::{Palette, desktop, glyph, layout, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
-    Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
-    ObjectFit, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, point, prelude::FluentBuilder, px, rgb,
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
+    point, prelude::FluentBuilder, px, rgb,
 };
 use soyeht_client::{Connection, avatar_settings::initial};
 use soyeht_protocol::client_policy::PaneShortcut;
@@ -75,7 +75,7 @@ impl Workbench {
                     .trust_marker()
                     .map(|note| self.trust_shield(note, palette, cx)),
             )
-            .child(self.inbox_button(palette, cx))
+            .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
@@ -439,42 +439,6 @@ impl Workbench {
         )
     }
 
-    /// The tray that opens the needs-you picker, with the count of the agents that wait for the
-    /// person on it (contract 24).
-    fn inbox_button(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> AnyElement {
-        let connected = self.state.connection == Connection::Connected;
-        let open = self.menus.is_open(&Menu::Inbox);
-        let waiting = self.state.needs_you_count();
-        let popover = open.then(|| inbox_popover(palette, self, cx));
-        let button = popup_button(
-            palette,
-            ("needs-you", Menu::Inbox, Icon::Inbox),
-            (
-                connected,
-                format!("Needs you ({})", shortcuts::NEEDS_YOU.label()),
-            ),
-            cx,
-        )
-        .relative()
-        .children((waiting > 0).then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .child(waiting_badge(waiting, palette))
-        }));
-        with_body(
-            palette,
-            popover,
-            (
-                layout::TOP_BAR_CONTROL_HEIGHT,
-                desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
-            ),
-            cx,
-            button,
-        )
-    }
-
     fn new_pane_button(
         &mut self,
         connected: bool,
@@ -619,55 +583,6 @@ fn with_list(
     button: impl IntoElement,
 ) -> AnyElement {
     with_body(palette, open.then(|| menus::list(rows)), size, cx, button)
-}
-
-/// `button` with the popup of `body` beside it while there is one.
-fn with_body(
-    palette: &'static Palette,
-    body: Option<Div>,
-    (width, max_height): (f32, f32),
-    cx: &mut Context<Workbench>,
-    button: impl IntoElement,
-) -> AnyElement {
-    div()
-        .relative()
-        .flex_none()
-        .child(button)
-        .children(body.map(|body| {
-            menus::popup_up_to(
-                palette,
-                Anchor::TopRight,
-                (width, layout::TOP_BAR_CONTROL_HEIGHT + space::X6),
-                max_height,
-                body,
-                cx,
-            )
-        }))
-        .into_any_element()
-}
-
-/// The round button of the top bar that opens `menu`: dimmed and without a pointer while the
-/// engine is out of reach.
-fn popup_button(
-    palette: &'static Palette,
-    (key, menu, symbol): (&'static str, Menu, Icon),
-    (connected, note): (bool, impl Into<SharedString>),
-    cx: &mut Context<Workbench>,
-) -> Stateful<Div> {
-    top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
-        .id(key)
-        .hover_fill(palette)
-        .when(!connected, |button| {
-            button.opacity(pane_interior::DISABLED_OPACITY)
-        })
-        .when(connected, |button| button.cursor_pointer())
-        .tooltip(hint(note, palette))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if connected {
-                this.toggle_menu(menu.clone(), cx);
-            }
-        }))
-        .child(icon(symbol, glyph::TOP_BAR_NEW_PANE, palette.ink))
 }
 
 /// The strip of tabs and the workspaces whose tabs are not wholly in view.

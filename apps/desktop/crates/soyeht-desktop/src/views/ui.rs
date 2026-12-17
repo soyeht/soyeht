@@ -196,7 +196,7 @@ pub fn waiting_badge(count: usize, palette: &Palette) -> Div {
         .child(count.to_string())
 }
 
-/// A dot of `color`, seven points wide: the mark of a state.
+/// A dot of `color`, seven points wide: the mark of a state; `working_dot` is the accent one.
 pub fn dot(color: u32) -> Div {
     div()
         .flex_none()
@@ -205,7 +205,6 @@ pub fn dot(color: u32) -> Div {
         .bg(rgb(color))
 }
 
-/// The dot that says an agent is working: the accent.
 pub fn working_dot(palette: &Palette) -> Div {
     dot(palette.accent)
 }

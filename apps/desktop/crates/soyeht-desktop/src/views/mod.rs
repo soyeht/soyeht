@@ -67,6 +67,7 @@ pub(crate) use tiles::sizing;
 pub(crate) use ui::is_turn_down;
 
 mod top_bar;
+mod top_bar_popup;
 mod ui;
 mod updates;
 mod usage_ring;
