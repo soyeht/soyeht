@@ -109,7 +109,7 @@ Soyeht's position is different in three ways that decide the design.
    trusted there already; the worktree the move makes takes that answer as the person's decision,
    which the sheet states and `move.materialize` takes as a parameter, and never in any other case
    (an amendment of contract 18's "no inheritance" for this one case, section 7.1 of contract 26, and
-   open decision D1 below). Where the carrier's role cannot
+   decision D1 below). Where the carrier's role cannot
    decide trust (a Mac reached by `ssh`), the worktree is left undecided and the move goes on.
 7. **Nothing the engine does for this is slow under the Core lock**, and every step is idempotent
    by `moveId` and the call's key, so a repeated step is the same step.
@@ -138,14 +138,15 @@ Soyeht's position is different in three ways that decide the design.
   (contract 26, section 5.3), so the person is not surprised by seeing the same changes twice.
 - **Cloning the repository on the target** is a later slice. In the first release the person opens
   the project on the target first, which is what contract 22's other features also ask.
-- **Four decisions are the owner's and are open** (contract 26, section 12). The contract is written
-  for the first and for the smaller version of the other three; the recommendation is yes to all
-  four, and each yes is a slice.
+- **Four decisions were the owner's, and the owner decided yes to all four** (contract 26, section 12).
+  The contract's text is the first version, written for the first and for the smaller version of the
+  other three; each yes after D1 is a slice that changes the text it names.
   - **D1.** The worktree a move makes takes the trust of the repository folder, stated on the sheet.
-    Written as yes. If no, the worktree is always undecided and the arrival asks.
-  - **D2.** A phone may start a move that a computer client carries. Written as no (the phone only
-    watches). A yes adds a durable request and a carrier that offers it.
-  - **D3.** A move may push the branch for the person when the bundle is over the limit. Written as no.
-    A yes adds a visible "Push the branch" step with the person's own credentials.
-  - **D4.** An agent may ask to be moved, with a card the person answers. Written as no. A yes adds the
-    card.
+    Yes; the first version has it.
+  - **D2.** A phone may start a move that a computer client carries. Yes: slice M13 adds a durable
+    request and a carrier that offers it; until then the phone only watches.
+  - **D3.** A move may push the branch for the person when the bundle is over the limit. Yes: slice M14
+    adds a visible "Push the branch" step with the person's own credentials; until then the move is
+    refused with the way out.
+  - **D4.** An agent may ask to be moved, with a card the person answers. Yes: slice M15 adds the
+    card; until then an agent gets `forbidden_role`.

@@ -197,6 +197,8 @@ def acceptance_cancel(services, client, pane, results):
     original = client.pane(pane)
     client.mutate("pane.prompt", paneId=pane, text="silent")
     until(lambda: client.pane(pane)["state"] == "working", "silent turn did not start")
+    # An interruption holds what already waits, so a message must be waiting when it happens.
+    waiting = client.mutate("pane.prompt", paneId=pane, text="hello world")["promptId"]
     started = time.monotonic()
     client.mutate("pane.cancel", paneId=pane)
     until(lambda: client.pane(pane)["state"] == "idle", "cancel was not confirmed", seconds=10)
@@ -204,6 +206,13 @@ def acceptance_cancel(services, client, pane, results):
             "healthy cancellation killed or exceeded its deadline")
     require(client.pane(pane)["agent"]["queuePaused"], "interruption did not pause the queue")
     client.mutate("pane.queue.resume", paneId=pane)
+    until(lambda: ended(services, waiting), "the held message did not run after the resume")
+    # With nothing waiting an interruption holds nothing: the next message runs at once.
+    client.mutate("pane.prompt", paneId=pane, text="silent")
+    until(lambda: client.pane(pane)["state"] == "working", "second silent turn did not start")
+    client.mutate("pane.cancel", paneId=pane)
+    until(lambda: client.pane(pane)["state"] == "idle", "second cancel was not confirmed", seconds=10)
+    require(not client.pane(pane)["agent"]["queuePaused"], "an empty queue was left paused")
     results.append({"acceptance": 3, "name": "cancel_preserves_process_and_pauses_queue", "passed": True})
 
 

@@ -1,5 +1,5 @@
-//! The rail down the left of the Mac window: the places, then the usage rings with their
-//! percentages, then settings at the bottom.
+//! The rail down the left of the Mac window: the places, flat but for the selected one, which is
+//! raised; then, grouped at the bottom, the usage rings with their percentages above settings.
 
 use super::{
     ui::{column, hint, icon, id, waiting_badge, working_dot},
@@ -10,7 +10,7 @@ use crate::{
     destination::Destination,
     neo,
     open_menu::Menu,
-    theme::{Palette, desktop, elevation, layout, pane_layout, radius, space},
+    theme::{Palette, elevation, layout, pane_layout, radius, space},
     workbench::Workbench,
 };
 use gpui::{
@@ -67,15 +67,14 @@ impl Workbench {
                     .items_center()
                     .gap(px(space::X6))
                     .overflow_y_scroll()
-                    .children(places)
-                    .child(
-                        div()
-                            .w(px(layout::RAIL_DIVIDER_WIDTH))
-                            .h(px(desktop::HAIRLINE))
-                            .flex_none()
-                            .my(px(space::X2))
-                            .bg(rgb(palette.shadow_dark)),
-                    )
+                    .children(places),
+            )
+            // The rings are grouped at the bottom, above the gear.
+            .child(
+                column()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(space::X6))
                     .children(rings),
             )
             .child(self.settings_button(palette, cx))
@@ -107,7 +106,7 @@ impl Workbench {
                 place.icon(),
                 crate::theme::glyph::RAIL,
                 if selected {
-                    palette.accent
+                    palette.ink
                 } else {
                     palette.secondary
                 },
@@ -131,7 +130,8 @@ impl Workbench {
         let open = self.menus.is_open(&Menu::Settings);
         rail_slot("rail-settings".into(), open, palette)
             .relative()
-            .tooltip(hint("Settings", palette))
+            // The tooltip of a button whose menu is open stays under the menu's rows: no tooltip then.
+            .when(!open, |button| button.tooltip(hint("Settings", palette)))
             .on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Settings, cx)),
             )

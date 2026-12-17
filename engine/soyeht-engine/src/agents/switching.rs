@@ -36,6 +36,36 @@ mod commit;
 #[cfg(test)]
 mod tests;
 
+/// The `reason` of the queue events a switch publishes: the person's own choice holds the queue
+/// while the new session starts, and the end of the switch gives it back.
+const HARNESS_SWITCH_REASON: &str = "harness_switch";
+
+/// The queue event a switch publishes: both events share one params type, so one place builds it.
+fn queue_event(name: &str, pane: &str, paused: bool) -> (String, Value) {
+    (
+        name.into(),
+        json!({"paneId":pane,"paused":paused,"reason":HARNESS_SWITCH_REASON}),
+    )
+}
+
+/// What a switch tells the clients about the queue when it ends (done or failed), and the queue
+/// it leaves in `state`. The switch paused the queue and told the clients, so it tells them again
+/// unless the person's own interruption held it before the switch and still holds something. A
+/// queue is never left paused with nothing in it once no switch is in progress: nothing would say
+/// so, and the next message the person sends would wait for ever.
+fn queue_released(
+    pane: &str,
+    checkpoint: &HarnessSwitchCheckpoint,
+    state: &mut State,
+) -> Vec<(String, Value)> {
+    let held_by_the_person = checkpoint.previous_queue_paused && !state.queue.is_empty();
+    state.queue_paused = held_by_the_person;
+    (!held_by_the_person)
+        .then(|| queue_event(event::PANE_QUEUE_RESUMED, pane, false))
+        .into_iter()
+        .collect()
+}
+
 /// How long a switch waits for the candidate to become ready (`harnessSwitchTimeoutSec`) before
 /// it is abandoned and the original session is restored. Until then the pane is locked: it
 /// accepts no prompt, configuration change or close, and the switch cannot be cancelled
@@ -145,10 +175,9 @@ impl Core {
         };
         if !state.queue_paused {
             state.queue_paused = true;
-            changes.events.push((
-                event::PANE_QUEUE_PAUSED.into(),
-                json!({"paneId":pane,"paused":true,"reason":"harness_switch"}),
-            ));
+            changes
+                .events
+                .push(queue_event(event::PANE_QUEUE_PAUSED, pane, true));
         }
         if state.active.is_some() {
             super::methods::cancel(
