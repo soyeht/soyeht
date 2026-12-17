@@ -89,7 +89,7 @@ fn a_clean_clone_is_movable_and_the_sheet_says_what_travels() {
     let summary = &answer["summary"];
     assert_eq!(summary["branch"], "main");
     assert_eq!(summary["head"], git(&work, &["rev-parse", "HEAD"]));
-    let canonical = fs::canonicalize(&origin).unwrap();
+    let canonical = soyeht_platform::fs::canonicalize(&origin).unwrap();
     assert_eq!(
         summary["repoKey"],
         format!("file:{}", canonical.to_string_lossy())
