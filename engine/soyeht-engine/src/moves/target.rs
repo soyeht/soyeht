@@ -21,11 +21,14 @@ use soyeht_protocol::{
     MoveTargetCheckResult, MoveWorkspace, ProjectTrust, limits,
 };
 use soyeht_store::moves;
-use soyeht_vcs::carry::{Identity, identify};
+use soyeht_vcs::carry::{BranchKind, Identity, expect_branch, identify};
 use std::{path::PathBuf, time::Duration};
 
 /// Reading every open workspace's repository, one git call each.
 const DEADLINE: Duration = Duration::from_secs(30);
+/// The id the plan of a branch is made with when the request has none: the kind of branch is
+/// told, its name is not.
+const NO_MOVE_ID: &str = "unnamed";
 
 /// An open workspace, as the check reads it under the lock.
 #[derive(Clone)]
@@ -41,8 +44,19 @@ pub(super) struct Candidate {
 pub(super) struct Probe {
     pub(super) identities: Vec<Option<Identity>>,
     pub(super) available: u64,
+    /// The branch the session would arrive on in each candidate, when the request names one.
+    arrives: Vec<Option<String>>,
     /// What the look for the move's harness found; `None` when the catalogue does not list it.
     harness: Option<SetupProbe>,
+}
+
+/// The branch a `move.target.check` asks about: the repository it is in, and what names the
+/// branch the session arrives on.
+pub(super) struct Wanted {
+    repo_key: String,
+    branch: String,
+    head: Option<String>,
+    move_id: Option<String>,
 }
 
 /// What this engine says of the harness of the move: its setup, and why it cannot run the agent,
@@ -99,10 +113,11 @@ pub(super) fn probe(
     candidates: &[Candidate],
     data: &std::path::Path,
     harness: &str,
+    wanted: Option<&Wanted>,
 ) -> Result<Probe> {
     let available = soyeht_platform::fs::available_space(data).map_err(errors::io)?;
     let rules = super::rules();
-    let identities = candidates
+    let identities: Vec<Option<Identity>> = candidates
         .iter()
         .map(
             |candidate| match identify(&PathBuf::from(&candidate.path), &rules) {
@@ -119,13 +134,53 @@ pub(super) fn probe(
             },
         )
         .collect();
+    let arrives = candidates
+        .iter()
+        .zip(&identities)
+        .map(|(candidate, identity)| arrival_branch(candidate, identity.as_ref(), wanted, &rules))
+        .collect();
     // ignored: a harness the catalogue does not list is one this machine cannot start
     let harness = probe_setup(data, harness).ok();
     Ok(Probe {
+        arrives,
         identities,
         available,
         harness,
     })
+}
+
+/// The branch the session arrives on in a workspace over the move's repository: its own name, or a
+/// move branch when that one is in use. A move branch is named by the id of the move, so with no
+/// id it is not told.
+fn arrival_branch(
+    candidate: &Candidate,
+    identity: Option<&Identity>,
+    wanted: Option<&Wanted>,
+    rules: &soyeht_vcs::carry::Rules,
+) -> Option<String> {
+    let (wanted, identity) = (wanted?, identity?);
+    if key_of(identity).as_deref() != Some(wanted.repo_key.as_str()) {
+        return None;
+    }
+    let id = wanted.move_id.as_deref().unwrap_or(NO_MOVE_ID);
+    let plan = match expect_branch(
+        &PathBuf::from(&candidate.path),
+        rules,
+        id,
+        &wanted.branch,
+        wanted.head.as_deref(),
+    ) {
+        Ok(plan) => plan,
+        Err(error) => {
+            soyeht_platform::log::failure(
+                "engine.move_branch_expect_failed",
+                &super::check::failure(error),
+            );
+            return None;
+        }
+    };
+    let unnamed = plan.kind == BranchKind::MoveBranch && wanted.move_id.is_none();
+    (!unnamed).then_some(plan.name)
 }
 
 /// The repository key of a folder's identity, when it has an origin.
@@ -137,8 +192,10 @@ fn workspace_of(
     candidate: &Candidate,
     identity: &Identity,
     harness: &HarnessSetupState,
+    arrives_on: Option<String>,
 ) -> MoveWorkspace {
     MoveWorkspace {
+        arrives_on,
         workspace_id: candidate.workspace_id.clone(),
         name: candidate.name.clone(),
         folder: candidate.path.clone(),
@@ -149,6 +206,20 @@ fn workspace_of(
             .as_deref()
             .map(repo_key::without_credentials),
     }
+}
+
+/// Whether this engine moved a session of this repository and branch to the engine the request
+/// names before: the move is a move back. Not told without both.
+fn came_back(core: &Core, request: &MoveTargetCheckParams) -> Result<Option<bool>> {
+    let (Some(branch), Some(source)) = (&request.branch, &request.source_engine_id) else {
+        return Ok(None);
+    };
+    let sent = moves::sent_to(&core.store, source, branch).map_err(errors::storage)?;
+    Ok(Some(sent.iter().any(|row| {
+        row.manifest
+            .as_ref()
+            .is_some_and(|manifest| manifest.repo_key == request.repo_key)
+    })))
 }
 
 /// `move.target.check`.
@@ -168,11 +239,18 @@ pub(super) fn target_check(core: &Core, params: &serde_json::Value) -> Result<Ou
     let data = core.directory.clone();
     let listed = found.clone();
     let harness_name = request.harness.clone();
+    let wanted = request.branch.clone().map(|branch| Wanted {
+        repo_key: request.repo_key.clone(),
+        branch,
+        head: request.head.clone(),
+        move_id: request.move_id.clone(),
+    });
+    let back = came_back(core, &request)?;
     Ok(Outcome::Offload(
         Offload::new(
             "Move target check timed out",
             DEADLINE,
-            move || probe(&listed, &data, &harness_name),
+            move || probe(&listed, &data, &harness_name, wanted.as_ref()),
             move |core, probe| {
                 let probe = probe?;
                 let (harness_state, harness) = harness_of(core, &probe);
@@ -185,6 +263,10 @@ pub(super) fn target_check(core: &Core, params: &serde_json::Value) -> Result<Ou
                     &found,
                     &probe,
                 );
+                let answer = MoveTargetCheckResult {
+                    move_back: back,
+                    ..answer
+                };
                 Ok(Outcome::Reply(model::to_value(&answer)?))
             },
         )
@@ -203,9 +285,10 @@ fn answer(
 ) -> MoveTargetCheckResult {
     let mut workspaces = Vec::new();
     let mut other_origins = Vec::new();
-    for (candidate, identity) in found.iter().zip(&probe.identities) {
+    for ((candidate, identity), arrives) in found.iter().zip(&probe.identities).zip(&probe.arrives)
+    {
         let Some(identity) = identity else { continue };
-        let listed = workspace_of(candidate, identity, harness_state);
+        let listed = workspace_of(candidate, identity, harness_state, arrives.clone());
         if key_of(identity).as_deref() == Some(request.repo_key.as_str()) {
             workspaces.push(listed);
         } else {
@@ -231,6 +314,7 @@ fn answer(
         refusals.push(finding(MoveRefusal::TooManyMoves));
     }
     MoveTargetCheckResult {
+        move_back: None,
         ready: refusals.is_empty(),
         refusals,
         workspaces,

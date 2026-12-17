@@ -4016,6 +4016,7 @@ export interface MoveWorkspace {
   "trust": ProjectTrust;
   "harness": HarnessSetupState;
   "origin"?: string;
+  "arrivesOn"?: string;
 }
 
 export interface MoveArtifact {
@@ -4080,6 +4081,7 @@ export interface PaneMove {
   "moveId": Id;
   "state": MoveState;
   "peer": MovePeer;
+  "at"?: string;
 }
 
 export interface MoveCheckParams {
@@ -4098,6 +4100,10 @@ export interface MoveTargetCheckParams {
   "origin": string;
   "harness": Id;
   "estimatedBytes": Decimal;
+  "branch"?: string;
+  "head"?: string;
+  "moveId"?: Id;
+  "sourceEngineId"?: Id;
 }
 
 export interface MoveTargetCheckResult {
@@ -4105,6 +4111,7 @@ export interface MoveTargetCheckResult {
   "refusals": Array<MoveFinding>;
   "workspaces": Array<MoveWorkspace>;
   "otherOrigins": Array<MoveWorkspace>;
+  "moveBack"?: boolean;
 }
 
 export interface MovePrepareParams {

@@ -54,7 +54,7 @@ pub(super) fn receive(core: &mut Core, connection: &str, params: &Value) -> Resu
     Ok(Outcome::Offload(Offload::new(
         "Receiving the move timed out",
         DEADLINE,
-        move || target::probe(std::slice::from_ref(&probed), &data, &harness),
+        move || target::probe(std::slice::from_ref(&probed), &data, &harness, None),
         move |core, probe| {
             let probe = probe?;
             begin(core, &connection, &params, request, &candidate, &probe).map(Outcome::Reply)

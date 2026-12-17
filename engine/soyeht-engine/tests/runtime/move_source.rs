@@ -2,6 +2,7 @@
 //! every row of its table, the packing, the commit and the cancel, and a fence that survives a
 //! restart. The folders are real git repositories; the agent is the scripted one.
 
+use super::language_and_project_search::decide_folder;
 use super::move_check::{agent_over, clone_of_origin, git};
 use super::*;
 use soyeht_protocol::attachment::attachment_header;
@@ -474,4 +475,59 @@ fn at_most_two_moves_are_open_at_once() {
     );
     assert_eq!(third["data"]["moveReason"], "too_many_moves");
     assert_ne!(client.pane(&panes[2])["state"], "dead");
+}
+
+#[test]
+fn the_target_check_names_the_branch_the_session_arrives_on_and_a_move_back() {
+    let rig = Rig::new();
+    let work = dirty_clone(&rig, "move-source-back");
+    let mut client = rig.subscribed_client();
+    let (workspace, pane) = agent_over(&rig, &mut client, &work, "back");
+    decide_folder(&rig, &workspace, "trusted");
+    prepare(&mut client, &pane, "move-back-one");
+    let prepared = updated(&mut client, "move-back-one", "prepared");
+    let key = prepared["manifest"]["repoKey"].clone();
+    let head = prepared["manifest"]["head"].clone();
+    let check = |client: &mut Client, extra: Value| {
+        let mut params = json!({"repoKey":key,"origin":"o","harness":"test-agent",
+            "estimatedBytes":"1000"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        client.call("move.target.check", params)
+    };
+    // The branch is checked out here, so a session of it arrives on a branch of its own.
+    let asked = json!({"branch":"main","head":head,"moveId":"0123456789abcdef",
+        "sourceEngineId":"engine-b"});
+    let before = check(&mut client, asked.clone());
+    assert_eq!(
+        before["workspaces"][0]["arrivesOn"],
+        "soyeht/move/main/01234567"
+    );
+    // Nothing was sent to that engine yet; with no branch the check says nothing of either.
+    assert_eq!(before["moveBack"], false);
+    let plain = check(&mut client, json!({}));
+    assert!(plain.get("moveBack").is_none());
+    assert!(plain["workspaces"][0].get("arrivesOn").is_none());
+    // A new branch arrives on its own name.
+    let fresh = check(&mut client, json!({"branch":"feat/new"}));
+    assert_eq!(fresh["workspaces"][0]["arrivesOn"], "feat/new");
+
+    client.call(
+        "move.commit",
+        json!({"moveId":"move-back-one","idempotencyKey":"commit-back"}),
+    );
+    let committed = updated(&mut client, "move-back-one", "committed");
+    let after = check(&mut client, asked);
+    assert_eq!(after["moveBack"], true);
+    // The pane says when it moved, so a client that was not there can say it.
+    let moved = client.pane(&pane)["move"]["at"].clone();
+    assert!(moved.as_str().unwrap().ends_with('Z'), "{moved}");
+    let other = check(
+        &mut client,
+        json!({"branch":"main","sourceEngineId":"engine-c"}),
+    );
+    assert_eq!(other["moveBack"], false);
+    drop(committed);
 }
