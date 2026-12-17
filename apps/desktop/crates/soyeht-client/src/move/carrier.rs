@@ -3,6 +3,7 @@
 use super::{
     machine::{Machine, Time},
     outcome::{Cause, Outcome, Refused, Report},
+    start::Decision,
 };
 use crate::{Error, Result, snapshot::offers};
 use serde::de::DeserializeOwned;
@@ -40,12 +41,11 @@ pub struct Party<'a> {
     pub peer: MovePeer,
 }
 
-/// The person's hand on a call of the carrier: "Cancel", at any time.
+/// The person's hand on one call of the carrier: "Cancel", at any time.
 ///
-/// One `Control` and one [`Carrier`] belong to one call (`run`, or one `finish`): `cancel` is for
-/// good, and every wait of the carrier that has no end of its own reads it. To go on after a cancel
-/// (Finish, Try again, Cancel the move, Force), build a new `Control` and a new `Carrier`; the
-/// engines hold the move, so nothing is lost with the old ones.
+/// A `Control` belongs to one call (`run`, or one `finish`): `cancel` is for good, and every wait of
+/// the call that has no end of its own reads it. To go on after a cancel (Finish, Try again, Cancel
+/// the move, Force), pass a new `Control` to the next call. The [`Carrier`] is what outlives them.
 #[derive(Default)]
 pub struct Control {
     cancelled: AtomicBool,
@@ -62,7 +62,7 @@ impl Control {
 }
 
 /// What the person chose on the sheet.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Choice {
     /// The pane on the source.
     pub pane_id: String,
@@ -86,11 +86,14 @@ pub struct Checked {
     pub target: MoveTargetCheckResult,
 }
 
+/// The carrier of one move, for as long as the sheet or the banner of that move is open: what it
+/// learned of the engines (when the target last failed to answer) and that the person is
+/// releasing the source by force outlive each call, so a call made while another runs sees them.
+/// Every call that can wait takes its own [`Control`].
 pub struct Carrier<'a> {
     pub(super) source: Party<'a>,
     pub(super) target: Party<'a>,
     pub(super) time: &'a dyn Time,
-    pub(super) control: &'a Control,
     pub(super) report: &'a (dyn Fn(Report) + Sync),
     /// When each engine last failed to answer, on the clock of `time`: the wait before the person
     /// may force a release counts from the target's.
@@ -100,19 +103,37 @@ pub struct Carrier<'a> {
     pub(super) forcing: Mutex<Option<String>>,
 }
 
+/// One call of the carrier: the carrier, and the person's hand on this call.
+pub(super) struct Call<'c, 'a> {
+    carrier: &'c Carrier<'a>,
+    pub(super) control: &'c Control,
+}
+
+impl<'c, 'a> Call<'c, 'a> {
+    pub(super) fn new(carrier: &'c Carrier<'a>, control: &'c Control) -> Self {
+        Self { carrier, control }
+    }
+}
+
+impl<'a> std::ops::Deref for Call<'_, 'a> {
+    type Target = Carrier<'a>;
+
+    fn deref(&self) -> &Carrier<'a> {
+        self.carrier
+    }
+}
+
 impl<'a> Carrier<'a> {
     pub fn new(
         source: Party<'a>,
         target: Party<'a>,
         time: &'a dyn Time,
-        control: &'a Control,
         report: &'a (dyn Fn(Report) + Sync),
     ) -> Self {
         Self {
             source,
             target,
             time,
-            control,
             report,
             failed_at: Mutex::new([None, None]),
             forcing: Mutex::new(None),
@@ -148,6 +169,25 @@ impl<'a> Carrier<'a> {
         self.failed_at
             .lock()
             .unwrap_or_else(PoisonError::into_inner)[end as usize]
+    }
+
+    /// Steps 3 to 8 of section 10.1 for a new move, until it ends or the person cancels `control`.
+    pub fn run(&self, control: &Control, choice: &Choice) -> Outcome {
+        Call::new(self, control).begin(choice)
+    }
+
+    /// What the person chose for a move that is open and that no call of this carrier is driving
+    /// (section 10.5), or that one paused: finish it, cancel it (before the commit) or bring it
+    /// back (after), or force the source's release because the target cannot be asked. It may be
+    /// called while `run` is, on this carrier: a force stops that run's start of the target.
+    pub fn finish(
+        &self,
+        control: &Control,
+        move_id: &str,
+        choice: &Choice,
+        decision: Decision,
+    ) -> Outcome {
+        Call::new(self, control).settle(move_id, choice, decision)
     }
 
     /// Step 1 of section 10.1: both engines offer the move, the source can be moved, and the

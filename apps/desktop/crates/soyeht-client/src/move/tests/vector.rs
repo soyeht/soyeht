@@ -76,15 +76,18 @@ pub fn act(carrier: &Carrier<'_>, rig: &Rig, scenario: &Value, action: &str) -> 
     }
     let choice = choice_of(scenario);
     let id = scenario["moveId"].as_str().unwrap();
+    // The person's hand on this call: each action has its own.
+    let control = Arc::new(Control::default());
+    *locked(&rig.world.control) = Arc::clone(&control);
     let outcome = match action {
         "check" => match carrier.check(&choice.pane_id) {
             Ok(_) => return json!({"kind": "checked"}),
             Err(outcome) => *outcome,
         },
-        "run" => carrier.run(&choice),
-        "finish" => carrier.finish(id, &choice, Decision::Finish),
-        "cancel" => carrier.finish(id, &choice, Decision::Cancel),
-        "force" => carrier.finish(id, &choice, Decision::Force),
+        "run" => carrier.run(&control, &choice),
+        "finish" => carrier.finish(&control, id, &choice, Decision::Finish),
+        "cancel" => carrier.finish(&control, id, &choice, Decision::Cancel),
+        "force" => carrier.finish(&control, id, &choice, Decision::Force),
         other => panic!("unknown action {other}"),
     };
     describe(&outcome)
@@ -93,8 +96,6 @@ pub fn act(carrier: &Carrier<'_>, rig: &Rig, scenario: &Value, action: &str) -> 
 /// A carrier over the two engines of a rig, which a case keeps for all its actions: what it
 /// learned of an engine that did not answer is what a forced release is judged by.
 pub fn with_carrier<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> T {
-    let control = Arc::new(Control::default());
-    *locked(&rig.world.control) = Arc::clone(&control);
     let clock = Clock(Arc::clone(&rig.world));
     let report = |_: crate::r#move::Report| {};
     let carrier = Carrier::new(
@@ -107,7 +108,6 @@ pub fn with_carrier<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> T {
             peer: peer("server"),
         },
         &clock,
-        &control,
         &report,
     );
     test(&carrier)

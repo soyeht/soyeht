@@ -6,7 +6,7 @@ use super::{
     vector::{act, with_carrier},
 };
 use crate::{
-    r#move::{Carrier, Control, Inbox, Party, Report},
+    r#move::{Carrier, Cause, Control, Decision, End, Inbox, Outcome, Party, Report},
     testing::vector,
 };
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use soyeht_protocol::{
     client_policy::{MOVE_PART_RETRIES, MOVE_PARTS_IN_FLIGHT},
 };
 use std::{
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering, mpsc},
     time::Duration,
 };
 
@@ -104,7 +104,6 @@ fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() 
     let (rig, scenario) = rig(case);
     let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
     let report = |report: Report| locked(&told).push(report);
-    let control = Control::default();
     let clock = Clock(Arc::clone(&rig.world));
     let carrier = Carrier::new(
         Party {
@@ -122,11 +121,10 @@ fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() 
             },
         },
         &clock,
-        &control,
         &report,
     );
     let choice = super::vector::choice_of(&scenario);
-    carrier.run(&choice);
+    carrier.run(&Control::default(), &choice);
     let told = locked(&told).clone();
     let phases: Vec<MovePhase> = told
         .iter()
@@ -200,4 +198,69 @@ fn a_move_whose_parts_were_all_copied_goes_straight_to_the_arrival() {
     assert_eq!(outcome["kind"], "moved");
     let log = locked(&rig.world.log);
     assert!(!log.iter().any(|entry| entry.call.contains("move.part")));
+}
+
+#[test]
+fn a_force_made_while_the_run_is_starting_the_target_stops_the_run_and_the_target_never_starts() {
+    // The target does not answer the start, and says nothing of the move when asked.
+    let case = json!({"faults": [
+        {"on": "target move.start", "do": "disconnect", "times": 2},
+        {"on": "target move.status", "do": "gone", "times": 99},
+    ]});
+    let (rig, scenario) = rig(case);
+    let (asked, hear) = mpsc::channel::<()>();
+    let (go, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    // The run is held where it first finds the target silent, so the force comes while it loops.
+    let report = move |report: Report| {
+        if report == Report::Unreachable(End::Target) {
+            asked.send(()).unwrap();
+            wait.lock().unwrap().recv().unwrap();
+        }
+    };
+    let clock = Clock(Arc::clone(&rig.world));
+    let peer = |name: &str| MovePeer {
+        engine_id: name.into(),
+        name: name.into(),
+    };
+    let carrier = Carrier::new(
+        Party {
+            machine: &rig.source,
+            peer: peer("a"),
+        },
+        Party {
+            machine: &rig.target,
+            peer: peer("b"),
+        },
+        &clock,
+        &report,
+    );
+    let choice = super::vector::choice_of(&scenario);
+    let (run, forced) = std::thread::scope(|scope| {
+        let runner = scope.spawn(|| carrier.run(&Control::default(), &choice));
+        hear.recv().unwrap();
+        // The source's lease runs out, on its own clock.
+        rig.world.clock.fetch_add(300_000, Ordering::SeqCst);
+        let forced = carrier.finish(&Control::default(), "move-1", &choice, Decision::Force);
+        go.send(()).unwrap();
+        (runner.join().unwrap(), forced)
+    });
+    let stopped = Outcome::Stopped {
+        cause: Cause::Forced,
+        try_again: false,
+    };
+    assert_eq!(forced, stopped);
+    assert_eq!(run, stopped);
+    let log = locked(&rig.world.log);
+    let starts = log.iter().filter(|entry| entry.call == "target move.start");
+    assert_eq!(starts.count(), 1, "the run sent the start again");
+    drop(log);
+    assert_ne!(
+        locked(&rig.target.state).state,
+        Some(soyeht_protocol::MoveState::Started)
+    );
+    assert_eq!(
+        locked(&rig.source.state).state,
+        Some(soyeht_protocol::MoveState::Released)
+    );
 }

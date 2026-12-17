@@ -112,6 +112,8 @@ struct Fault {
     on: String,
     action: String,
     pub reason: Option<String>,
+    /// Calls that go through before the fault starts.
+    skip: u64,
     left: u64,
 }
 
@@ -213,6 +215,7 @@ impl Engine {
                 on: fault["on"].as_str().unwrap().to_owned(),
                 action: fault["do"].as_str().unwrap().to_owned(),
                 reason: fault["reason"].as_str().map(str::to_owned),
+                skip: fault["after"].as_u64().unwrap_or(0),
                 left: fault["times"].as_u64().unwrap_or(1),
             })
             .collect();
@@ -348,6 +351,10 @@ impl Engine {
         let fault = faults
             .iter_mut()
             .find(|fault| fault.on == label && fault.left > 0)?;
+        if fault.skip > 0 {
+            fault.skip -= 1;
+            return None;
+        }
         fault.left -= 1;
         Some((fault.action.clone(), fault.reason.clone()))
     }

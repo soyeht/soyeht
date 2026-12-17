@@ -11,11 +11,17 @@
 //! was answered badly is sent again and [`Carrier::finish`] can take up a move from what the two
 //! engines say, whoever started it.
 //!
-//! One call of the carrier has one [`Control`] and one [`Carrier`]: the person's cancel is for good.
-//! The application builds a new pair for each of `run`, `finish` (Finish, Try again, Cancel the
-//! move, Force), and the move goes on from what the engines hold. A request a later call asks again
-//! and wants a new answer to (the question of what the target lacks, the parts) has a key of its own
-//! call; the steps that move the move have the key of the move, whatever call sends them.
+//! **Lifecycle.** One [`Carrier`] serves one move, for as long as the sheet or the banner of that
+//! move is open: what it learned of the engines (when the target last failed to answer, which the
+//! wait before a forced release counts from) and that the person is forcing the source's release
+//! (which stops a run that is still starting the target) belong to it, so they outlive every call.
+//! Each call (`run`, and each `finish`: Finish, Try again, Cancel the move, Force) takes its own
+//! [`Control`], the person's "Cancel" of that call, which is for good: after a cancel the next call
+//! gets a new `Control` on the same carrier. A call may be made while another runs (a force while
+//! `run` is sending `move.start`), and the engines hold the move, so nothing is lost with either.
+//! A request a later call asks again and wants a new answer to (the question of what the target
+//! lacks, the parts) has a key of its call; the steps that move the move have the key of the move,
+//! whatever call sends them.
 
 mod carrier;
 mod copy;

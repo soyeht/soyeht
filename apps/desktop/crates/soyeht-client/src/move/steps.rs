@@ -1,7 +1,7 @@
 //! The steps of section 10.1, in their order, and what each failure of section 8.3 does.
 
 use super::{
-    carrier::{Carrier, Choice, End, kind_of, refused},
+    carrier::{Call, Choice, End, kind_of, refused},
     outcome::{Arrival, Cause, Outcome, Pause, Report},
     seen::Seen,
     wait::{Halt, Persist, is_lost},
@@ -78,9 +78,9 @@ pub(super) enum Undo {
     Both,
 }
 
-impl Carrier<'_> {
+impl Call<'_, '_> {
     /// Steps 3 to 8 of section 10.1 for a new move.
-    pub fn run(&self, choice: &Choice) -> Outcome {
+    pub(super) fn begin(&self, choice: &Choice) -> Outcome {
         let run = Run::new(self.time.new_id(), self.time.new_id(), choice);
         self.advance(run, Step::Prepare)
     }

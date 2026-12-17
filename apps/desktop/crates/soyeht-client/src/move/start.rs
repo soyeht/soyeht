@@ -2,7 +2,7 @@
 //! move that a client left, and releasing the source by force.
 
 use super::{
-    carrier::{Carrier, Choice, End},
+    carrier::{Call, Choice, End},
     outcome::{Arrival, Cause, Outcome, Pause, Report},
     seen::Seen,
     steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, started_arrival},
@@ -13,10 +13,13 @@ use soyeht_protocol::{
 };
 use std::sync::PoisonError;
 
-impl Carrier<'_> {
+impl Call<'_, '_> {
     /// Step 7: the target starts, with the source's `commitSeq`. Before it, the carrier reads the
     /// source again and does not start the target unless the source is `committed`.
     pub(super) fn start(&self, run: &mut Run) -> Next {
+        if self.is_forcing(&run.move_id) {
+            return Next::End(forced());
+        }
         let source = match self.status(End::Source, &run.move_id, Persist::Patient) {
             Ok(source) => source,
             Err(Halt::Person) => return self.bring_back(run, cancelled()),
@@ -81,6 +84,10 @@ impl Carrier<'_> {
                             return Started::Done(Box::new(Seen::from(info)));
                         }
                         Ok(Some(info)) if info.state == MoveState::Starting => break,
+                        // Someone brought the move back: the target will not start.
+                        Ok(Some(info)) if info.state == MoveState::Cancelled => {
+                            return Started::Nowhere;
+                        }
                         Ok(_) | Err(Halt::Failed(_)) => {}
                         Err(Halt::Person) => return Started::Person,
                     }
@@ -124,7 +131,7 @@ impl Carrier<'_> {
     /// What the person chose for a move that is open and that this run does not drive (section 10.5)
     /// or that it paused: finish it, cancel it (before the commit) or bring it back (after), or
     /// force the source's release because the target cannot be asked.
-    pub fn finish(&self, move_id: &str, choice: &Choice, decision: Decision) -> Outcome {
+    pub(super) fn settle(&self, move_id: &str, choice: &Choice, decision: Decision) -> Outcome {
         match decision {
             Decision::Finish => self.take_up(move_id, choice),
             Decision::Cancel => self.cancel_move(move_id, choice),
@@ -212,7 +219,9 @@ impl Carrier<'_> {
                     return Outcome::Moved(Box::new(started));
                 }
                 MoveState::Cancelled | MoveState::Released => true,
-                _ => false,
+                // The target answers and holds the move: it is asked, not forced against, and the
+                // source is released after its own answer (section 8.3, "Bring it back").
+                _ => return self.bring_back_unasked(move_id),
             },
             Err(Halt::Failed(error)) if is_lost(&error) => false,
             Err(halt) => return self.ended_by(End::Target, halt, Cause::Cancelled),
@@ -249,6 +258,15 @@ impl Carrier<'_> {
                 None => self.ended_by(End::Source, Halt::Failed(error), Cause::Cancelled),
             },
             Err(halt) => self.ended_by(End::Source, halt, Cause::Cancelled),
+        }
+    }
+
+    /// "Bring it back" for a move this call did not run, from its id alone.
+    fn bring_back_unasked(&self, move_id: &str) -> Outcome {
+        let run = Run::new(move_id.to_owned(), self.time.new_id(), &Choice::default());
+        match self.bring_back(&run, cancelled()) {
+            Next::End(outcome) => outcome,
+            Next::Go(_) => Outcome::Paused(Pause::Cancelling),
         }
     }
 

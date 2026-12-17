@@ -421,7 +421,7 @@
     }
   ],
   "carrier": {
-    "description": "The order of the carrier's calls and what it does at each failure (contract 26, sections 8.3 and 10.1). A case is run on two scripted engines. `actions` are what the person and the application do, in order: `check` (the sheet's check), `run` (Move), `finish` (Finish, or Try again), `cancel` (Cancel the move, or Bring it back), `force` (force the release) and `wait:<ms>` (time passes); `outcomes` is what each one ends in. `calls` is every request the carrier sent, as `<end> <method>`, in order; the copy of the parts is the one entry `parts`, which `parts` then describes for each part (`get` and `put` in the order they happened, `!` after a call that failed). `start` seeds the engines with a move already begun (a `held` part is one the target holds); without it they hold nothing. `capabilities`, `source` and `target` change what an engine does (`refuse`, `releaseAtPrepare`, `stayPreparing`, `changedAtCommit`, `releasedBeforeGuard`, `cancelOnMaterialize`, `dropArtifact` {artifact: times}, `continuation`, `reason`, `lostEvents`: states whose event is not sent, `statusCommitSeq`: a `commitSeq` that its status gives and its event did not); `faults` fail a call (`refuse` with a `reason`, `disconnect` before the engine acts, `lose-answer` after it, `gone` for `not_found`, `fail` for an error that says nothing, `corrupt` for a part read), `times` times; `person` cancels after the n-th call. `states` are the engines' own states at the end. In every case the target never starts before the source has committed. An engine keeps the answer to each `idempotencyKey` and, as contract 08 R09 says, answers the same key and request with the first answer and a key with another request with `idempotency_conflict`, so a case fails when the carrier reuses a key for a request that is not the same.",
+    "description": "The order of the carrier's calls and what it does at each failure (contract 26, sections 8.3 and 10.1). A case is run on two scripted engines. `actions` are what the person and the application do, in order: `check` (the sheet's check), `run` (Move), `finish` (Finish, or Try again), `cancel` (Cancel the move, or Bring it back), `force` (force the release) and `wait:<ms>` (time passes); `outcomes` is what each one ends in. `calls` is every request the carrier sent, as `<end> <method>`, in order; the copy of the parts is the one entry `parts`, which `parts` then describes for each part (`get` and `put` in the order they happened, `!` after a call that failed). `start` seeds the engines with a move already begun (a `held` part is one the target holds); without it they hold nothing. `capabilities`, `source` and `target` change what an engine does (`refuse`, `releaseAtPrepare`, `stayPreparing`, `changedAtCommit`, `releasedBeforeGuard`, `cancelOnMaterialize`, `dropArtifact` {artifact: times}, `continuation`, `reason`, `lostEvents`: states whose event is not sent, `statusCommitSeq`: a `commitSeq` that its status gives and its event did not); `faults` fail a call (`refuse` with a `reason`, `disconnect` before the engine acts, `lose-answer` after it, `gone` for `not_found`, `fail` for an error that says nothing, `corrupt` for a part read), `times` times, after letting `after` calls of that name through; `person` cancels after the n-th call. `states` are the engines' own states at the end. In every case the target never starts before the source has committed. An engine keeps the answer to each `idempotencyKey` and, as contract 08 R09 says, answers the same key and request with the first answer and a key with another request with `idempotency_conflict`, so a case fails when the carrier reuses a key for a request that is not the same.",
     "scenario": {
       "moveId": "move-1",
       "paneId": "pane-source",
@@ -1837,6 +1837,12 @@
             "on": "target move.cancel",
             "do": "disconnect",
             "times": 99
+          },
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "after": 3,
+            "times": 99
           }
         ],
         "person": {
@@ -2266,6 +2272,33 @@
           ]
         },
         "onlyTheseParts": true,
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "a forced release against a target that answers and holds the move brings the session back instead",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "actions": [
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
         "states": {
           "source": "released",
           "target": "cancelled"

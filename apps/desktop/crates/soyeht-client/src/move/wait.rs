@@ -2,7 +2,7 @@
 //! wait for a state that reads the engine's events and, between them, its `move.status`.
 
 use super::{
-    carrier::{Carrier, End, decode},
+    carrier::{Call, End, decode},
     outcome::Report,
     seen::Seen,
 };
@@ -47,7 +47,7 @@ pub(super) fn is_lost(error: &Error) -> bool {
     )
 }
 
-impl Carrier<'_> {
+impl Call<'_, '_> {
     /// Sends `request` to `end` and decodes the answer, asking again while the engine is out of
     /// reach.
     pub(super) fn ask<T: DeserializeOwned>(

@@ -2,7 +2,7 @@
 //! target, `partsInFlight` at a time, each one tried again as often as `partRetries` allows.
 
 use super::{
-    carrier::{Carrier, End},
+    carrier::{Call, End},
     outcome::{Cause, Outcome, Pause, Report},
     steps::{Next, Run, Step, Undo},
     wait::{Halt, Persist, is_lost},
@@ -51,7 +51,7 @@ struct Work<'r> {
     reported: Mutex<Option<u64>>,
 }
 
-impl Carrier<'_> {
+impl Call<'_, '_> {
     /// Copies what the target lacks, then asks the target what it still lacks. An artifact the
     /// target found wrong is sent again once; a second failure cancels both ends.
     pub(super) fn copy(&self, run: &mut Run) -> Next {
