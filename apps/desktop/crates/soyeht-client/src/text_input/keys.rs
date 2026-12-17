@@ -154,11 +154,12 @@ mod tests {
             };
             assert_eq!(edit(&mac, true), Some(wanted), "mac {key}");
         }
-        let redo = Chord {
+        // Control+Shift+Z is the pane zoom key (ADR 0184), not a redo.
+        let zoom = Chord {
             shift: true,
             ..control("z")
         };
-        assert_eq!(edit(&redo, false), Some(Edit::Redo));
+        assert_eq!(edit(&zoom, false), None);
         assert_eq!(edit(&press("a"), false), None);
         assert_eq!(edit(&press("f1"), false), None);
         assert_eq!(edit(&press("tab"), false), None);

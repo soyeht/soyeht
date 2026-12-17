@@ -140,6 +140,8 @@ fn serve(
         Ok(session) => session,
         Err(error) => return (error, None),
     };
+    // A hold can close the connection from here on, a handshake that is not over included.
+    shared.arm(&session.rpc);
     // Which engine answered is checked before `hello`: a connection that is held says nothing.
     if let Some(Admission::Hold(held)) = shared.gate.as_ref().map(|gate| gate(session.engine_id()))
     {

@@ -1,7 +1,7 @@
 //! The rows of the two harness pickers, the "+" menu that opens an agent and the composer chip
 //! that switches one, laid out as the Mac's `AgentHarnessPicker` does: the harnesses installed
 //! on this machine in groups by readiness, each with how ready it is on a second line, then
-//! every other one under a collapsed "More harnesses" entry. A harness that cannot start is
+//! every other one under a collapsed "More agents" entry. A harness that cannot start is
 //! listed there, dimmed, and does nothing when pressed.
 
 use super::{menus, ui::icon};
@@ -127,8 +127,10 @@ fn harness_row(
         readiness_mark(harness_picker::group_of(harness), palette),
         harness.name.clone(),
         harness_picker::status_label(harness),
-        picker.chosen == Some(harness.id.as_str()),
-        harness.available || picker.pick_unavailable,
+        (
+            picker.chosen == Some(harness.id.as_str()),
+            harness.available || picker.pick_unavailable,
+        ),
     );
     if !harness.available && !picker.pick_unavailable {
         return row.into_any_element();
@@ -142,9 +144,9 @@ fn harness_row(
 fn readiness_mark(group: Group, palette: &Palette) -> AnyElement {
     let (glyph, color) = match group {
         Group::Ready => (Icon::Check, palette.success()),
-        Group::NotChecked => (Icon::Circle, palette.muted),
+        Group::NotChecked => (Icon::Circle, palette.secondary),
         Group::SignIn | Group::CheckSetup => (Icon::Alert, palette.warning()),
-        Group::NotInstalled => (Icon::Minimize, palette.muted),
+        Group::NotInstalled => (Icon::Minimize, palette.secondary),
     };
     icon(glyph, desktop::INLINE_GLYPH, color).into_any_element()
 }

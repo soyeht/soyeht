@@ -144,3 +144,10 @@ pub fn binding(revision: &str, persona: &str) -> soyeht_protocol::AvatarBinding 
     )
     .unwrap()
 }
+
+/// A path in the temporary directory for the test `name`, with nothing at it.
+pub fn scratch(name: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("soyeht-client-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    path
+}

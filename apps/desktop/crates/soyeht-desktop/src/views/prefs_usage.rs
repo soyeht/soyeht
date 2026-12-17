@@ -3,14 +3,13 @@
 //! there is no reading, and where the reading came from.
 
 use super::{
-    preferences::{page, pill_button},
-    ui::{Typeface, chrome_text, column, id, logo, row},
+    preferences::{hairline_button, page},
+    ui::{Typeface, column, hairline_box, id, logo, row, ui_text},
     usage_ring::band_color,
 };
-use crate::neo;
 use crate::{
     assets::{self, Icon},
-    theme::{Palette, desktop, elevation, radius, space, type_scale},
+    theme::{Palette, desktop, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -36,7 +35,7 @@ impl Workbench {
             .or_else(|| readings.first().map(|reading| reading.provider.clone()));
         let refresh = selected.clone();
         let actions = row().child(
-            pill_button(
+            hairline_button(
                 palette,
                 "refresh-usage".into(),
                 Some(Icon::Refresh),
@@ -52,7 +51,7 @@ impl Workbench {
         {
             Some(reading) => balloon(reading, palette),
             None => div()
-                .chrome()
+                .ui()
                 .w(px(desktop::USAGE_DETAIL_WIDTH))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(type_scale::CAPTION))
@@ -97,7 +96,7 @@ impl Workbench {
                     .rounded(px(radius::COMPACT))
                     .cursor_pointer()
                     .text_color(rgb(if shown.is_stale() {
-                        palette.muted
+                        palette.secondary
                     } else {
                         palette.ink
                     }))
@@ -109,18 +108,18 @@ impl Workbench {
                         assets::logo_path(name).map(|path| logo(path, space::X18, palette.ink)),
                     )
                     .child(
-                        chrome_text(FontWeight::BOLD, type_scale::CAPTION)
+                        ui_text(FontWeight::SEMIBOLD, type_scale::CAPTION)
                             .flex_1()
                             .child(name),
                     )
                     .child(
-                        chrome_text(FontWeight::BOLD, type_scale::CONTROL)
+                        ui_text(FontWeight::SEMIBOLD, type_scale::CONTROL)
                             .child(shown.percentage()),
                     )
                     .into_any_element()
             })
             .collect();
-        neo::raised(palette, radius::CONTROL, elevation::TASK_CARD)
+        hairline_box(palette)
             .w(px(desktop::USAGE_PROVIDER_LIST_WIDTH))
             .flex_none()
             .flex()
@@ -138,11 +137,11 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
     let dot = if reading.state == UsageState::Ok {
         palette.success()
     } else {
-        palette.muted
+        palette.secondary
     };
     let message = |text: String| {
         row()
-            .chrome()
+            .ui()
             .min_h(px(space::X18 * 2.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(type_scale::SMALL))
@@ -192,7 +191,7 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
         (None, Some(window)) => usage::reset_text(Some(&window.resets_at), timestamp::now()),
         (None, None) => usage::reset_text(None, timestamp::now()),
     };
-    neo::raised(palette, desktop::USAGE_BALLOON_RADIUS, elevation::BALLOON)
+    hairline_box(palette)
         .w(px(desktop::USAGE_DETAIL_WIDTH))
         .flex_none()
         .flex()
@@ -211,7 +210,7 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
                         .bg(rgb(dot)),
                 )
                 .child(
-                    chrome_text(FontWeight::BOLD, type_scale::CONTROL)
+                    ui_text(FontWeight::SEMIBOLD, type_scale::CONTROL)
                         .flex_1()
                         .child(reading.provider.display_name()),
                 )
@@ -233,9 +232,9 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
 
 fn micro(palette: &Palette, text: String) -> Div {
     div()
-        .chrome()
+        .ui()
         .text_size(px(type_scale::MICRO))
-        .text_color(rgb(palette.muted))
+        .text_color(rgb(palette.secondary))
         .child(SharedString::from(text))
 }
 
@@ -257,12 +256,12 @@ fn window_row(window: &UsageWindow, stale: bool, palette: &Palette) -> AnyElemen
             row()
                 .gap(px(space::X4))
                 .child(
-                    chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
+                    ui_text(FontWeight::SEMIBOLD, type_scale::SMALL)
                         .flex_1()
                         .child(SharedString::from(window.label.clone())),
                 )
                 .child(
-                    chrome_text(FontWeight::BOLD, type_scale::MICRO)
+                    ui_text(FontWeight::SEMIBOLD, type_scale::MICRO)
                         .child(format!("{}%", (used * 100.0).round())),
                 )
                 .child(micro(
