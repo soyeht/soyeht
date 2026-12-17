@@ -426,10 +426,13 @@ impl Workbench {
                 .cursor_pointer()
                 .chrome_bold(type_scale::CAPTION)
                 .text_color(rgb(palette.accent))
-                .tooltip(hint(
-                    format!("Show {} more workspaces", hidden.len()),
-                    palette,
-                ))
+                // The tooltip of a button whose menu is open stays under the menu's rows: no tooltip then.
+                .when(!open, |button| {
+                    button.tooltip(hint(
+                        format!("Show {} more workspaces", hidden.len()),
+                        palette,
+                    ))
+                })
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Overflow, cx)),
                 )
@@ -466,7 +469,8 @@ impl Workbench {
                     button.opacity(pane_interior::DISABLED_OPACITY)
                 })
                 .when(connected, |button| button.cursor_pointer())
-                .tooltip(hint(new_pane_tip, palette))
+                // The tooltip of a button whose menu is open stays under the menu's rows: no tooltip then.
+                .when(!open, |button| button.tooltip(hint(new_pane_tip, palette)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if connected {
                         this.toggle_menu(Menu::NewPane, cx);

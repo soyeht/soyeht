@@ -161,6 +161,8 @@ pub fn refused(kind: soyeht_protocol::ErrorKind) -> crate::Error {
             kind,
             detail: None,
             retry_after_sec: None,
+            move_reason: None,
+            side: None,
         },
     })
 }
