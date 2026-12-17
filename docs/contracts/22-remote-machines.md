@@ -77,7 +77,8 @@ Which route a machine takes:
   `soyeht connect` is not the signed app.
 - **A Mac reached by `ssh`** works, as the unsigned local program it is there: the engine refuses it
   what only the signed app may do (trusting a folder, `project.trust.set` of contract 18; opening or
-  deciding a pairing; `pane.experiment.*`). The client shows such a refusal with `machineSignedAppOnly`
+  deciding a pairing, `device.pair.start` and `device.pair.decide`; revoking a device,
+  `device.revoke`; `pane.experiment.*`). The client shows such a refusal with `machineSignedAppOnly`
   and does not ask again.
 - **A Linux computer with a screen** takes either: `ssh`, or `paired` when the person approves at that
   computer with the code (ADR 0164).

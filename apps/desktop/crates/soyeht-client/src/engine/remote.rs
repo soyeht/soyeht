@@ -1,6 +1,7 @@
 //! What the client does not ask of an engine that is not on this computer, and how it words what
 //! such an engine refuses (contract 22, section 7).
 
+use crate::pairing::Command as PairingCommand;
 use crate::{Command, Error, avatar_settings};
 use soyeht_protocol::{ErrorKind, client_policy};
 
@@ -30,14 +31,29 @@ pub(super) fn is_avatar_package(command: &Command) -> bool {
 
 /// Whether a remote engine's refusal of `command` for the role is the signed app's decision, said
 /// in the client's words. Only the commands whose decision is the signed app's of that machine
-/// count: trusting a folder and pairing or revoking a device. A role refusal of any other command
-/// (a task mode above its dispatcher's, a card moved by an agent) is the engine's own and keeps
-/// its words.
+/// count (contract 22, sections 3 and 7): trusting a folder (`project.trust.set`) and opening or
+/// deciding a pairing or revoking a device (`device.pair.start`, `device.pair.decide`,
+/// `device.revoke`). This client sends no `pane.experiment.*` request, the other decision of that
+/// list. A role refusal of any other command (a task mode above its dispatcher's, a card moved by
+/// an agent) is the engine's own and keeps its words.
 pub(super) fn signed_app_only(command: &Command, error: &Error) -> bool {
-    matches!(
-        command,
-        Command::SetProjectTrust { .. } | Command::Pairing(_)
-    ) && matches!(error, Error::Remote(refusal) if refusal.data.kind == ErrorKind::ForbiddenRole)
+    decided_by_the_signed_app(command)
+        && matches!(error, Error::Remote(refusal) if refusal.data.kind == ErrorKind::ForbiddenRole)
+}
+
+fn decided_by_the_signed_app(command: &Command) -> bool {
+    match command {
+        Command::SetProjectTrust { .. } => true,
+        // Reading the notice or the panes of a device is not a decision.
+        Command::Pairing(pairing) => matches!(
+            pairing,
+            PairingCommand::Start { .. }
+                | PairingCommand::ConfirmTailnet { .. }
+                | PairingCommand::Decide { .. }
+                | PairingCommand::Revoke { .. }
+        ),
+        _ => false,
+    }
 }
 
 /// `command` as it is carried out on a remote engine. The avatar's small face is kept in this
@@ -59,6 +75,68 @@ pub(super) fn without_local_face(command: Command) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_protocol::{ErrorData, RpcError, error_code};
+
+    fn refused(kind: ErrorKind) -> Error {
+        Error::Remote(RpcError {
+            code: error_code(&kind),
+            message: "no".into(),
+            data: ErrorData {
+                kind,
+                detail: None,
+                retry_after_sec: None,
+            },
+        })
+    }
+
+    #[test]
+    fn only_the_decisions_of_the_signed_app_are_said_so_when_refused_for_the_role() {
+        let device = || "d".to_owned();
+        let decisions = [
+            Command::SetProjectTrust {
+                workspace_id: "w".to_owned(),
+                trust: soyeht_protocol::ProjectTrustChoice::Trusted,
+            },
+            Command::Pairing(PairingCommand::Start { ticket: 1 }),
+            Command::Pairing(PairingCommand::ConfirmTailnet {
+                ticket: 1,
+                pin: None,
+            }),
+            Command::Pairing(PairingCommand::Decide {
+                request_id: "r".to_owned(),
+                approve: true,
+                code: None,
+            }),
+            Command::Pairing(PairingCommand::Revoke {
+                device_id: device(),
+                close_panes: false,
+            }),
+        ];
+        let others = [
+            Command::Pairing(PairingCommand::LoadNotice),
+            Command::Pairing(PairingCommand::DismissNotice {
+                through: "t".to_owned(),
+            }),
+            Command::Pairing(PairingCommand::LoadPanes {
+                device_id: device(),
+            }),
+            Command::ClosePane {
+                pane_id: "p".to_owned(),
+            },
+        ];
+        let role = refused(ErrorKind::ForbiddenRole);
+        for command in &decisions {
+            assert!(signed_app_only(command, &role), "{command:?}");
+            // Any other refusal is the engine's own.
+            assert!(!signed_app_only(
+                command,
+                &refused(ErrorKind::InternalError)
+            ));
+        }
+        for command in &others {
+            assert!(!signed_app_only(command, &role), "{command:?}");
+        }
+    }
 
     #[test]
     fn an_avatar_made_on_a_remote_engine_keeps_no_face_in_this_computers_folder() {
