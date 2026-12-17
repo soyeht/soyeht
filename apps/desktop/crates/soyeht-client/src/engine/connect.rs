@@ -13,7 +13,10 @@ use crate::{
 use soyeht_protocol::ErrorKind;
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Where the connection goes: the engine on this computer, the one a paired device dials, or the
@@ -67,7 +70,7 @@ pub(super) fn run_connection(
             ..Ended::from(Error::Disconnected)
         };
     }
-    let (link, ssh) = match open(target) {
+    let (link, ssh) = match open(target, &shared.stopped) {
         Ok(opened) => opened,
         Err(ended) => return *ended,
     };
@@ -109,12 +112,15 @@ fn route_reason(error: &Error) -> Reason {
 }
 
 /// The stream to the engine the target names. An `ssh` that was started comes with it.
-fn open(target: &Target) -> std::result::Result<(Link, Option<Ssh>), Box<Ended>> {
+fn open(
+    target: &Target,
+    stop: &Arc<AtomicBool>,
+) -> std::result::Result<(Link, Option<Ssh>), Box<Ended>> {
     let link = match target {
         Target::Local(socket) => transport::connect(socket),
         Target::Device(credential) => credential.socket_address().and_then(device::connect),
         Target::Ssh { program, target } => {
-            return machines::connect(program, target)
+            return machines::connect(program, target, stop)
                 .map(|(link, ssh)| (link, Some(ssh)))
                 .map_err(|end| {
                     Box::new(Ended {
