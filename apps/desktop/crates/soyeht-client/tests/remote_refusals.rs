@@ -34,11 +34,27 @@ fn remote(
     FakeEngine<impl Read + Write>,
     fake_ssh::Fake,
 ) {
+    remote_on(name, None)
+}
+
+/// As [`remote`], the engine's welcome naming a machine that runs `system` when it is given.
+fn remote_on(
+    name: &str,
+    system: Option<&str>,
+) -> (
+    Engine,
+    async_channel::Receiver<Event>,
+    FakeEngine<impl Read + Write>,
+    fake_ssh::Fake,
+) {
     let (ssh, pipes) = bridge(name);
     let target = Target::parse("ana@gpu-box").unwrap();
     let (engine, inbox) = Engine::start_ssh(ssh.program.clone(), target, None);
     let mut remote = FakeEngine::greeting(pipes.open(), "remote-1");
-    remote.handshake();
+    match system {
+        Some(system) => remote.handshake_on_system(system),
+        None => remote.handshake(),
+    }
     wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
     (engine, inbox, remote, ssh)
 }
@@ -127,6 +143,15 @@ fn forbidden<S: Read + Write>(remote: &mut FakeEngine<S>, request: &serde_json::
     );
 }
 
+/// The choice is told in place, as the engine's own refusal is: no problem says "on a Mac this is
+/// done in its own app".
+fn told_in_place(inbox: &async_channel::Receiver<Event>) {
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(event) = inbox.try_recv() {
+        assert!(!matches!(event, Event::Problem { .. }), "{event:?}");
+    }
+}
+
 fn trust() -> Command {
     Command::SetProjectTrust {
         workspace_id: "w1".to_owned(),
@@ -136,7 +161,7 @@ fn trust() -> Command {
 
 #[test]
 fn what_only_the_signed_app_of_a_machine_may_do_is_said_so_when_a_remote_engine_refuses_it() {
-    let (engine, inbox, mut remote, ssh) = remote("signed-app");
+    let (engine, inbox, mut remote, ssh) = remote_on("signed-app", Some("macos"));
     engine.send(trust()).unwrap();
     let asked = remote.request();
     assert_eq!(asked["method"], method::PROJECT_TRUST_SET, "{asked}");
@@ -144,6 +169,42 @@ fn what_only_the_signed_app_of_a_machine_may_do_is_said_so_when_a_remote_engine_
     wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
     assert_eq!(problem(&inbox), client_policy::MACHINE_SIGNED_APP_ONLY);
     finish(engine, remote, &ssh);
+}
+
+/// The engine of the machine `system` names (none when its welcome names none) refuses a decision
+/// for the role: the window says nothing of a signed app, and the choice is told in place.
+fn refusal_keeps_the_engines_own_words(name: &str, system: Option<&str>) {
+    let (engine, inbox, mut remote, ssh) = remote_on(name, system);
+    engine.send(trust()).unwrap();
+    let asked = remote.request();
+    forbidden(&mut remote, &asked);
+    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
+    told_in_place(&inbox);
+    finish(engine, remote, &ssh);
+}
+
+#[test]
+fn a_linux_machine_reached_by_ssh_keeps_the_engines_own_refusal_for_the_same_decision() {
+    // The signed app is a Mac's: a Linux engine that refuses for the role says why itself.
+    refusal_keeps_the_engines_own_words("signed-app-linux", Some("linux"));
+}
+
+#[test]
+fn an_engine_that_names_no_machine_keeps_the_engines_own_refusal_for_the_same_decision() {
+    refusal_keeps_the_engines_own_words("signed-app-unnamed", None);
+}
+
+#[test]
+fn a_paired_machine_keeps_the_engines_own_refusal_even_when_it_is_a_mac() {
+    // Only a Mac reached by `ssh` runs as an unsigned program beside its signed app; a paired
+    // machine is a device the engine knows, and what it refuses it refuses in its own words.
+    let paired = paired_engine::paired_engine("mac");
+    let (engine, inbox) = Engine::start_device(paired.credential, "desktop", None);
+    wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
+    engine.send(trust()).unwrap();
+    wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
+    told_in_place(&inbox);
+    engine.stop();
 }
 
 #[test]
@@ -156,11 +217,7 @@ fn the_local_engine_that_refuses_the_same_is_not_told_as_another_machines() {
     let asked = local.request();
     forbidden(&mut local, &asked);
     wait_for(&inbox, |event| matches!(event, Event::ProjectTrustFailed));
-    // The choice is told in place; no problem says "on a Mac this is done in its own app".
-    std::thread::sleep(Duration::from_millis(300));
-    while let Ok(event) = inbox.try_recv() {
-        assert!(!matches!(event, Event::Problem { .. }), "{event:?}");
-    }
+    told_in_place(&inbox);
     engine.stop();
 }
 

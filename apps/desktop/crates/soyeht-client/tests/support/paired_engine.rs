@@ -216,6 +216,7 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
         &json!({"jsonrpc": "2.0", "id": hello["id"], "result": {
         "engineVersion": "0", "protocolVersion": 1, "connectionId": "c1", "role": "human_device",
         "capabilities": [], "dbId": "db",
+        "machine": {"name": "mac", "system": "macos"},
         "engineProof": STANDARD.encode(engine.signer.sign(&answer).to_bytes())}}),
     );
     while let Some(request) = read(socket) {
@@ -231,12 +232,7 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
                     Revoke::ClosesFirst | Revoke::ClosesFirstAndGoesAway => return,
                     Revoke::Fails => {
                         engine.revoked.store(false, Ordering::Release);
-                        send(
-                            socket,
-                            &json!({"jsonrpc": "2.0", "id": request["id"], "error": {
-                            "code": error_code(&ErrorKind::InternalError), "message": "No",
-                            "data": {"kind": ErrorKind::InternalError}}}),
-                        );
+                        refuse(socket, &request, &ErrorKind::InternalError, "No");
                         continue;
                     }
                     Revoke::AnswersThenCloses => {}
@@ -249,6 +245,16 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
                 // The device's connection closes after the answer.
                 return;
             }
+            method::PROJECT_TRUST_SET => {
+                // What a paired engine says of a decision it does not give this device.
+                refuse(
+                    socket,
+                    &request,
+                    &ErrorKind::ForbiddenRole,
+                    "This device does not decide that",
+                );
+                continue;
+            }
             _ => continue,
         };
         send(
@@ -256,6 +262,15 @@ fn script(socket: &mut Socket, engine: &Engine<'_>) {
             &json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
         );
     }
+}
+
+/// Answers `request` with an error of `kind`.
+fn refuse(socket: &mut Socket, request: &Value, kind: &ErrorKind, message: &str) {
+    send(
+        socket,
+        &json!({"jsonrpc": "2.0", "id": request["id"], "error": {
+        "code": error_code(kind), "message": message, "data": {"kind": kind}}}),
+    );
 }
 
 /// The nonce of the device's `hello`, once its proof is checked: the bytes of `device_auth`, signed
