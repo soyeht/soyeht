@@ -7535,6 +7535,8 @@ pub struct MoveInfo {
     pub branch: Option<String>,
     #[serde(rename = "continuation", skip_serializing_if = "Option::is_none")]
     pub continuation: Option<MoveContinuation>,
+    #[serde(rename = "manifest", skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<MoveManifest>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneMove {

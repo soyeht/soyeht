@@ -50,6 +50,10 @@ const AVATAR_MODELS: &str = "test-avatar-models";
 const AVATAR_HOLD: &str = "test-avatar-hold";
 /// Makes the stand-in avatar builder fail the making of the pictures with the kind it holds.
 const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
+/// Milliseconds the second read of a move's commit waits before it reads the folder.
+const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
+/// Seconds a committed move's lease runs before a forced release is allowed.
+const MOVE_LEASE: &str = "test-move-lease-sec";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
 /// While this marker exists every local client counts as the signed Mac app.
@@ -163,6 +167,15 @@ impl FileHooks {
     fn marker(&self, name: &str) -> PathBuf {
         self.directory.join(name)
     }
+
+    /// The number the marker `name` holds, if it exists and holds one.
+    fn number(&self, name: &str) -> Option<u64> {
+        let Ok(text) = std::fs::read_to_string(self.marker(name)) else {
+            return None;
+        };
+        // A marker that holds no number is the same as no marker: the hook then does nothing.
+        text.trim().parse().ok()
+    }
 }
 
 impl Hooks for FileHooks {
@@ -244,6 +257,16 @@ impl Hooks for FileHooks {
 
     fn pause_editor_autosave(&self) -> bool {
         self.marker(PAUSE_EDITOR_AUTOSAVE).is_file()
+    }
+
+    fn move_commit_delay(&self) -> std::time::Duration {
+        self.number(MOVE_COMMIT_DELAY)
+            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn move_lease_sec(&self) -> u64 {
+        self.number(MOVE_LEASE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_LEASE_SEC as u64)
     }
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {

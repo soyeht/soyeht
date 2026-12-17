@@ -14819,6 +14819,10 @@
         },
         "continuation": {
           "$ref": "#/$defs/MoveContinuation"
+        },
+        "manifest": {
+          "$ref": "#/$defs/MoveManifest",
+          "description": "In `move.status`, while the move is open on the source and the manifest exists (from `prepared`): a carrier that missed the `prepared` event reads it here. The `moves` section of the snapshot leaves it out."
         }
       },
       "required": [

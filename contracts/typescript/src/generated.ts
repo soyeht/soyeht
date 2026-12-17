@@ -4073,6 +4073,7 @@ export interface MoveInfo {
   "commitSeq"?: Decimal;
   "branch"?: string;
   "continuation"?: MoveContinuation;
+  "manifest"?: MoveManifest;
 }
 
 export interface PaneMove {

@@ -23,26 +23,26 @@ use soyeht_vcs::carry::{self, Inspection, LeftBehind, Listing, Operation, Refusa
 use std::{path::PathBuf, time::Duration};
 
 /// What `move.check` copies of the pane under the Core lock.
-struct Facts {
-    folder: PathBuf,
-    harness: String,
-    model: Option<String>,
-    effort: Option<String>,
-    mode: Option<String>,
-    turn_running: bool,
+pub(super) struct Facts {
+    pub(super) folder: PathBuf,
+    pub(super) harness: String,
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) mode: Option<String>,
+    pub(super) turn_running: bool,
     /// The refusals the engine knows without reading the folder.
-    refusals: Vec<MoveFinding>,
-    warnings: Vec<MoveWarning>,
+    pub(super) refusals: Vec<MoveFinding>,
+    pub(super) warnings: Vec<MoveWarning>,
 }
 
 /// What is known of a pane before its folder is read.
-enum Known {
+pub(super) enum Known {
     Facts(Box<Facts>),
     /// The pane is refused for one reason that needs no folder.
     Settled(MoveRefusal),
 }
 
-fn finding(reason: MoveRefusal) -> MoveFinding {
+pub(super) fn finding(reason: MoveRefusal) -> MoveFinding {
     MoveFinding {
         reason,
         subject: None,
@@ -69,7 +69,7 @@ fn operation_name(operation: Operation) -> &'static str {
 }
 
 /// The reason, and what fills its words, of a folder that cannot be carried exactly.
-fn refusal_finding(refusal: Refusal) -> MoveFinding {
+pub(super) fn refusal_finding(refusal: Refusal) -> MoveFinding {
     match refusal {
         Refusal::NoRepository => finding(MoveRefusal::NoRepository),
         Refusal::NoCommits => finding(MoveRefusal::NoCommits),
@@ -97,7 +97,7 @@ fn file_list(listing: &Listing) -> MoveFileList {
     }
 }
 
-fn left_behind(left: &LeftBehind) -> MoveLeftBehind {
+pub(super) fn left_behind(left: &LeftBehind) -> MoveLeftBehind {
     MoveLeftBehind {
         ignored: u32::try_from(left.ignored).unwrap_or(u32::MAX),
         large: file_list(&left.large),
@@ -105,18 +105,23 @@ fn left_behind(left: &LeftBehind) -> MoveLeftBehind {
     }
 }
 
-fn count(files: usize) -> u32 {
+/// The pane's folder inside the repository as the wire writes it, or none at the root.
+pub(super) fn subfolder(path: &std::path::Path) -> Option<String> {
+    let text = path.to_string_lossy().replace('\\', "/");
+    (!text.is_empty()).then_some(text)
+}
+
+pub(super) fn count(files: usize) -> u32 {
     u32::try_from(files).unwrap_or(u32::MAX)
 }
 
 fn summary(facts: &Facts, inspection: &Inspection) -> MoveSummary {
-    let subfolder = inspection.subfolder.to_string_lossy().replace('\\', "/");
     MoveSummary {
         branch: inspection.branch.clone(),
         head: inspection.head.clone(),
         repo_key: repo_key::of(&inspection.origin),
         origin: Some(repo_key::without_credentials(&inspection.origin)),
-        subfolder: (!subfolder.is_empty()).then_some(subfolder),
+        subfolder: subfolder(&inspection.subfolder),
         changed_files: count(inspection.changed_files),
         new_files: count(inspection.new_files),
         left_behind: left_behind(&inspection.left_behind),
@@ -132,7 +137,7 @@ fn summary(facts: &Facts, inspection: &Inspection) -> MoveSummary {
     }
 }
 
-fn effort_of(state: &State) -> Option<String> {
+pub(super) fn effort_of(state: &State) -> Option<String> {
     state
         .options
         .values
@@ -156,7 +161,7 @@ fn works_in(pane: &Pane, folder: &str) -> bool {
 
 /// What is known of the pane without reading its folder, or the whole answer when that is
 /// enough: a pane that is not an agent's, or one a move already holds.
-fn facts(core: &Core, pane_id: &str) -> Result<Known> {
+pub(super) fn facts(core: &Core, pane_id: &str) -> Result<Known> {
     let pane = &core
         .panes
         .get(pane_id)
@@ -255,18 +260,31 @@ pub(super) fn check(core: &Core, params: &Value) -> Result<Outcome> {
     ))
 }
 
+/// What a failed read of the folder says to the person, when git has a reason for it: the
+/// refusal, or a path that would not be safe. Any other failure is the engine's own.
+pub(super) fn refusal_of(error: carry::Error) -> Result<MoveFinding> {
+    match error {
+        carry::Error::Refused(refusal) => Ok(refusal_finding(refusal)),
+        carry::Error::UnsafePath(name) => Ok(named(MoveRefusal::UnsafePath, name)),
+        other => Err(failure(other)),
+    }
+}
+
+/// The engine's error for a read of the folder that failed for a reason of its own.
+pub(super) fn failure(error: carry::Error) -> errors::Error {
+    match error {
+        carry::Error::Command(error) => errors::Error::Vcs(error),
+        other => errors::internal(other.to_string()),
+    }
+}
+
 /// The answer once the folder has been read: its refusal, when git has one, or what it holds.
 fn answer(facts: Facts, inspected: carry::Result<Inspection>) -> Result<MoveCheckResult> {
     let mut refusals = facts.refusals.clone();
     let mut summary_of = None;
     match inspected {
         Ok(inspection) => summary_of = Some(summary(&facts, &inspection)),
-        Err(carry::Error::Refused(refusal)) => refusals.push(refusal_finding(refusal)),
-        Err(carry::Error::UnsafePath(name)) => {
-            refusals.push(named(MoveRefusal::UnsafePath, name));
-        }
-        Err(carry::Error::Command(error)) => return Err(errors::Error::Vcs(error)),
-        Err(other) => return Err(errors::internal(other.to_string())),
+        Err(error) => refusals.push(refusal_of(error)?),
     }
     Ok(MoveCheckResult {
         movable: refusals.is_empty(),

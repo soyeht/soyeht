@@ -34,6 +34,7 @@ pub use apply::apply;
 pub use branch::{BranchKind, BranchPlan, plan_branch};
 pub use capture::{Capture, CaptureRequest, Manifest, capture, expire};
 pub use error::{Error, Operation, Refusal, Result};
+pub use git::is_move_id;
 pub use inspect::{Inspection, inspect};
 pub use paths::check_paths;
 pub use plan::LeftBehind;

@@ -390,6 +390,7 @@ impl Core {
         }
         let id = errors::param_str(params, "paneId")?;
         if method == method::PANE_CLOSE && self.agents.has(id) {
+            crate::moves::refuse_close(&self.pane(id)?.stored.pane)?;
             return self.close_agent(connection, params);
         }
         if method == method::PANE_CLOSE {

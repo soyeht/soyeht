@@ -120,6 +120,8 @@ pub struct Changes {
     /// The commit stops the pane for a reason that says nothing of the harness's setup (the
     /// mode ceiling of the agent that started it), so what is recorded of the harness stays.
     pub(crate) setup_unaffected: bool,
+    /// The row of the move this commit writes: a move that fences or releases this pane.
+    pub(crate) moves: Option<soyeht_store::moves::MoveRow>,
     pub(crate) task_owner_loss: Option<crate::tasks::TaskOwnerLoss>,
     pub(crate) task_human_move: Option<crate::tasks::TaskHumanMove>,
     pub(crate) task_blocking: Option<crate::tasks::blocking::TaskBlockingChange>,
@@ -294,6 +296,9 @@ impl AgentPersistence<'_> {
         persist_completion(tx, self.changes.completed_user.as_ref())?;
         if let Some((instance, supervisor)) = &self.changes.retire_instance {
             tx.retire_agent_outbox_process(self.id, instance, supervisor)?;
+        }
+        if let Some(row) = &self.changes.moves {
+            soyeht_store::moves::save(tx, row)?;
         }
         if let Some(loss) = &self.changes.task_owner_loss {
             loss.persist(tx)?;

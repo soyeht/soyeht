@@ -1,0 +1,264 @@
+//! What a move packs (contract 26, sections 8.4 and 9.2): the git artifact (the bundle of the
+//! work, when there is one) and the transcript artifact, each kept as a file under
+//! `<data>/moves/<moveId>/`, split into parts of `movePartBytes`, hashed whole and part by
+//! part, and read back one part at a time by `move.part.get`.
+
+use super::READ_DEADLINE;
+use crate::{
+    core::Core,
+    dispatch::Outcome,
+    errors::{self, Result},
+    immutable_file::hex_digest,
+    model,
+    offload::Offload,
+};
+use serde::Serialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use soyeht_protocol::{
+    AttachmentRef, MoveArtifact, MoveArtifactKind, MoveManifest, MovePart, MovePartGetParams,
+    MoveState, PromptItem, TranscriptMessage, limits,
+};
+use soyeht_store::{database::Store, moves};
+use std::{
+    fs::File,
+    io::Read as _,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+pub(super) const GIT_FILE: &str = "git.bundle";
+pub(super) const TRANSCRIPT_FILE: &str = "transcript.json";
+const MOVES_DIRECTORY: &str = "moves";
+/// The version of the transcript artifact's document.
+const TRANSCRIPT_VERSION: u32 = 1;
+/// Room kept in the transcript artifact for the document around the messages and the queue.
+const TRANSCRIPT_SLACK: usize = 4000;
+
+/// The folder a move keeps its artifacts in.
+pub(super) fn directory(data: &Path, move_id: &str) -> PathBuf {
+    data.join(MOVES_DIRECTORY).join(move_id)
+}
+
+fn file_name(kind: &MoveArtifactKind) -> Option<&'static str> {
+    match kind {
+        MoveArtifactKind::Git => Some(GIT_FILE),
+        MoveArtifactKind::Transcript => Some(TRANSCRIPT_FILE),
+        _ => None,
+    }
+}
+
+/// An empty folder for the artifacts of a move, owner-only, made again when a stop of the engine
+/// left an earlier try behind.
+pub(super) fn fresh_directory(data: &Path, move_id: &str) -> Result<PathBuf> {
+    let parent = data.join(MOVES_DIRECTORY);
+    match soyeht_platform::fs::create_private_dir(&parent) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(errors::io(error)),
+    }
+    let folder = directory(data, move_id);
+    remove(&folder);
+    soyeht_platform::fs::create_private_dir(&folder).map_err(errors::io)?;
+    Ok(folder)
+}
+
+/// Takes the artifacts of a move away. A folder that is already gone is what was asked for.
+pub(super) fn remove(folder: &Path) {
+    match std::fs::remove_dir_all(folder) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            soyeht_platform::log::failure("engine.move_artifacts_remove_failed", &errors::io(error))
+        }
+    }
+}
+
+/// The artifact `kind` that the file holds: its size, its hash and the hash of each part.
+pub(super) fn describe(folder: &Path, kind: MoveArtifactKind) -> Result<MoveArtifact> {
+    let name = file_name(&kind).ok_or_else(|| errors::internal("Unknown move artifact"))?;
+    let mut file = File::open(folder.join(name)).map_err(errors::io)?;
+    let mut whole = Sha256::new();
+    let mut part_hashes = Vec::new();
+    let mut bytes = 0u64;
+    loop {
+        let mut part = Vec::new();
+        (&mut file)
+            .take(limits::MOVE_PART_BYTES as u64)
+            .read_to_end(&mut part)
+            .map_err(errors::io)?;
+        if part.is_empty() {
+            break;
+        }
+        bytes += part.len() as u64;
+        whole.update(&part);
+        part_hashes.push(hex_digest(&part));
+    }
+    Ok(MoveArtifact {
+        kind,
+        bytes: bytes.to_string(),
+        sha256: format!("{:x}", whole.finalize()),
+        parts: u32::try_from(part_hashes.len()).map_err(|_| errors::internal("Too many parts"))?,
+        part_hashes,
+    })
+}
+
+#[derive(Serialize)]
+struct TranscriptArtifact<'a> {
+    version: u32,
+    /// In the order of the pane's own message sequence, oldest first.
+    messages: &'a [TranscriptMessage],
+    /// The prompts that were waiting. The target keeps them paused (section 6.4).
+    queue: &'a [PromptItem],
+}
+
+fn encoded_len(value: &impl Serialize) -> Result<usize> {
+    errors::json_bytes(value).map(|bytes| bytes.len() + 1)
+}
+
+/// The transcript artifact of a pane: its messages, the newest that fit within
+/// `moveTranscriptBytes` (the oldest are left out first), and its queue. The draft is a marker
+/// that somebody is typing, with no text, so there is nothing of it to carry.
+pub(super) fn transcript(store: &Store, pane: &str, queue: &[PromptItem]) -> Result<Vec<u8>> {
+    let mut budget = limits::MOVE_TRANSCRIPT_BYTES.saturating_sub(TRANSCRIPT_SLACK);
+    let mut kept_queue = Vec::new();
+    for item in queue {
+        let size = encoded_len(item)?;
+        if size > budget {
+            break;
+        }
+        budget -= size;
+        kept_queue.push(item.clone());
+    }
+    let mut newest_first: Vec<TranscriptMessage> = Vec::new();
+    let mut before = None;
+    'pages: loop {
+        let page =
+            soyeht_store::agents::transcript(store, pane, before, limits::TRANSCRIPT_PAGE_MESSAGES)
+                .map_err(errors::storage)?;
+        for message in page.items.into_iter().rev() {
+            let size = encoded_len(&message)?;
+            if size > budget {
+                break 'pages;
+            }
+            budget -= size;
+            newest_first.push(message);
+        }
+        match page.next_cursor {
+            Some(cursor) => {
+                before = Some(
+                    cursor
+                        .parse::<u64>()
+                        .map_err(|_| errors::internal("Transcript cursor is invalid"))?,
+                );
+            }
+            None => break,
+        }
+    }
+    newest_first.reverse();
+    errors::json_bytes(&TranscriptArtifact {
+        version: TRANSCRIPT_VERSION,
+        messages: &newest_first,
+        queue: &kept_queue,
+    })
+}
+
+/// How many bytes of the whole move the parts before `index` of `kind` and the artifacts before
+/// it hold, with the total: what `move.progress` says while the carrier reads.
+fn sent(manifest: &MoveManifest, kind: &MoveArtifactKind, index: u32) -> (u32, u32) {
+    let mut done = 0u64;
+    let mut total = 0u64;
+    let mut reached = false;
+    for artifact in &manifest.artifacts {
+        let bytes = artifact.bytes.parse::<u64>().unwrap_or(0);
+        total += bytes;
+        if artifact.kind == *kind {
+            let through = (u64::from(index) + 1) * limits::MOVE_PART_BYTES as u64;
+            done += through.min(bytes);
+            reached = true;
+        } else if !reached {
+            done += bytes;
+        }
+    }
+    let clamp = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+    (clamp(done), clamp(total))
+}
+
+/// `move.part.get`: one part of an artifact, as the attachment of the response. The file is read
+/// and checked against the manifest off the Core lock.
+pub(super) fn part_get(core: &mut Core, params: &Value) -> Result<Outcome> {
+    let request: MovePartGetParams = model::typed_params(params)?;
+    let row = moves::get(&core.store, &request.move_id)
+        .map_err(errors::storage)?
+        .filter(|row| matches!(row.state, MoveState::Prepared | MoveState::Committing))
+        .ok_or_else(|| errors::not_found("Move not found"))?;
+    let manifest = errors::required(row.manifest.clone(), "The move has no manifest yet")?;
+    let artifact = manifest
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == request.artifact)
+        .ok_or_else(|| errors::not_found("The move has no such artifact"))?;
+    let name = file_name(&artifact.kind)
+        .ok_or_else(|| errors::not_found("The move has no such artifact"))?;
+    let expected = artifact
+        .part_hashes
+        .get(request.index as usize)
+        .cloned()
+        .ok_or_else(|| errors::invalid("The artifact has no such part"))?;
+    let folder = directory(&core.directory, &row.move_id);
+    let index = request.index;
+    let id = row.move_id.clone();
+    let (done, total) = sent(&manifest, &artifact.kind, index);
+    let last = index + 1 == artifact.parts;
+    let kind = artifact.kind.clone();
+    super::status::progress(
+        core,
+        &id,
+        soyeht_protocol::MovePhase::Sending,
+        done,
+        total,
+        last,
+    );
+    Ok(Outcome::Offload(
+        Offload::new(
+            "Reading a part of the move timed out",
+            READ_DEADLINE,
+            move || {
+                let offset = u64::from(index) * limits::MOVE_PART_BYTES as u64;
+                let (_, bytes) = soyeht_platform::fs::read_regular_range_under(
+                    &folder,
+                    Path::new(name),
+                    offset,
+                    limits::MOVE_PART_BYTES as u64,
+                    limits::MOVE_BYTES as u64,
+                )
+                .map_err(errors::io)?;
+                if hex_digest(&bytes) != expected {
+                    return Err(errors::internal("A part of the move changed on disk"));
+                }
+                Ok(bytes)
+            },
+            move |_, bytes| {
+                let bytes = bytes?;
+                let reference = AttachmentRef {
+                    attachment_id: Uuid::new_v4().to_string(),
+                    mime_type: "application/octet-stream".into(),
+                    name: format!("{id}-{}-{index}", errors::wire_name(&kind)),
+                    bytes: bytes.len().to_string(),
+                };
+                let result = model::to_value(&MovePart {
+                    index,
+                    bytes: bytes.len().to_string(),
+                    sha256: hex_digest(&bytes),
+                    data: reference.clone(),
+                })?;
+                Ok(Outcome::Attachment {
+                    result,
+                    reference,
+                    bytes,
+                })
+            },
+        )
+        .concurrent(),
+    ))
+}

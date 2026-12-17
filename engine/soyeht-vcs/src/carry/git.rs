@@ -184,6 +184,15 @@ impl Call<'_> {
     }
 }
 
+/// The URL of the remote `origin`, which a move names so that a person's other clone can be found.
+pub(super) fn origin_of(git: &Git) -> Result<String> {
+    let origin = git.call(["remote", "get-url", "origin"]).run_any()?;
+    if !origin.status.success() {
+        return Err(super::Refusal::NoOrigin.into());
+    }
+    Ok(text_of(origin)?.trim().to_owned())
+}
+
 pub(super) fn text_of(output: Output) -> Result<String> {
     String::from_utf8(output.stdout).map_err(|_| Error::Command(crate::Error::InvalidUtf8))
 }
@@ -210,7 +219,7 @@ pub(super) fn is_object_id(text: &str) -> bool {
 }
 
 /// A move's id becomes part of reference names, so it is held to letters, digits, `-` and `_`.
-pub(super) fn is_move_id(text: &str) -> bool {
+pub fn is_move_id(text: &str) -> bool {
     !text.is_empty()
         && text
             .bytes()
