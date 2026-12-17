@@ -14,7 +14,6 @@ CREATE TABLE IF NOT EXISTS moves (
   peer_engine_id TEXT NOT NULL,
   peer_name TEXT NOT NULL,
   reason TEXT,
-  stop_turn INTEGER NOT NULL DEFAULT 0 CHECK(stop_turn IN (0,1)),
   branch TEXT,
   head TEXT,
   manifest TEXT,

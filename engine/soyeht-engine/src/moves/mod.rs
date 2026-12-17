@@ -46,6 +46,7 @@ use soyeht_vcs::carry::{Author, Limits, Rules};
 use std::{collections::BTreeMap, time::Duration};
 
 pub(crate) use guard::{refuse_busy, refuse_close, refuse_message};
+pub(crate) use prepare::lost;
 pub(crate) use put::prepare as prepare_part;
 pub(crate) use status::snapshot;
 

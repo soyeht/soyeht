@@ -17,7 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{
     AttachmentRef, MoveArtifact, MoveArtifactKind, MoveManifest, MovePart, MovePartGetParams,
-    MoveState, PromptItem, TranscriptMessage, limits,
+    MoveState, PromptAttachment, PromptItem, TranscriptMessage, limits,
 };
 use soyeht_store::{database::Store, moves};
 use std::{
@@ -122,6 +122,17 @@ struct TranscriptArtifact<'a> {
     queue: &'a [PromptItem],
 }
 
+/// An attachment travels as its description only (contract 26, section 9.2): its name, type, size
+/// and thumbnail. The bytes stay on the source, and the path that names them on this machine, a
+/// path in the person's own folders, is not the target's to read.
+fn description_only(attachments: &mut Option<Vec<PromptAttachment>>) {
+    for attachment in attachments.iter_mut().flatten() {
+        attachment.attachment_id = None;
+        attachment.data = None;
+        attachment.path = None;
+    }
+}
+
 fn encoded_len(value: &impl Serialize) -> Result<usize> {
     errors::json_bytes(value).map(|bytes| bytes.len() + 1)
 }
@@ -133,12 +144,14 @@ pub(super) fn transcript(store: &Store, pane: &str, queue: &[PromptItem]) -> Res
     let mut budget = limits::MOVE_TRANSCRIPT_BYTES.saturating_sub(TRANSCRIPT_SLACK);
     let mut kept_queue = Vec::new();
     for item in queue {
-        let size = encoded_len(item)?;
+        let mut item = item.clone();
+        description_only(&mut item.attachments);
+        let size = encoded_len(&item)?;
         if size > budget {
             break;
         }
         budget -= size;
-        kept_queue.push(item.clone());
+        kept_queue.push(item);
     }
     let mut newest_first: Vec<TranscriptMessage> = Vec::new();
     let mut before = None;
@@ -146,7 +159,8 @@ pub(super) fn transcript(store: &Store, pane: &str, queue: &[PromptItem]) -> Res
         let page =
             soyeht_store::agents::transcript(store, pane, before, limits::TRANSCRIPT_PAGE_MESSAGES)
                 .map_err(errors::storage)?;
-        for message in page.items.into_iter().rev() {
+        for mut message in page.items.into_iter().rev() {
+            description_only(&mut message.attachments);
             let size = encoded_len(&message)?;
             if size > budget {
                 break 'pages;
@@ -271,4 +285,32 @@ pub(super) fn part_get(core: &mut Core, params: &Value) -> Result<Outcome> {
         )
         .concurrent(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_protocol::PromptAttachmentKind;
+
+    #[test]
+    fn an_attachment_travels_as_its_description_without_its_path_or_bytes() {
+        let mut attachments = Some(vec![PromptAttachment {
+            kind: PromptAttachmentKind::Image,
+            name: "shot.png".into(),
+            mime_type: "image/png".into(),
+            bytes: "12".into(),
+            attachment_id: Some("0f8fad5b-d9cb-469f-a165-70867728950e".into()),
+            data: Some("AAAA".into()),
+            path: Some("/Users/someone/Library/shot.png".into()),
+            thumbnail: Some("thumb".into()),
+        }]);
+        description_only(&mut attachments);
+        let kept = &attachments.unwrap()[0];
+        assert_eq!(
+            (kept.name.as_str(), kept.bytes.as_str()),
+            ("shot.png", "12")
+        );
+        assert_eq!(kept.thumbnail.as_deref(), Some("thumb"));
+        assert!(kept.attachment_id.is_none() && kept.data.is_none() && kept.path.is_none());
+    }
 }

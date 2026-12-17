@@ -6,7 +6,7 @@ use super::move_check::{agent_over, clone_of_origin, git};
 use super::*;
 use soyeht_protocol::attachment::attachment_header;
 
-fn prepare(client: &mut Client, pane: &str, id: &str) -> Value {
+pub(crate) fn prepare(client: &mut Client, pane: &str, id: &str) -> Value {
     client.call(
         "move.prepare",
         json!({"paneId":pane,"moveId":id,"peer":{"engineId":"engine-b","name":"Studio"},
@@ -14,7 +14,7 @@ fn prepare(client: &mut Client, pane: &str, id: &str) -> Value {
     )
 }
 
-fn call_error(client: &mut Client, method: &str, params: Value) -> Value {
+pub(crate) fn call_error(client: &mut Client, method: &str, params: Value) -> Value {
     let response = client.request(method, params);
     assert!(
         response.get("error").is_some(),
@@ -24,13 +24,13 @@ fn call_error(client: &mut Client, method: &str, params: Value) -> Value {
 }
 
 /// `move.updated` of `id` in `state`, once the engine says it.
-fn updated(client: &mut Client, id: &str, state: &'static str) -> Value {
+pub(crate) fn updated(client: &mut Client, id: &str, state: &'static str) -> Value {
     client.wait_for_notification("move.updated", |params| {
         params["moveId"] == id && params["state"] == state
     })
 }
 
-fn status(client: &mut Client, id: &str) -> Value {
+pub(crate) fn status(client: &mut Client, id: &str) -> Value {
     client.call("move.status", json!({"moveId":id}))["moves"][0].clone()
 }
 
@@ -57,7 +57,7 @@ fn part_bytes(client: &mut Client, id: &str, kind: &str, index: u64) -> (Value, 
 }
 
 /// Every file outside `.git`, with its bytes: what the source's folder must still hold.
-fn files_hash(folder: &Path) -> String {
+pub(crate) fn files_hash(folder: &Path) -> String {
     let mut entries = Vec::new();
     let mut pending = vec![folder.to_path_buf()];
     while let Some(directory) = pending.pop() {
@@ -83,7 +83,7 @@ fn files_hash(folder: &Path) -> String {
     format!("{:x}", digest.finalize())
 }
 
-fn dirty_clone(rig: &Rig, name: &str) -> PathBuf {
+pub(crate) fn dirty_clone(rig: &Rig, name: &str) -> PathBuf {
     let (_, work) = clone_of_origin(&rig.path.join(name));
     fs::write(work.join("a.txt"), "one\ntwo\n").unwrap();
     fs::write(work.join("new.txt"), "new\n").unwrap();
@@ -173,7 +173,7 @@ fn a_fenced_pane_answers_every_row_of_the_table() {
     let rig = Rig::new();
     let work = dirty_clone(&rig, "move-source-table");
     let mut client = rig.subscribed_client();
-    let (_, pane) = agent_over(&rig, &mut client, &work, "table");
+    let (workspace, pane) = agent_over(&rig, &mut client, &work, "table");
     prepare(&mut client, &pane, "move-table");
     updated(&mut client, "move-table", "prepared");
 
@@ -210,6 +210,23 @@ fn a_fenced_pane_answers_every_row_of_the_table() {
         "pane.close",
         json!({"paneId":pane,"idempotencyKey":"t5"}),
     );
+    busy(
+        &mut client,
+        "pane.queue.resume",
+        json!({"paneId":pane,"idempotencyKey":"t5a"}),
+    );
+    busy(
+        &mut client,
+        "pane.queue.remove",
+        json!({"paneId":pane,"promptId":"none","idempotencyKey":"t5b"}),
+    );
+    // Closing the workspace is not a way round the fence.
+    let closed = call_error(
+        &mut client,
+        "workspace.close",
+        json!({"workspaceId":workspace,"idempotencyKey":"t5c"}),
+    );
+    assert_eq!(closed["data"]["kind"], "pane_busy");
     let switch = call_error(
         &mut client,
         "pane.harness.switch",

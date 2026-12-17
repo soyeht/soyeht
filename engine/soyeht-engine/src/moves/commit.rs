@@ -6,6 +6,7 @@
 //! source that has committed is judged here, by this engine's own clock.
 
 use super::{artifacts, check, prepare, refused, rules, status};
+use crate::agents::state::Phase;
 use crate::errors::{self, Result};
 use crate::{core::Core, dispatch::Outcome, model};
 use serde_json::{Value, json};
@@ -96,12 +97,22 @@ fn finish_read(core: &mut Core, move_id: &str, unchanged: Result<bool>) -> Resul
     }
     row.updated_unix = core.now_unix();
     match unchanged {
-        Ok(true) => {
-            row.state = MoveState::Committed;
-            row.reason = None;
-            row.commit_seq = Some(moves::next_commit_seq(&core.store).map_err(errors::storage)?);
-            row.committed_unix = Some(core.now_unix());
-        }
+        Ok(true) => match moves::next_commit_seq(&core.store) {
+            Ok(seq) => {
+                row.state = MoveState::Committed;
+                row.reason = None;
+                row.commit_seq = Some(seq);
+                row.committed_unix = Some(core.now_unix());
+            }
+            Err(error) => {
+                soyeht_platform::log::failure(
+                    "engine.move_commit_seq_failed",
+                    &errors::storage(error),
+                );
+                row.state = MoveState::Prepared;
+                row.reason = Some("commit_failed".into());
+            }
+        },
         Ok(false) => {
             row.state = MoveState::Prepared;
             row.reason = Some(errors::wire_name(&MoveRefusal::ChangedSincePrepare));
@@ -114,7 +125,22 @@ fn finish_read(core: &mut Core, move_id: &str, unchanged: Result<bool>) -> Resul
             row.reason = Some("commit_failed".into());
         }
     }
-    prepare::write(core, &row, false, None, json!({}))
+    let committed = row.state == MoveState::Committed;
+    if let Err(error) = prepare::write(core, &row, false, None, json!({})) {
+        // The row must not stay `committing` until a restart: say `prepared` again, and the
+        // carrier asks again.
+        soyeht_platform::log::failure("engine.move_commit_write_failed", &error);
+        row.state = MoveState::Prepared;
+        row.reason = Some("commit_failed".into());
+        row.commit_seq = None;
+        row.committed_unix = None;
+        return prepare::write(core, &row, false, None, json!({}));
+    }
+    // The target has read what it needed before the commit: the parts are no longer served.
+    if committed {
+        clean(core, move_id, "committed")?;
+    }
+    Ok(())
 }
 
 /// A commit that was reading the folder when the engine stopped asks for nothing now: the carrier
@@ -195,24 +221,36 @@ pub(super) fn release(
     row.reason = Some(reason.to_owned());
     row.updated_unix = core.now_unix();
     prepare::write(core, &row, false, user, result)?;
-    let folder = artifacts::directory(&core.directory, &row.move_id);
-    core.spawn_background(
-        format!("move-clean:{}", row.move_id),
-        move || {
-            artifacts::remove(&folder);
-            Ok(())
-        },
-        |_, done: Result<()>| done,
-    )?;
+    clean(core, &row.move_id, "released")?;
     status::forget(core, &row.move_id);
+    // An agent the fence stopped comes back as after a restart. One whose turn was still ending
+    // (the person cancelled during `stopTurn`) was never stopped and is left as it is.
     if let Some(pane) = row.pane_id.as_deref().filter(|pane| {
         core.panes
             .get(*pane)
             .is_some_and(|running| !running.stored.closed)
+            && core
+                .agents
+                .get(pane)
+                .is_some_and(|agent| agent.state.phase == Phase::Faulted)
     }) {
         let pane = pane.to_owned();
         let recovered = core.recover_missing_agent(&pane);
         core.spawn_begun(&pane, recovered);
     }
     Ok(())
+}
+
+/// Takes the artifacts of a move away, off the Core lock (a move holds up to `moveBytes`). `why`
+/// keeps a second cleaning of the same move from being taken for the first.
+pub(super) fn clean(core: &mut Core, move_id: &str, why: &str) -> Result<()> {
+    let folder = artifacts::directory(&core.directory, move_id);
+    core.spawn_background(
+        format!("move-clean-{why}:{move_id}"),
+        move || {
+            artifacts::remove(&folder);
+            Ok(())
+        },
+        |_, done: Result<()>| done,
+    )
 }

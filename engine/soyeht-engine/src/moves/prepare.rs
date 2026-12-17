@@ -47,6 +47,8 @@ struct Job {
     harness_fingerprint: String,
     source_name: String,
     at: String,
+    /// What a test asks the packing to wait before it reads the folder.
+    delay: std::time::Duration,
 }
 
 fn pack_key(move_id: &str) -> String {
@@ -109,7 +111,6 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
             name: text_reduction::name(&request.peer.name),
         },
         reason: None,
-        stop_turn,
         branch: None,
         head: None,
         manifest: None,
@@ -224,12 +225,33 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
             if agent.state.active.is_some() {
                 continue;
             }
+            // A helper that started while the turn was ending would be lost with the agent.
+            if crate::agents::subagents::any_running(&agent.state) {
+                commit::release(core, row, "has_helpers", None, json!({}))?;
+                continue;
+            }
             let fence = fence_of(&row, Vec::new(), None, json!({}))?;
             core.fence_agent(&pane, fence)?;
         }
         start_packing(core, &row)?;
     }
     Ok(())
+}
+
+/// The supervisor lost the process of an agent whose turn a move was waiting to end: nothing is
+/// left to wait for, so the agent is fenced now and the packing follows on the next tick.
+pub(crate) fn lost(core: &mut Core, pane: &str) -> Result<()> {
+    let Some(held) = core.pane(pane)?.stored.pane.r#move.clone() else {
+        return Ok(());
+    };
+    if held.state != MoveState::Preparing {
+        return Ok(());
+    }
+    let Some(row) = moves::get(&core.store, &held.move_id).map_err(errors::storage)? else {
+        return Ok(());
+    };
+    let fence = fence_of(&row, Vec::new(), None, json!({}))?;
+    core.fence_agent(pane, fence)
 }
 
 /// Starts the packing of a fenced pane, unless it is running. The transcript is read here, under
@@ -266,6 +288,7 @@ fn start_packing(core: &mut Core, row: &MoveRow) -> Result<()> {
             &soyeht_platform::hostname::get().unwrap_or_else(|| "this computer".into()),
         ),
         at: core.timestamp(),
+        delay: core.hooks.move_pack_delay(),
     };
     let id = row.move_id.clone();
     status::progress(core, &id, MovePhase::Packing, 0, 0, true);
@@ -278,6 +301,7 @@ fn start_packing(core: &mut Core, row: &MoveRow) -> Result<()> {
 
 /// Reads the folder into the artifacts and describes them. Everything here is off the lock.
 fn pack(job: Job) -> Result<Packed> {
+    std::thread::sleep(job.delay);
     let folder = artifacts::fresh_directory(&job.data, &job.move_id)?;
     let bundle = folder.join(artifacts::GIT_FILE);
     let request = CaptureRequest {
@@ -303,10 +327,9 @@ fn pack(job: Job) -> Result<Packed> {
         described.push(artifacts::describe(&folder, MoveArtifactKind::Git)?);
     }
     described.push(artifacts::describe(&folder, MoveArtifactKind::Transcript)?);
-    let total: u64 = described
-        .iter()
-        .map(|artifact| artifact.bytes.parse::<u64>().unwrap_or(u64::MAX))
-        .sum();
+    let total: u64 = described.iter().fold(0u64, |sum, artifact| {
+        sum.saturating_add(artifact.bytes.parse::<u64>().unwrap_or(u64::MAX))
+    });
     if total > limits::MOVE_BYTES as u64 {
         return Ok(Packed::Refused(errors::wire_name(&MoveRefusal::TooLarge)));
     }
@@ -334,9 +357,8 @@ fn finish_packing(core: &mut Core, move_id: &str, packed: Result<Packed>) -> Res
     };
     if row.state != MoveState::Preparing {
         // Cancelled while it was packing: the release already took the artifacts away, and what
-        // the job wrote after that goes too.
-        artifacts::remove(&artifacts::directory(&core.directory, move_id));
-        return Ok(());
+        // the job wrote after that goes too, off the lock.
+        return commit::clean(core, move_id, "late");
     }
     match packed {
         Ok(Packed::Ready(manifest)) => {

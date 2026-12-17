@@ -31,7 +31,7 @@ pub(super) fn controls_width() -> f32 {
         + (VOICE_BUTTONS - 1.0) * pane_interior::COMPACT_SPACING
 }
 
-/// The button beside the caption that takes the person to the page that fixes what the caption says
+/// The button under the caption that takes the person to the page that fixes what the caption says
 /// (the system's settings, or an official download): `Remedy`.
 fn remedy_button(
     remedy: Remedy,
@@ -40,14 +40,60 @@ fn remedy_button(
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
     let address = remedy.address;
-    button(
-        id("avatar-remedy", pane_id),
-        Role::Secondary,
-        remedy.label,
-        palette,
-    )
-    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(&address)))
-    .into_any_element()
+    remedy_pill(&id("avatar-remedy", pane_id), remedy.label, palette)
+        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(&address)))
+        .into_any_element()
+}
+
+/// The frame of that button: one line, cut with an ellipsis where the avatar is narrower than the
+/// label.
+pub(super) fn remedy_pill(
+    key: &gpui::SharedString,
+    label: &str,
+    palette: &Palette,
+) -> gpui::Stateful<gpui::Div> {
+    button(key.clone(), Role::Secondary, label.to_owned(), palette)
+        .line_height(ui_line())
+        .truncate()
+}
+
+/// The line of what the avatar is doing and, on a line of its own under it, the button that fixes
+/// what the line says. Each is as wide as its text up to the width the column has.
+pub(super) fn caption_block(
+    line: Option<String>,
+    notice: bool,
+    remedy: Option<AnyElement>,
+    palette: &Palette,
+) -> gpui::Div {
+    column()
+        .min_w_0()
+        .items_center()
+        .gap(px(pane_interior::COMPACT_SPACING))
+        .children(line.map(|line| {
+            div()
+                .max_w_full()
+                .truncate()
+                .line_height(ui_line())
+                .text_size(px(type_scale::CAPTION))
+                .text_color(rgb(if notice {
+                    palette.warning()
+                } else {
+                    palette.secondary
+                }))
+                .child(line)
+        }))
+        .children(remedy.map(|remedy| div().max_w_full().child(remedy)))
+}
+
+/// The line height of the avatar's caption and of its button: the height `needs.under` counts.
+fn ui_line() -> gpui::DefiniteLength {
+    gpui::relative(crate::theme::desktop::LINE_HEIGHT_UI)
+}
+
+/// The height of the remedy button's line: the pill's text and its padding.
+pub(super) fn remedy_height() -> f32 {
+    type_scale::CONTROL * crate::theme::desktop::LINE_HEIGHT_UI
+        + 2.0 * pane_interior::PILL_VERTICAL_PADDING
 }
 
 /// The avatar of an avatar pane: a rounded square of `side` points, the line of what it is doing
@@ -97,28 +143,8 @@ pub(super) fn avatar_dock(
             avatar_actions::interrupt_avatar,
         ));
     let caption = (caption_line.is_some() || remedy.is_some()).then(|| {
-        row()
-            .gap(px(pane_interior::COMPACT_SPACING))
-            .justify_center()
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(type_scale::CAPTION))
-                    .text_color(rgb(if notice {
-                        palette.warning()
-                    } else {
-                        palette.secondary
-                    }))
-                    .children(caption_line),
-            )
-            .children(remedy.map(|remedy| {
-                div()
-                    .flex_none()
-                    .max_w(px(side))
-                    .overflow_hidden()
-                    .child(remedy_button(remedy, pane_id, palette, cx))
-            }))
+        let remedy = remedy.map(|remedy| remedy_button(remedy, pane_id, palette, cx));
+        caption_block(caption_line, notice, remedy, palette)
     });
     let controls = voice_buttons(pane_id, (can_talk, voice_on, aloud), palette, cx);
     let gap = px(pane_interior::COMPACT_SPACING);
