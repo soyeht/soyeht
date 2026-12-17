@@ -172,8 +172,18 @@ impl Roster {
     /// Keeps a machine the person adds. One that could not be written to the file still runs for
     /// this session, and the list says it will not be there at the next start.
     pub(crate) fn keep(&mut self, name: &str, route: Route) -> MachineId {
-        match self.set.add(name, route) {
-            Ok(id) => id,
+        let answer = self.set.add(name, route);
+        self.noted(answer)
+    }
+
+    /// Records what `Set::add` answered. A write that worked keeps every machine, so an earlier
+    /// one that could not be saved is saved now.
+    fn noted(&mut self, answer: Result<MachineId, Unsaved>) -> MachineId {
+        match answer {
+            Ok(id) => {
+                self.unsaved.clear();
+                id
+            }
             Err(Unsaved(id)) => {
                 self.unsaved.insert(id.clone());
                 id
@@ -536,5 +546,16 @@ mod tests {
         assert!(!roster.rows(None)[0].unsaved, "this computer is not marked");
         roster.unsaved.remove(&id);
         assert!(!roster.is_unsaved(&id));
+    }
+
+    #[test]
+    fn a_write_that_worked_saved_the_machines_that_could_not_be_saved_before() {
+        let mut roster = alone();
+        let first = roster.noted(Err(Unsaved(MachineId::new())));
+        let second = roster.noted(Err(Unsaved(MachineId::new())));
+        assert!(roster.is_unsaved(&first) && roster.is_unsaved(&second));
+        let third = roster.noted(Ok(MachineId::new()));
+        assert!(!roster.is_unsaved(&first) && !roster.is_unsaved(&second));
+        assert!(!roster.is_unsaved(&third));
     }
 }
