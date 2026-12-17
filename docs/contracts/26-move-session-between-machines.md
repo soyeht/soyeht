@@ -1,19 +1,21 @@
 # Contract 26 · Move a live agent session to another computer
 
-Status: PROPOSED. Nothing in this file exists in the engine, the protocol or the clients yet.
+Status: PROPOSED. The protocol of section 9 is in `contracts/protocol.json` (slice M2): the methods,
+events, error code, limits, texts, client policy, secret names and the vector
+`contracts/vectors/move.json`, with their generated forms. The engine and the clients do not use
+them yet (section 13), and no engine lists `session-move` in its `capabilities` until it can be the
+source or the target of a move.
 Decision: ADR 0187. Built on contract 22 (remote machines, which left this out of its version),
 contract 01 (the continuation package), contract 04 (the ACP session and its resume, section 6),
 contract 07 (what survives a restart), contract 03 (worktrees and tasks), contract 18 (project
 trust) and contract 08 (roles, attachments and the wire). Worktrees: ADR 0029. Permission modes:
 ADR 0070.
 
-Every method, event, error code, limit and text of the `move` family is new, and so are the fields
-of the objects of section 9. The `move` namespace is new, so `scripts/check_doc_names.py` does not
-read these names until the first one lands in `contracts/protocol.json`; from then on it checks every
-one of them, and this file must then match the schema (the same arrangement as contract 17). The
-names of other families (`pane.create`, `project.trust.set`, `harness.list`, ...) exist today. The
-limits and texts named here are the ones the slices of section 13 add to `contracts/protocol.json`,
-and their values are proposals until then.
+The `move` namespace is in the schema, so `scripts/check_doc_names.py` checks every name of the
+family in this file against it, and the schema is what decides when this file and it differ (the
+same arrangement as contract 17). Section 9.6 names the types the schema gives to what sections 7
+and 9 describe. The limits and texts named here are `x-limits` and `x-clientPolicy` of
+`contracts/protocol.json`.
 
 ## 1. What the contract promises
 
@@ -114,8 +116,12 @@ the protocol:
   the bundle, the checks of section 7.2, the safe apply, and the branch rules of section 5.3. It
   depends, as the crate may, on `soyeht-platform` and `soyeht-process` only. It takes every limit and
   name as an argument (`moveFileBytes`, the secret names, the byte limits), so it holds no number of
-  this contract. It runs git through `soyeht-process` (`git::run_git`, whose bounded runner the
-  engine already uses) and the crate's `CommandPort`.
+  this contract. It runs every git command through `soyeht-process`: `ReadOnlyGit` switches off the
+  hooks, the file monitor and every filter program the repository's own configuration names, and
+  the module adds no signing and no background upkeep. The filter drivers of the person's own global
+  and system configuration (Git LFS) stay, as for every other use of `ReadOnlyGit`, so a tracked
+  file under such a driver is read as that driver reads it. The module has a runner of its own and
+  does not use `CommandPort`, which is the editor's seam.
 - **`soyeht-engine`** owns the worktree: it makes and removes the move's worktree through
   `tasks::worktree::WorktreePort` (`prepare` and `clean`, which run `wt`, ADR 0029), and passes the
   carry module the limits and names the generated `soyeht_protocol` code holds.
@@ -255,7 +261,7 @@ The old copy is yours to remove."
    (one object: its tree is the tree of the work, its parent the head), so a later look at the folder
    can say "these changes moved" without comparing files. The branch and the target are in the move's
    row in the store. The reference is a note for the person's sheets (section 5.3), not a rule that
-   resets anything.
+   resets anything. A move with nothing uncommitted has no commit of the work and writes no note.
 
 ## 6. The conversation
 
@@ -345,7 +351,7 @@ parameter of `move.start`, a request of the person, and not a field of the manif
 The sheet checks the target as it opens (`move.target.check`) and the source before the person
 presses Move (`move.check`), so the person sees the refusal before anything happens. Each refusal is
 checked again by the step that needs it, because a day can pass between a look and a click.
-A refusal is the error `move_refused` with a `reason` and the `side` it came from; the client
+A refusal is the error `move_refused` with a `moveReason` and the `side` it came from; the client
 chooses its words from the reason (`x-clientPolicy.texts`, keys `moveRefusal<Reason>`). `{machine}`
 and `{harness}` are filled by the client from the saved machine's name and the harness's name.
 
@@ -379,8 +385,9 @@ program, contract 18, section 2). Otherwise it ignores the parameter. On a Mac r
 carrier is not that role: the worktree is left `undecided` like any new folder, the arrival says
 "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it
 there", and the move goes on. The answer is never inherited by any other folder, and a repository
-folder that is `undecided` or `restricted` is `folder_not_trusted`. If the owner decides the other
-way (open decision D1), `trustWorktree` is removed and the worktree is always `undecided`.
+folder that is `undecided` or `restricted` is `folder_not_trusted`. The owner decided
+yes (decision D1, section 12), so `trustWorktree` stays. Had it been no, the parameter would go
+and the worktree would always be `undecided`.
 
 ### 7.2 About the source
 
@@ -389,6 +396,7 @@ way (open decision D1), `trustWorktree` is removed and the worktree is always `u
 | The pane is not an agent pane | `not_an_agent_pane` | "In a terminal, the conversation belongs to the program that runs there." |
 | The pane's folder is not in a git repository | `no_repository` | "This agent isn't working in a git project, so there is no branch to move." |
 | `HEAD` is detached | `detached_head` | "This project isn't on a branch. Check out a branch, then move." |
+| The branch has no commit yet | `no_commits` | "This project has no commits yet, so there is no branch to move." |
 | A rebase, merge, cherry-pick, revert or bisect is in progress | `git_busy` | "A {operation} is in progress here. Finish or abort it, then move." |
 | Unresolved conflicts | `conflicts` | "Some files have unresolved conflicts. Resolve them, then move." |
 | A folder with its own repository inside the project (untracked) | `nested_repository` | "{folder} is a separate git project inside this one. Soyeht can't move its files." |
@@ -544,15 +552,19 @@ size is known only after packing, which is after the fence (section 8.1): a `mov
 it over a limit ends `released` with the reason `too_large` and the size, so nothing is lost, and
 the words say what the person can do: push the branch (a push shrinks the bundle, because origin
 then has the commits), or commit less. A transcript or a native artifact over its limit does not
-refuse the move.
+refuse the move. This refusal is the first version's behaviour: the owner decided yes to decision
+D3 (section 12), and slice M14 adds a "Push the branch" step to the sheet, with the person's own
+git credentials on the source, visible and never silent. Until M14 lands, the refusal and its
+words are the whole of it.
 
 ## 9. The wire
 
 ### 9.1 Roles and capability
 
 Every `move.*` method is for `human_local` and `human_device`, like `pane.create`; an `agent` or a
-`chief` gets `forbidden_role` (an agent cannot move itself in this version, open decision D4), and
-none of them needs the signed app. The engine lists `session-move` in its `capabilities`. A client
+`chief` gets `forbidden_role` (an agent cannot move itself in the first version; the owner decided yes to decision D4, so slice
+M15 changes this: the agent asks through a card the person answers, and the move is still started
+by the person's role), and none of them needs the signed app. The engine lists `session-move` in its `capabilities`. A client
 offers "Move to..." for a pair of machines only when both list it.
 
 ### 9.2 Methods
@@ -621,7 +633,7 @@ so a client that connects after a crash finds them.
 
 ### 9.4 Errors
 
-One code is added to `x-errorCodes`: `move_refused`, whose `data` has `kind`, `reason` (a value of
+One code is added to `x-errorCodes`: `move_refused`, whose `data` has `kind`, `moveReason` (a value of
 `MoveRefusal`, an open enum of the reasons in sections 7.1 and 7.2, of which `engine_too_old` is the
 client's own, read from the capabilities) and `side`. Everything else a
 move can meet already has a code: `not_found`, `forbidden_role`, `pane_busy`, `idempotency_conflict`,
@@ -635,7 +647,8 @@ words of `moveRefusalOther`, never as a failure to decode.
 `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
 `moveBringBack`, `moveArrived`, `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveNothingLost`,
-`moveRefusal<Reason>`), and `x-clientPolicy.move` holds the rules both carriers share:
+`moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
+`moveDifferentOrigin` and `moveSameProject`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250) and `forceReleaseAfterMs` (120000: the
 wait before the person may force a release), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
@@ -648,9 +661,50 @@ own, `x-moveSecretNames`, generated into `soyeht_protocol` like the limits, and 
 which passes it to `soyeht-vcs`. The clients see only the names the engine returns.
 
 `contracts/vectors/move.json` holds the cases every client and engine passes: the repository keys
-(section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the order of
-the carrier's steps and what it does at each failure of section 8.3, the secret names (with case),
-and the words of each refusal.
+(section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the secret
+names (with case), the words of each refusal and, with the carriers (M7), the order of the carrier's
+steps and what it does at each failure of section 8.3. In this slice the engine passes the secret names (the repository
+keys are passed from M3), and `contracts/test_move_rules.py` holds the words equal to the texts.
+
+### 9.6 The types of the schema
+
+The schema names what sections 7 and 9 describe, and where it had to choose it chose as follows.
+
+- **Parameters and results** are `Move<Method>Params` and `Move<Method>Result` for each method
+  (`MoveCheckParams`, `MoveTargetCheckResult`, ...); `move.part.get` answers a `MovePart`, and
+  `move.materialize`, `move.commit`, `move.start` and `move.cancel` answer a `MoveStateResult`
+  (`{state}`). The events are `MoveUpdatedEvent` (durable) and `MoveProgressEvent` (live).
+- **`MoveState`** is one open enum for both ends: `preparing`, `prepared`, `committing`,
+  `committed`, `released`, `receiving`, `received`, `materializing`, `arrived`, `starting`,
+  `started`, `cancelled` (`materializing` and `starting` are what those two methods answer).
+  `MoveSide`, `MoveRefusal`, `MoveWarningKind`, `MoveArtifactKind`, `MovePhase` and
+  `MoveContinuation` are the other enums; every one but `MoveSide` is open, so a client keeps a
+  value a later engine adds and shows `moveRefusalOther` for a reason it does not know.
+- **`MoveRefusal`** holds the reasons of sections 7.1 and 7.2 and `lease_running` (section 8.3).
+  `ErrorData` gains `moveReason` (a `MoveRefusal`; the name says which refusal it is, so a later kind of error can have its own) and `side`, which `move_refused` fills. A refusal
+  that `move.check` or `move.target.check` found is a `MoveFinding`: the reason, and the `subject`,
+  `size` and `limit` that fill `{operation}`, `{folder}`, `{name}`, `{size}` and `{limit}` in its
+  words. `move.updated` and the `moves` section give `reason` as text: a `MoveRefusal`, or `forced`
+  or `expired`.
+- **A warning** is a `MoveWarning`: a `MoveWarningKind` and the values that fill its words. The
+  kinds are `folder_shared` (section 7.2), `model_not_offered` and `effort_not_offered` (6.3),
+  `mode_not_carried` (6.3, `subject` is the mode that applies), `worktree_untrusted` (7.1),
+  `branch_in_use` (5.3, `subject` is the branch the arrival is on and `original` the one that is
+  in use) and `lfs_pointers` (5.2). Each has its words in `x-clientPolicy.texts.moveWarning<Kind>`.
+- **The words** of every `MoveRefusal`, `MoveWarningKind` and `MovePhase` are texts of
+  `x-clientPolicy.texts` (`moveRefusal<Reason>`, `moveWarning<Kind>`, `moveProgress<Phase>`), and
+  `contracts/generate.py` fails when one is missing or a word fills a value no move supplies. The
+  vector holds the words each refusal comes out as, once filled.
+- **Hashes** are `MoveHash`, 64 lower-case hexadecimal characters; the engine refuses another
+  spelling. **A part** travels as an `AttachmentRef`: `move.part.get` answers it as the attachment
+  of the response and `move.part.put` takes the frames before the request, so `move.part.put` is a
+  method that takes attachments (`method_family::ATTACHMENTS`).
+- **`MoveInfo`** is a move as `move.status` and the `moves` section list it, and `PaneMove` is
+  `Pane.move`. `SnapshotSection` is now an open enum, so a client that reads a snapshot keeps the
+  pages of a section it does not know instead of failing, which lets an engine add the `moves`
+  section.
+- **The secret names** are `x-moveSecretNames`; `soyeht_protocol::move_rules::SECRET_NAMES` is the
+  generated list, and a test holds it equal to the schema's and the names of section 5.4.
 
 ## 10. The clients
 
@@ -713,7 +767,8 @@ and can finish it from the engines' states alone.
 ### 10.3 The phone
 
 A phone holds one computer's credential today (contract 22, section 9), and a move needs a carrier
-with both machines. So in this version:
+with both machines. So in the first version (the owner decided yes to decision D2, section 12, and
+slice M13 lets the phone start a move that a computer client carries, which changes this section):
 
 - the phone shows what a move leaves in the panes it sees: the fence ("Moving to {machine}..." with
   the phase, from `move.progress`), the record with its words, and the arrival with its marker. It
@@ -790,16 +845,21 @@ every harness (the first adapters are in section 13, the rest are slices of thei
 than `moveBytes`; carrying credentials, logins or the permission mode `full_access`; keeping the old
 and the new in step; and a phone that carries a move before it holds two machines.
 
-**Four decisions are the owner's and are not yet made.** The text above is written for the first and
-for "no" on the other three, which is the smaller version; the recommendation is "yes" to all four,
-and what each "yes" adds is a slice in section 13.
+**Four decisions were the owner's, and the owner has decided yes to all four.** The text above is
+the first version, which is the smaller one: it is written for D1 and for "no" on D2, D3 and D4. Each
+"yes" after D1 adds a slice in section 13 (M13, M14 and M15), and when one of them lands it changes the
+text it names (sections 8.4, 9.1 and 10.3) in its own pull request, so the text and the code do not
+disagree.
 
-| # | Decision | In this text | If yes |
-|---|---|---|---|
-| D1 | The worktree a move makes takes the trust of the repository folder, as a decision the sheet states (section 7.1) | yes, as `trustWorktree` | nothing more. If no: the parameter goes, the worktree is `undecided`, and the arrival asks |
-| D2 | A phone may start a move that a computer client carries | no: the phone only watches (section 10.3) | M13: a durable request on the phone's engine that a computer client connected to both machines offers to the person and carries |
-| D3 | A move may push the branch for the person when the bundle is over the limit | no: refused with the way out (section 8.4) | M14: the sheet offers "Push the branch" with the person's own git credentials on the source, a visible step, never silent |
-| D4 | An agent may ask to be moved, with a card the person answers | no: `forbidden_role` (section 9.1) | M15: a card in the agent's pane that names a machine; the person's answer starts the move |
+| # | Decision | Decided | In the first version | What the decision adds |
+|---|---|---|---|---|
+| D1 | The worktree a move makes takes the trust of the repository folder, as a decision the sheet states (section 7.1) | yes | `trustWorktree`, as written | nothing more |
+| D2 | A phone may start a move that a computer client carries | yes | the phone only watches (section 10.3) | M13: a durable request on the phone's engine that a computer client connected to both machines offers to the person and carries |
+| D3 | A move may push the branch for the person when the bundle is over the limit | yes | refused with the way out (section 8.4) | M14: the sheet offers "Push the branch" with the person's own git credentials on the source, a visible step, never silent |
+| D4 | An agent may ask to be moved, with a card the person answers | yes | `forbidden_role` (section 9.1) | M15: a card in the agent's pane that names a machine; the person's answer starts the move |
+
+The protocol slice (M2) holds only what the first version needs. A method, event, field or word that
+M13, M14 or M15 needs is added by that slice, with its own entry in section 9 and in the vector.
 
 ## 13. Slices
 
@@ -820,11 +880,11 @@ agent working alone; the review column is what `gate_plan.py` will say.
 | M10 | **native resume**: the adapter trait for a harness's session files, the allow-list and the checks of 6.2, the path rewrite, and the first harness whose session is a single folder. Each further harness is one more slice | M5 | 2.5 for the first, 1 for each next | required (security) | a native move resumes with the harness's own memory; a harness version that does not fit falls back to the package; no file outside the session's folder, no credential name |
 | M11 | **clone on the target**: `repository_not_found` becomes "Clone it there" with the target's own credentials, through `soyeht_process::run`, with a progress phase | M5 | 1.5 | required | a clean target with no workspace of the repository receives the move |
 | M12 | **a phone as carrier**, when the phones hold several machines (contract 22, section 9) | M9 and that slice | 2 | optional | the vector on the phone, the metered-connection question |
-| M13 to M15 | **only if the owner says yes** to D2, D3 or D4 (section 12) | M9 | 2, 1.5 and 1.5 | required | each decision's own acceptance |
+| M13 to M15 | **in scope, the owner having said yes** to D2, D3 and D4 (section 12): M13 a phone starts a move that a computer client carries, M14 "Push the branch" on the sheet, M15 an agent asks to be moved with a card | M9 | 2, 1.5 and 1.5 | required | each decision's own acceptance |
 
 The critical path is M3, M4, M5, M6: 3 + 4 + 3.5 + 1.5 = 12 agent-days in series, with M2 (1.5) running beside
 M3 and finishing first. Review, rework and the gate on each of them (they are all `review: required`) make
 it **14 to 17 calendar days**, with the carriers in parallel (M7 after M2, M8 and M9 after M7). The contract is complete for a
 person with M2 to M9: all of the move, with the harness package. Native resume and cloning improve it
-and come after. The total is 26.5 agent-days for M2 to M11, 28.5 with the phone, and up to 33.5 with the
-three optional decisions.
+and come after. The total is 26.5 agent-days for M2 to M11, 28.5 with the phone, and 33.5 with the
+three decisions of the owner (M13 to M15, 5 agent-days).
