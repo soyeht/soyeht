@@ -153,7 +153,8 @@ impl Rig {
         let wait = std::time::Duration::from_millis(20);
         let mut names = Vec::new();
         loop {
-            let next = runtime.block_on(tokio::time::timeout(wait, self.receiver.next()));
+            let next =
+                runtime.block_on(async { tokio::time::timeout(wait, self.receiver.next()).await });
             let Ok(Ok(Some(packet))) = next else {
                 return names;
             };
