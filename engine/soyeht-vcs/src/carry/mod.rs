@@ -32,7 +32,7 @@ mod source;
 mod submodule;
 
 pub use apply::apply;
-pub use branch::{BranchKind, BranchPlan, plan_branch};
+pub use branch::{BranchKind, BranchPlan, expect_branch, plan_branch};
 pub use capture::{Capture, CaptureRequest, Manifest, capture, expire};
 pub use error::{Error, Operation, Refusal, Result};
 pub use git::{is_move_id, is_object_id};

@@ -38,7 +38,8 @@ contract, and back again.
 - The **source** is the machine the pane is on, and the **target** the machine it goes to. Both are
   engines; each is a **machine** of contract 22.
 - The **carrier** is the client that holds a connection to both and runs the move (section 3).
-- A **move** has an id, `moveId`, made by the carrier, and is seen by each engine as the same id.
+- A **move** has an id, `moveId`, made by the carrier (lower-case letters, digits, `-` and `_`, so that
+  it is one folder name on every system), and is seen by each engine as the same id.
 - The **fence** is the state of the source pane from the moment the move starts until it ends: the
   agent is stopped, nothing is sent to it, nothing resumes it.
 - The **arrival** is the pane the target makes: complete but not started.
@@ -584,7 +585,7 @@ carrier may be wrong or lying, and nothing is decided by it. The name is cleaned
 | Method | On | Params | Result |
 |---|---|---|---|
 | `move.check` | source | `paneId` | `{movable, refusals, warnings, summary}`: the reasons of section 7.2, `folder_shared`, and the facts the sheet shows (branch, head, `repoKey`, the origin without credentials, counts of changed, new, ignored and left-behind files with their names, estimated bytes, harness, model, mode, whether the turn is running, whether a native move is likely) |
-| `move.target.check` | target | `repoKey`, `origin`, `harness`, `estimatedBytes` | `{ready, refusals, workspaces, otherOrigins}`: each candidate workspace with its display folder, its trust, and the harness's state there; and those over another origin, with the origin |
+| `move.target.check` | target | `repoKey`, `origin`, `harness`, `estimatedBytes` | `{ready, refusals, workspaces, otherOrigins, moveBack?}`: each candidate workspace with its display folder, its trust, and the harness's state there; and those over another origin, with the origin. With `branch` (and `head`, and `moveId` for the name of a move branch) in the request, each workspace over the project also has `arrivesOn`: the branch the session would arrive on, which is a move branch when the branch is checked out there (an estimate while the target does not have `head`; the `branch` of `arrived` holds). With `branch` and `sourceEngineId`, `moveBack` is true when this engine sent a session of this repository and branch to that engine before, so the sheet can say "on a move back" |
 | `move.prepare` | source | `paneId`, `moveId`, `peer`, `stopTurn?`, `idempotencyKey` | `{moveId, state: "preparing"}`. Ends with `move.updated` (`prepared`, with the **manifest**) |
 | `move.part.get` | source | `moveId`, `artifact`, `index` | `{index, bytes, sha256, data}`; `data` is a response attachment of one part |
 | `move.receive` | target | `moveId`, `manifest`, `peer`, `workspaceId`, `confirmSameRepository?`, `idempotencyKey` | `{state: "receiving", missing}`: the parts it lacks |
@@ -648,8 +649,8 @@ refused before anything is held (`invalid_params`, or `unsafe_path` for a path).
 | `move.updated` | yes | `moveId`, `side` (`source` or `target`), `state`, `paneId` (this engine's), `reason?`, `manifest?` (on `prepared`), `warnings?`, `continuation?` (`native` or `package`), and `peer`: the one the engine stored from the carrier (a claim), so the record and the arrival can say it |
 | `move.progress` | no | `moveId`, `phase` (`stopping`, `packing`, `sending`, `unpacking`, `starting`), `done` and `total` in bytes. Sent by the engine that does the work, at most every `x-clientPolicy.move.progressMs`. The carrier's own `sending` count is what it draws; the engine's is for the other clients watching |
 
-The pane carries the move into the snapshot: `Pane.move` is `{moveId, state, peer}` while a move is
-open or finished on this pane, which is how the record, a fenced pane and an arrival are drawn by a
+The pane carries the move into the snapshot: `Pane.move` is `{moveId, state, peer, at?}` while a move is
+open or finished on this pane (`at` is when it committed, on the source, or arrived, on the target, by that engine's clock, so a client that reconnects can still say "Moved to {machine} at {time}"), which is how the record, a fenced pane and an arrival are drawn by a
 client that was not there. The `moves` section of the snapshot lists the moves that are not final,
 so a client that connects after a crash finds them.
 

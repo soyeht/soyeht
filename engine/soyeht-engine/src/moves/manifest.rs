@@ -31,6 +31,16 @@ pub(super) fn check(manifest: &MoveManifest, move_id: &str) -> Result<()> {
         plain(text, MAX_TEXT_BYTES, "A text of the manifest")?;
     }
     plain(&manifest.pane.name, MAX_TEXT_BYTES, "The name of the pane")?;
+    for text in [
+        &manifest.harness_version,
+        &manifest.harness_fingerprint,
+        &Some(manifest.at.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        plain(text, MAX_TEXT_BYTES, "A text of the manifest")?;
+    }
     if let Some(subfolder) = &manifest.subfolder {
         subfolder_of(subfolder)?;
     }
@@ -106,12 +116,12 @@ pub(super) fn part_size(bytes: u64, index: u32) -> u64 {
 /// The size an artifact says it has.
 pub(super) fn bytes_of(artifact: &MoveArtifact) -> Result<u64> {
     // The one way to write a number, so that two spellings of a size are never two sizes.
-    artifact
-        .bytes
-        .parse::<u64>()
-        .ok()
-        .filter(|bytes| bytes.to_string() == artifact.bytes)
-        .ok_or_else(|| errors::invalid("The size of an artifact is a number of bytes"))
+    match artifact.bytes.parse::<u64>() {
+        Ok(bytes) if bytes.to_string() == artifact.bytes => Ok(bytes),
+        _ => Err(errors::invalid(
+            "The size of an artifact is a number of bytes",
+        )),
+    }
 }
 
 fn artifacts(artifacts: &[MoveArtifact]) -> Result<()> {

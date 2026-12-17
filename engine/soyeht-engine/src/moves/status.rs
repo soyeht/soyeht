@@ -20,7 +20,14 @@ pub(super) fn pane_move(row: &MoveRow) -> PaneMove {
         move_id: row.move_id.clone(),
         state: row.state.clone(),
         peer: row.peer.clone(),
+        at: row.committed_unix.and_then(rfc3339),
     }
+}
+
+/// A time of a row, as the events say it.
+pub(super) fn rfc3339(unix: i64) -> Option<String> {
+    chrono::DateTime::from_timestamp(unix, 0)
+        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
 /// The `move.updated` event of the move as its row says it now. The manifest travels once, with

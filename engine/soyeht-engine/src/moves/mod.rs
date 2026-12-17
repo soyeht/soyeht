@@ -158,6 +158,11 @@ fn cancel(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> 
     let held = soyeht_store::moves::get(&core.store, &request.move_id).map_err(errors::storage)?;
     match held {
         Some(row) if row.side == MoveSide::Target => {
+            if request.force == Some(true) {
+                return Err(errors::invalid(
+                    "Only a committed move is released by force",
+                ));
+            }
             if let Some(result) = core.repeated_mutation(connection, method::MOVE_CANCEL, params)? {
                 return Ok(Outcome::Reply(result));
             }

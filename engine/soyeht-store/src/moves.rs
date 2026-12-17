@@ -17,7 +17,6 @@ pub struct MoveRow {
     /// The other machine as the carrier said it: a claim, never a decision.
     pub peer: MovePeer,
     pub reason: Option<String>,
-    /// The person chose to stop a running turn for this move.
     pub branch: Option<String>,
     pub head: Option<String>,
     /// The manifest the source made at `prepared`, as it sent it.
@@ -119,6 +118,17 @@ pub fn open(store: &Store) -> Result<Vec<MoveRow>> {
         store,
         "WHERE state NOT IN ('released','cancelled','started') ORDER BY created_unix,move_id",
         &[],
+    )
+}
+
+/// The moves of `branch` this engine sent to `engine_id` and that committed, which is how it
+/// knows a session comes back to where it was.
+pub fn sent_to(store: &Store, engine_id: &str, branch: &str) -> Result<Vec<MoveRow>> {
+    rows(
+        store,
+        "WHERE side='source' AND commit_seq IS NOT NULL AND peer_engine_id=?1 AND branch=?2 \
+         ORDER BY created_unix,move_id",
+        &[&engine_id, &branch],
     )
 }
 

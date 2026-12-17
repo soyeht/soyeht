@@ -35,7 +35,8 @@ pub(super) struct Facts {
     pub(super) turn_running: bool,
     /// The refusals the engine knows without reading the folder.
     pub(super) refusals: Vec<MoveFinding>,
-    pub(super) warnings: Vec<MoveWarning>,
+    /// The folders other open panes work in (see [`works_in`]).
+    neighbours: Vec<PathBuf>,
 }
 
 /// What is known of a pane before its folder is read.
@@ -175,20 +176,24 @@ pub(super) fn effort_of(state: &State) -> Option<String> {
         })
 }
 
-/// Whether another open pane works in `folder` or in a folder inside it or around it (a pane in a
-/// subfolder of the same repository): its terminal or agent runs there, or its editor is over it.
-/// Its changes after the move starts do not travel. The engine does not read git here, under the
-/// Core lock, so folders that only share a repository's root are not found.
-fn works_in(pane: &Pane, folder: &str) -> bool {
-    let near = |other: &str| {
-        let (other, folder) = (Path::new(other), Path::new(folder));
-        other.starts_with(folder) || folder.starts_with(other)
-    };
+/// The folder another open pane works in: where its terminal or agent runs, or what its editor is
+/// over. A pane that works in a folder inside the repository of the moved one shares its work: its
+/// changes after the move starts do not travel. The repository's root is found by git, off the
+/// Core lock, so the folders are copied here and compared once the folder has been read.
+fn works_in(pane: &Pane) -> Option<PathBuf> {
     match pane.mode {
-        PaneMode::Agent | PaneMode::Terminal => near(&pane.cwd),
-        PaneMode::Editor => pane.project_path.as_deref().is_some_and(near),
-        PaneMode::Web | PaneMode::Writing => false,
+        PaneMode::Agent | PaneMode::Terminal => Some(PathBuf::from(&pane.cwd)),
+        PaneMode::Editor => pane.project_path.as_deref().map(PathBuf::from),
+        PaneMode::Web | PaneMode::Writing => None,
     }
+}
+
+/// The root of the repository of `folder`, whose place in the repository is `subfolder`.
+fn repository_root<'a>(folder: &'a Path, subfolder: &Path) -> &'a Path {
+    folder
+        .ancestors()
+        .nth(subfolder.components().count())
+        .unwrap_or(folder)
 }
 
 /// What is known of the pane without reading its folder, or the whole answer when that is
@@ -232,18 +237,11 @@ pub(super) fn facts(core: &Core, pane_id: &str) -> Result<Known> {
     if crate::agents::subagents::any_running(state) {
         refusals.push(finding(MoveRefusal::HasHelpers));
     }
-    let shared = core.panes.values().any(|other| {
-        !other.stored.closed
-            && other.stored.pane.pane_id != pane_id
-            && works_in(&other.stored.pane, &pane.cwd)
-    });
-    let warnings = shared
-        .then_some(MoveWarning {
-            kind: MoveWarningKind::FolderShared,
-            subject: None,
-            original: None,
-        })
-        .into_iter()
+    let neighbours = core
+        .panes
+        .values()
+        .filter(|other| !other.stored.closed && other.stored.pane.pane_id != pane_id)
+        .filter_map(|other| works_in(&other.stored.pane))
         .collect();
     Ok(Known::Facts(Box::new(Facts {
         folder: PathBuf::from(&pane.cwd),
@@ -257,7 +255,7 @@ pub(super) fn facts(core: &Core, pane_id: &str) -> Result<Known> {
             .or_else(|| state.mode.clone()),
         turn_running,
         refusals,
-        warnings,
+        neighbours,
     })))
 }
 
@@ -314,14 +312,29 @@ pub(super) fn failure(error: carry::Error) -> errors::Error {
 fn answer(facts: Facts, inspected: carry::Result<Read>) -> Result<MoveCheckResult> {
     let mut refusals = facts.refusals.clone();
     let mut summary_of = None;
+    let mut warnings = Vec::new();
     match inspected {
-        Ok(read) => summary_of = Some(summary(&facts, read)),
+        Ok(read) => {
+            let root = repository_root(&facts.folder, &read.inspection.subfolder);
+            if facts
+                .neighbours
+                .iter()
+                .any(|folder| folder.starts_with(root))
+            {
+                warnings.push(MoveWarning {
+                    kind: MoveWarningKind::FolderShared,
+                    subject: None,
+                    original: None,
+                });
+            }
+            summary_of = Some(summary(&facts, read));
+        }
         Err(error) => refusals.push(refusal_of(error)?),
     }
     Ok(MoveCheckResult {
         movable: refusals.is_empty(),
         refusals,
-        warnings: facts.warnings,
+        warnings,
         summary: summary_of,
     })
 }
@@ -335,11 +348,29 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_in_a_folder_inside_or_around_the_moved_one_shares_it() {
-        assert!(works_in(&terminal_in("/work/repo"), "/work/repo"));
-        assert!(works_in(&terminal_in("/work/repo/app"), "/work/repo"));
-        assert!(works_in(&terminal_in("/work"), "/work/repo"));
-        assert!(!works_in(&terminal_in("/work/repo-two"), "/work/repo"));
-        assert!(!works_in(&terminal_in("/other"), "/work/repo"));
+    fn a_terminal_around_the_repository_does_not_share_its_work() {
+        let root = repository_root(Path::new("/work/repo/app"), Path::new("app"));
+        assert_eq!(root, Path::new("/work/repo"));
+        assert_eq!(
+            repository_root(Path::new("/work/repo"), Path::new("")),
+            Path::new("/work/repo")
+        );
+        let shares =
+            |cwd: &str| works_in(&terminal_in(cwd)).is_some_and(|folder| folder.starts_with(root));
+        assert!(shares("/work/repo"));
+        assert!(shares("/work/repo/app"));
+        assert!(shares("/work/repo/docs"));
+        // A terminal at the home folder or at `/` is around every repository.
+        assert!(!shares("/work"));
+        assert!(!shares("/"));
+        assert!(!shares("/work/repo-two"));
+    }
+
+    #[test]
+    fn a_web_or_writing_pane_works_in_no_folder() {
+        for mode in [PaneMode::Web, PaneMode::Writing] {
+            let pane = crate::model::new_pane(mode, "workspace", "Pane", "/work/repo");
+            assert!(works_in(&pane).is_none());
+        }
     }
 }

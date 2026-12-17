@@ -11,7 +11,6 @@ use crate::{
     errors::{self, Result},
     model,
 };
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use soyeht_platform::fs::{WriteMode, write_atomic};
 use soyeht_protocol::{
@@ -137,19 +136,6 @@ pub(super) fn save_row(
     Ok(mutation.result)
 }
 
-/// Takes the staging of a move away, off the Core lock.
-pub(super) fn discard(core: &mut Core, move_id: &str) -> Result<()> {
-    let folder = artifacts::directory(&core.directory, move_id);
-    core.spawn_background(
-        format!("move-clean:{move_id}"),
-        move || {
-            artifacts::remove(&folder);
-            Ok(())
-        },
-        |_, done: Result<()>| done,
-    )
-}
-
 /// Saves a row the engine itself changed (no request asked for it), and tells the clients.
 pub(super) fn save_engine_row(
     core: &mut Core,
@@ -195,22 +181,15 @@ pub(super) fn cancel_row(
     let result = model::to_value(&soyeht_protocol::MoveStateResult {
         state: MoveState::Cancelled,
     })?;
-    let event = status::updated(&row, false)?;
-    match (arrival, user) {
-        (Some(pane), user) => {
+    match arrival {
+        Some(pane) => {
+            let event = status::updated(&row, false)?;
             super::arrival::close(core, &pane, &row, event, user, result.clone())?;
         }
-        (None, Some((connection, method, params))) => {
-            let (saved, stored) = (row.clone(), result.clone());
-            core.mutate(connection, method, params, move |tx| {
-                moves::save(tx, &saved)?;
-                Ok((stored, vec![event]))
-            })?;
-        }
-        (None, None) => save_engine_row(core, &row, vec![event])?,
+        None => super::prepare::write(core, &row, false, user, result.clone())?,
     }
     status::forget(core, &row.move_id);
-    discard(core, &row.move_id)?;
+    super::commit::clean(core, &row.move_id, "cancelled")?;
     if let Some(worktree) = worktree {
         super::clean::after_cancel(core, &row, worktree)?;
     }
@@ -226,9 +205,6 @@ pub(super) fn cancel(
     params: &serde_json::Value,
     row: MoveRow,
 ) -> Result<serde_json::Value> {
-    if row.side != MoveSide::Target {
-        return Err(errors::not_found("Move not found"));
-    }
     match row.state {
         MoveState::Receiving | MoveState::Received | MoveState::Arrived => cancel_row(
             core,
