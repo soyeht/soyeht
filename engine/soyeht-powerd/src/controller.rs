@@ -56,6 +56,9 @@ pub struct Controller {
     flag: Box<dyn Flag>,
     marker: Box<dyn Marker>,
     holder: Option<Holder>,
+    /// Set when the helper ends: a `hold` that a connection thread still delivers after that
+    /// must not turn the flag on again just before the process exits.
+    stopped: bool,
 }
 
 impl Controller {
@@ -64,6 +67,7 @@ impl Controller {
             flag,
             marker,
             holder: None,
+            stopped: false,
         }
     }
 
@@ -77,6 +81,9 @@ impl Controller {
 
     /// `hold <floor>` from `connection`: takes the hold (or keeps it) and applies the readings.
     pub fn hold(&mut self, connection: u64, floor_percent: u8, readings: Readings) -> Reply {
+        if self.stopped {
+            return Reply::Error;
+        }
         if self
             .holder
             .as_ref()
@@ -115,6 +122,7 @@ impl Controller {
 
     /// The helper ends.
     pub fn shutdown(&mut self) {
+        self.stopped = true;
         self.holder = None;
         self.clear();
     }
@@ -156,10 +164,15 @@ impl Controller {
             // Ours (the marker says so) or the person's: either way there is nothing to set.
             return Ok(());
         }
-        if !self.marker.exists() {
+        let written = !self.marker.exists();
+        if written {
             self.marker.write().map_err(|_| "write_marker")?;
         }
         if self.flag.set(true).is_err() {
+            if written && self.marker.remove().is_err() {
+                // Only a later start can clear it, and it finds the flag off.
+                log::event("powerd.clear_failed", &[("kind", "remove_marker")]);
+            }
             return Err("set_flag");
         }
         Ok(())
@@ -412,11 +425,29 @@ mod tests {
     }
 
     #[test]
-    fn a_flag_that_cannot_be_set_answers_an_error() {
+    fn a_flag_that_cannot_be_set_answers_an_error_and_leaves_no_marker() {
         let world = Arc::<Mutex<World>>::default();
         world.lock().unwrap().fail_set = true;
         let mut controller = controller(&world);
         assert_eq!(controller.hold(1, 20, mains()), Reply::Error);
+        assert_eq!(
+            state(&world),
+            (false, false),
+            "no marker for a flag that was never set"
+        );
+    }
+
+    #[test]
+    fn a_hold_that_arrives_after_shutdown_leaves_the_flag_off() {
+        let world = Arc::default();
+        let mut controller = controller(&world);
+        controller.hold(1, 20, mains());
+        controller.shutdown();
+        assert_eq!(state(&world), (false, false));
+        assert_eq!(controller.hold(1, 20, mains()), Reply::Error);
+        assert_eq!(controller.hold(2, 20, mains()), Reply::Error);
+        controller.tick(mains());
+        assert_eq!(state(&world), (false, false));
     }
 
     #[test]

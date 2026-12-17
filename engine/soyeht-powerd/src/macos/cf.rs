@@ -14,6 +14,7 @@ unsafe extern "C" {
     pub fn CFRelease(object: Object);
     pub fn CFGetTypeID(object: Object) -> usize;
     pub fn CFBooleanGetTypeID() -> usize;
+    pub fn CFNumberGetTypeID() -> usize;
     pub fn CFBooleanGetValue(boolean: Object) -> u8;
     pub fn CFNumberGetValue(number: Object, kind: isize, value: *mut c_void) -> u8;
     pub fn CFDictionaryGetValue(dictionary: Object, key: Object) -> Object;

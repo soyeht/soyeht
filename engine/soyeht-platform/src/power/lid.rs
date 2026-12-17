@@ -22,6 +22,8 @@ use std::{
     time::Duration,
 };
 
+/// How many beats in a row must find no helper before the engine asks the person to approve it.
+const MISSES_BEFORE_APPROVAL: u32 = 2;
 /// How long the helper may take to answer a line.
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 
@@ -41,6 +43,9 @@ struct Shared {
 struct Link {
     stream: Option<UnixStream>,
     lid: Lid,
+    /// Beats in a row that found no helper. One miss is a helper that is restarting (an update, a
+    /// crash, launchd's throttle); only a helper that stays away is "approve it".
+    misses: u32,
 }
 
 /// The connection to the helper and the thread that keeps it alive.
@@ -104,12 +109,17 @@ impl Shared {
         }
         if link.stream.is_none() {
             match connect(&self.socket) {
-                Ok(stream) => link.stream = Some(stream),
+                Ok(stream) => {
+                    link.stream = Some(stream);
+                    link.misses = 0;
+                }
                 Err(error) => {
-                    link.lid = if matches!(
+                    let absent = matches!(
                         error.kind(),
                         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                    ) {
+                    );
+                    link.misses = if absent { link.misses + 1 } else { 0 };
+                    link.lid = if link.misses >= MISSES_BEFORE_APPROVAL {
                         self.missing
                     } else {
                         Lid::Uncovered
@@ -144,6 +154,7 @@ impl Helper {
             link: Mutex::new(Link {
                 stream: None,
                 lid: Lid::Uncovered,
+                misses: 0,
             }),
             wake: Condvar::new(),
         });
@@ -276,13 +287,35 @@ mod tests {
     }
 
     #[test]
-    fn a_helper_that_is_not_there_needs_approval_on_a_laptop_and_is_just_missing_elsewhere() {
+    fn a_helper_that_stays_away_needs_approval_on_a_laptop_and_is_just_missing_elsewhere() {
         let directory = directory("missing");
         let socket = directory.join("power.sock");
         let laptop = Helper::start(socket.clone(), 20, Lid::NeedsApproval);
+        assert_eq!(
+            laptop.lid(),
+            Lid::Uncovered,
+            "one miss is a helper that is restarting"
+        );
+        laptop.shared.beat();
         assert_eq!(laptop.lid(), Lid::NeedsApproval);
         let desktop = Helper::start(socket, 20, Lid::Uncovered);
+        desktop.shared.beat();
         assert_eq!(desktop.lid(), Lid::Uncovered);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_helper_that_comes_back_between_beats_is_never_reported_missing() {
+        let directory = directory("restart");
+        let socket = directory.join("power.sock");
+        let helper = Helper::start(socket.clone(), 20, Lid::NeedsApproval);
+        assert_eq!(helper.lid(), Lid::Uncovered, "the first miss");
+        let (_, _lines, server) = serve(&directory, vec![Reply::Held]);
+        helper.shared.beat();
+        assert_eq!(helper.lid(), Lid::Covered);
+        assert_eq!(locked(&helper.shared.link).misses, 0);
+        drop(helper);
+        server.join().unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
 

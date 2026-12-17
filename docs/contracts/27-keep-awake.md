@@ -94,6 +94,15 @@ the same of closing the lid. What each system gives, without administrator right
 | Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` on a thread of its own, never `ES_DISPLAY_REQUIRED` | the lid action of the power plan, set to "do nothing" while the switch is on; what was there is saved and put back (ADR 0193). |
 | macOS | IOKit assertion `PreventUserIdleSystemSleep` | a helper (`soyeht-powerd`, a launchd daemon in the app) that the person approves once in System Settings sets the system's sleep-disabled flag while the switch is on and puts it back (ADR 0193). Without the approval the lid is not covered: a laptop says `needs_approval`, a Mac with no battery stays `held` with `lidCovered` `false`. |
 
+The helper checks who connects once, when the connection is made: the peer's user must be the
+console user and, in a signed app, its code the engine's. A connection that was admitted keeps its
+hold when another person takes the console with Fast User Switching, until the engine ends it or
+stops its heartbeat (the helper lets go after 20 seconds of silence); the new person at the console
+cannot connect unless it is that person's own engine, and while the first connection holds the
+helper tells it `busy`. A helper that is not found on one beat is not reported at once: the state is
+`needs_approval` only when it is missing on two beats in a row (the engine looks every minute, and the
+heartbeat is 5 seconds), so a helper that is restarting is not mistaken for one that was never approved.
+
 Closed-lid running on a battery drains it, and a laptop in a bag can heat up: `keepAwakeBatteryNote`
 says so, and the helper and the floor are what limit it. The engine never changes a system setting it
 does not put back, and it only puts back what it changed: a setting the person made themselves

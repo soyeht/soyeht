@@ -14,11 +14,18 @@ impl Sensors for Fixed {
     }
 }
 
-struct Allow(bool);
+/// Admits by the answers it was given: the user check and the code check.
+struct Allow {
+    user: bool,
+    code: bool,
+}
 
 impl Admit for Allow {
-    fn admit(&self, _stream: &UnixStream) -> bool {
-        self.0
+    fn admit_user(&self, _stream: &UnixStream) -> bool {
+        self.user
+    }
+    fn admit_code(&self, _stream: &UnixStream) -> bool {
+        self.code
     }
 }
 
@@ -32,6 +39,18 @@ struct Running {
 
 impl Running {
     fn start(name: &str, admit: bool, silence: Duration) -> Self {
+        Self::admitting(
+            name,
+            Allow {
+                user: admit,
+                code: admit,
+            },
+            silence,
+            8,
+        )
+    }
+
+    fn admitting(name: &str, admit: Allow, silence: Duration, max_connections: usize) -> Self {
         let directory =
             std::env::temp_dir().join(format!("soyeht-powerd-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -48,10 +67,12 @@ impl Running {
                 Box::new(FakeMarker(Arc::clone(&world))),
             ),
             sensors.clone(),
-            Arc::new(Allow(admit)),
+            Arc::new(admit),
             Config {
                 silence,
                 tick: Duration::from_millis(50),
+                max_connections,
+                log_window: Duration::from_secs(60),
             },
         ));
         let stop = Arc::new(AtomicBool::new(false));
@@ -223,4 +244,50 @@ fn stopping_the_server_clears_the_flag() {
     say(&stream, "hold 20\n");
     running.stop.store(true, Ordering::Relaxed);
     assert!(running.flag_becomes(false));
+}
+
+#[test]
+fn a_peer_whose_code_is_not_the_engines_gets_no_answer_and_no_flag() {
+    let running = Running::admitting(
+        "code",
+        Allow {
+            user: true,
+            code: false,
+        },
+        Duration::from_secs(30),
+        8,
+    );
+    let stream = running.connect();
+    assert_eq!(say(&stream, "hold 20\n"), None);
+    assert!(!running.flag());
+}
+
+#[test]
+fn connections_over_the_cap_are_closed_unanswered_and_a_place_is_given_back() {
+    let running = Running::admitting(
+        "cap",
+        Allow {
+            user: true,
+            code: true,
+        },
+        Duration::from_secs(30),
+        2,
+    );
+    // Two idle connections take the two places; the flood after them is closed at once.
+    let idle: Vec<UnixStream> = (0..2).map(|_| running.connect()).collect();
+    std::thread::sleep(Duration::from_millis(300));
+    for _ in 0..20 {
+        let stream = running.connect();
+        assert_eq!(say(&stream, "hold 20\n"), None);
+    }
+    assert!(!running.flag());
+    drop(idle);
+    for _ in 0..100 {
+        let stream = running.connect();
+        if say(&stream, "hold 20\n").as_deref() == Some("held") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the places were not given back");
 }

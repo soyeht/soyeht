@@ -22,7 +22,8 @@ use soyeht_platform::{
 use std::{
     ffi::c_int,
     os::unix::{
-        fs::{DirBuilderExt, PermissionsExt},
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, MetadataExt},
         net::UnixListener,
     },
     path::Path,
@@ -36,6 +37,15 @@ use std::{
 
 /// How often the battery and the heat are looked at while the engine is silent between beats.
 const TICK: Duration = Duration::from_secs(10);
+/// How many connections are served at once: the engine holds one, and a few more can be refused
+/// with a `busy` answer, so the flood of a program that connects in a loop costs no more threads.
+const MAX_CONNECTIONS: usize = 8;
+/// A repeating log line (a refused peer) is written once a window, with its count.
+const LOG_WINDOW: Duration = Duration::from_secs(60);
+/// Where the log goes: a folder of root's, in a file that rotates (`soyeht_platform::log::to_file`),
+/// because nothing else bounds a log of a daemon that runs as root.
+const LOG_FOLDER: &str = "/var/log";
+const LOG_NAME: &str = "powerd.log";
 /// Where the marker lives: a folder of root's that outlives a reboot, as the flag does.
 const MARKER_FOLDER: &str = "/var/db";
 const MARKER_NAME: &str = "set-by-powerd";
@@ -99,12 +109,25 @@ extern "C" fn on_signal(_signal: c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
+/// Whether a folder of the helper is root's and no one else can put a file in it.
+fn is_private_to(metadata: &std::fs::Metadata, owner: u32) -> bool {
+    metadata.is_dir() && metadata.uid() == owner && metadata.mode() & 0o022 == 0
+}
+
 fn listen(label: &str) -> std::io::Result<UnixListener> {
     let directory = socket_directory(label);
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o755)
         .create(&directory)?;
+    // A folder somebody else made first, or one they can write to, is not a place for the socket.
+    // `symlink_metadata` does not follow a link that took the folder's place.
+    if !is_private_to(&std::fs::symlink_metadata(&directory)?, 0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the socket folder is not private to root",
+        ));
+    }
     let path = socket_path(label);
     match std::fs::remove_file(&path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
@@ -112,20 +135,44 @@ fn listen(label: &str) -> std::io::Result<UnixListener> {
     }
     let listener = UnixListener::bind(&path)?;
     // Connecting needs write access to the socket; who may connect is decided by the peer's user
-    // and code, not by this mode.
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666))?;
+    // and code, not by this mode. A link put in the socket's place is not followed.
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    // SAFETY: `name` is a NUL-terminated path that outlives the call.
+    let changed = unsafe {
+        libc::fchmodat(
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            0o666,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if changed != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
     Ok(listener)
 }
 
 fn admission(engine_identifier: &str) -> Arc<dyn Admit> {
-    let requirement = signature::own_team()
-        .and_then(|team| engine_requirement(engine_identifier, &team))
-        .and_then(|text| signature::Requirement::new(&text));
-    if requirement.is_none() {
+    let code = match signature::own_team() {
         // An unsigned development build: the user check stays, the code check cannot be made.
-        log::event("powerd.unsigned_build", &[]);
-    }
-    Arc::new(peer::Console { requirement })
+        None => {
+            log::event("powerd.unsigned_build", &[]);
+            peer::CodeCheck::Skipped
+        }
+        // Signed, so the engine's code is required: when the requirement cannot be made, nobody
+        // is let in rather than everybody.
+        Some(team) => match engine_requirement(engine_identifier, &team)
+            .and_then(|text| signature::Requirement::new(&text))
+        {
+            Some(requirement) => peer::CodeCheck::Requirement(requirement),
+            None => {
+                log::event("powerd.requirement_failed", &[]);
+                peer::CodeCheck::RefuseAll
+            }
+        },
+    };
+    Arc::new(peer::Console { code })
 }
 
 pub fn run(arguments: impl IntoIterator<Item = String>) -> ExitCode {
@@ -133,6 +180,13 @@ pub fn run(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         log::event("powerd.bad_arguments", &[]);
         return ExitCode::FAILURE;
     };
+    let log_file = Path::new(LOG_FOLDER).join(&arguments.label).join(LOG_NAME);
+    if let Err(error) = log::to_file(&log_file) {
+        log::event(
+            "powerd.log_file_failed",
+            &[("kind", &format!("{:?}", error.kind()))],
+        );
+    }
     let marker = FileMarker::new(
         Path::new(MARKER_FOLDER)
             .join(&arguments.label)
@@ -162,6 +216,8 @@ pub fn run(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         Config {
             silence: SILENCE,
             tick: TICK,
+            max_connections: MAX_CONNECTIONS,
+            log_window: LOG_WINDOW,
         },
     ));
     log::event("powerd.started", &[]);
@@ -178,6 +234,30 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|text| (*text).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_folder_is_private_when_it_is_the_owners_and_nobody_else_can_write_in_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("powerd-private-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // SAFETY: `getuid` takes nothing and cannot fail.
+        let me = unsafe { libc::getuid() };
+        for (mode, private) in [(0o755, true), (0o700, true), (0o775, false), (0o777, false)] {
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+            let metadata = std::fs::symlink_metadata(&root).unwrap();
+            assert_eq!(is_private_to(&metadata, me), private, "mode {mode:o}");
+        }
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let metadata = std::fs::symlink_metadata(&root).unwrap();
+        assert!(!is_private_to(&metadata, me + 1), "another owner");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(
+            !is_private_to(&std::fs::symlink_metadata(&link).unwrap(), me),
+            "a link"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

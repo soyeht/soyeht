@@ -82,23 +82,34 @@ fn console_uid() -> Option<u32> {
         .map(|_| uid)
 }
 
+/// What is asked of the peer's code.
+pub enum CodeCheck {
+    /// The helper is unsigned (a development build): only the user is checked.
+    Skipped,
+    /// The peer's code must meet the requirement.
+    Requirement(signature::Requirement),
+    /// The helper is signed but the requirement could not be made: no peer is let in.
+    RefuseAll,
+}
+
 /// The console user's programs, and when the helper is signed, only the engine's.
 pub struct Console {
-    /// The requirement the peer's code must meet, or none while the helper itself is unsigned.
-    pub requirement: Option<signature::Requirement>,
+    pub code: CodeCheck,
 }
 
 impl Admit for Console {
-    fn admit(&self, stream: &UnixStream) -> bool {
+    fn admit_user(&self, stream: &UnixStream) -> bool {
         let Ok(uid) = peer_uid(stream) else {
             return false;
         };
-        if !is_console_user(uid, console_uid()) {
-            return false;
-        }
-        match &self.requirement {
-            None => true,
-            Some(requirement) => peer_token(stream)
+        is_console_user(uid, console_uid())
+    }
+
+    fn admit_code(&self, stream: &UnixStream) -> bool {
+        match &self.code {
+            CodeCheck::Skipped => true,
+            CodeCheck::RefuseAll => false,
+            CodeCheck::Requirement(requirement) => peer_token(stream)
                 .map(|token| requirement.met_by(&token))
                 .unwrap_or(false),
         }
@@ -123,5 +134,27 @@ mod tests {
     fn the_console_user_can_be_looked_up() {
         // Nobody may be at the console (a test host with no session): the lookup still answers.
         let _ = console_uid();
+    }
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::*;
+
+    #[test]
+    fn a_signed_helper_that_cannot_make_its_requirement_lets_nobody_in() {
+        let (one, _two) = UnixStream::pair().unwrap();
+        assert!(
+            !Console {
+                code: CodeCheck::RefuseAll
+            }
+            .admit_code(&one)
+        );
+        assert!(
+            Console {
+                code: CodeCheck::Skipped
+            }
+            .admit_code(&one)
+        );
     }
 }

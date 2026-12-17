@@ -36,7 +36,7 @@ cat > "$directory/$label.plist" <<PLIST
 	<key>KeepAlive</key>
 	<true/>
 	<key>StandardErrorPath</key>
-	<string>/var/log/$label.log</string>
+	<string>/dev/null</string>
 </dict>
 </plist>
 PLIST

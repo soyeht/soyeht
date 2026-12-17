@@ -148,6 +148,22 @@ the flag on for good.
   (it is the engine) and a program that can write to `/var/run` or `/var/db` (it is root). A program
   that already runs as the person can run `pmset` only with a password, which is what the helper
   stops it from avoiding.
+- Admission is checked once, when a connection is made. A person who switches users with Fast User
+  Switching while the engine holds keeps that hold until the engine's connection ends (the engine
+  of the first user is still running, and the heartbeat or the close is what lets go); the second
+  user at the console cannot connect unless it is that user's own engine, and the helper serves one
+  holder at a time, so it is told `busy` while the first holds.
+- The dev and prod apps have helpers of their own (their labels, sockets and markers differ) and an
+  engine speaks only to its own profile's helper. When both hold, the one that set the flag clears it
+  when it lets go, and the other's hold has a gap of up to one heartbeat (5 seconds) until it sets
+  the flag again; nothing hands a hold from one helper to the other.
+- A flood of connections is not a way to fill the disk or the process table: the user is checked
+  before a thread is spent, at most 8 connections are served at once (the others are closed
+  unanswered), a refused peer and a failed accept are logged once and then as a count each minute,
+  and the log is a rotating file (`soyeht_platform::log::to_file`, 5 files of 16 MiB at most) in a
+  folder of root's, not a file that grows.
+- A helper that is ending answers `error` to any `hold` that is still on its way, so the flag is
+  never set again just before the process exits.
 - Every message is a bounded line parsed exactly; anything else closes the connection and lets go.
   The helper runs no command, reads no path a client names, and its folders are made from a label
   that must be plain text containing "next".

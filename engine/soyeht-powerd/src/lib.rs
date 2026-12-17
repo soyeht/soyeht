@@ -21,6 +21,8 @@ mod fakes;
 pub mod marker;
 #[cfg(unix)]
 pub mod server;
+#[cfg(unix)]
+pub mod throttle;
 
 #[cfg(target_os = "macos")]
 pub mod macos;

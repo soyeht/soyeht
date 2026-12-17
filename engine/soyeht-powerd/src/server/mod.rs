@@ -6,7 +6,10 @@
 //! means the engine is gone or stuck, and the connection is dropped, which clears the flag.
 //! What decides is [`Controller`]; this file only carries lines in and answers out.
 
-use crate::controller::{Controller, Readings};
+use crate::{
+    controller::{Controller, Readings},
+    throttle::Throttle,
+};
 use soyeht_platform::{
     log,
     power::helper::{MAX_LINE, Reply, Request},
@@ -16,14 +19,18 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 
-/// Whether the peer of a connection may use the helper.
+/// Whether the peer of a connection may use the helper. The user is looked at before a thread is
+/// spent on the connection; the code, which costs more, is looked at on the connection's own.
 pub trait Admit: Send + Sync {
-    fn admit(&self, stream: &UnixStream) -> bool;
+    /// The peer's user is the console user.
+    fn admit_user(&self, stream: &UnixStream) -> bool;
+    /// The peer's code is the engine's, once the helper is signed.
+    fn admit_code(&self, stream: &UnixStream) -> bool;
 }
 
 /// What the machine says: the battery and the heat.
@@ -37,6 +44,10 @@ pub struct Config {
     pub silence: Duration,
     /// How often the machine is looked at when nobody says anything.
     pub tick: Duration,
+    /// How many connections are served at once; the next ones are closed unanswered.
+    pub max_connections: usize,
+    /// How often a repeating log line (a refused peer) is written.
+    pub log_window: Duration,
 }
 
 pub struct Server {
@@ -45,6 +56,18 @@ pub struct Server {
     admit: Arc<dyn Admit>,
     config: Config,
     next_connection: AtomicU64,
+    active: AtomicUsize,
+    refused: Mutex<Throttle>,
+    failed: Mutex<Throttle>,
+}
+
+/// A place among the connections being served, given back when the connection ends.
+struct Slot(Arc<Server>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 fn locked(controller: &Mutex<Controller>) -> MutexGuard<'_, Controller> {
@@ -80,9 +103,28 @@ impl Server {
             controller: Mutex::new(controller),
             sensors,
             admit,
-            config,
             next_connection: AtomicU64::new(1),
+            active: AtomicUsize::new(0),
+            refused: Mutex::new(Throttle::new(config.log_window)),
+            failed: Mutex::new(Throttle::new(config.log_window)),
+            config,
         }
+    }
+
+    /// Logs `name` with the kind, once per window with the count of what it stands for.
+    fn log_throttled(&self, throttle: &Mutex<Throttle>, name: &str, kind: &str) {
+        let noted = throttle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .note(Instant::now());
+        if let Some(count) = noted {
+            log::event(name, &[("kind", kind), ("count", &count.to_string())]);
+        }
+    }
+
+    fn refuse(&self, kind: &str) {
+        // No answer and no name or path in the log: a refused peer learns nothing.
+        self.log_throttled(&self.refused, "powerd.refused", kind);
     }
 
     /// Serves `listener` until `stop` is set, then lets go of the flag.
@@ -94,22 +136,13 @@ impl Server {
         let mut last_tick = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
-                Ok((stream, _)) => {
-                    let server = Arc::clone(self);
-                    let id = self.next_connection.fetch_add(1, Ordering::Relaxed);
-                    let spawned = std::thread::Builder::new()
-                        .name("soyeht-powerd-connection".to_owned())
-                        .spawn(move || server.connection(&stream, id));
-                    if spawned.is_err() {
-                        log::event("powerd.serve_failed", &[("kind", "thread")]);
-                    }
-                }
+                Ok((stream, _)) => self.accepted(stream),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(100));
                 }
                 // ignored: the kind is logged; an accept error has nothing more to tell
                 Err(_) => {
-                    log::event("powerd.serve_failed", &[("kind", "accept")]);
+                    self.log_throttled(&self.failed, "powerd.serve_failed", "accept");
                     std::thread::sleep(Duration::from_secs(1));
                 }
             }
@@ -122,18 +155,38 @@ impl Server {
         locked(&self.controller).shutdown();
     }
 
-    fn connection(&self, stream: &UnixStream, id: u64) {
+    /// Looks at who connected before a thread is spent on it, and serves it on a thread of its own.
+    fn accepted(self: &Arc<Self>, stream: UnixStream) {
         // An accepted socket can inherit the listener's non-blocking mode.
-        if stream.set_nonblocking(false).is_err()
-            || stream.set_read_timeout(Some(self.config.silence)).is_err()
+        if stream.set_nonblocking(false).is_err() || !self.admit.admit_user(&stream) {
+            return self.refuse("user");
+        }
+        if self.active.fetch_add(1, Ordering::Relaxed) >= self.config.max_connections {
+            self.active.fetch_sub(1, Ordering::Relaxed);
+            return self.refuse("busy");
+        }
+        let slot = Slot(Arc::clone(self));
+        let server = Arc::clone(self);
+        let id = self.next_connection.fetch_add(1, Ordering::Relaxed);
+        let spawned = std::thread::Builder::new()
+            .name("soyeht-powerd-connection".to_owned())
+            .spawn(move || {
+                let _slot = slot;
+                server.connection(&stream, id);
+            });
+        if spawned.is_err() {
+            self.log_throttled(&self.failed, "powerd.serve_failed", "thread");
+        }
+    }
+
+    fn connection(&self, stream: &UnixStream, id: u64) {
+        if stream.set_read_timeout(Some(self.config.silence)).is_err()
             || stream.set_write_timeout(Some(self.config.silence)).is_err()
         {
             return;
         }
-        if !self.admit.admit(stream) {
-            // No answer and no name or path in the log: a refused peer learns nothing.
-            log::event("powerd.refused", &[]);
-            return;
+        if !self.admit.admit_code(stream) {
+            return self.refuse("code");
         }
         let mut reader = BufReader::new(stream);
         let mut writer = stream;

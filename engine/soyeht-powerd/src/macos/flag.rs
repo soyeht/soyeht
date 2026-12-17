@@ -4,8 +4,8 @@
 //! settings, set with `IOPMSetSystemPowerSetting`, which the system allows only to root.
 
 use super::cf::{
-    CFBooleanGetTypeID, CFBooleanGetValue, CFDictionaryGetValue, CFGetTypeID, CFNumberGetValue,
-    Object, Owned, kCFBooleanFalse, kCFBooleanTrue,
+    CFBooleanGetTypeID, CFBooleanGetValue, CFDictionaryGetValue, CFGetTypeID, CFNumberGetTypeID,
+    CFNumberGetValue, Object, Owned, kCFBooleanFalse, kCFBooleanTrue,
 };
 use crate::controller::Flag;
 use std::{
@@ -49,8 +49,14 @@ impl Flag for SystemFlag {
             // SAFETY: it is a `CFBoolean`.
             return Ok(unsafe { CFBooleanGetValue(value) } != 0);
         }
+        // SAFETY: `value` is a live CoreFoundation object.
+        if unsafe { CFGetTypeID(value) != CFNumberGetTypeID() } {
+            return Err(io::Error::other(
+                "the flag is neither a boolean nor a number",
+            ));
+        }
         let mut number = 0i32;
-        // SAFETY: `value` is a `CFNumber` of the dictionary and `number` holds the 32 bits asked for.
+        // SAFETY: `value` was checked to be a `CFNumber` and `number` holds the 32 bits asked for.
         let ok = unsafe { CFNumberGetValue(value, SINT32, (&raw mut number).cast::<c_void>()) };
         if ok == 0 {
             return Err(io::Error::other("the flag is not a number"));
