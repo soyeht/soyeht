@@ -231,8 +231,12 @@ fn a_tool_row_tells_what_the_vector_says() {
         })))
         .unwrap();
         let held = view.messages()[0].tool.as_ref().unwrap();
-        assert_eq!(action::line(held).diff, action::line(&tool).diff, "{name}");
-        let line = action::line(&tool);
+        assert_eq!(
+            action::line(held, None).diff,
+            action::line(&tool, None).diff,
+            "{name}"
+        );
+        let line = action::line(&tool, None);
         assert_eq!(line.kind.as_deref(), case["kind"].as_str(), "{name}");
         assert_eq!(line.subject, case["subject"].as_str().unwrap(), "{name}");
         let diff = case["diff"].as_array().map(|counts| {

@@ -63,7 +63,12 @@ impl Workbench {
     /// Escape in the message line: closes the list when one is open, else the open menu.
     pub(crate) fn dismiss_composer(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         if self.slash_rows(pane_id, cx).is_empty() {
+            // Nothing here needs Escape: an open menu takes it, else the zoom ends.
+            let menu_was_open = self.menus.any_open();
             self.close_menu(cx);
+            if !menu_was_open && self.stage.zoom.escape(false) {
+                cx.notify();
+            }
             return;
         }
         if let Some(field) = self.panes.get(pane_id).and_then(|ui| ui.field.clone()) {

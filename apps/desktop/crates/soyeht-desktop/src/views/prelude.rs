@@ -3,7 +3,7 @@
 
 pub(crate) use super::ui::{
     ChromeBold, MonoBold, OwnPress, PaneScroll, Typeface, chrome_text, close_button, column, grow,
-    icon, id, row, spacer,
+    icon, id, row, spacer, ui_text,
 };
 pub(crate) use crate::{assets::Icon, workbench::Workbench};
 pub(crate) use gpui::{
