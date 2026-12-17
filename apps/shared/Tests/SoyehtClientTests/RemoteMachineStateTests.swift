@@ -86,7 +86,8 @@ func savedAccess(
       return message
     }
     for method in [
-      RequestMethod.projectTrustSet, .devicePairStart, .devicePairDecide, .paneExperimentSet,
+      RequestMethod.projectTrustSet, .devicePairStart, .devicePairDecide, .deviceRevoke,
+      .paneExperimentSet,
     ] {
       #expect(words(.macos, .ssh, method) == ClientPolicy.machineSignedAppOnly, "\(method)")
       // A Linux computer, a paired Mac, and a Mac whose system is not yet known say their own.

@@ -29,10 +29,10 @@ public struct RemoteMachineState: Sendable, Equatable {
   }
 
   /// The requests only the signed app of a Mac may make (trusting a folder, opening or deciding a
-  /// pairing, a pane's experiment): the Mac's engine refuses them to a client that arrived through
-  /// `soyeht connect` (contract 22, section 3).
+  /// pairing, revoking a device, a pane's experiment): the Mac's engine refuses them to a client
+  /// that arrived through `soyeht connect` (contract 22, sections 3 and 7).
   static let signedAppOnly: Set<RequestMethod> = [
-    .projectTrustSet, .devicePairStart, .devicePairDecide, .paneExperimentSet,
+    .projectTrustSet, .devicePairStart, .devicePairDecide, .deviceRevoke, .paneExperimentSet,
     .paneExperimentDelete, .paneExperimentExport,
   ]
 
