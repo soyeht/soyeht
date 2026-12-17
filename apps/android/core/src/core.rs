@@ -131,7 +131,7 @@ impl Core {
         self.disconnect();
         let mine = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
         *lock(&self.replica) = Replica::default();
-        let (engine, inbox) = Engine::start_device(credential, CLIENT);
+        let (engine, inbox) = Engine::start_device(credential, CLIENT, None);
         let engine = Arc::new(engine);
         // The thread below holds the engine weakly: the engine's workers hold the other end of its
         // queue, so a strong hold would keep both alive for ever.

@@ -65,6 +65,7 @@ pub mod terminal_state;
 mod testing;
 pub mod text_input;
 pub mod timestamp;
+pub mod tool_row;
 pub mod transcript_rows;
 pub mod transport;
 pub mod trust;

@@ -17,27 +17,34 @@
     var text = ""
   }
 
-  /// Keys and a request with a deadline of a second, with the main actor busy for longer: both
-  /// reach the engine meanwhile and the request is answered, not timed out.
+  /// Keys and a request, with the main actor busy for longer than the request's deadline: both
+  /// reach the engine meanwhile and the request is answered, not timed out. The deadline is a few
+  /// times what the engine takes to answer an idle client (a second at least), so a loaded host
+  /// that makes the engine slow does not make it the engine's fault, and the stall is longer than
+  /// that deadline whatever it is.
   @MainActor private func keysAndARequestWhileBusy(
     _ client: EngineClient, _ fixture: EngineFixture, _ screen: Screen
   ) async throws {
+    let asked = ContinuousClock.now
+    _ = try await client.request(.usageList, .encoded(UsageListParams()))
+    let (seconds, attoseconds) = asked.duration(to: .now).components
+    let deadline = max(1, 3 * (Double(seconds) + Double(attoseconds) / 1e18)).rounded(.up)
     let revision = client.connectionRevision
     let (inputs, usages) = (
       engineStarts(of: RequestMethod.paneInput.rawValue, in: fixture.logText),
       engineStarts(of: RequestMethod.usageList.rawValue, in: fixture.logText)
     )
     let usage = Task {
-      try await client.request(.usageList, .encoded(UsageListParams()), timeoutSeconds: 1)
+      try await client.request(.usageList, .encoded(UsageListParams()), timeoutSeconds: deadline)
     }
     for key in "printf 'KEYS_%s' DONE; echo\r".utf8 { client.input(Data([key])) }
     await keepMainActorBusy(
-      for: 1.5,
+      for: deadline * 1.5,
       until: {
         let log = fixture.logText
         return engineStarts(of: RequestMethod.paneInput.rawValue, in: log) > inputs
           && engineStarts(of: RequestMethod.usageList.rawValue, in: log) > usages
-      })
+      }, cap: 120)
     _ = try await usage.value
     #expect(client.connected)
     #expect(client.connectionRevision == revision)
@@ -57,7 +64,10 @@
     let before = client.connectionRevision
     client.input(Data("head -c 3000000 /dev/urandom | base64\r".utf8))
     let resynchronize = ClientFailure.invalidStream.localizedDescription
-    await keepMainActorBusy(until: { client.connectionText == resynchronize }, cap: 60)
+    // The backlog is what the engine sends while the main actor is held: the stalls grow until one
+    // is longer than what a host this slow needs to send more than the limit.
+    await keepMainActorBusy(
+      until: { client.connectionText == resynchronize }, cap: 240, longestSlice: 4)
     #expect(client.connectionText == resynchronize)
     #expect(!client.connected)
     client.incomingQueueBytes = ClientPolicy.capsIncomingQueueBytes

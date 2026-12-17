@@ -310,7 +310,7 @@ pub fn panel(spec: &str) -> Option<Section> {
     section(spec.strip_prefix("settings:")?)
 }
 
-/// The panel called `name` (`appearance`, `harnesses`, `usage`, `skills`).
+/// The panel called `name`, as its title says it (`appearance`, `agents`, `usage`, `skills`).
 fn section(name: &str) -> Option<Section> {
     Section::ALL
         .into_iter()
@@ -489,6 +489,8 @@ mod tests {
     #[test]
     fn a_panel_is_found_by_its_name() {
         assert_eq!(panel("settings:usage"), Some(Section::Usage));
+        assert_eq!(panel("settings:agents"), Some(Section::Harnesses));
+        assert_eq!(panel("settings:harnesses"), None);
         assert_eq!(panel("settings:Skills"), Some(Section::Skills));
         assert_eq!(panel("settings:shortcuts"), None);
         assert_eq!(panel("usage"), None);
