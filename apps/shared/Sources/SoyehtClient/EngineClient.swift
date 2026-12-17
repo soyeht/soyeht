@@ -298,8 +298,7 @@ public final class EngineClient {
     // What the engine says it is is a claim, and the owner of this client may refuse it before
     // anything is sent (a paired engine proves it in `welcome`).
     if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
-    // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
-    // only once it is attached here.
+    // Nothing a caller asks reaches the engine before that verdict: the wire is attached only now.
     try Task.checkCancellation()
     channel.attach(wire)
     channel.endDial(of: wire)
