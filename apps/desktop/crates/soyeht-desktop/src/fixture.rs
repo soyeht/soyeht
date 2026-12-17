@@ -82,6 +82,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
         trust: serde_json::from_value(Value::Array(list("trust"))).map_err(describe("trust"))?,
         devices: serde_json::from_value(Value::Array(list("devices")))
             .map_err(describe("devices"))?,
+        moves: serde_json::from_value(Value::Array(list("moves"))).map_err(describe("moves"))?,
         capabilities: list("capabilities"),
         cursor: 1,
     };
