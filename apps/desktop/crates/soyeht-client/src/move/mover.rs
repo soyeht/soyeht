@@ -154,14 +154,14 @@ fn serve(
                     }
                 }
                 Command::Run { index, choice } => {
-                    let Some(carrier) = carriers.get(index) else {
-                        continue;
-                    };
-                    let control = hold(&running);
-                    scope.spawn(move || {
-                        let outcome = carrier.run(&control, &choice);
-                        deliver(Update::Ended { index, outcome });
-                    });
+                    call(
+                        scope,
+                        &carriers,
+                        &running,
+                        deliver,
+                        index,
+                        move |carrier, control| carrier.run(control, &choice),
+                    );
                 }
                 Command::Finish {
                     index,
@@ -169,14 +169,16 @@ fn serve(
                     choice,
                     decision,
                 } => {
-                    let Some(carrier) = carriers.get(index) else {
-                        continue;
-                    };
-                    let control = hold(&running);
-                    scope.spawn(move || {
-                        let outcome = carrier.finish(&control, &move_id, &choice, decision);
-                        deliver(Update::Ended { index, outcome });
-                    });
+                    call(
+                        scope,
+                        &carriers,
+                        &running,
+                        deliver,
+                        index,
+                        move |carrier, control| {
+                            carrier.finish(control, &move_id, &choice, decision)
+                        },
+                    );
                 }
                 Command::Cancel => {
                     if let Some(control) = running
@@ -189,6 +191,28 @@ fn serve(
                 }
             }
         }
+    });
+}
+
+/// A call of the carrier of the target `index`, on a thread of its own with a control of its own,
+/// whose end is told to the window.
+fn call<'scope, 'env, F>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    carriers: &'env [Carrier<'env>],
+    running: &'env Mutex<Option<Arc<Control>>>,
+    deliver: &'env (dyn Fn(Update) + Send + Sync),
+    index: usize,
+    work: F,
+) where
+    F: FnOnce(&Carrier<'env>, &Control) -> Outcome + Send + 'scope,
+{
+    let Some(carrier) = carriers.get(index) else {
+        return;
+    };
+    let control = hold(running);
+    scope.spawn(move || {
+        let outcome = work(carrier, &control);
+        deliver(Update::Ended { index, outcome });
     });
 }
 

@@ -58,6 +58,21 @@ fn plain_answer(id: u64, result: Value) -> Vec<u8> {
     wire
 }
 
+/// A router that accepts the session, over `rpc`, telling the window by `events`.
+fn router_of(rpc: Arc<Rpc>, events: async_channel::Sender<Event>, moves: Arc<Inbox>) -> Router {
+    Router {
+        accepted: Arc::new(AtomicBool::new(true)),
+        rpc,
+        assembly: Arc::new(Mutex::new(SnapshotAssembler::default())),
+        cursor: Arc::new(AtomicU64::new(0)),
+        events,
+        streams: TerminalStreams::default(),
+        attachments: ResponseAttachments::default(),
+        host: None,
+        moves,
+    }
+}
+
 /// The download is request 1; `plain` calls request 2, a plain one, before the engine answers.
 /// What the two callers got: the download, and the plain call when there was one.
 type Served = (Result<(Value, Vec<u8>)>, Option<Result<Value>>);
@@ -78,17 +93,7 @@ fn serve(wire: Vec<u8>, plain: bool) -> Served {
         written.recv().unwrap();
     }
     let (events, _inbox) = async_channel::unbounded();
-    let router = Router {
-        accepted: Arc::new(AtomicBool::new(true)),
-        rpc,
-        assembly: Arc::new(Mutex::new(SnapshotAssembler::default())),
-        cursor: Arc::new(AtomicU64::new(0)),
-        events,
-        streams: TerminalStreams::default(),
-        attachments: ResponseAttachments::default(),
-        host: None,
-        moves: Arc::default(),
-    };
+    let router = router_of(rpc, events, Arc::default());
     assert!(matches!(router.run(Cursor::new(wire)), Error::Disconnected));
     (
         download.join().unwrap(),
@@ -136,17 +141,8 @@ fn a_move_update_reaches_the_carriers_inbox_and_goes_on_to_the_window() {
     let (signal, _written) = mpsc::channel();
     let moves = Arc::new(Inbox::default());
     let (events, window) = async_channel::unbounded();
-    let mut router = Router {
-        accepted: Arc::new(AtomicBool::new(true)),
-        rpc: Arc::new(Rpc::new(Box::new(Written(signal)), Arc::new(|| {}), 1)),
-        assembly: Arc::new(Mutex::new(SnapshotAssembler::default())),
-        cursor: Arc::new(AtomicU64::new(0)),
-        events,
-        streams: TerminalStreams::default(),
-        attachments: ResponseAttachments::default(),
-        host: None,
-        moves: Arc::clone(&moves),
-    };
+    let rpc = Arc::new(Rpc::new(Box::new(Written(signal)), Arc::new(|| {}), 1));
+    let mut router = router_of(rpc, events, Arc::clone(&moves));
     let update = serde_json::json!({
         "eventId": "7", "at": "2026-12-17T10:00:00Z", "moveId": "m1", "side": "source",
         "state": "committed", "commitSeq": "3",
