@@ -780,3 +780,30 @@ fn the_branch_a_session_will_arrive_on_is_told_before_its_commits_are_here() {
         Err(Error::ManifestInvalid)
     ));
 }
+
+#[test]
+fn a_plan_made_for_the_work_never_advances_a_branch_over_a_head_it_does_not_have() {
+    let pair = pair();
+    git(&pair.target, &["branch", "feat/own", "origin/main"]);
+    // The head is not in this repository: nothing proves the branch is behind it.
+    let received = carry::Received {
+        move_id: MOVE_ID.into(),
+        branch: "feat/own".into(),
+        head: "a".repeat(40),
+        staged: None,
+        work: None,
+    };
+    let plan = plan_branch(&pair.target, &rules(), &received).unwrap();
+    assert_eq!(plan.kind, BranchKind::MoveBranch);
+    // A branch name or a head git would not take is refused before it reaches git.
+    for (branch, head) in [
+        ("-x", None),
+        ("a..b", None),
+        ("feat/own", Some("not-an-id")),
+    ] {
+        assert!(matches!(
+            expect_branch(&pair.target, &rules(), MOVE_ID, branch, head),
+            Err(Error::ManifestInvalid)
+        ));
+    }
+}

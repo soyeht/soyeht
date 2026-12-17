@@ -6,7 +6,11 @@
 //! is not installed or not signed in, a project that is not trusted, no room, too many moves.
 //! The key only chooses what to show; git is the proof, at `move.materialize`.
 
-use super::{check::finding, manifest::MAX_TEXT_BYTES, refused_by_target, repo_key};
+use super::{
+    check::finding,
+    manifest::{BRANCH_BYTES, MAX_TEXT_BYTES, plain},
+    refused_by_target, repo_key,
+};
 use crate::{
     agents::catalog::{SetupProbe, probe_setup},
     core::Core,
@@ -21,7 +25,7 @@ use soyeht_protocol::{
     MoveTargetCheckResult, MoveWorkspace, ProjectTrust, limits,
 };
 use soyeht_store::moves;
-use soyeht_vcs::carry::{BranchKind, Identity, expect_branch, identify};
+use soyeht_vcs::carry::{BranchKind, Identity, expect_branch, identify, is_move_id, is_object_id};
 use std::{path::PathBuf, time::Duration};
 
 /// Reading every open workspace's repository, one git call each.
@@ -208,6 +212,30 @@ fn workspace_of(
     }
 }
 
+/// The texts the request adds for the branch are what git is asked about: held to what a manifest
+/// holds.
+fn wanted_is_plain(request: &MoveTargetCheckParams) -> Result<()> {
+    if let Some(branch) = &request.branch {
+        plain(branch, BRANCH_BYTES, "The branch")?;
+    }
+    if request
+        .head
+        .as_deref()
+        .is_some_and(|head| !is_object_id(head))
+    {
+        return Err(errors::invalid("The head of a move is a full object name"));
+    }
+    if request.move_id.as_deref().is_some_and(|id| !is_move_id(id)) {
+        return Err(errors::invalid(
+            "A move id holds lower-case letters, digits, - and _",
+        ));
+    }
+    if let Some(engine) = &request.source_engine_id {
+        plain(engine, MAX_TEXT_BYTES, "The engine")?;
+    }
+    Ok(())
+}
+
 /// Whether this engine moved a session of this repository and branch to the engine the request
 /// names before: the move is a move back. Not told without both.
 fn came_back(core: &Core, request: &MoveTargetCheckParams) -> Result<Option<bool>> {
@@ -234,6 +262,7 @@ pub(super) fn target_check(core: &Core, params: &serde_json::Value) -> Result<Ou
         .estimated_bytes
         .parse()
         .map_err(|_| errors::invalid("The estimate is a number of bytes"))?;
+    wanted_is_plain(&request)?;
     let busy = active(core)? >= limits::MOVE_ACTIVE;
     let found = candidates(core)?;
     let data = core.directory.clone();
