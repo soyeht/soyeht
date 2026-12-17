@@ -161,7 +161,7 @@ fn run_git(probe: &Probe, command: Command) -> Result<Output> {
     .map_err(process_error)
 }
 
-fn process_error(error: soyeht_process::Error) -> Error {
+pub(crate) fn process_error(error: soyeht_process::Error) -> Error {
     match error {
         soyeht_process::Error::GitUnavailable => Error::GitUnavailable,
         soyeht_process::Error::GitTooOld { .. } => Error::GitUnavailable,

@@ -4,7 +4,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
-use soyeht_protocol::{ErrorKind, PaneMode, ToolCall, ToolStatus, error_code};
+use soyeht_protocol::snapshot::SnapshotAssembler;
+use soyeht_protocol::{
+    ErrorKind, PaneMode, SnapshotSection, StateSnapshotPartEvent, StateSnapshotResult, ToolCall,
+    ToolStatus, error_code,
+};
 
 #[test]
 fn a_value_a_later_engine_adds_reads_as_unknown() {
@@ -40,4 +44,22 @@ fn the_unknown_value_is_never_written_out() {
 #[test]
 fn an_enum_that_is_not_open_stays_closed() {
     assert!(serde_json::from_value::<PaneMode>(json!("hologram")).is_err());
+}
+
+#[test]
+fn a_snapshot_section_a_later_engine_adds_does_not_fail_the_snapshot() {
+    let page = |index: u32, section: &str| -> StateSnapshotPartEvent {
+        serde_json::from_value(json!({
+            "snapshotId": "s", "index": index, "of": 2, "section": section, "data": [{"id": "x"}]
+        }))
+        .unwrap()
+    };
+    let mut assembler = SnapshotAssembler::default();
+    assembler.push(page(0, "a_section_nobody_defined")).unwrap();
+    assembler.push(page(1, "panes")).unwrap();
+    let result: StateSnapshotResult =
+        serde_json::from_value(json!({"snapshotId": "s", "cursor": "1", "parts": 2})).unwrap();
+    let mut snapshot = assembler.finish(result).unwrap();
+    assert_eq!(snapshot.take(&SnapshotSection::Panes).len(), 1);
+    assert!(snapshot.take(&SnapshotSection::Moves).is_empty());
 }
