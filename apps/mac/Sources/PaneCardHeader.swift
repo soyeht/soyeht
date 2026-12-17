@@ -23,7 +23,7 @@ struct PaneCardHeader: View {
       availableWidth: MacPaneLayoutMetrics.paneHeaderAvailableWidth(cardWidth: cardWidth),
       actionCount: actionCount,
       hasSummary: showsSummary, hasStatus: pane.mode == .agent,
-      summaryIsOptional: pane.mode == .terminal)
+      summaryIsOptional: pane.mode == .terminal, hasMode: showsModeChip)
     return content(plan: plan)
       .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
       .foregroundStyle(MacTheme.secondary)
@@ -62,6 +62,7 @@ struct PaneCardHeader: View {
           .foregroundStyle(needsYou ? MacTheme.accent : MacTheme.secondary)
           .lineLimit(1).fixedSize(horizontal: true, vertical: false).layoutPriority(4)
       }
+      if showsModeChip { PaneModeChip(client: client, paneId: pane.paneId) }
       if plan.actionPlacement == .inline {
         inlineActions
       } else {
@@ -72,6 +73,11 @@ struct PaneCardHeader: View {
 
   /// An agent pane draws its ticker after the name and a terminal its folder.
   private var showsSummary: Bool { pane.mode == .agent || pane.mode == .terminal }
+
+  /// Whether the agent announced a permission selector, so the header shows its mode.
+  private var showsModeChip: Bool {
+    pane.mode == .agent && PaneModeChip.isShown(client: client, paneId: pane.paneId)
+  }
 
   @ViewBuilder private var summary: some View {
     if pane.mode == .agent {

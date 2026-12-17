@@ -13,13 +13,9 @@
   {
     let client = EngineClient(socket: "")
     let server = try FakeEngineServer(answer: { _ in nil })
-    let wire = Wire(socket: server.path)
-    defer {
-      wire.close()
-      server.stop()
-    }
-    try await wire.open(greetingTimeout: .seconds(60))
-    _ = try await wire.next()
+    defer { server.stop() }
+    let wire = try await server.openedWire()
+    defer { wire.close() }
     client.channel.attach(wire)
 
     let download = Task { @MainActor in

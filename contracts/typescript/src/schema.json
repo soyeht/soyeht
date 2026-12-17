@@ -83,7 +83,8 @@
         "streams",
         "files",
         "writing",
-        "trust"
+        "trust",
+        "moves"
       ]
     },
     "ErrorKind": {
@@ -138,7 +139,8 @@
         "ink_limit_exceeded",
         "ink_recognition_failed",
         "pairing_code_invalid",
-        "too_many_open_files"
+        "too_many_open_files",
+        "move_refused"
       ]
     },
     "RpcError": {
@@ -174,6 +176,14 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 30
+        },
+        "moveReason": {
+          "$ref": "#/$defs/MoveRefusal",
+          "description": "Of `move_refused`: why the move cannot go on."
+        },
+        "side": {
+          "$ref": "#/$defs/MoveSide",
+          "description": "Of `move_refused`: the end of the move the refusal came from."
         }
       },
       "required": [
@@ -453,6 +463,9 @@
         },
         "terminalHarness": {
           "$ref": "#/$defs/TerminalHarness"
+        },
+        "move": {
+          "$ref": "#/$defs/PaneMove"
         }
       },
       "required": [
@@ -3310,7 +3323,7 @@
         },
         "harness": {
           "$ref": "#/$defs/Id",
-          "description": "Required for an agent pane. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role."
+          "description": "Required for an agent pane: any harness `harness.list` shows with setupState ready, whether or not an agent of it runs; any other is refused with harness_unavailable. A terminal pane takes none: a harness in a terminal runs in no mode of the engine's, so a chief that gives one is refused with forbidden_role."
         },
         "model": {
           "type": "string"
@@ -3320,7 +3333,7 @@
         },
         "permissionMode": {
           "$ref": "#/$defs/Id",
-          "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision)."
+          "description": "An agent pane only. Never above the chief's own mode, and never a full-access one (a person's decision): a mode the engine can rank is refused above it at the request, and the pane is held to it when its session opens."
         },
         "path": {
           "type": "string",
@@ -8500,7 +8513,8 @@
         "claude",
         "codex",
         "cursor",
-        "opencode"
+        "opencode",
+        "antigravity"
       ]
     },
     "UsageState": {
@@ -8541,6 +8555,7 @@
         "codex_access_token",
         "cursor_current_period",
         "cursor_app_login",
+        "cursor_cli_login",
         "cursor_browser_cookies",
         "opencode_go_allowance",
         "opencode_zai_plan",
@@ -10900,7 +10915,7 @@
     },
     "EngineCapability": {
       "type": "string",
-      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered.",
+      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it.",
       "enum": [
         "terminal",
         "workspaces",
@@ -10913,7 +10928,8 @@
         "push",
         "ink-recognition",
         "pairing-code",
-        "avatars"
+        "avatars",
+        "session-move"
       ]
     },
     "WebInteractionMode": {
@@ -14414,6 +14430,1118 @@
         "total"
       ],
       "additionalProperties": true
+    },
+    "MoveHash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "A SHA-256 as 64 lower-case hexadecimal characters; the engine refuses another spelling."
+    },
+    "MoveState": {
+      "type": "string",
+      "description": "Where one engine holds a move (contract 26, section 8.2). A source goes `preparing`, `prepared`, `committing`, `committed`, or `released`; a target goes `receiving`, `received`, `arrived`, `started`, or `cancelled`. `materializing` and `starting` are what `move.materialize` and `move.start` answer while they work.",
+      "enum": [
+        "preparing",
+        "prepared",
+        "committing",
+        "committed",
+        "released",
+        "receiving",
+        "received",
+        "materializing",
+        "arrived",
+        "starting",
+        "started",
+        "cancelled"
+      ]
+    },
+    "MoveSide": {
+      "type": "string",
+      "description": "Which end of a move an engine is.",
+      "enum": [
+        "source",
+        "target"
+      ]
+    },
+    "MoveRefusal": {
+      "type": "string",
+      "description": "Why a move cannot go on (contract 26, sections 7.1, 7.2 and 8.3), in `ErrorData.reason` of `move_refused` and in the findings of `move.check` and `move.target.check`. A client shows the words of `x-clientPolicy.texts.moveRefusal<Reason>`, and the words of `moveRefusalOther` for a reason it does not know.",
+      "enum": [
+        "engine_too_old",
+        "repository_not_found",
+        "no_origin",
+        "base_missing",
+        "harness_not_installed",
+        "harness_needs_login",
+        "folder_not_trusted",
+        "no_space",
+        "unsafe_path",
+        "too_many_moves",
+        "not_an_agent_pane",
+        "no_repository",
+        "detached_head",
+        "no_commits",
+        "git_busy",
+        "conflicts",
+        "nested_repository",
+        "submodule_unpushed",
+        "lfs_unpushed",
+        "too_large",
+        "turn_running",
+        "owns_task",
+        "has_helpers",
+        "changed_since_prepare",
+        "already_moving",
+        "already_moved",
+        "lease_running"
+      ]
+    },
+    "MoveWarningKind": {
+      "type": "string",
+      "description": "What a move says without refusing (contract 26): the words are `x-clientPolicy.texts.moveWarning<Kind>`.",
+      "enum": [
+        "folder_shared",
+        "model_not_offered",
+        "effort_not_offered",
+        "mode_not_carried",
+        "worktree_untrusted",
+        "branch_in_use",
+        "lfs_pointers"
+      ]
+    },
+    "MoveArtifactKind": {
+      "type": "string",
+      "description": "The three things a move carries (contract 26, section 4).",
+      "enum": [
+        "git",
+        "transcript",
+        "native"
+      ]
+    },
+    "MovePhase": {
+      "type": "string",
+      "description": "What the engine that does the work of a move is doing: the words are `x-clientPolicy.texts.moveProgress<Phase>`.",
+      "enum": [
+        "stopping",
+        "packing",
+        "sending",
+        "unpacking",
+        "starting"
+      ]
+    },
+    "MoveContinuation": {
+      "type": "string",
+      "description": "How the conversation continues on the target: the harness's own session, or a new session started with the continuation package (contract 26, section 6.1).",
+      "enum": [
+        "native",
+        "package"
+      ]
+    },
+    "MovePeer": {
+      "type": "object",
+      "description": "The other machine of a move, as the carrier knows it. The `engineId` is a claim nobody checks, and the name is cleaned like every name and held to `deviceNameBytes`.",
+      "properties": {
+        "engineId": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "engineId",
+        "name"
+      ],
+      "additionalProperties": true
+    },
+    "MoveFileList": {
+      "type": "object",
+      "description": "File names a move lists: at most `moveListedFiles` of them, each cut to `moveListedNameBytes`, and how many there are in all (the client says \"and {n} more\").",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "names",
+        "count"
+      ],
+      "additionalProperties": true
+    },
+    "MoveLeftBehind": {
+      "type": "object",
+      "description": "What a move leaves on the source (contract 26, section 5.4): ignored files (counted), untracked files over `moveFileBytes`, and files named like secrets (`x-moveSecretNames`).",
+      "properties": {
+        "ignored": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "large": {
+          "$ref": "#/$defs/MoveFileList"
+        },
+        "secret": {
+          "$ref": "#/$defs/MoveFileList"
+        }
+      },
+      "required": [
+        "ignored",
+        "large",
+        "secret"
+      ],
+      "additionalProperties": true
+    },
+    "MoveFinding": {
+      "type": "object",
+      "description": "One refusal that `move.check` or `move.target.check` found.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/MoveRefusal"
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "What fills `{operation}`, `{folder}` or `{name}` in the words of the reason, whichever it has."
+        },
+        "size": {
+          "$ref": "#/$defs/Decimal",
+          "description": "What fills `{size}`, in bytes."
+        },
+        "limit": {
+          "$ref": "#/$defs/Decimal",
+          "description": "What fills `{limit}`, in bytes."
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "MoveWarning": {
+      "type": "object",
+      "description": "One thing a move says without refusing.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MoveWarningKind"
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "What fills `{mode}` or `{branch}`, whichever the warning has."
+        },
+        "original": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "What fills `{original}`: the branch the source was on, for `branch_in_use`."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": true
+    },
+    "MoveSummary": {
+      "type": "object",
+      "description": "The facts the sheet shows before a move (contract 26, section 10.2).",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "head": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "The commit the branch is at."
+        },
+        "repoKey": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "What the engine computes from the `origin` remote (contract 26, section 2). A hint."
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "The `origin` remote without credentials; absent when there is none."
+        },
+        "subfolder": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "The pane's folder inside the repository, relative to its root; absent at the root."
+        },
+        "changedFiles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "newFiles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "leftBehind": {
+          "$ref": "#/$defs/MoveLeftBehind"
+        },
+        "estimatedBytes": {
+          "$ref": "#/$defs/Decimal",
+          "description": "The size the engine estimates from the folder."
+        },
+        "harness": {
+          "$ref": "#/$defs/Id"
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "effort": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "mode": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "turnRunning": {
+          "type": "boolean"
+        },
+        "nativeLikely": {
+          "type": "boolean",
+          "description": "Whether the harness's own session is likely to move; `package` otherwise."
+        }
+      },
+      "required": [
+        "branch",
+        "head",
+        "repoKey",
+        "changedFiles",
+        "newFiles",
+        "leftBehind",
+        "estimatedBytes",
+        "harness",
+        "turnRunning",
+        "nativeLikely"
+      ],
+      "additionalProperties": true
+    },
+    "MoveWorkspace": {
+      "type": "object",
+      "description": "A workspace of the target that could receive a move.",
+      "properties": {
+        "workspaceId": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "The folder as the target's engine shows it."
+        },
+        "trust": {
+          "$ref": "#/$defs/ProjectTrust"
+        },
+        "harness": {
+          "$ref": "#/$defs/HarnessSetupState",
+          "description": "The state of the move's harness on this machine."
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "The workspace's `origin` remote, for one over another origin."
+        }
+      },
+      "required": [
+        "workspaceId",
+        "name",
+        "folder",
+        "trust",
+        "harness"
+      ],
+      "additionalProperties": true
+    },
+    "MoveArtifact": {
+      "type": "object",
+      "description": "One artifact of a move, in the manifest: its size, its hash and the hash of each part.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MoveArtifactKind"
+        },
+        "bytes": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "sha256": {
+          "$ref": "#/$defs/MoveHash"
+        },
+        "parts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "partHashes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveHash"
+          },
+          "description": "The SHA-256 of each part, in order."
+        }
+      },
+      "required": [
+        "kind",
+        "bytes",
+        "sha256",
+        "parts",
+        "partHashes"
+      ],
+      "additionalProperties": true
+    },
+    "MovePaneSpec": {
+      "type": "object",
+      "description": "The pane as the source had it, in the manifest. The target recomputes the kind of a mode from its own harness and never reads it from here.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "harness": {
+          "$ref": "#/$defs/Id"
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "effort": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "mode": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "name",
+        "harness"
+      ],
+      "additionalProperties": true
+    },
+    "MoveManifest": {
+      "type": "object",
+      "description": "What the source says of a move (contract 26, section 9.2). The target treats it as what a stranger wrote: it checks every size, count and hash against the parts, recomputes whatever it can, and never lets it choose a path, a mode, a trust answer or whether anything runs.",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "repoKey": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "branch": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "head": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "subfolder": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveArtifact"
+          }
+        },
+        "pane": {
+          "$ref": "#/$defs/MovePaneSpec"
+        },
+        "harnessVersion": {
+          "type": "string"
+        },
+        "harnessFingerprint": {
+          "type": "string"
+        },
+        "leftBehind": {
+          "$ref": "#/$defs/MoveLeftBehind"
+        },
+        "sourceName": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "The source machine's name, held to `deviceNameBytes`."
+        },
+        "at": {
+          "type": "string",
+          "description": "When the source made the manifest, by its own clock. Nothing is ordered by it."
+        }
+      },
+      "required": [
+        "moveId",
+        "repoKey",
+        "origin",
+        "branch",
+        "head",
+        "artifacts",
+        "pane",
+        "leftBehind",
+        "sourceName",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "MoveMissing": {
+      "type": "object",
+      "description": "The parts of one artifact the target does not hold yet.",
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/MoveArtifactKind"
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        }
+      },
+      "required": [
+        "artifact",
+        "indexes"
+      ],
+      "additionalProperties": true
+    },
+    "MovePart": {
+      "type": "object",
+      "description": "One part of an artifact, read from the source (at most `movePartBytes`).",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "bytes": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "sha256": {
+          "$ref": "#/$defs/MoveHash"
+        },
+        "data": {
+          "$ref": "#/$defs/AttachmentRef",
+          "description": "The part's bytes, as the attachment of the response."
+        }
+      },
+      "required": [
+        "index",
+        "bytes",
+        "sha256",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "MoveInfo": {
+      "type": "object",
+      "description": "A move this engine holds, in `move.status` and in the `moves` section of the snapshot.",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "side": {
+          "$ref": "#/$defs/MoveSide"
+        },
+        "state": {
+          "$ref": "#/$defs/MoveState"
+        },
+        "paneId": {
+          "$ref": "#/$defs/Id",
+          "description": "This engine's pane."
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/Id"
+        },
+        "peer": {
+          "$ref": "#/$defs/MovePeer"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "A value of `MoveRefusal`, or `forced` or `expired`."
+        },
+        "commitSeq": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "branch": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "continuation": {
+          "$ref": "#/$defs/MoveContinuation"
+        }
+      },
+      "required": [
+        "moveId",
+        "side",
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "PaneMove": {
+      "type": "object",
+      "description": "The move a pane is part of while it is open or finished: how a client that was not there draws the fenced pane, the record and the arrival.",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "$ref": "#/$defs/MoveState"
+        },
+        "peer": {
+          "$ref": "#/$defs/MovePeer"
+        }
+      },
+      "required": [
+        "moveId",
+        "state",
+        "peer"
+      ],
+      "additionalProperties": true
+    },
+    "MoveCheckParams": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId"
+      ],
+      "additionalProperties": true
+    },
+    "MoveCheckResult": {
+      "type": "object",
+      "properties": {
+        "movable": {
+          "type": "boolean"
+        },
+        "refusals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveFinding"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveWarning"
+          }
+        },
+        "summary": {
+          "$ref": "#/$defs/MoveSummary"
+        }
+      },
+      "required": [
+        "movable",
+        "refusals",
+        "warnings"
+      ],
+      "additionalProperties": true
+    },
+    "MoveTargetCheckParams": {
+      "type": "object",
+      "properties": {
+        "repoKey": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "harness": {
+          "$ref": "#/$defs/Id"
+        },
+        "estimatedBytes": {
+          "$ref": "#/$defs/Decimal"
+        }
+      },
+      "required": [
+        "repoKey",
+        "origin",
+        "harness",
+        "estimatedBytes"
+      ],
+      "additionalProperties": true
+    },
+    "MoveTargetCheckResult": {
+      "type": "object",
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        },
+        "refusals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveFinding"
+          }
+        },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveWorkspace"
+          },
+          "description": "The open workspaces with the same `repoKey`."
+        },
+        "otherOrigins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveWorkspace"
+          },
+          "description": "The other workspaces over a git repository, with their origins."
+        }
+      },
+      "required": [
+        "ready",
+        "refusals",
+        "workspaces",
+        "otherOrigins"
+      ],
+      "additionalProperties": true
+    },
+    "MovePrepareParams": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "peer": {
+          "$ref": "#/$defs/MovePeer"
+        },
+        "stopTurn": {
+          "type": "boolean"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "moveId",
+        "peer",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MovePrepareResult": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "$ref": "#/$defs/MoveState"
+        }
+      },
+      "required": [
+        "moveId",
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "MovePartGetParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifact": {
+          "$ref": "#/$defs/MoveArtifactKind"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "moveId",
+        "artifact",
+        "index"
+      ],
+      "additionalProperties": true
+    },
+    "MoveReceiveParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "manifest": {
+          "$ref": "#/$defs/MoveManifest"
+        },
+        "peer": {
+          "$ref": "#/$defs/MovePeer"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/Id"
+        },
+        "confirmSameRepository": {
+          "type": "boolean"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "moveId",
+        "manifest",
+        "peer",
+        "workspaceId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MoveReceiveResult": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/MoveState"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveMissing"
+          }
+        }
+      },
+      "required": [
+        "state",
+        "missing"
+      ],
+      "additionalProperties": true
+    },
+    "MovePartPutParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifact": {
+          "$ref": "#/$defs/MoveArtifactKind"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "sha256": {
+          "$ref": "#/$defs/MoveHash"
+        },
+        "data": {
+          "$ref": "#/$defs/AttachmentRef",
+          "description": "The part's bytes, sent as attachment frames before the request."
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "moveId",
+        "artifact",
+        "index",
+        "sha256",
+        "data",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MovePartPutResult": {
+      "type": "object",
+      "properties": {
+        "received": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "How many parts of every artifact the target holds now."
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveMissing"
+          }
+        }
+      },
+      "required": [
+        "received",
+        "missing"
+      ],
+      "additionalProperties": true
+    },
+    "MoveMaterializeParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "trustWorktree": {
+          "type": "boolean"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "moveId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MoveStateResult": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/MoveState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "MoveCommitParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "moveId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MoveStartParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "commitSeq": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "continue": {
+          "type": "boolean"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "moveId",
+        "commitSeq",
+        "continue",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MoveCancelParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "targetCancelled": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "moveId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MoveWorktreeCleanParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "moveId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MoveWorktreeCleanResult": {
+      "type": "object",
+      "properties": {
+        "cleaned": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "cleaned"
+      ],
+      "additionalProperties": true
+    },
+    "MoveStatusParams": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    },
+    "MoveStatusResult": {
+      "type": "object",
+      "properties": {
+        "moves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveInfo"
+          }
+        }
+      },
+      "required": [
+        "moves"
+      ],
+      "additionalProperties": true
+    },
+    "MoveUpdatedEvent": {
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "at": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "side": {
+          "$ref": "#/$defs/MoveSide"
+        },
+        "state": {
+          "$ref": "#/$defs/MoveState"
+        },
+        "paneId": {
+          "$ref": "#/$defs/Id",
+          "description": "This engine's pane."
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/Id"
+        },
+        "peer": {
+          "$ref": "#/$defs/MovePeer",
+          "description": "The other machine, as the carrier said it; a claim."
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "A value of `MoveRefusal`, or `forced` or `expired`."
+        },
+        "manifest": {
+          "$ref": "#/$defs/MoveManifest",
+          "description": "On `prepared`."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MoveWarning"
+          }
+        },
+        "continuation": {
+          "$ref": "#/$defs/MoveContinuation"
+        },
+        "commitSeq": {
+          "$ref": "#/$defs/Decimal",
+          "description": "On `committed`."
+        },
+        "branch": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "On `arrived`: the branch the arrival is on."
+        }
+      },
+      "required": [
+        "eventId",
+        "at",
+        "moveId",
+        "side",
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "MoveProgressEvent": {
+      "type": "object",
+      "properties": {
+        "moveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "phase": {
+          "$ref": "#/$defs/MovePhase"
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Bytes done."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Bytes in all."
+        }
+      },
+      "required": [
+        "moveId",
+        "phase",
+        "done",
+        "total"
+      ],
+      "additionalProperties": true
     }
   },
   "x-protocolVersion": {
@@ -14431,10 +15559,17 @@
     "HarnessSetupState",
     "LspState",
     "MachineSystem",
+    "MoveArtifactKind",
+    "MoveContinuation",
+    "MovePhase",
+    "MoveRefusal",
+    "MoveState",
+    "MoveWarningKind",
     "PermissionOptionKind",
     "PermissionRequestKind",
     "PromptStatus",
     "ReadinessSystem",
+    "SnapshotSection",
     "SubagentStatus",
     "TaskReviewState",
     "ToolStatus",
@@ -14460,6 +15595,7 @@
     "hunkId",
     "idempotencyKey",
     "lineId",
+    "moveId",
     "operationKey",
     "optionId",
     "paneIds",
@@ -15981,6 +17117,114 @@
       },
       "mutation": false
     },
+    "move.check": {
+      "params": {
+        "$ref": "#/$defs/MoveCheckParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveCheckResult"
+      },
+      "mutation": false
+    },
+    "move.target.check": {
+      "params": {
+        "$ref": "#/$defs/MoveTargetCheckParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveTargetCheckResult"
+      },
+      "mutation": false
+    },
+    "move.prepare": {
+      "params": {
+        "$ref": "#/$defs/MovePrepareParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MovePrepareResult"
+      },
+      "mutation": true
+    },
+    "move.part.get": {
+      "params": {
+        "$ref": "#/$defs/MovePartGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MovePart"
+      },
+      "mutation": false
+    },
+    "move.receive": {
+      "params": {
+        "$ref": "#/$defs/MoveReceiveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveReceiveResult"
+      },
+      "mutation": true
+    },
+    "move.part.put": {
+      "params": {
+        "$ref": "#/$defs/MovePartPutParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MovePartPutResult"
+      },
+      "mutation": true
+    },
+    "move.materialize": {
+      "params": {
+        "$ref": "#/$defs/MoveMaterializeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveStateResult"
+      },
+      "mutation": true
+    },
+    "move.commit": {
+      "params": {
+        "$ref": "#/$defs/MoveCommitParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveStateResult"
+      },
+      "mutation": true
+    },
+    "move.start": {
+      "params": {
+        "$ref": "#/$defs/MoveStartParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveStateResult"
+      },
+      "mutation": true
+    },
+    "move.cancel": {
+      "params": {
+        "$ref": "#/$defs/MoveCancelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveStateResult"
+      },
+      "mutation": true
+    },
+    "move.worktree.clean": {
+      "params": {
+        "$ref": "#/$defs/MoveWorktreeCleanParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveWorktreeCleanResult"
+      },
+      "mutation": true
+    },
+    "move.status": {
+      "params": {
+        "$ref": "#/$defs/MoveStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MoveStatusResult"
+      },
+      "mutation": false
+    },
     "avatar.frames.generate": {
       "params": {
         "$ref": "#/$defs/AvatarFramesGenerateParams"
@@ -16477,6 +17721,18 @@
         "$ref": "#/$defs/AvatarModelsProgressEvent"
       },
       "durable": false
+    },
+    "move.updated": {
+      "params": {
+        "$ref": "#/$defs/MoveUpdatedEvent"
+      },
+      "durable": true
+    },
+    "move.progress": {
+      "params": {
+        "$ref": "#/$defs/MoveProgressEvent"
+      },
+      "durable": false
     }
   },
   "x-framing": {
@@ -16556,7 +17812,21 @@
     "taskExternalRetryDelaySec": "How long the engine waits after a task is blocked as `external_error` before it prompts the executor to retry.",
     "taskFeedbackDeliveries": "How many times the engine sends CI or review feedback to the owning pane of one task; after that it sends no more and the agent checks the checks itself.",
     "attentionMessageBytes": "The longest message (in bytes) of an attention item, which the person reads in the inbox of a workspace; the store refuses a longer one.",
-    "chiefOpenPanesCeiling": "The number of open panes a workspace holds at or above which `agent.pane.open` is refused: a chief fills a workspace no further. A person's `pane.create` has no such limit."
+    "chiefOpenPanesCeiling": "The number of open panes a workspace holds at or above which `agent.pane.open` is refused: a chief fills a workspace no further. A person's `pane.create` has no such limit.",
+    "moveBytes": "All the artifacts of one move together (in bytes).",
+    "moveGitBytes": "The git artifact of a move: the commits origin does not have, and the carried work (in bytes).",
+    "moveNativeBytes": "The harness's own session files in a move (in bytes). Over it, the move continues with the package.",
+    "moveTranscriptBytes": "The transcript artifact of a move: messages, queue and draft (in bytes). The oldest messages are left out first.",
+    "movePartBytes": "One part of a move's artifact (in bytes): it is sent as the attachment of a response and must finish within `requestTimeoutMs`.",
+    "moveParts": "The parts of one artifact of a move.",
+    "moveFileBytes": "An untracked file over this size (in bytes) stays on the source and is listed.",
+    "moveListedFiles": "The file names a manifest, a refusal or the sheet lists; the rest is counted.",
+    "moveListedNameBytes": "The longest file name (in bytes) a move lists; a longer one is cut.",
+    "moveActive": "The moves an engine has open at once, counting both ends.",
+    "moveIdleHours": "How long a `receiving` or `received` move waits for a request before the engine cancels it.",
+    "moveStageDays": "How long an `arrived` move waits to be started before the engine cancels it.",
+    "moveLeaseSec": "How long after the commit a source refuses a forced release, by its own clock.",
+    "moveKeepDays": "How long the references of a move stay in the source's repository."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -16699,7 +17969,21 @@
     "taskExternalRetryDelaySec": 30,
     "taskFeedbackDeliveries": 3,
     "attentionMessageBytes": 1024,
-    "chiefOpenPanesCeiling": 16
+    "chiefOpenPanesCeiling": 16,
+    "moveBytes": 100663296,
+    "moveGitBytes": 67108864,
+    "moveNativeBytes": 25165824,
+    "moveTranscriptBytes": 8388608,
+    "movePartBytes": 1048576,
+    "moveParts": 96,
+    "moveFileBytes": 8388608,
+    "moveListedFiles": 200,
+    "moveListedNameBytes": 256,
+    "moveActive": 2,
+    "moveIdleHours": 24,
+    "moveStageDays": 7,
+    "moveLeaseSec": 300,
+    "moveKeepDays": 30
   },
   "x-settings": {
     "terminal.defaultCols": {
@@ -16787,6 +18071,24 @@
       "picture_size"
     ]
   },
+  "x-moveSecretNames": [
+    ".env",
+    ".env.*",
+    ".envrc",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    "id_*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*.tfvars",
+    "credentials*",
+    "*.token"
+  ],
   "x-errorCodes": {
     "not_found": -32000,
     "invalid_params": -32001,
@@ -16837,7 +18139,8 @@
     "ink_limit_exceeded": -32046,
     "ink_recognition_failed": -32047,
     "pairing_code_invalid": -32048,
-    "too_many_open_files": -32049
+    "too_many_open_files": -32049,
+    "move_refused": -32050
   },
   "x-clientPolicy": {
     "timeouts": {
@@ -17038,6 +18341,15 @@
       "bridgeGreeting": "soyeht-connect 1",
       "bridgeCommand": "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'"
     },
+    "permission": {
+      "fullAccessKind": "full_access"
+    },
+    "move": {
+      "partsInFlight": 2,
+      "partRetries": 3,
+      "progressMs": 250,
+      "forceReleaseAfterMs": 120000
+    },
     "texts": {
       "harnessSwitchTitle": "Switch agent",
       "harnessSwitchHandover": "This starts a new agent session. Recent messages and pending prompts are handed over as historical data.",
@@ -17105,6 +18417,30 @@
       "projectTrustRestrict": "Keep restricted",
       "projectTrustRestrictedNote": "This folder is restricted: language servers run with code execution off, or do not start.",
       "projectTrustFailed": "Soyeht could not save this choice.",
+      "projectTrustStateTrusted": "Trusted",
+      "projectTrustStateRestricted": "Restricted",
+      "projectTrustTrustedNote": "This folder is trusted: language servers may run its build files.",
+      "projectTrustChipHelp": "Click to review whether this folder is trusted.",
+      "permissionChipHelp": "Permission mode: how much the agent may do without asking. Click to change it.",
+      "permissionFullAccessNote": "Full access: the agent runs every action without asking.",
+      "privacyTitle": "Privacy",
+      "privacyNoTelemetry": "Soyeht sends no telemetry. It has no account, no analytics and no advertising.",
+      "privacyLocal": "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too.",
+      "privacyListening": "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet.",
+      "privacyNetworkHeading": "What uses the network",
+      "privacyNetworkUpdates": "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences.",
+      "privacyNetworkModels": "Models: voice, dictation and avatar face models are downloaded only after you ask for them, with an Install button or, for the face models, soyeht avatar models install.",
+      "privacyNetworkUsage": "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead.",
+      "privacyNetworkAdapters": "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button.",
+      "privacyNetworkSpeech": "Apple speech: on the Mac, iPhone and iPad, dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers.",
+      "privacyNetworkSpeechDesktop": "Voice: on Windows and Linux, what you say is turned into words on this computer by the Whisper model you installed, or by a cloud provider you add yourself. Dictation is not available there.",
+      "privacyNetworkAgents": "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it.",
+      "privacyNetworkProviders": "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in.",
+      "privacyNetworkWeb": "Web panes load the pages you open.",
+      "privacyCrashes": "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue.",
+      "privacyLicence": "Soyeht is open source under the Apache License 2.0.",
+      "privacyPlatforms": "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht.",
+      "privacyPolicyPointer": "The full policy is PRIVACY.md in github.com/soyeht/soyeht.",
       "updateSoyeht": "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one.",
       "pairingCodeTitle": "Type this code on your computer",
       "pairingCodeInstruction": "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:",
@@ -17139,7 +18475,68 @@
       "deviceKindPhone": "phone",
       "deviceKindTablet": "tablet",
       "deviceKindComputer": "computer",
-      "pairingFullControl": "This device will be able to do everything you can do at this computer."
+      "pairingFullControl": "This device will be able to do everything you can do at this computer.",
+      "moveTitle": "Move this session",
+      "moveSheetMachine": "Computer",
+      "moveSheetProject": "Project on {machine}",
+      "moveDataNotice": "The conversation and the changed files go to {machine}, over the connection you already use to reach it.",
+      "moveContinueAfter": "After the move",
+      "moveContinue": "Continue the work",
+      "moveWait": "Wait for me",
+      "moveStopTurn": "Stop the turn and move",
+      "moveButton": "Move",
+      "moveProgressStopping": "Stopping the agent",
+      "moveProgressPacking": "Packing the work",
+      "moveProgressSending": "Sending {done} of {total}",
+      "moveProgressUnpacking": "Setting it up on {machine}",
+      "moveProgressStarting": "Starting the agent",
+      "moveDone": "Moved to {machine}.",
+      "moveRecord": "Moved to {machine}, {time}",
+      "moveOpenThere": "Open there",
+      "moveBringBack": "Bring it back",
+      "moveArrived": "Moved here from {machine}, {time}",
+      "moveUnfinished": "A move to {machine} didn't finish.",
+      "moveFinish": "Finish",
+      "moveCancelMove": "Cancel the move",
+      "moveCancelled": "The move was cancelled.",
+      "moveNothingLost": "Nothing was lost: the session is still here.",
+      "moveDifferentOrigin": "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.",
+      "moveSameProject": "This is the same project",
+      "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
+      "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
+      "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
+      "moveRefusalBaseMissing": "{machine} can't get the commits this branch is built on. Push the branch from this computer, then move.",
+      "moveRefusalHarnessNotInstalled": "{harness} isn't installed on {machine}. Set it up there, then move.",
+      "moveRefusalHarnessNeedsLogin": "{harness} isn't signed in on {machine}. Sign in there. Logins never travel with a session.",
+      "moveRefusalFolderNotTrusted": "You haven't trusted this folder on {machine} yet. Trust it there, then move.",
+      "moveRefusalNoSpace": "{machine} doesn't have room for this move.",
+      "moveRefusalUnsafePath": "A file in this move can't exist on {machine} ({name}): it would be written outside the project, or its name collides with another or is not allowed there. Nothing was changed.",
+      "moveRefusalTooManyMoves": "{machine} is busy with other moves. Wait for one to finish.",
+      "moveRefusalNotAnAgentPane": "In a terminal, the conversation belongs to the program that runs there.",
+      "moveRefusalNoRepository": "This agent isn't working in a git project, so there is no branch to move.",
+      "moveRefusalDetachedHead": "This project isn't on a branch. Check out a branch, then move.",
+      "moveRefusalNoCommits": "This project has no commits yet, so there is no branch to move.",
+      "moveRefusalGitBusy": "A {operation} is in progress here. Finish or abort it, then move.",
+      "moveRefusalConflicts": "Some files have unresolved conflicts. Resolve them, then move.",
+      "moveRefusalNestedRepository": "{folder} is a separate git project inside this one. Soyeht can't move its files.",
+      "moveRefusalSubmoduleUnpushed": "The submodule {name} has work that isn't pushed. Push it, then move.",
+      "moveRefusalLfsUnpushed": "Some large files managed by Git LFS aren't pushed. Push them, then move.",
+      "moveRefusalTooLarge": "This move is {size}, and a move carries up to {limit}. Push the branch and move again, or commit less.",
+      "moveRefusalTurnRunning": "The agent is working. Stop its turn and move, or wait until it finishes.",
+      "moveRefusalOwnsTask": "This agent owns a task on the board. Release the task first.",
+      "moveRefusalHasHelpers": "This agent has helpers running. Let them finish or stop them first.",
+      "moveRefusalChangedSincePrepare": "Files changed while the session was moving, so it stayed here. Try again.",
+      "moveRefusalAlreadyMoving": "This session is already being moved.",
+      "moveRefusalAlreadyMoved": "This session already moved to {machine}.",
+      "moveRefusalLeaseRunning": "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.",
+      "moveRefusalOther": "This session can't be moved right now.",
+      "moveWarningFolderShared": "Another pane works in this folder. Its changes after the move starts do not travel.",
+      "moveWarningModelNotOffered": "{machine} doesn't offer the model this session used, so the agent uses its own default.",
+      "moveWarningEffortNotOffered": "{machine} doesn't offer the effort this session used, so the agent uses its own default.",
+      "moveWarningModeNotCarried": "Permissions are back to {mode} on this computer. Change them here if you want more.",
+      "moveWarningWorktreeUntrusted": "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.",
+      "moveWarningBranchInUse": "Arrived on the branch {branch} because {original} is in use here.",
+      "moveWarningLfsPointers": "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
     },
     "inlineImageTypes": [
       "image/png",
@@ -17189,13 +18586,15 @@
       "claude": "Claude",
       "codex": "Codex",
       "cursor": "Cursor",
-      "opencode": "OpenCode"
+      "opencode": "OpenCode",
+      "antigravity": "Antigravity"
     },
     "usageHarnesses": {
       "claude": "claude",
       "codex": "codex",
       "cursor": "cursor",
-      "opencode": "opencode"
+      "opencode": "opencode",
+      "antigravity": "antigravity"
     },
     "configRoles": {
       "model": {
@@ -17381,6 +18780,15 @@
           "debian": "curl -fsSL https://opencode.ai/install | bash",
           "fedora": "curl -fsSL https://opencode.ai/install | bash",
           "windows": "npm install -g opencode-ai"
+        }
+      },
+      {
+        "id": "registry.antigravity-acp",
+        "hints": {
+          "macos": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "debian": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "fedora": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "windows": "irm https://antigravity.google/cli/install.ps1 | iex"
         }
       }
     ],

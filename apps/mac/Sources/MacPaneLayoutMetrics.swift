@@ -108,6 +108,7 @@ import SoyehtProtocol
           ).characterWidth),
       statusWidth: statusWordWidth,
       actionWidth: PaneLayoutContentMetrics.genericPaneHeaderActionWidth,
+      modeWidth: PaneLayoutContentMetrics.genericPaneHeaderModeChipWidth,
       optionalSummaryWidth: ceil(
         PaneLayoutContentMetrics.genericPaneHeaderFolderCharacters
           * metric(

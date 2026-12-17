@@ -185,7 +185,7 @@ private struct AppRailButton: View {
           // the other); every other item is flat.
           if selected && raised {
             Color.clear.neoRaised(
-              radius: MacTheme.Radius.control,
+              radius: MacTheme.Radius.compact,
               elevation: MacTheme.Elevation(AppRailScrollMetrics.activeElevation))
           }
         }

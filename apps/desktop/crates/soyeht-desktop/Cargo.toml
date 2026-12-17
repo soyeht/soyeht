@@ -55,6 +55,13 @@ raw-window-handle = "0.6"
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 notify-rust.workspace = true
 
+# GPUI's test platform: the layout tests and the layout audit lay the views out headless, in
+# GPUI's test window and with the system's own text system (`gpui_platform::current_platform`),
+# with no display (`views::layout_tests`, `layout_audit`), and the keyboard order of the fields of
+# a form is proved in a real window.
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
 

@@ -20,14 +20,35 @@ private final class MemoryThemePreferenceStore: ThemePreferenceStore {
 
 @Test
 @MainActor
-func themeStoreSeedsMilkAndRejectsUnknownPersistence() {
+func themeStoreSeedsTheDefaultAndRejectsUnknownPersistence() {
   let empty = SoyehtThemeStore(preferences: MemoryThemePreferenceStore())
   let invalid = SoyehtThemeStore(
     preferences: MemoryThemePreferenceStore(
       values: [SoyehtThemeStore.activeThemeKey: "unknown-theme"]))
 
-  #expect(empty.activeTheme == .neoMilk)
-  #expect(invalid.activeTheme == .neoMilk)
+  #expect(empty.activeTheme == .neoSunriseGold)
+  #expect(empty.activeTheme == .seededDefault)
+  #expect(invalid.activeTheme == .seededDefault)
+}
+
+@Test
+@MainActor
+func aThemeAPersonAlreadyChoseSurvivesTheChangeOfTheDefault() {
+  for theme in TerminalColorTheme.allCases {
+    let preferences = MemoryThemePreferenceStore(
+      values: [SoyehtThemeStore.activeThemeKey: theme.rawValue])
+    #expect(SoyehtThemeStore(preferences: preferences).activeTheme == theme)
+  }
+  let milk = MemoryThemePreferenceStore(values: [SoyehtThemeStore.activeThemeKey: "neoMilk"])
+  #expect(SoyehtThemeStore(preferences: milk).activeTheme == .neoMilk)
+}
+
+@Test
+@MainActor
+func seedingTheDefaultWritesNothing() {
+  let preferences = MemoryThemePreferenceStore()
+  _ = SoyehtThemeStore(preferences: preferences)
+  #expect(preferences.string(forKey: SoyehtThemeStore.activeThemeKey) == nil)
 }
 
 @Test

@@ -86,7 +86,7 @@ fn a_connection_the_set_holds_is_closed_and_waits_for_the_person() {
     let (engine, inbox) = Engine::start_gated(path, Autostart::Off, None, Some(gate));
     let _remote = accept_connected(&listener, &inbox);
 
-    engine.hold(Held::SameEngine);
+    engine.holder().hold(Held::SameEngine);
     wait_for(&inbox, |event| {
         matches!(event, Event::Held(Held::SameEngine))
     });

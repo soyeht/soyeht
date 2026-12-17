@@ -80,7 +80,11 @@ fn the_queue_counts_and_describes_what_waits() {
             text(&case, "summary"),
             "{name}"
         );
-        assert!(QueuePresentation::shown(&items, paused), "{name}");
+        assert_eq!(
+            QueuePresentation::shown(&items),
+            case["shown"].as_bool().unwrap(),
+            "{name}"
+        );
         let rows: Vec<Value> = queue
             .rows
             .iter()
@@ -92,7 +96,7 @@ fn the_queue_counts_and_describes_what_waits() {
             .collect();
         assert_eq!(Value::Array(rows), case["rows"], "{name}");
     }
-    assert!(!QueuePresentation::shown(&[], false));
+    assert!(!QueuePresentation::shown(&[]));
     let words = labels("queueLabels");
     assert_eq!(words["resume"], super::queue::RESUME);
     assert_eq!(words["remove"], super::queue::REMOVE);

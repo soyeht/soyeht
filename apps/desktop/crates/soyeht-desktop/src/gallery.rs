@@ -1,9 +1,10 @@
-//! The neumorphic gallery: every raised and inset surface of the window chrome on one canvas,
-//! at fixed positions, for comparing the desktop client with the Mac client pixel by pixel
-//! (`examples/neo_gallery.rs`). It draws no text, so a difference is always a surface.
+//! The surface gallery: every raised and inset surface of the window chrome and the flat floating
+//! surfaces (a menu and a sheet) on one canvas, at fixed positions, for comparing the desktop
+//! client with the Mac client pixel by pixel (`examples/neo_gallery.rs`). It draws no text, so a
+//! difference is always a surface.
 
 use crate::{
-    neo,
+    neo::{self, Float},
     theme::{
         Palette, ThemeName,
         desktop::{self, WELL_DEPTH},
@@ -105,8 +106,12 @@ impl Render for Gallery {
                 (500.0, 110.0, 200.0, 130.0),
             ))
             .child(at(
-                neo::raised(palette, radius::CARD, elevation::PANEL),
-                (500.0, 280.0, 200.0, 110.0),
+                neo::floating(palette, Float::Menu, radius::CONTROL),
+                (500.0, 270.0, 100.0, 60.0),
+            ))
+            .child(at(
+                neo::floating(palette, Float::Sheet, radius::PANEL),
+                (620.0, 270.0, 100.0, 120.0),
             ))
             .children(LADDER.iter().enumerate().map(|(index, level)| {
                 at(

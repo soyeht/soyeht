@@ -276,7 +276,7 @@
           "keyForAddress": false
         }
       },
-      "caption": "No face was found in the photo. Choose a photo with one face that looks at the camera.",
+      "caption": "No face was found in the picture. Choose a picture with one face that looks at the camera.",
       "action": "tryAgain",
       "button": "Try again",
       "enabled": true

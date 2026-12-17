@@ -73,7 +73,7 @@ extension AppRailScrollMetrics {
 
 extension AppRailScrollMetrics {
   /// The raised surface of the rail's active item.
-  public static let activeElevation = DesignTokens.Elevation.pill
+  public static let activeElevation = DesignTokens.Elevation.rail
   /// The gap between the rail's children, and the room above and below all of them.
   public static let columnSpacing = Double(DesignTokens.Space.x6)
   public static let verticalPadding = Double(DesignTokens.Space.x12)

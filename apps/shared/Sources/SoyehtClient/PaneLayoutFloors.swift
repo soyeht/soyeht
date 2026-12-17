@@ -79,6 +79,9 @@ public enum PaneLayoutContentMetrics {
   /// The least of a terminal's folder worth drawing in its header, which clips at its head.
   public static let genericPaneHeaderFolderCharacters = 12.0
   public static let genericPaneHeaderActionWidth = Double(DesignTokens.PaneLayout.headerActionWidth)
+  /// The room the header gives an agent pane's permission mode chip.
+  public static let genericPaneHeaderModeChipWidth = Double(
+    DesignTokens.PaneLayout.headerModeChipWidth)
   public static let terminalFontPointSize = Double(DesignTokens.PaneLayout.terminalFontSize)
   public static let terminalStateVerticalInset = Double(
     DesignTokens.PaneLayout.terminalStateVerticalInset)
@@ -99,6 +102,11 @@ public enum PaneLayoutContentMetrics {
   /// layout folds it away and lays the editor out at its compact floor.
   public static let editorProjectPanelWidth = Double(DesignTokens.Editor.projectPanelWidth)
 
+  /// The space between the rows of an agent pane's body: the task row, a banner, the avatar's
+  /// stage and controls, the conversation.
+  public static let agentBodySpacing = Double(DesignTokens.Space.x12)
+  /// The room an agent pane's body keeps on each side of its rows.
+  public static let agentBodyHorizontalInset = Double(DesignTokens.Space.x4)
   public static let agentTaskHeight = Double(DesignTokens.PaneLayout.agentTaskHeight)
   public static let agentBodyTopInset = Double(DesignTokens.PaneLayout.agentBodyTopInset)
   public static let agentControlsFixtureHeight = Double(
