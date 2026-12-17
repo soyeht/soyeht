@@ -19,7 +19,10 @@ pub(crate) fn reason(error: &Error) -> Reason {
         // The saved access cannot check the engine: nothing is tried again until the person pairs.
         Error::Pairing(PairingFailure::PairAgain) => Reason::Revoked,
         Error::Remote(refusal) => match refusal.data.kind {
-            ErrorKind::Unauthorized | ErrorKind::EngineIdentityChanged => Reason::Revoked,
+            ErrorKind::Unauthorized => Reason::Revoked,
+            // Another engine answered at the address: the paired one may be back, so the timer
+            // dials again and only the paired engine's own refusal stops the route.
+            ErrorKind::EngineIdentityChanged => Reason::NotPairedEngine,
             ErrorKind::ProtocolVersionUnsupported => Reason::Version,
             _ => Reason::Ended,
         },

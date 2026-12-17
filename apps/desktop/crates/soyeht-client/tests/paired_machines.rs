@@ -23,8 +23,8 @@ mod session_support;
 mod support;
 use fake_engine::{FakeEngine, wait_for};
 use paired_engine::{
-    DEVICE_ID, Revoke, dead_credential, impostor, paired_engine, paired_engine_asking_for_a_code,
-    paired_engine_that,
+    DEVICE_ID, Revoke, dead_credential, greeting_as, impostor, paired_engine,
+    paired_engine_asking_for_a_code, paired_engine_that,
 };
 use session_support::{Session, local_answers_as, session};
 
@@ -240,6 +240,22 @@ fn an_engine_that_is_not_the_paired_one_is_said_so_and_dialled_again_by_the_time
     assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
     assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
     assert!(Reason::NotPairedEngine.retried_by_timer());
+    session.finish();
+}
+
+#[test]
+fn an_address_that_answers_as_another_engine_is_not_the_paired_one_and_is_dialled_again() {
+    // The address was handed to another engine: it greets with an id the pairing did not name.
+    let mut session = session("paired-reused-address", &[]);
+    let engine = greeting_as("mac", "someone-else");
+    let paired = session.set.add(
+        "mac",
+        Route::Paired {
+            credential: engine.credential,
+        },
+    );
+    assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
+    assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
     session.finish();
 }
 
