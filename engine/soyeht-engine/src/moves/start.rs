@@ -106,6 +106,6 @@ pub(super) fn start(core: &mut Core, connection: &str, params: &Value) -> Result
         result.clone(),
     )?;
     status::forget(core, &row.move_id);
-    stage::discard(core, &row.move_id)?;
+    super::commit::clean(core, &row.move_id, "started")?;
     core.spawn_then_reply(&pane, result)
 }

@@ -96,9 +96,13 @@ impl Pair {
 
 #[test]
 fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start() {
+    eprintln!("STEP pair");
     let mut pair = pair("arrival");
+    eprintln!("STEP carry");
     let manifest = pair.carry("arrive-one");
+    eprintln!("STEP materialize");
     let arrived = pair.materialize("arrive-one", true);
+    eprintln!("STEP arrived");
     let pane = arrived["paneId"].as_str().unwrap().to_owned();
     assert_eq!(arrived["workspaceId"], pair.workspace);
     // The branch is checked out in the target's own clone, so the arrival is on a move branch.

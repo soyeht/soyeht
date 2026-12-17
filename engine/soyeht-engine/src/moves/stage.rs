@@ -150,7 +150,7 @@ pub(super) fn save_engine_row(
         "transition",
         move |tx| {
             moves::save(tx, &saved)?;
-            Ok((json!({}), events))
+            Ok((serde_json::json!({}), events))
         },
     )
     .map_err(errors::storage)?;

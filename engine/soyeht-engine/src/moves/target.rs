@@ -62,18 +62,31 @@ pub(super) struct Wanted {
 /// What this engine says of the harness of the move: its setup, and why it cannot run the agent,
 /// if it cannot. A harness the catalogue does not list is one this machine cannot start.
 pub(super) fn harness_of(core: &Core, probe: &Probe) -> (HarnessSetupState, Option<MoveRefusal>) {
-    let state = probe
-        .harness
-        .as_ref()
+    let state = setup_of(core, probe.harness.as_ref());
+    let refusal = refusal_of(&state);
+    (state, refusal)
+}
+
+fn setup_of(core: &Core, found: Option<&SetupProbe>) -> HarnessSetupState {
+    found
         // ignored: a setup that cannot be read is one this machine cannot start the harness from
         .and_then(|found| core.setup_state_of(found).ok())
-        .unwrap_or(HarnessSetupState::NotInstalled);
-    let refusal = match state {
+        .unwrap_or(HarnessSetupState::NotInstalled)
+}
+
+fn refusal_of(state: &HarnessSetupState) -> Option<MoveRefusal> {
+    match state {
         HarnessSetupState::Ready => None,
         HarnessSetupState::NotInstalled => Some(MoveRefusal::HarnessNotInstalled),
         _ => Some(MoveRefusal::HarnessNeedsLogin),
-    };
-    (state, refusal)
+    }
+}
+
+/// Why the harness cannot run the agent of a move that has arrived, looked at when it starts.
+pub(super) fn harness_refusal(core: &Core, harness: &str) -> Option<MoveRefusal> {
+    // ignored: a harness the catalogue does not list is one this machine cannot start
+    let found = probe_setup(&core.directory, harness).ok();
+    refusal_of(&setup_of(core, found.as_ref()))
 }
 
 /// The moves this engine has open: a committed source no longer counts (section 8.4).

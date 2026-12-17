@@ -169,7 +169,10 @@ pub(super) fn store(
     row.pane_id = Some(pane_id.clone());
     row.branch = Some(landing.plan.name.clone());
     row.updated_unix = core.now_unix();
-    saved.pane.r#move = Some(status::pane_move(&row));
+    saved.pane.r#move = Some(soyeht_protocol::PaneMove {
+        at: status::rfc3339(row.updated_unix),
+        ..status::pane_move(&row)
+    });
     saved.pane.state = PaneState::Idle;
     saved.pane.phrase = format!("Arrived from {}", row.peer.name);
     saved.pane.agent = Some(agent.public(core.now_ms()));
