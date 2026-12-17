@@ -46,17 +46,15 @@ pub(super) fn receive(core: &mut Core, connection: &str, params: &Value) -> Resu
         ));
     }
     let workspace = model::workspace(&core.store, &request.workspace_id)?;
-    if let Some(reason) = target::harness_refusal(core, &request.manifest.pane.harness) {
-        return Err(refused_by_target(reason, "The harness cannot run here"));
-    }
     let candidate = target::candidate_of(core, workspace)?;
     let data = core.directory.clone();
     let (connection, params) = (connection.to_owned(), params.clone());
     let probed = candidate.clone();
+    let harness = request.manifest.pane.harness.clone();
     Ok(Outcome::Offload(Offload::new(
         "Receiving the move timed out",
         DEADLINE,
-        move || target::probe(std::slice::from_ref(&probed), &data),
+        move || target::probe(std::slice::from_ref(&probed), &data, &harness),
         move |core, probe| {
             let probe = probe?;
             begin(core, &connection, &params, request, &candidate, &probe).map(Outcome::Reply)
@@ -83,12 +81,23 @@ fn begin(
             "Too many moves are open",
         ));
     }
+    if let (_, Some(reason)) = target::harness_of(core, probe) {
+        return Err(refused_by_target(reason, "The harness cannot run here"));
+    }
     let same = request.confirm_same_repository.unwrap_or(false);
+    // The room is also what the other open moves still need for their parts and their worktrees.
+    let held: u64 = moves::open(&core.store)
+        .map_err(errors::storage)?
+        .iter()
+        .filter(|row| row.side == MoveSide::Target)
+        .filter_map(|row| row.manifest.as_ref())
+        .map(manifest::total_bytes)
+        .sum();
     target::receive_refusal(
         candidate,
         probe,
         (&request.manifest.repo_key, same),
-        manifest::total_bytes(&request.manifest),
+        manifest::total_bytes(&request.manifest).saturating_add(held),
     )?;
     let now = core.now_unix();
     let row = MoveRow {

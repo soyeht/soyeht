@@ -8,6 +8,7 @@
 
 use super::{check::finding, manifest::MAX_TEXT_BYTES, refused_by_target, repo_key};
 use crate::{
+    agents::catalog::{SetupProbe, probe_setup},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -40,17 +41,24 @@ pub(super) struct Candidate {
 pub(super) struct Probe {
     pub(super) identities: Vec<Option<Identity>>,
     pub(super) available: u64,
+    /// What the look for the move's harness found; `None` when the catalogue does not list it.
+    harness: Option<SetupProbe>,
 }
 
-/// What this engine says of the harness of the move: why it cannot run the agent, if it cannot.
-pub(super) fn harness_refusal(core: &Core, harness: &str) -> Option<MoveRefusal> {
-    match core.harness_setup_state(harness) {
-        Ok(HarnessSetupState::Ready) => None,
-        Ok(HarnessSetupState::NotInstalled) => Some(MoveRefusal::HarnessNotInstalled),
-        Ok(_) => Some(MoveRefusal::HarnessNeedsLogin),
-        // ignored: a harness the catalogue does not list is one this machine cannot start
-        Err(_) => Some(MoveRefusal::HarnessNotInstalled),
-    }
+/// What this engine says of the harness of the move: its setup, and why it cannot run the agent,
+/// if it cannot. A harness the catalogue does not list is one this machine cannot start.
+pub(super) fn harness_of(core: &Core, probe: &Probe) -> (HarnessSetupState, Option<MoveRefusal>) {
+    let state = probe
+        .harness
+        .as_ref()
+        .and_then(|found| core.setup_state_of(found).ok())
+        .unwrap_or(HarnessSetupState::NotInstalled);
+    let refusal = match state {
+        HarnessSetupState::Ready => None,
+        HarnessSetupState::NotInstalled => Some(MoveRefusal::HarnessNotInstalled),
+        _ => Some(MoveRefusal::HarnessNeedsLogin),
+    };
+    (state, refusal)
 }
 
 /// The moves this engine has open: a committed source no longer counts (section 8.4).
@@ -86,7 +94,11 @@ pub(super) fn candidate_of(
 }
 
 /// Reads the repository of every candidate, and the room the data folder has, off the lock.
-pub(super) fn probe(candidates: &[Candidate], data: &std::path::Path) -> Result<Probe> {
+pub(super) fn probe(
+    candidates: &[Candidate],
+    data: &std::path::Path,
+    harness: &str,
+) -> Result<Probe> {
     let available = soyeht_platform::fs::available_space(data).map_err(errors::io)?;
     let rules = super::rules();
     let identities = candidates
@@ -106,9 +118,12 @@ pub(super) fn probe(candidates: &[Candidate], data: &std::path::Path) -> Result<
             },
         )
         .collect();
+    // ignored: a harness the catalogue does not list is one this machine cannot start
+    let harness = probe_setup(data, harness).ok();
     Ok(Probe {
         identities,
         available,
+        harness,
     })
 }
 
@@ -147,21 +162,19 @@ pub(super) fn target_check(core: &Core, params: &serde_json::Value) -> Result<Ou
         .estimated_bytes
         .parse()
         .map_err(|_| errors::invalid("The estimate is a number of bytes"))?;
-    let harness_state = core
-        .harness_setup_state(&request.harness)
-        .unwrap_or(HarnessSetupState::NotInstalled);
-    let harness = harness_refusal(core, &request.harness);
     let busy = active(core)? >= limits::MOVE_ACTIVE;
     let found = candidates(core)?;
     let data = core.directory.clone();
     let listed = found.clone();
+    let harness_name = request.harness.clone();
     Ok(Outcome::Offload(
         Offload::new(
             "Move target check timed out",
             DEADLINE,
-            move || probe(&listed, &data),
-            move |_, probe| {
+            move || probe(&listed, &data, &harness_name),
+            move |core, probe| {
                 let probe = probe?;
+                let (harness_state, harness) = harness_of(core, &probe);
                 let answer = answer(
                     &request,
                     estimated,

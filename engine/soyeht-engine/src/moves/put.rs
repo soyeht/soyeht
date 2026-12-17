@@ -93,9 +93,10 @@ fn check(part: &Part, bytes: &[u8]) -> Result<()> {
         .get(request.index as usize)
         .ok_or_else(|| errors::invalid("The artifact has no such part"))?;
     let size = stage::expected_size(&part.artifact, request.index)?;
+    // `prepare` named the bytes by their hash, so the part is hashed once.
     if request.sha256 != *expected
         || bytes.len() as u64 != size
-        || hex_digest(bytes) != request.sha256
+        || request.data.attachment_id != request.sha256
     {
         return Err(errors::invalid(
             "The part is not the one the manifest names",
@@ -155,7 +156,12 @@ fn settle(
     };
     if row.is_final() || !matches!(row.state, MoveState::Receiving | MoveState::Received) {
         // Cancelled while the part was being written: what it wrote goes too.
-        stage::discard(core, move_id)?;
+        // Each one has a key of its own: a clean that runs already may have passed the part.
+        super::commit::clean(
+            core,
+            move_id,
+            &format!("late-part-{}", uuid::Uuid::new_v4()),
+        )?;
         return Err(errors::not_found("Move not found"));
     }
     let complete = held.missing.is_empty();

@@ -437,6 +437,32 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
     }))
 }
 
+/// What the look for a harness's program finds: the files it reads are not read under the lock.
+pub(crate) struct SetupProbe {
+    entry: registry::RegistryEntry,
+    resolved: bool,
+    installed: (bool, bool),
+}
+
+/// Looks for the program of `harness` in the catalogue of `directory`; a harness the catalogue
+/// does not list is refused.
+pub(crate) fn probe_setup(directory: &std::path::Path, harness: &str) -> Result<SetupProbe> {
+    let entry = registry::listed_entries(directory)?
+        .into_iter()
+        .find(|entry| entry.launch.id == harness)
+        .ok_or_else(|| errors::harness_unavailable("Harness is not one this profile can start"))?;
+    let resolved = registry::resolve_entry(entry.clone()).is_some();
+    let installed = (
+        registry::locally_installed(&entry, false),
+        registry::locally_installed(&entry, true),
+    );
+    Ok(SetupProbe {
+        entry,
+        resolved,
+        installed,
+    })
+}
+
 impl Core {
     /// Refuses a harness an agent pane should not be started on for lack of setup: one the
     /// catalogue does not list, whose program is not found, or whose setup is not `ready`
@@ -458,24 +484,25 @@ impl Core {
 
     /// The `setupState` of `harness.list` for one harness of the catalogue.
     pub(crate) fn harness_setup_state(&self, harness: &str) -> Result<HarnessSetupState> {
-        let entry = registry::listed_entries(&self.directory)?
-            .into_iter()
-            .find(|entry| entry.launch.id == harness)
-            .ok_or_else(|| {
-                errors::harness_unavailable("Harness is not one this profile can start")
-            })?;
-        let resolved = registry::resolve_entry(entry.clone()).is_some();
-        let installed = (
-            registry::locally_installed(&entry, false),
-            registry::locally_installed(&entry, true),
-        );
+        self.setup_state_of(&probe_setup(&self.directory, harness)?)
+    }
+
+    /// The `setupState` of a harness whose program was looked for already (off the lock).
+    pub(crate) fn setup_state_of(&self, probe: &SetupProbe) -> Result<HarnessSetupState> {
         let phase = self
             .agents
             .values()
-            .filter(|agent| agent.state.launch.id == harness)
+            .filter(|agent| agent.state.launch.id == probe.entry.launch.id)
             .max_by_key(|agent| agent.state.last_update_ms)
             .map(|agent| &agent.state.phase);
-        let setup = setup_of(self, &entry, resolved, installed, false, phase)?;
+        let setup = setup_of(
+            self,
+            &probe.entry,
+            probe.resolved,
+            probe.installed,
+            false,
+            phase,
+        )?;
         Ok(setup.state)
     }
 

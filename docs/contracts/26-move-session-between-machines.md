@@ -38,7 +38,8 @@ contract, and back again.
 - The **source** is the machine the pane is on, and the **target** the machine it goes to. Both are
   engines; each is a **machine** of contract 22.
 - The **carrier** is the client that holds a connection to both and runs the move (section 3).
-- A **move** has an id, `moveId`, made by the carrier, and is seen by each engine as the same id.
+- A **move** has an id, `moveId`, made by the carrier (lower-case letters, digits, `-` and `_`, so that
+  it is one folder name on every system), and is seen by each engine as the same id.
 - The **fence** is the state of the source pane from the moment the move starts until it ends: the
   agent is stopped, nothing is sent to it, nothing resumes it.
 - The **arrival** is the pane the target makes: complete but not started.

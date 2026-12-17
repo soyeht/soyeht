@@ -663,3 +663,56 @@ fn what_a_target_holds_survives_a_restart_of_the_engine() {
     );
     assert_eq!(state_of(&mut target, "move-restart")["state"], "received");
 }
+
+#[test]
+fn a_restart_sweeps_the_folder_of_a_move_that_has_ended_and_keeps_an_open_one() {
+    let mut target = target("sweep");
+    let one = a_move(&target, "move-sweep-open");
+    receive(&mut target, &one);
+    put(
+        &mut target,
+        "move-sweep-open",
+        "transcript",
+        0,
+        &one.transcript,
+    );
+    // What a stop between the end of a move and the removal of its folder leaves behind.
+    let stale = target.rig.path.join("moves").join("move-sweep-gone");
+    fs::create_dir_all(&stale).unwrap();
+    fs::write(stale.join("git.bundle"), b"left").unwrap();
+    target.rig.kill_engine();
+    target.rig.start();
+    target.client = target.rig.subscribed_client();
+    eventually("the stale folder is swept", || {
+        (!stale.exists())
+            .then_some(())
+            .ok_or_else(|| "kept".to_owned())
+    });
+    assert!(
+        target
+            .rig
+            .path
+            .join("moves")
+            .join("move-sweep-open")
+            .join("transcript.0.part")
+            .exists()
+    );
+}
+
+#[test]
+fn a_target_move_is_not_released_by_force_and_an_id_is_lower_case() {
+    let mut target = target("force");
+    let one = a_move(&target, "move-force");
+    receive(&mut target, &one);
+    let forced = target.client.request(
+        "move.cancel",
+        json!({"moveId":"move-force","force":true,"idempotencyKey":"cancel-force"}),
+    );
+    assert_eq!(error_of(&forced)["data"]["kind"], "invalid_params");
+    let upper = a_move(&target, "Move-Upper");
+    let params = receive_params(&target, &upper, "receive-upper");
+    assert_eq!(
+        receive_error(&mut target, params)["data"]["kind"],
+        "invalid_params"
+    );
+}

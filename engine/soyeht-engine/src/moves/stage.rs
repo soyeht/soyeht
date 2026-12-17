@@ -11,7 +11,6 @@ use crate::{
     errors::{self, Result},
     model,
 };
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use soyeht_platform::fs::{WriteMode, write_atomic};
 use soyeht_protocol::{
@@ -137,19 +136,6 @@ pub(super) fn save_row(
     Ok(mutation.result)
 }
 
-/// Takes the staging of a move away, off the Core lock.
-pub(super) fn discard(core: &mut Core, move_id: &str) -> Result<()> {
-    let folder = artifacts::directory(&core.directory, move_id);
-    core.spawn_background(
-        format!("move-clean:{move_id}"),
-        move || {
-            artifacts::remove(&folder);
-            Ok(())
-        },
-        |_, done: Result<()>| done,
-    )
-}
-
 /// Ends a target's move: `cancelled` with `reason`, its staging taken away. The worktree and the
 /// pane a later step made are the business of that step.
 pub(super) fn cancel_row(
@@ -164,34 +150,9 @@ pub(super) fn cancel_row(
     let result = model::to_value(&soyeht_protocol::MoveStateResult {
         state: MoveState::Cancelled,
     })?;
-    let event = status::updated(&row, false)?;
-    let saved = row.clone();
-    let stored = result.clone();
-    let events = vec![event];
-    match user {
-        Some((connection, method, params)) => {
-            core.mutate(connection, method, params, move |tx| {
-                moves::save(tx, &saved)?;
-                Ok((stored, events))
-            })?;
-        }
-        None => {
-            let mutation = crate::ports::StorePort::mutate(
-                &mut core.store,
-                "engine-move",
-                &uuid::Uuid::new_v4().to_string(),
-                "transition",
-                move |tx| {
-                    moves::save(tx, &saved)?;
-                    Ok((json!({}), events))
-                },
-            )
-            .map_err(errors::storage)?;
-            core.publish(&mutation.events)?;
-        }
-    }
+    super::prepare::write(core, &row, false, user, result.clone())?;
     status::forget(core, &row.move_id);
-    discard(core, &row.move_id)?;
+    super::commit::clean(core, &row.move_id, "cancelled")?;
     Ok(result)
 }
 
@@ -204,9 +165,6 @@ pub(super) fn cancel(
     params: &serde_json::Value,
     row: MoveRow,
 ) -> Result<serde_json::Value> {
-    if row.side != MoveSide::Target {
-        return Err(errors::not_found("Move not found"));
-    }
     match row.state {
         MoveState::Receiving | MoveState::Received | MoveState::Arrived => cancel_row(
             core,

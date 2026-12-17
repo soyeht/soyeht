@@ -84,6 +84,24 @@ pub(super) fn remove(folder: &Path) {
     }
 }
 
+/// Takes away the folder of every move that is not in `open`: a stop of the engine between the
+/// end of a move and the removal of its folder (or a part written after the end) leaves one.
+pub(super) fn sweep(data: &Path, open: &std::collections::BTreeSet<String>) {
+    let Ok(listing) = std::fs::read_dir(data.join(MOVES_DIRECTORY)) else {
+        // ignored: no folder of moves means nothing to sweep
+        return;
+    };
+    for entry in listing.flatten() {
+        let held = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|id| open.contains(id));
+        if !held {
+            remove(&entry.path());
+        }
+    }
+}
+
 /// The artifact `kind` that the file holds: its size, its hash and the hash of each part.
 pub(super) fn describe(folder: &Path, kind: MoveArtifactKind) -> Result<MoveArtifact> {
     let name = file_name(&kind).ok_or_else(|| errors::internal("Unknown move artifact"))?;

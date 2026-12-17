@@ -218,12 +218,13 @@ pub fn is_object_id(text: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// A move's id becomes part of reference names, so it is held to letters, digits, `-` and `_`.
+/// A move's id becomes part of reference names and of a folder name, so it is held to lower-case
+/// letters, digits, `-` and `_`: two ids that differ by case are two folders on no system.
 pub fn is_move_id(text: &str) -> bool {
     !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        && text.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+        })
 }
 
 /// One entry of `git ls-tree -r -z`: `<mode> <type> <id>\t<path>`.
