@@ -52,6 +52,8 @@ const AVATAR_HOLD: &str = "test-avatar-hold";
 const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 /// Milliseconds the second read of a move's commit waits before it reads the folder.
 const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
+/// Milliseconds the packing of a move waits before it reads the folder.
+const MOVE_PACK_DELAY: &str = "test-move-pack-delay-ms";
 /// Seconds a committed move's lease runs before a forced release is allowed.
 const MOVE_LEASE: &str = "test-move-lease-sec";
 /// Holds the editor's autosaves.
@@ -261,6 +263,11 @@ impl Hooks for FileHooks {
 
     fn move_commit_delay(&self) -> std::time::Duration {
         self.number(MOVE_COMMIT_DELAY)
+            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn move_pack_delay(&self) -> std::time::Duration {
+        self.number(MOVE_PACK_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
     }
 

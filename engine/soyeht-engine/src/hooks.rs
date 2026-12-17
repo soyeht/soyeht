@@ -70,6 +70,12 @@ pub trait Hooks: Send + Sync {
         std::time::Duration::ZERO
     }
 
+    /// How long the packing of a move waits before it reads the folder, so a test can act while a
+    /// move is `preparing` (contract 26, section 8.2). `Duration::ZERO` is the shipped engine's.
+    fn move_pack_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
     /// The seconds a committed move's lease runs before the person may release it by force
     /// (contract 26, section 8.3). A test shortens it so the forced release does not wait five
     /// minutes.

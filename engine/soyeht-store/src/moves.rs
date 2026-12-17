@@ -18,7 +18,6 @@ pub struct MoveRow {
     pub peer: MovePeer,
     pub reason: Option<String>,
     /// The person chose to stop a running turn for this move.
-    pub stop_turn: bool,
     pub branch: Option<String>,
     pub head: Option<String>,
     /// The manifest the source made at `prepared`, as it sent it.
@@ -57,11 +56,11 @@ fn parse<T: DeserializeOwned>(text: String) -> Result<T> {
 }
 
 const COLUMNS: &str = "move_id,side,state,pane_id,workspace_id,peer_engine_id,peer_name,reason,\
-    stop_turn,branch,head,manifest,commit_seq,committed_unix,created_unix,updated_unix";
+    branch,head,manifest,commit_seq,committed_unix,created_unix,updated_unix";
 
 fn read(row: &Row<'_>) -> rusqlite::Result<Result<MoveRow>> {
-    let manifest: Option<String> = row.get(11)?;
-    let commit_seq: Option<i64> = row.get(12)?;
+    let manifest: Option<String> = row.get(10)?;
+    let commit_seq: Option<i64> = row.get(11)?;
     let side: String = row.get(1)?;
     let state: String = row.get(2)?;
     let (move_id, pane_id, workspace_id) = (row.get(0)?, row.get(3)?, row.get(4)?);
@@ -69,13 +68,8 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Result<MoveRow>> {
         engine_id: row.get(5)?,
         name: row.get(6)?,
     };
-    let (reason, stop_turn, branch, head) = (
-        row.get(7)?,
-        row.get::<_, i64>(8)? != 0,
-        row.get(9)?,
-        row.get(10)?,
-    );
-    let (committed_unix, created_unix, updated_unix) = (row.get(13)?, row.get(14)?, row.get(15)?);
+    let (reason, branch, head) = (row.get(7)?, row.get(8)?, row.get(9)?);
+    let (committed_unix, created_unix, updated_unix) = (row.get(12)?, row.get(13)?, row.get(14)?);
     Ok((|| {
         Ok(MoveRow {
             move_id,
@@ -85,7 +79,6 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Result<MoveRow>> {
             workspace_id,
             peer,
             reason,
-            stop_turn,
             branch,
             head,
             manifest: manifest
@@ -120,10 +113,13 @@ pub fn get(store: &Store, move_id: &str) -> Result<Option<MoveRow>> {
 
 /// Every move that is not final, oldest first.
 pub fn open(store: &Store) -> Result<Vec<MoveRow>> {
-    Ok(rows(store, "ORDER BY created_unix,move_id", &[])?
-        .into_iter()
-        .filter(|row| !row.is_final())
-        .collect())
+    // The states are filtered by the database, so a snapshot does not read and parse the manifest
+    // of every move this engine ever made. They are the states `is_final` names.
+    rows(
+        store,
+        "WHERE state NOT IN ('released','cancelled','started') ORDER BY created_unix,move_id",
+        &[],
+    )
 }
 
 /// Writes the move, creating it or replacing what the row held.
@@ -139,7 +135,7 @@ pub fn save(change: &Change<'_>, row: &MoveRow) -> Result<()> {
         .transpose()?;
     change.connection().execute(
         &format!(
-            "INSERT INTO moves({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+            "INSERT INTO moves({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
              ON CONFLICT(move_id) DO UPDATE SET state=excluded.state,pane_id=excluded.pane_id,
                workspace_id=excluded.workspace_id,reason=excluded.reason,branch=excluded.branch,
                head=excluded.head,manifest=excluded.manifest,commit_seq=excluded.commit_seq,
@@ -154,7 +150,6 @@ pub fn save(change: &Change<'_>, row: &MoveRow) -> Result<()> {
             row.peer.engine_id,
             row.peer.name,
             row.reason,
-            row.stop_turn,
             row.branch,
             row.head,
             manifest,

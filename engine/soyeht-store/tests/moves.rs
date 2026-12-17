@@ -19,7 +19,6 @@ fn row(move_id: &str, pane: &str, state: MoveState) -> moves::MoveRow {
             name: "Studio".into(),
         },
         reason: None,
-        stop_turn: false,
         branch: Some("main".into()),
         head: Some("a".repeat(40)),
         manifest: None,

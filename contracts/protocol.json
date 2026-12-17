@@ -14808,7 +14808,7 @@
         "reason": {
           "type": "string",
           "maxLength": 256,
-          "description": "A value of `MoveRefusal`, or `forced` or `expired`."
+          "description": "A value of `MoveRefusal`, or `forced`, `expired`, `cancelled`, `failed` or `commit_failed`."
         },
         "commitSeq": {
           "$ref": "#/$defs/Decimal"
@@ -15312,7 +15312,7 @@
         "reason": {
           "type": "string",
           "maxLength": 256,
-          "description": "A value of `MoveRefusal`, or `forced` or `expired`."
+          "description": "A value of `MoveRefusal`, or `forced`, `expired`, `cancelled`, `failed` or `commit_failed`."
         },
         "manifest": {
           "$ref": "#/$defs/MoveManifest",

@@ -694,7 +694,11 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   that `move.check` or `move.target.check` found is a `MoveFinding`: the reason, and the `subject`,
   `size` and `limit` that fill `{operation}`, `{folder}`, `{name}`, `{size}` and `{limit}` in its
   words. `move.updated` and the `moves` section give `reason` as text: a `MoveRefusal`, or `forced`
-  or `expired`.
+  or `expired`, and from the source engine also `cancelled` (a `move.cancel` of a move that had not
+  committed, or of a committed one after the target cancelled), `failed` (the packing failed for
+  a reason of the engine's own) and `commit_failed` (the second read of a commit failed, so the move
+  is `prepared` again). A refusal found while packing carries only its value: the sizes of a
+  `too_large` are in the `move.check` finding.
 - **A warning** is a `MoveWarning`: a `MoveWarningKind` and the values that fill its words. The
   kinds are `folder_shared` (section 7.2), `model_not_offered` and `effort_not_offered` (6.3),
   `mode_not_carried` (6.3, `subject` is the mode that applies), `worktree_untrusted` (7.1),
