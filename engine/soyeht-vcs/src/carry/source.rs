@@ -53,6 +53,8 @@ pub(super) struct Source {
     pub(super) subfolder: PathBuf,
     pub(super) branch: String,
     pub(super) head: String,
+    /// The URL of the `origin` remote, as the repository has it.
+    pub(super) origin: String,
     pub(super) index: TempIndex,
 }
 
@@ -71,14 +73,17 @@ impl Source {
         if !unmerged.stdout.is_empty() {
             return Err(Refusal::Conflicts.into());
         }
-        if !git.call(["remote", "get-url", "origin"]).succeeds()? {
+        let origin = git.call(["remote", "get-url", "origin"]).run_any()?;
+        if !origin.status.success() {
             return Err(Refusal::NoOrigin.into());
         }
+        let origin = text_of(origin)?.trim().to_owned();
         Ok(Self {
             git,
             subfolder,
             branch,
             head,
+            origin,
             index,
         })
     }
