@@ -15,6 +15,8 @@
 
 pub mod admission;
 pub mod controller;
+#[cfg(test)]
+mod fakes;
 #[cfg(unix)]
 pub mod marker;
 #[cfg(unix)]

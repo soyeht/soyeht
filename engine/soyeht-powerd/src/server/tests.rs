@@ -1,46 +1,10 @@
 use super::*;
-use crate::controller::{Flag, Marker};
+use crate::fakes::{FakeFlag, FakeMarker, World};
 use soyeht_platform::power::{
     Source,
     helper::{Lifted, Reply},
 };
-use std::{
-    io::{self, BufRead},
-    path::PathBuf,
-};
-
-#[derive(Default)]
-struct World {
-    flag: bool,
-    marker: bool,
-}
-
-struct FakeFlag(Arc<Mutex<World>>);
-struct FakeMarker(Arc<Mutex<World>>);
-
-impl Flag for FakeFlag {
-    fn is_on(&mut self) -> io::Result<bool> {
-        Ok(self.0.lock().unwrap().flag)
-    }
-    fn set(&mut self, on: bool) -> io::Result<()> {
-        self.0.lock().unwrap().flag = on;
-        Ok(())
-    }
-}
-
-impl Marker for FakeMarker {
-    fn exists(&self) -> bool {
-        self.0.lock().unwrap().marker
-    }
-    fn write(&mut self) -> io::Result<()> {
-        self.0.lock().unwrap().marker = true;
-        Ok(())
-    }
-    fn remove(&mut self) -> io::Result<()> {
-        self.0.lock().unwrap().marker = false;
-        Ok(())
-    }
-}
+use std::{io::BufRead, path::PathBuf};
 
 struct Fixed(Mutex<Readings>);
 

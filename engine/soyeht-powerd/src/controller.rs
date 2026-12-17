@@ -198,47 +198,8 @@ fn lift_reason(floor_percent: u8, readings: Readings) -> Option<Lifted> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fakes::{FakeFlag, FakeMarker, World};
     use std::sync::{Arc, Mutex};
-
-    #[derive(Default)]
-    struct World {
-        flag: bool,
-        marker: bool,
-        sets: Vec<bool>,
-        fail_set: bool,
-    }
-
-    struct FakeFlag(Arc<Mutex<World>>);
-    struct FakeMarker(Arc<Mutex<World>>);
-
-    impl Flag for FakeFlag {
-        fn is_on(&mut self) -> io::Result<bool> {
-            Ok(self.0.lock().unwrap().flag)
-        }
-        fn set(&mut self, on: bool) -> io::Result<()> {
-            let mut world = self.0.lock().unwrap();
-            if world.fail_set {
-                return Err(io::Error::other("no"));
-            }
-            world.flag = on;
-            world.sets.push(on);
-            Ok(())
-        }
-    }
-
-    impl Marker for FakeMarker {
-        fn exists(&self) -> bool {
-            self.0.lock().unwrap().marker
-        }
-        fn write(&mut self) -> io::Result<()> {
-            self.0.lock().unwrap().marker = true;
-            Ok(())
-        }
-        fn remove(&mut self) -> io::Result<()> {
-            self.0.lock().unwrap().marker = false;
-            Ok(())
-        }
-    }
 
     fn controller(world: &Arc<Mutex<World>>) -> Controller {
         Controller::new(
