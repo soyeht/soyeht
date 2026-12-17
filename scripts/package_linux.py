@@ -314,7 +314,9 @@ def build_server(plan, out):
     staging = out / f".stage-server-{plan.arch}"
     shutil.rmtree(staging, ignore_errors=True)
     stage_server(staging, plan)
-    entries = walk(staging)
+    # No `./` member: it is unpacked in the folder the person is in (usually their home), and a
+    # folder member would set that folder's mode and time.
+    entries = [entry for entry in walk(staging) if entry[0] != "./"]
     shutil.rmtree(staging)
     target = plan.artifact(out, SERVER_EXTENSION)
     target.write_bytes(deb_tar(entries, plan))

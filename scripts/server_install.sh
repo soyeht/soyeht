@@ -39,6 +39,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+[ "$(id -u)" -ne 0 ] || fail "run this as the account that will use Soyeht, not as root: the programs and the login services belong to one account"
 case "$prefix" in
 /*) ;;
 *) fail "--prefix must be an absolute folder" ;;
@@ -61,6 +62,10 @@ for source in "$here"/programs/*; do
     chmod 755 "$programs/.$name.new"
     mv -f "$programs/.$name.new" "$programs/$name"
 done
+# Linked under a name of its own and renamed over the old link. A folder in the way would take the
+# link into itself (mv puts a file in a folder it is given), so it stops here instead.
+[ ! -d "$prefix/bin/soyeht" ] || fail "$prefix/bin/soyeht is a folder; move it away and run this again"
+rm -f "$prefix/bin/.soyeht.new"
 ln -s "../lib/soyeht-next/soyeht" "$prefix/bin/.soyeht.new"
 mv -f "$prefix/bin/.soyeht.new" "$prefix/bin/soyeht"
 
@@ -89,6 +94,13 @@ fi
 
 case ":$PATH:" in
 *":$prefix/bin:"*) ;;
-*) echo "Note: $prefix/bin is not on this login's PATH; a client finds soyeht there anyway (soyeht connect)." ;;
+*)
+    if [ "$prefix" = "$HOME/.local" ]; then
+        echo "Note: $prefix/bin is not on this login's PATH; a client finds soyeht there anyway (soyeht connect)."
+    else
+        echo "Note: $prefix/bin is not on this login's PATH, and a client looks for soyeht in ~/.local/bin only:"
+        echo "link it there (ln -s $prefix/bin/soyeht ~/.local/bin/soyeht) or put $prefix/bin on the PATH of a login."
+    fi
+    ;;
 esac
 echo "Done. From the computer you work on, add this machine in Soyeht (docs/server.md)."

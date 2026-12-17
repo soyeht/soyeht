@@ -617,7 +617,10 @@ class ServerArchiveTests(unittest.TestCase):
             self.assertEqual(path.name, "soyeht-0.1.0-linux-x86_64.server.tar.xz")
             names = {m.name: m for m in read_tar(path.read_bytes()).getmembers()}
             top = "./soyeht-server-0.1.0-linux-x86_64"
-            self.assertTrue(all(n == "." or n.startswith(top) for n in names), sorted(names))
+            # No "." member: unpacked in a person's home, it would set that folder's mode and time.
+            self.assertNotIn(".", names)
+            self.assertNotIn("./", names)
+            self.assertTrue(all(n.startswith(top) for n in names), sorted(names))
             self.assertEqual(names[f"{top}/install.sh"].mode, 0o755)
             for program in package.SERVER_PROGRAMS:
                 self.assertEqual(names[f"{top}/programs/{program}"].mode, 0o755)
@@ -689,7 +692,7 @@ class ServerInstallTests(unittest.TestCase):
         # account that runs it.
         self.tools = self.folder / "tools"
         self.tools.mkdir()
-        for tool in ("sh", "cp", "chmod", "mv", "ln", "mkdir", "basename", "dirname", "id", "uname", "grep"):
+        for tool in ("sh", "cp", "chmod", "mv", "ln", "mkdir", "basename", "dirname", "id", "uname", "grep", "rm"):
             (self.tools / tool).symlink_to(shutil.which(tool))
 
     def stub(self, name, text):
@@ -740,6 +743,32 @@ class ServerInstallTests(unittest.TestCase):
         shutil.rmtree(self.unpacked / "programs")
         self.assertIn("unpack the whole archive", self.install().stderr)
         self.assertEqual(self.recorded(), [])
+
+    def test_it_refuses_to_run_as_root(self):
+        (self.tools / "id").unlink()
+        (self.tools / "id").write_text('#!/bin/sh\n[ "$1" = -u ] && echo 0 || echo root\n')
+        (self.tools / "id").chmod(0o755)
+        result = self.install()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not as root", result.stderr)
+        self.assertEqual(self.recorded(), [])
+        self.assertFalse((self.home / ".local").exists())
+
+    def test_a_stale_new_link_is_replaced_and_a_folder_where_the_link_goes_is_not_filled(self):
+        bin_folder = self.home / ".local/bin"
+        bin_folder.mkdir(parents=True)
+        # What an install killed half way leaves: a link to a folder under the name the next one uses.
+        (bin_folder / ".soyeht.new").symlink_to(self.folder)
+        self.assertEqual(self.install("--no-service").returncode, 0)
+        self.assertEqual(os.readlink(bin_folder / "soyeht"), "../lib/soyeht-next/soyeht")
+        self.assertEqual(list(self.folder.glob("soyeht")), [])
+        self.assertFalse(os.path.lexists(bin_folder / ".soyeht.new"))
+        (bin_folder / "soyeht").unlink()
+        (bin_folder / "soyeht").mkdir()
+        result = self.install("--no-service")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is a folder", result.stderr)
+        self.assertEqual(list((bin_folder / "soyeht").iterdir()), [])
 
     def test_a_program_that_does_not_start_stops_the_install_before_it_registers_anything(self):
         self.stub("soyeht", "#!/bin/sh\nexit 127\n")
