@@ -658,6 +658,7 @@
 				"INFOPLIST_KEY_LSApplicationCategoryType" = "public.app-category.developer-tools";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "$(SOYEHT_APP_BUNDLE_ID)";
 				"SOYEHT_APP_BUNDLE_ID" = "com.soyeht.next.dev.mac";
+				"SOYEHT_POWERD_LABEL" = "com.soyeht.next.dev.powerd";
 				"SWIFT_TREAT_WARNINGS_AS_ERRORS" = "YES";
 				"ENABLE_USER_SCRIPT_SANDBOXING" = "NO";
 				"INFOPLIST_KEY_CFBundleDisplayName" = "$(SOYEHT_PRODUCT_NAME)";
@@ -693,6 +694,17 @@
 			"shellScript" = "set -eu\nlicense=\"${SOYEHT_PACKAGES:-$BUILD_DIR/../../SourcePackages}/checkouts/SwiftTerm/LICENSE\"\ntest -f \"$license\"\nmkdir -p \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n/usr/bin/install -m 644 \"$license\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/SwiftTerm-LICENSE.txt\"\n";
 			"files" = ();
 			"name" = "Dependency license";
+		};
+		"CC1D3B0234846714B0AEDA6D" = {
+			"inputPaths" = ( "$(SRCROOT)/powerd-plist.sh", );
+			"buildActionMask" = "2147483647";
+			"shellPath" = "/bin/sh";
+			"isa" = "PBXShellScriptBuildPhase";
+			"runOnlyForDeploymentPostprocessing" = "0";
+			"outputPaths" = ( "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchDaemons/$(SOYEHT_POWERD_LABEL).plist", );
+			"shellScript" = "set -eu\n/bin/sh \"$SRCROOT/powerd-plist.sh\"\n";
+			"files" = ();
+			"name" = "Power helper launchd plist";
 		};
 		"244210E48437B6556980A702" = {
 			"buildConfigurationList" = "76F8DEC3DFE0BDB465198890";
@@ -740,6 +752,7 @@
 				"INFOPLIST_KEY_LSApplicationCategoryType" = "public.app-category.developer-tools";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "$(SOYEHT_APP_BUNDLE_ID)";
 				"SOYEHT_APP_BUNDLE_ID" = "com.soyeht.next.dev.mac";
+				"SOYEHT_POWERD_LABEL" = "com.soyeht.next.dev.powerd";
 				"SWIFT_TREAT_WARNINGS_AS_ERRORS" = "YES";
 				"ENABLE_USER_SCRIPT_SANDBOXING" = "NO";
 				"INFOPLIST_KEY_CFBundleDisplayName" = "$(SOYEHT_PRODUCT_NAME)";
@@ -1052,7 +1065,7 @@
 			"packageProductDependencies" = ( "F26350DAFE3F19AABFD69AC4", "DB0000000000000000000A02", );
 			"productName" = "Soyeht Dev";
 			"isa" = "PBXNativeTarget";
-			"buildPhases" = ( "878A52FC5FF6A57D50B7B870", "E2AA269EB967A8853A258BFA", "41D311A605520FC7B8B9A980", "CC1D3B0234846714B0AEDA6C", );
+			"buildPhases" = ( "878A52FC5FF6A57D50B7B870", "E2AA269EB967A8853A258BFA", "41D311A605520FC7B8B9A980", "CC1D3B0234846714B0AEDA6C", "CC1D3B0234846714B0AEDA6D", );
 			"dependencies" = ();
 			"name" = "SoyehtMac";
 			"buildRules" = ();

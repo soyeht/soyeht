@@ -2102,7 +2102,8 @@
         "held",
         "paused",
         "unsupported",
-        "failed"
+        "failed",
+        "needs_approval"
       ]
     },
     "PowerPauseReason": {
@@ -2113,7 +2114,7 @@
       ]
     },
     "PowerStatus": {
-      "description": "Whether this computer is kept awake for the agents (contract 27). `keepAwake` is the setting `power.keepAwake`, what the person asked for, kept across an engine restart. `state` is what the engine did about it: `off` (not asked), `held` (the system will not go to sleep on its own for lack of activity; the screen may still turn off), `paused` (asked, and let go for the reason in `pausedReason`; the engine holds again by itself when the reason ends), `unsupported` (this system cannot be held, and nothing is kept) or `failed` (the system refused, and the engine tries again within a minute). `lidCovered` is true only while `held` and when closing the lid is covered too. `batteryPercent` is the charge when the computer runs on a battery, and is absent on mains power or when there is none.",
+      "description": "Whether this computer is kept awake for the agents (contract 27). `keepAwake` is the setting `power.keepAwake`, what the person asked for, kept across an engine restart. `state` is what the engine did about it: `off` (not asked), `held` (the system will not go to sleep on its own for lack of activity; the screen may still turn off), `paused` (asked, and let go for the reason in `pausedReason`; the engine holds again by itself when the reason ends), `unsupported` (this system cannot be held, and nothing is kept) `failed` (the system refused, and the engine tries again within a minute) or `needs_approval` (the computer is kept awake as in `held`, but closing the lid is not covered until the person approves the Mac helper once, in System Settings, General, Login Items; the engine looks again every few seconds). `lidCovered` is true only while `held` and when closing the lid is covered too. `batteryPercent` is the charge when the computer runs on a battery, and is absent on mains power or when there is none.",
       "type": "object",
       "properties": {
         "keepAwake": {
@@ -18470,6 +18471,7 @@
       "keepAwakeBatteryFloorOnly": "Never on battery",
       "keepAwakeUnsupported": "This computer cannot be kept awake from Soyeht.",
       "keepAwakeFailed": "Soyeht could not keep the computer awake. Try again.",
+      "keepAwakeNeedsApproval": "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items.",
       "copyCode": "Copy code",
       "copiedCode": "Copied",
       "crashNoticeTitle": "Soyeht closed unexpectedly",

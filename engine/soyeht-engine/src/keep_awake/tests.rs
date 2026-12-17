@@ -19,7 +19,7 @@ struct System {
 struct Port(Arc<Mutex<System>>);
 
 impl AwakePort for Port {
-    fn apply(&mut self, hold: bool) -> std::result::Result<Applied, power::Error> {
+    fn apply(&mut self, hold: bool, _: Helper<'_>) -> std::result::Result<Applied, power::Error> {
         let mut system = self.0.lock().unwrap();
         system.asked.push(hold);
         if hold && let Some(error) = system.refuse {
@@ -28,7 +28,7 @@ impl AwakePort for Port {
         system.held = hold;
         Ok(Applied {
             held: hold,
-            lid_covered: hold,
+            lid: if hold { Lid::Covered } else { Lid::Uncovered },
         })
     }
 
@@ -123,8 +123,8 @@ impl Rig {
 
     /// What the watch does once, with nothing waiting for it.
     fn watch_once(&mut self) {
-        if let Some((port, wish, floor)) = plan(&self.core).unwrap() {
-            let pass = pass(&port, wish, floor).unwrap();
+        if let Some(planned) = plan(&self.core).unwrap() {
+            let pass = pass(&planned.port, planned.wish, planned.floor, &planned.socket).unwrap();
             record(&mut self.core, &pass).unwrap();
         }
     }
@@ -367,13 +367,29 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     };
     let held = Applied {
         held: true,
-        lid_covered: false,
+        lid: Lid::Uncovered,
     };
     let status = status_after(&pass(Ok(held), Want::Hold, Source::MAINS));
     assert_eq!(
         (status.state, status.lid_covered),
         (PowerState::Held, false)
     );
+    let unapproved = Applied {
+        held: true,
+        lid: Lid::NeedsApproval,
+    };
+    let status = status_after(&pass(Ok(unapproved), Want::Hold, Source::MAINS));
+    assert_eq!(
+        (status.state, status.lid_covered),
+        (PowerState::NeedsApproval, false),
+        "the computer is held, and the lid waits for the approval"
+    );
+    let covered = Applied {
+        held: true,
+        lid: Lid::Covered,
+    };
+    let status = status_after(&pass(Ok(covered), Want::Hold, Source::MAINS));
+    assert_eq!((status.state, status.lid_covered), (PowerState::Held, true));
     assert_eq!(
         status_after(&pass(Err(power::Error::Io), Want::Hold, Source::MAINS)).state,
         PowerState::Failed
@@ -385,7 +401,7 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     let paused = status_after(&pass(
         Ok(Applied {
             held: false,
-            lid_covered: false,
+            lid: Lid::Uncovered,
         }),
         Want::Pause(PowerPauseReason::BatteryFloor),
         low,

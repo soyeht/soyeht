@@ -66,6 +66,10 @@ LAYERS: dict[str, set[str]] = {
     # The service seam (ADR 0114): registers the engine and the supervisor with the system's
     # service manager. Only the command line uses it; the engine does not register itself.
     "soyeht-service": set(FOUNDATION),
+    # The Mac's power helper (ADR 0193): a root launchd daemon that sets the sleep-disabled flag
+    # while the engine holds a connection. It speaks the platform's `power::helper` words and
+    # reads its battery source, and it depends on nothing else.
+    "soyeht-powerd": {"soyeht-platform"},
     # Layer 4: the engine assembles the blocks; the two binaries pick what they need.
     "soyeht-engine": FOUNDATION | set(BLOCKS) | {"soyeht-vcs"},
     "soyeht-cli": {

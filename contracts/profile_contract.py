@@ -173,6 +173,8 @@ def profile_values(document):
             "engine_label": labels["engine"],
             "ptyd_label": labels["ptyd"],
             "label_prefix": labels["engine"].removesuffix(".engine"),
+            # The Mac's power helper, a launchd daemon inside the app (ADR 0193).
+            "powerd_label": labels["engine"].removesuffix(".engine") + ".powerd",
             "engine_unit": profile["systemdUnits"]["engine"],
             "ptyd_unit": profile["systemdUnits"]["ptyd"],
             "engine_task": profile["windowsTasks"]["engine"],
@@ -207,6 +209,7 @@ def _rust_profile(profile):
     linux_app_id: {json.dumps(apps["linux"])},
     engine_launchd_label: {json.dumps(profile["engine_label"])},
     ptyd_launchd_label: {json.dumps(profile["ptyd_label"])},
+    powerd_launchd_label: {json.dumps(profile["powerd_label"])},
     engine_systemd_unit: {json.dumps(profile["engine_unit"])},
     ptyd_systemd_unit: {json.dumps(profile["ptyd_unit"])},
     engine_windows_task: {json.dumps(profile["engine_task"])},
@@ -224,7 +227,8 @@ def _swift_profile(profile):
         windowTitle: {json.dumps(profile["window_title"], ensure_ascii=False)},
         appBundleId: {json.dumps(profile["app_ids"]["macos"])},
         engineLaunchdLabel: {json.dumps(profile["engine_label"])},
-        ptydLaunchdLabel: {json.dumps(profile["ptyd_label"])}
+        ptydLaunchdLabel: {json.dumps(profile["ptyd_label"])},
+        powerdLaunchdLabel: {json.dumps(profile["powerd_label"])}
     )
 '''
 
@@ -271,6 +275,7 @@ pub struct Profile {{
     pub linux_app_id: &'static str,
     pub engine_launchd_label: &'static str,
     pub ptyd_launchd_label: &'static str,
+    pub powerd_launchd_label: &'static str,
     pub engine_systemd_unit: &'static str,
     pub ptyd_systemd_unit: &'static str,
     pub engine_windows_task: &'static str,
@@ -303,6 +308,7 @@ public struct ProfileValues: Sendable {{
     public let appBundleId: String
     public let engineLaunchdLabel: String
     public let ptydLaunchdLabel: String
+    public let powerdLaunchdLabel: String
 
 {"".join(_swift_profile(profile) for profile in profiles)}
     public static let all = [{", ".join(p["name"] for p in profiles)}]
@@ -323,6 +329,7 @@ public struct ProfileValues: Sendable {{
             "appIds": profile["app_ids"],
             "launchdLabels": {"engine": profile["engine_label"], "ptyd": profile["ptyd_label"]},
             "launchdPrefix": profile["label_prefix"],
+            "powerdLabel": profile["powerd_label"],
             "systemdUnits": {"engine": profile["engine_unit"], "ptyd": profile["ptyd_unit"]},
             "windowsTasks": {"engine": profile["engine_task"], "ptyd": profile["ptyd_task"]},
         }

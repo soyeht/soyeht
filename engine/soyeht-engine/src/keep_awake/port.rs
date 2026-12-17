@@ -1,19 +1,27 @@
 //! What the engine asks of the system for the wake lock: a port, so a test holds nothing.
 
-use soyeht_platform::power::{self, Error, Source};
+use soyeht_platform::power::{self, Error, Lid, Source};
+use std::path::Path;
 
 /// What the system gave when the engine asked it to hold or let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Applied {
     pub held: bool,
-    pub lid_covered: bool,
+    pub lid: Lid,
+}
+
+/// Where the Mac's power helper listens, and the charge at which it lets go on its own.
+#[derive(Debug, Clone, Copy)]
+pub struct Helper<'a> {
+    pub socket: &'a Path,
+    pub floor_percent: u8,
 }
 
 /// The wake lock and the power source. Both can block, so the engine uses them off the Core lock.
 pub trait AwakePort: Send {
     /// Holds the lock when `hold`, lets go of it otherwise; asking for what already is changes
-    /// nothing.
-    fn apply(&mut self, hold: bool) -> Result<Applied, Error>;
+    /// nothing. A hold also asks `helper` to cover the lid, on the system that has one.
+    fn apply(&mut self, hold: bool, helper: Helper<'_>) -> Result<Applied, Error>;
     /// Where the computer gets its power.
     fn source(&mut self) -> Source;
 }
@@ -28,20 +36,22 @@ pub(crate) struct SystemAwake {
 }
 
 impl AwakePort for SystemAwake {
-    fn apply(&mut self, hold: bool) -> Result<Applied, Error> {
+    fn apply(&mut self, hold: bool, helper: Helper<'_>) -> Result<Applied, Error> {
         if !hold {
             self.hold = None;
             return Ok(Applied {
                 held: false,
-                lid_covered: false,
+                lid: Lid::Uncovered,
             });
         }
         if self.hold.is_none() {
             self.hold = Some(power::keep_awake(REASON)?);
         }
+        let hold = self.hold.as_mut().ok_or(Error::Io)?;
+        hold.cover_lid(helper.socket, helper.floor_percent);
         Ok(Applied {
             held: true,
-            lid_covered: self.hold.as_ref().is_some_and(power::Hold::lid_covered),
+            lid: hold.lid(),
         })
     }
 

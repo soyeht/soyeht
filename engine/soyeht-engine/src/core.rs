@@ -167,9 +167,11 @@ impl Core {
         self.tick.streams_behind = behind;
     }
 
-    /// Makes the address this engine shows for pairing follow the port of `profile`.
-    pub fn use_port_of(&mut self, profile: &Profile) {
+    /// Makes the address this engine shows for pairing follow the port of `profile`, and the Mac
+    /// power helper it looks for the one of that profile's app.
+    pub fn use_profile(&mut self, profile: &Profile) {
         self.pairing.address = loopback_address(profile);
+        self.host.power.use_helper_of(profile);
     }
 
     pub fn open(directory: &Path) -> Result<Self> {

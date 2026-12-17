@@ -2753,6 +2753,7 @@
   },
   {"name": "PowerStatusParams", "type": "PowerStatusParams", "value": {}},
   {"name": "PowerState", "type": "PowerState", "value": "held"},
+  {"name": "PowerState:needs_approval", "type": "PowerState", "value": "needs_approval"},
   {"name": "PowerPauseReason", "type": "PowerPauseReason", "value": "battery_floor"},
   {
     "name": "PowerStatus:paused",
@@ -2763,6 +2764,15 @@
       "pausedReason": "battery_floor",
       "lidCovered": false,
       "batteryPercent": 20
+    }
+  },
+  {
+    "name": "PowerStatus:needs_approval",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "needs_approval",
+      "lidCovered": false
     }
   },
   {
