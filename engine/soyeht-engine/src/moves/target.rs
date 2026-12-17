@@ -51,6 +51,7 @@ pub(super) fn harness_of(core: &Core, probe: &Probe) -> (HarnessSetupState, Opti
     let state = probe
         .harness
         .as_ref()
+        // ignored: a setup that cannot be read is one this machine cannot start the harness from
         .and_then(|found| core.setup_state_of(found).ok())
         .unwrap_or(HarnessSetupState::NotInstalled);
     let refusal = match state {
