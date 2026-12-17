@@ -26,7 +26,7 @@ from e2e import (
     send,
 )
 from e2e_agents import harness_registry, until
-from e2e_platform import read_exact, remove_directory, short_temp_root
+from e2e_platform import process_exists, read_exact, remove_directory, short_temp_root
 
 GIT_ENVIRONMENT = {
     "GIT_AUTHOR_NAME": "Mover", "GIT_AUTHOR_EMAIL": "mover@example.invalid",
@@ -71,16 +71,6 @@ def make_machines(base):
     (work / "new.txt").write_text("new\n")
     (work / ".env").write_text("SECRET=1\n")
     return clones
-
-
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
 
 
 class Carrier:
@@ -157,14 +147,19 @@ class Carrier:
 class Machines:
     def __init__(self, binaries, base):
         self.binaries = binaries
+        self.base = base
         self.clones = make_machines(base)
-        self.source = Services(binaries, engine=TEST_ENGINE)
-        self.target = Services(binaries, engine=TEST_ENGINE)
+        self.source = None
+        self.target = None
         self.carrier = None
         self.target_carrier = None
 
     def start(self):
-        for services in (self.source, self.target):
+        # Each machine is kept as soon as it is made, so a failure while the second is made or
+        # started still closes the first.
+        for name in ("source", "target"):
+            services = Services(self.binaries, engine=TEST_ENGINE)
+            setattr(self, name, services)
             services.install_fake_acp(self.binaries)
             services.start("ptyd")
             services.start("engine")
@@ -178,6 +173,8 @@ class Machines:
     def close(self):
         failure = None
         for services in (self.source, self.target):
+            if services is None:
+                continue
             try:
                 services.close()
             except Exception as error:
@@ -186,7 +183,7 @@ class Machines:
             raise failure
 
     def agent(self, name):
-        """A new agent pane over a fresh clone of its own; its workspace is that clone."""
+        """A new agent pane in a workspace of its own over the source machine's clone (every pane shares it)."""
         folder = self.clones["source"]
         client = self.carrier.client
         workspace = client.mutate("workspace.create", name=name, path=str(folder))["workspace"]["workspaceId"]
@@ -232,14 +229,14 @@ def case_check_and_prepare(machines, results):
     held = verified_parts(carrier, manifest, "move-prepare")
 
     # The agent is stopped, the pane says why, and the source's files are as they were.
-    until(lambda: not alive(pid), "the fenced agent's process kept running")
+    until(lambda: not process_exists(pid), "the fenced agent's process kept running")
     view = carrier.pane(pane)
     require(view["move"]["state"] == "prepared" and view["phrase"] == "Moving to Studio", f"pane: {view}")
     require(folder_hash(machines.clones["source"]) == before_hash, "the source's files changed")
 
     # What was packed carries: the bundle holds the head and the two snapshots, and the target clone,
     # which has only what origin has, can read them.
-    bundle = machines.target.data / "move-prepare.bundle"
+    bundle = machines.base / "move-prepare.bundle"
     bundle.write_bytes(held["git"])
     target = machines.clones["target"]
     git(target, "bundle", "verify", str(bundle))
@@ -317,7 +314,8 @@ def case_commit(machines, results):
 
 def case_forced_release(machines, results):
     carrier = machines.carrier
-    (machines.source.data / "test-move-lease-sec").write_text("2")
+    # The engine counts whole seconds from the commit: the lease is longer than the sheet it is asked on.
+    (machines.source.data / "test-move-lease-sec").write_text("5")
     pane = machines.agent("lease")
     machines.prepare(pane, "move-lease")
     carrier.updated("move-lease", "prepared")
@@ -326,7 +324,7 @@ def case_forced_release(machines, results):
     require(int(committed["commitSeq"]) >= 1, "commitSeq missing")
     kind, reason, _ = carrier.fail("move.cancel", moveId="move-lease", force=True)
     require(reason == "lease_running", f"force before the lease ended: {kind} {reason}")
-    time.sleep(2.2)
+    time.sleep(6.2)
     carrier.call("move.cancel", moveId="move-lease", force=True)
     released = carrier.updated("move-lease", "released")
     require(released.get("reason") == "forced", f"released: {released}")
@@ -425,8 +423,9 @@ def main():
                      "build the workspace and `soyeht-engine-test` (--features test-hooks) first")
     started, results, failure = time.monotonic(), [], None
     base = short_temp_root() / f"sn-move-{uuid.uuid4()}"
-    machines = Machines(binaries, base)
+    machines = None
     try:
+        machines = Machines(binaries, base)
         machines.start()
         for case in CASES:
             case(machines, results)
@@ -434,7 +433,8 @@ def main():
         failure = describe_failure(error)
     finally:
         try:
-            machines.close()
+            if machines is not None:
+                machines.close()
         except Exception as error:
             failure = failure or f"cleanup failed: {error}"
         remove_directory(base)
