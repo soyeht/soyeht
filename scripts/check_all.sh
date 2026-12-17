@@ -317,6 +317,8 @@ step always both hardening:function-length uv run python scripts/hardening_gate.
 step always both hardening:test-growth uv run python scripts/growth_gate.py "$@"
 step gate_scripts both quality:unit uv run python -m unittest discover -s scripts -p 'test_check_quality.py'
 step always both pane-interior:unit uv run python -m unittest discover -s scripts -p 'test_check_pane_interior.py'
+step always both floating-surfaces:unit uv run python -m unittest discover -s scripts -p 'test_check_floating_surfaces.py'
+step always both floating-surfaces:check uv run python scripts/check_floating_surfaces.py
 step always both swallowed-errors:unit uv run python -m unittest discover -s scripts -p 'test_check_swallowed_errors.py'
 step always both wire-names:unit uv run python -m unittest discover -s scripts -p 'test_check_wire_names.py'
 step always both wire-names:check uv run python scripts/check_wire_names.py
