@@ -33,7 +33,7 @@ fn wait_until(what: &str, ready: impl Fn() -> bool) {
 fn an_engine_on_the_ssh_route_is_spoken_to_but_given_no_web_host_and_its_web_commands_are_refused()
 {
     let (ssh, pipes) = bridge("web");
-    let (engine, inbox) = Engine::start_ssh_with(ssh.program.clone(), target(), None);
+    let (engine, inbox) = Engine::start_ssh(ssh.program.clone(), target(), None);
     let mut remote = FakeEngine::greeting(pipes.open(), "remote-1");
     let hello = remote.handshake_hello();
     // The window's browser is offered to the engine of this computer only.
@@ -72,7 +72,7 @@ fn a_route_that_needs_the_person_is_dialled_again_only_when_they_ask() {
         "person",
         "echo 'ana@gpu-box: Permission denied (publickey).' >&2; exit 255",
     );
-    let (engine, inbox) = Engine::start_ssh_with(ssh.program.clone(), target(), None);
+    let (engine, inbox) = Engine::start_ssh(ssh.program.clone(), target(), None);
     assert_eq!(route_end(&inbox), Reason::NeedsLogin);
     assert!(matches!(next(&inbox), Event::Disconnected(_)));
     // The first wait of a timer is a second: nothing dials in twice that.
@@ -81,6 +81,15 @@ fn a_route_that_needs_the_person_is_dialled_again_only_when_they_ask() {
         ssh.starts(),
         1,
         "a timer dialled a route that needs the person"
+    );
+
+    // The system waking is not the person: the route stays as it is.
+    engine.wake();
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(
+        ssh.starts(),
+        1,
+        "a wake dialled a route that needs the person"
     );
 
     engine.try_again();
@@ -95,7 +104,7 @@ fn a_route_that_could_not_be_reached_is_dialled_again_by_the_timer() {
         "lost",
         "echo 'ssh: connect to host gpu-box port 22: Connection refused' >&2; exit 255",
     );
-    let (engine, inbox) = Engine::start_ssh_with(ssh.program.clone(), target(), None);
+    let (engine, inbox) = Engine::start_ssh(ssh.program.clone(), target(), None);
     assert_eq!(route_end(&inbox), Reason::Unreachable);
     wait_until("the timer did not dial again", || ssh.starts() >= 2);
     engine.stop();

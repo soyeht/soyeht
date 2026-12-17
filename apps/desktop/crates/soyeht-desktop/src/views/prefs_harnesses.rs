@@ -6,14 +6,16 @@
 use super::{
     form_fields::row_label,
     menus,
-    preferences::{page, pill_button},
-    ui::{ChromeBold, OwnPress, Typeface, chrome_text, column, id, raised_chip, row},
+    preferences::{flat_row, hairline_button, page},
+    ui::{
+        OwnPress, Typeface, UiSemibold, chip_chevron, chip_label, column, field_row, icon, id, row,
+        ui_text,
+    },
 };
 use crate::{
     assets::Icon,
-    neo,
     prefs::rows_wrap,
-    theme::{Palette, desktop, elevation, radius, space, type_scale},
+    theme::{Palette, desktop, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -26,8 +28,8 @@ use soyeht_client::{
 };
 use soyeht_protocol::{ConfigOption, ConfigValue, HarnessInfo};
 
-const SUMMARY: &str = "Each harness runs as an engine subprocess and communicates over ACP. A raw terminal remains available for every command-line agent.";
-const NO_MODE: &str = "Harness default";
+const SUMMARY: &str = "Each agent runs as an engine subprocess and communicates over ACP. A raw terminal remains available for every command-line agent.";
+const NO_MODE: &str = "Agent default";
 
 impl Workbench {
     pub(super) fn harnesses_page(
@@ -36,7 +38,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Div {
         let actions = row().gap(px(space::X10)).child(
-            pill_button(palette, "rescan".into(), Some(Icon::Refresh), "Rescan")
+            hairline_button(palette, "rescan".into(), Some(Icon::Refresh), "Rescan")
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan_harnesses(cx))),
         );
         let harnesses = self.state.harnesses().to_vec();
@@ -69,13 +71,13 @@ impl Workbench {
                 if self.state.harnesses_loaded() {
                     "No agents available. Rescan after installing or configuring an agent."
                 } else {
-                    "Loading harnesses\u{2026}"
+                    soyeht_protocol::client_policy::HARNESSES_LOADING
                 },
             ))
         } else {
             column().gap(px(space::X10)).children(rows)
         };
-        page(palette, "Harnesses", Some(SUMMARY), Some(actions), content)
+        page(palette, "Agents", Some(SUMMARY), Some(actions), content)
     }
 
     fn harness_row(
@@ -116,7 +118,7 @@ impl Workbench {
         ];
         let name = identity(harness, &version, is_default, wrap, palette);
         let status = self.status_button(harness, palette, cx);
-        let surface = neo::raised(palette, radius::CONTROL, elevation::TASK_CARD)
+        let surface = flat_row(palette)
             .min_h(px(desktop::HARNESS_ROW_HEIGHT))
             .flex_none()
             .flex()
@@ -148,7 +150,7 @@ impl Workbench {
     }
 
     /// The chip of the permission mode new panes start in: it opens the list of modes the harness
-    /// announced, with "Harness default" first.
+    /// announced, with "Agent default" first.
     fn mode_chip(
         &mut self,
         harness: &HarnessInfo,
@@ -167,7 +169,7 @@ impl Workbench {
             .cloned();
         let popup = (open && modes.is_some()).then(|| {
             let default = menus::on_pick(
-                menus::item(palette, "default", NO_MODE, current.is_none()),
+                menus::choice(palette, "default", NO_MODE, current.is_none()),
                 cx,
                 {
                     let harness = harness.id.clone();
@@ -180,7 +182,7 @@ impl Workbench {
                 .map(|choice| {
                     let (harness, value) = (harness.id.clone(), choice.value.clone());
                     menus::on_pick(
-                        menus::item(
+                        menus::choice(
                             palette,
                             &choice.value,
                             choice.name.clone(),
@@ -229,7 +231,7 @@ impl Workbench {
         let color = match group {
             Group::Ready => palette.success(),
             Group::SignIn | Group::CheckSetup => palette.warning(),
-            Group::NotChecked | Group::NotInstalled => palette.muted,
+            Group::NotChecked | Group::NotInstalled => palette.secondary,
         };
         let target = harness.id.clone();
         row()
@@ -268,19 +270,19 @@ impl Workbench {
             .px(px(space::X16))
             .pb(px(space::X4))
             .child(
-                chrome_text(FontWeight::BOLD, type_scale::CAPTION)
+                ui_text(FontWeight::SEMIBOLD, type_scale::CAPTION)
                     .child(harness_picker::status_label(harness)),
             )
             .child(
                 div()
-                    .chrome()
+                    .ui()
                     .text_size(px(type_scale::CAPTION))
                     .text_color(rgb(palette.secondary))
                     .child(harness_picker::status_reason(harness)),
             )
             .children((harness.available && !is_default).then(|| {
                 row().child(
-                    pill_button(
+                    hairline_button(
                         palette,
                         id("make-default", &harness.id),
                         None,
@@ -317,10 +319,10 @@ fn identity(
                 .gap(px(space::X8))
                 .child(
                     div()
-                        .chrome()
+                        .ui()
                         .min_w_0()
                         .truncate()
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(desktop::PREFERENCES_ROW_TITLE_SIZE))
                         .child(SharedString::from(harness.name.clone())),
                 )
@@ -331,7 +333,7 @@ fn identity(
                         .py(px(desktop::HAIRLINE))
                         .rounded_full()
                         .bg(rgb(palette.well))
-                        .chrome_bold(type_scale::MICRO)
+                        .ui_semibold(type_scale::MICRO)
                         .text_color(rgb(palette.secondary))
                         .child("default")
                 })),
@@ -342,7 +344,7 @@ fn identity(
                 .truncate()
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(type_scale::MICRO))
-                .text_color(rgb(palette.muted))
+                .text_color(rgb(palette.secondary))
                 .child(SharedString::from(version.to_owned())),
         )
 }
@@ -382,24 +384,24 @@ fn current_choice(option: &ConfigOption) -> Option<String> {
     )
 }
 
-/// A raised chip with an icon and a label, as the Mac's `PreferenceChip`.
+/// A hairline chip with an icon, a label and a chevron: it opens the choices of an option.
 fn chip(palette: &Palette, glyph: Icon, label: &str) -> AnyElement {
     chip_frame(palette, glyph, label).into_any_element()
 }
 
 fn chip_frame(palette: &Palette, glyph: Icon, label: &str) -> Div {
-    raised_chip(
-        palette,
-        glyph,
-        desktop::PREFERENCES_CHIP_GLYPH,
-        div()
-            .max_w(px(desktop::CHIP_MAX_WIDTH))
-            .truncate()
-            .child(SharedString::from(label.to_owned())),
-        Some(Icon::ChevronDown),
-    )
-    .h(px(desktop::PREFERENCES_CHIP_HEIGHT))
-    .flex_none()
-    .gap(px(space::X5))
-    .px(px(space::X8))
+    field_row(palette)
+        .h(px(desktop::PREFERENCES_CHIP_HEIGHT))
+        .flex_none()
+        .gap(px(space::X6))
+        .px(px(space::X8))
+        .ui_medium(type_scale::CONTROL)
+        .text_color(rgb(palette.ink))
+        .child(icon(
+            glyph,
+            desktop::PREFERENCES_CHIP_GLYPH,
+            palette.secondary,
+        ))
+        .child(chip_label(label))
+        .child(chip_chevron(palette))
 }

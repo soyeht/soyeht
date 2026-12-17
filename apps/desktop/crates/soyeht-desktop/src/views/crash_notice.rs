@@ -1,7 +1,7 @@
 //! The notice "Soyeht closed unexpectedly" (ADR 0127, contract 16): one quiet row under the top
 //! bar with "Copy report", which is Copy diagnostics (the report is part of it), and "Dismiss".
 
-use super::{preferences::pill_button, prelude::*, ui::notice_row};
+use super::{preferences::hairline_button, prelude::*, ui::notice_row};
 use crate::theme::{Palette, type_scale};
 use soyeht_protocol::client_policy::{
     CRASH_NOTICE_COPY, CRASH_NOTICE_DISMISS, CRASH_NOTICE_SUMMARY, CRASH_NOTICE_TITLE,
@@ -18,7 +18,7 @@ impl Workbench {
         }
         let copy =
             self.diagnostics_button(palette, "crash-notice-copy".into(), CRASH_NOTICE_COPY, cx);
-        let dismiss = pill_button(
+        let dismiss = hairline_button(
             palette,
             "crash-notice-dismiss".into(),
             None,

@@ -50,7 +50,7 @@ impl Workbench {
         }
     }
 
-    /// Opens or closes the "More harnesses" entry of the open harness picker.
+    /// Opens or closes the "More agents" entry of the open harness picker.
     pub(crate) fn toggle_more_harnesses(&mut self, cx: &mut Context<Self>) {
         self.menus.toggle_more_harnesses();
         cx.notify();
