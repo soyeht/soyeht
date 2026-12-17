@@ -44,9 +44,14 @@ public enum PairingCopy {
   private static let comparisonDigits = 16
   private static let comparisonGroup = 4
 
-  /// The device's line while it waits for the person to allow it on the Mac: the code is the thing
-  /// to look at, not a fingerprint.
-  public static let waitingForTheMac = "Compare the code and allow access on the Mac."
+  /// The device's lines while it pairs with a computer, which is a Mac or a Linux computer: the
+  /// code is the thing to look at, not a fingerprint.
+  public static let connecting = "Connecting to the computer…"
+  public static let reconnecting = "Reconnecting to the computer…"
+  public static let waitingForTheComputer = "Compare the code and allow access on that computer."
+  public static let notProven =
+    "This computer cannot prove who it is. Update Soyeht on it, then pair again."
+  public static let notAllowed = "The computer did not allow access."
   /// What the new device says while the person compares the code with the Mac's.
   public static let compareOnDevice =
     "Check that the Mac shows this code, then allow it there. If the Mac shows another code or none, tap Cancel."

@@ -23,6 +23,7 @@ extension EngineClient {
     machineName = welcome.machine.flatMap { Self.shown($0.name) }
     if remote.isRemote {
       remote.user = welcome.machine?.user.flatMap(Self.shown)
+      remote.system = welcome.machine?.system
       // A good connection ends whatever the last failed one said.
       remote.lastEnd = nil
     }

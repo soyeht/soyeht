@@ -12,6 +12,8 @@ public struct RemoteMachineState: Sendable, Equatable {
   public internal(set) var lastEnd: RouteEndReason?
   /// The account the engine runs under, as the engine named it in `welcome`.
   public internal(set) var user: String?
+  /// The system the engine said it runs on in `welcome`; `nil` while it has not said.
+  public internal(set) var system: MachineSystem?
   /// What `engine.status` last said of the logout; `nil` when the engine did not say.
   public internal(set) var keepsRunningAfterLogout: Bool?
 
@@ -28,9 +30,21 @@ public struct RemoteMachineState: Sendable, Equatable {
     return (ClientPolicy.machineLingerWarning, ClientPolicy.lingerCommand(for: user))
   }
 
-  /// The words of a refusal that a remote engine gives for what only the signed app may do.
-  static func shownRefusal(_ error: Error) -> Error {
-    guard case ClientFailure.remote(let kind, _, let retry) = error,
+  /// The requests only the signed app of a Mac may make (trusting a folder, opening or deciding a
+  /// pairing, a pane's experiment): the Mac's engine refuses them to a client that arrived through
+  /// `soyeht connect` (contract 22, section 3).
+  static let signedAppOnly: Set<RequestMethod> = [
+    .projectTrustSet, .devicePairStart, .devicePairDecide, .paneExperimentSet,
+    .paneExperimentDelete, .paneExperimentExport,
+  ]
+
+  /// The words of a refusal of `method`: the client's own when the engine is a Mac reached by
+  /// `ssh` and the request is one only its signed app may make, the engine's own otherwise (a
+  /// role refused on a Linux machine, on a paired Mac, or of any other request is not that).
+  func shownRefusal(_ error: Error, of method: RequestMethod, over route: EngineRouteKind) -> Error
+  {
+    guard route == .ssh, system == .macos, Self.signedAppOnly.contains(method),
+      case ClientFailure.remote(let kind, _, let retry) = error,
       kind == ErrorKind.forbidden_role.rawValue
     else { return error }
     return ClientFailure.remote(kind, ClientPolicy.machineSignedAppOnly, retryAfterSec: retry)

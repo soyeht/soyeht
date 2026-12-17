@@ -65,10 +65,11 @@ func savedAccess(
     #expect(asked.isEmpty)
     // No page is drawn for a remote engine's pane either: the window shows the words instead.
     #expect(!client.drawsWebPanes && EngineClient(socket: "").drawsWebPanes)
+    // A refusal of any other request keeps the engine's own words.
     do {
       _ = try await client.request(.engineStatus, .object([:]))
     } catch ClientFailure.remote(_, let message, _) {
-      #expect(message == ClientPolicy.machineSignedAppOnly)
+      #expect(message == "role refused")
     }
     // The local engine's own refusal is shown as it is.
     let own = EngineClient(socket: "")
@@ -78,6 +79,45 @@ func savedAccess(
     {
       #expect(message == "role refused")
     }
+  }
+
+  @Test func onlyAMacReachedBySshSaysTheSignedAppDecidesWhatItRefuses() {
+    let refused = ClientFailure.remote(ErrorKind.forbidden_role.rawValue, "role refused")
+    func words(_ system: MachineSystem?, _ route: EngineRouteKind, _ method: RequestMethod)
+      -> String
+    {
+      var state = RemoteMachineState(scope: "m")
+      state.system = system
+      guard
+        case ClientFailure.remote(_, let message, _) = state.shownRefusal(
+          refused, of: method, over: route)
+      else { return "" }
+      return message
+    }
+    for method in [
+      RequestMethod.projectTrustSet, .devicePairStart, .devicePairDecide, .paneExperimentSet,
+    ] {
+      #expect(words(.macos, .ssh, method) == ClientPolicy.machineSignedAppOnly, "\(method)")
+      // A Linux computer, a paired Mac, and a Mac whose system is not yet known say their own.
+      #expect(words(.linux, .ssh, method) == "role refused", "\(method)")
+      #expect(words(.macos, .paired, method) == "role refused", "\(method)")
+      #expect(words(nil, .ssh, method) == "role refused", "\(method)")
+    }
+    // A request that is not the signed app's keeps the engine's words on a Mac over ssh too.
+    #expect(words(.macos, .ssh, .engineStatus) == "role refused")
+    #expect(words(.macos, .ssh, .taskDispatch) == "role refused")
+  }
+
+  @Test func theWelcomeOfARemoteEngineSaysWhichSystemItIs() throws {
+    let client = machine()
+    let welcome = try JsonValue.object([
+      "engineVersion": .string("1"), "protocolVersion": .integer(1),
+      "connectionId": .string("c"), "role": .string(Role.human_local.rawValue),
+      "capabilities": .array([]), "dbId": .string("d"),
+      "machine": .object(["name": .string("n"), "system": .string("linux")]),
+    ]).decoded(Welcome.self)
+    client.recordWelcome(welcome, client: "x", deviceId: nil)
+    #expect(client.remote.system == .linux)
   }
 
   @Test func theLogoutWarningNamesTheEnginesAccountOnlyWhenItIsAUser() async throws {
