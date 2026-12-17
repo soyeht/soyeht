@@ -8,14 +8,15 @@ mod detail;
 mod list;
 mod new_task;
 
-use self::chips::well_card;
 use crate::{
-    neo, popup_fit,
+    neo::{self, Float},
+    popup_fit,
     tasks_ui::TaskView,
-    theme::{Palette, desktop, elevation, layout, pane_layout, radius, space, type_scale},
+    theme::{Palette, control, desktop, layout, pane_layout, radius, space, type_scale},
     views::{
+        controls::flat_block,
         prelude::*,
-        ui::{empty_state, mono_label, option_pill},
+        ui::{empty_state, mono_label, select_box},
     },
 };
 use soyeht_client::{Connection, tasks};
@@ -29,7 +30,7 @@ fn popover(
     (id, width, top): (&'static str, f32, f32),
     surface_height: f32,
 ) -> gpui::Stateful<Div> {
-    neo::raised(palette, radius::CARD, elevation::PANEL)
+    neo::floating(palette, Float::Menu, radius::CONTROL)
         .absolute()
         .top(px(top))
         .w(px(width))
@@ -188,7 +189,7 @@ impl Workbench {
                       cx: &mut Context<Self>| {
             let selected = view == which;
             let frame = if selected {
-                neo::raised(palette, radius::PILL, elevation::TOGGLE)
+                div().bg(rgb(palette.hover)).rounded(px(control::RADIUS))
             } else {
                 div()
             };
@@ -234,7 +235,7 @@ impl Workbench {
             )
             .child(spacer())
             .child(
-                option_pill(
+                select_box(
                     palette,
                     "task-dispatch",
                     Icon::Send,
@@ -320,9 +321,8 @@ impl Workbench {
             .iter()
             .map(|item| {
                 let pane_id = item.pane_id.clone();
-                well_card(palette)
-                    .flex()
-                    .flex_col()
+                flat_block(palette)
+                    .py(px(space::X12))
                     .gap(px(space::X8))
                     .child(
                         div()
@@ -402,12 +402,7 @@ impl Workbench {
             .map(|task| {
                 let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
                 crate::views::menus::on_pick(
-                    crate::views::menus::item(
-                        palette,
-                        &task.task_id,
-                        tasks::dispatch_label(task),
-                        false,
-                    ),
+                    crate::views::menus::item(palette, &task.task_id, tasks::dispatch_label(task)),
                     cx,
                     move |this, cx| this.dispatch_task(&workspace, &task_id, cx),
                 )

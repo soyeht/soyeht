@@ -12,6 +12,7 @@ from design_tokens import (
     RUST_OUTPUT,
     SWIFT_OUTPUT,
     expand_roles,
+    luma,
     render_tokens,
     validate_tokens,
 )
@@ -101,6 +102,31 @@ class WindowRoleTests(unittest.TestCase):
         self.assertIn("track: 0xFFCA73,", outputs[RUST_OUTPUT])
         self.assertIn("window = 0xFFD8A652,", outputs[KOTLIN_OUTPUT])
         self.assertIn("track = 0xFFFFCA73,", outputs[KOTLIN_OUTPUT])
+
+
+class CastRoleTests(unittest.TestCase):
+    """`cast` is what floating surfaces cast and the scrim dims with (ADR 0191): computed once by the
+    generator, never typed per palette, and read by every client."""
+
+    def test_it_is_the_ink_on_a_light_palette_and_the_well_on_a_dark_one(self):
+        for name, palette in RAW["palettes"].items():
+            self.assertNotIn("cast", palette, name)
+        every = {**tokens()["palettes"], "eink": tokens()["einkPalette"]}
+        for name, palette in every.items():
+            dark = luma(palette["ink"]) >= luma(palette["face"])
+            self.assertEqual(palette["cast"], palette["well"] if dark else palette["ink"], name)
+            # The clients tell a dark palette by `cast != ink`, so ink and well must differ.
+            self.assertNotEqual(palette["ink"], palette["well"], name)
+            self.assertLess(luma(palette["cast"]), luma(palette["face"]), name)
+        self.assertEqual(tokens()["palettes"]["deepHarbor"]["cast"], "#13313A")
+        self.assertEqual(tokens()["palettes"]["milk"]["cast"], tokens()["palettes"]["milk"]["ink"])
+
+    def test_every_client_has_the_role(self):
+        outputs = render_tokens(tokens())
+        for name, palette in tokens()["palettes"].items():
+            self.assertIn(f'cast: "{palette["cast"]}"', outputs[SWIFT_OUTPUT], name)
+        self.assertIn("cast: 0x13313A,", outputs[RUST_OUTPUT])
+        self.assertIn("cast = 0xFF13313A,", outputs[KOTLIN_OUTPUT])
 
 
 if __name__ == "__main__":

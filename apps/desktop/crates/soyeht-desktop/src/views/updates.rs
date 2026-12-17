@@ -3,7 +3,7 @@
 //! General panel shows the same sentences (`contracts/vectors/update-status.json`).
 
 use super::{
-    preferences::pill_button,
+    preferences::hairline_button,
     switch_popover::well_row,
     ui::{chrome_text, column, id, row, switch},
 };
@@ -27,7 +27,7 @@ impl Workbench {
             self.updates.headline(env!("CARGO_PKG_VERSION")),
             palette.ink,
         );
-        let check_now = pill_button(
+        let check_now = hairline_button(
             palette,
             "updates-check-now".into(),
             Some(Icon::Refresh),
@@ -36,14 +36,14 @@ impl Workbench {
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run_update_check(cx)));
         let offer = self.updates.offer().map(|offer| {
             let (package, notes) = (offer.package.url.clone(), offer.notes_url.clone());
-            let download = pill_button(
+            let download = hairline_button(
                 palette,
                 "updates-download".into(),
                 None,
                 &self.updates.download_label().unwrap_or_default(),
             )
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(&package)));
-            let release_notes = pill_button(palette, "updates-notes".into(), None, text::NOTES)
+            let release_notes = hairline_button(palette, "updates-notes".into(), None, text::NOTES)
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(&notes)));
             row()
                 .gap(px(space::X8))

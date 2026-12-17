@@ -7,7 +7,7 @@ use crate::{
     assets::Icon,
     neo,
     redock::PaneDrag,
-    theme::{Palette, desktop, elevation, glyph, pane_layout, radius, space, type_scale},
+    theme::{Palette, desktop, glyph, pane_layout, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::prelude::*;
@@ -28,7 +28,7 @@ impl Render for PaneGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // GPUI places this view at the corner of the header's grip, whatever margin it asks for, so
         // the padding is what puts the chip beside the pointer.
-        let chip = neo::raised(self.palette, radius::PILL, elevation::CHIP)
+        let chip = neo::floating(self.palette, neo::Float::Menu, radius::PILL)
             .opacity(desktop::DRAG_GHOST_OPACITY)
             .child(
                 row()
