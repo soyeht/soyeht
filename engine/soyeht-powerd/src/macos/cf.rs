@@ -40,6 +40,7 @@ impl Owned {
     }
 
     pub fn string(text: &str) -> Option<Self> {
+        // ignored: text with a NUL byte is no name of anything; the caller gets none
         let text = CString::new(text).ok()?;
         // SAFETY: `text` is a NUL-terminated C string that lives through the call, the allocator
         // is the default one (null) and the encoding is a constant of CoreFoundation.
@@ -59,11 +60,11 @@ pub fn text_of(string: Object) -> Option<String> {
     let mut buffer = [0 as c_char; 256];
     // SAFETY: `string` is a live string, and the buffer is as long as the size says.
     let ok = unsafe { CFStringGetCString(string, buffer.as_mut_ptr(), 256, UTF8) };
+    if ok == 0 {
+        return None;
+    }
     // SAFETY: on success the buffer holds a NUL-terminated string.
-    (ok != 0).then(|| {
-        unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) }
-            .to_str()
-            .ok()
-            .map(str::to_owned)
-    })?
+    let text = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) };
+    // ignored: a string that is not UTF-8 is not a team identifier; the caller gets none
+    text.to_str().ok().map(str::to_owned)
 }

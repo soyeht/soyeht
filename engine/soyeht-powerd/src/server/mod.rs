@@ -61,6 +61,7 @@ fn read_line(reader: &mut BufReader<&UnixStream>) -> Option<String> {
         .by_ref()
         .take(MAX_LINE as u64)
         .read_until(b'\n', &mut line)
+        // ignored: a timeout or a broken connection ends it, and the caller lets go
         .ok()?;
     if line.pop() != Some(b'\n') {
         return None;
@@ -106,6 +107,7 @@ impl Server {
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(100));
                 }
+                // ignored: the kind is logged; an accept error has nothing more to tell
                 Err(_) => {
                     log::event("powerd.serve_failed", &[("kind", "accept")]);
                     std::thread::sleep(Duration::from_secs(1));

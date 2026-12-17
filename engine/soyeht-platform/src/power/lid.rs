@@ -167,6 +167,7 @@ impl Helper {
                     link = locked(&kept.link);
                 }
             })
+            // ignored: with no thread there is no heartbeat, and the helper lets go by its silence
             .ok();
         Self { shared, thread }
     }

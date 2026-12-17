@@ -117,6 +117,7 @@ impl Hold {
     /// long as this hold lives. A second call only moves the floor. It does nothing on a system
     /// that is not a Mac. The helper not being there is not an error: [`Hold::lid`] says what
     /// came of it.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     pub fn cover_lid(&mut self, socket: &std::path::Path, floor_percent: u8) {
         #[cfg(target_os = "macos")]
         match &self.helper {
@@ -134,8 +135,6 @@ impl Hold {
                 ));
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (socket, floor_percent);
     }
 }
 
