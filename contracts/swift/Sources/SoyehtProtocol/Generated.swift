@@ -49,19 +49,68 @@ public enum StateSource: String, Codable, Sendable, CaseIterable {
     case `none` = "none"
 }
 
-public enum SnapshotSection: String, Codable, Sendable, CaseIterable {
-    case `workspaces` = "workspaces"
-    case `panes` = "panes"
-    case `tasks` = "tasks"
-    case `requests` = "requests"
-    case `attention` = "attention"
-    case `loops` = "loops"
-    case `devices` = "devices"
-    case `capabilities` = "capabilities"
-    case `streams` = "streams"
-    case `files` = "files"
-    case `writing` = "writing"
-    case `trust` = "trust"
+public enum SnapshotSection: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `workspaces`
+    case `panes`
+    case `tasks`
+    case `requests`
+    case `attention`
+    case `loops`
+    case `devices`
+    case `capabilities`
+    case `streams`
+    case `files`
+    case `writing`
+    case `trust`
+    case `moves`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [SnapshotSection] = [.`workspaces`, .`panes`, .`tasks`, .`requests`, .`attention`, .`loops`, .`devices`, .`capabilities`, .`streams`, .`files`, .`writing`, .`trust`, .`moves`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "workspaces": self = .`workspaces`
+        case "panes": self = .`panes`
+        case "tasks": self = .`tasks`
+        case "requests": self = .`requests`
+        case "attention": self = .`attention`
+        case "loops": self = .`loops`
+        case "devices": self = .`devices`
+        case "capabilities": self = .`capabilities`
+        case "streams": self = .`streams`
+        case "files": self = .`files`
+        case "writing": self = .`writing`
+        case "trust": self = .`trust`
+        case "moves": self = .`moves`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`workspaces`: "workspaces"
+        case .`panes`: "panes"
+        case .`tasks`: "tasks"
+        case .`requests`: "requests"
+        case .`attention`: "attention"
+        case .`loops`: "loops"
+        case .`devices`: "devices"
+        case .`capabilities`: "capabilities"
+        case .`streams`: "streams"
+        case .`files`: "files"
+        case .`writing`: "writing"
+        case .`trust`: "trust"
+        case .`moves`: "moves"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = SnapshotSection(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
@@ -115,9 +164,10 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
     case `ink_recognition_failed`
     case `pairing_code_invalid`
     case `too_many_open_files`
+    case `move_refused`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [ErrorKind] = [.`not_found`, .`invalid_params`, .`unauthorized`, .`forbidden_role`, .`pane_busy`, .`task_has_owner`, .`transition_refused`, .`stale_version`, .`idempotency_conflict`, .`harness_unavailable`, .`needs_login`, .`cursor_too_old`, .`resync_required`, .`slow_consumer`, .`protocol_version_unsupported`, .`disk_full`, .`ptyd_unavailable`, .`stale_engine_generation`, .`internal_error`, .`snapshot_too_large`, .`engine_identity_changed`, .`stale_attempt`, .`dependency_cycle`, .`dependency_open`, .`rate_limited`, .`stale_reference`, .`human_took_over`, .`web_host_unavailable`, .`navigation_refused`, .`writing_kind_refused`, .`writing_limit_exceeded`, .`writing_sidecar_conflict`, .`writing_line_not_found`, .`writing_scene_not_found`, .`writing_section_refused`, .`harness_switch_failed`, .`attachment_limit_exceeded`, .`platform_unsupported`, .`git_unavailable`, .`file_not_text`, .`file_too_large`, .`adapter_not_acknowledged`, .`workspace_folder_missing`, .`push_unavailable`, .`ink_unsupported`, .`ink_language_unavailable`, .`ink_limit_exceeded`, .`ink_recognition_failed`, .`pairing_code_invalid`, .`too_many_open_files`]
+    public static let allCases: [ErrorKind] = [.`not_found`, .`invalid_params`, .`unauthorized`, .`forbidden_role`, .`pane_busy`, .`task_has_owner`, .`transition_refused`, .`stale_version`, .`idempotency_conflict`, .`harness_unavailable`, .`needs_login`, .`cursor_too_old`, .`resync_required`, .`slow_consumer`, .`protocol_version_unsupported`, .`disk_full`, .`ptyd_unavailable`, .`stale_engine_generation`, .`internal_error`, .`snapshot_too_large`, .`engine_identity_changed`, .`stale_attempt`, .`dependency_cycle`, .`dependency_open`, .`rate_limited`, .`stale_reference`, .`human_took_over`, .`web_host_unavailable`, .`navigation_refused`, .`writing_kind_refused`, .`writing_limit_exceeded`, .`writing_sidecar_conflict`, .`writing_line_not_found`, .`writing_scene_not_found`, .`writing_section_refused`, .`harness_switch_failed`, .`attachment_limit_exceeded`, .`platform_unsupported`, .`git_unavailable`, .`file_not_text`, .`file_too_large`, .`adapter_not_acknowledged`, .`workspace_folder_missing`, .`push_unavailable`, .`ink_unsupported`, .`ink_language_unavailable`, .`ink_limit_exceeded`, .`ink_recognition_failed`, .`pairing_code_invalid`, .`too_many_open_files`, .`move_refused`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -171,6 +221,7 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case "ink_recognition_failed": self = .`ink_recognition_failed`
         case "pairing_code_invalid": self = .`pairing_code_invalid`
         case "too_many_open_files": self = .`too_many_open_files`
+        case "move_refused": self = .`move_refused`
         default: self = .unknown(rawValue)
         }
     }
@@ -226,6 +277,7 @@ public enum ErrorKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case .`ink_recognition_failed`: "ink_recognition_failed"
         case .`pairing_code_invalid`: "pairing_code_invalid"
         case .`too_many_open_files`: "too_many_open_files"
+        case .`move_refused`: "move_refused"
         case .unknown(let value): value
         }
     }
@@ -254,10 +306,14 @@ public struct ErrorData: Codable, Sendable {
     public var `kind`: ErrorKind
     public var `detail`: String?
     public var `retryAfterSec`: UInt32?
-    public init(`kind`: ErrorKind, `detail`: String? = nil, `retryAfterSec`: UInt32? = nil) {
+    public var `moveReason`: MoveRefusal?
+    public var `side`: MoveSide?
+    public init(`kind`: ErrorKind, `detail`: String? = nil, `retryAfterSec`: UInt32? = nil, `moveReason`: MoveRefusal? = nil, `side`: MoveSide? = nil) {
         self.`kind` = `kind`
         self.`detail` = `detail`
         self.`retryAfterSec` = `retryAfterSec`
+        self.`moveReason` = `moveReason`
+        self.`side` = `side`
     }
 }
 
@@ -403,7 +459,8 @@ public struct Pane: Codable, Sendable {
     public var `writingKind`: WritingKind?
     public var `writingSection`: WritingSection?
     public var `terminalHarness`: TerminalHarness?
-    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil) {
+    public var `move`: PaneMove?
+    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil) {
         self.`paneId` = `paneId`
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
@@ -431,6 +488,7 @@ public struct Pane: Codable, Sendable {
         self.`writingKind` = `writingKind`
         self.`writingSection` = `writingSection`
         self.`terminalHarness` = `terminalHarness`
+        self.`move` = `move`
     }
 }
 
@@ -5273,6 +5331,7 @@ public enum UsageProvider: String, Codable, Sendable, CaseIterable {
     case `codex` = "codex"
     case `cursor` = "cursor"
     case `opencode` = "opencode"
+    case `antigravity` = "antigravity"
 }
 
 public enum UsageState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
@@ -6695,6 +6754,7 @@ public enum EngineCapability: String, Codable, Sendable, CaseIterable {
     case `ink_recognition` = "ink-recognition"
     case `pairing_code` = "pairing-code"
     case `avatars` = "avatars"
+    case `session_move` = "session-move"
 }
 
 public enum WebInteractionMode: String, Codable, Sendable, CaseIterable {
@@ -8607,6 +8667,821 @@ public struct AvatarModelsProgressEvent: Codable, Sendable {
     }
 }
 
+public typealias MoveHash = String
+
+public enum MoveState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `preparing`
+    case `prepared`
+    case `committing`
+    case `committed`
+    case `released`
+    case `receiving`
+    case `received`
+    case `materializing`
+    case `arrived`
+    case `starting`
+    case `started`
+    case `cancelled`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [MoveState] = [.`preparing`, .`prepared`, .`committing`, .`committed`, .`released`, .`receiving`, .`received`, .`materializing`, .`arrived`, .`starting`, .`started`, .`cancelled`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "preparing": self = .`preparing`
+        case "prepared": self = .`prepared`
+        case "committing": self = .`committing`
+        case "committed": self = .`committed`
+        case "released": self = .`released`
+        case "receiving": self = .`receiving`
+        case "received": self = .`received`
+        case "materializing": self = .`materializing`
+        case "arrived": self = .`arrived`
+        case "starting": self = .`starting`
+        case "started": self = .`started`
+        case "cancelled": self = .`cancelled`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`preparing`: "preparing"
+        case .`prepared`: "prepared"
+        case .`committing`: "committing"
+        case .`committed`: "committed"
+        case .`released`: "released"
+        case .`receiving`: "receiving"
+        case .`received`: "received"
+        case .`materializing`: "materializing"
+        case .`arrived`: "arrived"
+        case .`starting`: "starting"
+        case .`started`: "started"
+        case .`cancelled`: "cancelled"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = MoveState(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum MoveSide: String, Codable, Sendable, CaseIterable {
+    case `source` = "source"
+    case `target` = "target"
+}
+
+public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `engine_too_old`
+    case `repository_not_found`
+    case `no_origin`
+    case `base_missing`
+    case `harness_not_installed`
+    case `harness_needs_login`
+    case `folder_not_trusted`
+    case `no_space`
+    case `unsafe_path`
+    case `too_many_moves`
+    case `not_an_agent_pane`
+    case `no_repository`
+    case `detached_head`
+    case `no_commits`
+    case `git_busy`
+    case `conflicts`
+    case `nested_repository`
+    case `submodule_unpushed`
+    case `lfs_unpushed`
+    case `too_large`
+    case `turn_running`
+    case `owns_task`
+    case `has_helpers`
+    case `changed_since_prepare`
+    case `already_moving`
+    case `already_moved`
+    case `lease_running`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`no_commits`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "engine_too_old": self = .`engine_too_old`
+        case "repository_not_found": self = .`repository_not_found`
+        case "no_origin": self = .`no_origin`
+        case "base_missing": self = .`base_missing`
+        case "harness_not_installed": self = .`harness_not_installed`
+        case "harness_needs_login": self = .`harness_needs_login`
+        case "folder_not_trusted": self = .`folder_not_trusted`
+        case "no_space": self = .`no_space`
+        case "unsafe_path": self = .`unsafe_path`
+        case "too_many_moves": self = .`too_many_moves`
+        case "not_an_agent_pane": self = .`not_an_agent_pane`
+        case "no_repository": self = .`no_repository`
+        case "detached_head": self = .`detached_head`
+        case "no_commits": self = .`no_commits`
+        case "git_busy": self = .`git_busy`
+        case "conflicts": self = .`conflicts`
+        case "nested_repository": self = .`nested_repository`
+        case "submodule_unpushed": self = .`submodule_unpushed`
+        case "lfs_unpushed": self = .`lfs_unpushed`
+        case "too_large": self = .`too_large`
+        case "turn_running": self = .`turn_running`
+        case "owns_task": self = .`owns_task`
+        case "has_helpers": self = .`has_helpers`
+        case "changed_since_prepare": self = .`changed_since_prepare`
+        case "already_moving": self = .`already_moving`
+        case "already_moved": self = .`already_moved`
+        case "lease_running": self = .`lease_running`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`engine_too_old`: "engine_too_old"
+        case .`repository_not_found`: "repository_not_found"
+        case .`no_origin`: "no_origin"
+        case .`base_missing`: "base_missing"
+        case .`harness_not_installed`: "harness_not_installed"
+        case .`harness_needs_login`: "harness_needs_login"
+        case .`folder_not_trusted`: "folder_not_trusted"
+        case .`no_space`: "no_space"
+        case .`unsafe_path`: "unsafe_path"
+        case .`too_many_moves`: "too_many_moves"
+        case .`not_an_agent_pane`: "not_an_agent_pane"
+        case .`no_repository`: "no_repository"
+        case .`detached_head`: "detached_head"
+        case .`no_commits`: "no_commits"
+        case .`git_busy`: "git_busy"
+        case .`conflicts`: "conflicts"
+        case .`nested_repository`: "nested_repository"
+        case .`submodule_unpushed`: "submodule_unpushed"
+        case .`lfs_unpushed`: "lfs_unpushed"
+        case .`too_large`: "too_large"
+        case .`turn_running`: "turn_running"
+        case .`owns_task`: "owns_task"
+        case .`has_helpers`: "has_helpers"
+        case .`changed_since_prepare`: "changed_since_prepare"
+        case .`already_moving`: "already_moving"
+        case .`already_moved`: "already_moved"
+        case .`lease_running`: "lease_running"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = MoveRefusal(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum MoveWarningKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `folder_shared`
+    case `model_not_offered`
+    case `effort_not_offered`
+    case `mode_not_carried`
+    case `worktree_untrusted`
+    case `branch_in_use`
+    case `lfs_pointers`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [MoveWarningKind] = [.`folder_shared`, .`model_not_offered`, .`effort_not_offered`, .`mode_not_carried`, .`worktree_untrusted`, .`branch_in_use`, .`lfs_pointers`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "folder_shared": self = .`folder_shared`
+        case "model_not_offered": self = .`model_not_offered`
+        case "effort_not_offered": self = .`effort_not_offered`
+        case "mode_not_carried": self = .`mode_not_carried`
+        case "worktree_untrusted": self = .`worktree_untrusted`
+        case "branch_in_use": self = .`branch_in_use`
+        case "lfs_pointers": self = .`lfs_pointers`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`folder_shared`: "folder_shared"
+        case .`model_not_offered`: "model_not_offered"
+        case .`effort_not_offered`: "effort_not_offered"
+        case .`mode_not_carried`: "mode_not_carried"
+        case .`worktree_untrusted`: "worktree_untrusted"
+        case .`branch_in_use`: "branch_in_use"
+        case .`lfs_pointers`: "lfs_pointers"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = MoveWarningKind(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum MoveArtifactKind: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `git`
+    case `transcript`
+    case `native`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [MoveArtifactKind] = [.`git`, .`transcript`, .`native`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "git": self = .`git`
+        case "transcript": self = .`transcript`
+        case "native": self = .`native`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`git`: "git"
+        case .`transcript`: "transcript"
+        case .`native`: "native"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = MoveArtifactKind(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum MovePhase: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `stopping`
+    case `packing`
+    case `sending`
+    case `unpacking`
+    case `starting`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [MovePhase] = [.`stopping`, .`packing`, .`sending`, .`unpacking`, .`starting`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "stopping": self = .`stopping`
+        case "packing": self = .`packing`
+        case "sending": self = .`sending`
+        case "unpacking": self = .`unpacking`
+        case "starting": self = .`starting`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`stopping`: "stopping"
+        case .`packing`: "packing"
+        case .`sending`: "sending"
+        case .`unpacking`: "unpacking"
+        case .`starting`: "starting"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = MovePhase(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum MoveContinuation: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `native`
+    case `package`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [MoveContinuation] = [.`native`, .`package`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "native": self = .`native`
+        case "package": self = .`package`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`native`: "native"
+        case .`package`: "package"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = MoveContinuation(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct MovePeer: Codable, Sendable {
+    public var `engineId`: Id
+    public var `name`: String
+    public init(`engineId`: Id, `name`: String) {
+        self.`engineId` = `engineId`
+        self.`name` = `name`
+    }
+}
+
+public struct MoveFileList: Codable, Sendable {
+    public var `names`: [String]
+    public var `count`: UInt32
+    public init(`names`: [String], `count`: UInt32) {
+        self.`names` = `names`
+        self.`count` = `count`
+    }
+}
+
+public struct MoveLeftBehind: Codable, Sendable {
+    public var `ignored`: UInt32
+    public var `large`: MoveFileList
+    public var `secret`: MoveFileList
+    public init(`ignored`: UInt32, `large`: MoveFileList, `secret`: MoveFileList) {
+        self.`ignored` = `ignored`
+        self.`large` = `large`
+        self.`secret` = `secret`
+    }
+}
+
+public struct MoveFinding: Codable, Sendable {
+    public var `reason`: MoveRefusal
+    public var `subject`: String?
+    public var `size`: Decimal?
+    public var `limit`: Decimal?
+    public init(`reason`: MoveRefusal, `subject`: String? = nil, `size`: Decimal? = nil, `limit`: Decimal? = nil) {
+        self.`reason` = `reason`
+        self.`subject` = `subject`
+        self.`size` = `size`
+        self.`limit` = `limit`
+    }
+}
+
+public struct MoveWarning: Codable, Sendable {
+    public var `kind`: MoveWarningKind
+    public var `subject`: String?
+    public var `original`: String?
+    public init(`kind`: MoveWarningKind, `subject`: String? = nil, `original`: String? = nil) {
+        self.`kind` = `kind`
+        self.`subject` = `subject`
+        self.`original` = `original`
+    }
+}
+
+public struct MoveSummary: Codable, Sendable {
+    public var `branch`: String
+    public var `head`: String
+    public var `repoKey`: String
+    public var `origin`: String?
+    public var `subfolder`: String?
+    public var `changedFiles`: UInt32
+    public var `newFiles`: UInt32
+    public var `leftBehind`: MoveLeftBehind
+    public var `estimatedBytes`: Decimal
+    public var `harness`: Id
+    public var `model`: String?
+    public var `effort`: String?
+    public var `mode`: String?
+    public var `turnRunning`: Bool
+    public var `nativeLikely`: Bool
+    public init(`branch`: String, `head`: String, `repoKey`: String, `origin`: String? = nil, `subfolder`: String? = nil, `changedFiles`: UInt32, `newFiles`: UInt32, `leftBehind`: MoveLeftBehind, `estimatedBytes`: Decimal, `harness`: Id, `model`: String? = nil, `effort`: String? = nil, `mode`: String? = nil, `turnRunning`: Bool, `nativeLikely`: Bool) {
+        self.`branch` = `branch`
+        self.`head` = `head`
+        self.`repoKey` = `repoKey`
+        self.`origin` = `origin`
+        self.`subfolder` = `subfolder`
+        self.`changedFiles` = `changedFiles`
+        self.`newFiles` = `newFiles`
+        self.`leftBehind` = `leftBehind`
+        self.`estimatedBytes` = `estimatedBytes`
+        self.`harness` = `harness`
+        self.`model` = `model`
+        self.`effort` = `effort`
+        self.`mode` = `mode`
+        self.`turnRunning` = `turnRunning`
+        self.`nativeLikely` = `nativeLikely`
+    }
+}
+
+public struct MoveWorkspace: Codable, Sendable {
+    public var `workspaceId`: Id
+    public var `name`: String
+    public var `folder`: String
+    public var `trust`: ProjectTrust
+    public var `harness`: HarnessSetupState
+    public var `origin`: String?
+    public init(`workspaceId`: Id, `name`: String, `folder`: String, `trust`: ProjectTrust, `harness`: HarnessSetupState, `origin`: String? = nil) {
+        self.`workspaceId` = `workspaceId`
+        self.`name` = `name`
+        self.`folder` = `folder`
+        self.`trust` = `trust`
+        self.`harness` = `harness`
+        self.`origin` = `origin`
+    }
+}
+
+public struct MoveArtifact: Codable, Sendable {
+    public var `kind`: MoveArtifactKind
+    public var `bytes`: Decimal
+    public var `sha256`: MoveHash
+    public var `parts`: UInt32
+    public var `partHashes`: [MoveHash]
+    public init(`kind`: MoveArtifactKind, `bytes`: Decimal, `sha256`: MoveHash, `parts`: UInt32, `partHashes`: [MoveHash]) {
+        self.`kind` = `kind`
+        self.`bytes` = `bytes`
+        self.`sha256` = `sha256`
+        self.`parts` = `parts`
+        self.`partHashes` = `partHashes`
+    }
+}
+
+public struct MovePaneSpec: Codable, Sendable {
+    public var `name`: String
+    public var `harness`: Id
+    public var `model`: String?
+    public var `effort`: String?
+    public var `mode`: String?
+    public init(`name`: String, `harness`: Id, `model`: String? = nil, `effort`: String? = nil, `mode`: String? = nil) {
+        self.`name` = `name`
+        self.`harness` = `harness`
+        self.`model` = `model`
+        self.`effort` = `effort`
+        self.`mode` = `mode`
+    }
+}
+
+public struct MoveManifest: Codable, Sendable {
+    public var `moveId`: Id
+    public var `repoKey`: String
+    public var `origin`: String
+    public var `branch`: String
+    public var `head`: String
+    public var `subfolder`: String?
+    public var `artifacts`: [MoveArtifact]
+    public var `pane`: MovePaneSpec
+    public var `harnessVersion`: String?
+    public var `harnessFingerprint`: String?
+    public var `leftBehind`: MoveLeftBehind
+    public var `sourceName`: String
+    public var `at`: String
+    public init(`moveId`: Id, `repoKey`: String, `origin`: String, `branch`: String, `head`: String, `subfolder`: String? = nil, `artifacts`: [MoveArtifact], `pane`: MovePaneSpec, `harnessVersion`: String? = nil, `harnessFingerprint`: String? = nil, `leftBehind`: MoveLeftBehind, `sourceName`: String, `at`: String) {
+        self.`moveId` = `moveId`
+        self.`repoKey` = `repoKey`
+        self.`origin` = `origin`
+        self.`branch` = `branch`
+        self.`head` = `head`
+        self.`subfolder` = `subfolder`
+        self.`artifacts` = `artifacts`
+        self.`pane` = `pane`
+        self.`harnessVersion` = `harnessVersion`
+        self.`harnessFingerprint` = `harnessFingerprint`
+        self.`leftBehind` = `leftBehind`
+        self.`sourceName` = `sourceName`
+        self.`at` = `at`
+    }
+}
+
+public struct MoveMissing: Codable, Sendable {
+    public var `artifact`: MoveArtifactKind
+    public var `indexes`: [UInt32]
+    public init(`artifact`: MoveArtifactKind, `indexes`: [UInt32]) {
+        self.`artifact` = `artifact`
+        self.`indexes` = `indexes`
+    }
+}
+
+public struct MovePart: Codable, Sendable {
+    public var `index`: UInt32
+    public var `bytes`: Decimal
+    public var `sha256`: MoveHash
+    public var `data`: AttachmentRef
+    public init(`index`: UInt32, `bytes`: Decimal, `sha256`: MoveHash, `data`: AttachmentRef) {
+        self.`index` = `index`
+        self.`bytes` = `bytes`
+        self.`sha256` = `sha256`
+        self.`data` = `data`
+    }
+}
+
+public struct MoveInfo: Codable, Sendable {
+    public var `moveId`: Id
+    public var `side`: MoveSide
+    public var `state`: MoveState
+    public var `paneId`: Id?
+    public var `workspaceId`: Id?
+    public var `peer`: MovePeer?
+    public var `reason`: String?
+    public var `commitSeq`: Decimal?
+    public var `branch`: String?
+    public var `continuation`: MoveContinuation?
+    public init(`moveId`: Id, `side`: MoveSide, `state`: MoveState, `paneId`: Id? = nil, `workspaceId`: Id? = nil, `peer`: MovePeer? = nil, `reason`: String? = nil, `commitSeq`: Decimal? = nil, `branch`: String? = nil, `continuation`: MoveContinuation? = nil) {
+        self.`moveId` = `moveId`
+        self.`side` = `side`
+        self.`state` = `state`
+        self.`paneId` = `paneId`
+        self.`workspaceId` = `workspaceId`
+        self.`peer` = `peer`
+        self.`reason` = `reason`
+        self.`commitSeq` = `commitSeq`
+        self.`branch` = `branch`
+        self.`continuation` = `continuation`
+    }
+}
+
+public struct PaneMove: Codable, Sendable {
+    public var `moveId`: Id
+    public var `state`: MoveState
+    public var `peer`: MovePeer
+    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer) {
+        self.`moveId` = `moveId`
+        self.`state` = `state`
+        self.`peer` = `peer`
+    }
+}
+
+public struct MoveCheckParams: Codable, Sendable {
+    public var `paneId`: Id
+    public init(`paneId`: Id) {
+        self.`paneId` = `paneId`
+    }
+}
+
+public struct MoveCheckResult: Codable, Sendable {
+    public var `movable`: Bool
+    public var `refusals`: [MoveFinding]
+    public var `warnings`: [MoveWarning]
+    public var `summary`: MoveSummary?
+    public init(`movable`: Bool, `refusals`: [MoveFinding], `warnings`: [MoveWarning], `summary`: MoveSummary? = nil) {
+        self.`movable` = `movable`
+        self.`refusals` = `refusals`
+        self.`warnings` = `warnings`
+        self.`summary` = `summary`
+    }
+}
+
+public struct MoveTargetCheckParams: Codable, Sendable {
+    public var `repoKey`: String
+    public var `origin`: String
+    public var `harness`: Id
+    public var `estimatedBytes`: Decimal
+    public init(`repoKey`: String, `origin`: String, `harness`: Id, `estimatedBytes`: Decimal) {
+        self.`repoKey` = `repoKey`
+        self.`origin` = `origin`
+        self.`harness` = `harness`
+        self.`estimatedBytes` = `estimatedBytes`
+    }
+}
+
+public struct MoveTargetCheckResult: Codable, Sendable {
+    public var `ready`: Bool
+    public var `refusals`: [MoveFinding]
+    public var `workspaces`: [MoveWorkspace]
+    public var `otherOrigins`: [MoveWorkspace]
+    public init(`ready`: Bool, `refusals`: [MoveFinding], `workspaces`: [MoveWorkspace], `otherOrigins`: [MoveWorkspace]) {
+        self.`ready` = `ready`
+        self.`refusals` = `refusals`
+        self.`workspaces` = `workspaces`
+        self.`otherOrigins` = `otherOrigins`
+    }
+}
+
+public struct MovePrepareParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `moveId`: Id
+    public var `peer`: MovePeer
+    public var `stopTurn`: Bool?
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `moveId`: Id, `peer`: MovePeer, `stopTurn`: Bool? = nil, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`moveId` = `moveId`
+        self.`peer` = `peer`
+        self.`stopTurn` = `stopTurn`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MovePrepareResult: Codable, Sendable {
+    public var `moveId`: Id
+    public var `state`: MoveState
+    public init(`moveId`: Id, `state`: MoveState) {
+        self.`moveId` = `moveId`
+        self.`state` = `state`
+    }
+}
+
+public struct MovePartGetParams: Codable, Sendable {
+    public var `moveId`: Id
+    public var `artifact`: MoveArtifactKind
+    public var `index`: UInt32
+    public init(`moveId`: Id, `artifact`: MoveArtifactKind, `index`: UInt32) {
+        self.`moveId` = `moveId`
+        self.`artifact` = `artifact`
+        self.`index` = `index`
+    }
+}
+
+public struct MoveReceiveParams: Codable, Sendable {
+    public var `moveId`: Id
+    public var `manifest`: MoveManifest
+    public var `peer`: MovePeer
+    public var `workspaceId`: Id
+    public var `confirmSameRepository`: Bool?
+    public var `idempotencyKey`: Id
+    public init(`moveId`: Id, `manifest`: MoveManifest, `peer`: MovePeer, `workspaceId`: Id, `confirmSameRepository`: Bool? = nil, `idempotencyKey`: Id) {
+        self.`moveId` = `moveId`
+        self.`manifest` = `manifest`
+        self.`peer` = `peer`
+        self.`workspaceId` = `workspaceId`
+        self.`confirmSameRepository` = `confirmSameRepository`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MoveReceiveResult: Codable, Sendable {
+    public var `state`: MoveState
+    public var `missing`: [MoveMissing]
+    public init(`state`: MoveState, `missing`: [MoveMissing]) {
+        self.`state` = `state`
+        self.`missing` = `missing`
+    }
+}
+
+public struct MovePartPutParams: Codable, Sendable {
+    public var `moveId`: Id
+    public var `artifact`: MoveArtifactKind
+    public var `index`: UInt32
+    public var `sha256`: MoveHash
+    public var `data`: AttachmentRef
+    public var `idempotencyKey`: Id
+    public init(`moveId`: Id, `artifact`: MoveArtifactKind, `index`: UInt32, `sha256`: MoveHash, `data`: AttachmentRef, `idempotencyKey`: Id) {
+        self.`moveId` = `moveId`
+        self.`artifact` = `artifact`
+        self.`index` = `index`
+        self.`sha256` = `sha256`
+        self.`data` = `data`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MovePartPutResult: Codable, Sendable {
+    public var `received`: UInt32
+    public var `missing`: [MoveMissing]
+    public init(`received`: UInt32, `missing`: [MoveMissing]) {
+        self.`received` = `received`
+        self.`missing` = `missing`
+    }
+}
+
+public struct MoveMaterializeParams: Codable, Sendable {
+    public var `moveId`: Id
+    public var `trustWorktree`: Bool?
+    public var `idempotencyKey`: Id
+    public init(`moveId`: Id, `trustWorktree`: Bool? = nil, `idempotencyKey`: Id) {
+        self.`moveId` = `moveId`
+        self.`trustWorktree` = `trustWorktree`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MoveStateResult: Codable, Sendable {
+    public var `state`: MoveState
+    public init(`state`: MoveState) {
+        self.`state` = `state`
+    }
+}
+
+public struct MoveCommitParams: Codable, Sendable {
+    public var `moveId`: Id
+    public var `idempotencyKey`: Id
+    public init(`moveId`: Id, `idempotencyKey`: Id) {
+        self.`moveId` = `moveId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MoveStartParams: Codable, Sendable {
+    public var `moveId`: Id
+    public var `commitSeq`: Decimal
+    public var `continue`: Bool
+    public var `idempotencyKey`: Id
+    public init(`moveId`: Id, `commitSeq`: Decimal, `continue`: Bool, `idempotencyKey`: Id) {
+        self.`moveId` = `moveId`
+        self.`commitSeq` = `commitSeq`
+        self.`continue` = `continue`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MoveCancelParams: Codable, Sendable {
+    public var `moveId`: Id
+    public var `targetCancelled`: Bool?
+    public var `force`: Bool?
+    public var `idempotencyKey`: Id
+    public init(`moveId`: Id, `targetCancelled`: Bool? = nil, `force`: Bool? = nil, `idempotencyKey`: Id) {
+        self.`moveId` = `moveId`
+        self.`targetCancelled` = `targetCancelled`
+        self.`force` = `force`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MoveWorktreeCleanParams: Codable, Sendable {
+    public var `moveId`: Id
+    public var `idempotencyKey`: Id
+    public init(`moveId`: Id, `idempotencyKey`: Id) {
+        self.`moveId` = `moveId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MoveWorktreeCleanResult: Codable, Sendable {
+    public var `cleaned`: Bool
+    public var `reason`: String?
+    public init(`cleaned`: Bool, `reason`: String? = nil) {
+        self.`cleaned` = `cleaned`
+        self.`reason` = `reason`
+    }
+}
+
+public struct MoveStatusParams: Codable, Sendable {
+    public var `moveId`: Id?
+    public init(`moveId`: Id? = nil) {
+        self.`moveId` = `moveId`
+    }
+}
+
+public struct MoveStatusResult: Codable, Sendable {
+    public var `moves`: [MoveInfo]
+    public init(`moves`: [MoveInfo]) {
+        self.`moves` = `moves`
+    }
+}
+
+public struct MoveUpdatedEvent: Codable, Sendable {
+    public var `eventId`: Decimal
+    public var `at`: String
+    public var `actor`: Actor?
+    public var `moveId`: Id
+    public var `side`: MoveSide
+    public var `state`: MoveState
+    public var `paneId`: Id?
+    public var `workspaceId`: Id?
+    public var `peer`: MovePeer?
+    public var `reason`: String?
+    public var `manifest`: MoveManifest?
+    public var `warnings`: [MoveWarning]?
+    public var `continuation`: MoveContinuation?
+    public var `commitSeq`: Decimal?
+    public var `branch`: String?
+    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `moveId`: Id, `side`: MoveSide, `state`: MoveState, `paneId`: Id? = nil, `workspaceId`: Id? = nil, `peer`: MovePeer? = nil, `reason`: String? = nil, `manifest`: MoveManifest? = nil, `warnings`: [MoveWarning]? = nil, `continuation`: MoveContinuation? = nil, `commitSeq`: Decimal? = nil, `branch`: String? = nil) {
+        self.`eventId` = `eventId`
+        self.`at` = `at`
+        self.`actor` = `actor`
+        self.`moveId` = `moveId`
+        self.`side` = `side`
+        self.`state` = `state`
+        self.`paneId` = `paneId`
+        self.`workspaceId` = `workspaceId`
+        self.`peer` = `peer`
+        self.`reason` = `reason`
+        self.`manifest` = `manifest`
+        self.`warnings` = `warnings`
+        self.`continuation` = `continuation`
+        self.`commitSeq` = `commitSeq`
+        self.`branch` = `branch`
+    }
+}
+
+public struct MoveProgressEvent: Codable, Sendable {
+    public var `moveId`: Id
+    public var `phase`: MovePhase
+    public var `done`: UInt32
+    public var `total`: UInt32
+    public init(`moveId`: Id, `phase`: MovePhase, `done`: UInt32, `total`: UInt32) {
+        self.`moveId` = `moveId`
+        self.`phase` = `phase`
+        self.`done` = `done`
+        self.`total` = `total`
+    }
+}
+
 public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case hello = "hello"
     case stateSnapshot = "state.snapshot"
@@ -8775,6 +9650,18 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case avatarPackageRead = "avatar.package.read"
     case avatarModelsStatus = "avatar.models.status"
     case avatarModelsInstall = "avatar.models.install"
+    case moveCheck = "move.check"
+    case moveTargetCheck = "move.target.check"
+    case movePrepare = "move.prepare"
+    case movePartGet = "move.part.get"
+    case moveReceive = "move.receive"
+    case movePartPut = "move.part.put"
+    case moveMaterialize = "move.materialize"
+    case moveCommit = "move.commit"
+    case moveStart = "move.start"
+    case moveCancel = "move.cancel"
+    case moveWorktreeClean = "move.worktree.clean"
+    case moveStatus = "move.status"
     case avatarFramesGenerate = "avatar.frames.generate"
 }
 
@@ -8860,6 +9747,8 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case avatarBuildProgress = "avatar.build.progress"
     case avatarModelsChanged = "avatar.models.changed"
     case avatarModelsProgress = "avatar.models.progress"
+    case moveUpdated = "move.updated"
+    case moveProgress = "move.progress"
 }
 
 public struct EventDescriptor: Sendable {
@@ -8953,4 +9842,6 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .avatarBuildProgress: EventDescriptor(paramsType: "AvatarBuildProgressEvent", durable: false),
     .avatarModelsChanged: EventDescriptor(paramsType: "AvatarModelsStatus", durable: false),
     .avatarModelsProgress: EventDescriptor(paramsType: "AvatarModelsProgressEvent", durable: false),
+    .moveUpdated: EventDescriptor(paramsType: "MoveUpdatedEvent", durable: true),
+    .moveProgress: EventDescriptor(paramsType: "MoveProgressEvent", durable: false),
 ]

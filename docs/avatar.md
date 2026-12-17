@@ -2,7 +2,7 @@
 
 A workspace is a project, and it can have one avatar: a face you talk to, by voice or by text. The
 avatar is the workspace's lead agent, so it thinks with the agent you chose (Claude Code, Codex,
-Cursor or OpenCode) and does what that agent does. What the avatar adds is a face, a voice you can
+Cursor, OpenCode or Antigravity) and does what that agent does. What the avatar adds is a face, a voice you can
 talk to, and a voice that reads the replies aloud ([ADR 0166](adr/0166-a-workspace-is-a-project-with-one-avatar-agent.md),
 [contract 19](contracts/19-avatar.md), [contract 20](contracts/20-voice-loop.md)).
 [PRIVACY.md](../PRIVACY.md) says what leaves your devices.
