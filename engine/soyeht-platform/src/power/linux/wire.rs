@@ -263,6 +263,7 @@ impl Fields {
 
 /// The index of the file descriptor a reply of signature `h` carries.
 pub(super) fn fd_index(body: &[u8]) -> Option<u32> {
+    // ignored: a body too short for an index has none, which is what `None` says
     u32_at(body, 0).ok()
 }
 

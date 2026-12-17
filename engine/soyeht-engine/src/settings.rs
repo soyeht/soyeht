@@ -2,11 +2,12 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
+    model,
     ports::StorePort,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    event, method,
+    SettingsSetParams, event, method,
     setting::{self, SettingError},
 };
 
@@ -48,21 +49,27 @@ impl Core {
     /// `settings.set`. Turning the wake lock on or off is made off the Core lock before the
     /// setting is stored (`keep_awake`); every other setting is stored at once.
     pub fn setting_set(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
-        let key = errors::param_str(params, "key")?;
-        let value = &params["value"];
-        setting::validate(key, value).map_err(unknown_or_invalid)?;
-        match (key, value.as_bool()) {
+        let SettingsSetParams { key, value, .. } = model::typed_params(params)?;
+        setting::validate(&key, &value).map_err(unknown_or_invalid)?;
+        match (key.as_str(), value.as_bool()) {
             (setting::POWER_KEEP_AWAKE, Some(wish)) => {
                 crate::keep_awake::set(self, connection, params, wish)
             }
-            _ => self.store_setting(connection, params).map(Outcome::Reply),
+            _ => self
+                .store_setting(connection, params, &key, &value)
+                .map(Outcome::Reply),
         }
     }
 
-    /// Stores a setting that `setting_set` validated, and tells the clients.
-    pub(crate) fn store_setting(&mut self, connection: &str, params: &Value) -> Result<Value> {
-        let key = errors::param_str(params, "key")?;
-        let value = &params["value"];
+    /// Stores a setting that `setting_set` validated, and tells the clients. `params` is what
+    /// the request said, which the idempotency receipt keeps a fingerprint of.
+    pub(crate) fn store_setting(
+        &mut self,
+        connection: &str,
+        params: &Value,
+        key: &str,
+        value: &Value,
+    ) -> Result<Value> {
         Ok(self
             .mutate(connection, method::SETTINGS_SET, params, |tx| {
                 tx.set_setting(key, value)?;

@@ -9,8 +9,8 @@ use std::{fs, path::Path};
 pub(super) const SUPPLIES: &str = "/sys/class/power_supply";
 
 fn text(folder: &Path, name: &str) -> Option<String> {
-    // ignored: a supply that does not show the file has no answer, which is what `None` says
     fs::read_to_string(folder.join(name))
+        // ignored: a supply that does not show the file has no answer, which is what `None` says
         .ok()
         .map(|text| text.trim().to_owned())
 }

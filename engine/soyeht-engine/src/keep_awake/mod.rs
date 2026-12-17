@@ -29,7 +29,7 @@ use crate::{
     streak::Streak,
 };
 use policy::Want;
-use serde_json::Value;
+use serde_json::{Value, json};
 use soyeht_platform::{
     log::{self, Failure as _},
     power::{self, Source},
@@ -170,7 +170,12 @@ pub(crate) fn set(
         move || pass(&port, wish, floor),
         move |core, pass| {
             let pass = pass?;
-            let result = core.store_setting(&connection, &params)?;
+            let result = core.store_setting(
+                &connection,
+                &params,
+                setting::POWER_KEEP_AWAKE,
+                &json!(wish),
+            )?;
             record(core, &pass)?;
             Ok(Outcome::Reply(result))
         },
@@ -199,7 +204,12 @@ pub(crate) async fn watch(core: Shared) -> Result<()> {
                 Ok(match found {
                     Ok(Ok(found)) => record(core, &found).map_err(|error| error.failure_kind()),
                     Ok(Err(error)) => Err(error.failure_kind()),
-                    Err(_) => Err("pass_ended".to_owned()),
+                    Err(error) => Err(if error.is_panic() {
+                        "pass_panicked"
+                    } else {
+                        "pass_cancelled"
+                    }
+                    .to_owned()),
                 })
             })
             .await?;

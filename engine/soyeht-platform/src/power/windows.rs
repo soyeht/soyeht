@@ -62,6 +62,7 @@ pub(super) fn acquire(_reason: &str) -> Result<(Hold, bool), Error> {
             join(thread);
             Err(Error::Refused)
         }
+        // ignored: a thread that ended without answering is `Error::Io`, whatever ended it
         Err(_) => {
             join(thread);
             Err(Error::Io)

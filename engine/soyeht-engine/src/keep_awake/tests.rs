@@ -53,15 +53,19 @@ struct Rig {
     receiver: outbox::Receiver,
 }
 
+fn supervisor_ok(
+    _: soyeht_ptyd::wire::Request,
+) -> std::result::Result<soyeht_ptyd::wire::Response, soyeht_ptyd::Error> {
+    Ok(soyeht_ptyd::wire::Response::Ok)
+}
+
 fn boot(
     directory: &std::path::Path,
     system: &Arc<Mutex<System>>,
 ) -> (Core, String, outbox::Receiver) {
     let mut core = Core::open_with(directory, Arc::new(FakeSystem(Arc::clone(system)))).unwrap();
     core.background = crate::offload::Background::inline();
-    core.link_supervisor(Box::new(test_panes::Answering(|_| {
-        Ok(soyeht_ptyd::wire::Response::Ok)
-    })));
+    core.link_supervisor(Box::new(test_panes::Answering(supervisor_ok)));
     let (outbox, receiver) = outbox::channel();
     let connection = core.connect(true, true, outbox).unwrap();
     let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
@@ -100,13 +104,12 @@ impl Rig {
             params["idempotencyKey"] = json!(Uuid::new_v4().to_string());
         }
         let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
-        match self.core.dispatch_inline(&self.connection, request)? {
-            Outcome::Reply(value) => {
-                soyeht_protocol::validate::result(method, &value).unwrap();
-                Ok(value)
-            }
-            _ => panic!("{method} did not reply with a value"),
-        }
+        let outcome = self.core.dispatch_inline(&self.connection, request)?;
+        let Outcome::Reply(value) = outcome else {
+            panic!("{method} did not reply with a value");
+        };
+        assert!(soyeht_protocol::validate::result(method, &value).is_ok());
+        Ok(value)
     }
 
     fn set(&mut self, key: &str, value: Value) -> Result<Value> {
@@ -143,25 +146,22 @@ impl Rig {
 
     /// The notifications the connection has been sent since the last call, by name.
     fn notifications(&mut self) -> Vec<String> {
-        let receiver = &mut self.receiver;
-        tokio::runtime::Builder::new_current_thread()
+        let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
-            .unwrap()
-            .block_on(async {
-                let mut names = Vec::new();
-                while let Ok(Ok(Some(packet))) =
-                    tokio::time::timeout(std::time::Duration::from_millis(20), receiver.next())
-                        .await
-                {
-                    let soyeht_protocol::frame::Frame::Json(bytes) = packet.frame else {
-                        continue;
-                    };
-                    let message: Value = serde_json::from_slice(&bytes).unwrap();
-                    names.push(message["method"].as_str().unwrap_or("").to_owned());
-                }
-                names
-            })
+            .unwrap();
+        let wait = std::time::Duration::from_millis(20);
+        let mut names = Vec::new();
+        loop {
+            let next = runtime.block_on(tokio::time::timeout(wait, self.receiver.next()));
+            let Ok(Ok(Some(packet))) = next else {
+                return names;
+            };
+            if let soyeht_protocol::frame::Frame::Json(bytes) = packet.frame {
+                let message: Value = serde_json::from_slice(&bytes).unwrap();
+                names.push(message["method"].as_str().unwrap_or("").to_owned());
+            }
+        }
     }
 
     /// How many times the connection was told the state changed since the last call.

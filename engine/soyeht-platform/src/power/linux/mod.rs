@@ -38,6 +38,10 @@ const DEFAULT_BUS: &str = "/run/dbus/system_bus_socket";
 const STEP: Duration = Duration::from_secs(5);
 /// What a message may weigh: the bus's own limit is far above anything logind sends here.
 const MAX_MESSAGE: usize = 1 << 16;
+/// The longest line of the authentication dialogue.
+const MAX_LINE: usize = 300;
+/// How much one read of the socket takes.
+const READ: usize = 2048;
 /// The descriptors one read may bring.
 const MAX_FDS: usize = 8;
 
@@ -67,7 +71,13 @@ pub(super) fn acquire(reason: &str) -> Result<(Hold, bool), Error> {
     let sleep = bus.inhibit("sleep:idle", reason)?;
     // Best effort: the lock that keeps a closed lid from suspending is not the hold, and a system
     // whose policy says no still keeps the system awake while the lid is open.
-    let lid = bus.inhibit("handle-lid-switch", reason).ok();
+    let lid = match bus.inhibit("handle-lid-switch", reason) {
+        Ok(lock) => Some(lock),
+        Err(error) => {
+            crate::log::failure("platform.power_lid_lock_refused", &error);
+            None
+        }
+    };
     let covered = lid.is_some();
     let mut locks = vec![sleep];
     locks.extend(lid);
@@ -138,7 +148,7 @@ impl Bus {
         let mut line = Vec::new();
         let mut byte = [0u8; 1];
         while !line.ends_with(b"\r\n") {
-            if line.len() > 512 {
+            if line.len() > MAX_LINE {
                 return Err(Error::Io);
             }
             self.stream.read_exact(&mut byte).map_err(|_| Error::Io)?;
@@ -203,7 +213,7 @@ impl Bus {
                     return Ok(mem::replace(&mut self.pending, rest));
                 }
             }
-            let mut chunk = [0u8; 4096];
+            let mut chunk = [0u8; READ];
             let read = receive(self.stream.as_raw_fd(), &mut chunk, &mut self.fds)
                 .map_err(|_| Error::Io)?;
             if read == 0 {
@@ -226,6 +236,7 @@ fn refusal(name: &str) -> Error {
 
 fn bus_path() -> String {
     std::env::var("DBUS_SYSTEM_BUS_ADDRESS")
+        // ignored: an address that is not text is no address, and the default applies
         .ok()
         .as_deref()
         .and_then(path_of)

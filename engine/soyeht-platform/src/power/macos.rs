@@ -57,6 +57,7 @@ struct Text(CfString);
 
 impl Text {
     fn new(text: &str) -> Option<Self> {
+        // ignored: text with no NUL left is always a C string, so only an impossible error is lost
         let text = CString::new(text.replace('\0', "")).ok()?;
         // SAFETY: `text` is a NUL-terminated C string that lives through the call, the allocator
         // is the default one (null) and the encoding is a constant of CoreFoundation.
