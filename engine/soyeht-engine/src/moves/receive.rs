@@ -110,7 +110,6 @@ fn begin(
             name: crate::text_reduction::name(&request.peer.name),
         },
         reason: None,
-        stop_turn: false,
         branch: Some(request.manifest.branch.clone()),
         head: Some(request.manifest.head.clone()),
         manifest: Some(request.manifest.clone()),
