@@ -181,6 +181,34 @@ pub const TASK_FEEDBACK_DELIVERIES: usize = 3;
 pub const ATTENTION_MESSAGE_BYTES: usize = 1024;
 /// The number of open panes a workspace holds at or above which `agent.pane.open` is refused: a chief fills a workspace no further. A person's `pane.create` has no such limit.
 pub const CHIEF_OPEN_PANES_CEILING: usize = 16;
+/// All the artifacts of one move together (in bytes).
+pub const MOVE_BYTES: usize = 100663296;
+/// The git artifact of a move: the commits origin does not have, and the carried work (in bytes).
+pub const MOVE_GIT_BYTES: usize = 67108864;
+/// The harness's own session files in a move (in bytes). Over it, the move continues with the package.
+pub const MOVE_NATIVE_BYTES: usize = 25165824;
+/// The transcript artifact of a move: messages, queue and draft (in bytes). The oldest messages are left out first.
+pub const MOVE_TRANSCRIPT_BYTES: usize = 8388608;
+/// One part of a move's artifact (in bytes): it is sent as the attachment of a response and must finish within `requestTimeoutMs`.
+pub const MOVE_PART_BYTES: usize = 1048576;
+/// The parts of one artifact of a move.
+pub const MOVE_PARTS: usize = 96;
+/// An untracked file over this size (in bytes) stays on the source and is listed.
+pub const MOVE_FILE_BYTES: usize = 8388608;
+/// The file names a manifest, a refusal or the sheet lists; the rest is counted.
+pub const MOVE_LISTED_FILES: usize = 200;
+/// The longest file name (in bytes) a move lists; a longer one is cut.
+pub const MOVE_LISTED_NAME_BYTES: usize = 256;
+/// The moves an engine has open at once, counting both ends.
+pub const MOVE_ACTIVE: usize = 2;
+/// How long a `receiving` or `received` move waits for a request before the engine cancels it.
+pub const MOVE_IDLE_HOURS: usize = 24;
+/// How long an `arrived` move waits to be started before the engine cancels it.
+pub const MOVE_STAGE_DAYS: usize = 7;
+/// How long after the commit a source refuses a forced release, by its own clock.
+pub const MOVE_LEASE_SEC: usize = 300;
+/// How long the references of a move stay in the source's repository.
+pub const MOVE_KEEP_DAYS: usize = 30;
 pub const FRAME_KIND_JSON: u8 = 1;
 pub const FRAME_KIND_TERMINAL: u8 = 2;
 pub const FRAME_KIND_ATTACHMENT: u8 = 3;

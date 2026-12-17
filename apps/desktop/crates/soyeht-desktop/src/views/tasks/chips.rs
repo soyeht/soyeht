@@ -166,11 +166,3 @@ pub(super) fn comment_count(count: usize, palette: &Palette) -> Div {
         .child(icon(Icon::Comment, CARD_GLYPH, palette.muted))
         .child(count.to_string())
 }
-
-/// A well that holds a few lines: a declaration list, what must not change, who needs you.
-pub(super) fn well_card(palette: &Palette) -> Div {
-    div()
-        .p(px(space::X12))
-        .rounded(px(crate::theme::radius::COMPACT))
-        .bg(rgb(palette.well))
-}

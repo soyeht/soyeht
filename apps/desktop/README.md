@@ -114,7 +114,7 @@ agent works.
   and the source; a click on a ring of the rail opens it); Skills (the user's skills: list, create,
   delete). The footer says the build and whether the engine is connected.
 - The harness chip of an agent opens the Mac's switch popover: what switching does, a search over the
-  harnesses (installed ones by readiness, the rest under "More harnesses"), a rescan, the model and
+  harnesses (installed ones by readiness, the rest under "More agents"), a rescan, the model and
   effort of the harness picked (loaded from the engine's `model.list`; a model the agent refused
   before says so), the button "Restart conversation with ..." that sends the engine's
   `pane.harness.switch` with the choice, and under it the account of the agent that runs now
@@ -136,7 +136,7 @@ agent works.
   the pane that was focused or just opened is scrolled into view. The composer keeps its chips at
   full size and scrolls them sideways in the same way.
 - The "+" menu lists the installed agents by readiness, each with how ready it is, and the others
-  under a collapsed "More harnesses" entry; an agent that cannot start is shown dimmed. The grouping
+  under a collapsed "More agents" entry; an agent that cannot start is shown dimmed. The grouping
   and order are the rules of `contracts/vectors/harness-picker.json`, which the Mac passes too. The
   recent folders come last in the "+" menu, so that a window too short for the whole list shows the
   agents. Every popup menu fits the window (`popup_fit`): it opens on the side of its button that

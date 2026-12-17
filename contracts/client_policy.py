@@ -103,6 +103,7 @@ SCALAR_GROUPS = (
     "watch",
     "remote",
     "permission",
+    "move",
 )
 
 
