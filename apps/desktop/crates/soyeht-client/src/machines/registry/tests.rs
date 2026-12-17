@@ -137,19 +137,17 @@ fn of_two_ssh_routes_to_one_engine_the_later_is_closed_until_the_first_is_remove
 }
 
 #[test]
-fn an_engine_at_a_paired_address_is_compared_with_the_link_and_never_recorded_or_displacing() {
+fn an_engine_at_a_paired_address_is_compared_with_the_link_and_never_recorded_held_or_displacing() {
     let directory = scratch("registry-paired");
     let (via_ssh, via_pairing) = (ssh("box", "box"), paired("mac"));
     let (ssh_id, paired_id) = (via_ssh.id.clone(), via_pairing.id.clone());
     let mut registry = Registry::new(directory.clone(), loaded(vec![via_ssh, via_pairing]));
     assert!(admitted(&registry.admit(&ssh_id, "evil")));
-    // The link named `x`: another engine answering is held as changed, before any proof, and the
-    // ssh route that holds `evil` is left alone.
+    // The link named `x`: another engine answering is not held for the person, who could not
+    // confirm it: it goes on to the proof it fails (`NotPairedEngine`, dialled again by the timer),
+    // is not recorded, and the ssh route that holds `evil` is left alone.
     let verdict = registry.admit(&paired_id, "evil");
-    assert!(matches!(
-        verdict.admission,
-        Admission::Hold(Held::Changed { .. })
-    ));
+    assert!(admitted(&verdict));
     assert!(verdict.displaced.is_empty());
     assert_eq!(registry.confirm(&paired_id, "evil"), None);
     assert!(admitted(&registry.admit(&paired_id, "x")));

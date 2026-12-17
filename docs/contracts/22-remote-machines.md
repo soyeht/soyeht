@@ -362,8 +362,9 @@ these: `no_tailnet`, `not_paired_engine` and `revoked`. What ends a connection, 
 gets, are the cases of `contracts/vectors/paired-route.json`; the no-tailnet case is a failed dial
 to a tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) when the way to it from this computer
 starts from none (a datagram socket connected to the address says which address that is, and sends
-nothing). A saved access that cannot check the engine, and an engine that says the access is for
-another engine, are `revoked`: the person pairs again.
+nothing). A saved access that cannot check the engine is `revoked`: the person pairs again. An engine
+that greets as another engine than the paired one (an address handed to another engine), or says
+`engine_identity_changed`, is `not_paired_engine` like one whose proof fails: the timer dials again.
 
 A pairing that is refused shows the reason the engine gave (`expired`, `consumed`, `bad_proof`,
 `denied`, `revoked`, or the refusal in words of an engine that asks for the person's code).

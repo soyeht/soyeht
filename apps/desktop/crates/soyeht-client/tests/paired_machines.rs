@@ -244,6 +244,22 @@ fn an_engine_that_is_not_the_paired_one_is_said_so_and_dialled_again_by_the_time
 }
 
 #[test]
+fn an_address_that_answers_as_another_engine_is_not_the_paired_one_and_is_dialled_again() {
+    // The address was handed to another engine: it greets with an id the pairing did not name.
+    let mut session = session("paired-reused-address", &[]);
+    let engine = greeting_as("mac", "someone-else");
+    let paired = session.set.add(
+        "mac",
+        Route::Paired {
+            credential: engine.credential,
+        },
+    );
+    assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
+    assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
+    session.finish();
+}
+
+#[test]
 fn removing_a_machine_that_asks_for_a_code_warns_that_it_cannot_pair_again_that_day() {
     let mut session = session("paired-warning", &[]);
     let asking = paired_engine_asking_for_a_code("mac");
