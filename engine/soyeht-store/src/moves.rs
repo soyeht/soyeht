@@ -17,7 +17,6 @@ pub struct MoveRow {
     /// The other machine as the carrier said it: a claim, never a decision.
     pub peer: MovePeer,
     pub reason: Option<String>,
-    /// The person chose to stop a running turn for this move.
     pub branch: Option<String>,
     pub head: Option<String>,
     /// The manifest the source made at `prepared`, as it sent it.
