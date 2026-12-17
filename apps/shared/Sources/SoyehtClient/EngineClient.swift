@@ -40,6 +40,9 @@ public final class EngineClient {
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
   /// The usage readings of the providers; the client asks the engine, the replica keeps them.
   public let usage = UsageReplica()
+  /// Whether this computer is kept awake for the agents (contract 27); the client asks the engine,
+  /// the replica keeps the answers.
+  public let power = PowerReplica()
   /// The trust of each open workspace's folder; the client asks the engine, the replica keeps it.
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
@@ -285,6 +288,7 @@ public final class EngineClient {
     _ = try await request(
       .eventsSubscribe, .object(["since": .string(String(cursor))]), lane: .priority)
     try await loadUsage()
+    await power.load(through: self)
     try await avatars.load(from: self)
     await avatarFace.load(from: self)
     avatarPanes.settle(in: self)
@@ -422,7 +426,8 @@ public final class EngineClient {
       try applyTaskEvent(eventName, params)
     case .attentionChanged: try applyAttentionEvent(params)
     case .loopTick, .loopStopped: try applyLoopEvent(eventName, params)
-    case .usageChanged, .projectTrustChanged: try applyReplicaEvent(eventName, params)
+    case .usageChanged, .projectTrustChanged, .powerChanged:
+      try applyReplicaEvent(eventName, params)
     case .skillsChanged, .paneCommandsChanged: try applySlashEvent(eventName, params)
     case .fileChangedOnDisk, .fileSaved, .fileSaveFailed, .fileConflict, .lspDiagnostics,
       .editorAgentCursor, .editorReviewRequested, .editorTabsUpdated, .projectEntryRenamed,

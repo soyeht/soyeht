@@ -114,6 +114,7 @@ struct WorkspaceTopBar: View {
               .foregroundStyle(MacTheme.secondary)
           }
         }
+        KeepAwakeButton(client: client)
       }
       .frame(height: MacPaneLayoutMetrics.topBarHeight)
       .onChange(of: workspaceId) { _, selectedId in
@@ -743,7 +744,7 @@ private struct NeedsYouButton: View {
 }
 
 /// The round glyph of a top bar button: a flat plate on the window (ADR 0189).
-private struct TopBarGlyph: View {
+struct TopBarGlyph: View {
   let name: String
 
   var body: some View {

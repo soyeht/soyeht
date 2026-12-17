@@ -22,6 +22,7 @@ extension EngineClient {
     switch eventName {
     case .usageChanged: try applyUsageEvent(params)
     case .projectTrustChanged: try applyProjectTrustEvent(params)
+    case .powerChanged: try power.apply(params)
     default: break
     }
   }

@@ -241,6 +241,8 @@ export const clientPolicy = {
     "keepAwakeBatteryFloorOnly": "Never on battery",
     "keepAwakeUnsupported": "This computer cannot be kept awake from Soyeht.",
     "keepAwakeFailed": "Soyeht could not keep the computer awake. Try again.",
+    "keepAwakeNeedsApproval": "Keeping the computer awake with the lid closed needs your approval in System Settings.",
+    "keepAwakeApprove": "Open System Settings",
     "copyCode": "Copy code",
     "copiedCode": "Copied",
     "crashNoticeTitle": "Soyeht closed unexpectedly",
