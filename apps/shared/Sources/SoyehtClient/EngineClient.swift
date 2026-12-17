@@ -502,7 +502,9 @@ public final class EngineClient {
     case .avatarModelsChanged: try avatarFace.applyStatus(params)
     case .avatarModelsProgress: try avatarFace.applyProgress(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
-      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged:
+      .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
+      // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
+      .moveUpdated, .moveProgress:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

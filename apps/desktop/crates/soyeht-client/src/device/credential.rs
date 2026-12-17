@@ -79,6 +79,11 @@ impl Credential {
         }
     }
 
+    /// The engine the pairing link named: the one this credential is for.
+    pub fn engine_id(&self) -> &str {
+        &self.engine_id
+    }
+
     pub fn to_json(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
     }

@@ -1818,6 +1818,7 @@ dependencies = [
 name = "soyeht-vcs"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "sha2",
  "similar",
  "soyeht-platform",
