@@ -7,6 +7,7 @@ use serde_json::json;
 use soyeht_client::{
     Error,
     device::{Cancel, Credential, PairingFailure, Progress, pair},
+    machines::Set,
 };
 use soyeht_protocol::{DeviceKind, device_auth};
 use support::{read, send, serve};
@@ -256,4 +257,31 @@ fn a_pairing_stopped_after_the_computer_already_allowed_access_returns_no_creden
         "{result:?}"
     );
     server.join().unwrap();
+}
+
+#[test]
+fn a_computer_that_pairs_with_another_says_it_is_a_computer_and_a_refusal_adds_nothing() {
+    let engine_key = SigningKey::from_bytes(&[0x11; 32]);
+    let (address, server) =
+        engine_expecting(engine_key.clone(), Decision::Allows, Some("computer"));
+    let credential = Set::pair(
+        &link(address, &engine_key.verifying_key()),
+        "Studio",
+        &mut |_| {},
+        &Cancel::default(),
+    )
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(credential.engine_id(), ENGINE_ID);
+    // The owner of the other computer refuses: the words are theirs and no credential is made.
+    let (address, server) =
+        engine_expecting(engine_key.clone(), Decision::Refuses, Some("computer"));
+    let refused = Set::pair(
+        &link(address, &engine_key.verifying_key()),
+        "Studio",
+        &mut |_| {},
+        &Cancel::default(),
+    );
+    server.join().unwrap();
+    assert!(matches!(refused, Err(Error::Pairing(_))), "{refused:?}");
 }
