@@ -89,10 +89,7 @@ fn cap(kind: &MoveArtifactKind) -> u64 {
 }
 
 fn is_hash(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    text.len() == 64 && text.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
 }
 
 /// How many parts `bytes` make: every part is `movePartBytes` but the last.

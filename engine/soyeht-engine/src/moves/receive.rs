@@ -10,13 +10,10 @@ use super::{
     manifest, refused_by_target, stage, status,
     target::{self, Candidate},
 };
+use crate::{core::Core, dispatch::Outcome, offload::Offload};
 use crate::{
-    core::Core,
-    dispatch::Outcome,
     errors::{self, Result},
     model,
-    offload::Offload,
-    project_trust,
 };
 use serde_json::Value;
 use soyeht_protocol::{
@@ -52,12 +49,7 @@ pub(super) fn receive(core: &mut Core, connection: &str, params: &Value) -> Resu
     if let Some(reason) = target::harness_refusal(core, &request.manifest.pane.harness) {
         return Err(refused_by_target(reason, "The harness cannot run here"));
     }
-    let candidate = Candidate {
-        trust: project_trust::project_trust(&core.store, &workspace.path)?,
-        workspace_id: workspace.workspace_id,
-        name: workspace.name,
-        path: workspace.path,
-    };
+    let candidate = target::candidate_of(core, workspace)?;
     let data = core.directory.clone();
     let (connection, params) = (connection.to_owned(), params.clone());
     let probed = candidate.clone();
@@ -152,11 +144,7 @@ fn again(
     request: &MoveReceiveParams,
     held: MoveRow,
 ) -> Result<Outcome> {
-    if held.side != MoveSide::Target || held.manifest.as_ref() != Some(&request.manifest) {
-        return Err(errors::idempotency_conflict(
-            "The move id belongs to another move",
-        ));
-    }
+    same_move(&held, request)?;
     if !matches!(held.state, MoveState::Receiving | MoveState::Received) {
         let result = result_of(&held, Vec::new())?;
         return Ok(Outcome::Reply(result));
@@ -185,11 +173,7 @@ fn answer_again(
     request: &MoveReceiveParams,
     held: MoveRow,
 ) -> Result<Value> {
-    if held.side != MoveSide::Target || held.manifest.as_ref() != Some(&request.manifest) {
-        return Err(errors::idempotency_conflict(
-            "The move id belongs to another move",
-        ));
-    }
+    same_move(&held, request)?;
     let missing = every_part(&request.manifest);
     answer_with(core, connection, params, held, missing)
 }
@@ -221,4 +205,14 @@ fn answer_with(
         result,
         Vec::new(),
     )
+}
+
+/// The held row is the target side of the move the request describes, or the id belongs to another.
+fn same_move(held: &MoveRow, request: &MoveReceiveParams) -> Result<()> {
+    if held.side == MoveSide::Target && held.manifest.as_ref() == Some(&request.manifest) {
+        return Ok(());
+    }
+    Err(errors::idempotency_conflict(
+        "The move id belongs to another move",
+    ))
 }

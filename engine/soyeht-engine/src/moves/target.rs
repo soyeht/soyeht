@@ -68,15 +68,21 @@ pub(super) fn candidates(core: &Core) -> Result<Vec<Candidate>> {
         .workspaces()
         .map_err(errors::storage)?
         .into_iter()
-        .map(|workspace| {
-            Ok(Candidate {
-                trust: project_trust::project_trust(&core.store, &workspace.path)?,
-                workspace_id: workspace.workspace_id,
-                name: workspace.name,
-                path: workspace.path,
-            })
-        })
+        .map(|workspace| candidate_of(core, workspace))
         .collect()
+}
+
+/// A workspace with the trust of its folder.
+pub(super) fn candidate_of(
+    core: &Core,
+    workspace: soyeht_protocol::Workspace,
+) -> Result<Candidate> {
+    Ok(Candidate {
+        trust: project_trust::project_trust(&core.store, &workspace.path)?,
+        workspace_id: workspace.workspace_id,
+        name: workspace.name,
+        path: workspace.path,
+    })
 }
 
 /// Reads the repository of every candidate, and the room the data folder has, off the lock.

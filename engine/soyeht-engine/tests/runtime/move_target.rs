@@ -4,7 +4,7 @@
 //! folders are real git repositories; the agent is the scripted one.
 
 use super::language_and_project_search::decide_folder;
-use super::move_check::{agent_over, clone_of_origin};
+use super::move_check::{agent_over, clone_of_origin, reasons};
 use super::*;
 use soyeht_protocol::{AttachmentRef, attachment::attachment_frames};
 
@@ -161,15 +161,6 @@ fn updated(target: &mut Target, id: &str, state: &'static str) -> Value {
         .wait_for_notification("move.updated", |params| {
             params["moveId"] == id && params["state"] == state
         })
-}
-
-fn reasons(answer: &Value) -> Vec<String> {
-    answer["refusals"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|finding| finding["reason"].as_str().unwrap().to_owned())
-        .collect()
 }
 
 fn check(target: &mut Target, key: &str, harness: &str, estimated: &str) -> Value {

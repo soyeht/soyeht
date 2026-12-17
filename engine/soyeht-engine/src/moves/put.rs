@@ -8,13 +8,11 @@
 //! which parts to send again. Writing, reading and hashing run off the Core lock.
 
 use super::{stage, status};
+use crate::{core::Core, dispatch::Outcome, offload::Offload};
 use crate::{
-    core::Core,
-    dispatch::Outcome,
     errors::{self, Result},
     immutable_file::hex_digest,
     model,
-    offload::Offload,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
@@ -31,10 +29,9 @@ const PUT_DEADLINE: Duration = Duration::from_secs(30);
 /// under the same key conflicts.
 pub(crate) fn prepare(core: &mut Core, connection: &str, params: &mut Value) -> Result<Vec<u8>> {
     let request: MovePartPutParams = model::typed_params(params)?;
-    let client = errors::invariant(
-        core.clients.get_mut(connection),
-        "Attachment connection is unknown",
-    )?;
+    let Some(client) = core.clients.get_mut(connection) else {
+        return Err(errors::internal("Attachment connection is unknown"));
+    };
     let bytes = client.attachments.commit(&request.data).map_err(|error| {
         crate::agents::attachments::upload_failure(
             error,
