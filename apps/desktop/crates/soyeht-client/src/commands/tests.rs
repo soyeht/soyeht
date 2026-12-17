@@ -632,6 +632,8 @@ fn a_trust_request_refused_for_the_role_carries_the_engines_sentence() {
             kind: soyeht_protocol::ErrorKind::ForbiddenRole,
             detail: None,
             retry_after_sec: None,
+            move_reason: None,
+            side: None,
         },
     };
     let error = crate::Error::Remote(refusal);
