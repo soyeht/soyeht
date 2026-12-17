@@ -298,6 +298,9 @@ def case_commit(machines, results):
     require(committed["commitSeq"] == "1", f"commitSeq: {committed}")
     require(carrier.pane(pane)["move"]["state"] == "committed", "the pane is not the record")
     require(folder_hash(machines.clones["source"]) == before_hash, "commit changed the source's files")
+    # The target has what it needs once the source commits: the artifacts are taken away.
+    until(lambda: not (machines.source.data / "moves" / "move-commit").exists(),
+          "the artifacts of a committed move were kept")
     kind, reason, message = carrier.fail("pane.prompt", paneId=pane, text="hi")
     require(kind == "pane_busy" and message == "This session moved to Studio.", f"record said {message}")
     kind, reason, _ = carrier.fail("move.cancel", moveId="move-commit")
