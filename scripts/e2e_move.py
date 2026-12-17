@@ -414,8 +414,60 @@ def case_identity_and_limits(machines, results):
     results.append({"case": "move_id_binding_and_open_move_limit", "passed": True})
 
 
+def case_restart_while_packing(machines, results):
+    carrier = machines.carrier
+    pane = machines.agent("packing")
+    delay = machines.source.data / "test-move-pack-delay-ms"
+    delay.write_text("60000")
+    machines.prepare(pane, "move-packing")
+    require(carrier.status("move-packing")["state"] == "preparing", "the move is not preparing")
+    require(carrier.fail("pane.prompt", paneId=pane, text="hi")[0] == "pane_busy", "no fence while packing")
+    delay.unlink()
+    machines.restart_source()
+    # The packing starts again by itself, and the fence held while the engine was away.
+    carrier.updated("move-packing", "prepared", seconds=60)
+    require(carrier.pane(pane)["move"]["state"] == "prepared", "the pane does not carry the move")
+    carrier.call("move.cancel", moveId="move-packing")
+    carrier.updated("move-packing", "released")
+    results.append({"case": "engine_restarted_while_packing", "passed": True})
+
+
+def case_carrier_killed_at_each_state(machines, results):
+    """The carrier's connection ends at each state; the next client finishes the move from the engine."""
+    pane = machines.agent("carrier-killed")
+    (machines.source.data / "test-move-pack-delay-ms").write_text("1500")
+    machines.prepare(pane, "move-killed")
+    machines.carrier.client.close()
+    machines.carrier = Carrier(machines.source, machines.source.client("carrier-after-preparing"))
+    require(machines.carrier.status("move-killed")["state"] == "preparing", "state after the first kill")
+    prepared = machines.carrier.updated("move-killed", "prepared", seconds=30)
+    (machines.source.data / "test-move-pack-delay-ms").unlink()
+    machines.carrier.client.close()
+    # A carrier that missed the event reads the manifest from move.status and finishes the copy.
+    machines.carrier = Carrier(machines.source, machines.source.client("carrier-after-prepared"))
+    reported = machines.carrier.status("move-killed")
+    require(reported["state"] == "prepared" and reported["manifest"] == prepared["manifest"],
+            "the next client could not read the manifest")
+    verified_parts(machines.carrier, reported["manifest"], "move-killed")
+    (machines.source.data / "test-move-commit-delay-ms").write_text("1500")
+    machines.carrier.call("move.commit", moveId="move-killed")
+    machines.carrier.client.close()
+    machines.carrier = Carrier(machines.source, machines.source.client("carrier-after-commit"))
+    require(machines.carrier.status("move-killed")["state"] == "committing", "state after the commit call")
+    committed = machines.carrier.updated("move-killed", "committed", seconds=30)
+    (machines.source.data / "test-move-commit-delay-ms").unlink()
+    machines.carrier.client.close()
+    machines.carrier = Carrier(machines.source, machines.source.client("carrier-after-committed"))
+    again = machines.carrier.status("move-killed")
+    require(again["state"] == "committed" and again["commitSeq"] == committed["commitSeq"], f"{again}")
+    machines.carrier.call("move.cancel", moveId="move-killed", targetCancelled=True)
+    machines.carrier.updated("move-killed", "released")
+    results.append({"case": "carrier_killed_at_each_state", "passed": True})
+
+
 CASES = [case_check_and_prepare, case_fence_table, case_commit, case_forced_release,
-         case_changed_since_prepare, case_restarts, case_identity_and_limits]
+         case_changed_since_prepare, case_restarts, case_restart_while_packing,
+         case_carrier_killed_at_each_state, case_identity_and_limits]
 
 
 def main():

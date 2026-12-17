@@ -39,7 +39,7 @@ BUILT_PROGRAMS = ("engine:build-product", "engine:build-test-engine")
 PREREQUISITES: dict[str, tuple[str, ...]] = {
     "e2e:tcc-check": ("e2e:tcc-snapshot",),
     **{f"e2e:{suite}": BUILT_PROGRAMS for suite in
-       ("core", "agents", "tasks", "editor", "web", "writing", "real-acp", "real-agent-messaging",
+       ("core", "agents", "tasks", "editor", "web", "writing", "move", "real-acp", "real-agent-messaging",
         "real-harnesses")},
     "swift:test-shared": ("swift:engine-binaries",),
     # The attack tests start the supervisor and the fake programs the workspace build leaves beside them.
