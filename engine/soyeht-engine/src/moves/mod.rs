@@ -35,7 +35,7 @@ use soyeht_vcs::carry::{Author, Limits, Rules};
 use std::{collections::BTreeMap, time::Duration};
 
 pub(crate) use guard::{refuse_busy, refuse_close, refuse_message};
-pub(crate) use prepare::advance;
+pub(crate) use prepare::{advance, lost};
 pub(crate) use status::snapshot;
 
 /// The longest one git command of a move may run.

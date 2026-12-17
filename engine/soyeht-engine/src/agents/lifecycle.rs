@@ -22,8 +22,9 @@ impl Core {
         let mut saved = self.pane(id)?.stored.clone();
         if saved.pane.r#move.is_some() {
             // The pane is fenced by a move (contract 26, section 8.1): nothing resumes it until
-            // the move releases it, which clears this first.
-            return Ok(());
+            // the move releases it, which clears this first. A move still waiting for the turn to
+            // end has lost what it waited for, and fences the agent now.
+            return crate::moves::lost(self, id);
         }
         let mut state = self.agent_state(id)?;
         if state.phase == Phase::RestartAfterProbe {
