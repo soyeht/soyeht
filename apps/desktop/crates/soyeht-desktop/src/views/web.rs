@@ -22,6 +22,17 @@ fn unavailable_message(error: &Error) -> String {
     }
 }
 
+/// What a web pane shows before it has a page: the one thing to do.
+fn blank_page(palette: &'static Palette) -> AnyElement {
+    super::ui::empty_state(
+        palette,
+        Some(Icon::Globe),
+        "Enter an address to begin",
+        Some("Your own login stays in this pane.".into()),
+    )
+    .into_any_element()
+}
+
 impl Workbench {
     pub(super) fn web_body(
         &mut self,
@@ -50,27 +61,24 @@ impl Workbench {
             .web_permission(&pane_id)
             .cloned()
             .map(|request| super::permission::card(&pane_id, &request, palette, cx));
+        // A page with nothing to show is not drawn: the web view's blank sheet is white, and the
+        // pane says what to do instead, in the palette.
+        let blank = (state.url.is_empty() || state.url == "about:blank") && !state.loading;
         column()
             .flex_1()
             .min_h_0()
             .child(band)
             .children(question)
-            .child(div().flex_1().min_h_0().relative().children(surface).when(
-                (state.url.is_empty() || state.url == "about:blank") && !state.loading,
-                |area| {
-                    area.child(
-                        div()
-                            .absolute()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(rgb(palette.muted))
-                            .text_size(px(type_scale::BODY))
-                            .child("Enter an address above."),
-                    )
-                },
-            ))
+            .child(if blank {
+                blank_page(palette)
+            } else {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .children(surface)
+                    .into_any_element()
+            })
             .into_any_element()
     }
 }
