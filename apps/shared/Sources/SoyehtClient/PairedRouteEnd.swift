@@ -35,8 +35,8 @@ enum PairedRouteEnd {
   static func reason(for cause: PairedRouteCause) -> RouteEndReason {
     switch cause {
     case .connectionLost: .ended
-    case .engineNotProved, .engineSentNoProof: .notPairedEngine
-    case .unauthorized, .engineIdentityChanged, .savedAccessCannotCheck: .revoked
+    case .engineNotProved, .engineSentNoProof, .engineIdentityChanged: .notPairedEngine
+    case .unauthorized, .savedAccessCannotCheck: .revoked
     case .protocolVersionUnsupported, .protocolVersionGreeted: .version
     }
   }
@@ -69,6 +69,7 @@ enum PairedRouteEnd {
     case EngineVerification.noProof: .engineSentNoProof
     case ErrorKind.unauthorized.rawValue: .unauthorized
     case ErrorKind.engine_identity_changed.rawValue: .engineIdentityChanged
+    case ClientFailure.pairAgain: .savedAccessCannotCheck
     case ErrorKind.protocol_version_unsupported.rawValue: .protocolVersionUnsupported
     default: nil
     }

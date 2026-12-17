@@ -32,7 +32,9 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
   #expect(reason(remote(EngineVerification.notYourMac)) == "not_paired_engine")
   #expect(reason(remote(EngineVerification.noProof)) == "not_paired_engine")
   #expect(reason(remote(ErrorKind.unauthorized.rawValue)) == "revoked")
-  #expect(reason(remote(ErrorKind.engine_identity_changed.rawValue)) == "revoked")
+  // A greeting that names another engine is another engine answering: the timer dials again.
+  #expect(reason(remote(ErrorKind.engine_identity_changed.rawValue)) == "not_paired_engine")
+  #expect(reason(remote(ClientFailure.pairAgain)) == "revoked")
   #expect(reason(remote(ErrorKind.protocol_version_unsupported.rawValue)) == "version")
   #expect(reason(ClientFailure.unsupportedProtocolVersion) == "version")
   // A dial that fails fast is the system's error, not a `ClientFailure`: it is a failed dial.
@@ -93,7 +95,7 @@ private func paired() throws -> JsonValue { try ContractVector.load("paired-rout
     Issue.record("a hello was made for an engine that is not the saved one")
   } catch ClientFailure.remote(let kind, _, _) {
     #expect(kind == ErrorKind.engine_identity_changed.rawValue)
-    #expect(PairedRouteEnd.reason(for: .engineIdentityChanged) == .revoked)
+    #expect(PairedRouteEnd.reason(for: .engineIdentityChanged) == .notPairedEngine)
   }
   let (hello, _) = try credential.hello(
     challenge: AuthChallengeEvent(nonce: nonce, engineId: "engine-a"))

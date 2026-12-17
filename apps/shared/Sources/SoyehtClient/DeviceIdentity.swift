@@ -136,7 +136,7 @@ public struct DeviceCredential: Codable, Sendable {
     }
     guard let engineKey else {
       throw ClientFailure.remote(
-        ErrorKind.engine_identity_changed.rawValue,
+        ClientFailure.pairAgain,
         "This device cannot check that it is talking to your Mac. Pair again.")
     }
     var clientNonce = Data(count: 32)
@@ -205,9 +205,16 @@ struct EngineVerification: Sendable {
 extension ClientFailure {
   /// Whether a refusal of `hello` means the saved access is no good, so reconnecting is pointless
   /// until the person pairs again. A server that fails to prove itself is not such a refusal.
+  /// A greeting that names another engine is another engine answering, which the timer dials
+  /// again; only the paired engine's own refusal, or an access that cannot check the engine,
+  /// stops the route (contract 22, section 5).
   static func refusesCredential(kind: String) -> Bool {
-    [ErrorKind.unauthorized.rawValue, ErrorKind.engine_identity_changed.rawValue].contains(kind)
+    [ErrorKind.unauthorized.rawValue, pairAgain].contains(kind)
   }
+
+  /// The kind of an access that has no key to check the engine with: the device cannot be sure
+  /// of anything it is told, so the person pairs again.
+  static let pairAgain = "pair_again"
 }
 
 struct PairingIdentity {

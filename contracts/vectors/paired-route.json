@@ -7,7 +7,7 @@
     {"cause": "engine_not_proved", "reason": "not_paired_engine", "why": "the proof of the engine does not verify with the key the pairing named"},
     {"cause": "engine_sent_no_proof", "reason": "not_paired_engine", "why": "an engine that sends no proof is not the paired one"},
     {"cause": "unauthorized", "reason": "revoked", "why": "the paired engine refuses the signed hello"},
-    {"cause": "engine_identity_changed", "reason": "revoked", "why": "the engine says this access is for another engine: pair again"},
+    {"cause": "engine_identity_changed", "reason": "not_paired_engine", "why": "the greeting names another engine than the paired one: another engine answered, and the timer dials again"},
     {"cause": "saved_access_cannot_check", "reason": "revoked", "why": "the saved access has no engine key or names no address: pair again"},
     {"cause": "protocol_version_unsupported", "reason": "version", "why": "the engine refuses the protocol version"},
     {"cause": "protocol_version_greeted", "reason": "version", "why": "the engine greets with a protocol version this client cannot speak"}

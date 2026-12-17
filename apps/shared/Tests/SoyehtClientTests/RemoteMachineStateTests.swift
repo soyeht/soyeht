@@ -154,8 +154,8 @@ func savedAccess(
     let redial = EngineClient(credential: credential)
     redial.credentialRejection = ErrorKind.unauthorized.rawValue
     #expect(MachineRegistry.removal(after: redial) == .removed)
-    // An engine that says the access is for another engine did not hold this device.
-    redial.credentialRejection = ErrorKind.engine_identity_changed.rawValue
+    // An access that cannot check the engine says nothing of what the engine holds.
+    redial.credentialRejection = ClientFailure.pairAgain
     #expect(MachineRegistry.removal(after: redial) == .stillListed)
     // A redial keeps the avatar packages of this computer apart like a machine's own client.
     let registry = MachineRegistry(
