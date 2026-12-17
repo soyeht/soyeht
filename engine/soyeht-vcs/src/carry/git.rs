@@ -211,7 +211,7 @@ pub(super) fn names_of(bytes: &[u8]) -> Result<Vec<String>> {
 }
 
 /// A full object name: 40 or 64 lower-case hexadecimal digits.
-pub(super) fn is_object_id(text: &str) -> bool {
+pub fn is_object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64)
         && text
             .bytes()

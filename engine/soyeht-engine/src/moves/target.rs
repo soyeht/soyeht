@@ -1,0 +1,256 @@
+//! `move.target.check`: what this engine answers before a move is begun, the target's side of
+//! the sheet (contract 26, sections 7.1 and 9.2).
+//!
+//! It lists the open workspaces whose folder is a clone of the same repository, and apart those
+//! over another origin, and says what would refuse a move now: no such project, a harness that
+//! is not installed or not signed in, a project that is not trusted, no room, too many moves.
+//! The key only chooses what to show; git is the proof, at `move.materialize`.
+
+use super::{check::finding, manifest::MAX_TEXT_BYTES, refused_by_target, repo_key};
+use crate::{
+    core::Core,
+    dispatch::Outcome,
+    errors::{self, Result},
+    model,
+    offload::Offload,
+    project_trust,
+};
+use soyeht_protocol::{
+    HarnessSetupState, MoveFinding, MoveRefusal, MoveSide, MoveState, MoveTargetCheckParams,
+    MoveTargetCheckResult, MoveWorkspace, ProjectTrust, limits,
+};
+use soyeht_store::moves;
+use soyeht_vcs::carry::{Identity, identify};
+use std::{path::PathBuf, time::Duration};
+
+/// Reading every open workspace's repository, one git call each.
+const DEADLINE: Duration = Duration::from_secs(30);
+
+/// An open workspace, as the check reads it under the lock.
+#[derive(Clone)]
+pub(super) struct Candidate {
+    pub(super) workspace_id: String,
+    pub(super) name: String,
+    pub(super) path: String,
+    pub(super) trust: ProjectTrust,
+}
+
+/// What the check reads off the lock: the repository of each candidate's folder, in the order of
+/// the candidates, and the room the data folder has.
+pub(super) struct Probe {
+    pub(super) identities: Vec<Option<Identity>>,
+    pub(super) available: u64,
+}
+
+/// What this engine says of the harness of the move: why it cannot run the agent, if it cannot.
+pub(super) fn harness_refusal(core: &Core, harness: &str) -> Option<MoveRefusal> {
+    match core.harness_setup_state(harness) {
+        Ok(HarnessSetupState::Ready) => None,
+        Ok(HarnessSetupState::NotInstalled) => Some(MoveRefusal::HarnessNotInstalled),
+        Ok(_) => Some(MoveRefusal::HarnessNeedsLogin),
+        // ignored: a harness the catalogue does not list is one this machine cannot start
+        Err(_) => Some(MoveRefusal::HarnessNotInstalled),
+    }
+}
+
+/// The moves this engine has open: a committed source no longer counts (section 8.4).
+pub(super) fn active(core: &Core) -> Result<usize> {
+    Ok(moves::open(&core.store)
+        .map_err(errors::storage)?
+        .iter()
+        .filter(|row| !(row.side == MoveSide::Source && row.state == MoveState::Committed))
+        .count())
+}
+
+/// The open workspaces with the trust of each folder.
+pub(super) fn candidates(core: &Core) -> Result<Vec<Candidate>> {
+    core.store
+        .workspaces()
+        .map_err(errors::storage)?
+        .into_iter()
+        .map(|workspace| {
+            Ok(Candidate {
+                trust: project_trust::project_trust(&core.store, &workspace.path)?,
+                workspace_id: workspace.workspace_id,
+                name: workspace.name,
+                path: workspace.path,
+            })
+        })
+        .collect()
+}
+
+/// Reads the repository of every candidate, and the room the data folder has, off the lock.
+pub(super) fn probe(candidates: &[Candidate], data: &std::path::Path) -> Result<Probe> {
+    let available = soyeht_platform::fs::available_space(data).map_err(errors::io)?;
+    let rules = super::rules();
+    let identities = candidates
+        .iter()
+        .map(
+            |candidate| match identify(&PathBuf::from(&candidate.path), &rules) {
+                Ok(found) => found,
+                // A folder git cannot read is a folder that is not this project; the person is not
+                // asked to read why.
+                Err(error) => {
+                    soyeht_platform::log::failure(
+                        "engine.move_identify_failed",
+                        &super::check::failure(error),
+                    );
+                    None
+                }
+            },
+        )
+        .collect();
+    Ok(Probe {
+        identities,
+        available,
+    })
+}
+
+/// The repository key of a folder's identity, when it has an origin.
+pub(super) fn key_of(identity: &Identity) -> Option<String> {
+    identity.origin.as_deref().map(repo_key::of)
+}
+
+fn workspace_of(
+    candidate: &Candidate,
+    identity: &Identity,
+    harness: &HarnessSetupState,
+) -> MoveWorkspace {
+    MoveWorkspace {
+        workspace_id: candidate.workspace_id.clone(),
+        name: candidate.name.clone(),
+        folder: candidate.path.clone(),
+        trust: candidate.trust.clone(),
+        harness: harness.clone(),
+        origin: identity
+            .origin
+            .as_deref()
+            .map(repo_key::without_credentials),
+    }
+}
+
+/// `move.target.check`.
+pub(super) fn target_check(core: &Core, params: &serde_json::Value) -> Result<Outcome> {
+    let request: MoveTargetCheckParams = model::typed_params(params)?;
+    if request.repo_key.len() > MAX_TEXT_BYTES || request.origin.len() > MAX_TEXT_BYTES {
+        return Err(errors::invalid(
+            "A key or an origin is text of a limited size",
+        ));
+    }
+    let estimated: u64 = request
+        .estimated_bytes
+        .parse()
+        .map_err(|_| errors::invalid("The estimate is a number of bytes"))?;
+    let harness_state = core
+        .harness_setup_state(&request.harness)
+        .unwrap_or(HarnessSetupState::NotInstalled);
+    let harness = harness_refusal(core, &request.harness);
+    let busy = active(core)? >= limits::MOVE_ACTIVE;
+    let found = candidates(core)?;
+    let data = core.directory.clone();
+    let listed = found.clone();
+    Ok(Outcome::Offload(
+        Offload::new(
+            "Move target check timed out",
+            DEADLINE,
+            move || probe(&listed, &data),
+            move |_, probe| {
+                let probe = probe?;
+                let answer = answer(
+                    &request,
+                    estimated,
+                    &harness_state,
+                    harness,
+                    busy,
+                    &found,
+                    &probe,
+                );
+                Ok(Outcome::Reply(model::to_value(&answer)?))
+            },
+        )
+        .concurrent(),
+    ))
+}
+
+fn answer(
+    request: &MoveTargetCheckParams,
+    estimated: u64,
+    harness_state: &HarnessSetupState,
+    harness: Option<MoveRefusal>,
+    busy: bool,
+    found: &[Candidate],
+    probe: &Probe,
+) -> MoveTargetCheckResult {
+    let mut workspaces = Vec::new();
+    let mut other_origins = Vec::new();
+    for (candidate, identity) in found.iter().zip(&probe.identities) {
+        let Some(identity) = identity else { continue };
+        let listed = workspace_of(candidate, identity, harness_state);
+        if key_of(identity).as_deref() == Some(request.repo_key.as_str()) {
+            workspaces.push(listed);
+        } else {
+            other_origins.push(listed);
+        }
+    }
+    let mut refusals: Vec<MoveFinding> = Vec::new();
+    if workspaces.is_empty() {
+        refusals.push(finding(MoveRefusal::RepositoryNotFound));
+    }
+    refusals.extend(harness.map(finding));
+    if !workspaces.is_empty()
+        && workspaces
+            .iter()
+            .all(|workspace| workspace.trust != ProjectTrust::Trusted)
+    {
+        refusals.push(finding(MoveRefusal::FolderNotTrusted));
+    }
+    if probe.available < estimated.saturating_mul(2) {
+        refusals.push(finding(MoveRefusal::NoSpace));
+    }
+    if busy {
+        refusals.push(finding(MoveRefusal::TooManyMoves));
+    }
+    MoveTargetCheckResult {
+        ready: refusals.is_empty(),
+        refusals,
+        workspaces,
+        other_origins,
+    }
+}
+
+/// The refusal of a move to this machine that the repository, the trust and the room decide, in
+/// the order of section 7.1, for `move.receive`: `identity` is what git says of the workspace's
+/// folder, `same` the person's answer that it is the same project, `total` the bytes of the move.
+pub(super) fn receive_refusal(
+    candidate: &Candidate,
+    probe: &Probe,
+    wanted: (&str, bool),
+    total: u64,
+) -> Result<()> {
+    let (repo_key, same) = wanted;
+    let Some(Some(identity)) = probe.identities.first() else {
+        return Err(refused_by_target(
+            MoveRefusal::RepositoryNotFound,
+            "The workspace is not over a repository",
+        ));
+    };
+    if !same && key_of(identity).as_deref() != Some(repo_key) {
+        return Err(refused_by_target(
+            MoveRefusal::RepositoryNotFound,
+            "The workspace is over another repository",
+        ));
+    }
+    if candidate.trust != ProjectTrust::Trusted {
+        return Err(refused_by_target(
+            MoveRefusal::FolderNotTrusted,
+            "The folder is not trusted here",
+        ));
+    }
+    if probe.available < total.saturating_mul(2) {
+        return Err(refused_by_target(
+            MoveRefusal::NoSpace,
+            "There is no room for the move",
+        ));
+    }
+    Ok(())
+}

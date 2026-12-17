@@ -48,19 +48,29 @@ fn file_name(kind: &MoveArtifactKind) -> Option<&'static str> {
     }
 }
 
+/// The folder for the artifacts of a move, made owner-only when it is not there yet and left as
+/// it is when it is: the target's parts arrive one request at a time.
+pub(super) fn ensure_directory(data: &Path, move_id: &str) -> Result<PathBuf> {
+    let parent = data.join(MOVES_DIRECTORY);
+    ensure_private(&parent)?;
+    let folder = directory(data, move_id);
+    ensure_private(&folder)?;
+    Ok(folder)
+}
+
+fn ensure_private(folder: &Path) -> Result<()> {
+    match soyeht_platform::fs::create_private_dir(folder) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(errors::io(error)),
+    }
+}
+
 /// An empty folder for the artifacts of a move, owner-only, made again when a stop of the engine
 /// left an earlier try behind.
 pub(super) fn fresh_directory(data: &Path, move_id: &str) -> Result<PathBuf> {
-    let parent = data.join(MOVES_DIRECTORY);
-    match soyeht_platform::fs::create_private_dir(&parent) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(errors::io(error)),
-    }
-    let folder = directory(data, move_id);
-    remove(&folder);
-    soyeht_platform::fs::create_private_dir(&folder).map_err(errors::io)?;
-    Ok(folder)
+    remove(&directory(data, move_id));
+    ensure_directory(data, move_id)
 }
 
 /// Takes the artifacts of a move away. A folder that is already gone is what was asked for.

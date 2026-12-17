@@ -628,6 +628,19 @@ A part is read and written by index, so the carrier can resume: the target says 
 `move.part.put` is idempotent by `(moveId, artifact, index)` and refuses a part whose hash differs
 from the manifest's. An unknown `moveId`, or one the engine already finished, is `not_found`.
 
+What the target answers, where the table above leaves room. `move.receive` for a `moveId` it
+already holds, with the same manifest and any key, answers the state and the parts it lacks, so
+a carrier that came back resumes where the copy stopped, and counts as a request for the wait of
+`moveIdleHours`; a different manifest is `idempotency_conflict`, for ever, a cancelled move
+included. A part is held only when its size is the one the manifest fixes (`movePartBytes`, the last
+part shorter) and its hash is the manifest's; when the last part of an artifact arrives the
+artifact is read whole against its `sha256`, and one that does not match is dropped and listed in
+`missing` again. A harness whose `setupState` is anything but `ready` (`not_checked` included, for no
+session of it has opened on that machine) is `harness_needs_login`, or `harness_not_installed` for
+`not_installed`, so a move never commits to a machine that cannot start the agent. A manifest whose
+size or hash is not the one way of writing it, or whose `subfolder` is not a path under the project, is
+refused before anything is held (`invalid_params`, or `unsafe_path` for a path).
+
 ### 9.3 Events
 
 | Event | Durable | Carries |

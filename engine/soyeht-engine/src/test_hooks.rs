@@ -54,6 +54,10 @@ const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
 /// Seconds a committed move's lease runs before a forced release is allowed.
 const MOVE_LEASE: &str = "test-move-lease-sec";
+/// Seconds a target's `receiving` or `received` move waits for a request before it expires.
+const MOVE_IDLE: &str = "test-move-idle-sec";
+/// Seconds a target's `arrived` move waits to be started before it expires.
+const MOVE_STAGE: &str = "test-move-stage-sec";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
 /// While this marker exists every local client counts as the signed Mac app.
@@ -267,6 +271,16 @@ impl Hooks for FileHooks {
     fn move_lease_sec(&self) -> u64 {
         self.number(MOVE_LEASE)
             .unwrap_or(soyeht_protocol::limits::MOVE_LEASE_SEC as u64)
+    }
+
+    fn move_idle_sec(&self) -> u64 {
+        self.number(MOVE_IDLE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_IDLE_HOURS as u64 * 3600)
+    }
+
+    fn move_stage_sec(&self) -> u64 {
+        self.number(MOVE_STAGE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400)
     }
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {

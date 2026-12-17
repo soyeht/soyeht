@@ -98,6 +98,26 @@ fn apply(path: &Path, descriptor: PSECURITY_DESCRIPTOR) -> io::Result<()> {
 }
 
 /// Drops the `\\?\` of a drive path; a network path (`\\?\UNC\...`) keeps its form.
+pub(super) fn available_space(path: &Path) -> io::Result<u64> {
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut available = 0u64;
+    // SAFETY: `wide` is NUL-terminated and outlives the call, `available` is a place the call writes
+    // one number to, and the two outputs we do not want are null, which the call allows.
+    let result = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut available,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    };
+    if result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(available)
+}
+
 pub(super) fn readable(canonical: std::path::PathBuf) -> std::path::PathBuf {
     match canonical.to_str() {
         Some(text) if !text.starts_with(r"\\?\UNC\") => text

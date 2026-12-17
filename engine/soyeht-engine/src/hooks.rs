@@ -77,6 +77,17 @@ pub trait Hooks: Send + Sync {
         soyeht_protocol::limits::MOVE_LEASE_SEC as u64
     }
 
+    /// The seconds a target's `receiving` or `received` move waits for a request before it is
+    /// cancelled (contract 26, section 8.2). A test shortens it.
+    fn move_idle_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_IDLE_HOURS as u64 * 3600
+    }
+
+    /// The seconds a target's `arrived` move waits to be started before it is cancelled.
+    fn move_stage_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
+    }
+
     /// Whether the editor holds its autosaves.
     fn pause_editor_autosave(&self) -> bool {
         false

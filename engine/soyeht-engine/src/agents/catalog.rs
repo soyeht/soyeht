@@ -444,6 +444,20 @@ impl Core {
     /// ever opened, so nothing says it is signed in). A chief that opens a pane on a harness
     /// the person never set up would leave them a pane that asks to sign in.
     pub(crate) fn require_harness_ready(&self, harness: &str) -> Result<()> {
+        match self.harness_setup_state(harness)? {
+            HarnessSetupState::Ready => Ok(()),
+            HarnessSetupState::NotInstalled => {
+                Err(errors::harness_unavailable("Harness is not installed"))
+            }
+            state => Err(errors::harness_unavailable(format!(
+                "Harness is not ready ({}): a person sets it up and signs in first",
+                errors::wire_name(&state)
+            ))),
+        }
+    }
+
+    /// The `setupState` of `harness.list` for one harness of the catalogue.
+    pub(crate) fn harness_setup_state(&self, harness: &str) -> Result<HarnessSetupState> {
         let entry = registry::listed_entries(&self.directory)?
             .into_iter()
             .find(|entry| entry.launch.id == harness)
@@ -462,16 +476,7 @@ impl Core {
             .max_by_key(|agent| agent.state.last_update_ms)
             .map(|agent| &agent.state.phase);
         let setup = setup_of(self, &entry, resolved, installed, false, phase)?;
-        match setup.state {
-            HarnessSetupState::Ready => Ok(()),
-            HarnessSetupState::NotInstalled => {
-                Err(errors::harness_unavailable("Harness is not installed"))
-            }
-            state => Err(errors::harness_unavailable(format!(
-                "Harness is not ready ({}): a person sets it up and signs in first",
-                errors::wire_name(&state)
-            ))),
-        }
+        Ok(setup.state)
     }
 
     pub(crate) fn agent_catalog_prepared(
