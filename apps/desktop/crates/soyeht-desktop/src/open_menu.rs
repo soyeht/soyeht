@@ -48,7 +48,7 @@ const SAME_CLICK: Duration = Duration::from_millis(350);
 #[derive(Debug, Default)]
 pub struct OpenMenu {
     open: Option<Menu>,
-    /// The "More harnesses" entry of the open harness picker is expanded.
+    /// The "More agents" entry of the open harness picker is expanded.
     more_harnesses: bool,
     /// What a click elsewhere closed, and when.
     dismissed: Option<(Menu, Instant)>,
@@ -64,7 +64,7 @@ impl OpenMenu {
         self.open.is_some()
     }
 
-    /// Whether "More harnesses" is expanded in the open menu.
+    /// Whether "More agents" is expanded in the open menu.
     pub fn more_harnesses(&self) -> bool {
         self.open.is_some() && self.more_harnesses
     }
@@ -112,7 +112,7 @@ impl OpenMenu {
         self.close()
     }
 
-    /// Expands or collapses "More harnesses" in the open menu.
+    /// Expands or collapses "More agents" in the open menu.
     pub fn toggle_more_harnesses(&mut self) {
         if self.open.is_some() {
             self.more_harnesses = !self.more_harnesses;
