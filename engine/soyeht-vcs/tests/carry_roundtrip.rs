@@ -1,0 +1,250 @@
+//! The target's tree equals the source's, file for file and index for index, and the source's
+//! folder is not touched.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use common::*;
+use soyeht_vcs::carry::{self, CaptureRequest, capture};
+use std::fs;
+
+fn assert_same(pair: &Pair, arrival: &Arrival) {
+    assert_eq!(
+        index_of(&pair.source),
+        index_of(&arrival.worktree),
+        "index for index"
+    );
+    assert_eq!(
+        status_of(&pair.source),
+        status_of(&arrival.worktree),
+        "status"
+    );
+    assert_eq!(
+        visible_files(&pair.source),
+        visible_files(&arrival.worktree),
+        "file for file"
+    );
+}
+
+#[test]
+fn a_clean_branch_arrives_as_it_is() {
+    let pair = pair();
+    let arrival = carry_over(&pair, &rules());
+    assert!(arrival.capture.work.is_none());
+    assert!(
+        arrival.capture.bundle_bytes.is_none(),
+        "origin has everything"
+    );
+    assert_eq!(
+        arrival.received.head,
+        git(&pair.source, &["rev-parse", "HEAD"])
+    );
+    assert_same(&pair, &arrival);
+}
+
+#[test]
+fn staged_unstaged_and_new_files_arrive_as_they_were() {
+    let pair = pair();
+    let source = &pair.source;
+    write(source, "a.txt", "one\nTWO\nthree\n");
+    git(source, &["add", "a.txt"]);
+    write(source, "a.txt", "one\nTWO\nthree\nfour\n");
+    write(source, "dir/b.txt", "bee changed\n");
+    fs::remove_file(source.join("run.sh")).unwrap();
+    write(source, "new/c.txt", "see\n");
+    write(source, "staged-new.txt", "added\n");
+    git(source, &["add", "staged-new.txt"]);
+    write(source, "staged-new.txt", "added and edited\n");
+    write(source, "build/out.bin", "ignored\n");
+    let arrival = carry_over(&pair, &rules());
+    assert!(arrival.capture.staged.is_some() && arrival.capture.work.is_some());
+    assert_eq!(arrival.capture.left_behind.ignored, 1);
+    assert_same(&pair, &arrival);
+    let after = status_of(&arrival.worktree);
+    for line in [
+        "MM a.txt",
+        " M dir/b.txt",
+        " D run.sh",
+        "AM staged-new.txt",
+        "?? new/c.txt",
+    ] {
+        assert!(after.contains(line), "{line} in {after}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn links_modes_and_type_changes_travel_as_they_are() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let pair = pair();
+    let source = &pair.source;
+    symlink("a.txt", source.join("alias")).unwrap();
+    git(source, &["add", "alias"]);
+    git(source, &["commit", "-q", "-m", "link"]);
+    git(source, &["push", "-q", "origin", "main"]);
+    git(&pair.target, &["pull", "-q"]);
+    fs::remove_file(source.join("alias")).unwrap();
+    symlink("dir/b.txt", source.join("alias")).unwrap();
+    fs::set_permissions(source.join("a.txt"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_file(source.join("dir/b.txt")).unwrap();
+    symlink("../a.txt", source.join("dir/b.txt")).unwrap();
+    symlink("loose", source.join("untracked-link")).unwrap();
+    let arrival = carry_over(&pair, &rules());
+    assert_same(&pair, &arrival);
+    assert_eq!(
+        fs::read_link(arrival.worktree.join("untracked-link"))
+            .unwrap()
+            .to_str(),
+        Some("loose")
+    );
+}
+
+#[test]
+fn a_file_that_became_a_folder_and_a_folder_that_became_a_file() {
+    let pair = pair();
+    let source = &pair.source;
+    fs::remove_file(source.join("a.txt")).unwrap();
+    write(source, "a.txt/inner.txt", "inside\n");
+    fs::remove_dir_all(source.join("dir")).unwrap();
+    write(source, "dir", "now a file\n");
+    write(source, "intent.txt", "intent to add\n");
+    git(source, &["add", "-N", "intent.txt"]);
+    let arrival = carry_over(&pair, &rules());
+    assert_eq!(visible_files(source), visible_files(&arrival.worktree));
+    assert_eq!(
+        fs::read_to_string(arrival.worktree.join("dir")).unwrap(),
+        "now a file\n"
+    );
+    assert_eq!(
+        fs::read_to_string(arrival.worktree.join("a.txt/inner.txt")).unwrap(),
+        "inside\n"
+    );
+}
+
+#[test]
+fn unpushed_commits_travel_in_a_bundle_that_builds_on_origin() {
+    let pair = pair();
+    let source = &pair.source;
+    write(source, "a.txt", "committed here\n");
+    commit_all(source, "local one");
+    write(source, "local.txt", "second\n");
+    commit_all(source, "local two");
+    write(source, "a.txt", "committed here\nand more\n");
+    write(source, "wip.txt", "new\n");
+    let arrival = carry_over(&pair, &rules());
+    assert!(arrival.capture.bundle_bytes.is_some());
+    assert_eq!(
+        git(&pair.target, &["rev-parse", "refs/heads/main"]),
+        git(&pair.target, &["rev-parse", "origin/main"])
+    );
+    assert_eq!(
+        git(&arrival.worktree, &["rev-parse", "HEAD"]),
+        git(source, &["rev-parse", "HEAD"])
+    );
+    assert_same(&pair, &arrival);
+}
+
+#[test]
+fn work_in_a_subfolder_records_where() {
+    let pair = pair();
+    let folder = pair.source.join("dir");
+    write(&pair.source, "dir/b.txt", "changed\n");
+    let bundle = pair.lab.path("sub.bundle");
+    let request = CaptureRequest {
+        folder: &folder,
+        move_id: MOVE_ID,
+        bundle: &bundle,
+    };
+    let captured = capture(&request, &rules()).unwrap();
+    assert_eq!(captured.subfolder, std::path::PathBuf::from("dir"));
+    let inspected = carry::inspect(&folder, &rules()).unwrap();
+    assert_eq!(inspected.subfolder, std::path::PathBuf::from("dir"));
+}
+
+#[test]
+fn the_sources_folder_index_and_branches_are_not_touched() {
+    let pair = pair();
+    let source = &pair.source;
+    write(source, "a.txt", "changed\n");
+    git(source, &["add", "a.txt"]);
+    write(source, "a.txt", "changed again\n");
+    write(source, "new.txt", "new\n");
+    let before = fingerprint(source);
+    let arrival = carry_over(&pair, &rules());
+    assert_eq!(before, fingerprint(source));
+    assert!(
+        carry::capture(
+            &CaptureRequest {
+                folder: source,
+                move_id: "second",
+                bundle: &pair.lab.path("b2")
+            },
+            &rules()
+        )
+        .is_ok()
+    );
+    assert_eq!(before, fingerprint(source));
+    let references = git(source, &["for-each-ref", "refs/soyeht"]);
+    assert!(references.contains(&format!("refs/soyeht/move/{MOVE_ID}/work")));
+    assert!(references.contains(&format!("refs/soyeht/move/{MOVE_ID}/staged")));
+    assert!(arrival.capture.confirm(source, &rules()).unwrap());
+    assert_eq!(before, fingerprint(source));
+    let moved = git(
+        source,
+        &["rev-parse", &format!("refs/soyeht/moved/{MOVE_ID}")],
+    );
+    assert_eq!(Some(moved), arrival.capture.work);
+    // The note's commit is one object: the tree of the work, the head as its parent.
+    let parent = git(
+        source,
+        &["rev-parse", &format!("refs/soyeht/moved/{MOVE_ID}^")],
+    );
+    assert_eq!(parent, arrival.capture.head);
+}
+
+#[test]
+fn a_change_after_the_capture_is_seen() {
+    let pair = pair();
+    let source = &pair.source;
+    write(source, "a.txt", "changed\n");
+    let bundle = pair.lab.path("c.bundle");
+    let request = CaptureRequest {
+        folder: source,
+        move_id: MOVE_ID,
+        bundle: &bundle,
+    };
+    let captured = capture(&request, &rules()).unwrap();
+    assert!(captured.unchanged(source, &rules()).unwrap());
+    write(source, "untracked.txt", "x\n");
+    assert!(!captured.unchanged(source, &rules()).unwrap());
+    assert!(!captured.confirm(source, &rules()).unwrap());
+    assert!(
+        git(source, &["for-each-ref", "refs/soyeht/moved"]).is_empty(),
+        "no note for a move that did not happen"
+    );
+    fs::remove_file(source.join("untracked.txt")).unwrap();
+    assert!(captured.unchanged(source, &rules()).unwrap());
+    write(source, "a.txt", "changed twice\n");
+    assert!(!captured.unchanged(source, &rules()).unwrap());
+    write(source, "a.txt", "changed\n");
+    git(source, &["commit", "-q", "-am", "committed"]);
+    assert!(
+        !captured.unchanged(source, &rules()).unwrap(),
+        "the head moved"
+    );
+}
+
+#[test]
+fn references_older_than_the_limit_are_removed() {
+    let pair = pair();
+    write(&pair.source, "a.txt", "changed\n");
+    let arrival = carry_over(&pair, &rules());
+    assert!(arrival.capture.confirm(&pair.source, &rules()).unwrap());
+    let kept = std::time::Duration::from_secs(3600);
+    assert_eq!(carry::expire(&pair.source, &rules(), kept).unwrap(), 0);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let removed = carry::expire(&pair.source, &rules(), std::time::Duration::ZERO).unwrap();
+    assert_eq!(removed, 2, "the work, and the note");
+    assert!(git(&pair.source, &["for-each-ref", "refs/soyeht"]).is_empty());
+}

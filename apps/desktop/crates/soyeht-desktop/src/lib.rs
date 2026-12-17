@@ -30,6 +30,8 @@ mod fonts;
 #[cfg(feature = "dev-tools")]
 mod gallery;
 mod graphics;
+#[cfg(all(test, feature = "dev-tools"))]
+mod layout_audit;
 mod layout_edit;
 mod logging;
 mod loop_form;

@@ -11,9 +11,9 @@ use crate::{
     web_page::WebPage,
 };
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, ContentMask, Context, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
-    KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    App, AppContext, Bounds, ClipboardItem, ContentMask, Context, Corners, ElementInputHandler,
+    Entity, EntityInputHandler, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     NavigationDirection, ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta,
     ScrollWheelEvent, Styled, UTF16Selection, Window, div, point, px, rgb, size,
 };
@@ -288,7 +288,12 @@ impl WebSurface {
                 px(extent.height.0 as f32 / *scale as f32),
             );
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                paint_picture(window, Bounds::new(bounds.origin, shown), image);
+                paint_picture(
+                    window,
+                    Bounds::new(bounds.origin, shown),
+                    Corners::default(),
+                    image,
+                );
             });
         }
     }

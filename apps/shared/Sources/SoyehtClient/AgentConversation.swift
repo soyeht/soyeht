@@ -253,7 +253,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private var hasAttention: Bool {
     pane?.agent?.silentSince != nil || signIn != .hidden || view.permission != nil
       || view.elicitation != nil
-      || AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused)
+      || AgentQueuePresentation.isShown(items: view.queue)
       || client.agentWebDrafts[paneId] != nil
   }
 
@@ -270,7 +270,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
           }
           // What the person only reads comes first, and what asks for an answer last: the rows
           // are scrolled to their end in a short pane, so the request's buttons are what shows.
-          if AgentQueuePresentation.isShown(items: view.queue, paused: view.queuePaused) { queue }
+          if AgentQueuePresentation.isShown(items: view.queue) { queue }
           if let draft = client.agentWebDrafts[paneId] {
             AgentWebElementAttachmentCard(
               draft: draft, style: style,
