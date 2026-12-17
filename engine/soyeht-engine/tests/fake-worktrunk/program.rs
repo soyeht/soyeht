@@ -27,6 +27,16 @@ fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// The path a real worktree is reported by: as the system names it, which is how the command
+/// prints the worktree of a repository.
+fn shown(path: &Path) -> PathBuf {
+    if is_checkout(path) {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+    } else {
+        path.to_owned()
+    }
+}
+
 fn is_checkout(path: &Path) -> bool {
     path.join(".git").exists()
 }
@@ -57,7 +67,7 @@ fn list(repository: &Path) {
                 "branch": branch,
                 "head": {"sha": "abc"},
                 "worktree": {
-                    "path": path,
+                    "path": shown(path),
                     "changes": {
                         "staged": false,
                         "modified": changed,
@@ -104,9 +114,10 @@ fn main() -> ExitCode {
                 fs::create_dir_all(&path).unwrap();
                 fs::write(path.join(BRANCH_FILE), &branch).unwrap();
             }
-            println!("{}", json!({"path": path, "branch": branch}));
+            println!("{}", json!({"path": shown(&path), "branch": branch}));
         }
         "remove" => {
+            let reported = shown(&path);
             if is_checkout(&path) {
                 let at = path.to_string_lossy().into_owned();
                 git(repository, &["worktree", "remove", "--force", &at]);
@@ -114,7 +125,7 @@ fn main() -> ExitCode {
             let _ = fs::remove_dir_all(&path);
             println!(
                 "{}",
-                json!({"kind": "worktree", "branch": branch, "path": path,
+                json!({"kind": "worktree", "branch": branch, "path": reported,
                     "branch_outcome": "not_attempted"})
             );
         }

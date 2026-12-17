@@ -264,6 +264,36 @@ pub(super) mod tests {
         })
     }
 
+    #[test]
+    fn a_paused_queue_lets_the_prompt_a_move_starts_with_run_and_nothing_else() {
+        let mut state = ready_state();
+        state.queue_paused = true;
+        let at = "2026-12-17T00:00:00Z".to_owned();
+        state
+            .enqueue_identified(
+                "continuation:move:one".into(),
+                "package".into(),
+                soyeht_protocol::PromptOrigin::Automatic,
+                at.clone(),
+            )
+            .unwrap();
+        state
+            .enqueue_identified(
+                "queued-before".into(),
+                "later".into(),
+                soyeht_protocol::PromptOrigin::Human,
+                at,
+            )
+            .unwrap();
+        assert!(state.move_prompt_waits());
+        let first = state.take_next(1, 0, false).unwrap().unwrap();
+        assert_eq!(first.prompt_id, "continuation:move:one");
+        // The person's own prompt waits for them to resume the queue.
+        state.active = None;
+        assert!(!state.move_prompt_waits());
+        assert!(state.take_next(1, 0, false).unwrap().is_none());
+    }
+
     /// An agent that is ready for work, with nothing queued or open.
     pub(in crate::agents) fn ready_state() -> State {
         let launch = serde_json::json!({

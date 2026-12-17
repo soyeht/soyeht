@@ -642,6 +642,29 @@ session of it has opened on that machine) is `harness_needs_login`, or `harness_
 size or hash is not the one way of writing it, or whose `subfolder` is not a path under the project, is
 refused before anything is held (`invalid_params`, or `unsafe_path` for a path).
 
+`move.materialize` answers `materializing` at once and the work (the bundle read, the paths checked,
+the branch made, the worktree through `WorktreePort`, the work written into it) runs off the Core
+lock; the event `arrived` carries the `paneId`, the `workspaceId`, the `branch` and the `warnings`,
+or the move is `cancelled` with the reason the refusal gave (`unsafe_path`, `base_missing`,
+`too_large`, or `failed`), and a worktree the work made is removed. A target that stopped while
+it was materializing cancels the move with the reason `interrupted`. The arrival is a pane that
+nothing runs in: its `Pane.move` is `arrived`, its prompts, input, configuration and agent messages
+are refused with "This session is arriving from {machine}", its conversation is the imported
+transcript followed by a note that it moved here, and the prompts that were queued on the source are
+queued paused. Warnings are `branch_in_use` (the arrival is on a move branch) and `worktree_untrusted`
+(`trustWorktree` was not given, or the caller may not decide it). A pane never arrives in
+`full_access`, nor in a mode its harness announces no kind for. `move.start` is asked after the
+source committed, with its `commitSeq`; it answers `starting`, and the event `started` says the
+`continuation`, which is `package` for every harness (the engine's harnesses declare no native
+session files, so no native artifact travels; `reason` is `native_unsupported` only when one did
+arrive). The handover prompt is `prompts/move-session.en.md`, queued ahead of everything else, and
+the prompt "Continue where you stopped" follows it when the person's turn was interrupted
+(`continue`). Cancelling an arrival closes its pane and removes its worktree through
+`WorktreePort::clean`, which refuses one with changes: the worktree stays and the move's reason is
+`worktree_kept`; `move.worktree.clean` removes it later, by name. Not in this slice, and not told
+by `arrived.warnings`: `model_not_offered`, `effort_not_offered`, `mode_not_carried` (the pane
+starts in the harness's own model and effort) and `lfs_pointers`.
+
 ### 9.3 Events
 
 | Event | Durable | Carries |

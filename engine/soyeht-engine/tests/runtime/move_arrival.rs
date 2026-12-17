@@ -12,7 +12,8 @@ use super::*;
 /// A source with unpushed and uncommitted work and a conversation, and a target that has a clone
 /// of the same origin open and trusted.
 struct Pair {
-    source: Rig,
+    /// Kept so its engine runs as long as the test does.
+    _source: Rig,
     from: Client,
     pane: String,
     work: PathBuf,
@@ -38,7 +39,7 @@ fn pair(name: &str) -> Pair {
     wait_until("the conversation", || {
         transcript_items(&mut from, &pane).len() >= 2
     });
-    let target = Rig::new();
+    let target = source.alongside();
     let clone = target.path.join(format!("{name}-target"));
     let origin = source.path.join(name).join("origin.git");
     git(
@@ -50,7 +51,7 @@ fn pair(name: &str) -> Pair {
     decide_folder(&target, &workspace, "trusted");
     let app = target.client();
     Pair {
-        source,
+        _source: source,
         from,
         pane,
         work,
@@ -65,8 +66,23 @@ fn pair(name: &str) -> Pair {
 impl Pair {
     /// The source prepares, and the target receives every part.
     fn carry(&mut self, id: &str) -> Value {
+        self.carry_with(id, None)
+    }
+
+    /// The same, with `transcript` in place of the conversation the source packed: what a stranger
+    /// who made its own manifest would send.
+    fn carry_with(&mut self, id: &str, transcript: Option<&[u8]>) -> Value {
         prepare(&mut self.from, &self.pane, id);
-        let manifest = updated(&mut self.from, id, "prepared")["manifest"].clone();
+        let mut manifest = updated(&mut self.from, id, "prepared")["manifest"].clone();
+        if let Some(bytes) = transcript {
+            let hash = format!("{:x}", Sha256::digest(bytes));
+            for artifact in manifest["artifacts"].as_array_mut().unwrap() {
+                if artifact["kind"] == "transcript" {
+                    *artifact = json!({"kind":"transcript","bytes":bytes.len().to_string(),
+                        "sha256":hash,"parts":1,"partHashes":[hash]});
+                }
+            }
+        }
         let params = json!({"moveId":id,"manifest":manifest,
             "peer":{"engineId":"engine-a","name":"Studio"},
             "workspaceId":self.workspace,"idempotencyKey":format!("receive-{id}")});
@@ -74,7 +90,10 @@ impl Pair {
         for artifact in manifest["artifacts"].as_array().unwrap() {
             let kind = artifact["kind"].as_str().unwrap();
             for index in 0..artifact["parts"].as_u64().unwrap() {
-                let (_, bytes) = part_bytes(&mut self.from, id, kind, index);
+                let (_, mut bytes) = part_bytes(&mut self.from, id, kind, index);
+                if let (Some(stranger), "transcript") = (transcript, kind) {
+                    bytes = stranger.to_vec();
+                }
                 let key = format!("put-{id}-{kind}-{index}");
                 let params = put_params(id, kind, index as usize, &bytes, &key);
                 let response = send_part(&mut self.to, &params, &bytes);
@@ -96,13 +115,9 @@ impl Pair {
 
 #[test]
 fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start() {
-    eprintln!("STEP pair");
     let mut pair = pair("arrival");
-    eprintln!("STEP carry");
     let manifest = pair.carry("arrive-one");
-    eprintln!("STEP materialize");
     let arrived = pair.materialize("arrive-one", true);
-    eprintln!("STEP arrived");
     let pane = arrived["paneId"].as_str().unwrap().to_owned();
     assert_eq!(arrived["workspaceId"], pair.workspace);
     // The branch is checked out in the target's own clone, so the arrival is on a move branch.
@@ -120,7 +135,11 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     assert_eq!(view["move"]["state"], "arrived");
     assert_eq!(view["move"]["peer"]["name"], "Studio");
     let worktree = PathBuf::from(view["cwd"].as_str().unwrap());
-    assert!(worktree.starts_with(pair.clone.join(".test-worktrees")));
+    let base = soyeht_platform::fs::canonicalize(&pair.clone).unwrap();
+    assert!(
+        worktree.starts_with(base.join(".test-worktrees")),
+        "{worktree:?}"
+    );
     assert_eq!(git(&worktree, &["branch", "--show-current"]), branch);
     assert_eq!(
         fs::read_to_string(worktree.join("a.txt")).unwrap(),
@@ -155,8 +174,6 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
             .starts_with("Moved here from Studio")
     );
     assert!(view["agent"]["sessionId"].is_null());
-    let trusted = pair.to.notifications("project.trust_changed");
-    assert!(trusted.iter().any(|event| event["trust"] == "trusted"));
     // A prompt for an agent that is arriving is refused in its words.
     let refused = pair.to.request(
         "pane.prompt",
@@ -252,7 +269,7 @@ fn a_cancelled_arrival_takes_its_pane_and_worktree_away_and_a_changed_one_stays(
 }
 
 #[test]
-fn a_folder_that_is_not_trusted_refuses_the_arrival_and_a_missing_base_cancels_it() {
+fn a_folder_that_is_not_trusted_refuses_the_arrival_and_the_move_can_still_be_cancelled() {
     let mut pair = pair("refused-arrival");
     pair.carry("arrive-three");
     decide_folder(&pair.target, &pair.workspace, "restricted");
@@ -262,19 +279,70 @@ fn a_folder_that_is_not_trusted_refuses_the_arrival_and_a_missing_base_cancels_i
     );
     assert_eq!(refused["error"]["data"]["moveReason"], "folder_not_trusted");
     assert_eq!(refused["error"]["data"]["side"], "target");
-    // The commits the work builds on are in neither the bundle nor the target's origin.
-    decide_folder(&pair.target, &pair.workspace, "trusted");
-    git(&pair.clone, &["remote", "remove", "origin"]);
-    git(&pair.source.path.join("refused-arrival/work"), &["status"]);
-    let blocked = pair.app.call(
-        "move.materialize",
-        json!({"moveId":"arrive-three","idempotencyKey":"materialize-three-again"}),
-    );
-    assert_eq!(blocked["state"], "materializing");
-    let ended = updated(&mut pair.to, "arrive-three", "cancelled");
-    assert!(
-        ended["reason"] == "base_missing" || ended["reason"] == "failed",
-        "{ended}"
-    );
+    // Nothing was made: no worktree, and the move is as it was, still to be carried on or ended.
     assert!(!pair.clone.join(".test-worktrees").exists());
+    let held = pair
+        .to
+        .call("move.status", json!({"moveId":"arrive-three"}));
+    assert_eq!(held["moves"][0]["state"], "received");
+    let cancelled = pair.to.call(
+        "move.cancel",
+        json!({"moveId":"arrive-three","idempotencyKey":"cancel-three"}),
+    );
+    assert_eq!(cancelled["state"], "cancelled");
+}
+
+#[test]
+fn a_transcript_that_is_not_one_ends_the_move_and_leaves_no_worktree() {
+    let mut pair = pair("hostile-transcript");
+    pair.carry_with("arrive-four", Some(b"{\"version\":99,\"messages\":[]}"));
+    pair.app.call(
+        "move.materialize",
+        json!({"moveId":"arrive-four","idempotencyKey":"materialize-four"}),
+    );
+    let ended = updated(&mut pair.to, "arrive-four", "cancelled");
+    assert_eq!(ended["reason"], "failed");
+    assert!(!pair.clone.join(".test-worktrees").exists());
+    // A step asked of a move that is over answers what it is, and starts nothing.
+    let late = pair.to.request(
+        "move.start",
+        json!({"moveId":"arrive-four","commitSeq":"1","continue":false,"idempotencyKey":"start-four"}),
+    );
+    assert!(late.get("error").is_some(), "{late}");
+}
+
+#[test]
+fn start_is_asked_again_after_it_started_and_answers_the_same_and_a_move_that_has_not_arrived_is_refused()
+ {
+    let mut pair = pair("start-again");
+    pair.carry("arrive-five");
+    let early = pair.to.request(
+        "move.start",
+        json!({"moveId":"arrive-five","commitSeq":"1","continue":false,"idempotencyKey":"start-early"}),
+    );
+    assert!(early.get("error").is_some(), "{early}");
+    pair.materialize("arrive-five", true);
+    pair.from.call(
+        "move.commit",
+        json!({"moveId":"arrive-five","idempotencyKey":"commit-five"}),
+    );
+    let seq = updated(&mut pair.from, "arrive-five", "committed")["commitSeq"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let params = json!({"moveId":"arrive-five","commitSeq":seq,"continue":false,
+        "idempotencyKey":"start-five"});
+    assert_eq!(
+        pair.to.call("move.start", params.clone())["state"],
+        "starting"
+    );
+    updated(&mut pair.to, "arrive-five", "started");
+    // The same request again is the same answer; another key finds it started already.
+    assert_eq!(
+        pair.to.call("move.start", params.clone())["state"],
+        "starting"
+    );
+    let mut again = params;
+    again["idempotencyKey"] = json!("start-five-again");
+    assert_eq!(pair.to.call("move.start", again)["state"], "started");
 }

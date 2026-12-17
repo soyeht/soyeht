@@ -51,7 +51,7 @@ pub fn runtime_rig_slot() -> MutexGuard<'static, ()> {
 }
 
 pub struct Rig {
-    pub _runtime_slot: MutexGuard<'static, ()>,
+    pub _runtime_slot: Option<MutexGuard<'static, ()>>,
     pub path: PathBuf,
     pub engine: Option<Child>,
     pub ptyd: Child,
@@ -68,7 +68,16 @@ impl Rig {
 
     /// A rig whose engine starts with `environment` set.
     pub fn with_environment(environment: &[(&str, &str)]) -> Self {
-        let runtime_slot = runtime_rig_slot();
+        Self::build(environment, Some(runtime_rig_slot()))
+    }
+
+    /// A second engine for a test that already holds a rig (a move has two): it shares the slot
+    /// of the first, which a test could not take twice.
+    pub fn alongside(&self) -> Self {
+        Self::build(&[], None)
+    }
+
+    fn build(environment: &[(&str, &str)], runtime_slot: Option<MutexGuard<'static, ()>>) -> Self {
         warm_up_binaries();
         let path = rig_root().join(format!("sn-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();

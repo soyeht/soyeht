@@ -178,3 +178,20 @@ pub(crate) enum Verdict {
     /// No mode of the harness stays within the ceiling.
     Stop,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_that_arrives_runs_in_no_mode_above_the_harness_ranks_below_full_access() {
+        let ceiling = ModeCeiling::below_full_access();
+        for kind in ["plan", "standard", "auto_review"] {
+            assert!(ceiling.allows("h", "m", Some(kind)), "{kind}");
+        }
+        // Full access only a person gives on each machine, and a mode with no kind is not carried.
+        assert!(!ceiling.allows("h", "m", Some(FULL_ACCESS_KIND)));
+        assert!(!ceiling.allows("h", "m", None));
+        assert!(!ceiling.allows("h", "m", Some("surprise")));
+    }
+}

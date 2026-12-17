@@ -4,7 +4,7 @@
 //! which refuses a worktree with changes or one a process uses, and the move keeps it then and
 //! says so. The port runs off the Core lock (ADR 0079).
 
-use super::{rules, stage, status};
+use super::{stage, status};
 use crate::{
     core::Core,
     dispatch::Outcome,
@@ -27,7 +27,8 @@ const CLEAN_TIMEOUT: Duration = Duration::from_secs(300);
 /// What removing a move's worktree needs, copied under the lock.
 pub(super) struct Worktree {
     repository: PathBuf,
-    folder: PathBuf,
+    /// The worktree itself, as the worktree program names it.
+    root: PathBuf,
     branch: String,
 }
 
@@ -44,9 +45,19 @@ pub(super) fn of(core: &Core, row: &MoveRow) -> Result<Option<Worktree>> {
     let Some(running) = core.panes.get(pane) else {
         return Ok(None);
     };
+    // The pane works in the worktree or in the subfolder of it the move named.
+    let mut root = PathBuf::from(&running.stored.pane.cwd);
+    let depth = row
+        .manifest
+        .as_ref()
+        .and_then(|manifest| manifest.subfolder.as_deref())
+        .map_or(0, |subfolder| Path::new(subfolder).components().count());
+    for _ in 0..depth {
+        root.pop();
+    }
     Ok(Some(Worktree {
         repository: PathBuf::from(model::workspace(&core.store, workspace)?.path),
-        folder: PathBuf::from(&running.stored.pane.cwd),
+        root,
         branch,
     }))
 }
@@ -56,21 +67,7 @@ pub(super) fn remove(
     worktrees: &SharedPort<dyn WorktreePort>,
     worktree: &Worktree,
 ) -> Result<CleanOutcome> {
-    let Some(found) =
-        soyeht_vcs::carry::identify(&worktree.folder, &rules()).map_err(super::check::failure)?
-    else {
-        return Ok(CleanOutcome {
-            cleaned: true,
-            reason: None,
-        });
-    };
-    worktrees.with(|port| {
-        port.clean(
-            &worktree.repository,
-            Path::new(&found.root),
-            &worktree.branch,
-        )
-    })
+    worktrees.with(|port| port.clean(&worktree.repository, &worktree.root, &worktree.branch))
 }
 
 /// `move.worktree.clean`.
