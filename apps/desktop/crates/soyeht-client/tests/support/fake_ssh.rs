@@ -56,26 +56,34 @@ pub fn counting(name: &str, rest: &str) -> Fake {
 /// An `ssh` that greets and then carries bytes between its standard streams and two pipes: what
 /// the engine of the test writes reaches the client, and what the client writes reaches it.
 pub fn bridge(name: &str) -> (Fake, Pipes) {
+    let (fake, mut pipes) = bridges(name, &[""]);
+    (fake, pipes.remove(0))
+}
+
+/// [`bridge`] for several machines: a start whose arguments name `hosts[n]` reaches the pipes `n`.
+pub fn bridges(name: &str, hosts: &[&str]) -> (Fake, Vec<Pipes>) {
     let directory = directory_of(name);
-    let (to_client, from_client) = (directory.join("to-client"), directory.join("from-client"));
-    for pipe in [&to_client, &from_client] {
-        assert!(Command::new("mkfifo").arg(pipe).status().unwrap().success());
-    }
-    let fake = fake(
-        name,
-        &format!(
-            "printf 'motd\\n\\nsoyeht-connect 1\\n'; cat '{}' & exec cat > '{}'",
+    let mut cases = String::new();
+    let mut all = Vec::new();
+    for (index, host) in hosts.iter().enumerate() {
+        let (to_client, from_client) = (
+            directory.join(format!("to-client-{index}")),
+            directory.join(format!("from-client-{index}")),
+        );
+        for pipe in [&to_client, &from_client] {
+            assert!(Command::new("mkfifo").arg(pipe).status().unwrap().success());
+        }
+        cases.push_str(&format!(
+            "*{host}*) printf 'motd\\n\\nsoyeht-connect 1\\n'; cat '{}' & exec cat > '{}';; ",
             to_client.display(),
             from_client.display()
-        ),
-    );
-    (
-        fake,
-        Pipes {
+        ));
+        all.push(Pipes {
             to_client,
             from_client,
-        },
-    )
+        });
+    }
+    (fake(name, &format!("case \"$*\" in {cases}esac")), all)
 }
 
 pub struct Pipes {
