@@ -150,14 +150,45 @@ pub(super) fn discard(core: &mut Core, move_id: &str) -> Result<()> {
     )
 }
 
-/// Ends a target's move: `cancelled` with `reason`, its staging taken away. The worktree and the
-/// pane a later step made are the business of that step.
+/// Saves a row the engine itself changed (no request asked for it), and tells the clients.
+pub(super) fn save_engine_row(
+    core: &mut Core,
+    row: &MoveRow,
+    events: Vec<(String, serde_json::Value)>,
+) -> Result<()> {
+    let saved = row.clone();
+    let mutation = crate::ports::StorePort::mutate(
+        &mut core.store,
+        "engine-move",
+        &uuid::Uuid::new_v4().to_string(),
+        "transition",
+        move |tx| {
+            moves::save(tx, &saved)?;
+            Ok((json!({}), events))
+        },
+    )
+    .map_err(errors::storage)?;
+    core.publish(&mutation.events)
+}
+
+/// Ends a target's move: `cancelled` with `reason`, its staging taken away, and the pane and the
+/// worktree an arrival made removed (a worktree with changes is kept and said so).
 pub(super) fn cancel_row(
     core: &mut Core,
     mut row: MoveRow,
     reason: &str,
     user: Option<(&str, &str, &serde_json::Value)>,
 ) -> Result<serde_json::Value> {
+    let worktree = if row.pane_id.is_some() {
+        super::clean::of(core, &row)?
+    } else {
+        None
+    };
+    let arrival = row.pane_id.clone().filter(|pane| {
+        core.panes
+            .get(pane)
+            .is_some_and(|running| !running.stored.closed)
+    });
     row.state = MoveState::Cancelled;
     row.reason = Some(reason.to_owned());
     row.updated_unix = core.now_unix();
@@ -165,33 +196,24 @@ pub(super) fn cancel_row(
         state: MoveState::Cancelled,
     })?;
     let event = status::updated(&row, false)?;
-    let saved = row.clone();
-    let stored = result.clone();
-    let events = vec![event];
-    match user {
-        Some((connection, method, params)) => {
+    match (arrival, user) {
+        (Some(pane), user) => {
+            super::arrival::close(core, &pane, &row, event, user, result.clone())?;
+        }
+        (None, Some((connection, method, params))) => {
+            let (saved, stored) = (row.clone(), result.clone());
             core.mutate(connection, method, params, move |tx| {
                 moves::save(tx, &saved)?;
-                Ok((stored, events))
+                Ok((stored, vec![event]))
             })?;
         }
-        None => {
-            let mutation = crate::ports::StorePort::mutate(
-                &mut core.store,
-                "engine-move",
-                &uuid::Uuid::new_v4().to_string(),
-                "transition",
-                move |tx| {
-                    moves::save(tx, &saved)?;
-                    Ok((json!({}), events))
-                },
-            )
-            .map_err(errors::storage)?;
-            core.publish(&mutation.events)?;
-        }
+        (None, None) => save_engine_row(core, &row, vec![event])?,
     }
     status::forget(core, &row.move_id);
     discard(core, &row.move_id)?;
+    if let Some(worktree) = worktree {
+        super::clean::after_cancel(core, &row, worktree)?;
+    }
     Ok(result)
 }
 

@@ -28,6 +28,26 @@ fn captured(pair: &Pair) -> (carry::Capture, std::path::PathBuf) {
 }
 
 #[test]
+fn the_commits_of_the_work_are_read_from_the_bundle_header() {
+    let pair = pair();
+    let (captured, bundle) = captured(&pair);
+    let (staged, work) = carry::carried_work(&bundle, &rules(), MOVE_ID).unwrap();
+    assert_eq!(staged, captured.staged);
+    assert_eq!(work, captured.work);
+    assert!(work.is_some());
+    // Another move's name finds nothing, and a name that is not a move id is refused.
+    let other = "fedcba9876543210";
+    assert_eq!(
+        carry::carried_work(&bundle, &rules(), other).unwrap(),
+        (None, None)
+    );
+    assert!(matches!(
+        carry::carried_work(&bundle, &rules(), "../escape"),
+        Err(Error::ManifestInvalid)
+    ));
+}
+
+#[test]
 fn a_move_with_no_branch_of_that_name_makes_the_branch() {
     let pair = pair();
     git(&pair.source, &["checkout", "-q", "-b", "feat/new"]);

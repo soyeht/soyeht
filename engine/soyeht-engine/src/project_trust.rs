@@ -92,7 +92,7 @@ impl Core {
 
     /// Whether the connection may decide: the signed Mac app where the system can tell it from a
     /// shell or script, a paired device, and the local human elsewhere (as for pairing).
-    fn authorize_project_trust(&self, connection: &str) -> Result<()> {
+    pub(crate) fn authorize_project_trust(&self, connection: &str) -> Result<()> {
         let client = self.clients.get(connection);
         let role = client
             .and_then(|client| client.actor.as_ref())

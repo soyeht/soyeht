@@ -40,5 +40,5 @@ pub use identify::{Identity, identify};
 pub use inspect::{Inspection, inspect};
 pub use paths::check_paths;
 pub use plan::LeftBehind;
-pub use receive::{Received, receive};
+pub use receive::{Received, carried_work, receive};
 pub use rules::{Author, Limits, Listing, Rules};

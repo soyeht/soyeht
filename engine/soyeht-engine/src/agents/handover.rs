@@ -19,6 +19,14 @@ use uuid::Uuid;
 pub(super) const TEMPLATE: &str =
     include_str!("../../../../docs/contracts/prompts/harness-switch.en.md");
 
+/// The package of a session that was moved from another computer (contract 26, section 6.1).
+const MOVE_TEMPLATE: &str = include_str!("../../../../docs/contracts/prompts/move-session.en.md");
+
+/// The one prompt the engine adds when the person chose to continue the work a move interrupted
+/// (contract 26, section 6.4). Its text is fixed.
+const CONTINUE_PROMPT: &str =
+    "The move interrupted your last turn. Continue where you stopped, if it is clear.";
+
 /// The package and the ids of the queued prompts it carries (they leave the queue), or `None`
 /// when the pane has said nothing yet or nothing comes before the first queued prompt the package
 /// leaves out (it, and every queued prompt after it, stay queued). `with_queue` adds the prompts still queued as pending messages: a switch carries
@@ -31,6 +39,29 @@ pub(super) fn package(
     next_name: &str,
     with_queue: bool,
 ) -> Result<Option<(String, Vec<String>)>> {
+    package_of(
+        store,
+        pane,
+        (TEMPLATE, &state.launch.name, None),
+        cwd,
+        state,
+        next_name,
+        with_queue,
+    )
+}
+
+/// [`package`] of the template `from.0`, which says the previous harness is `from.1` and, when
+/// there is one, the branch the work is on.
+fn package_of(
+    store: &(impl StorePort + TaskStorePort),
+    pane: &str,
+    from: (&str, &str, Option<&str>),
+    cwd: &str,
+    state: &State,
+    next_name: &str,
+    with_queue: bool,
+) -> Result<Option<(String, Vec<String>)>> {
+    let (template, previous, branch) = from;
     let page = store
         .agent_transcript(pane, None, limits::TRANSCRIPT_PAGE_MESSAGES)
         .map_err(errors::storage)?;
@@ -73,13 +104,13 @@ pub(super) fn package(
     let task = TaskStorePort::active_task_for_pane(store, pane).map_err(errors::storage)?;
     let transcript_messages = owned.len() - if with_queue { state.queue.len() } else { 0 };
     let built = continuation::build_with_receipt(
-        TEMPLATE,
+        template,
         Fields {
-            previous_harness: &state.launch.name,
+            previous_harness: previous,
             new_harness: next_name,
             task_title: task.as_ref().map(|task| task.title.as_str()),
             worktree_path: Some(cwd),
-            branch: None,
+            branch,
             transcript_path: None,
             messages: &messages,
         },
@@ -102,9 +133,55 @@ pub(super) fn package(
     Ok(Some((built.text, incorporated)))
 }
 
+/// Queues what the arrival of a moved session starts with: the package of the conversation that
+/// was imported, and, when the person chose to continue, the prompt that says so. Both run before
+/// anything else and although the queue the source sent is paused (contract 26, sections 6.1
+/// and 6.4). `from` is the computer the session came from and `branch` the branch it is on.
+pub(crate) fn queue_move_start(
+    store: &(impl StorePort + TaskStorePort),
+    saved: &StoredPane,
+    state: &mut State,
+    (from, branch): (&str, &str),
+    keep_going: bool,
+    timestamp: &str,
+) -> Result<Carried> {
+    let name = state.launch.name.clone();
+    let previous = format!("{name} on {from}");
+    let Some((package, _)) = package_of(
+        store,
+        &saved.pane.pane_id,
+        (MOVE_TEMPLATE, &previous, Some(branch)),
+        &saved.pane.cwd,
+        state,
+        &name,
+        false,
+    )?
+    else {
+        return Ok(Carried::Nothing);
+    };
+    let id = |kind: &str| {
+        format!(
+            "{}{kind}{}",
+            engine_continuation::MOVE_PROMPT_PREFIX,
+            Uuid::new_v4()
+        )
+    };
+    let carried = queue_identified(state, id(""), package, timestamp);
+    if carried == Carried::Package && keep_going {
+        // The prompt follows the package, and both come before the queue the source sent.
+        state.enqueue_identified(
+            id("continue:"),
+            CONTINUE_PROMPT.to_owned(),
+            PromptOrigin::Automatic,
+            timestamp.to_owned(),
+        )?;
+    }
+    Ok(carried)
+}
+
 /// What became of the continuation package of a lost session.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Carried {
+pub(crate) enum Carried {
     /// Queued, or already waiting from an earlier loss of the same session.
     Package,
     /// The pane had said nothing: there is nothing to continue from.
@@ -145,7 +222,15 @@ pub(super) fn carry_latest_messages(
 }
 
 fn queue_package(state: &mut State, package: String, timestamp: &str) -> Carried {
-    let id = format!("{}{}", engine_continuation::PROMPT_PREFIX, Uuid::new_v4());
+    queue_identified(
+        state,
+        format!("{}{}", engine_continuation::PROMPT_PREFIX, Uuid::new_v4()),
+        package,
+        timestamp,
+    )
+}
+
+fn queue_identified(state: &mut State, id: String, package: String, timestamp: &str) -> Carried {
     // The replay of the new session, when it is loaded later, shows the marker in the package's
     // place, as the replay of a switched session does.
     let mut identity = InternalContinuation::default();

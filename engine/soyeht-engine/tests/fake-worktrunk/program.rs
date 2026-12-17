@@ -7,10 +7,29 @@ use serde_json::json;
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
 };
 
 const BRANCH_FILE: &str = ".soyeht-test-branch";
+
+/// What git prints for `arguments` in `folder`, when it succeeds: a worktree the stand-in made
+/// of a real repository (a move's arrival) is read from git, not from a marker file.
+fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn is_checkout(path: &Path) -> bool {
+    path.join(".git").exists()
+}
 
 fn list(repository: &Path) {
     let mut paths: Vec<PathBuf> = fs::read_dir(repository.join(".test-worktrees"))
@@ -23,14 +42,25 @@ fn list(repository: &Path) {
     let items: Vec<_> = paths
         .iter()
         .map(|path| {
+            let checkout = is_checkout(path);
+            let branch = if checkout {
+                git(path, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default()
+            } else {
+                fs::read_to_string(path.join(BRANCH_FILE)).unwrap_or_default()
+            };
+            let changed = if checkout {
+                git(path, &["status", "--porcelain"]).is_some_and(|status| !status.is_empty())
+            } else {
+                path.join(".dirty").exists()
+            };
             let mut item = json!({
-                "branch": fs::read_to_string(path.join(BRANCH_FILE)).unwrap_or_default(),
+                "branch": branch,
                 "head": {"sha": "abc"},
                 "worktree": {
                     "path": path,
                     "changes": {
                         "staged": false,
-                        "modified": path.join(".dirty").exists(),
+                        "modified": changed,
                         "untracked": false,
                         "renamed": false,
                         "deleted": false,
@@ -62,11 +92,25 @@ fn main() -> ExitCode {
         .join(branch.replace('/', "-"));
     match command.as_str() {
         "switch" => {
-            fs::create_dir_all(&path).unwrap();
-            fs::write(path.join(BRANCH_FILE), &branch).unwrap();
+            let known = format!("refs/heads/{branch}");
+            if git(repository, &["rev-parse", "--verify", "-q", &known]).is_some() {
+                // A branch the repository has: a real worktree on it, as the command makes.
+                if !is_checkout(&path) {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    let at = path.to_string_lossy().into_owned();
+                    git(repository, &["worktree", "add", &at, &branch]).unwrap();
+                }
+            } else {
+                fs::create_dir_all(&path).unwrap();
+                fs::write(path.join(BRANCH_FILE), &branch).unwrap();
+            }
             println!("{}", json!({"path": path, "branch": branch}));
         }
         "remove" => {
+            if is_checkout(&path) {
+                let at = path.to_string_lossy().into_owned();
+                git(repository, &["worktree", "remove", "--force", &at]);
+            }
             let _ = fs::remove_dir_all(&path);
             println!(
                 "{}",

@@ -17,18 +17,25 @@
 //! - `target`: `move.target.check`, and the refusals of section 7.1 that `move.receive` repeats;
 //! - `manifest`: what the target believes of a manifest (nothing it cannot check);
 //! - `receive` and `put`: `move.receive` and `move.part.put`, which hold the parts;
+//! - `materialize`, `arrival` and `start`: the worktree, the pane that is not started and the
+//!   start of its agent after the source committed;
+//! - `clean`: the worktree a move made, and its removal;
 //! - `stage`: the parts on disk, the end of a target's move and its expiries.
 
+mod arrival;
 mod artifacts;
 mod check;
+mod clean;
 mod commit;
 mod guard;
 mod manifest;
+mod materialize;
 mod prepare;
 mod put;
 mod receive;
 mod repo_key;
 mod stage;
+mod start;
 mod status;
 mod target;
 
@@ -104,6 +111,9 @@ pub(crate) fn handles(method: &str) -> bool {
             | method::MOVE_PREPARE
             | method::MOVE_PART_GET
             | method::MOVE_RECEIVE
+            | method::MOVE_MATERIALIZE
+            | method::MOVE_START
+            | method::MOVE_WORKTREE_CLEAN
             | method::MOVE_COMMIT
             | method::MOVE_CANCEL
             | method::MOVE_STATUS
@@ -129,6 +139,9 @@ pub(crate) fn request(
         method::MOVE_CHECK => check::check(core, params),
         method::MOVE_TARGET_CHECK => target::target_check(core, params),
         method::MOVE_RECEIVE => receive::receive(core, connection, params),
+        method::MOVE_MATERIALIZE => materialize::materialize(core, connection, params),
+        method::MOVE_START => start::start(core, connection, params),
+        method::MOVE_WORKTREE_CLEAN => clean::worktree_clean(core, connection, params),
         method::MOVE_PREPARE => prepare::prepare(core, connection, params),
         method::MOVE_PART_GET => artifacts::part_get(core, params),
         method::MOVE_COMMIT => commit::commit(core, connection, params),
@@ -158,6 +171,10 @@ fn cancel(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> 
 /// that was reading the folder is `prepared` again, which it was until the read ended.
 pub(crate) fn reconcile(core: &mut Core) {
     errors::log_if_failed("engine.move_reconcile_failed", commit::reconcile(core));
+    errors::log_if_failed(
+        "engine.move_materialize_reconcile_failed",
+        materialize::reconcile(core),
+    );
 }
 
 /// The rules every git call of a move obeys: the generated limits and secret names, and the

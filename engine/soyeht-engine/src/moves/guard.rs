@@ -25,6 +25,10 @@ pub(crate) fn refuse_busy(pane: &Pane) -> Result<()> {
             "This session moved to {}.",
             machine(held)
         ))),
+        Some(held) if held.state == MoveState::Arrived => Err(errors::pane_busy(format!(
+            "This session is arriving from {}.",
+            machine(held)
+        ))),
         _ => Ok(()),
     }
 }

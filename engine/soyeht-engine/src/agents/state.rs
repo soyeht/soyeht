@@ -547,6 +547,13 @@ impl State {
         Ok(true)
     }
 
+    /// Whether the prompt a move starts its arrival with is next, which a paused queue lets run.
+    pub(crate) fn move_prompt_waits(&self) -> bool {
+        self.queue
+            .front()
+            .is_some_and(|prompt| super::continuation::is_move_prompt(&prompt.prompt_id))
+    }
+
     /// The driver also checks open requests before taking a prompt. Human
     /// messages take priority; draft presence holds only automatic work.
     pub fn take_next(
@@ -556,7 +563,7 @@ impl State {
         has_open_requests: bool,
     ) -> Result<Option<PromptItem>> {
         if self.phase != Phase::Ready
-            || self.queue_paused
+            || (self.queue_paused && !self.move_prompt_waits())
             || !self.requested_options.is_empty()
             || self.active.is_some()
             || self.operation.is_some()

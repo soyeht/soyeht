@@ -9,8 +9,8 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    MoveInfo, MovePhase, MoveProgressEvent, MoveStatusParams, MoveStatusResult, MoveUpdatedDraft,
-    PaneMove, event,
+    MoveContinuation, MoveInfo, MovePhase, MoveProgressEvent, MoveSide, MoveState,
+    MoveStatusParams, MoveStatusResult, MoveUpdatedDraft, MoveWarning, PaneMove, event,
 };
 use soyeht_store::moves::{self, MoveRow};
 
@@ -26,6 +26,15 @@ pub(super) fn pane_move(row: &MoveRow) -> PaneMove {
 /// The `move.updated` event of the move as its row says it now. The manifest travels once, with
 /// `prepared`.
 pub(super) fn updated(row: &MoveRow, with_manifest: bool) -> Result<(String, Value)> {
+    updated_with(row, with_manifest, None)
+}
+
+/// [`updated`] with the warnings the arrival ends with.
+pub(super) fn updated_with(
+    row: &MoveRow,
+    with_manifest: bool,
+    warnings: Option<Vec<MoveWarning>>,
+) -> Result<(String, Value)> {
     let MoveInfo {
         move_id,
         side,
@@ -36,6 +45,7 @@ pub(super) fn updated(row: &MoveRow, with_manifest: bool) -> Result<(String, Val
         reason,
         commit_seq,
         branch,
+        continuation,
         ..
     } = info(row, false);
     model::pending(&MoveUpdatedDraft {
@@ -47,8 +57,8 @@ pub(super) fn updated(row: &MoveRow, with_manifest: bool) -> Result<(String, Val
         peer,
         reason,
         manifest: row.manifest.clone().filter(|_| with_manifest),
-        warnings: None,
-        continuation: None,
+        warnings,
+        continuation,
         commit_seq,
         branch,
     })
@@ -67,7 +77,10 @@ fn info(row: &MoveRow, with_manifest: bool) -> MoveInfo {
         reason: row.reason.clone(),
         commit_seq: row.commit_seq.map(|seq| seq.to_string()),
         branch: row.branch.clone(),
-        continuation: None,
+        // Every session this engine starts for a move continues from the package: no harness
+        // declares how its own session files are placed yet (contract 26, section 6.2).
+        continuation: (row.side == MoveSide::Target && row.state == MoveState::Started)
+            .then_some(MoveContinuation::Package),
         manifest: row
             .manifest
             .clone()

@@ -31,7 +31,7 @@ pub(super) const GIT_FILE: &str = "git.bundle";
 pub(super) const TRANSCRIPT_FILE: &str = "transcript.json";
 const MOVES_DIRECTORY: &str = "moves";
 /// The version of the transcript artifact's document.
-const TRANSCRIPT_VERSION: u32 = 1;
+pub(super) const TRANSCRIPT_VERSION: u32 = 1;
 /// Room kept in the transcript artifact for the document around the messages and the queue.
 const TRANSCRIPT_SLACK: usize = 4000;
 
