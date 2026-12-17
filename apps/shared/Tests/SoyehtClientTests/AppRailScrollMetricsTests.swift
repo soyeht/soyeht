@@ -126,14 +126,14 @@ private func railChildrenEnd(height: Double, ringCount: Int) -> Double {
   let rings = 4.0 * 55  // a ring and its percentage
   let gear = 36.0
   let gaps = 6.0 * 6  // seven children: list, divider, four rings, gear
-  let shadowRoom = 11.0  // the active item's shadow above the one whole item the list keeps
+  let shadowRoom = 5.5  // the active item's shadow: an offset of 3 and half a blur of 5
   let oneItem = 36.0 + 6  // an item and the gap after it
   #expect(
     AppRailScrollMetrics.fixedHeight(ringCount: 4) == padding + divider + rings + gear + gaps)
   #expect(
     AppRailScrollMetrics.minimumHeight(ringCount: 4)
       == padding + divider + rings + gear + gaps + shadowRoom + oneItem)
-  #expect(AppRailScrollMetrics.minimumHeight(ringCount: 4) == 374)
+  #expect(AppRailScrollMetrics.minimumHeight(ringCount: 4) == 368.5)
 }
 
 /// Revealing the active item scrolls to a row-aligned offset (or the list's end) that shows the
