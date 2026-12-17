@@ -197,7 +197,12 @@ impl Workbench {
                 compact: false,
             };
         };
-        avatar_place(width, height, &avatar_needs())
+        let remedy = self.panes.get(pane_id).is_some_and(|ui| {
+            ui.avatar
+                .as_ref()
+                .is_some_and(|avatar| avatar.conversation.borrow().remedy().is_some())
+        });
+        avatar_place(width, height, &avatar_needs(remedy))
     }
 
     /// Notes the size of a pane's body, as the last frame laid it out. Whether it is not what was
@@ -250,7 +255,13 @@ pub(super) fn transcript_view(
 
 /// What the pane keeps for the conversation and what the avatar takes, as the rule that places the
 /// avatar (`soyeht_client::pane_header::avatar_place`) reads them.
-pub(super) fn avatar_needs() -> Needs {
+pub(super) fn avatar_needs(remedy: bool) -> Needs {
+    // The button that fixes what the avatar's line says is a line of its own under it.
+    let remedy = if remedy {
+        super::avatar::remedy_height() + pane_interior::COMPACT_SPACING
+    } else {
+        0.0
+    };
     Needs {
         conversation_width: super::composer::minimum_pane_width(),
         conversation_height: pane_layout::AGENT_TRANSCRIPT_FIXTURE_HEIGHT
@@ -258,7 +269,8 @@ pub(super) fn avatar_needs() -> Needs {
         // What stands under the avatar's square: its line and its buttons.
         under: composer::CONTROL_HEIGHT
             + 2.0 * pane_interior::COMPACT_SPACING
-            + type_scale::CAPTION * desktop::LINE_HEIGHT_UI,
+            + type_scale::CAPTION * desktop::LINE_HEIGHT_UI
+            + remedy,
         under_width: super::avatar::controls_width(),
         inset_x: pane_interior::CARD_PADDING,
         inset_y: pane_interior::CARD_VERTICAL_PADDING,
