@@ -17,6 +17,8 @@ public struct SoyehtThemePalette: Equatable, Sendable {
   public let wellShadow: String
   public let wellRim: String
   public let track: String
+  /// What a floating surface casts and the scrim dims with: `ink` on a light palette, `well` on a dark one.
+  public let cast: String
   public let wellLip: String?
   public let selection: String
   public let agentPlates: [String]
@@ -37,7 +39,7 @@ extension SoyehtThemePalette {
     screen: String, canvas: String, face: String, hover: String, well: String,
     window: String, ink: String, secondary: String, muted: String, accent: String,
     onAccent: String, shadowDark: String, shadowLight: String, wellShadow: String, wellRim: String,
-    track: String, wellLip: String?, selection: String, presentationLetterbox: String,
+    track: String, cast: String, wellLip: String?, selection: String, presentationLetterbox: String,
     agents: [String], ansi: [String],
     syntaxType: String? = nil, diffAdded: String? = nil
   ) -> SoyehtThemePalette {
@@ -45,8 +47,8 @@ extension SoyehtThemePalette {
       screen: screen, canvas: canvas, face: face, hover: hover, well: well, window: window,
       ink: ink, secondary: secondary, muted: muted, accent: accent, onAccent: onAccent,
       shadowDark: shadowDark, shadowLight: shadowLight, wellShadow: wellShadow,
-      wellRim: wellRim, track: track, wellLip: wellLip, selection: selection, agentPlates: agents,
-      ansi: ansi,
+      wellRim: wellRim, track: track, cast: cast, wellLip: wellLip, selection: selection,
+      agentPlates: agents, ansi: ansi,
       syntaxType: syntaxType ?? ansi[13], diffAdded: diffAdded ?? ansi[10],
       presentationLetterbox: presentationLetterbox)
   }
