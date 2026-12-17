@@ -7,6 +7,7 @@ extension Notification.Name {
   static let moveSoyehtPaneFocus = Notification.Name("moveSoyehtPaneFocus")
   static let newSoyehtPane = Notification.Name("newSoyehtPane")
   static let closeSoyehtPane = Notification.Name("closeSoyehtPane")
+  static let zoomSoyehtPane = Notification.Name("zoomSoyehtPane")
 }
 
 private struct PaneKeysActiveKey: FocusedValueKey {
@@ -45,7 +46,21 @@ struct PaneCommands: Commands {
         "Focus Previous Pane", .previousPane, post: .moveSoyehtPaneFocus,
         object: PaneFocusMove.previous)
       Divider()
+      item("Zoom Pane", .zoomPane, post: .zoomSoyehtPane)
       item("Close Pane", .closePane, post: .closeSoyehtPane)
+    }
+    // Shift-Command-Z is Redo in a text and Zoom Pane elsewhere: the stock Redo item would take
+    // the key before the Pane menu saw it (ADR 0184), so this one redoes when it can and zooms
+    // when it cannot.
+    CommandGroup(replacing: .undoRedo) {
+      Button("Undo") { NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) }
+        .keyboardShortcut("z", modifiers: .command)
+      Button("Redo") {
+        if !NSApp.redoWhereThereIsSomething(), active == true {
+          NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
+        }
+      }
+      .keyboardShortcut(PaneShortcut.zoomPane.keyEquivalent, modifiers: PaneShortcut.modifiers)
     }
   }
 

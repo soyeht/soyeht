@@ -11,7 +11,7 @@ use crate::{
     window_size::{self, opening_size},
     workbench::{
         ClosePane, CopySelection, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight,
-        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, Workbench,
+        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, Workbench, ZoomPane,
     },
 };
 use gpui::{
@@ -194,6 +194,7 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 MenuItem::action("Focus Next Pane", FocusNext),
                 MenuItem::action("Focus Previous Pane", FocusPrevious),
                 MenuItem::separator(),
+                MenuItem::action("Zoom Pane", ZoomPane),
                 MenuItem::action("Close Pane", ClosePane),
             ]),
             Menu::new("Terminal").items([
