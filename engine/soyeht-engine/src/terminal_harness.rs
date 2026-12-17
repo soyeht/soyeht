@@ -157,6 +157,9 @@ mod tests {
         assert_eq!(handler["args"][1], directory.to_string_lossy().as_ref());
         assert_eq!(handler["args"][2], "__experiment-hook");
         assert_eq!(handler["args"][3], session.hook_binding.expose());
+        // Nothing configures the Soyeht server for a terminal session yet, so it is told nothing
+        // about it (`auto_mode`).
+        assert!(settings.get("autoMode").is_none());
         assert_eq!(session.harness.id(), Some(CLAUDE_HARNESS_ID));
         assert_eq!(session.spawn.generation, 7);
 

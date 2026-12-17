@@ -5,7 +5,9 @@
 //! (`contracts/vectors/agent-transcript.json`: `ticker` and `toolLines`).
 
 use crate::permission_preview::{self, Kind};
+use crate::tool_row::row_text;
 use soyeht_protocol::{PermissionFileChange, ToolCall, ToolStatus};
+use std::path::Path;
 
 /// How a kind of tool call is told in the ticker: under way ("Editing") and done ("Edited").
 fn words(kind: &str) -> Option<(&'static str, &'static str)> {
@@ -39,6 +41,12 @@ fn is_path(title: &str) -> bool {
 /// What the call works on: the file name of its first location, else of its title when the title is
 /// a path, else the title as it is (a command, a pattern).
 pub fn subject(tool: &ToolCall) -> String {
+    subject_in(tool, None)
+}
+
+/// `subject`, with the folder of the workspace taken off the paths of a title that is a command
+/// or a pattern (`tool_row`): "cat /work/a.py" reads "cat a.py".
+fn subject_in(tool: &ToolCall, root: Option<&Path>) -> String {
     if let Some(location) = tool.locations.first() {
         return file_name(&location.path).to_owned();
     }
@@ -46,7 +54,7 @@ pub fn subject(tool: &ToolCall) -> String {
     if is_path(title) {
         file_name(title).to_owned()
     } else {
-        title.to_owned()
+        row_text(tool, root).title.trim().to_owned()
     }
 }
 
@@ -125,14 +133,14 @@ pub struct Line {
     pub diff: Option<(usize, usize)>,
 }
 
-pub fn line(tool: &ToolCall) -> Line {
+pub fn line(tool: &ToolCall, root: Option<&Path>) -> Line {
     Line {
         kind: tool
             .kind
             .as_deref()
             .filter(|kind| !kind.is_empty())
             .map(str::to_owned),
-        subject: subject(tool),
+        subject: subject_in(tool, root),
         diff: diff_counts(tool),
     }
 }
@@ -144,5 +152,33 @@ impl Line {
             Some((added, removed)) => format!("{} \u{b7} +{added} -{removed}", self.subject),
             None => self.subject.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(title: &str, kind: &str) -> ToolCall {
+        ToolCall {
+            tool_call_id: "t".into(),
+            title: title.into(),
+            kind: Some(kind.into()),
+            status: ToolStatus::Completed,
+            content: None,
+            locations: Vec::new(),
+            raw_input: None,
+            raw_output: None,
+        }
+    }
+
+    #[test]
+    fn a_command_names_a_path_of_the_workspace_relative_to_it() {
+        let root = Path::new("/home/p/demo");
+        let read = tool("cat /home/p/demo/src/a.py", "execute");
+        assert_eq!(line(&read, Some(root)).subject, "cat src/a.py");
+        assert_eq!(line(&read, None).subject, "cat /home/p/demo/src/a.py");
+        let search = tool("Search /home/p/demo", "search");
+        assert_eq!(line(&search, Some(root)).subject, "Search .");
     }
 }

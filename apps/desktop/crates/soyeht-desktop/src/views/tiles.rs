@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, point, px,
 };
 use soyeht_client::{
-    layout::{Sizing, pane_span, reveal_offset},
+    layout::{Sizing, pane_span, reveal_offset, zoomed},
     transcript_rows,
 };
 use soyeht_protocol::{
@@ -48,6 +48,17 @@ pub(crate) fn sizing(project_panel: bool) -> Sizing {
 }
 
 impl Workbench {
+    /// The tree the stage draws: the focused pane alone while the zoom is on (ADR 0184), else
+    /// `tree`. The zoom follows the focus; the place and the workspace end it
+    /// (`Stage::settle_zoom`, each frame).
+    fn zoomed_tree(&mut self, tree: Node, focused: Option<&str>) -> Node {
+        let zoom = &mut self.stage.zoom;
+        zoom.focus_changed(focused);
+        zoom.shown(focused)
+            .and_then(|pane_id| zoomed(&tree, pane_id))
+            .unwrap_or(tree)
+    }
+
     pub(super) fn tiles(
         &mut self,
         palette: &'static Palette,
@@ -115,6 +126,7 @@ impl Workbench {
             return empty(palette, Some(place.icon()), message);
         };
         let focused = self.state.focused_pane().map(|pane| pane.pane_id.clone());
+        let tree = self.zoomed_tree(tree, focused.as_deref());
         self.stage.layout_signature = transcript_rows::fingerprint(
             &(
                 &tree,

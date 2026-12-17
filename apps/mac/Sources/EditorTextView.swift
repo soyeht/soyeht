@@ -152,7 +152,9 @@ import SoyehtClient
     switch key {
     case "d": inputDelegate?.selectNextOccurrence(selectedRanges.map(\.rangeValue))
     case "/": inputDelegate?.toggleComment(selectedRanges.map(\.rangeValue))
-    case "z": inputDelegate?.replayHistory(flags.contains(.shift) ? .redo : .undo)
+    case "z":
+      let redo = flags.contains(.shift)
+      inputDelegate?.replayHistory(redo ? .redo : .undo, zoomWhenNothingToRedo: redo)
     // Cmd+Shift+F stays Search Project; Cmd+Option+F opens find with replace.
     case "f" where !flags.contains(.shift):
       inputDelegate?.presentFind(replace: flags.contains(.option))
