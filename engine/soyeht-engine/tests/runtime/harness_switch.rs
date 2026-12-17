@@ -194,6 +194,12 @@ fn harness_switch_starts_a_new_session_with_bounded_context_and_retires_the_old_
     assert_eq!(result["toHarness"], "next-agent");
     assert_ne!(result["newSessionId"], original_session);
     assert_eq!(client.pane(&pane)["agent"]["harness"], "next-agent");
+    // The switch held the queue and told the clients; it tells them it gave the queue back, or a
+    // client keeps a pause nobody asked for.
+    assert_eq!(client.pane(&pane)["agent"]["queuePaused"], false);
+    let probe = rig.database_probe();
+    assert_eq!(probe.event_count("pane.queue.paused").unwrap(), 1);
+    assert_eq!(probe.event_count("pane.queue.resumed").unwrap(), 1);
 
     let new_session = result["newSessionId"].as_str().unwrap();
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;

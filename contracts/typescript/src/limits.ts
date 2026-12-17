@@ -140,5 +140,19 @@ export const limits = {
   "taskExternalRetryDelaySec": 30,
   "taskFeedbackDeliveries": 3,
   "attentionMessageBytes": 1024,
-  "chiefOpenPanesCeiling": 16
+  "chiefOpenPanesCeiling": 16,
+  "moveBytes": 100663296,
+  "moveGitBytes": 67108864,
+  "moveNativeBytes": 25165824,
+  "moveTranscriptBytes": 8388608,
+  "movePartBytes": 1048576,
+  "moveParts": 96,
+  "moveFileBytes": 8388608,
+  "moveListedFiles": 200,
+  "moveListedNameBytes": 256,
+  "moveActive": 2,
+  "moveIdleHours": 24,
+  "moveStageDays": 7,
+  "moveLeaseSec": 300,
+  "moveKeepDays": 30
 } as const;

@@ -496,7 +496,8 @@ fn line(
             .flex()
             .flex_row()
             .gap(px(space::X2))
-            .when(block_caret, |row| {
+            // The hint stands where the text will be: a block before it would push it aside.
+            .when(block_caret && placeholder.is_empty(), |row| {
                 row.child(StyledText::new(" ").with_highlights([(0..1, block)]))
             })
             .child(div().text_color(rgb(palette.secondary)).child(hint));

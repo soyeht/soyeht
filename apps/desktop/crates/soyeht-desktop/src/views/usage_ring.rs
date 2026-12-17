@@ -1,4 +1,4 @@
-//! A usage ring of the rail: the provider's logo in a disc, a band-colored arc for the share
+//! A usage ring of the rail: the provider's logo on its groove, a band-colored arc for the share
 //! used, and the percentage under it.
 
 use super::ui::{Typeface, column, logo};
