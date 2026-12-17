@@ -21,7 +21,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_protocol::client_policy::{
-    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, TRY_AGAIN,
+    MACHINE_ENGINE_CHANGED_CONFIRM, MACHINE_LINGER_WARNING, MACHINE_NOT_SAVED, TRY_AGAIN,
 };
 
 /// The dot that marks something not as it should be: a connection that is not up.
@@ -52,7 +52,8 @@ pub(super) fn machines_button(
     let away = window
         .machines
         .presence()
-        .is_some_and(|presence| !presence.is_connected());
+        .is_some_and(|presence| !presence.is_connected())
+        || window.machines.is_unsaved(window.machines.in_view());
     let button = top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
         .id("machines")
         .bg(rgb(palette.face))
@@ -157,6 +158,9 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
         if let Some(kind) = row.presence.kind() {
             notes.push(menus::note(palette, kind).into_any_element());
         }
+    }
+    if row.unsaved {
+        notes.push(menus::note(palette, MACHINE_NOT_SAVED).into_any_element());
     }
     if let Some(command) = row.presence.command(row.target.as_ref()) {
         notes.push(command_line(palette, &command).into_any_element());

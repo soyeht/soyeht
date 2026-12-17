@@ -78,7 +78,9 @@ pub(crate) fn submit(window: &mut Workbench, cx: &mut Context<Workbench>) {
         named
     };
     window.machines.adding = None;
-    let id = window.machines.set.add(&name, Route::Ssh { target });
+    // A machine that could not be written to the file runs all the same: the list says it is gone
+    // at the next start (`MACHINE_NOT_SAVED`).
+    let id = window.machines.keep(&name, Route::Ssh { target });
     attach(window, &id, cx);
     switch(window, &id, cx);
 }
@@ -93,6 +95,7 @@ pub(crate) fn remove(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
         switch(window, &MachineId::local(), cx);
     }
     window.machines.set.remove(id);
+    window.machines.unsaved.remove(id);
     window.machines.presences.remove(id);
     window.machines.parked.remove(id);
     window.machines.listeners.remove(id);

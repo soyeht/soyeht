@@ -23,7 +23,7 @@ use gpui::{Context, Task};
 use soyeht_client::{
     Command, Effect, Engine, Error, Event, State,
     attention::Cursor,
-    machines::{Clock, MachineId, Presence, Set, Target},
+    machines::{Clock, MachineId, Presence, Route, Set, Target, Unsaved},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -127,6 +127,9 @@ pub(crate) struct Roster {
     listeners: HashMap<MachineId, Task<()>>,
     /// The sheet that adds a machine, while it is open.
     adding: Option<form::AddForm>,
+    /// The machines that run for this session only, because the file that keeps them could not be
+    /// written (`Set::add` answered `Unsaved`): the list says so.
+    unsaved: HashSet<MachineId>,
 }
 
 /// One machine as the list of machines shows it.
@@ -140,6 +143,8 @@ pub(crate) struct Row<'a> {
     pub in_view: bool,
     pub presence: &'a Presence,
     pub target: Option<Target>,
+    /// The machine runs for this session only: the file that keeps machines could not be written.
+    pub unsaved: bool,
 }
 
 impl Roster {
@@ -160,7 +165,25 @@ impl Roster {
             clock: Clock::starting(SystemTime::now()),
             listeners: HashMap::new(),
             adding: None,
+            unsaved: HashSet::new(),
         }
+    }
+
+    /// Keeps a machine the person adds. One that could not be written to the file still runs for
+    /// this session, and the list says it will not be there at the next start.
+    pub(crate) fn keep(&mut self, name: &str, route: Route) -> MachineId {
+        match self.set.add(name, route) {
+            Ok(id) => id,
+            Err(Unsaved(id)) => {
+                self.unsaved.insert(id.clone());
+                id
+            }
+        }
+    }
+
+    /// Whether the machine runs for this session only (`MACHINE_NOT_SAVED`).
+    pub(crate) fn is_unsaved(&self, id: &MachineId) -> bool {
+        self.unsaved.contains(id)
     }
 
     /// The engine of the machine in view.
@@ -212,6 +235,7 @@ impl Roster {
                     in_view,
                     presence: self.presences.get(&machine.id)?,
                     target: self.set.target(&machine.id),
+                    unsaved: self.unsaved.contains(&machine.id),
                 })
             })
             .collect()
@@ -487,12 +511,30 @@ mod tests {
     fn what_belongs_to_this_computer_goes_to_its_engine_whichever_machine_is_in_view() {
         let mut roster = alone();
         let target = Target::parse("ana@box").unwrap();
-        let id = roster
-            .set
-            .add("box", soyeht_client::machines::Route::Ssh { target });
+        let id = roster.keep("box", Route::Ssh { target });
         roster.current = id;
         let (in_view, local) = (roster.engine().unwrap(), roster.local_engine().unwrap());
         assert!(!std::ptr::eq(in_view, local));
         assert!(!roster.in_view_is_local());
+    }
+
+    #[test]
+    fn a_machine_that_could_not_be_saved_runs_and_is_marked_until_it_is_forgotten() {
+        // A replayed set writes nothing, so `Set::add` answers `Unsaved` for every machine.
+        let mut roster = alone();
+        let target = Target::parse("ana@box").unwrap();
+        let id = roster.keep("box", Route::Ssh { target });
+        assert!(
+            roster.set.machine(&id).is_some(),
+            "it runs for this session"
+        );
+        assert!(roster.is_unsaved(&id));
+        // The window gives the machine its presence when it attaches it.
+        roster.presences.insert(id.clone(), Presence::default());
+        let row = roster.rows(None).into_iter().find(|row| row.id == id);
+        assert!(row.is_some_and(|row| row.unsaved));
+        assert!(!roster.rows(None)[0].unsaved, "this computer is not marked");
+        roster.unsaved.remove(&id);
+        assert!(!roster.is_unsaved(&id));
     }
 }
