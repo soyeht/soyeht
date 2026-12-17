@@ -25,6 +25,15 @@ import Testing
   }
 }
 
+/// A section of the snapshot a later engine adds (`moves`, once an engine sends it) is kept, so it does
+/// not fail the page that holds it.
+@Test func aSnapshotSectionALaterEngineAddsIsKept() throws {
+  let page = #"{"snapshotId":"s","index":0,"of":1,"section":"a_section","data":[]}"#
+  let event = try JSONDecoder().decode(StateSnapshotPartEvent.self, from: Data(page.utf8))
+  #expect(event.section == .unknown("a_section"))
+  #expect(SnapshotSection(rawValue: "moves") == .moves)
+}
+
 /// A closed enum still refuses a value it does not know: only a listed one is open.
 @Test func anEnumThatIsNotOpenStaysClosed() {
   #expect(throws: DecodingError.self) {

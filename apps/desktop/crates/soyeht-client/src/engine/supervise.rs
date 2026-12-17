@@ -36,12 +36,16 @@ pub(super) fn supervise(
     // uninstall that ends the engine must not be answered by starting it again
     // (`autostart::ensure`).
     let mut watch = Watch::begin(autostart);
+    let mut last_end: Option<String> = None;
     while !shared.stopped.load(Ordering::Relaxed) {
         let Ended {
             error: ended,
             route,
             held,
         } = run_connection(target, client, events, shared);
+        if shared.rpc().is_some() {
+            last_end = None;
+        }
         note_connection(
             shared.rpc().is_some(),
             &mut backoff,
@@ -49,8 +53,15 @@ pub(super) fn supervise(
             &mut watch,
         );
         shared.set(None);
+        shared.disarm();
+        shared.connected.store(false, Ordering::Relaxed);
         if let Some(end) = &route {
-            soyeht_platform::log::event("desktop.route_ended", &[("reason", &end.reason.name())]);
+            // A route that ends the same way again and again is told once, and again when the way
+            // changes or after a connection was made.
+            let reason = end.reason.name();
+            if is_news(&mut last_end, reason.clone()) {
+                soyeht_platform::log::event("desktop.route_ended", &[("reason", &reason)]);
+            }
             if events
                 .send_blocking(Event::RouteEnded(end.clone()))
                 .is_err()
@@ -100,12 +111,21 @@ pub(super) fn supervise(
     }
 }
 
+/// Whether `reason` differs from the one the route ended with last, which it becomes.
+fn is_news(last: &mut Option<String>, reason: String) -> bool {
+    let news = last.as_deref() != Some(reason.as_str());
+    *last = Some(reason);
+    news
+}
+
 /// An engine answers: an uninstall that was flagged as the person's own and not yet looked at (the
 /// engine was not connected when it ended) is behind this connection, and the next one ending is
 /// not it.
 pub(super) fn connection_opened(shared: &Shared) {
     shared.service_changed.store(false, Ordering::Relaxed);
+    shared.connected.store(true, Ordering::Relaxed);
     shared.again.store(false, Ordering::Relaxed);
+    shared.nudged.store(false, Ordering::Relaxed);
 }
 
 /// Waits while the person is changing the login service, or until the application stops, and
@@ -197,6 +217,10 @@ fn wait(shared: &Shared, delay: Option<Duration>) -> bool {
         if shared.again.swap(false, Ordering::Relaxed) {
             return true;
         }
+        // A wake shortens a wait for a timer and means nothing to a wait for the person.
+        if shared.nudged.swap(false, Ordering::Relaxed) && delay.is_some() {
+            return true;
+        }
         let slice = match deadline {
             Some(deadline) => {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -210,4 +234,19 @@ fn wait(shared: &Shared, delay: Option<Duration>) -> bool {
         std::thread::sleep(slice);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_route_that_ends_the_same_way_is_told_once() {
+        let mut last = None;
+        assert!(is_news(&mut last, "unreachable".into()));
+        assert!(!is_news(&mut last, "unreachable".into()));
+        assert!(is_news(&mut last, "needs_login".into()));
+        last = None;
+        assert!(is_news(&mut last, "needs_login".into()));
+    }
 }
