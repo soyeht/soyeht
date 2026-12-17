@@ -3,6 +3,7 @@
 
 mod gate;
 mod greeting;
+mod paired;
 mod registry;
 mod revoke;
 mod route_end;
@@ -13,6 +14,7 @@ mod target;
 
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
+pub(crate) use paired::{dial_failed, reason as paired_reason};
 pub use route_end::{Exit, Reason};
 pub use saved::{MachineId, Route, Saved};
 pub use set::{Machine, Removal, Set};

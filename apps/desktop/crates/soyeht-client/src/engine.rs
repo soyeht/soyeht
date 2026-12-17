@@ -90,6 +90,9 @@ struct Shared {
     /// The connection being opened or served, which a hold closes at any point of it, the
     /// handshake included.
     closer: Mutex<Option<Arc<Rpc>>>,
+    /// The engine of the last connection offered `pairing-code`: it asks for the person's code, and
+    /// applies the rules that come with it (ADR 0164).
+    asks_for_code: AtomicBool,
 }
 
 impl Shared {
@@ -317,6 +320,12 @@ impl Engine {
             .rpc()
             .ok_or(Error::Disconnected)?
             .call_within(request, deadline)
+    }
+
+    /// Whether the engine of the last connection asks for the person's code to pair a device, which
+    /// also means it refuses a revoked device's node for a day.
+    pub fn asks_for_code(&self) -> bool {
+        self.shared.asks_for_code.load(Ordering::Relaxed)
     }
 
     /// The way for the set of machines to close this engine's connection from outside.
