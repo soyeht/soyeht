@@ -28,6 +28,7 @@ use std::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::net::UnixStream,
     },
+    path::Path,
     time::Duration,
 };
 use wire::{Answer, Call, Message};
@@ -65,7 +66,7 @@ pub(super) struct Hold {
     _locks: Vec<OwnedFd>,
 }
 
-pub(super) fn acquire(reason: &str) -> Result<(Hold, bool), Error> {
+pub(super) fn acquire(reason: &str, _home: &Path) -> Result<(Hold, bool), Error> {
     let mut bus = Bus::connect()?;
     bus.hello()?;
     let sleep = bus.inhibit("sleep:idle", reason)?;
@@ -83,6 +84,8 @@ pub(super) fn acquire(reason: &str) -> Result<(Hold, bool), Error> {
     locks.extend(lid);
     Ok((Hold { _locks: locks }, covered))
 }
+
+pub(super) fn recover(_home: &Path) {}
 
 pub(super) fn source() -> super::Source {
     supply::read(std::path::Path::new(supply::SUPPLIES))
@@ -351,14 +354,14 @@ mod tests {
         let Some(before) = listed() else {
             // A machine without systemd-logind has nothing to list; the seam says so as a kind.
             assert!(matches!(
-                super::super::keep_awake("x"),
+                super::super::keep_awake("x", Path::new(".")),
                 Err(Error::Unavailable | Error::Io | Error::Refused)
             ));
             return;
         };
         let reason = format!("Soyeht platform test {}", std::process::id());
         assert!(!before.contains(&reason));
-        let hold = match super::super::keep_awake(&reason) {
+        let hold = match super::super::keep_awake(&reason, Path::new(".")) {
             Ok(hold) => hold,
             // The default policy of the login manager lets only a process that belongs to a
             // login session, or to the user's own manager, take the lock; a test run from a

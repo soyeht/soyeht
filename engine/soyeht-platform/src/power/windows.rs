@@ -4,11 +4,19 @@
 //! It also clears when the process ends.
 //!
 //! The system still sleeps when the person closes the lid or presses the power button, as the
-//! documentation of the call says: that is the lid action of the power plan, which this does not
-//! change. A computer in Modern Standby goes to its low-power state on its own terms as well.
+//! documentation of the call says: that is the lid action of the power plan. While the hold lasts
+//! that action is set to "do nothing" and put back after (`lid`); an ordinary user may change the
+//! plan in use, so this needs no elevation. A computer in Modern Standby goes to its low-power
+//! state on its own terms as well.
 
-use super::Error;
+mod plan;
+
+use super::{
+    Error,
+    lid::{self, Store},
+};
 use std::{
+    path::Path,
     sync::mpsc,
     thread::{self, JoinHandle},
 };
@@ -28,9 +36,16 @@ const UNKNOWN_PERCENT: u8 = 255;
 pub(super) struct Hold {
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
+    /// Where the lid action was recorded, when the hold changed it.
+    lid: Option<Store>,
 }
 
-pub(super) fn acquire(_reason: &str) -> Result<(Hold, bool), Error> {
+/// Puts the plan back after a run of the engine that ended with the lid covered.
+pub(super) fn recover(home: &Path) {
+    lid::put_back(&mut plan::System, &Store::in_directory(home));
+}
+
+pub(super) fn acquire(_reason: &str, home: &Path) -> Result<(Hold, bool), Error> {
     let (ready, learned) = mpsc::channel();
     let (stop, stopped) = mpsc::channel::<()>();
     let thread = thread::Builder::new()
@@ -51,13 +66,18 @@ pub(super) fn acquire(_reason: &str) -> Result<(Hold, bool), Error> {
         })
         .map_err(|_| Error::Io)?;
     match learned.recv() {
-        Ok(true) => Ok((
-            Hold {
-                stop: Some(stop),
-                thread: Some(thread),
-            },
-            false,
-        )),
+        Ok(true) => {
+            let store = Store::in_directory(home);
+            let covered = lid::cover(&mut plan::System, &store);
+            Ok((
+                Hold {
+                    stop: Some(stop),
+                    thread: Some(thread),
+                    lid: Some(store),
+                },
+                covered,
+            ))
+        }
         Ok(false) => {
             join(thread);
             Err(Error::Refused)
@@ -107,6 +127,9 @@ impl Drop for Hold {
         if let Some(thread) = self.thread.take() {
             join(thread);
         }
+        if let Some(store) = self.lid.take() {
+            lid::put_back(&mut plan::System, &store);
+        }
     }
 }
 
@@ -147,11 +170,30 @@ mod tests {
         assert_eq!(read(&status(0, 1, UNKNOWN_PERCENT)).percent, None);
     }
 
+    /// The hold on the real plan of the computer the test runs on: while it lasts the lid does
+    /// nothing, on both sides, and when it ends both sides read what they read before. One test, so
+    /// that no other test changes the plan at the same time.
     #[test]
-    fn a_hold_is_made_and_released() {
-        let hold = keep_awake("Soyeht platform test").unwrap();
-        assert!(!hold.lid_covered());
+    fn a_hold_covers_the_lid_of_the_real_plan_and_puts_it_back() {
+        use super::super::lid::{DO_NOTHING, Plan, Side};
+        let mut plan = plan::System;
+        let sides = |plan: &mut plan::System| {
+            let scheme = plan.active()?;
+            Some((plan.read(&scheme, Side::Ac)?, plan.read(&scheme, Side::Dc)?))
+        };
+        let before = sides(&mut plan);
+        let hold = keep_awake(
+            "Soyeht platform test",
+            &crate::testing::scratch_dir("power-hold"),
+        )
+        .unwrap();
+        assert_eq!(hold.lid_covered(), before.is_some());
+        if before.is_some() {
+            assert_eq!(sides(&mut plan), Some((DO_NOTHING, DO_NOTHING)));
+        }
         drop(hold);
-        drop(keep_awake("again").unwrap());
+        assert_eq!(sides(&mut plan), before);
+        drop(keep_awake("again", &crate::testing::scratch_dir("power-hold")).unwrap());
+        assert_eq!(sides(&mut plan), before);
     }
 }
