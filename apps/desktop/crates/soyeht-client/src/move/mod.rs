@@ -10,6 +10,12 @@
 //! Swift carrier passes too. Every step is idempotent by `moveId` and its own key, so a step that
 //! was answered badly is sent again and [`Carrier::finish`] can take up a move from what the two
 //! engines say, whoever started it.
+//!
+//! One call of the carrier has one [`Control`] and one [`Carrier`]: the person's cancel is for good.
+//! The application builds a new pair for each of `run`, `finish` (Finish, Try again, Cancel the
+//! move, Force), and the move goes on from what the engines hold. A request a later call asks again
+//! and wants a new answer to (the question of what the target lacks, the parts) has a key of its own
+//! call; the steps that move the move have the key of the move, whatever call sends them.
 
 mod carrier;
 mod copy;

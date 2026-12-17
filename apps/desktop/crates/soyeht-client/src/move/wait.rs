@@ -33,6 +33,9 @@ pub(super) enum Persist {
     Patient,
     /// This many more times, and then the failure is the answer.
     Times(u64),
+    /// Once, as a look at an engine: a failure to answer is the answer, and it does not move the
+    /// time the carrier counts the engine's silence from (it starts it when none is known).
+    Probe,
 }
 
 /// A connection that dropped or did not answer in time: the same request, with the same key, is
@@ -67,6 +70,7 @@ impl Carrier<'_> {
         let mut left = match persist {
             Persist::Patient => None,
             Persist::Times(times) => Some(times),
+            Persist::Probe => Some(0),
         };
         let mut lost = false;
         loop {
@@ -81,7 +85,10 @@ impl Carrier<'_> {
                     return Ok(value);
                 }
                 Err(error) if is_lost(&error) => {
-                    self.note_failure(end);
+                    match persist {
+                        Persist::Probe => self.note_first_failure(end),
+                        _ => self.note_failure(end),
+                    }
                     if !lost {
                         (self.report)(Report::Unreachable(end));
                         lost = true;

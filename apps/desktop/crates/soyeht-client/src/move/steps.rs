@@ -31,6 +31,9 @@ pub(super) enum Next {
 /// What the carrier holds of one move while it drives it.
 pub(super) struct Run {
     pub move_id: String,
+    /// Names this run of the move: what a run asks again, and an answer from an earlier run would
+    /// be wrong for (`move.receive`, the parts), has a key that holds it.
+    pub nonce: String,
     pub choice: Choice,
     pub manifest: Option<MoveManifest>,
     pub missing: Vec<MoveMissing>,
@@ -39,28 +42,28 @@ pub(super) struct Run {
 }
 
 impl Run {
-    pub fn new(move_id: String, choice: &Choice) -> Self {
+    pub fn new(move_id: String, nonce: String, choice: &Choice) -> Self {
         Self {
             move_id,
+            nonce,
             choice: choice.clone(),
             manifest: None,
             missing: Vec::new(),
             commit_seq: None,
-            arrival: Arrival {
-                pane_id: None,
-                workspace_id: None,
-                branch: None,
-                warnings: Vec::new(),
-                continuation: None,
-                reason: None,
-            },
+            arrival: Arrival::default(),
         }
     }
 
-    /// The key of a step: the same move and the same step are the same request (contract 26,
-    /// section 3, rule 5).
+    /// The key of a step that moves the move: the same move and the same step are the same request,
+    /// in whatever run (contract 26, section 3, rule 5).
     pub fn key(&self, step: &str) -> String {
         format!("{}.{step}", self.move_id)
+    }
+
+    /// The key of a request that a later run asks again and wants a new answer to: the engine
+    /// answers a repeated key with its first answer (contract 08, R09).
+    pub fn run_key(&self, step: &str) -> String {
+        format!("{}.{step}.{}", self.move_id, self.nonce)
     }
 }
 
@@ -78,7 +81,7 @@ pub(super) enum Undo {
 impl Carrier<'_> {
     /// Steps 3 to 8 of section 10.1 for a new move.
     pub fn run(&self, choice: &Choice) -> Outcome {
-        let run = Run::new(self.time.new_id(), choice);
+        let run = Run::new(self.time.new_id(), self.time.new_id(), choice);
         self.advance(run, Step::Prepare)
     }
 
@@ -127,13 +130,20 @@ impl Carrier<'_> {
         }
     }
 
-    /// The source did not get to `prepared`. An engine's refusal or failure means it holds no fence
-    /// that outlives the answer; the person's cancel may have come after the fence, so the source
-    /// is asked to release (an engine that holds nothing of the move has nothing to release).
+    /// The source did not get to `prepared`. An engine's refusal means it holds no fence. Any other
+    /// end (the person's cancel, an error that says nothing of what the source did) may have come
+    /// after the fence, so the source is asked to release it (an engine that holds nothing of the
+    /// move has nothing to release).
     fn prepare_failed(&self, run: &Run, halt: Halt) -> Next {
         match halt {
             Halt::Person => self.release(run, Undo::Source, cancelled()),
-            halt => Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
+            Halt::Failed(error) if self.refusal_of(End::Source, &error).is_some() => {
+                Next::End(self.ended_by(End::Source, Halt::Failed(error), Cause::Cancelled))
+            }
+            halt => {
+                let outcome = self.ended_by(End::Source, halt, Cause::Cancelled);
+                self.release(run, Undo::Source, outcome)
+            }
         }
     }
 
@@ -150,7 +160,7 @@ impl Carrier<'_> {
             peer: self.source.peer.clone(),
             workspace_id: run.choice.workspace_id.clone(),
             confirm_same_repository: run.choice.confirm_same_repository.then_some(true),
-            idempotency_key: run.key("receive"),
+            idempotency_key: run.run_key("receive"),
         });
         match self.ask::<MoveReceiveResult>(End::Target, &request, Persist::Patient) {
             Ok(received) => {
@@ -228,14 +238,23 @@ impl Carrier<'_> {
             Ok(Commit::Released(outcome)) => self.release(run, Undo::Both, outcome),
             // The commit may have happened without the carrier hearing: the target is cancelled
             // first, and its own answer is what lets the source be released (section 8.3).
-            Err(Halt::Person) => self.bring_back(run),
-            Err(halt) => self.undo(run, End::Source, halt),
+            Err(Halt::Person) => self.bring_back(run, cancelled()),
+            // The source refused the commit: it did not commit, and nothing is brought back.
+            Err(Halt::Failed(error)) if self.refusal_of(End::Source, &error).is_some() => {
+                self.undo(run, End::Source, Halt::Failed(error))
+            }
+            // Any other failure says nothing of whether the source committed.
+            Err(halt) => {
+                let outcome = self.ended_by(End::Source, halt, Cause::Cancelled);
+                self.bring_back(run, outcome)
+            }
         }
     }
 
     /// The person's "Bring it back", and the cancel of a commit that was not heard: the target is
-    /// asked to cancel, and the source is released only after the target's own answer.
-    pub(super) fn bring_back(&self, run: &Run) -> Next {
+    /// asked to cancel, and the source is released only after the target's own answer. `outcome` is
+    /// how the move ends when both are done.
+    pub(super) fn bring_back(&self, run: &Run, outcome: Outcome) -> Next {
         let request = cancel_request(&run.move_id, End::Target, Cancel::Plain);
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         let answer = self.ask::<MoveStateResult>(End::Target, &request, tries);
@@ -255,7 +274,7 @@ impl Carrier<'_> {
         }
         let released = cancel_request(&run.move_id, End::Source, Cancel::TargetCancelled);
         match self.ask::<MoveStateResult>(End::Source, &released, tries) {
-            Ok(_) => Next::End(cancelled()),
+            Ok(_) => Next::End(outcome),
             Err(Halt::Failed(error)) if is_lost(&error) => {
                 Next::End(Outcome::Paused(Pause::Cancelling))
             }

@@ -40,7 +40,12 @@ pub struct Party<'a> {
     pub peer: MovePeer,
 }
 
-/// The person's hand on a run: "Cancel", at any time.
+/// The person's hand on a call of the carrier: "Cancel", at any time.
+///
+/// One `Control` and one [`Carrier`] belong to one call (`run`, or one `finish`): `cancel` is for
+/// good, and every wait of the carrier that has no end of its own reads it. To go on after a cancel
+/// (Finish, Try again, Cancel the move, Force), build a new `Control` and a new `Carrier`; the
+/// engines hold the move, so nothing is lost with the old ones.
 #[derive(Default)]
 pub struct Control {
     cancelled: AtomicBool,
@@ -90,6 +95,9 @@ pub struct Carrier<'a> {
     /// When each engine last failed to answer, on the clock of `time`: the wait before the person
     /// may force a release counts from the target's.
     pub(super) failed_at: Mutex<[Option<u64>; 2]>,
+    /// The move whose source the person is releasing by force: a run that is still sending
+    /// `move.start` for it stops (section 8.3, "never sends `move.start` for that move").
+    pub(super) forcing: Mutex<Option<String>>,
 }
 
 impl<'a> Carrier<'a> {
@@ -107,6 +115,7 @@ impl<'a> Carrier<'a> {
             control,
             report,
             failed_at: Mutex::new([None, None]),
+            forcing: Mutex::new(None),
         }
     }
 
@@ -123,6 +132,16 @@ impl<'a> Carrier<'a> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         failed[end as usize] = Some(self.time.now_ms());
+    }
+
+    /// A failure that the carrier looked for: it starts the wait when none is known and does not
+    /// move it when one is, so asking again never makes the wait longer.
+    pub(super) fn note_first_failure(&self, end: End) {
+        let mut failed = self
+            .failed_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        failed[end as usize].get_or_insert_with(|| self.time.now_ms());
     }
 
     pub(super) fn last_failure(&self, end: End) -> Option<u64> {

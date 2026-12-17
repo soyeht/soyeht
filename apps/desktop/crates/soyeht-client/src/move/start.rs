@@ -3,7 +3,7 @@
 
 use super::{
     carrier::{Carrier, Choice, End},
-    outcome::{Cause, Outcome, Pause, Report},
+    outcome::{Arrival, Cause, Outcome, Pause, Report},
     seen::Seen,
     steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, started_arrival},
     wait::{Halt, Persist, is_lost},
@@ -11,6 +11,7 @@ use super::{
 use soyeht_protocol::{
     MoveInfo, MovePhase, MoveRefusal, MoveState, MoveStateResult, Request, client_policy,
 };
+use std::sync::PoisonError;
 
 impl Carrier<'_> {
     /// Step 7: the target starts, with the source's `commitSeq`. Before it, the carrier reads the
@@ -18,20 +19,26 @@ impl Carrier<'_> {
     pub(super) fn start(&self, run: &mut Run) -> Next {
         let source = match self.status(End::Source, &run.move_id, Persist::Patient) {
             Ok(source) => source,
-            Err(Halt::Person) => return self.bring_back(run),
+            Err(Halt::Person) => return self.bring_back(run, cancelled()),
             Err(halt) => return Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
         };
-        let committed = source.filter(|info| info.state == MoveState::Committed);
-        let seq = committed.and_then(|info| info.commit_seq);
-        // The source did not commit (or someone released it), or says another `commitSeq` than the
-        // one the carrier heard: the target never starts.
-        let heard = run.commit_seq.as_ref();
-        let Some(seq) = seq.filter(|seq| heard.is_none_or(|heard| heard == seq)) else {
+        let Some(committed) = source.filter(|info| info.state == MoveState::Committed) else {
+            // The source did not commit (or someone released it): the target never starts.
             let outcome = Outcome::Stopped {
                 cause: Cause::NotCommitted,
                 try_again: false,
             };
             return self.release_target(run, outcome);
+        };
+        // The source is committed, and either says no `commitSeq` or one other than the carrier
+        // heard: it is not this move's commit that the carrier can start, and what the source holds
+        // is not for the carrier to undo. The person decides (Bring it back, or force).
+        let heard = run.commit_seq.as_ref();
+        let Some(seq) = committed
+            .commit_seq
+            .filter(|seq| heard.is_none_or(|heard| heard == seq))
+        else {
+            return Next::End(Outcome::Paused(Pause::Nowhere));
         };
         (self.report)(Report::Phase(MovePhase::Starting));
         match self.start_target(run, &seq) {
@@ -39,7 +46,8 @@ impl Carrier<'_> {
                 &run.arrival,
                 *started,
             )))),
-            Started::Person => self.bring_back(run),
+            Started::Person => self.bring_back(run, cancelled()),
+            Started::Forced => Next::End(forced()),
             Started::Nowhere => Next::End(Outcome::Paused(Pause::Nowhere)),
         }
     }
@@ -56,6 +64,9 @@ impl Carrier<'_> {
         let target = self.party(End::Target).machine;
         let mut lost = false;
         loop {
+            if self.is_forcing(&run.move_id) {
+                return Started::Forced;
+            }
             match target.call(&request) {
                 Ok(_) => break,
                 Err(error) if is_lost(&error) => {
@@ -75,6 +86,9 @@ impl Carrier<'_> {
                     }
                     if self.control.is_cancelled() {
                         return Started::Person;
+                    }
+                    if self.is_forcing(&run.move_id) {
+                        return Started::Forced;
                     }
                     self.time.pause(std::time::Duration::from_secs(1));
                 }
@@ -154,7 +168,7 @@ impl Carrier<'_> {
             Err(outcome) => return outcome,
         };
         let next = match (state_of(&source), state_of(&target)) {
-            (Some(MoveState::Committed), _) => self.bring_back(&run),
+            (Some(MoveState::Committed), _) => self.bring_back(&run, cancelled()),
             (Some(state), target) if !is_final(&state) => {
                 let undo = if target.is_some() {
                     Undo::Both
@@ -184,25 +198,44 @@ impl Carrier<'_> {
     }
 
     /// The person forces the source's release because the target cannot be asked (section 8.3). The
-    /// carrier waits `forceReleaseAfterMs` after the target's last failed answer, and the source
-    /// engine refuses it until its own lease has passed.
+    /// carrier looks at the target first: a target that runs the session is not forced against, and
+    /// one that holds no move (it answers `not_found`, or the move is `cancelled` there) leaves only
+    /// the force, which waits for nothing of the carrier's. A target that does not answer is waited
+    /// for: `forceReleaseAfterMs` after the carrier first failed to reach it, or after its last
+    /// failed try. The source engine refuses the force until its own lease has passed.
     fn force_release(&self, move_id: &str) -> Outcome {
-        let waited = self.last_failure(End::Target).is_some_and(|at| {
-            self.time.now_ms().saturating_sub(at) >= client_policy::MOVE_FORCE_RELEASE_AFTER_MS
-        });
+        let gone = match self.status(End::Target, move_id, Persist::Probe) {
+            Ok(None) => true,
+            Ok(Some(info)) => match info.state {
+                MoveState::Started => {
+                    let started = started_arrival(&Arrival::default(), Seen::from(info));
+                    return Outcome::Moved(Box::new(started));
+                }
+                MoveState::Cancelled | MoveState::Released => true,
+                _ => false,
+            },
+            Err(Halt::Failed(error)) if is_lost(&error) => false,
+            Err(halt) => return self.ended_by(End::Target, halt, Cause::Cancelled),
+        };
+        let waited = gone
+            || self.last_failure(End::Target).is_some_and(|at| {
+                self.time.now_ms().saturating_sub(at) >= client_policy::MOVE_FORCE_RELEASE_AFTER_MS
+            });
         if !waited {
             return Outcome::Paused(Pause::TooSoon);
         }
+        self.set_forcing(Some(move_id));
         let request = cancel_request(move_id, End::Source, Cancel::Force);
-        match self.ask::<MoveStateResult>(
+        let answer = self.ask::<MoveStateResult>(
             End::Source,
             &request,
             Persist::Times(client_policy::MOVE_PART_RETRIES),
-        ) {
-            Ok(_) => Outcome::Stopped {
-                cause: Cause::Forced,
-                try_again: false,
-            },
+        );
+        if answer.is_err() {
+            self.set_forcing(None);
+        }
+        match answer {
+            Ok(_) => forced(),
             Err(Halt::Failed(error)) => match self.refusal_of(End::Source, &error) {
                 Some(Outcome::Refused(refused))
                     if refused
@@ -219,6 +252,18 @@ impl Carrier<'_> {
         }
     }
 
+    fn set_forcing(&self, move_id: Option<&str>) {
+        *self.forcing.lock().unwrap_or_else(PoisonError::into_inner) = move_id.map(str::to_owned);
+    }
+
+    pub(super) fn is_forcing(&self, move_id: &str) -> bool {
+        self.forcing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_deref()
+            == Some(move_id)
+    }
+
     /// The move as the two engines say it: what the carrier holds of it, and each end's status.
     fn open(
         &self,
@@ -230,7 +275,8 @@ impl Carrier<'_> {
                 .map_err(|halt| self.ended_by(end, halt, Cause::Cancelled))
         };
         let (source, target) = (read(End::Source)?, read(End::Target)?);
-        Ok((Run::new(move_id.to_owned(), choice), source, target))
+        let run = Run::new(move_id.to_owned(), self.time.new_id(), choice);
+        Ok((run, source, target))
     }
 }
 
@@ -252,7 +298,16 @@ fn state_of(info: &Option<MoveInfo>) -> Option<MoveState> {
 enum Started {
     Done(Box<Seen>),
     Person,
+    /// The person is releasing the source by force: the target is not started.
+    Forced,
     Nowhere,
+}
+
+fn forced() -> Outcome {
+    Outcome::Stopped {
+        cause: Cause::Forced,
+        try_again: false,
+    }
 }
 
 fn is_final(state: &MoveState) -> bool {

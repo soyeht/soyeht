@@ -45,6 +45,8 @@ pub struct World {
     counts: Mutex<HashMap<String, u64>>,
     /// The parameters of every request, with the label of its call.
     pub sent: Mutex<Vec<(String, Value)>>,
+    /// How many ids the carrier asked for: the first names the move, the rest name its runs.
+    ids: AtomicUsize,
     pub in_flight: AtomicUsize,
     pub most_in_flight: AtomicUsize,
     /// How long a part read takes, so that two can overlap.
@@ -86,7 +88,11 @@ impl Time for Clock {
     }
 
     fn new_id(&self) -> String {
-        self.0.scenario["moveId"].as_str().unwrap().to_owned()
+        let id = self.0.scenario["moveId"].as_str().unwrap();
+        match self.0.ids.fetch_add(1, Ordering::SeqCst) {
+            0 => id.to_owned(),
+            more => format!("{id}-run-{more}"),
+        }
     }
 }
 
@@ -115,6 +121,8 @@ pub struct Engine {
     pub(super) config: Value,
     pub inbox: Inbox,
     pub(super) state: Mutex<State>,
+    /// What the engine answered to each idempotency key, and to which request (contract 08, R09).
+    keys: Mutex<HashMap<String, (Value, Value)>>,
     faults: Mutex<Vec<Fault>>,
     offers: bool,
 }
@@ -215,6 +223,7 @@ impl Engine {
             world,
             inbox: Inbox::default(),
             state: Mutex::new(State::default()),
+            keys: Mutex::new(HashMap::new()),
             faults: Mutex::new(faults),
             offers,
         };
@@ -358,6 +367,7 @@ impl Engine {
                 "disconnect" => Err(Error::Disconnected),
                 "refuse" => Err(remote(ErrorKind::MoveRefused, reason.as_deref(), self.end)),
                 "fail" => Err(remote(ErrorKind::InternalError, None, self.end)),
+                "gone" => Err(remote(ErrorKind::NotFound, None, self.end)),
                 other => Ok(Some(other.to_owned())),
             },
         }
@@ -372,11 +382,75 @@ impl Engine {
         }
     }
 
+    /// What the engine does with a part: it holds it when its hash is the manifest's.
+    fn put(&self, request: &Request, upload: &Upload) -> Result<Value> {
+        let Request::MovePartPut(params) = request else {
+            panic!("not a part");
+        };
+        let kind = serde_json::to_value(&params.artifact)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut held = locked(&self.state);
+        // A move the engine cancelled, or never held, is gone.
+        if matches!(held.state, None | Some(MoveState::Cancelled)) {
+            return Err(remote(ErrorKind::NotFound, None, self.end));
+        }
+        let manifest = held.manifest.clone().unwrap();
+        let expected = &manifest
+            .artifacts
+            .iter()
+            .find(|a| serde_json::to_value(&a.kind).unwrap() == json!(kind))
+            .unwrap()
+            .part_hashes[params.index as usize];
+        if hash_hex(&upload.bytes) != *expected || params.sha256 != *expected {
+            return Err(remote(ErrorKind::InvalidParams, None, self.end));
+        }
+        held.held.insert((kind.clone(), params.index));
+        let count = artifacts(&self.world.scenario)
+            .into_iter()
+            .find(|(k, _)| *k == kind)
+            .unwrap()
+            .1;
+        let complete = (0..count).all(|i| held.held.contains(&(kind.clone(), i)));
+        if complete && held.drops.get(&kind).copied().unwrap_or(0) > 0 {
+            *held.drops.get_mut(&kind).unwrap() -= 1;
+            held.held.retain(|(k, _)| *k != kind);
+        }
+        let missing = self.lacking(&mut held);
+        Ok(json!({"received": held.held.len(), "missing": missing}))
+    }
+
+    /// Runs a mutation as contract 08 R09 says: a key answered before returns the first answer for
+    /// the same request and `idempotency_conflict` for another; a new key runs it and keeps the
+    /// answer.
+    fn keyed(&self, request: &Request, run: impl FnOnce() -> Result<Value>) -> Result<Value> {
+        let params = serde_json::to_value(request).unwrap()["params"].clone();
+        let Some(key) = params["idempotencyKey"].as_str().map(str::to_owned) else {
+            return run();
+        };
+        if let Some((first, answer)) = locked(&self.keys).get(&key) {
+            return if *first == params {
+                Ok(answer.clone())
+            } else {
+                Err(remote(ErrorKind::IdempotencyConflict, None, self.end))
+            };
+        }
+        let answer = run()?;
+        locked(&self.keys).insert(key, (params, answer.clone()));
+        Ok(answer)
+    }
+
     pub(super) fn info(&self, held: &State) -> Value {
         let mut info = json!({
             "moveId": self.world.scenario["moveId"], "side": self.name(),
             "state": held.state, "reason": held.reason, "commitSeq": held.commit_seq,
         });
+        // An engine whose status names another commit than its event did.
+        if let Some(seq) = self.config["statusCommitSeq"].as_str() {
+            info["commitSeq"] = json!(seq);
+        }
         if self.end == End::Target {
             let arrival = &self.world.scenario["arrival"];
             info["paneId"] = arrival["paneId"].clone();
@@ -402,7 +476,7 @@ impl Machine for Engine {
             .to_owned();
         let label = self.label(&method, request);
         let after = self.enter(&label, request)?;
-        let answer = self.dispatch(request)?;
+        let answer = self.keyed(request, || self.dispatch(request))?;
         match after.as_deref() {
             Some("lose-answer") => Err(Error::Disconnected),
             _ => Ok(answer),
@@ -413,38 +487,7 @@ impl Machine for Engine {
         let label = self.label("move.part.put", request);
         self.world.in_flight.fetch_sub(1, Ordering::SeqCst);
         self.enter(&label, request)?;
-        let Request::MovePartPut(params) = request else {
-            panic!("not a part");
-        };
-        let kind = serde_json::to_value(&params.artifact)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let mut held = locked(&self.state);
-        let manifest = held.manifest.clone().unwrap();
-        let expected = &manifest
-            .artifacts
-            .iter()
-            .find(|a| serde_json::to_value(&a.kind).unwrap() == json!(kind))
-            .unwrap()
-            .part_hashes[params.index as usize];
-        if hash_hex(&upload.bytes) != *expected || params.sha256 != *expected {
-            return Err(remote(ErrorKind::InvalidParams, None, self.end));
-        }
-        held.held.insert((kind.clone(), params.index));
-        let count = artifacts(&self.world.scenario)
-            .into_iter()
-            .find(|(k, _)| *k == kind)
-            .unwrap()
-            .1;
-        let complete = (0..count).all(|i| held.held.contains(&(kind.clone(), i)));
-        if complete && held.drops.get(&kind).copied().unwrap_or(0) > 0 {
-            *held.drops.get_mut(&kind).unwrap() -= 1;
-            held.held.retain(|(k, _)| *k != kind);
-        }
-        let missing = self.lacking(&mut held);
-        Ok(json!({"received": held.held.len(), "missing": missing}))
+        self.keyed(request, || self.put(request, upload))
     }
 
     fn download(&self, request: &Request) -> Result<(Value, Vec<u8>)> {
@@ -519,6 +562,7 @@ impl Rig {
             person,
             counts: Mutex::new(HashMap::new()),
             sent: Mutex::new(Vec::new()),
+            ids: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
             most_in_flight: AtomicUsize::new(0),
             read_takes: Mutex::new(Duration::ZERO),

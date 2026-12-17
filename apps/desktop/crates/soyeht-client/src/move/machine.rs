@@ -25,7 +25,7 @@ pub trait Machine: Sync {
     /// read, waiting up to `within`.
     fn next_update(&self, move_id: &str, within: Duration) -> Option<MoveUpdatedEvent>;
     /// The manifest of the last `prepared` this connection saw for `move_id`: what a carrier that
-    /// takes up a move needs to send it, because `move.status` does not hold it.
+    /// takes up a move needs to send it, until `move.status` holds it (slice M4).
     fn prepared_manifest(&self, move_id: &str) -> Option<MoveManifest>;
 }
 

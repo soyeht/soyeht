@@ -4,7 +4,7 @@ use super::carrier::End;
 use soyeht_protocol::{MoveContinuation, MoveFinding, MovePhase, MoveSide, MoveWarning};
 
 /// The pane the target made and what it says about itself (the words of section 10.2).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Arrival {
     pub pane_id: Option<String>,
     pub workspace_id: Option<String>,

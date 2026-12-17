@@ -10,8 +10,9 @@ use super::{
 use crate::{Error, attachments::Upload};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{
-    AttachmentRef, MoveArtifactKind, MoveManifest, MoveMissing, MovePart, MovePartGetParams,
-    MovePartPutParams, MovePhase, MoveReceiveParams, MoveReceiveResult, Request, client_policy,
+    AttachmentRef, ErrorKind, MoveArtifactKind, MoveManifest, MoveMissing, MovePart,
+    MovePartGetParams, MovePartPutParams, MovePhase, MoveReceiveParams, MoveReceiveResult, Request,
+    client_policy,
 };
 use std::{
     collections::VecDeque,
@@ -39,6 +40,8 @@ enum Failure {
 
 struct Work<'r> {
     run: &'r Run,
+    /// Which time the artifact is sent: a part sent again is a new request.
+    round: u32,
     manifest: &'r MoveManifest,
     queue: Mutex<VecDeque<(MoveArtifactKind, u32)>>,
     failure: Mutex<Option<Failure>>,
@@ -60,7 +63,7 @@ impl Carrier<'_> {
             if missing.is_empty() {
                 return Next::Go(Step::Materialize);
             }
-            if let Err(failure) = self.copy_round(run, &manifest, &missing) {
+            if let Err(failure) = self.copy_round(run, round, &manifest, &missing) {
                 return match failure {
                     Failure::Exhausted => Next::End(Outcome::Paused(Pause::Copying)),
                     Failure::Halt(halt) => self.undo(run, End::Target, halt),
@@ -94,7 +97,7 @@ impl Carrier<'_> {
             peer: self.source.peer.clone(),
             workspace_id: run.choice.workspace_id.clone(),
             confirm_same_repository: run.choice.confirm_same_repository.then_some(true),
-            idempotency_key: run.key(&format!("receive.{round}")),
+            idempotency_key: run.run_key(&format!("receive.{round}")),
         });
         let received: MoveReceiveResult = self.ask(End::Target, &request, Persist::Patient)?;
         Ok(received.missing)
@@ -103,6 +106,7 @@ impl Carrier<'_> {
     fn copy_round(
         &self,
         run: &Run,
+        round: u32,
         manifest: &MoveManifest,
         missing: &[MoveMissing],
     ) -> Result<(), Failure> {
@@ -122,6 +126,7 @@ impl Carrier<'_> {
             .sum();
         let work = Work {
             run,
+            round,
             manifest,
             queue: Mutex::new(queue),
             failure: Mutex::new(None),
@@ -205,11 +210,13 @@ impl Carrier<'_> {
                 Ok(bytes) => return Ok(bytes),
                 // A part that did not come across whole, or a connection that dropped, is asked
                 // for again.
-                Err(error) if is_retryable(&error) => {
-                    self.note_failure(End::Source);
+                Err(failed) if is_retryable(&failed.error) => {
+                    if is_lost(&failed.error) {
+                        self.note_failure(failed.end);
+                    }
                     self.time.pause(PART_PAUSE);
                 }
-                Err(error) => return Err(Failure::Halt(Halt::Failed(error))),
+                Err(failed) => return Err(Failure::Halt(Halt::Failed(failed.error))),
             }
         }
         Err(Failure::Exhausted)
@@ -221,49 +228,83 @@ impl Carrier<'_> {
         kind: &MoveArtifactKind,
         index: u32,
         attempt: u64,
-    ) -> Result<u64, Error> {
+    ) -> Result<u64, Attempt> {
         let get = Request::MovePartGet(MovePartGetParams {
             move_id: work.run.move_id.clone(),
             artifact: kind.clone(),
             index,
         });
-        let (result, bytes) = self.source.machine.download(&get)?;
-        let part: MovePart = serde_json::from_value(result)?;
+        let at = |end| move |error: Error| Attempt { end, error };
+        let (result, bytes) = self
+            .source
+            .machine
+            .download(&get)
+            .map_err(at(End::Source))?;
+        let part: MovePart = serde_json::from_value(result)
+            .map_err(Error::from)
+            .map_err(at(End::Source))?;
         let expected = part_hash(work.manifest, kind, index)
-            .ok_or(Error::Invalid("the manifest does not list this part"))?;
+            .ok_or(Error::Invalid("the manifest does not list this part"))
+            .map_err(at(End::Source))?;
         if part.index != index || hash_of(&bytes) != expected || part.sha256 != expected {
-            return Err(Error::Invalid("a part that does not match its hash"));
+            return Err(at(End::Source)(Error::Invalid(
+                "a part that does not match its hash",
+            )));
         }
         let length = bytes.len() as u64;
         let label = label_of(kind);
-        let put = Request::MovePartPut(MovePartPutParams {
+        // The key names the run, the round and the attempt, so that no two requests with different
+        // content share one (contract 08, R09); the attachment is named by the key for the same
+        // reason: the same attempt, sent again, is the same request.
+        let key = work
+            .run
+            .run_key(&format!("put.{}.{label}.{index}.{attempt}", work.round));
+        let params = MovePartPutParams {
             move_id: work.run.move_id.clone(),
             artifact: kind.clone(),
             index,
             sha256: expected.to_owned(),
             data: AttachmentRef {
-                attachment_id: uuid::Uuid::new_v4().to_string(),
+                attachment_id: id_of(&key),
                 mime_type: PART_MIME.to_owned(),
                 name: format!("{label}-{index}"),
                 bytes: length.to_string(),
             },
-            idempotency_key: work.run.key(&format!("put.{label}.{index}.{attempt}")),
-        });
-        let Request::MovePartPut(params) = &put else {
-            return Err(Error::Invalid("not a part"));
+            idempotency_key: key,
         };
         let upload = Upload {
             reference: params.data.clone(),
             bytes,
         };
-        self.target.machine.upload(&put, &upload)?;
+        self.target
+            .machine
+            .upload(&Request::MovePartPut(params), &upload)
+            .map_err(at(End::Target))?;
         Ok(length)
     }
 }
 
-/// A failure of one attempt at a part that another attempt may not have.
+/// A failed attempt at a part, and which engine it failed at.
+struct Attempt {
+    end: End,
+    error: Error,
+}
+
+/// A failure of one attempt at a part that another attempt may not have. An engine that no longer
+/// holds the move (`not_found`: it cancelled the move itself, or finished it) ends the move.
 fn is_retryable(error: &Error) -> bool {
-    is_lost(error) || matches!(error, Error::Invalid(_) | Error::Remote(_))
+    match error {
+        Error::Remote(remote) => remote.data.kind != ErrorKind::NotFound,
+        error => is_lost(error) || matches!(error, Error::Invalid(_)),
+    }
+}
+
+/// A UUID that is the same for the same key.
+fn id_of(key: &str) -> String {
+    let digest = Sha256::digest(key.as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Uuid::from_bytes(bytes).to_string()
 }
 
 fn hash_of(bytes: &[u8]) -> String {
