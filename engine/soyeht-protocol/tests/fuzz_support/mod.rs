@@ -404,7 +404,10 @@ pub fn example(schema: &Value, rule: &Value, depth: usize) -> Value {
         Some("array") => json!([]),
         Some("string") => {
             if rule.get("pattern").is_some() {
-                return json!("0");
+                // A pattern the generator cannot invert: the Decimal rule and a hash both accept
+                // zeros, as many as the rule's minimum length asks for.
+                let length = rule.get("minLength").and_then(Value::as_u64).unwrap_or(1) as usize;
+                return json!("0".repeat(length.max(1)));
             }
             if rule.get("contentEncoding").and_then(Value::as_str) == Some("base64") {
                 return json!("AAAA");
