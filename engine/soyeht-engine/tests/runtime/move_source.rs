@@ -536,3 +536,25 @@ fn the_target_check_names_the_branch_the_session_arrives_on_and_a_move_back() {
     assert_eq!(other["moveBack"], false);
     drop(committed);
 }
+
+#[test]
+fn the_target_check_refuses_a_branch_a_head_or_an_id_git_should_not_be_asked_about() {
+    let rig = Rig::new();
+    let work = dirty_clone(&rig, "move-source-plain");
+    let mut client = rig.subscribed_client();
+    let (_, _pane) = agent_over(&rig, &mut client, &work, "plain");
+    for extra in [
+        json!({"branch":"bad\nname"}),
+        json!({"branch":"main","head":"not-an-id"}),
+        json!({"branch":"main","moveId":"Upper"}),
+    ] {
+        let mut params = json!({"repoKey":"k","origin":"o","harness":"test-agent",
+            "estimatedBytes":"1"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let error = call_error(&mut client, "move.target.check", params);
+        assert_eq!(error["data"]["kind"], "invalid_params", "{extra}");
+    }
+}

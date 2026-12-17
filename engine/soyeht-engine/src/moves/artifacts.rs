@@ -85,8 +85,13 @@ pub(super) fn remove(folder: &Path) {
 }
 
 /// Takes away the folder of every move that is not in `open`: a stop of the engine between the
-/// end of a move and the removal of its folder (or a part written after the end) leaves one.
-pub(super) fn sweep(data: &Path, open: &std::collections::BTreeSet<String>) {
+/// end of a move and the removal of its folder (or a part written after the end) leaves one. A
+/// folder touched after `before` belongs to a move begun since `open` was read, and stays.
+pub(super) fn sweep(
+    data: &Path,
+    open: &std::collections::BTreeSet<String>,
+    before: std::time::SystemTime,
+) {
     let Ok(listing) = std::fs::read_dir(data.join(MOVES_DIRECTORY)) else {
         // ignored: no folder of moves means nothing to sweep
         return;
@@ -96,7 +101,11 @@ pub(super) fn sweep(data: &Path, open: &std::collections::BTreeSet<String>) {
             .file_name()
             .to_str()
             .is_some_and(|id| open.contains(id));
-        if !held {
+        let newer = entry
+            .metadata()
+            .and_then(|found| found.modified())
+            .map_or(true, |modified| modified >= before);
+        if !held && !newer {
             remove(&entry.path());
         }
     }

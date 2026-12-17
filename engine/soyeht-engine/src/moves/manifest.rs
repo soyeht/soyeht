@@ -16,7 +16,7 @@ use std::path::{Component, Path};
 /// The longest text of a manifest that is not a name of the limits above (an origin, a key).
 pub(super) const MAX_TEXT_BYTES: usize = 2048;
 /// The longest branch git itself accepts, so a longer name cannot be a branch.
-const BRANCH_BYTES: usize = 255;
+pub(super) const BRANCH_BYTES: usize = 255;
 
 /// Refuses a manifest that cannot be what the source's engine made, or that is over a limit.
 pub(super) fn check(manifest: &MoveManifest, move_id: &str) -> Result<()> {
@@ -49,7 +49,7 @@ pub(super) fn check(manifest: &MoveManifest, move_id: &str) -> Result<()> {
 }
 
 /// A text with no control character and no longer than `limit` bytes.
-fn plain(text: &str, limit: usize, what: &str) -> Result<()> {
+pub(super) fn plain(text: &str, limit: usize, what: &str) -> Result<()> {
     if text.is_empty() || text.len() > limit || text.chars().any(char::is_control) {
         return Err(errors::invalid(format!(
             "{what} is text of at most {limit} bytes with no control character"
