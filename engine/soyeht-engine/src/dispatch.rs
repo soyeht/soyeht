@@ -506,9 +506,7 @@ impl Core {
             }
             method::ENGINE_STATUS => self.engine_status(),
             method::SETTINGS_GET => self.setting_get(params)?,
-            m if moves::handles(m) => {
-                return moves::request(self, connection, m, params, attachments.move_part);
-            }
+            m if moves::handles(m) => return moves::request(self, connection, m, params),
             method::SETTINGS_SET => self.setting_set(connection, params)?,
             method::DEVICE_LIST => json!({"items":self.snapshot_section("devices")?}),
             method if crate::pairing::handles_device_method(method) => {
@@ -602,6 +600,9 @@ impl Core {
                 method: method.to_owned(),
                 params,
             });
+        }
+        if method == method::MOVE_PART_PUT {
+            return moves::part_put(self, connection, &params, attachments.move_part);
         }
         if crate::avatars::handles(method) {
             return crate::avatars::avatar_request(

@@ -107,7 +107,7 @@ fn check(part: &Part, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn part_put(
+pub(crate) fn part_put(
     core: &mut Core,
     connection: &str,
     params: &Value,

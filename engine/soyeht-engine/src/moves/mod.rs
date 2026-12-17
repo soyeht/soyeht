@@ -47,7 +47,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 pub(crate) use guard::{refuse_busy, refuse_close, refuse_message};
 pub(crate) use prepare::lost;
-pub(crate) use put::prepare as prepare_part;
+pub(crate) use put::{part_put, prepare as prepare_part};
 pub(crate) use status::snapshot;
 
 /// The longest one git command of a move may run.
@@ -104,7 +104,6 @@ pub(crate) fn handles(method: &str) -> bool {
             | method::MOVE_PREPARE
             | method::MOVE_PART_GET
             | method::MOVE_RECEIVE
-            | method::MOVE_PART_PUT
             | method::MOVE_COMMIT
             | method::MOVE_CANCEL
             | method::MOVE_STATUS
@@ -118,19 +117,18 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
     stage::expire(core)
 }
 
-/// Routes a request of the `move` family. `part` is the bytes `move.part.put` came with.
+/// Routes a request of the `move` family, but `move.part.put`, which comes with the bytes of its
+/// part and is answered by `part_put`.
 pub(crate) fn request(
     core: &mut Core,
     connection: &str,
     method: &str,
     params: &Value,
-    part: Option<Vec<u8>>,
 ) -> Result<Outcome> {
     match method {
         method::MOVE_CHECK => check::check(core, params),
         method::MOVE_TARGET_CHECK => target::target_check(core, params),
         method::MOVE_RECEIVE => receive::receive(core, connection, params),
-        method::MOVE_PART_PUT => put::part_put(core, connection, params, part),
         method::MOVE_PREPARE => prepare::prepare(core, connection, params),
         method::MOVE_PART_GET => artifacts::part_get(core, params),
         method::MOVE_COMMIT => commit::commit(core, connection, params),
