@@ -17,7 +17,7 @@ fn commit(client: &mut Client, id: &str, key: &str) -> Value {
 #[test]
 fn a_forced_release_is_refused_while_the_lease_runs_and_accepted_after_it() {
     let rig = Rig::new();
-    fs::write(rig.path.join("test-move-lease-sec"), "3").unwrap();
+    fs::write(rig.path.join("test-move-lease-sec"), "5").unwrap();
     let work = dirty_clone(&rig, "move-states-lease");
     let mut client = rig.subscribed_client();
     let (_, pane) = agent_over(&rig, &mut client, &work, "lease");
@@ -26,6 +26,13 @@ fn a_forced_release_is_refused_while_the_lease_runs_and_accepted_after_it() {
     assert!(moves_directory(&rig, "move-lease").is_dir());
     commit(&mut client, "move-lease", "commit-lease");
     updated(&mut client, "move-lease", "committed");
+    // Asked at once, while the lease runs: the lease is longer than the work of this test.
+    let early = call_error(
+        &mut client,
+        "move.cancel",
+        json!({"moveId":"move-lease","force":true,"idempotencyKey":"force-early"}),
+    );
+    assert_eq!(early["data"]["moveReason"], "lease_running");
     // The target has what it needs once the source commits: the parts are no longer kept or served.
     wait_until("the artifacts of a committed move are removed", || {
         !moves_directory(&rig, "move-lease").exists()
@@ -37,13 +44,8 @@ fn a_forced_release_is_refused_while_the_lease_runs_and_accepted_after_it() {
     );
     assert_eq!(gone["data"]["kind"], "not_found");
 
-    let early = call_error(
-        &mut client,
-        "move.cancel",
-        json!({"moveId":"move-lease","force":true,"idempotencyKey":"force-early"}),
-    );
-    assert_eq!(early["data"]["moveReason"], "lease_running");
-    thread::sleep(Duration::from_millis(4200));
+    // The engine counts whole seconds from the commit, so the wait is the lease and more.
+    thread::sleep(Duration::from_millis(6200));
     let forced = client.call(
         "move.cancel",
         json!({"moveId":"move-lease","force":true,"idempotencyKey":"force-late"}),
