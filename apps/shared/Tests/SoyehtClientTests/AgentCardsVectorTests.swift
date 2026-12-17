@@ -44,7 +44,9 @@ private func date(_ value: String?) throws -> Date {
     let paused = item["paused"].bool == true
     let queue = AgentQueuePresentation(items: items, paused: paused)
     #expect(queue.summary == item["summary"].string, "\(name)")
-    #expect(AgentQueuePresentation.isShown(items: items, paused: paused), "\(name)")
+    #expect(
+      AgentQueuePresentation.isShown(items: items) == item["shown"].bool,
+      "\(name)")
     let rows = item["rows"].array ?? []
     #expect(queue.rows.count == rows.count, "\(name)")
     for (row, expected) in zip(queue.rows, rows) {
@@ -53,7 +55,7 @@ private func date(_ value: String?) throws -> Date {
       #expect(row.attachmentCount == expected["attachmentCount"].int, "\(name)")
     }
   }
-  #expect(!AgentQueuePresentation.isShown(items: [], paused: false))
+  #expect(!AgentQueuePresentation.isShown(items: []))
   let words = all["queueLabels"]
   #expect(AgentQueuePresentation.resumeTitle == words["resume"].string)
   #expect(AgentQueuePresentation.removeTitle == words["remove"].string)

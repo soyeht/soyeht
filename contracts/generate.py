@@ -12,6 +12,7 @@ from compat import released_problems
 from design_tokens import TOKENS_PATH, render_tokens
 from generated_header import header_text, rustfmt
 from legacy import LEGACY_SOURCE, render_legacy, validate_legacy
+from move_rules import render_move_rules
 from profile_contract import PROFILES_SOURCE, render_profiles, validate_profiles
 from product_version import RELEASE_SOURCE, load as load_version, render as render_version
 from readiness import render_readiness
@@ -83,7 +84,7 @@ def rust_definition(name, schema, skip=(), derive="#[derive(Debug, Clone, Partia
                 kind = f"Option<{kind}>"
                 attrs = f'    #[serde(rename = "{key}", skip_serializing_if = "Option::is_none")]'
             field = snake(key)
-            if field in {"type", "ref", "self", "move", "loop", "mod", "match", "where"}:
+            if field in {"type", "ref", "self", "move", "loop", "mod", "match", "where", "continue"}:
                 field = "r#" + field
             fields.append(f"{attrs}\n    pub {field}: {kind},")
         return derive + f"\npub struct {name} {{\n" + "\n".join(fields) + "\n}"
@@ -202,7 +203,7 @@ def registry_rust(schema):
         route = pane_route_property(schema, method)
         if route is not None:
             pane_routes.append(f'    ("{name}", "{route}"),')
-    return "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\n#[serde(tag = \"method\", content = \"params\")]\npub enum Request {\n" + "\n".join(cases) + "\n}\npub const METHODS: &[(&str, &str, &str, bool)] = &[\n" + "\n".join(rows) + "\n];\npub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[\n" + "\n".join(pane_routes) + "\n];"
+    return "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\n#[serde(tag = \"method\", content = \"params\")]\n// A request is parsed, dispatched and dropped; one large method (`move.receive` carries a manifest) is not worth a box on every other.\n#[allow(clippy::large_enum_variant)]\npub enum Request {\n" + "\n".join(cases) + "\n}\npub const METHODS: &[(&str, &str, &str, bool)] = &[\n" + "\n".join(rows) + "\n];\npub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[\n" + "\n".join(pane_routes) + "\n];"
 
 
 STORE_ASSIGNED = ("eventId", "at", "actor")
@@ -598,6 +599,7 @@ def render(schema):
     outputs["contracts/swift/Sources/SoyehtProtocol/Limits.swift"] = header + "public enum ProtocolLimits {\n" + "\n".join(f"{doc_line(notes, k, '    ')}    public static let {k} = {v}" for k, v in schema["x-limits"].items()) + "\n}\n\npublic enum ProtocolVersion {\n    public static let min: UInt32 = " + str(versions["min"]) + "\n    public static let current: UInt32 = " + str(versions["current"]) + "\n}\n\npublic enum FrameKind {\n" + "\n".join(f"    public static let {k}: UInt8 = {v}" for k, v in frame_kinds(schema).items()) + "\n}\n"
     outputs.update(render_client_policy(schema, header))
     outputs.update(render_readiness(schema, header))
+    outputs.update(render_move_rules(schema, header))
     outputs.update(render_settings(schema, header))
     # Round-trip executables dispatch through every named schema, not through untyped JSON.
     swift_cases = []

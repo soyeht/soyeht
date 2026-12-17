@@ -435,6 +435,7 @@ pub mod layout {
     pub const TOP_BAR_LEADING_INSET: f32 = 52.0;
     pub const TOP_BAR_CONTROL_HEIGHT: f32 = 34.0;
     pub const WORKSPACE_TAB_HEIGHT: f32 = 36.0;
+    pub const WORKSPACE_TAB_FACE: f32 = 28.0;
     pub const WORKSPACE_TAB_MAXIMUM_WIDTH: f32 = 216.0;
     pub const WORKSPACE_OVERFLOW_BUTTON_WIDTH: f32 = 44.0;
     pub const WORKSPACE_OVERFLOW_POPOVER_WIDTH: f32 = 340.0;
@@ -471,6 +472,7 @@ pub mod layout {
     pub const TASK_FIELD_HEIGHT: f32 = 40.0;
     pub const TASK_TOOLBAR_HEIGHT: f32 = 34.0;
     pub const AVATAR_STAGE_HEIGHT: f32 = 168.0;
+    pub const AVATAR_DOCK_SIDE: f32 = 296.0;
     pub const AVATAR_STAGE_COLLAPSED_HEIGHT: f32 = 56.0;
     pub const AVATAR_THUMBNAIL_SIZE: f32 = 72.0;
 }

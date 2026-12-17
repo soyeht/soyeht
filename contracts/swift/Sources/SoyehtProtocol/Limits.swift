@@ -180,6 +180,34 @@ public enum ProtocolLimits {
     public static let attentionMessageBytes = 1024
     /// The number of open panes a workspace holds at or above which `agent.pane.open` is refused: a chief fills a workspace no further. A person's `pane.create` has no such limit.
     public static let chiefOpenPanesCeiling = 16
+    /// All the artifacts of one move together (in bytes).
+    public static let moveBytes = 100663296
+    /// The git artifact of a move: the commits origin does not have, and the carried work (in bytes).
+    public static let moveGitBytes = 67108864
+    /// The harness's own session files in a move (in bytes). Over it, the move continues with the package.
+    public static let moveNativeBytes = 25165824
+    /// The transcript artifact of a move: messages, queue and draft (in bytes). The oldest messages are left out first.
+    public static let moveTranscriptBytes = 8388608
+    /// One part of a move's artifact (in bytes): it is sent as the attachment of a response and must finish within `requestTimeoutMs`.
+    public static let movePartBytes = 1048576
+    /// The parts of one artifact of a move.
+    public static let moveParts = 96
+    /// An untracked file over this size (in bytes) stays on the source and is listed.
+    public static let moveFileBytes = 8388608
+    /// The file names a manifest, a refusal or the sheet lists; the rest is counted.
+    public static let moveListedFiles = 200
+    /// The longest file name (in bytes) a move lists; a longer one is cut.
+    public static let moveListedNameBytes = 256
+    /// The moves an engine has open at once, counting both ends.
+    public static let moveActive = 2
+    /// How long a `receiving` or `received` move waits for a request before the engine cancels it.
+    public static let moveIdleHours = 24
+    /// How long an `arrived` move waits to be started before the engine cancels it.
+    public static let moveStageDays = 7
+    /// How long after the commit a source refuses a forced release, by its own clock.
+    public static let moveLeaseSec = 300
+    /// How long the references of a move stay in the source's repository.
+    public static let moveKeepDays = 30
 }
 
 public enum ProtocolVersion {
