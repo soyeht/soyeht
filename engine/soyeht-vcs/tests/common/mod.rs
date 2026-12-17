@@ -45,7 +45,7 @@ impl Lab {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         Self {
-            root: fs::canonicalize(&root).unwrap(),
+            root: soyeht_platform::fs::canonicalize(&root).unwrap(),
         }
     }
 
