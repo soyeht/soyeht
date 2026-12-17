@@ -276,10 +276,11 @@ extension EngineClient {
     return ClientPolicy.machineLocalAddress
   }
 
-  /// Runs a request and shows a refusal of a remote engine in the client's words (`shownRefusal`).
-  func refusalsShown<T>(_ body: () async throws -> T) async throws -> T {
+  /// Runs a request and shows a refusal of a remote engine in the client's words when it is the
+  /// signed app's decision (`shownRefusal`).
+  func refusalsShown<T>(of method: RequestMethod, _ body: () async throws -> T) async throws -> T {
     do { return try await body() } catch  where remote.isRemote {
-      throw RemoteMachineState.shownRefusal(error)
+      throw remote.shownRefusal(error, of: method, over: route)
     }
   }
 

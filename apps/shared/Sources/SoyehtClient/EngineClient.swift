@@ -356,7 +356,7 @@ public final class EngineClient {
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,
     lane requested: RequestLane = .normal, attachments: [WebHostAttachment] = []
   ) async throws -> EngineResponse {
-    try await refusalsShown {
+    try await refusalsShown(of: method) {
       if let stubbed = try await stubbedResponse(method, params) { return stubbed }
       // A request given longer than the usual wait can hold its place for long: it is not counted.
       let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
