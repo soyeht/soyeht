@@ -138,6 +138,21 @@ impl Registry {
             return Verdict::hold(Held::SameEngine);
         };
         let member = &self.members[position];
+        if member.standing == Standing::Paired
+            && member
+                .claim
+                .as_ref()
+                .is_none_or(|c| c.engine_id != answered)
+        {
+            // The engine the link named is the only one a paired machine holds, and it is never
+            // changed by what an address says before the proof: another engine at the address
+            // (it was handed to one) fails the proof, is told "not the paired engine" and is
+            // dialled again by the timer. Nothing is recorded and nothing is displaced.
+            return Verdict {
+                admission: Admission::Admit,
+                displaced: Vec::new(),
+            };
+        }
         if let Some(claim) = member.saved.as_ref().and(member.claim.as_ref())
             && claim.engine_id != answered
         {
