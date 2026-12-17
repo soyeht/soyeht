@@ -20,7 +20,10 @@ use soyeht_protocol::{
     client_policy::REQUEST_TIMEOUT_MS,
 };
 use soyeht_vcs::carry::{self, Inspection, LeftBehind, Listing, Operation, Refusal};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// What `move.check` copies of the pane under the Core lock.
 struct Facts {
@@ -109,13 +112,36 @@ fn count(files: usize) -> u32 {
     u32::try_from(files).unwrap_or(u32::MAX)
 }
 
-fn summary(facts: &Facts, inspection: &Inspection) -> MoveSummary {
+/// What the work closure read of the folder: the inspection, and the repository key and the
+/// origin made from it there, because the key of a local origin resolves a path, which may stall on
+/// a mount and must not run under the Core lock (ADR 0079).
+struct Read {
+    inspection: Inspection,
+    repo_key: String,
+    origin: String,
+}
+
+fn read(folder: &std::path::Path) -> carry::Result<Read> {
+    let inspection = carry::inspect(folder, &super::rules())?;
+    Ok(Read {
+        repo_key: repo_key::of(&inspection.origin),
+        origin: repo_key::without_credentials(&inspection.origin),
+        inspection,
+    })
+}
+
+fn summary(facts: &Facts, read: Read) -> MoveSummary {
+    let Read {
+        inspection,
+        repo_key,
+        origin,
+    } = read;
     let subfolder = inspection.subfolder.to_string_lossy().replace('\\', "/");
     MoveSummary {
         branch: inspection.branch.clone(),
         head: inspection.head.clone(),
-        repo_key: repo_key::of(&inspection.origin),
-        origin: Some(repo_key::without_credentials(&inspection.origin)),
+        repo_key,
+        origin: Some(origin),
         subfolder: (!subfolder.is_empty()).then_some(subfolder),
         changed_files: count(inspection.changed_files),
         new_files: count(inspection.new_files),
@@ -144,12 +170,18 @@ fn effort_of(state: &State) -> Option<String> {
         })
 }
 
-/// Whether another open pane works in `folder`: its terminal or agent runs there, or its editor
-/// is over it. Its changes after the move starts do not travel.
+/// Whether another open pane works in `folder` or in a folder inside it or around it (a pane in a
+/// subfolder of the same repository): its terminal or agent runs there, or its editor is over it.
+/// Its changes after the move starts do not travel. The engine does not read git here, under the
+/// Core lock, so folders that only share a repository's root are not found.
 fn works_in(pane: &Pane, folder: &str) -> bool {
+    let near = |other: &str| {
+        let (other, folder) = (Path::new(other), Path::new(folder));
+        other.starts_with(folder) || folder.starts_with(other)
+    };
     match pane.mode {
-        PaneMode::Agent | PaneMode::Terminal => pane.cwd == folder,
-        PaneMode::Editor => pane.project_path.as_deref() == Some(folder),
+        PaneMode::Agent | PaneMode::Terminal => near(&pane.cwd),
+        PaneMode::Editor => pane.project_path.as_deref().is_some_and(near),
         PaneMode::Web | PaneMode::Writing => false,
     }
 }
@@ -245,7 +277,7 @@ pub(super) fn check(core: &Core, params: &Value) -> Result<Outcome> {
         Offload::new(
             "Move check timed out",
             Duration::from_millis(REQUEST_TIMEOUT_MS),
-            move || Ok(carry::inspect(&folder, &super::rules())),
+            move || Ok(read(&folder)),
             move |_, inspected| {
                 let answer = answer(facts, inspected?)?;
                 Ok(Outcome::Reply(model::to_value(&answer)?))
@@ -256,11 +288,11 @@ pub(super) fn check(core: &Core, params: &Value) -> Result<Outcome> {
 }
 
 /// The answer once the folder has been read: its refusal, when git has one, or what it holds.
-fn answer(facts: Facts, inspected: carry::Result<Inspection>) -> Result<MoveCheckResult> {
+fn answer(facts: Facts, inspected: carry::Result<Read>) -> Result<MoveCheckResult> {
     let mut refusals = facts.refusals.clone();
     let mut summary_of = None;
     match inspected {
-        Ok(inspection) => summary_of = Some(summary(&facts, &inspection)),
+        Ok(read) => summary_of = Some(summary(&facts, read)),
         Err(carry::Error::Refused(refusal)) => refusals.push(refusal_finding(refusal)),
         Err(carry::Error::UnsafePath(name)) => {
             refusals.push(named(MoveRefusal::UnsafePath, name));
@@ -274,4 +306,22 @@ fn answer(facts: Facts, inspected: carry::Result<Inspection>) -> Result<MoveChec
         warnings: facts.warnings,
         summary: summary_of,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn terminal_in(cwd: &str) -> Pane {
+        crate::model::new_pane(PaneMode::Terminal, "workspace", "Shell", cwd)
+    }
+
+    #[test]
+    fn a_pane_in_a_folder_inside_or_around_the_moved_one_shares_it() {
+        assert!(works_in(&terminal_in("/work/repo"), "/work/repo"));
+        assert!(works_in(&terminal_in("/work/repo/app"), "/work/repo"));
+        assert!(works_in(&terminal_in("/work"), "/work/repo"));
+        assert!(!works_in(&terminal_in("/work/repo-two"), "/work/repo"));
+        assert!(!works_in(&terminal_in("/other"), "/work/repo"));
+    }
 }
