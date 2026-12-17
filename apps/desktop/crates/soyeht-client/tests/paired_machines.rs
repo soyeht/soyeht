@@ -227,10 +227,10 @@ fn a_machine_that_revoked_this_computer_says_so_and_is_not_dialled_again() {
     session.finish();
 }
 
-#[test]
-fn an_engine_that_is_not_the_paired_one_is_said_so_and_dialled_again_by_the_timer() {
-    let mut session = session("paired-impostor", &[]);
-    let engine = impostor("mac");
+/// A machine paired with `engine`, whose route ends twice as "not the paired engine": the timer
+/// dials it again, nothing waits for the person.
+fn is_not_the_paired_engine_and_is_dialled_again(name: &str, engine: paired_engine::Paired) {
+    let mut session = session(name, &[]);
     let paired = session.set.add(
         "mac",
         Route::Paired {
@@ -244,19 +244,17 @@ fn an_engine_that_is_not_the_paired_one_is_said_so_and_dialled_again_by_the_time
 }
 
 #[test]
+fn an_engine_that_is_not_the_paired_one_is_said_so_and_dialled_again_by_the_timer() {
+    is_not_the_paired_engine_and_is_dialled_again("paired-impostor", impostor("mac"));
+}
+
+#[test]
 fn an_address_that_answers_as_another_engine_is_not_the_paired_one_and_is_dialled_again() {
     // The address was handed to another engine: it greets with an id the pairing did not name.
-    let mut session = session("paired-reused-address", &[]);
-    let engine = greeting_as("mac", "someone-else");
-    let paired = session.set.add(
-        "mac",
-        Route::Paired {
-            credential: engine.credential,
-        },
+    is_not_the_paired_engine_and_is_dialled_again(
+        "paired-reused-address",
+        greeting_as("mac", "someone-else"),
     );
-    assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
-    assert_eq!(route_ended(&session, &paired), Reason::NotPairedEngine);
-    session.finish();
 }
 
 #[test]
