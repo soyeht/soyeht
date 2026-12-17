@@ -206,8 +206,7 @@ struct WorkspaceWindow: View {
     .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents && !sheetShown)
     .modifier(
       PaneKeysHost(
-        zoom: $zoom, client: client, taskWorkspaceId: taskWorkspaceId,
-        workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
+        zoom: $zoom, client: client, workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
         agentsPlace: navigation.destination == .agents, sheetShown: sheetShown)
     )
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
