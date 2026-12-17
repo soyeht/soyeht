@@ -37,7 +37,8 @@ fn with(origin: &str, canonical: impl Fn(&str) -> String) -> String {
 }
 
 /// The origin as a person may read it: a URL without the user and password it was written with.
-/// The `user@host:path` form has no password and stays as it is.
+/// The `user@host:path` form has no scheme and no password, only a user name that is the
+/// service's own (`git@host`), so it stays as it is.
 pub(crate) fn without_credentials(origin: &str) -> String {
     let origin = origin.trim();
     let Some((scheme, rest)) = origin.split_once("://") else {

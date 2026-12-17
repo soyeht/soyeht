@@ -68,7 +68,10 @@ fn info(row: &MoveRow, with_manifest: bool) -> MoveInfo {
         commit_seq: row.commit_seq.map(|seq| seq.to_string()),
         branch: row.branch.clone(),
         continuation: None,
-        manifest: row.manifest.clone().filter(|_| with_manifest && !row.is_final()),
+        manifest: row
+            .manifest
+            .clone()
+            .filter(|_| with_manifest && !row.is_final()),
     }
 }
 
