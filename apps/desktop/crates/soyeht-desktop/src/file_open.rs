@@ -11,7 +11,12 @@ use soyeht_client::file_links::{
     probes::{Key, Known, Probes},
 };
 use soyeht_protocol::TextPosition;
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Instant,
+};
 
 /// What the disk said about a reference, once it has said it.
 pub(crate) struct Probed {
@@ -134,15 +139,24 @@ impl OpenFile {
 }
 
 impl Workbench {
+    /// The workspace a pane belongs to.
+    fn pane_workspace(&self, pane_id: &str) -> Option<&soyeht_protocol::Workspace> {
+        self.state
+            .workspace(&self.state.pane(pane_id)?.workspace_id)
+    }
+
     /// The workspace a pane belongs to and its folder.
     pub(crate) fn pane_root(&self, pane_id: &str) -> Option<(String, PathBuf)> {
-        let workspace = self
-            .state
-            .workspace(&self.state.pane(pane_id)?.workspace_id)?;
+        let workspace = self.pane_workspace(pane_id)?;
         Some((
             workspace.workspace_id.clone(),
             PathBuf::from(&workspace.path),
         ))
+    }
+
+    /// The folder of the pane's workspace.
+    pub(crate) fn pane_folder(&self, pane_id: &str) -> Option<&Path> {
+        Some(Path::new(&self.pane_workspace(pane_id)?.path))
     }
 
     /// The references of the pane's text, which resolve in its workspace.
