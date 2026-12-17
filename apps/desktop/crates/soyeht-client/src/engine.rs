@@ -3,11 +3,13 @@
 
 mod connect;
 mod supervise;
+mod wire;
 
 use self::connect::Target;
 use self::supervise::supervise;
 #[cfg(test)]
 use self::supervise::{connection_opened, note_connection, settle_service_change};
+pub use self::wire::Wire;
 use crate::{
     Error, Result,
     autostart::Autostart,
@@ -18,6 +20,7 @@ use crate::{
     editor,
     event::{Event, PackageOutcome, PackageReport},
     machines::{self, Gate, Held},
+    r#move::Inbox,
     paging, pairing, preferences,
     rpc::Rpc,
     session::EventSink,
@@ -82,6 +85,10 @@ struct Shared {
     /// The person asked to dial again, or the system woke: the wait for the next try ends and
     /// its waits start over.
     again: AtomicBool,
+    /// The `move.updated` events of the connections, which the carrier of a move reads.
+    moves: Arc<Inbox>,
+    /// What the engine offered in the snapshot of the connection that is up.
+    capabilities: Mutex<Vec<serde_json::Value>>,
 }
 
 impl Shared {
@@ -94,6 +101,13 @@ impl Shared {
 
     fn set(&self, rpc: Option<Arc<Rpc>>) {
         *self.rpc.lock().unwrap_or_else(PoisonError::into_inner) = rpc;
+    }
+
+    fn set_capabilities(&self, capabilities: Vec<serde_json::Value>) {
+        *self
+            .capabilities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = capabilities;
     }
 
     /// The hold the set of machines put on this engine, if any, which is then over.
@@ -242,6 +256,11 @@ impl Engine {
             },
             inbox,
         )
+    }
+
+    /// This engine as the carrier of a move reads it (contract 26, section 10.1).
+    pub fn wire(&self) -> Wire {
+        Wire::new(Arc::clone(&self.shared))
     }
 
     /// Queues a command. It runs after the ones before it. Never blocks the interface: when the

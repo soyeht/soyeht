@@ -1,0 +1,157 @@
+use super::*;
+use crate::{
+    Event,
+    testing::{event, pane_json, workspace_json},
+};
+use serde_json::json;
+use soyeht_protocol::EventName;
+
+fn state_with(move_of_pane: Value, open: Value) -> State {
+    let snapshot = crate::Snapshot {
+        workspaces: vec![serde_json::from_value(workspace_json("w")).unwrap()],
+        panes: vec![{
+            let mut pane = pane_json("p", "w", "agent");
+            pane["move"] = move_of_pane;
+            serde_json::from_value(pane).unwrap()
+        }],
+        moves: serde_json::from_value(open).unwrap(),
+        cursor: 1,
+        ..crate::Snapshot::default()
+    };
+    let mut state = State::default();
+    state.apply(Event::Connected(snapshot));
+    state
+}
+
+fn peer() -> Value {
+    json!({"engineId": "e2", "name": "Linux box"})
+}
+
+fn committed_source() -> State {
+    state_with(
+        json!({"moveId": "m1", "state": "committed", "peer": peer()}),
+        json!([{"moveId": "m1", "side": "source", "state": "committed", "paneId": "p", "peer": peer()}]),
+    )
+}
+
+fn updated(state: &mut State, fields: Value) {
+    let mut params = json!({"eventId": "9", "at": "2026-12-17T10:00:00Z", "side": "source"});
+    for (key, value) in fields.as_object().unwrap() {
+        params[key] = value.clone();
+    }
+    state.apply(Event::Notification {
+        name: EventName::MoveUpdated,
+        params,
+    });
+}
+
+#[test]
+fn a_committed_source_is_a_record_with_its_words_and_not_an_unfinished_move() {
+    let state = committed_source();
+    let record = state.move_record("p").unwrap();
+    assert_eq!(record.peer.name, "Linux box");
+    // The window did not see the commit, so it has no time to say.
+    assert_eq!(record.text, "Moved to Linux box.");
+    assert!(state.unfinished_moves().is_empty());
+    assert!(state.move_chip("p").is_none());
+}
+
+#[test]
+fn the_time_of_the_commit_the_window_saw_is_said_on_the_record() {
+    let mut state = committed_source();
+    let now = crate::timestamp::format(crate::timestamp::now() as i64 - 300);
+    updated(
+        &mut state,
+        json!({"moveId": "m1", "state": "committed", "paneId": "p", "peer": peer(), "at": now}),
+    );
+    assert_eq!(
+        state.move_record("p").unwrap().text,
+        "Moved to Linux box, 5 min ago"
+    );
+}
+
+#[test]
+fn a_move_that_waits_is_unfinished_until_it_is_final() {
+    let mut state = state_with(
+        json!({"moveId": "m2", "state": "prepared", "peer": peer()}),
+        json!([{"moveId": "m2", "side": "source", "state": "prepared", "paneId": "p", "peer": peer()}]),
+    );
+    let unfinished = state.unfinished_moves();
+    assert_eq!(unfinished.len(), 1);
+    assert_eq!(unfinished[0].text, "A move to Linux box didn't finish.");
+    assert_eq!(unfinished[0].pane_id.as_deref(), Some("p"));
+    updated(
+        &mut state,
+        json!({"moveId": "m2", "state": "released", "reason": "cancelled"}),
+    );
+    assert!(state.unfinished_moves().is_empty());
+}
+
+#[test]
+fn a_target_that_holds_an_arrival_waits_for_its_start() {
+    let state = state_with(
+        json!(null),
+        json!([{"moveId": "m3", "side": "target", "state": "arrived", "paneId": "p", "peer": peer()}]),
+    );
+    assert_eq!(state.unfinished_moves().len(), 1);
+}
+
+#[test]
+fn the_chip_says_the_engines_phase_and_else_the_panes_phrase() {
+    let mut state = state_with(
+        json!({"moveId": "m2", "state": "preparing", "peer": peer()}),
+        json!([]),
+    );
+    assert_eq!(state.move_chip("p").as_deref(), Some(""));
+    state.apply(event(
+        EventName::MoveProgress,
+        json!({"moveId": "m2", "phase": "packing", "done": 0, "total": 0}),
+    ));
+    assert_eq!(state.move_chip("p").as_deref(), Some("Packing the work"));
+    state.apply(event(
+        EventName::MoveProgress,
+        json!({"moveId": "m2", "phase": "sending", "done": 12000000, "total": 40000000}),
+    ));
+    assert_eq!(state.move_chip("p").as_deref(), Some("Sending 12 of 40 MB"));
+}
+
+#[test]
+fn an_arrival_says_where_from_how_it_continued_and_what_the_target_warned_of() {
+    let mut state = state_with(
+        json!({"moveId": "m4", "state": "started", "peer": peer()}),
+        json!([]),
+    );
+    updated(
+        &mut state,
+        json!({
+            "moveId": "m4", "side": "target", "state": "started", "paneId": "p", "peer": peer(),
+            "continuation": "package",
+            "warnings": [{"kind": "model_not_offered"}],
+        }),
+    );
+    let arrival = state.move_arrival("p", "Mac Studio").unwrap();
+    assert!(
+        arrival.marker.starts_with("Moved here from Linux box, "),
+        "{}",
+        arrival.marker
+    );
+    assert_eq!(
+        arrival.lines,
+        [
+            "The last 6 messages are handed over",
+            "Mac Studio doesn't offer the model this session used, so the agent uses its own default.",
+        ]
+    );
+    assert!(
+        state.unfinished_moves().is_empty(),
+        "a started arrival is final"
+    );
+}
+
+#[test]
+fn a_pane_that_is_in_no_move_has_nothing_to_say() {
+    let state = state_with(json!(null), json!([]));
+    assert!(state.move_chip("p").is_none());
+    assert!(state.move_record("p").is_none());
+    assert!(state.move_arrival("p", "Here").is_none());
+}

@@ -1,0 +1,407 @@
+//! What the sheet of "Move to..." shows and what the person has chosen on it (contract 26,
+//! section 10.2), as a value that applies what the [`Mover`](super::Mover) tells it. The views
+//! only draw it and forward the person's choices, so every rule here runs in a test without a
+//! window.
+
+use super::{
+    carrier::{Checked, Choice, End},
+    mover::Update,
+    outcome::{Arrival, Cause, Outcome, Pause, Refused, Report},
+    start::Decision,
+    words::{self, Names},
+};
+use soyeht_protocol::{
+    MoveFinding, MovePhase, MoveRefusal, MoveWorkspace,
+    client_policy::{
+        MOVE_CANCELLED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING, MOVE_PAUSED_CANNOT_FINISH,
+        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER,
+        MOVE_UNREACHABLE,
+    },
+};
+
+/// What `move.check` and `move.target.check` said of one computer the session could move to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Readiness {
+    Checking,
+    Ready(Box<Checked>),
+    /// Why not, in words, with the one that says what to do first.
+    Refused(Vec<String>),
+    /// The computer was not asked, or did not answer: it can be asked again.
+    Failed,
+}
+
+/// A computer the session could move to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub engine_id: String,
+    pub name: String,
+    pub readiness: Readiness,
+}
+
+/// A project of the chosen computer: a workspace there that has this repository, or one that has
+/// another origin and which the person may say is the same.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Project {
+    pub workspace: MoveWorkspace,
+    pub other_origin: bool,
+}
+
+/// What a person can do about a move that did not finish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// "Try again" and "Finish".
+    Finish,
+    /// "Cancel the move": before the commit, or bringing it back after it.
+    CancelMove,
+    /// "Release it here anyway": the target cannot be asked.
+    Force,
+}
+
+impl Action {
+    /// The decision of the carrier this action is.
+    pub fn decision(self) -> Decision {
+        match self {
+            Self::Finish => Decision::Finish,
+            Self::CancelMove => Decision::Cancel,
+            Self::Force => Decision::Force,
+        }
+    }
+}
+
+/// How the move ended, for the sheet's last page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ended {
+    Moved(Box<Arrival>),
+    /// An engine refused before anything left the computer.
+    Refused(Vec<String>),
+    /// The session is where it was; `lines` say what happened.
+    Stopped {
+        lines: Vec<String>,
+        try_again: bool,
+    },
+    /// The person decides: what happened, and what they can do.
+    Paused {
+        lines: Vec<String>,
+        actions: Vec<Action>,
+    },
+}
+
+/// What the sheet is doing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage {
+    Choosing,
+    Moving {
+        phase: Option<MovePhase>,
+        /// Bytes sent of the bytes to send.
+        sent: Option<(u64, u64)>,
+        /// The computer that does not answer, whose name the sheet says.
+        silent: Option<End>,
+    },
+    Ended(Ended),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sheet {
+    pub pane_id: String,
+    /// The agent's harness as the person knows it, for the refusals that name it.
+    pub harness: String,
+    pub candidates: Vec<Candidate>,
+    pub chosen: Option<usize>,
+    pub project: Option<usize>,
+    pub confirm_same_repository: bool,
+    pub trust_worktree: bool,
+    pub stop_turn: bool,
+    pub continue_work: bool,
+    pub stage: Stage,
+}
+
+impl Sheet {
+    /// A sheet over the computers `(engine id, name)` the person could move `pane_id` to.
+    pub fn new(pane_id: &str, harness: &str, computers: &[(String, String)]) -> Self {
+        Self {
+            pane_id: pane_id.to_owned(),
+            harness: harness.to_owned(),
+            candidates: computers
+                .iter()
+                .map(|(engine_id, name)| Candidate {
+                    engine_id: engine_id.clone(),
+                    name: name.clone(),
+                    readiness: Readiness::Checking,
+                })
+                .collect(),
+            chosen: None,
+            project: None,
+            confirm_same_repository: false,
+            trust_worktree: false,
+            stop_turn: false,
+            continue_work: false,
+            stage: Stage::Choosing,
+        }
+    }
+
+    pub fn candidate(&self) -> Option<&Candidate> {
+        self.chosen.and_then(|index| self.candidates.get(index))
+    }
+
+    /// What the chosen computer found, when it is ready.
+    pub fn checked(&self) -> Option<&Checked> {
+        match &self.candidate()?.readiness {
+            Readiness::Ready(checked) => Some(checked),
+            _ => None,
+        }
+    }
+
+    /// The projects of the chosen computer: those with this repository first, then the others.
+    pub fn projects(&self) -> Vec<Project> {
+        let Some(checked) = self.checked() else {
+            return Vec::new();
+        };
+        let found = |list: &[MoveWorkspace], other_origin| {
+            list.iter()
+                .map(|workspace| Project {
+                    workspace: workspace.clone(),
+                    other_origin,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut projects = found(&checked.target.workspaces, false);
+        projects.extend(found(&checked.target.other_origins, true));
+        projects
+    }
+
+    /// Chooses a computer; its first project is the choice until the person picks another.
+    pub fn choose(&mut self, index: usize) {
+        if index >= self.candidates.len() || self.stage != Stage::Choosing {
+            return;
+        }
+        self.chosen = Some(index);
+        self.confirm_same_repository = false;
+        self.project = (!self.projects().is_empty())
+            .then_some(0)
+            .filter(|_| self.checked().is_some());
+        if let Some(checked) = self.checked() {
+            self.continue_work = checked.summary.turn_running;
+        }
+    }
+
+    pub fn choose_project(&mut self, index: usize) {
+        if index < self.projects().len() && self.stage == Stage::Choosing {
+            self.project = Some(index);
+            self.confirm_same_repository = false;
+        }
+    }
+
+    /// The chosen project is of another origin, so the person must say it is the same one.
+    pub fn needs_confirmation(&self) -> bool {
+        self.project
+            .and_then(|index| self.projects().into_iter().nth(index))
+            .is_some_and(|project| project.other_origin)
+    }
+
+    /// The agent's turn runs, so the move stops it first and the sheet says so.
+    pub fn turn_running(&self) -> bool {
+        self.checked()
+            .is_some_and(|checked| checked.summary.turn_running)
+    }
+
+    /// Whether "Move" does something.
+    pub fn can_move(&self) -> bool {
+        self.stage == Stage::Choosing
+            && self.project.is_some()
+            && (!self.needs_confirmation() || self.confirm_same_repository)
+            && (!self.turn_running() || self.stop_turn)
+    }
+
+    /// What the person chose, for the carrier; none until "Move" does something.
+    pub fn choice(&self) -> Option<(usize, Choice)> {
+        if !self.can_move() {
+            return None;
+        }
+        let project = self.projects().into_iter().nth(self.project?)?;
+        Some((
+            self.chosen?,
+            Choice {
+                pane_id: self.pane_id.clone(),
+                workspace_id: project.workspace.workspace_id,
+                confirm_same_repository: self.confirm_same_repository,
+                trust_worktree: self.trust_worktree,
+                stop_turn: self.stop_turn,
+                continue_work: self.continue_work,
+            },
+        ))
+    }
+
+    /// The sheet's page changes to the progress: the person pressed "Move".
+    pub fn begin(&mut self) {
+        self.stage = Stage::Moving {
+            phase: None,
+            sent: None,
+            silent: None,
+        };
+    }
+
+    fn names(&self, index: usize) -> Names<'_> {
+        Names {
+            machine: self
+                .candidates
+                .get(index)
+                .map_or("", |candidate| candidate.name.as_str()),
+            harness: &self.harness,
+        }
+    }
+
+    fn lines(&self, index: usize, findings: &[MoveFinding]) -> Vec<String> {
+        findings
+            .iter()
+            .map(|finding| words::refusal(finding, self.names(index)))
+            .collect()
+    }
+
+    /// Takes what the carrier says.
+    pub fn apply(&mut self, update: Update) {
+        match update {
+            Update::Checked { index, answer } => self.checked_answer(index, answer),
+            Update::Report { index, report } => {
+                if Some(index) == self.chosen {
+                    self.reported(report);
+                }
+            }
+            Update::Ended { index, outcome } => {
+                let ended = self.ended(index, outcome);
+                self.stage = Stage::Ended(ended);
+            }
+        }
+    }
+
+    fn checked_answer(&mut self, index: usize, answer: Result<Box<Checked>, Box<Outcome>>) {
+        let readiness = match answer {
+            Ok(checked) => Readiness::Ready(checked),
+            Err(outcome) => match *outcome {
+                Outcome::Refused(Refused { findings, .. }) => {
+                    Readiness::Refused(self.lines(index, &findings))
+                }
+                _ => Readiness::Failed,
+            },
+        };
+        let Some(candidate) = self.candidates.get_mut(index) else {
+            return;
+        };
+        candidate.readiness = readiness;
+        // The first computer that is ready is the choice, until the person picks another.
+        if self.chosen.is_none() && matches!(candidate.readiness, Readiness::Ready(_)) {
+            self.choose(index);
+        }
+    }
+
+    fn reported(&mut self, report: Report) {
+        let Stage::Moving {
+            phase,
+            sent,
+            silent,
+        } = &mut self.stage
+        else {
+            return;
+        };
+        match report {
+            Report::Phase(next) => {
+                *phase = Some(next);
+                *silent = None;
+            }
+            Report::Sent { done, total } => *sent = Some((done, total)),
+            Report::Unreachable(end) => *silent = Some(end),
+            Report::Reached(_) => *silent = None,
+        }
+    }
+
+    fn ended(&self, index: usize, outcome: Outcome) -> Ended {
+        let names = self.names(index);
+        match outcome {
+            Outcome::Moved(arrival) => Ended::Moved(arrival),
+            Outcome::Refused(refused) => Ended::Refused(self.lines(index, &refused.findings)),
+            Outcome::Stopped { cause, try_again } => Ended::Stopped {
+                lines: stopped_lines(&cause, names),
+                try_again,
+            },
+            Outcome::Paused(pause) => paused(&pause, names),
+        }
+    }
+
+    /// The words that say which computer does not answer, while one does not.
+    pub fn silent(&self) -> Option<String> {
+        let Stage::Moving { silent, .. } = &self.stage else {
+            return None;
+        };
+        silent.map(|_| words::fill(MOVE_UNREACHABLE, &[("machine", self.names_of_chosen())]))
+    }
+
+    fn names_of_chosen(&self) -> &str {
+        self.candidate()
+            .map_or("", |candidate| candidate.name.as_str())
+    }
+
+    /// The line of the progress: "Packing the work", "Sending 12 of 40 MB", and so on.
+    pub fn progress(&self) -> Option<String> {
+        let Stage::Moving { phase, sent, .. } = &self.stage else {
+            return None;
+        };
+        let machine = self.names_of_chosen();
+        match (phase, sent) {
+            (Some(MovePhase::Sending), Some((done, total))) => Some(words::sending(*done, *total)),
+            (Some(phase), _) => Some(words::phase(phase, machine)),
+            (None, _) => Some(words::phase(&MovePhase::Stopping, machine)),
+        }
+    }
+}
+
+/// What happened when the session stayed where it was, and that nothing was lost.
+fn stopped_lines(cause: &Cause, names: Names<'_>) -> Vec<String> {
+    let first = match cause {
+        Cause::ChangedSinceCapture => reason_words("changed_since_prepare", names),
+        Cause::Released(reason) => reason_words(reason, names),
+        Cause::Cancelled | Cause::Forced => MOVE_CANCELLED.to_owned(),
+        Cause::ArtifactHash | Cause::Failed(_) | Cause::NotCommitted => {
+            MOVE_REFUSAL_OTHER.to_owned()
+        }
+    };
+    vec![first, MOVE_NOTHING_LOST.to_owned()]
+}
+
+/// The words of a reason the source gave when it released itself: a refusal of the contract, or
+/// the general sentence.
+fn reason_words(reason: &str, names: Names<'_>) -> String {
+    serde_json::from_value::<MoveRefusal>(serde_json::Value::String(reason.to_owned()))
+        .ok()
+        .map(|reason| MoveFinding {
+            reason,
+            subject: None,
+            size: None,
+            limit: None,
+        })
+        .map_or_else(
+            || MOVE_REFUSAL_OTHER.to_owned(),
+            |finding| words::refusal(&finding, names),
+        )
+}
+
+fn paused(pause: &Pause, names: Names<'_>) -> Ended {
+    let (text, actions) = match pause {
+        Pause::Copying => (
+            MOVE_PAUSED_COPYING,
+            vec![Action::Finish, Action::CancelMove],
+        ),
+        Pause::Nowhere => (
+            MOVE_PAUSED_NOWHERE,
+            vec![Action::Finish, Action::CancelMove, Action::Force],
+        ),
+        Pause::CannotFinish => (MOVE_PAUSED_CANNOT_FINISH, vec![Action::CancelMove]),
+        Pause::TooSoon => (MOVE_REFUSAL_LEASE_RUNNING, vec![Action::Force]),
+        Pause::Cancelling => (MOVE_PAUSED_CANCELLING, vec![Action::CancelMove]),
+    };
+    Ended::Paused {
+        lines: vec![words::fill(text, &[("machine", names.machine)])],
+        actions,
+    }
+}
+
+#[cfg(test)]
+mod tests;

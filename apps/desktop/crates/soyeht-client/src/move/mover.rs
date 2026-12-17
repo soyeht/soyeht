@@ -1,0 +1,203 @@
+//! A move as the sheet runs it (contract 26, section 10.2): one thread that holds the carrier of
+//! the move for as long as the sheet or the banner of that move is open, takes the person's
+//! choices as commands and tells the window what happens as updates. Each call of the carrier
+//! (`check`, `run`, and each `finish`) has its own thread and its own [`Control`], so a force can
+//! be asked while a run is waiting for the target.
+
+use super::{
+    carrier::{Carrier, Checked, Choice, Control, Party},
+    machine::{Machine, Time, Wall},
+    outcome::{Outcome, Report},
+    start::Decision,
+};
+use soyeht_protocol::MovePeer;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+
+/// One end of a move: the engine, and who this computer says it is to the other end.
+pub struct Side {
+    pub machine: Arc<dyn Machine + Send>,
+    pub peer: MovePeer,
+}
+
+/// What the carrier tells the window; `index` is the target it is about, in the order the mover
+/// was opened with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Update {
+    /// What `move.check` found for a target, or what refused.
+    Checked {
+        index: usize,
+        answer: Result<Box<Checked>, Box<Outcome>>,
+    },
+    /// The phase and the bytes of the move that runs, and an engine that does not answer.
+    Report { index: usize, report: Report },
+    /// How a run, or a call to finish one, ended.
+    Ended { index: usize, outcome: Outcome },
+}
+
+enum Command {
+    Check(String),
+    Run {
+        index: usize,
+        choice: Choice,
+    },
+    Finish {
+        index: usize,
+        move_id: String,
+        choice: Choice,
+        decision: Decision,
+    },
+    Cancel,
+}
+
+/// The handle the window holds. Dropping it ends the thread once the call that runs is over: a
+/// move the person closed the sheet on goes on.
+pub struct Mover {
+    commands: mpsc::Sender<Command>,
+}
+
+impl Mover {
+    /// Starts the thread over `source` and the machines the person could move to. `deliver` is
+    /// called from the threads of the carrier, so it only hands the update to the window.
+    pub fn open(
+        source: Side,
+        targets: Vec<Side>,
+        deliver: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Self {
+        Self::open_timed(source, targets, Arc::new(Wall), deliver)
+    }
+
+    /// [`open`](Self::open) by the time `time` tells and waits, which a test makes virtual.
+    pub(super) fn open_timed(
+        source: Side,
+        targets: Vec<Side>,
+        time: Arc<dyn Time + Send>,
+        deliver: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Self {
+        let (commands, queue) = mpsc::channel();
+        std::thread::spawn(move || serve(&source, &targets, &*time, &deliver, &queue));
+        Self { commands }
+    }
+
+    /// Asks every target whether the pane can move to it (step 1 of section 10.1).
+    pub fn check(&self, pane_id: &str) {
+        self.send(Command::Check(pane_id.to_owned()));
+    }
+
+    /// Steps 3 to 8 for a new move to the target `index`.
+    pub fn run(&self, index: usize, choice: Choice) {
+        self.send(Command::Run { index, choice });
+    }
+
+    /// What the person chose for a move that is open (section 10.5).
+    pub fn finish(&self, index: usize, move_id: &str, choice: Choice, decision: Decision) {
+        self.send(Command::Finish {
+            index,
+            move_id: move_id.to_owned(),
+            choice,
+            decision,
+        });
+    }
+
+    /// The person's "Cancel" of the call that runs.
+    pub fn cancel(&self) {
+        self.send(Command::Cancel);
+    }
+
+    fn send(&self, command: Command) {
+        // A thread that has ended has nothing left to tell; the window already has its last update.
+        self.commands.send(command).unwrap_or_default();
+    }
+}
+
+fn serve(
+    source: &Side,
+    targets: &[Side],
+    time: &dyn Time,
+    deliver: &(dyn Fn(Update) + Send + Sync),
+    queue: &mpsc::Receiver<Command>,
+) {
+    let reports: Vec<Box<dyn Fn(Report) + Sync + '_>> = (0..targets.len())
+        .map(|index| {
+            Box::new(move |report| deliver(Update::Report { index, report }))
+                as Box<dyn Fn(Report) + Sync + '_>
+        })
+        .collect();
+    let carriers: Vec<Carrier<'_>> = targets
+        .iter()
+        .zip(&reports)
+        .map(|(target, report)| {
+            Carrier::new(
+                Party {
+                    machine: &*source.machine,
+                    peer: source.peer.clone(),
+                },
+                Party {
+                    machine: &*target.machine,
+                    peer: target.peer.clone(),
+                },
+                time,
+                report.as_ref(),
+            )
+        })
+        .collect();
+    let running: Mutex<Option<Arc<Control>>> = Mutex::new(None);
+    std::thread::scope(|scope| {
+        while let Ok(command) = queue.recv() {
+            match command {
+                Command::Check(pane_id) => {
+                    for (index, carrier) in carriers.iter().enumerate() {
+                        let pane_id = pane_id.clone();
+                        scope.spawn(move || {
+                            let answer = carrier.check(&pane_id).map(Box::new);
+                            deliver(Update::Checked { index, answer });
+                        });
+                    }
+                }
+                Command::Run { index, choice } => {
+                    let Some(carrier) = carriers.get(index) else {
+                        continue;
+                    };
+                    let control = hold(&running);
+                    scope.spawn(move || {
+                        let outcome = carrier.run(&control, &choice);
+                        deliver(Update::Ended { index, outcome });
+                    });
+                }
+                Command::Finish {
+                    index,
+                    move_id,
+                    choice,
+                    decision,
+                } => {
+                    let Some(carrier) = carriers.get(index) else {
+                        continue;
+                    };
+                    let control = hold(&running);
+                    scope.spawn(move || {
+                        let outcome = carrier.finish(&control, &move_id, &choice, decision);
+                        deliver(Update::Ended { index, outcome });
+                    });
+                }
+                Command::Cancel => {
+                    if let Some(control) = running
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .as_ref()
+                    {
+                        control.cancel();
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A new control for the call that starts, which a cancel then reaches.
+fn hold(running: &Mutex<Option<Arc<Control>>>) -> Arc<Control> {
+    let control = Arc::new(Control::default());
+    *running.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&control));
+    control
+}
+
+#[cfg(test)]
+mod tests;

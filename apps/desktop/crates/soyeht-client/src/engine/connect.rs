@@ -136,7 +136,7 @@ fn serve(
     shared: &Shared,
     host: Option<Arc<Host>>,
 ) -> (Error, Option<Held>) {
-    let session = match Session::open(link, events.clone(), host) {
+    let session = match Session::open(link, events.clone(), host, Arc::clone(&shared.moves)) {
         Ok(session) => session,
         Err(error) => return (error, None),
     };
@@ -152,6 +152,7 @@ fn serve(
     };
     let started = handshake.and_then(|snapshot| {
         shared.set(Some(Arc::clone(&session.rpc)));
+        shared.set_capabilities(snapshot.capabilities.clone());
         let since = snapshot.cursor;
         events
             .send_blocking(Event::Connected(snapshot))

@@ -87,6 +87,7 @@ fn serve(wire: Vec<u8>, plain: bool) -> Served {
         streams: TerminalStreams::default(),
         attachments: ResponseAttachments::default(),
         host: None,
+        moves: Arc::default(),
     };
     assert!(matches!(router.run(Cursor::new(wire)), Error::Disconnected));
     (
@@ -128,4 +129,37 @@ fn interleaved(bytes: &[u8]) -> Vec<u8> {
 fn an_answer_whose_attachment_never_came_fails_the_call_and_not_the_connection() {
     let (download, _) = serve(attachment_answer(1, &[1, 2, 3], false), false);
     assert!(download.is_err());
+}
+
+#[test]
+fn a_move_update_reaches_the_carriers_inbox_and_goes_on_to_the_window() {
+    let (signal, _written) = mpsc::channel();
+    let moves = Arc::new(Inbox::default());
+    let (events, window) = async_channel::unbounded();
+    let mut router = Router {
+        accepted: Arc::new(AtomicBool::new(true)),
+        rpc: Arc::new(Rpc::new(Box::new(Written(signal)), Arc::new(|| {}), 1)),
+        assembly: Arc::new(Mutex::new(SnapshotAssembler::default())),
+        cursor: Arc::new(AtomicU64::new(0)),
+        events,
+        streams: TerminalStreams::default(),
+        attachments: ResponseAttachments::default(),
+        host: None,
+        moves: Arc::clone(&moves),
+    };
+    let update = serde_json::json!({
+        "eventId": "7", "at": "2026-12-17T10:00:00Z", "moveId": "m1", "side": "source",
+        "state": "committed", "commitSeq": "3",
+    });
+    router.notification("move.updated", update).unwrap();
+    let held = moves.next("m1", Duration::from_millis(1)).unwrap();
+    assert_eq!(held.commit_seq.as_deref(), Some("3"));
+    assert!(moves.next("m2", Duration::from_millis(1)).is_none());
+    assert!(matches!(
+        window.try_recv(),
+        Ok(Event::Notification {
+            name: EventName::MoveUpdated,
+            ..
+        })
+    ));
 }

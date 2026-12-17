@@ -510,6 +510,25 @@
         "calls": []
       },
       {
+        "name": "a running turn is the only refusal: the check goes on, for the sheet's stop and move",
+        "section": "7.2",
+        "source": {
+          "refuse": "turn_running"
+        },
+        "actions": [
+          "check"
+        ],
+        "outcomes": [
+          {
+            "kind": "checked"
+          }
+        ],
+        "calls": [
+          "source move.check",
+          "target move.target.check"
+        ]
+      },
+      {
         "name": "the source refuses at the check, and nothing else is asked",
         "section": "7.2",
         "source": {

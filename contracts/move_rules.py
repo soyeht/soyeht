@@ -23,7 +23,7 @@ NAME = re.compile(r"[a-z0-9._*-]+")
 # The values a word of a move fills, and what supplies each (contract 26, sections 7 and 10).
 PLACEHOLDERS = {
     "machine", "harness", "size", "limit", "operation", "folder", "name", "origin", "done",
-    "total", "time", "mode", "branch", "original",
+    "total", "time", "mode", "branch", "original", "changed", "new", "count",
 }  # fmt: skip
 # The enums whose every value has words: the prefix of the text, and the group it is under.
 WORDED = {"MoveRefusal": "moveRefusal", "MoveWarningKind": "moveWarning", "MovePhase": "moveProgress"}
