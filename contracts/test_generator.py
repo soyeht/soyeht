@@ -395,7 +395,8 @@ class SchemaTests(unittest.TestCase):
     def test_the_methods_that_take_attachment_frames_are_derived_from_the_schema(self):
         """The engine drops the frames of a refused request only for these methods."""
         self.assertEqual(
-            attachment_methods(self.schema), ["pane.prompt", "writing.format", "avatar.create"]
+            attachment_methods(self.schema),
+            ["pane.prompt", "writing.format", "avatar.create", "move.part.put"],
         )
 
     def assert_fields_bounded_by_limits(self, bounds):
