@@ -1,0 +1,149 @@
+//! Asking an engine and waiting for it: a request that is sent again until it is answered, and a
+//! wait for a state that reads the engine's events and, between them, its `move.status`.
+
+use super::{
+    carrier::{Carrier, End, decode},
+    outcome::Report,
+    seen::Seen,
+};
+use crate::Error;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use soyeht_protocol::{ErrorKind, MoveInfo, MoveStatusParams, MoveStatusResult, Request};
+use std::time::Duration;
+
+/// How long to wait for an event before reading the engine's status.
+const UPDATE_WAIT: Duration = Duration::from_secs(1);
+/// How long to wait before asking an engine again that did not answer.
+const RETRY_PAUSE: Duration = Duration::from_secs(1);
+
+/// Why a step stopped.
+#[derive(Debug)]
+pub(super) enum Halt {
+    /// The person cancelled.
+    Person,
+    /// An engine failed the step with an error that is not a lost connection.
+    Failed(Error),
+}
+
+/// How long a request is sent again.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Persist {
+    /// Until the person cancels.
+    Patient,
+    /// This many more times, and then the failure is the answer.
+    Times(u64),
+}
+
+/// A connection that dropped or did not answer in time: the same request, with the same key, is
+/// sent again.
+pub(super) fn is_lost(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Disconnected | Error::Timeout(_) | Error::Io(_) | Error::Busy
+    )
+}
+
+impl Carrier<'_> {
+    /// Sends `request` to `end` and decodes the answer, asking again while the engine is out of
+    /// reach.
+    pub(super) fn ask<T: DeserializeOwned>(
+        &self,
+        end: End,
+        request: &Request,
+        persist: Persist,
+    ) -> Result<T, Halt> {
+        self.send(end, persist, || self.party(end).machine.call(request))
+            .and_then(|value| decode(Ok(value)).map_err(Halt::Failed))
+    }
+
+    /// Runs `attempt` until it answers, telling the person when the engine does not.
+    pub(super) fn send(
+        &self,
+        end: End,
+        persist: Persist,
+        attempt: impl Fn() -> crate::Result<Value>,
+    ) -> Result<Value, Halt> {
+        let mut left = match persist {
+            Persist::Patient => None,
+            Persist::Times(times) => Some(times),
+        };
+        let mut lost = false;
+        loop {
+            if self.control.is_cancelled() && left.is_none() {
+                return Err(Halt::Person);
+            }
+            match attempt() {
+                Ok(value) => {
+                    if lost {
+                        (self.report)(Report::Reached(end));
+                    }
+                    return Ok(value);
+                }
+                Err(error) if is_lost(&error) => {
+                    self.note_failure(end);
+                    if !lost {
+                        (self.report)(Report::Unreachable(end));
+                        lost = true;
+                    }
+                    match left.as_mut() {
+                        Some(0) => return Err(Halt::Failed(error)),
+                        Some(times) => *times -= 1,
+                        None => {}
+                    }
+                    self.time.pause(RETRY_PAUSE);
+                }
+                Err(error) => return Err(Halt::Failed(error)),
+            }
+        }
+    }
+
+    /// What `end` says of the move, or nothing when it holds no such move.
+    pub(super) fn status(
+        &self,
+        end: End,
+        move_id: &str,
+        persist: Persist,
+    ) -> Result<Option<MoveInfo>, Halt> {
+        let request = Request::MoveStatus(MoveStatusParams {
+            move_id: Some(move_id.to_owned()),
+        });
+        match self.ask::<MoveStatusResult>(end, &request, persist) {
+            Ok(status) => Ok(status
+                .moves
+                .into_iter()
+                .find(|info| info.move_id == move_id)),
+            Err(Halt::Failed(Error::Remote(remote))) if remote.data.kind == ErrorKind::NotFound => {
+                Ok(None)
+            }
+            Err(halt) => Err(halt),
+        }
+    }
+
+    /// Waits until `decide` accepts what `end` says of the move. An event is read as it arrives;
+    /// when none comes, the engine's status is, so an event that was lost on a connection that
+    /// dropped does not stop the move.
+    pub(super) fn wait_for<T>(
+        &self,
+        end: End,
+        move_id: &str,
+        decide: impl Fn(&Seen) -> Option<T>,
+    ) -> Result<T, Halt> {
+        let machine = self.party(end).machine;
+        loop {
+            if self.control.is_cancelled() {
+                return Err(Halt::Person);
+            }
+            while let Some(update) = machine.next_update(move_id, UPDATE_WAIT) {
+                if let Some(found) = decide(&Seen::from(update)) {
+                    return Ok(found);
+                }
+            }
+            if let Some(info) = self.status(end, move_id, Persist::Patient)?
+                && let Some(found) = decide(&Seen::from(info))
+            {
+                return Ok(found);
+            }
+        }
+    }
+}

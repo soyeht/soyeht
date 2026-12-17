@@ -3,8 +3,9 @@
 Status: PROPOSED. The protocol of section 9 is in `contracts/protocol.json` (slice M2): the methods,
 events, error code, limits, texts, client policy, secret names and the vector
 `contracts/vectors/move.json`, with their generated forms. The engine and the clients do not use
-them yet (section 13), and no engine lists `session-move` in its `capabilities` until it can be the
-source or the target of a move.
+them yet (section 13), except the Rust carrier of the Windows and Linux app (`soyeht-client`, module
+`move`, slice M7), which runs a move against two scripted engines. No engine lists `session-move` in its
+`capabilities` until it can be the source or the target of a move.
 Decision: ADR 0187. Built on contract 22 (remote machines, which left this out of its version),
 contract 01 (the continuation package), contract 04 (the ACP session and its resume, section 6),
 contract 07 (what survives a restart), contract 03 (worktrees and tasks), contract 18 (project
@@ -663,8 +664,11 @@ which passes it to `soyeht-vcs`. The clients see only the names the engine retur
 `contracts/vectors/move.json` holds the cases every client and engine passes: the repository keys
 (section 2, with a subgroup, a `user@host:path` form, a local path and a host alias), the secret
 names (with case), the words of each refusal and, with the carriers (M7), the order of the carrier's
-steps and what it does at each failure of section 8.3. In this slice the engine passes the secret names (the repository
-keys are passed from M3), and `contracts/test_move_rules.py` holds the words equal to the texts.
+steps and what it does at each failure of section 8.3. That last part is the `carrier` section of the vector: a
+scenario and cases that run on two scripted engines (what the person did, every call the carrier sent, in order, how
+each part went, and how the move ended), which the Rust carrier passes (M7) and the Swift carrier passes (M9). The engine
+passes the secret names (the repository keys are passed from M3), and `contracts/test_move_rules.py` holds the words equal
+to the texts and the names of the cases equal to the schema's.
 
 ### 9.6 The types of the schema
 
@@ -790,6 +794,12 @@ When a client connects (or a machine comes back) and finds a move that is not fi
 the pane and in the list of the machine, `moveUnfinished`: "A move to {machine} didn't finish."
 with **Finish** (the carrier continues from the state, section 8.3) and **Cancel the move**. The
 engines never finish a move on their own, except the target's `moveStageDays` cleanup.
+
+The manifest is in the source's `move.updated` event `prepared` and in no status, so a client that
+did not receive that event (it connected after it, and the event cursor did not replay it) can cancel
+the move but cannot finish its copy: the carrier says so (`Pause::CannotFinish`) and offers only
+"Cancel the move". A move whose target already holds the manifest (`arrived` or later) needs it no
+more, and finishes from the states alone.
 
 ## 11. How it is tested
 
