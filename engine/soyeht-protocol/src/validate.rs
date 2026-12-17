@@ -78,10 +78,7 @@ fn valid(schema: &Value, rule: &Value, value: &Value) -> bool {
                 return false;
             }
             if let Some(pattern) = rule.get("pattern").and_then(Value::as_str)
-                && (pattern != "^(0|[1-9][0-9]*)$"
-                    || !text.bytes().all(|byte| byte.is_ascii_digit())
-                    || text.parse::<u64>().is_err()
-                    || (text.len() > 1 && text.starts_with('0')))
+                && !matches_pattern(pattern, text)
             {
                 return false;
             }
@@ -129,6 +126,26 @@ fn valid(schema: &Value, rule: &Value, value: &Value) -> bool {
     }
 }
 
+/// The patterns the schema uses: a `Decimal` (an unsigned 64-bit number without a leading zero) and a
+/// lower-case SHA-256. A pattern this does not know matches nothing, so a schema that adds one fails
+/// here and not silently.
+fn matches_pattern(pattern: &str, text: &str) -> bool {
+    match pattern {
+        "^(0|[1-9][0-9]*)$" => {
+            text.bytes().all(|byte| byte.is_ascii_digit())
+                && text.parse::<u64>().is_ok()
+                && !(text.len() > 1 && text.starts_with('0'))
+        }
+        "^[0-9a-f]{64}$" => {
+            text.len() == 64
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +163,19 @@ mod tests {
         assert!(parameters("events.subscribe", &json!({"since":"18446744073709551616"})).is_err());
         assert!(parameters("events.subscribe", &json!({"since":"+1"})).is_err());
         assert!(parameters("events.subscribe", &json!({"since":"01"})).is_err());
+    }
+
+    #[test]
+    fn a_hash_is_64_lower_case_hexadecimal_characters() {
+        let hash = "0123456789abcdef".repeat(4);
+        assert!(matches_pattern("^[0-9a-f]{64}$", &hash));
+        assert!(!matches_pattern("^[0-9a-f]{64}$", &hash.to_uppercase()));
+        assert!(!matches_pattern("^[0-9a-f]{64}$", &hash[1..]));
+        assert!(!matches_pattern(
+            "^[0-9a-f]{64}$",
+            &format!("{}g", &hash[1..])
+        ));
+        assert!(!matches_pattern("^unknown$", "unknown"));
     }
 
     #[test]
