@@ -141,9 +141,8 @@ struct WorkspaceWindow: View {
       openPendingAgentAttention()
     }
     .onChange(of: webPaneKeys) { _, _ in reconcileWebSessions() }
-    .onChange(of: client.connectionRevision) { _, _ in
-      if !client.remote.isRemote { webHost.resynchronize() }
-    }
+    // The web host is this computer's: it follows the local engine, whichever engine is in view.
+    .onChange(of: machines.local.connectionRevision) { _, _ in webHost.resynchronize() }
     .onChange(of: machines.local.agentAttentionRequests) { _, _ in observeAttention() }
     .onChange(of: machines.local.connected) { _, _ in observeAttention() }
     .onChange(of: client.connected) { _, _ in openPendingAgentAttention() }
