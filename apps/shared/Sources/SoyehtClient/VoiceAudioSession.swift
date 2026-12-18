@@ -6,6 +6,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
   case notRunning
   case unsupportedAudio
   case noInput
+  case noOutput
   case busy(String)
 
   var errorDescription: String? {
@@ -13,6 +14,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
     case .notRunning: "The microphone is not running."
     case .unsupportedAudio: "The speech could not be played."
     case .noInput: "There is no microphone to listen with."
+    case .noOutput: "There is no speaker to play the voice on."
     case .busy(let reason): reason
     }
   }
@@ -54,9 +56,34 @@ enum VoiceAudioError: LocalizedError, Equatable {
   public private(set) var foreignLeftAt = 0
   private var playerRate = 0.0
   private var playback: Playback?
+  /// The speaker alone is running (`startPlayback`): speech goes through `speaker`, not the engine.
+  private var speakerOnly = false
+  private var speaker: SpeakerPlayback?
   private var observers: [any NSObjectProtocol] = []
 
-  public init() {}
+  /// The notifications that end the audio under the speaker alone (the audio session's, on iOS).
+  private let speakerNotifications: [Notification.Name]
+
+  public init() { speakerNotifications = Self.systemNotifications }
+
+  /// For a test to end the speaker with a notification of its own.
+  init(speakerNotifications: [Notification.Name]) {
+    self.speakerNotifications = speakerNotifications
+  }
+
+  private static var systemNotifications: [Notification.Name] {
+    #if os(iOS)
+      [
+        AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification,
+        AVAudioSession.mediaServicesWereResetNotification,
+      ]
+    #else
+      []
+    #endif
+  }
+
+  /// The audio engine, which owns the microphone, is running. The speaker alone never starts it.
+  var engineIsRunning: Bool { engine.isRunning }
 
   public func start(onSamples: @escaping @Sendable ([Float]) -> Void) throws {
     stop()
@@ -77,28 +104,22 @@ enum VoiceAudioError: LocalizedError, Equatable {
     }
   }
 
-  /// The speaker alone: no microphone and no voice processing, so nothing is asked of the person
-  /// and a dictation does not join it (it is not the session recognizers join). Other audio is
-  /// lowered while the avatar speaks.
+  /// The speaker alone: no microphone, no voice processing and no audio engine (the engine is the
+  /// microphone's too, and a Mac asks the person for the microphone when it starts one), so nothing
+  /// is asked of the person and a dictation does not join it (it is not the session recognizers
+  /// join). Other audio is lowered while the avatar speaks.
   public func startPlayback() throws {
     stop()
-    do {
-      #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try session.setActive(true)
-      #endif
-      engine.attach(player)
-      playerAttached = true
-      _ = engine.mainMixerNode
-      engine.prepare()
-      try engine.start()
-      running = true
-      observe()
-    } catch {
-      tearDown()
-      throw error
-    }
+    #if os(iOS)
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+      try session.setActive(true)
+    #endif
+    speakerOnly = true
+    running = true
+    // A call, Siri or an alarm pauses the player without a word to its delegate: the session's
+    // notifications are the only way to know (the engine's own change is not this player's).
+    observe(speakerNotifications)
   }
 
   private func configure(_ onSamples: @escaping @Sendable ([Float]) -> Void) throws {
@@ -131,7 +152,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
     try engine.start()
     running = true
     Self.active = self
-    observe()
+    observe([.AVAudioEngineConfigurationChange] + Self.systemNotifications)
   }
 
   public func stop() { tearDown() }
@@ -140,6 +161,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
     stopPlayback()
+    speakerOnly = false
     if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
     tapInstalled = false
     engine.stop()
@@ -172,14 +194,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
     onFailure?(reason)
   }
 
-  private func observe() {
-    var names: [Notification.Name] = [.AVAudioEngineConfigurationChange]
-    #if os(iOS)
-      names += [
-        AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification,
-        AVAudioSession.mediaServicesWereResetNotification,
-      ]
-    #endif
+  private func observe(_ names: [Notification.Name]) {
     observers = names.map { name in
       // The engine's own change is this engine's: another engine of the app changing is not.
       let source: AnyObject? = name == .AVAudioEngineConfigurationChange ? engine : nil
@@ -243,6 +258,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
   }
 
   public var playbackPosition: Double {
+    if let speaker { return speaker.position }
     guard playback != nil, let time = player.lastRenderTime,
       let played = player.playerTime(forNodeTime: time), played.sampleRate > 0
     else { return 0 }
@@ -250,6 +266,7 @@ enum VoiceAudioError: LocalizedError, Equatable {
   }
 
   public func play(_ speech: SynthesizedSpeech) async throws {
+    if speakerOnly { return try await playOnSpeaker(speech) }
     guard running, engine.isRunning else { throw VoiceAudioError.notRunning }
     guard
       let format = AVAudioFormat(
@@ -285,9 +302,23 @@ enum VoiceAudioError: LocalizedError, Equatable {
     if self.playback === playback { self.playback = nil }
   }
 
+  private func playOnSpeaker(_ speech: SynthesizedSpeech) async throws {
+    stopPlayback()
+    let playing = try SpeakerPlayback(speech)
+    speaker = playing
+    defer { if speaker === playing { speaker = nil } }
+    try await withTaskCancellationHandler {
+      try await playing.play()
+    } onCancel: {
+      Task { @MainActor in playing.finish() }
+    }
+  }
+
   public func stopPlayback() {
     playback?.finish()
     playback = nil
+    speaker?.finish()
+    speaker = nil
     if playerAttached { player.stop() }
   }
 

@@ -225,8 +225,13 @@ private struct Refused: LocalizedError {
 
   // The connection is lost and comes back: the read brings a reply that finished meanwhile.
   bench.host.messages.append(transcriptMessage("m2", "Finished while away."))
+  let reads = bench.host.refreshes
   bench.host.epoch.connection += 1
-  try await bench.eventually { bench.host.refreshes >= 2 }
+  // The read the new connection asks for has landed: the fake's read returns at once, so the
+  // session has taken what it brought before the count moves. (A reply said before that is history
+  // too, so the next one must wait for it; a count that already held the start's reads did not.)
+  try await bench.eventually { bench.host.refreshes > reads }
+  // What the read brought is not spoken, however long the main actor takes to get to it.
   try await Task.sleep(for: .milliseconds(150))
   #expect(bench.audio.played.count == 1)
 

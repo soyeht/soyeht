@@ -3,13 +3,18 @@
 
 mod gate;
 mod greeting;
+mod registry;
 mod route_end;
+mod saved;
+mod set;
 mod ssh;
 mod target;
 
 pub use gate::{Admission, Gate, Held};
 pub use greeting::{Greeting, Preamble};
 pub use route_end::{Exit, Reason};
+pub use saved::{MachineId, Route, Saved};
+pub use set::{Machine, Set};
 pub use ssh::{RouteEnd, Ssh, connect, program};
 pub use target::Target;
 

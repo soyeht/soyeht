@@ -58,6 +58,9 @@ struct PaneGrid: View {
   let viewportSize: CGSize
   let layoutPersistenceEnabled: Bool
   let newPane: NewPanePlaceholderPresentation?
+  /// The pane drawn alone at the size of the stage while the window is zoomed (`PaneZoom`); the
+  /// others keep running undrawn and the stored arrangement is not touched.
+  let zoomedPaneId: String?
   let onClose: (String) -> Void
   let onNewPane: () -> Void
   let onSplit: (String, PaneSplitAxis) -> Void
@@ -68,7 +71,7 @@ struct PaneGrid: View {
   init(
     client: EngineClient, webHost: MacWebHost, workspaceId: String?, mode: PaneMode?,
     viewportSize: CGSize, layoutPersistenceEnabled: Bool = true,
-    newPane: NewPanePlaceholderPresentation? = nil,
+    newPane: NewPanePlaceholderPresentation? = nil, zoomedPaneId: String? = nil,
     onClose: @escaping (String) -> Void, onNewPane: @escaping () -> Void,
     onSplit: @escaping (String, PaneSplitAxis) -> Void, onTasks: @escaping () -> Void
   ) {
@@ -79,6 +82,7 @@ struct PaneGrid: View {
     self.viewportSize = viewportSize
     self.layoutPersistenceEnabled = layoutPersistenceEnabled
     self.newPane = newPane
+    self.zoomedPaneId = zoomedPaneId
     self.onClose = onClose
     self.onNewPane = onNewPane
     self.onSplit = onSplit
@@ -102,7 +106,7 @@ struct PaneGrid: View {
           tree: layout.tree, plan: layout.plan, viewportSize: viewportSize,
           interaction: interaction,
           interactionsEnabled: mode == nil && newPane == nil && layoutPersistenceEnabled
-            && layout.keepsArrangement,
+            && layout.keepsArrangement && zoomedPaneId == nil,
           newPane: newPane,
           onClose: onClose, onTasks: onTasks, onSplit: onSplit,
           onPaneDrop: commitPaneDrop
@@ -210,8 +214,10 @@ struct PaneGrid: View {
       let state = reconciliation.state
       guard let completeTree = state.tree else { return nil }
       let visiblePaneIds = Set(panes.map(\.paneId))
+      let drawn =
+        zoomedPaneId.flatMap { visiblePaneIds.contains($0) ? Set([$0]) : nil } ?? visiblePaneIds
       var visibleTree: PaneLayoutTree? = completeTree
-      for paneId in completeTree.paneIdsInCanonicalOrder where !visiblePaneIds.contains(paneId) {
+      for paneId in completeTree.paneIdsInCanonicalOrder where !drawn.contains(paneId) {
         visibleTree = visibleTree?.removingPane(withId: paneId)
       }
       guard let tree = visibleTree else { return nil }

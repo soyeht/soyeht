@@ -5,7 +5,7 @@
 //! is the client state's (`State::trust_prompt`).
 
 use super::{prelude::*, sheet};
-use crate::theme::{Palette, desktop, layout, pane_interior, space, type_scale};
+use crate::theme::{Palette, desktop, pane_interior, sheet as sheet_tokens, space, type_scale};
 use soyeht_client::Command;
 use soyeht_protocol::{
     ProjectTrustChoice,
@@ -18,10 +18,7 @@ use soyeht_protocol::{
 /// other sheets of the window, and never more than the window less its margins.
 pub(crate) fn sheet_extent(window: (f32, f32)) -> (f32, f32) {
     let room = |side: f32| (side - 2.0 * desktop::PREFERENCES_INSET).max(0.0);
-    (
-        layout::NEW_TASK_SHEET_WIDTH.min(room(window.0)),
-        room(window.1),
-    )
+    (sheet_tokens::WIDTH.min(room(window.0)), room(window.1))
 }
 
 impl Workbench {
@@ -64,13 +61,13 @@ impl Workbench {
         let card = sheet::panel(palette, "trust-prompt", (width, height))
             .child(header)
             .child(
-                chrome_text(FontWeight::NORMAL, type_scale::CONTROL)
+                ui_text(FontWeight::NORMAL, type_scale::CONTROL)
                     .text_color(rgb(palette.secondary))
                     .child(PROJECT_TRUST_SUMMARY),
             )
             .child(buttons);
         Some(
-            sheet::centered_layer()
+            sheet::centered_layer(palette)
                 .id("trust-prompt-overlay")
                 .occlude()
                 .child(card)
@@ -132,7 +129,7 @@ mod tests {
     #[test]
     fn the_sheet_has_its_width_in_a_window_with_room() {
         let (width, height) = sheet_extent((1280.0, 800.0));
-        assert_eq!(width, layout::NEW_TASK_SHEET_WIDTH);
+        assert_eq!(width, sheet_tokens::WIDTH);
         assert_eq!(height, 800.0 - 2.0 * desktop::PREFERENCES_INSET);
     }
 
