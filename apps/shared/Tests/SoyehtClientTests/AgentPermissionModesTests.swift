@@ -68,5 +68,5 @@ private let claude: [(String, String, String?)] = [
       == "Plan")
   #expect(
     PermissionModeChoices.title(modes: nil, selection: nil, preferred: "acceptEdits")
-      == "Harness default")
+      == "Agent default")
 }
