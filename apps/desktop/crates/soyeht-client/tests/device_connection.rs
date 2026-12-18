@@ -161,6 +161,7 @@ fn run(welcome: Welcome) -> (Event, Vec<String>, State) {
     let (engine, inbox) = Engine::start_device(
         credential(address, &signer.verifying_key(), &device),
         "android-dev",
+        None,
     );
     let mut state = State::default();
     let outcome = first_outcome(&inbox, &mut state);

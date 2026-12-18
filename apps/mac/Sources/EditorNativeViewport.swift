@@ -483,21 +483,24 @@ struct EditorNativeViewport: NSViewRepresentable {
       return true
     }
 
-    func replayHistory(_ direction: EditorHistoryDirection) {
+    func replayHistory(_ direction: EditorHistoryDirection, zoomWhenNothingToRedo: Bool = false) {
       guard !replayingHistory else { return }
       replayingHistory = true
       let fileId = parent.view.file.fileId
       let before = parent.view.file.revision
       Task { @MainActor in
-        var applied = false
+        var applied: Bool?  // nil: the engine did not answer
         await report {
           applied = try await self.parent.client.replayEditorHistory(fileId, direction: direction)
             .applied
         }
-        if applied, parent.view.viewport?.file.revision == before {
+        if applied == true, parent.view.viewport?.file.revision == before {
           replayRendersAfterRevision = before
         } else {
           replayingHistory = false
+        }
+        if applied == false, zoomWhenNothingToRedo {
+          NotificationCenter.default.post(name: .zoomSoyehtPane, object: nil)
         }
       }
     }

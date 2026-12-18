@@ -59,6 +59,42 @@ impl Workbench {
         self.on_focused_pane(cx, |this, pane_id, cx| this.split_pane(pane_id, axis, cx));
     }
 
+    /// The zoom key: the focused pane alone on the stage, or all of them again (ADR 0184).
+    pub(super) fn zoom_focused(&mut self, cx: &mut Context<Self>) {
+        self.on_focused_pane(cx, |this, pane_id, cx| {
+            this.stage.zoom.toggle(Some(pane_id));
+            this.stage.zoom_workspace = this
+                .state
+                .selected_workspace()
+                .map(|workspace| workspace.workspace_id.clone());
+            this.stage.reveal = Some(pane_id.to_owned());
+            cx.notify();
+        });
+    }
+
+    /// Escape ends the zoom unless the keyboard needs it: a terminal, an editor, a document, a
+    /// page, or a field that holds the keyboard (the composer takes its own Escape and ends the
+    /// zoom when it has nothing to dismiss, `dismiss_composer`). Returns whether it did.
+    pub(super) fn escape_ends_zoom(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let focused = self.focused_pane_id();
+        let owned = self.keys_target(window, cx).is_some()
+            || focused.as_deref().is_some_and(|pane_id| {
+                self.is_document(pane_id)
+                    || self
+                        .state
+                        .pane(pane_id)
+                        .is_some_and(|pane| pane.mode == PaneMode::Web)
+            })
+            || window
+                .focused(cx)
+                .is_some_and(|handle| handle != self.focus);
+        let ended = self.stage.zoom.escape(owned);
+        if ended {
+            cx.notify();
+        }
+        ended
+    }
+
     pub(super) fn move_focus(&mut self, step: Move, window: &mut Window, cx: &mut Context<Self>) {
         if !self.pane_keys_enabled() {
             cx.propagate();
