@@ -3,9 +3,10 @@
 //! recipient, and a rim of `accent` round the recipient's card. Nothing here takes the focus or
 //! the pointer, and nothing animates, so there is no motion for Reduce Motion to remove.
 
+use super::sheet::overlay;
 use super::ui::row;
 use crate::theme::{Palette, desktop, pane_shell, space, type_scale};
-use gpui::{Div, FontWeight, ParentElement, SharedString, Styled, div, px, rgb};
+use gpui::{Div, FontWeight, ParentElement, SharedString, Styled, px, rgb};
 use soyeht_client::message_flow::{Direction, Flow};
 
 /// The chip of `flow`: the recipient's is the `accent` pill, so the eye lands there, and the
@@ -34,11 +35,7 @@ pub(super) fn message_chip(flow: Option<&Flow>, palette: &Palette) -> Option<Div
 
 /// The rim over the card of the pane that received a message. It lies over the card without a hit.
 pub(super) fn message_rim(palette: &Palette) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    overlay()
         .rounded(px(pane_shell::CORNER_RADIUS))
         .border(px(pane_shell::FLOW_RIM_WIDTH))
         .border_color(rgb(palette.accent))

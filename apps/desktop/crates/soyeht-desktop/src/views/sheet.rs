@@ -102,13 +102,14 @@ pub(super) fn button(
     role_button(palette, key, role)
 }
 
+/// A box laid over the whole of its parent.
+pub(super) fn overlay() -> Div {
+    div().absolute().top_0().left_0().size_full()
+}
+
 /// A layer over the whole window that dims it and centers what it holds.
 pub(super) fn centered_layer(palette: &Palette) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    overlay()
         .bg(neo::scrim(palette))
         .flex()
         .items_center()
