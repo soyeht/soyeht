@@ -104,7 +104,9 @@ public struct KeepAwakePresentation: Equatable, Sendable {
         isSelected: percent == floorPercent)
     }
     let usable = mode != .unavailable && mode != .unsupported
-    self.canChange = usable && pendingKeepAwake == nil
+    // A wish the computer cannot keep can still be turned off.
+    let canTurnOff = mode == .unsupported && status?.keepAwake == true
+    self.canChange = (usable || canTurnOff) && pendingKeepAwake == nil
     self.canChooseFloor = usable
   }
 
@@ -124,7 +126,8 @@ public struct KeepAwakePresentation: Equatable, Sendable {
     case .paused: return .paused
     case .unsupported: return .unsupported
     case .failed: return .failed
-    case .unknown: return .unavailable
+    // A state a later engine sends: connected, and the person may still change the switch.
+    case .unknown: return .off
     }
   }
 

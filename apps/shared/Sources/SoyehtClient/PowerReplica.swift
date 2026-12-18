@@ -31,12 +31,27 @@ public final class PowerReplica: ClientReplica {
   nonisolated static let defaultBatteryFloorPercent: Int =
     Setting.defaultValue(for: Setting.powerBatteryFloorPercent)?.int ?? 0
 
-  func load(status: PowerStatus, floor: JsonValue) {
+  /// How many `power.changed` events were applied. A reply to `power.status` that was asked for
+  /// before the latest of them is older than what the replica holds and is dropped.
+  private(set) var eventsApplied: UInt64 = 0
+
+  /// The status an event brought: the engine's newest word.
+  func apply(_ status: PowerStatus) {
+    eventsApplied &+= 1
     self.status = status
-    applyFloor(floor)
   }
 
-  func apply(_ status: PowerStatus) {
+  /// The reply to `power.status` asked for when `eventsApplied` was `askedAt`.
+  func applyReply(_ status: PowerStatus, askedAt: UInt64) {
+    guard eventsApplied == askedAt else { return }
+    self.status = status
+  }
+
+  /// `power.keepAwake` changed (a `settings.changed`, or the engine's answer to our own change):
+  /// the wish follows at once, and the state follows with the next `power.changed`.
+  func applyKeepAwake(_ value: JsonValue) {
+    guard case .bool(let wish) = value, var status else { return }
+    status.keepAwake = wish
     self.status = status
   }
 

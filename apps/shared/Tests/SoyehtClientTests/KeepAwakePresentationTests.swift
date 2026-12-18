@@ -78,13 +78,21 @@ private func presentation(
   #expect(shown.statusLine == ClientPolicy.keepAwakePausedBatteryOnly)
 }
 
-@Test func anUnsupportedComputerSaysSoAndOffersNothing() {
-  let shown = presentation(status(.unsupported))
+@Test func anUnsupportedComputerSaysSoAndOffersNothingToTurnOn() {
+  let shown = presentation(status(.unsupported, asked: false))
 
   #expect(shown.mode == .unsupported)
   #expect(!shown.isOn)
   #expect(shown.statusLine == ClientPolicy.keepAwakeUnsupported)
   #expect(!shown.canChange && !shown.canChooseFloor)
+}
+
+@Test func aWishAnUnsupportedComputerCannotKeepCanStillBeTurnedOff() {
+  let shown = presentation(status(.unsupported, asked: true))
+
+  #expect(shown.mode == .unsupported)
+  #expect(shown.isAsked && shown.canChange)
+  #expect(!shown.canChooseFloor)
 }
 
 @Test func aFailedLockSaysSoAndCanStillBeTurnedOff() {
@@ -121,8 +129,14 @@ private func presentation(
   #expect(presentation(status(.held), connected: false).mode == .unavailable)
   #expect(!presentation(nil).canChange && !presentation(nil).canChooseFloor)
   #expect(presentation(nil).statusLine == nil)
-  // A state a later engine sends is shown as nothing to ask, not as an error.
-  #expect(presentation(status(.unknown("later"))).mode == .unavailable)
+}
+
+@Test func aStateALaterEngineSendsIsConnectedAndTheSwitchStillWorks() {
+  let shown = presentation(status(.unknown("later")))
+
+  #expect(shown.mode == .off)
+  #expect(shown.statusLine == nil)
+  #expect(shown.canChange && shown.canChooseFloor)
 }
 
 @Test func theSwitchShowsTheWishWhileTheEngineHasNotAnswered() {

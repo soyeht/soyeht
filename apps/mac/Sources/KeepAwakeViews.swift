@@ -21,6 +21,7 @@ struct KeepAwakeButton: View {
     .help("\(shown.title). \(shown.summary)")
     .accessibilityLabel(shown.title)
     .accessibilityValue(shown.summary)
+    .accessibilityAddTraits(shown.isOn ? .isSelected : [])
     .accessibilityIdentifier("keep-awake")
     .popover(isPresented: $presented, arrowEdge: .bottom) {
       KeepAwakePanel(client: client)

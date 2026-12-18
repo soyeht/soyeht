@@ -150,3 +150,101 @@ private func held(asked: Bool = true) -> JsonValue {
   #expect(client.power.status == nil)
   #expect(client.power.pendingKeepAwake == nil)
 }
+
+private func event(_ status: JsonValue) -> JsonValue {
+  .object([
+    "jsonrpc": .string("2.0"), "method": .string(EventName.powerChanged.rawValue),
+    "params": status,
+  ])
+}
+
+private func statusValue(_ state: PowerState, asked: Bool) -> JsonValue {
+  .object([
+    "keepAwake": .bool(asked), "state": .string(state.rawValue), "lidCovered": .bool(false),
+  ])
+}
+
+@MainActor @Test func anEventAppliedWhileTheFloorIsReadSurvivesTheLoad() async throws {
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  client.requestStub = { method, params in
+    switch method {
+    case .powerStatus: return statusValue(.off, asked: false)
+    case .settingsGet:
+      try client.receive(message: event(statusValue(.held, asked: true)))
+      return .object(["key": params["key"], "value": .integer(30)])
+    default: throw ClientFailure.invalidFrame
+    }
+  }
+
+  await client.power.load(through: client)
+
+  #expect(client.power.status?.state == .held)
+  #expect(client.power.status?.keepAwake == true)
+  #expect(client.power.batteryFloorPercent == 30)
+}
+
+@MainActor @Test func anEventAppliedWhileTheStatusIsReadIsNotOverwrittenByTheOlderReply()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  client.requestStub = { method, params in
+    switch method {
+    case .powerStatus:
+      try client.receive(message: event(statusValue(.held, asked: true)))
+      return statusValue(.off, asked: false)
+    case .settingsGet: return .object(["key": params["key"], "value": .integer(20)])
+    default: throw ClientFailure.invalidFrame
+    }
+  }
+
+  await client.power.load(through: client)
+
+  #expect(client.power.status?.state == .held)
+}
+
+@MainActor @Test func theStatusIsAppliedAsSoonAsItIsReadEvenWhenTheFloorFails() async {
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  client.requestStub = { method, _ in
+    if method == .powerStatus { return statusValue(.paused, asked: true) }
+    throw ClientFailure.timeout
+  }
+
+  await client.power.load(through: client)
+
+  #expect(client.power.status?.state == .paused)
+}
+
+@MainActor @Test func aSettingsChangedForTheSwitchMovesTheWishAndKeepsTheState() {
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  client.power.apply(PowerStatus(keepAwake: false, state: .off, lidCovered: false))
+
+  client.applySettingsChanged(
+    SettingsChangedEvent(
+      eventId: "1", at: "2026-12-18T00:00:00Z", key: Setting.powerKeepAwake, value: .bool(true)))
+
+  #expect(client.power.status?.keepAwake == true)
+  #expect(client.power.status?.state == .off)
+}
+
+@MainActor @Test func aSuccessfulSetMovesTheWishWithoutWaitingForAnEvent() async {
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  client.power.apply(PowerStatus(keepAwake: false, state: .off, lidCovered: false))
+  client.requestStub = { _, params in .object(["key": params["key"], "value": params["value"]]) }
+
+  _ = await client.power.setKeepAwake(true, through: client)
+
+  #expect(client.power.status?.keepAwake == true)
+}
+
+@MainActor @Test func aConnectionThatWentAwayDuringASetIsNotShownAsARefusal() async {
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  client.requestStub = { _, _ in throw ClientFailure.disconnected }
+
+  let taken = await client.power.setKeepAwake(true, through: client)
+  let floorTaken = await client.power.setBatteryFloor(
+    Setting.powerBatteryFloorPercentChoices[0], through: client)
+
+  #expect(!taken && !floorTaken)
+  #expect(client.problem == nil)
+  #expect(client.power.pendingKeepAwake == nil)
+}
