@@ -24,8 +24,10 @@ pub(super) fn read(root: &Path) -> Source {
     };
     let mut mains_online = false;
     let mut battery: Option<(bool, Option<u8>)> = None;
-    for entry in entries.flatten() {
-        let folder = entry.path();
+    // In name order, so that the same battery decides each time.
+    let mut folders: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    folders.sort();
+    for folder in folders {
         match text(&folder, "type").as_deref() {
             Some("Mains") => {
                 mains_online |= text(&folder, "online").as_deref() == Some("1");
@@ -83,6 +85,33 @@ mod tests {
                 percent: Some(37)
             }
         );
+    }
+
+    #[test]
+    fn the_first_battery_by_name_decides_whatever_the_order_of_the_folders() {
+        let root = scratch_dir("supply-two");
+        // Made in the other order: the listing of a folder says nothing about its names.
+        supply(
+            &root,
+            "BAT1",
+            &[
+                ("type", "Battery"),
+                ("status", "Discharging"),
+                ("capacity", "80"),
+            ],
+        );
+        supply(
+            &root,
+            "BAT0",
+            &[
+                ("type", "Battery"),
+                ("status", "Discharging"),
+                ("capacity", "12"),
+            ],
+        );
+        for _ in 0..3 {
+            assert_eq!(read(&root).percent, Some(12));
+        }
     }
 
     #[test]
