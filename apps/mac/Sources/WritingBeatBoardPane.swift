@@ -275,14 +275,14 @@ private struct BeatEditorSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       Text(draft.beatId == nil ? "New idea" : "Edit idea")
-        .font(MacTheme.chrome(MacTheme.TypeScale.title, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       TextField("Idea title", text: $title)
-        .textFieldStyle(.plain).font(MacTheme.chrome(MacTheme.TypeScale.body, weight: .bold))
-        .padding(MacTheme.Space.x10).neoWell(radius: MacTheme.Radius.control)
+        .textFieldStyle(.plain).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+        .floatingField()
       TextEditor(text: $bodyText)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
-        .scrollContentBackground(.hidden).padding(MacTheme.Space.x8)
-        .frame(height: 112).neoWell(radius: MacTheme.Radius.control)
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
+        .scrollContentBackground(.hidden).floatingField(textArea: true)
+        .frame(height: 112)
       ViewThatFits(in: .horizontal) {
         HStack(spacing: MacTheme.Space.x10) {
           categoryPicker
@@ -293,15 +293,15 @@ private struct BeatEditorSheet: View {
           scenePicker
         }
       }
-      .font(MacTheme.chrome(MacTheme.TypeScale.control))
+      .font(MacTheme.ui(MacTheme.TypeScale.control))
       HStack {
-        Button("Cancel") { dismiss() }.buttonStyle(.paneSecondary)
+        Button("Cancel") { dismiss() }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Save idea") { save() }
-          .buttonStyle(.panePrimary).disabled(!valid || saving)
+          .buttonStyle(.floatingPrimary).disabled(!valid || saving)
       }
     }
-    .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor).background(MacTheme.canvas)
+    .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor)
   }
 
   private var categoryPicker: some View {
