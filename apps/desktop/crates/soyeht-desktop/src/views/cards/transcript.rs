@@ -143,12 +143,17 @@ impl Workbench {
     }
 
     /// A message with whether its thought is open and how many pages of its reply are drawn.
-    fn message_row<'a>(&self, pane_id: &'a str, message: &'a TranscriptMessage) -> MessageRow<'a> {
+    fn message_row<'a>(
+        &'a self,
+        pane_id: &'a str,
+        message: &'a TranscriptMessage,
+    ) -> MessageRow<'a> {
         MessageRow {
             pane_id,
             message,
             open: self.panes.thought_is_open(pane_id, &message.local_id),
             pages: self.panes.reply_pages(pane_id, &message.local_id),
+            root: self.pane_folder(pane_id),
         }
     }
 
