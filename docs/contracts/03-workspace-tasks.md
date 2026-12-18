@@ -36,9 +36,10 @@ from facts, accepts dragging, and never stays stuck when its executing pane dies
 
 ### Subitem (rule adopted by Caio)
 `{id: WS-5-T01, text, agent, instructions, state: open|done}`.
-The agent claiming a task creates subitems BEFORE executing and marks each
-one when finished. If the task has subitems, it enters “in review” only when
-all are done; without subitems, it enters directly.
+The agent claiming a task may add subitems where a step helps the person
+follow the work (the first prompt offers it; the engine never required it) and
+marks each one when finished. If the task has subitems, it enters “in review”
+only when all are done; without subitems, it enters directly.
 
 ### Comment
 `{author: you|agent|system, text, date}`. The agent reports progress through
@@ -117,12 +118,13 @@ an already owned task is refused with a reason.
   `waiting for your permission` > `no signal for X` > `CI failed, fixing` >
   `review requested changes` > `working · last commit X ago` >
   `available to claim` > `blocked: <reason>` > `completed`.
-- Agent comments = report. The first prompt requests: “create subitems
-  before starting; comment at each milestone; when the work is done and every
-  subitem is closed, call `task_request_review` and then `task_complete` (the
-  review closes only after both, and the task completes when the reviewer
-  agrees); if it comes back, address each line and request review again; if
-  blocked, state the type”.
+- Agent comments = report. The first prompt says that subitems are shown on the
+  task board (add them where they help, close each one you add before
+  requesting review), and requests: “comment at each milestone; when the work is
+  done, call `task_request_review` and then `task_complete` (the review closes
+  only after both, and the task completes when the reviewer agrees); if it
+  comes back, address each line and request review again; if blocked, state the
+  type”.
 - Typed blocking: `dependency` (waiting for another task; returns to
   `todo` automatically when the other closes), `missing_information`
   (waiting for you; enters the attention inbox), `external_error` (network,
@@ -197,9 +199,11 @@ Maximum rounds: PENDING Q1 (assumed 10, configurable, 0 = unlimited).
 ## 10. Workspace lead agent
 
 A pane with the “lead” role receives the full task toolset (create, dispatch,
-list, comment, unblock) and a role prompt: “coordinate, do not implement;
-create small, self-contained tasks with how to verify; never depend on another
-task's memory; dispatch only when no free pane is available to claim”.
+list, comment, unblock) and a role prompt that says when handing work to an
+executor pays (independent work, work that can run in parallel, work that needs
+a pane, a worktree and a session of its own) and when to do it itself, and what
+a task has to carry (the goal and why, how to verify it, what must not change),
+because its session starts with only the task text.
 It does not move tasks to `completed`; that belongs to the executor or you.
 
 ## 11. MCP tools (final names)

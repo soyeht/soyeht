@@ -11,7 +11,10 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_protocol::{AgentPaneRole, PaneRoleSetParams, PaneState, PromptOrigin, Role, method};
 
-const LEAD_PROMPT: &str = "Coordinate; do not implement. Create small, self-contained tasks with how to verify. Never depend on another task's memory. Dispatch only when no free pane is available to claim.";
+/// What a chief is told about leading a workspace: when handing work to an executor pays off and
+/// what a task has to carry. A chief made by `pane.role.set` gets it as a prompt; the avatar's pane
+/// (a chief from its first session, contract 19 section 6) gets it ahead of its persona.
+pub(crate) const LEAD_PROMPT: &str = "You lead this workspace. Do the work yourself when it is small or closely tied to what you already know. Create a task when the work is independent of yours, can run in parallel with it, or needs a pane, a worktree and a session of its own. A task runs in a new pane whose session starts with only the task text, so write what it needs: the goal and why, how to verify it, and what must not change. Each executor costs start-up time and its own tokens, and its work is reviewed before the task completes.";
 
 impl Core {
     pub(crate) fn pane_role_set(&mut self, connection: &str, raw: &Value) -> Result<Value> {
@@ -122,6 +125,16 @@ mod tests {
 
     fn set_clock(core: &mut Core, ms: i64) {
         core.clock = Arc::new(FixedClock(ms));
+    }
+
+    #[test]
+    fn the_lead_text_says_when_delegating_pays_and_forbids_nothing() {
+        for forbidden in ["do not implement", "Dispatch only"] {
+            assert!(!LEAD_PROMPT.contains(forbidden), "{forbidden}");
+        }
+        for said in ["independent", "in parallel", "yourself", "how to verify"] {
+            assert!(LEAD_PROMPT.contains(said), "{said}");
+        }
     }
 
     /// The two ways an agent's process is respawned after it was lost: the role changes

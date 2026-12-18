@@ -157,8 +157,8 @@ The channel follows the table, and nothing in it is a rule about behaviour (`age
 4. The persona is read from the workspace's binding each time it is delivered, so the text the person
    last saved is the one the next delivery carries.
 
-The text is the avatar's name (`You are <name>, the avatar agent of this project.`) followed by the
-person's own persona text. The sentences about how the avatar speaks are text the configuration screen
+The text is the avatar's name (`You are <name>, the avatar agent of this project.`), the lead text of a
+chief (contract 19 section 6, added after this was measured) and the person's own persona text. The sentences about how the avatar speaks are text the configuration screen
 offers the person, not something the engine adds.
 
 ## The probe
