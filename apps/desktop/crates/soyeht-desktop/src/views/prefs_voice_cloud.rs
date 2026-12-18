@@ -3,11 +3,12 @@
 //! real request and says only the kind of an error, and a form whose key field draws stars. A key is
 //! never shown again: a row says only whether one is saved.
 
-use super::cards::{Role, button};
-use super::preferences::pill_button;
+use super::cards::Role;
+use super::preferences::hairline_button;
 use super::prefs_skills::{WorkbenchAct, form_buttons, well_field, wells};
 use super::prefs_voice::{caption, card, heading, voice_group};
-use super::ui::{OwnPress, acting, chrome_text, column, id, row, switch};
+use super::sheet::role_button;
+use super::ui::{acting, column, id, row, switch, ui_text};
 use crate::cloud_form::{self, Act, CloudForm, KeyForm};
 use crate::cloud_providers::{Provider, Test};
 use crate::theme::{Palette, space, type_scale};
@@ -43,7 +44,7 @@ pub(super) fn cloud_group(
         cards.push(caption(&failure, palette.danger()).into_any_element());
     }
     if providers.is_empty() && wb.prefs.cloud.form.is_none() {
-        cards.push(caption(NONE_YET, palette.muted).into_any_element());
+        cards.push(caption(NONE_YET, palette.secondary).into_any_element());
     }
     cards.push(match wb.prefs.cloud.form.as_ref() {
         Some(form) => form_card(form, palette, cx),
@@ -55,7 +56,7 @@ pub(super) fn cloud_group(
 fn add_button(palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyElement {
     row()
         .child(
-            pill_button(palette, "add-cloud-provider".into(), None, "Add provider")
+            hairline_button(palette, "add-cloud-provider".into(), None, "Add provider")
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| cloud_form::begin(this, cx))),
         )
         .into_any_element()
@@ -70,8 +71,8 @@ fn action(
     (role, label): (Role, &str),
     act: fn(&mut Workbench, &str, &mut Context<Workbench>),
 ) -> AnyElement {
-    button(id(prefix, &provider.id), role, label.to_owned(), palette)
-        .own_press()
+    role_button(palette, id(prefix, &provider.id), role)
+        .child(label.to_owned())
         .on_click(acting::<ClickEvent>(cx, &provider.id, act))
         .into_any_element()
 }
@@ -166,8 +167,8 @@ fn provider_card(
                     &format!("{} through {}.", provider.offers, provider.host),
                     palette.secondary,
                 ))
-                .child(caption(&provider.disclosure, palette.muted))
-                .child(caption(key_note(provider), palette.muted))
+                .child(caption(&provider.disclosure, palette.secondary))
+                .child(caption(key_note(provider), palette.secondary))
                 .children(
                     provider
                         .problem
@@ -224,7 +225,7 @@ fn key_card(form: &KeyForm, palette: &'static Palette, cx: &mut Context<Workbenc
     column()
         .gap(px(space::X8))
         .child(well_field(form.key.clone(), "API key", palette, cx))
-        .child(caption(KEY_STAYS, palette.muted))
+        .child(caption(KEY_STAYS, palette.secondary))
         .child(form_end(
             form.failure.as_deref(),
             ("cancel-cloud-key", "save-cloud-key", "Save key"),
@@ -259,19 +260,22 @@ fn form_card(
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| cloud_form::toggle_key(this, cx)))
         .child(switch(form.requires_key, palette))
         .child(
-            chrome_text(FontWeight::NORMAL, type_scale::BODY)
+            ui_text(FontWeight::NORMAL, type_scale::BODY)
                 .child(SharedString::from("The server needs a key")),
         );
     card(palette, "cloud-form".into())
         .child(heading("Add provider".to_owned()))
         .children(wells)
-        .child(caption(ADDRESS_KEPT, palette.muted))
+        .child(caption(ADDRESS_KEPT, palette.secondary))
         .child(needs_key)
         .children(
             form.requires_key
                 .then(|| well_field(form.key.clone(), "API key", palette, cx)),
         )
-        .children(form.requires_key.then(|| caption(KEY_STAYS, palette.muted)))
+        .children(
+            form.requires_key
+                .then(|| caption(KEY_STAYS, palette.secondary)),
+        )
         .child(form_end(
             form.failure.as_deref(),
             ("cancel-cloud-provider", "add-cloud-submit", "Add provider"),
