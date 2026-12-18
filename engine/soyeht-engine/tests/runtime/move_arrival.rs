@@ -346,3 +346,150 @@ fn start_is_asked_again_after_it_started_and_answers_the_same_and_a_move_that_ha
     again["idempotencyKey"] = json!("start-five-again");
     assert_eq!(pair.to.call("move.start", again)["state"], "started");
 }
+
+/// The worktrees the moves made in the target's clone (their branches stay: the worktree program
+/// removes a worktree and not its branch).
+fn worktrees_of_moves(pair: &Pair) -> Vec<String> {
+    fs::read_dir(pair.clone.join(".test-worktrees"))
+        .map(|entries| {
+            entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn the_move(pair: &mut Pair, id: &str) -> Value {
+    pair.to.call("move.status", json!({"moveId":id}))["moves"][0].clone()
+}
+
+/// The worktree of a move that ended with changes in it is kept and the move says so; the person
+/// drops the changes, and the move's own row is what removes the worktree by name.
+fn kept_then_cleaned(pair: &mut Pair, id: &str, worktree: &Path) {
+    pair.to.wait_for_notification("move.updated", |params| {
+        params["moveId"] == id && params["reason"] == "worktree_kept"
+    });
+    assert!(worktree.join("a.txt").exists());
+    git(worktree, &["checkout", "--", "."]);
+    git(worktree, &["clean", "-fd"]);
+    let cleaned = pair.to.call(
+        "move.worktree.clean",
+        json!({"moveId":id,"idempotencyKey":format!("clean-{id}")}),
+    );
+    assert_eq!(cleaned["cleaned"], true, "{cleaned}");
+    assert!(!worktree.exists());
+}
+
+#[test]
+fn an_arrival_whose_workspace_was_closed_can_still_be_cancelled_and_cleaned_by_name() {
+    let mut pair = pair("closed-workspace");
+    pair.carry("arrive-six");
+    let arrived = pair.materialize("arrive-six", true);
+    let pane = arrived["paneId"].as_str().unwrap().to_owned();
+    let worktree = PathBuf::from(pair.to.pane(&pane)["cwd"].as_str().unwrap());
+    // Closing a workspace is the person's: the arrival is not a fence, so nothing refuses it, and
+    // the move's own row (not the workspace) says what to remove.
+    pair.app.call(
+        "workspace.close",
+        json!({"workspaceId":pair.workspace,"idempotencyKey":"close-six"}),
+    );
+    let cancelled = pair.to.call(
+        "move.cancel",
+        json!({"moveId":"arrive-six","idempotencyKey":"cancel-six"}),
+    );
+    assert_eq!(cancelled["state"], "cancelled");
+    kept_then_cleaned(&mut pair, "arrive-six", &worktree);
+}
+
+#[test]
+fn an_engine_that_stopped_while_the_work_was_written_removes_it_when_it_starts_again() {
+    let mut pair = pair("interrupted-arrival");
+    pair.carry("arrive-seven");
+    fs::write(pair.target.path.join("test-move-files-delay-ms"), "60000").unwrap();
+    let answer = pair.app.call(
+        "move.materialize",
+        json!({"moveId":"arrive-seven","idempotencyKey":"materialize-seven"}),
+    );
+    assert_eq!(answer["state"], "materializing");
+    // The commits, the branch and the worktree are made and recorded; the files wait.
+    wait_until("the last step of the arrival", || {
+        pair.target.path.join("test-move-files-reached").exists()
+    });
+    assert!(!worktrees_of_moves(&pair).is_empty());
+    fs::remove_file(pair.target.path.join("test-move-files-delay-ms")).unwrap();
+    pair.target.kill_engine();
+    pair.target.start();
+    let mut to = pair.target.subscribed_client();
+    wait_until("the interrupted arrival is cancelled", || {
+        let row = to.call("move.status", json!({"moveId":"arrive-seven"}))["moves"][0].clone();
+        row["state"] == "cancelled" && row["reason"] == "interrupted"
+    });
+    // The worktree had no changes yet, so it goes, found by the move's row.
+    wait_until("what the arrival made is removed", || {
+        worktrees_of_moves(&pair).is_empty()
+    });
+}
+
+#[test]
+fn an_arrival_that_cannot_be_stored_ends_the_move_and_leaves_no_pane_or_session() {
+    let mut pair = pair("unstorable-arrival");
+    pair.carry("arrive-eight");
+    fs::write(pair.target.path.join("test-fail-move-arrival"), "").unwrap();
+    let sessions = || -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(pair.target.path.join("sessions"))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    let before = sessions();
+    pair.app.call(
+        "move.materialize",
+        json!({"moveId":"arrive-eight","idempotencyKey":"materialize-eight"}),
+    );
+    let ended = updated(&mut pair.to, "arrive-eight", "cancelled");
+    assert_eq!(ended["reason"], "failed");
+    assert_eq!(sessions(), before, "no session folder of the pane is left");
+    assert!(the_move(&mut pair, "arrive-eight")["paneId"].is_null());
+    // The work was written in the worktree, so the cancel keeps it, and the row names it.
+    let worktree = pair.clone.join(".test-worktrees").join(
+        worktrees_of_moves(&pair)
+            .first()
+            .expect("the worktree is there"),
+    );
+    kept_then_cleaned(&mut pair, "arrive-eight", &worktree);
+}
+
+#[test]
+fn an_arrival_from_full_access_starts_below_full_access() {
+    let mut pair = pair("full-access-arrival");
+    let applied = pair.from.call(
+        "pane.config.set",
+        json!({"paneId":pair.pane,"configId":"mode","value":"allow_all","idempotencyKey":"full"}),
+    );
+    assert_eq!(applied["effective"], "allow_all");
+    pair.carry("arrive-nine");
+    let arrived = pair.materialize("arrive-nine", true);
+    let pane = arrived["paneId"].as_str().unwrap().to_owned();
+    pair.from.call(
+        "move.commit",
+        json!({"moveId":"arrive-nine","idempotencyKey":"commit-nine"}),
+    );
+    let seq = updated(&mut pair.from, "arrive-nine", "committed")["commitSeq"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    pair.to.call(
+        "move.start",
+        json!({"moveId":"arrive-nine","commitSeq":seq,"continue":false,"idempotencyKey":"start-nine"}),
+    );
+    updated(&mut pair.to, "arrive-nine", "started");
+    wait_until("the agent of the arrival", || {
+        pair.to.pane(&pane)["agent"]["sessionId"].is_string()
+    });
+    assert_ne!(super::current_mode(&mut pair.to, &pane), "allow_all");
+}

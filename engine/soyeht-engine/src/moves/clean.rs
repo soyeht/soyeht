@@ -16,10 +16,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
 use soyeht_store::moves::{self, MoveRow};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 /// A list, a process scan and a removal, plus a wait behind other users of `wt`.
 const CLEAN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -32,34 +29,16 @@ pub(super) struct Worktree {
     branch: String,
 }
 
-/// The worktree of a move that has made one: its repository (the workspace's folder), the folder
-/// its pane works in (the worktree, or a folder inside it) and its branch.
-pub(super) fn of(core: &Core, row: &MoveRow) -> Result<Option<Worktree>> {
-    let (Some(pane), Some(workspace), Some(branch)) = (
-        row.pane_id.as_deref(),
-        row.workspace_id.as_deref(),
-        row.branch.clone(),
-    ) else {
-        return Ok(None);
-    };
-    let Some(running) = core.panes.get(pane) else {
-        return Ok(None);
-    };
-    // The pane works in the worktree or in the subfolder of it the move named.
-    let mut root = PathBuf::from(&running.stored.pane.cwd);
-    let depth = row
-        .manifest
-        .as_ref()
-        .and_then(|manifest| manifest.subfolder.as_deref())
-        .map_or(0, |subfolder| Path::new(subfolder).components().count());
-    for _ in 0..depth {
-        root.pop();
-    }
-    Ok(Some(Worktree {
-        repository: PathBuf::from(model::workspace(&core.store, workspace)?.path),
-        root,
-        branch,
-    }))
+/// The worktree of a move that has made one, from what the move recorded when it made it: the
+/// repository it belongs to, the worktree and the branch. It does not depend on the pane or the
+/// workspace, which the person may have closed since: the move can always be cancelled, and the
+/// worktree it made always cleaned.
+pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
+    Some(Worktree {
+        repository: PathBuf::from(row.repository.as_deref()?),
+        root: PathBuf::from(row.worktree.as_deref()?),
+        branch: row.branch.clone()?,
+    })
 }
 
 /// Removes the worktree, off the lock.
@@ -83,7 +62,7 @@ pub(super) fn worktree_clean(core: &mut Core, connection: &str, params: &Value) 
         stage::Opened::Row(row) => row,
         stage::Opened::Repeated(result) => return Ok(Outcome::Reply(result)),
     };
-    let Some(worktree) = of(core, &row)? else {
+    let Some(worktree) = of(&row) else {
         return answer(
             core,
             connection,

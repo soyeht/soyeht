@@ -11,10 +11,11 @@ use crate::{
     agents::{mode_ceiling::ModeCeiling, state::State, transcript},
     core::Core,
     errors::{self, Result},
-    model,
+    model::{self, StoredPane},
     panes::persist_new_pane,
     ports::StorePort,
     project_trust::root_of,
+    screen::Screen,
     text_reduction,
 };
 use serde::Deserialize;
@@ -144,15 +145,35 @@ fn warnings(plan: &BranchPlan, trust_kept: bool) -> Vec<MoveWarning> {
 /// Makes the arrival pane and moves the row to `arrived`, in one change. `trust` is the answer
 /// the person gave for the worktree, already judged: the folder it came from is trusted and the
 /// request's role may decide it.
-pub(super) fn store(
+pub(super) fn store(core: &mut Core, row: MoveRow, landing: Landing, trust: bool) -> Result<()> {
+    let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
+    let create = create_params(&row, &manifest, &landing.cwd)?;
+    let (saved, agent, screen) = core.unstarted_agent_pane(&create)?;
+    let session = core.directory.join("sessions").join(&saved.pane.pane_id);
+    let stored = arrive(core, row, landing, trust, (saved, agent, screen));
+    if stored.is_err() {
+        // The pane was not stored, so nothing will ever close it: the folder its screen opened
+        // goes with the failure (the screen is closed by now, it was dropped with the error).
+        match std::fs::remove_dir_all(&session) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => soyeht_platform::log::failure("engine.move_session_not_removed", &error),
+        }
+    }
+    stored
+}
+
+/// The change that stores the arrival, with the pane [`Core::unstarted_agent_pane`] made.
+fn arrive(
     core: &mut Core,
     mut row: MoveRow,
     mut landing: Landing,
     trust: bool,
+    (mut saved, mut agent, screen): (StoredPane, State, Screen),
 ) -> Result<()> {
-    let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
-    let create = create_params(&row, &manifest, &landing.cwd)?;
-    let (mut saved, mut agent, screen) = core.unstarted_agent_pane(&create)?;
+    if core.hooks.fail_move_arrival() {
+        return Err(errors::invalid("The arrival could not be stored"));
+    }
     // Nothing the source says raises the mode above what a person gave here (section 6.3).
     agent.mode_ceiling = Some(ModeCeiling::below_full_access());
     let pane_id = saved.pane.pane_id.clone();
@@ -176,13 +197,25 @@ pub(super) fn store(
     saved.pane.state = PaneState::Idle;
     saved.pane.phrase = format!("Arrived from {}", row.peer.name);
     saved.pane.agent = Some(agent.public(core.now_ms()));
-    let workspace = errors::required(row.workspace_id.clone(), "The move has no workspace")?;
     let mut events = vec![model::pane_created(&saved.pane)?];
+    let roots = [root_of(&landing.worktree), root_of(&landing.cwd)];
     if trust {
-        events.push(model::pending(&ProjectTrustChangedDraft {
-            workspace_ids: vec![workspace],
-            trust: ProjectTrust::Trusted,
-        })?);
+        // The answer is about the worktree's folder: the clients hear of the workspaces that are
+        // open on it, which the arrival's own, on the repository, is not (contract 26, section 7.1).
+        let opened: Vec<String> = core
+            .store
+            .workspaces()
+            .map_err(errors::storage)?
+            .into_iter()
+            .filter(|other| roots.contains(&root_of(&other.path)))
+            .map(|other| other.workspace_id)
+            .collect();
+        if !opened.is_empty() {
+            events.push(model::pending(&ProjectTrustChangedDraft {
+                workspace_ids: opened,
+                trust: ProjectTrust::Trusted,
+            })?);
+        }
     }
     events.push(status::updated_with(
         &row,
@@ -190,7 +223,6 @@ pub(super) fn store(
         Some(warnings(&landing.plan, trust)),
     )?);
     let (stored, kept) = (saved.clone(), agent.clone());
-    let roots = [root_of(&landing.worktree), root_of(&landing.cwd)];
     let mutation = StorePort::mutate(
         &mut core.store,
         "engine-move",

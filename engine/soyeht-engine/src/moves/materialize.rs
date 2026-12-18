@@ -2,9 +2,14 @@
 //! arrival pane (contract 26, sections 5.2, 5.3, 7.1 and 8.2).
 //!
 //! The request answers `materializing` at once. The git work runs off the Core lock, through
-//! `soyeht_vcs::carry` and `WorktreePort`, and ends the move under the lock: `arrived` with the
-//! pane, or `cancelled` with the reason the work was refused for. A refused arrival leaves no
-//! worktree behind. The carrier sends nothing more to this move until it hears `arrived`.
+//! `soyeht_vcs::carry` and `WorktreePort`, in three steps (the commits and the branch, the
+//! worktree, the files written in it), and ends the move under the lock: `arrived` with the pane,
+//! or `cancelled` with the reason the work was refused for. Each step that makes something
+//! records it on the move's row under the lock before the next one starts (the branch after the
+//! first, the worktree after the second), so that a cancel, a refusal of the last step, a failure
+//! to store the arrival and the recovery of an engine that stopped all remove what was made
+//! through the same row (`clean::after_cancel`), whatever became of the pane or the workspace.
+//! The carrier sends nothing more to this move until it hears `arrived`.
 
 use super::{
     arrival::{self, Document, Landing},
@@ -14,25 +19,28 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
-    model, project_trust,
-    tasks::worktree::WorktreePort,
+    model,
+    offload::SharedPort,
+    project_trust,
+    tasks::worktree::{PreparedWorktree, WorktreePort},
 };
 use serde_json::Value;
-use soyeht_platform::fs::{WriteMode, write_atomic};
+use soyeht_platform::fs::set_private_file;
 use soyeht_protocol::{
     MoveArtifactKind, MoveManifest, MoveMaterializeParams, MoveRefusal, MoveState, MoveStateResult,
     ProjectTrust, method,
 };
 use soyeht_store::moves::{self, MoveRow};
-use soyeht_vcs::carry;
+use soyeht_vcs::carry::{self, BranchPlan};
 use std::{
     fs::File,
-    io::{BufReader, Read as _},
+    io::{self, Read as _},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-fn work_key(move_id: &str) -> String {
-    format!("move-materialize:{move_id}")
+fn work_key(move_id: &str, step: &str) -> String {
+    format!("move-materialize:{move_id}:{step}")
 }
 
 fn answer(state: MoveState) -> Result<Outcome> {
@@ -81,6 +89,7 @@ pub(super) fn materialize(core: &mut Core, connection: &str, params: &Value) -> 
     let trust =
         request.trust_worktree == Some(true) && core.authorize_project_trust(connection).is_ok();
     row.state = MoveState::Materializing;
+    row.repository = Some(workspace.path.clone());
     row.updated_unix = core.now_unix();
     let result = model::to_value(&MoveStateResult {
         state: MoveState::Materializing,
@@ -103,42 +112,133 @@ struct Job {
     move_id: String,
     manifest: MoveManifest,
     repository: PathBuf,
-    worktrees: crate::offload::SharedPort<dyn WorktreePort>,
+    worktrees: SharedPort<dyn WorktreePort>,
+}
+
+/// What the first step leaves for the next ones: the carried work, the branch the arrival is on
+/// and the conversation.
+struct Planned {
+    received: carry::Received,
+    plan: BranchPlan,
+    document: Document,
 }
 
 fn begin(core: &mut Core, row: &MoveRow, repository: PathBuf, trust: bool) -> Result<()> {
-    let job = Job {
+    let job = Arc::new(Job {
         data: core.directory.clone(),
         move_id: row.move_id.clone(),
         manifest: errors::required(row.manifest.clone(), "The move has no manifest")?,
         repository,
         worktrees: core.worktrees.clone(),
-    };
+    });
     let id = row.move_id.clone();
+    let step = Arc::clone(&job);
     core.spawn_background(
-        work_key(&id),
-        move || land(&job),
-        move |core, landed| finish(core, &id, landed, trust),
+        work_key(&id, "commits"),
+        move || plan(&step),
+        move |core, planned| {
+            let Some(mut row) = materializing(core, &id)? else {
+                return Ok(());
+            };
+            let planned = match planned {
+                Ok(planned) => planned,
+                Err(error) => return fail(core, row, &error),
+            };
+            // The branch the arrival is on is the plan's from here on, and is what a cancel
+            // removes together with the worktree.
+            row.branch = Some(planned.plan.name.clone());
+            record(core, &mut row)?;
+            prepare(core, job, row, planned, trust)
+        },
     )
 }
 
-/// Ends the work under the lock: the arrival, or the end of the move with its reason.
-fn finish(core: &mut Core, move_id: &str, landed: Result<Landing>, trust: bool) -> Result<()> {
-    let row = moves::get(&core.store, move_id)
+/// The second step: the worktree.
+fn prepare(
+    core: &mut Core,
+    job: Arc<Job>,
+    row: MoveRow,
+    planned: Planned,
+    trust: bool,
+) -> Result<()> {
+    let id = row.move_id.clone();
+    let (step, name) = (Arc::clone(&job), planned.plan.name.clone());
+    core.spawn_background(
+        work_key(&id, "worktree"),
+        move || {
+            step.worktrees
+                .with(|port| port.prepare(&step.repository, &name))
+        },
+        move |core, prepared| {
+            let Some(mut row) = materializing(core, &id)? else {
+                return Ok(());
+            };
+            let prepared = match prepared {
+                Ok(prepared) => prepared,
+                Err(error) => return fail(core, row, &error),
+            };
+            row.worktree = Some(prepared.path.clone());
+            record(core, &mut row)?;
+            write(core, job, planned, prepared, trust)
+        },
+    )
+}
+
+/// The third step: the files of the work written in the worktree.
+fn write(
+    core: &mut Core,
+    job: Arc<Job>,
+    planned: Planned,
+    prepared: PreparedWorktree,
+    trust: bool,
+) -> Result<()> {
+    let id = job.move_id.clone();
+    let subfolder = job.manifest.subfolder.clone();
+    let delay = core.hooks.move_files_delay();
+    core.spawn_background(
+        work_key(&id, "files"),
+        move || {
+            std::thread::sleep(delay);
+            carry::apply(Path::new(&prepared.path), &rules(), &planned.received)
+                .map_err(refusal)?;
+            Ok(Landing {
+                cwd: cwd_of(&prepared.path, subfolder.as_deref()),
+                worktree: prepared.path,
+                plan: planned.plan,
+                document: planned.document,
+            })
+        },
+        move |core, landed| {
+            let Some(row) = materializing(core, &id)? else {
+                return Ok(());
+            };
+            match landed.and_then(|landing| arrival::store(core, row.clone(), landing, trust)) {
+                Ok(()) => Ok(()),
+                Err(error) => fail(core, row, &error),
+            }
+        },
+    )
+}
+
+/// The row of a move that is still materializing. A move that is not was ended meanwhile, and
+/// that end removed what the steps had recorded (the engine runs one step of a move at a time,
+/// and only the recovery of a stopped engine or the cancel of a finished one ends it).
+fn materializing(core: &Core, move_id: &str) -> Result<Option<MoveRow>> {
+    Ok(moves::get(&core.store, move_id)
         .map_err(errors::storage)?
-        .filter(|row| row.state == MoveState::Materializing);
-    let Some(row) = row else {
-        // Cancelled while it ran: what the work made is the business of the cancel, which
-        // could not know it, so the worktree is left to `move.worktree.clean`.
-        return Ok(());
-    };
-    match landed.and_then(|landing| arrival::store(core, row.clone(), landing, trust)) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            soyeht_platform::log::failure("engine.move_materialize_failed", &error);
-            stage::cancel_row(core, row, &reason_of(&error), None).map(drop)
-        }
-    }
+        .filter(|row| row.state == MoveState::Materializing))
+}
+
+/// Keeps what a step recorded on the row.
+fn record(core: &mut Core, row: &mut MoveRow) -> Result<()> {
+    row.updated_unix = core.now_unix();
+    stage::save_engine_row(core, row, serde_json::json!({}), Vec::new())
+}
+
+/// Ends the move with the reason `error` gives. What the steps made is removed from the row.
+fn fail(core: &mut Core, row: MoveRow, error: &errors::Error) -> Result<()> {
+    soyeht_platform::log::failure("engine.move_materialize_failed", error);
+    stage::cancel_row(core, row, &reason_of(error), None).map(drop)
 }
 
 /// The reason a step that failed gives the move: the refusal's own, or `failed`.
@@ -174,22 +274,20 @@ fn refusal(error: carry::Error) -> errors::Error {
     }
 }
 
-/// Puts the parts of `kind` together, in order, into the file `into`.
+/// Puts the parts of `kind` together, in order, into the file `into`, one part at a time.
 fn join(folder: &Path, kind: &MoveArtifactKind, parts: u32, into: &Path) -> Result<()> {
-    let mut whole = Vec::new();
+    let mut whole = File::create(into).map_err(errors::io)?;
+    set_private_file(into).map_err(errors::io)?;
     for index in 0..parts {
-        let part = folder.join(format!("{}.{index}.part", errors::wire_name(kind)));
-        let file = File::open(part).map_err(errors::io)?;
-        BufReader::new(file)
-            .read_to_end(&mut whole)
-            .map_err(errors::io)?;
+        let mut part = File::open(stage::part_path(folder, kind, index)).map_err(errors::io)?;
+        io::copy(&mut part, &mut whole).map_err(errors::io)?;
     }
-    write_atomic(into, &whole, WriteMode::OwnerOnly).map_err(errors::io)
+    whole.sync_all().map_err(errors::io)
 }
 
-/// The work off the lock: the commits, the branch, the worktree and what is written in it, and
-/// the conversation read from its parts.
-fn land(job: &Job) -> Result<Landing> {
+/// The first step off the lock: the commits, the check of the paths, the conversation and the
+/// branch.
+fn plan(job: &Job) -> Result<Planned> {
     let folder = artifacts::directory(&job.data, &job.move_id);
     let rules = rules();
     let manifest = &job.manifest;
@@ -197,7 +295,7 @@ fn land(job: &Job) -> Result<Landing> {
         .artifacts
         .iter()
         .find(|artifact| artifact.kind == MoveArtifactKind::Git);
-    let bundle = folder.join("git.bundle");
+    let bundle = folder.join(artifacts::GIT_FILE);
     let bundle = match git {
         Some(artifact) => {
             join(&folder, &artifact.kind, artifact.parts, &bundle)?;
@@ -228,23 +326,8 @@ fn land(job: &Job) -> Result<Landing> {
     let plan = carry::plan_branch(&job.repository, &rules, &received).map_err(refusal)?;
     plan.create(&job.repository, &rules, &received)
         .map_err(refusal)?;
-    let prepared = job
-        .worktrees
-        .with(|port| port.prepare(&job.repository, &plan.name))?;
-    if let Err(error) = carry::apply(Path::new(&prepared.path), &rules, &received).map_err(refusal)
-    {
-        let cleaned = job
-            .worktrees
-            .with(|port| port.clean(&job.repository, Path::new(&prepared.path), &prepared.branch));
-        if let Err(failure) = cleaned {
-            soyeht_platform::log::failure("engine.move_worktree_not_cleaned", &failure);
-        }
-        return Err(error);
-    }
-    let cwd = cwd_of(&prepared.path, manifest.subfolder.as_deref());
-    Ok(Landing {
-        worktree: prepared.path,
-        cwd,
+    Ok(Planned {
+        received,
         plan,
         document,
     })
@@ -273,7 +356,7 @@ fn document(folder: &Path, manifest: &MoveManifest) -> Result<Document> {
         .ok_or_else(|| errors::invalid("The move has no transcript"))?;
     let mut bytes = Vec::new();
     for index in 0..artifact.parts {
-        let part = folder.join(format!("transcript.{index}.part"));
+        let part = stage::part_path(folder, &artifact.kind, index);
         let mut file = File::open(part).map_err(errors::io)?;
         file.read_to_end(&mut bytes).map_err(errors::io)?;
     }
@@ -289,7 +372,10 @@ pub(super) fn reconcile(core: &mut Core) -> Result<()> {
             continue;
         }
         if row.state == MoveState::Materializing {
-            stage::cancel_row(core, row, "interrupted", None)?;
+            // What the steps recorded before the engine stopped is removed with the move.
+            if let Err(error) = stage::cancel_row(core, row, "interrupted", None) {
+                soyeht_platform::log::failure("engine.move_reconcile_failed", &error);
+            }
         }
     }
     Ok(())

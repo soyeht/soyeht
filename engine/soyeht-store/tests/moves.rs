@@ -20,6 +20,8 @@ fn row(move_id: &str, pane: &str, state: MoveState) -> moves::MoveRow {
         },
         reason: None,
         branch: Some("main".into()),
+        repository: None,
+        worktree: None,
         head: Some("a".repeat(40)),
         manifest: None,
         commit_seq: None,

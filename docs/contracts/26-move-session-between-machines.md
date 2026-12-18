@@ -379,8 +379,9 @@ agent will be run in them. This is the one place where an answer is carried to a
 (contract 18, section 1 points here), and it is **a parameter, not a side effect**:
 `move.materialize` takes `trustWorktree`, which the sheet sets only after it said "This copy will be
 trusted on {machine}, like the folder it comes from". The engine records the answer for the
-worktree as the person's decision, with `project.trust_changed` as for `project.trust.set`, only
-when `trustWorktree` is true, the repository folder is `trusted`, and the role of the request may
+worktree as the person's decision, with `project.trust_changed` as for `project.trust.set` (it names
+the workspaces that are open on the worktree's folder, which the arrival's own, on the repository,
+is not, and no event is sent when none is), only when `trustWorktree` is true, the repository folder is `trusted`, and the role of the request may
 decide trust (`human_device`, or `human_local` where the system can tell the person from another
 program, contract 18, section 2). Otherwise it ignores the parameter. On a Mac reached by `ssh` the
 carrier is not that role: the worktree is left `undecided` like any new folder, the arrival says
@@ -646,8 +647,13 @@ refused before anything is held (`invalid_params`, or `unsafe_path` for a path).
 the branch made, the worktree through `WorktreePort`, the work written into it) runs off the Core
 lock; the event `arrived` carries the `paneId`, the `workspaceId`, the `branch` and the `warnings`,
 or the move is `cancelled` with the reason the refusal gave (`unsafe_path`, `base_missing`,
-`too_large`, or `failed`), and a worktree the work made is removed. A target that stopped while
-it was materializing cancels the move with the reason `interrupted`. The arrival is a pane that
+`too_large`, or `failed`), and what the work made is removed. Each step records what it made on the
+move's row when it made it (the repository's folder, the branch the arrival is on, the worktree), and
+every removal reads the row and nothing else: the cancel of the person, the failure of a step, the
+failure to store the arrival and the recovery of a target that stopped all remove the same things
+whatever became of the pane or the workspace. Closing the arrival's workspace or pane is the
+person's and is not refused, and the move can still be cancelled afterwards. A target that stopped
+while it was materializing cancels the move with the reason `interrupted`. The arrival is a pane that
 nothing runs in: its `Pane.move` is `arrived`, its prompts, input, configuration and agent messages
 are refused with "This session is arriving from {machine}", its conversation is the imported
 transcript followed by a note that it moved here, and the prompts that were queued on the source are

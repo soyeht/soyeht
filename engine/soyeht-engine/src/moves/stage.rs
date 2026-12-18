@@ -30,7 +30,7 @@ pub(super) struct Held {
     pub(super) missing: Vec<MoveMissing>,
 }
 
-fn part_path(folder: &Path, kind: &MoveArtifactKind, index: u32) -> PathBuf {
+pub(super) fn part_path(folder: &Path, kind: &MoveArtifactKind, index: u32) -> PathBuf {
     folder.join(format!("{}.{index}.part", errors::wire_name(kind)))
 }
 
@@ -194,11 +194,7 @@ pub(super) fn cancel_row(
     reason: &str,
     user: Option<(&str, &str, &serde_json::Value)>,
 ) -> Result<serde_json::Value> {
-    let worktree = if row.pane_id.is_some() {
-        super::clean::of(core, &row)?
-    } else {
-        None
-    };
+    let worktree = super::clean::of(&row);
     let arrival = row.pane_id.clone().filter(|pane| {
         core.panes
             .get(pane)
@@ -273,7 +269,10 @@ pub(super) fn expire(core: &mut Core) -> Result<()> {
             _ => continue,
         };
         if now.saturating_sub(row.updated_unix) >= i64::try_from(wait).unwrap_or(i64::MAX) {
-            cancel_row(core, row, "expired", None)?;
+            // One move that cannot end must not keep the others from ending.
+            if let Err(error) = cancel_row(core, row, "expired", None) {
+                soyeht_platform::log::failure("engine.move_expire_failed", &error);
+            }
         }
     }
     Ok(())

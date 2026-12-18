@@ -112,6 +112,8 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
         },
         reason: None,
         branch: None,
+        repository: None,
+        worktree: None,
         head: None,
         manifest: None,
         commit_seq: None,
