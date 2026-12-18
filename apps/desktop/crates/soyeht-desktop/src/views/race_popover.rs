@@ -32,7 +32,7 @@ pub(super) fn popover(
             let picked = chosen.contains(&harness.id);
             let full = !picked && chosen.len() >= race::most_harnesses();
             let harness_id = harness.id.clone();
-            let row = menus::item(
+            let row = menus::choice(
                 palette,
                 &format!("race-{}", harness.id),
                 harness.name.clone(),
