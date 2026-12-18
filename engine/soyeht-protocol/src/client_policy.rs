@@ -222,11 +222,16 @@ pub const MOVE_RECORD: &str = "Moved to {machine}, {time}";
 pub const MOVE_OPEN_THERE: &str = "Open there";
 pub const MOVE_BRING_BACK: &str = "Bring it back";
 pub const MOVE_ARRIVED: &str = "Moved here from {machine}, {time}";
+pub const MOVE_ARRIVED_NO_TIME: &str = "Moved here from {machine}";
+pub const MOVE_AGO_NOW: &str = "just now";
+pub const MOVE_AGO: &str = "{duration} ago";
 pub const MOVE_UNFINISHED: &str = "A move to {machine} didn't finish.";
 pub const MOVE_FINISH: &str = "Finish";
 pub const MOVE_CANCEL_MOVE: &str = "Cancel the move";
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 pub const MOVE_NOTHING_LOST: &str = "Nothing was lost: the session is still here.";
+pub const MOVE_FORCED: &str =
+    "The session was released here. If {machine} had started it, it is still running there.";
 pub const MOVE_DIFFERENT_ORIGIN: &str = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.";
 pub const MOVE_SAME_PROJECT: &str = "This is the same project";
 pub const MOVE_FACTS: &str = "{changed} changed files, {new} new files, {size}";

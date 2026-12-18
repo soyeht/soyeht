@@ -2,25 +2,26 @@
 //! their `{...}` filled by one function, which `contracts/vectors/move.json` tests, so the Mac, the
 //! Windows and Linux app and the phone say the same sentence.
 
-use crate::attachments::file_size;
+use crate::{attachments::file_size, usage::duration_text};
 use soyeht_protocol::{
     MoveFinding, MovePhase, MoveRefusal, MoveSummary, MoveWarning, MoveWarningKind,
     client_policy::{
-        MOVE_ARRIVED, MOVE_DONE, MOVE_FACTS, MOVE_MEMORY_NATIVE, MOVE_MEMORY_PACKAGE,
-        MOVE_PROGRESS_PACKING, MOVE_PROGRESS_SENDING, MOVE_PROGRESS_STARTING,
-        MOVE_PROGRESS_STOPPING, MOVE_PROGRESS_UNPACKING, MOVE_RECORD, MOVE_REFUSAL_ALREADY_MOVED,
-        MOVE_REFUSAL_ALREADY_MOVING, MOVE_REFUSAL_BASE_MISSING, MOVE_REFUSAL_CHANGED_SINCE_PREPARE,
-        MOVE_REFUSAL_CONFLICTS, MOVE_REFUSAL_DETACHED_HEAD, MOVE_REFUSAL_ENGINE_TOO_OLD,
-        MOVE_REFUSAL_FOLDER_NOT_TRUSTED, MOVE_REFUSAL_GIT_BUSY, MOVE_REFUSAL_HARNESS_NEEDS_LOGIN,
-        MOVE_REFUSAL_HARNESS_NOT_INSTALLED, MOVE_REFUSAL_HAS_HELPERS, MOVE_REFUSAL_LEASE_RUNNING,
-        MOVE_REFUSAL_LFS_UNPUSHED, MOVE_REFUSAL_NESTED_REPOSITORY, MOVE_REFUSAL_NO_COMMITS,
-        MOVE_REFUSAL_NO_ORIGIN, MOVE_REFUSAL_NO_REPOSITORY, MOVE_REFUSAL_NO_SPACE,
-        MOVE_REFUSAL_NOT_AN_AGENT_PANE, MOVE_REFUSAL_OTHER, MOVE_REFUSAL_OWNS_TASK,
-        MOVE_REFUSAL_REPOSITORY_NOT_FOUND, MOVE_REFUSAL_SUBMODULE_UNPUSHED, MOVE_REFUSAL_TOO_LARGE,
-        MOVE_REFUSAL_TOO_MANY_MOVES, MOVE_REFUSAL_TURN_RUNNING, MOVE_REFUSAL_UNSAFE_PATH,
-        MOVE_STAYS_IGNORED, MOVE_STAYS_LARGE, MOVE_STAYS_SECRET, MOVE_UNFINISHED,
-        MOVE_WARNING_BRANCH_IN_USE, MOVE_WARNING_EFFORT_NOT_OFFERED, MOVE_WARNING_FOLDER_SHARED,
-        MOVE_WARNING_LFS_POINTERS, MOVE_WARNING_MODE_NOT_CARRIED, MOVE_WARNING_MODEL_NOT_OFFERED,
+        MOVE_AGO, MOVE_AGO_NOW, MOVE_ARRIVED, MOVE_ARRIVED_NO_TIME, MOVE_DONE, MOVE_FACTS,
+        MOVE_MEMORY_NATIVE, MOVE_MEMORY_PACKAGE, MOVE_PROGRESS_PACKING, MOVE_PROGRESS_SENDING,
+        MOVE_PROGRESS_STARTING, MOVE_PROGRESS_STOPPING, MOVE_PROGRESS_UNPACKING, MOVE_RECORD,
+        MOVE_REFUSAL_ALREADY_MOVED, MOVE_REFUSAL_ALREADY_MOVING, MOVE_REFUSAL_BASE_MISSING,
+        MOVE_REFUSAL_CHANGED_SINCE_PREPARE, MOVE_REFUSAL_CONFLICTS, MOVE_REFUSAL_DETACHED_HEAD,
+        MOVE_REFUSAL_ENGINE_TOO_OLD, MOVE_REFUSAL_FOLDER_NOT_TRUSTED, MOVE_REFUSAL_GIT_BUSY,
+        MOVE_REFUSAL_HARNESS_NEEDS_LOGIN, MOVE_REFUSAL_HARNESS_NOT_INSTALLED,
+        MOVE_REFUSAL_HAS_HELPERS, MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_LFS_UNPUSHED,
+        MOVE_REFUSAL_NESTED_REPOSITORY, MOVE_REFUSAL_NO_COMMITS, MOVE_REFUSAL_NO_ORIGIN,
+        MOVE_REFUSAL_NO_REPOSITORY, MOVE_REFUSAL_NO_SPACE, MOVE_REFUSAL_NOT_AN_AGENT_PANE,
+        MOVE_REFUSAL_OTHER, MOVE_REFUSAL_OWNS_TASK, MOVE_REFUSAL_REPOSITORY_NOT_FOUND,
+        MOVE_REFUSAL_SUBMODULE_UNPUSHED, MOVE_REFUSAL_TOO_LARGE, MOVE_REFUSAL_TOO_MANY_MOVES,
+        MOVE_REFUSAL_TURN_RUNNING, MOVE_REFUSAL_UNSAFE_PATH, MOVE_STAYS_IGNORED, MOVE_STAYS_LARGE,
+        MOVE_STAYS_SECRET, MOVE_UNFINISHED, MOVE_WARNING_BRANCH_IN_USE,
+        MOVE_WARNING_EFFORT_NOT_OFFERED, MOVE_WARNING_FOLDER_SHARED, MOVE_WARNING_LFS_POINTERS,
+        MOVE_WARNING_MODE_NOT_CARRIED, MOVE_WARNING_MODEL_NOT_OFFERED,
         MOVE_WARNING_WORKTREE_UNTRUSTED,
     },
 };
@@ -226,10 +227,7 @@ pub fn record(machine: &str, time: Option<&str>) -> String {
 pub fn arrived(machine: &str, time: Option<&str>) -> String {
     match time {
         Some(time) => fill(MOVE_ARRIVED, &[("machine", machine), ("time", time)]),
-        None => fill(
-            &MOVE_ARRIVED.replace(", {time}", ""),
-            &[("machine", machine)],
-        ),
+        None => fill(MOVE_ARRIVED_NO_TIME, &[("machine", machine)]),
     }
 }
 
@@ -238,16 +236,14 @@ pub fn unfinished(machine: &str) -> String {
     fill(MOVE_UNFINISHED, &[("machine", machine)])
 }
 
-/// How long before `now` something happened, as the record says it: "just now", "5 min ago",
-/// "3 h ago", "2 d ago". Both are seconds since the epoch.
+/// How long before `now` something happened, as the record says it: "just now", "5m ago",
+/// "1h 30m ago", "2d 1h ago" (the span is the usage detail's). Both are seconds since the epoch.
 pub fn ago(at: f64, now: f64) -> String {
     let seconds = (now - at).max(0.0);
-    match seconds {
-        s if s < 60.0 => "just now".to_owned(),
-        s if s < 3_600.0 => format!("{} min ago", (s / 60.0).floor()),
-        s if s < 86_400.0 => format!("{} h ago", (s / 3_600.0).floor()),
-        s => format!("{} d ago", (s / 86_400.0).floor()),
+    if seconds < 60.0 {
+        return MOVE_AGO_NOW.to_owned();
     }
+    fill(MOVE_AGO, &[("duration", &duration_text(seconds as u64))])
 }
 
 #[cfg(test)]

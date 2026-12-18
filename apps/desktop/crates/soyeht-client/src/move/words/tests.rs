@@ -82,8 +82,8 @@ fn a_phase_has_its_words() {
 #[test]
 fn the_record_and_the_arrival_say_where_and_when() {
     assert_eq!(
-        record("Linux box", Some("5 min ago")),
-        "Moved to Linux box, 5 min ago"
+        record("Linux box", Some("5m ago")),
+        "Moved to Linux box, 5m ago"
     );
     assert_eq!(record("Linux box", None), "Moved to Linux box.");
     assert_eq!(
@@ -100,8 +100,8 @@ fn the_record_and_the_arrival_say_where_and_when() {
 #[test]
 fn a_time_is_said_in_the_largest_unit_that_fits() {
     assert_eq!(ago(100.0, 130.0), "just now");
-    assert_eq!(ago(0.0, 300.0), "5 min ago");
-    assert_eq!(ago(0.0, 7_300.0), "2 h ago");
-    assert_eq!(ago(0.0, 200_000.0), "2 d ago");
+    assert_eq!(ago(0.0, 300.0), "5m ago");
+    assert_eq!(ago(0.0, 7_200.0), "2h ago");
+    assert_eq!(ago(0.0, 200_000.0), "2d 7h ago");
     assert_eq!(ago(500.0, 100.0), "just now");
 }

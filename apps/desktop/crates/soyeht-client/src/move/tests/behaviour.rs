@@ -136,7 +136,6 @@ fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() 
     assert_eq!(
         phases,
         [
-            MovePhase::Stopping,
             MovePhase::Packing,
             MovePhase::Sending,
             MovePhase::Unpacking,

@@ -82,6 +82,7 @@ impl Call<'_, '_> {
     /// Steps 3 to 8 of section 10.1 for a new move.
     pub(super) fn begin(&self, choice: &Choice) -> Outcome {
         let run = Run::new(self.time.new_id(), self.time.new_id(), choice);
+        (self.report)(Report::Move(run.move_id.clone()));
         self.advance(run, Step::Prepare)
     }
 
@@ -103,7 +104,10 @@ impl Call<'_, '_> {
     }
 
     fn prepare(&self, run: &mut Run) -> Next {
-        (self.report)(Report::Phase(MovePhase::Stopping));
+        // The agent is stopped only when the person asked for the turn to be stopped.
+        if run.choice.stop_turn {
+            (self.report)(Report::Phase(MovePhase::Stopping));
+        }
         let request = Request::MovePrepare(MovePrepareParams {
             pane_id: run.choice.pane_id.clone(),
             move_id: run.move_id.clone(),

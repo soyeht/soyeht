@@ -140,6 +140,15 @@ fn the_progress_says_the_phase_and_the_bytes_and_who_does_not_answer() {
     let mut sheet = sheet();
     ready(&mut sheet, 0, false);
     sheet.begin();
+    assert_eq!(
+        sheet.progress(),
+        None,
+        "nothing is said before the first phase: no turn runs, so no agent is stopped"
+    );
+    sheet.apply(Update::Report {
+        index: 0,
+        report: Report::Phase(MovePhase::Stopping),
+    });
     assert_eq!(sheet.progress().as_deref(), Some("Stopping the agent"));
     for (report, line) in [
         (Report::Phase(MovePhase::Packing), "Packing the work"),
@@ -188,7 +197,7 @@ fn a_report_about_another_computer_is_not_this_moves() {
         index: 1,
         report: Report::Phase(MovePhase::Packing),
     });
-    assert_eq!(sheet.progress().as_deref(), Some("Stopping the agent"));
+    assert_eq!(sheet.progress(), None);
 }
 
 fn ended(sheet: &mut Sheet, outcome: Outcome) -> Ended {
@@ -199,20 +208,21 @@ fn ended(sheet: &mut Sheet, outcome: Outcome) -> Ended {
     }
 }
 
+/// What a sheet that is moving says when the move stops for `cause`.
+fn stopped(sheet: &mut Sheet, cause: Cause, try_again: bool) -> (Vec<String>, bool) {
+    sheet.begin();
+    let Ended::Stopped { lines, try_again } = ended(sheet, Outcome::Stopped { cause, try_again })
+    else {
+        panic!("not stopped")
+    };
+    (lines, try_again)
+}
+
 #[test]
 fn a_move_that_stopped_says_what_happened_and_that_nothing_was_lost() {
     let mut sheet = sheet();
     ready(&mut sheet, 0, false);
-    sheet.begin();
-    let Ended::Stopped { lines, try_again } = ended(
-        &mut sheet,
-        Outcome::Stopped {
-            cause: Cause::ChangedSinceCapture,
-            try_again: true,
-        },
-    ) else {
-        panic!("not stopped")
-    };
+    let (lines, try_again) = stopped(&mut sheet, Cause::ChangedSinceCapture, true);
     assert!(try_again);
     assert_eq!(
         lines,
@@ -221,26 +231,22 @@ fn a_move_that_stopped_says_what_happened_and_that_nothing_was_lost() {
             "Nothing was lost: the session is still here."
         ]
     );
-    let Ended::Stopped { lines, .. } = ended(
-        &mut sheet,
-        Outcome::Stopped {
-            cause: Cause::Released("too_large".into()),
-            try_again: false,
-        },
-    ) else {
-        panic!("not stopped")
-    };
+    let (lines, _) = stopped(&mut sheet, Cause::Released("too_large".into()), false);
     assert!(lines[0].starts_with("This move is"), "{lines:?}");
-    let Ended::Stopped { lines, .. } = ended(
-        &mut sheet,
-        Outcome::Stopped {
-            cause: Cause::Released("from_the_future".into()),
-            try_again: false,
-        },
-    ) else {
-        panic!("not stopped")
-    };
+    let (lines, _) = stopped(&mut sheet, Cause::Released("from_the_future".into()), false);
     assert_eq!(lines[0], "This session can't be moved right now.");
+}
+
+#[test]
+fn a_move_released_by_force_does_not_say_that_nothing_was_lost() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    let (lines, try_again) = stopped(&mut sheet, Cause::Forced, false);
+    assert!(!try_again);
+    assert_eq!(
+        lines,
+        ["The session was released here. If Linux box had started it, it is still running there."]
+    );
 }
 
 #[test]
@@ -248,6 +254,10 @@ fn a_paused_move_offers_what_the_person_can_do() {
     let mut sheet = sheet();
     ready(&mut sheet, 0, false);
     sheet.begin();
+    sheet.apply(Update::Report {
+        index: 0,
+        report: Report::Move("m1".into()),
+    });
     for (pause, actions) in [
         (Pause::Copying, vec![Action::Finish, Action::CancelMove]),
         (
@@ -259,12 +269,14 @@ fn a_paused_move_offers_what_the_person_can_do() {
         (Pause::Cancelling, vec![Action::CancelMove]),
     ] {
         let Ended::Paused {
+            move_id,
             lines,
             actions: offered,
         } = ended(&mut sheet, Outcome::Paused(pause))
         else {
             panic!("not paused")
         };
+        assert_eq!(move_id.as_deref(), Some("m1"), "the actions name the move");
         assert_eq!(offered, actions);
         assert!(!lines[0].contains('{'), "{lines:?}");
     }

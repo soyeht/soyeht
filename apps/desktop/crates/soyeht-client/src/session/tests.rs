@@ -136,18 +136,27 @@ fn an_answer_whose_attachment_never_came_fails_the_call_and_not_the_connection()
     assert!(download.is_err());
 }
 
-#[test]
-fn a_move_update_reaches_the_carriers_inbox_and_goes_on_to_the_window() {
+/// A router over a connection, what its carrier's inbox holds and what its window hears.
+fn move_router() -> (Router, Arc<Inbox>, async_channel::Receiver<Event>) {
     let (signal, _written) = mpsc::channel();
     let moves = Arc::new(Inbox::default());
     let (events, window) = async_channel::unbounded();
     let rpc = Arc::new(Rpc::new(Box::new(Written(signal)), Arc::new(|| {}), 1));
-    let mut router = router_of(rpc, events, Arc::clone(&moves));
-    let update = serde_json::json!({
+    (router_of(rpc, events, Arc::clone(&moves)), moves, window)
+}
+
+/// The `move.updated` of a commit, as the engine numbers it.
+fn committed() -> Value {
+    serde_json::json!({
         "eventId": "7", "at": "2026-12-17T10:00:00Z", "moveId": "m1", "side": "source",
         "state": "committed", "commitSeq": "3",
-    });
-    router.notification("move.updated", update).unwrap();
+    })
+}
+
+#[test]
+fn a_move_update_reaches_the_carriers_inbox_and_goes_on_to_the_window() {
+    let (mut router, moves, window) = move_router();
+    router.notification("move.updated", committed()).unwrap();
     let held = moves.next("m1", Duration::from_millis(1)).unwrap();
     assert_eq!(held.commit_seq.as_deref(), Some("3"));
     assert!(moves.next("m2", Duration::from_millis(1)).is_none());
@@ -158,4 +167,18 @@ fn a_move_update_reaches_the_carriers_inbox_and_goes_on_to_the_window() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_replayed_move_update_reaches_neither_the_inbox_nor_the_window_twice() {
+    let (mut router, moves, window) = move_router();
+    router.notification("move.updated", committed()).unwrap();
+    router.notification("move.updated", committed()).unwrap();
+    assert!(moves.next("m1", Duration::from_millis(1)).is_some());
+    assert!(
+        moves.next("m1", Duration::from_millis(1)).is_none(),
+        "the replay is the same event"
+    );
+    assert!(window.try_recv().is_ok());
+    assert!(window.try_recv().is_err(), "the window hears it once");
 }

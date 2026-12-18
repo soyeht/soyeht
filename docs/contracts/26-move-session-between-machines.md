@@ -647,7 +647,10 @@ words of `moveRefusalOther`, never as a failure to decode.
 `x-clientPolicy.texts` gains the keys named in this file (`moveTitle`, `moveSheetMachine`,
 `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
-`moveBringBack`, `moveArrived`, `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveNothingLost`,
+`moveBringBack`, `moveArrived` (and `moveArrivedNoTime`, for an arrival whose time is not known),
+`moveAgoNow` and `moveAgo` (how long before now a record or an arrival happened, `{duration}` being
+the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveCancelled`,
+`moveNothingLost`, `moveForced` (the release by force, which does not say that nothing was lost),
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
 `moveDifferentOrigin` and `moveSameProject`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250) and `forceReleaseAfterMs` (120000: the
@@ -719,6 +722,9 @@ One piece of the shared client for each stack runs a move (`MoveCarrier` in `app
 that the vector fixes:
 
 1. `move.check` on the source and `move.target.check` on the target; stop on a refusal and show it.
+   The one exception is the source's `turn_running`: it is the refusal the sheet can lift (its
+   "Stop the turn and move" is `stopTurn` of `move.prepare`), so the carrier keeps the check going
+   and the sheet shows the facts with the choice.
 2. Wait for the person's **Move**.
 3. `move.prepare`, with the `peer` it knows for the target; wait for `prepared`; on a failure stop (the
    source released itself).

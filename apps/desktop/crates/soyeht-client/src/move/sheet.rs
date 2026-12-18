@@ -13,9 +13,9 @@ use super::{
 use soyeht_protocol::{
     MoveFinding, MovePhase, MoveRefusal, MoveWorkspace,
     client_policy::{
-        MOVE_CANCELLED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING, MOVE_PAUSED_CANNOT_FINISH,
-        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER,
-        MOVE_UNREACHABLE,
+        MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
+        MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE,
+        MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER, MOVE_UNREACHABLE,
     },
 };
 
@@ -79,8 +79,10 @@ pub enum Ended {
         lines: Vec<String>,
         try_again: bool,
     },
-    /// The person decides: what happened, and what they can do.
+    /// The person decides: what happened, and what they can do. `move_id` is the move the actions
+    /// name (`Mover::finish`); it is not known only for a pause the sheet did not see begin.
     Paused {
+        move_id: Option<String>,
         lines: Vec<String>,
         actions: Vec<Action>,
     },
@@ -112,6 +114,8 @@ pub struct Sheet {
     pub trust_worktree: bool,
     pub stop_turn: bool,
     pub continue_work: bool,
+    /// The move the last run began, as the carrier reported it.
+    pub move_id: Option<String>,
     pub stage: Stage,
 }
 
@@ -134,6 +138,7 @@ impl Sheet {
             confirm_same_repository: false,
             trust_worktree: false,
             stop_turn: false,
+            move_id: None,
             continue_work: false,
             stage: Stage::Choosing,
         }
@@ -263,6 +268,9 @@ impl Sheet {
             Update::Checked { index, answer } => self.checked_answer(index, answer),
             Update::Report { index, report } => {
                 if Some(index) == self.chosen {
+                    if let Report::Move(move_id) = &report {
+                        self.move_id = Some(move_id.clone());
+                    }
                     self.reported(report);
                 }
             }
@@ -303,6 +311,7 @@ impl Sheet {
             return;
         };
         match report {
+            Report::Move(_) => {}
             Report::Phase(next) => {
                 *phase = Some(next);
                 *silent = None;
@@ -322,7 +331,7 @@ impl Sheet {
                 lines: stopped_lines(&cause, names),
                 try_again,
             },
-            Outcome::Paused(pause) => paused(&pause, names),
+            Outcome::Paused(pause) => paused(&pause, names, self.move_id.clone()),
         }
     }
 
@@ -348,17 +357,21 @@ impl Sheet {
         match (phase, sent) {
             (Some(MovePhase::Sending), Some((done, total))) => Some(words::sending(*done, *total)),
             (Some(phase), _) => Some(words::phase(phase, machine)),
-            (None, _) => Some(words::phase(&MovePhase::Stopping, machine)),
+            // Nothing to say before the first phase: the agent is stopped only when the person
+            // asked for it, and the carrier says so then.
+            (None, _) => None,
         }
     }
 }
 
-/// What happened when the session stayed where it was, and that nothing was lost.
+/// What happened when the session stayed where it was, and that nothing was lost. A release by
+/// force says instead that a target that had started the session still runs it.
 fn stopped_lines(cause: &Cause, names: Names<'_>) -> Vec<String> {
     let first = match cause {
+        Cause::Forced => return vec![words::fill(MOVE_FORCED, &[("machine", names.machine)])],
         Cause::ChangedSinceCapture => reason_words("changed_since_prepare", names),
         Cause::Released(reason) => reason_words(reason, names),
-        Cause::Cancelled | Cause::Forced => MOVE_CANCELLED.to_owned(),
+        Cause::Cancelled => MOVE_CANCELLED.to_owned(),
         Cause::ArtifactHash | Cause::Failed(_) | Cause::NotCommitted => {
             MOVE_REFUSAL_OTHER.to_owned()
         }
@@ -383,7 +396,7 @@ fn reason_words(reason: &str, names: Names<'_>) -> String {
         )
 }
 
-fn paused(pause: &Pause, names: Names<'_>) -> Ended {
+fn paused(pause: &Pause, names: Names<'_>, move_id: Option<String>) -> Ended {
     let (text, actions) = match pause {
         Pause::Copying => (
             MOVE_PAUSED_COPYING,
@@ -398,6 +411,7 @@ fn paused(pause: &Pause, names: Names<'_>) -> Ended {
         Pause::Cancelling => (MOVE_PAUSED_CANCELLING, vec![Action::CancelMove]),
     };
     Ended::Paused {
+        move_id,
         lines: vec![words::fill(text, &[("machine", names.machine)])],
         actions,
     }

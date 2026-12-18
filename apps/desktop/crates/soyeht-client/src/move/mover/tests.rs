@@ -108,3 +108,68 @@ fn a_move_that_is_not_there_is_not_run() {
     mover.run(5, choice_of(&scenario));
     assert!(told.recv_timeout(Duration::from_millis(200)).is_err());
 }
+
+/// A run whose target never answers: `move.receive` is lost, over and over.
+fn run_waiting_on_the_target() -> (Mover, mpsc::Receiver<Update>, Value) {
+    mover(
+        json!({"faults": [{"on": "target move.receive", "do": "disconnect", "times": 1_000_000}]}),
+    )
+}
+
+/// Waits until the carrier says that the target does not answer.
+fn until_silent(told: &mpsc::Receiver<Update>) {
+    loop {
+        if matches!(
+            next(told),
+            Update::Report {
+                report: Report::Unreachable(_),
+                ..
+            }
+        ) {
+            return;
+        }
+    }
+}
+
+/// The end of the call that ends next, whatever else is told before it.
+fn ended(told: &mpsc::Receiver<Update>) -> Outcome {
+    loop {
+        if let Update::Ended { outcome, .. } = next(told) {
+            return outcome;
+        }
+    }
+}
+
+#[test]
+fn a_cancel_reaches_a_run_that_waits_for_the_target() {
+    let (mover, told, scenario) = run_waiting_on_the_target();
+    mover.run(0, choice_of(&scenario));
+    until_silent(&told);
+    mover.cancel();
+    assert!(
+        matches!(
+            ended(&told),
+            Outcome::Stopped {
+                cause: crate::r#move::Cause::Cancelled,
+                ..
+            }
+        ),
+        "the person's cancel ends the run that waits"
+    );
+}
+
+#[test]
+fn a_new_call_cancels_the_one_before_it_and_only_the_new_one_is_heard() {
+    let (mover, told, scenario) = run_waiting_on_the_target();
+    mover.run(0, choice_of(&scenario));
+    until_silent(&told);
+    // A second call takes the person's hand: the run before it is cancelled and ends without a
+    // word to the window, and the person's cancel then reaches the second.
+    mover.run(0, choice_of(&scenario));
+    mover.cancel();
+    let mut ends = 0;
+    while let Ok(update) = told.recv_timeout(Duration::from_secs(2)) {
+        ends += usize::from(matches!(update, Update::Ended { .. }));
+    }
+    assert_eq!(ends, 1, "the call that was replaced does not end the sheet");
+}

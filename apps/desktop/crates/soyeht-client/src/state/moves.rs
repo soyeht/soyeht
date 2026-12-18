@@ -221,12 +221,14 @@ impl State {
         ))
     }
 
-    /// The moves that wait for the person: the banner of their pane and of their machine.
-    pub fn unfinished_moves(&self) -> Vec<Unfinished> {
+    /// The moves that wait for the person: the banner of their pane and of their machine. `driving`
+    /// are the moves this window's own sheet runs (`Sheet::move_id`): they are in progress, not
+    /// unfinished, so the banner does not show during a normal move.
+    pub fn unfinished_moves(&self, driving: &[&str]) -> Vec<Unfinished> {
         self.moves
             .open
             .iter()
-            .filter(|info| waits(info))
+            .filter(|info| waits(info) && !driving.contains(&info.move_id.as_str()))
             .map(|info| Unfinished {
                 move_id: info.move_id.clone(),
                 pane_id: info.pane_id.clone(),

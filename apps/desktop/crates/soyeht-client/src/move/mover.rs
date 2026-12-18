@@ -1,8 +1,12 @@
 //! A move as the sheet runs it (contract 26, section 10.2): one thread that holds the carrier of
 //! the move for as long as the sheet or the banner of that move is open, takes the person's
 //! choices as commands and tells the window what happens as updates. Each call of the carrier
-//! (`check`, `run`, and each `finish`) has its own thread and its own [`Control`], so a force can
-//! be asked while a run is waiting for the target.
+//! (`run`, and each `finish`) has its own thread and its own [`Control`], and **one call is the
+//! person's at a time**: a new call cancels the one before it, so a force can be asked while a run
+//! is waiting for the target, and the run ends rather than waiting for ever. The call that ended
+//! because a later one began says nothing to the window (its `Ended` would overwrite what the
+//! later call is showing), and the person's "Cancel" always reaches the call that is current.
+//! `check` only reads, and runs beside any of them.
 
 use super::{
     carrier::{Carrier, Checked, Choice, Control, Party},
@@ -140,7 +144,7 @@ fn serve(
             )
         })
         .collect();
-    let running: Mutex<Option<Arc<Control>>> = Mutex::new(None);
+    let running = Calls::default();
     std::thread::scope(|scope| {
         while let Ok(command) = queue.recv() {
             match command {
@@ -181,25 +185,55 @@ fn serve(
                     );
                 }
                 Command::Cancel => {
-                    if let Some(control) = running
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .as_ref()
-                    {
-                        control.cancel();
-                    }
+                    running.cancel_current();
                 }
             }
         }
     });
 }
 
+/// The call of the carrier that is the person's now: its control, and its number among the calls.
+#[derive(Default)]
+struct Calls {
+    current: Mutex<(u64, Option<Arc<Control>>)>,
+}
+
+impl Calls {
+    /// Starts a call: the one before it is cancelled, and the new one has the control a cancel of
+    /// the person reaches.
+    fn begin(&self) -> (u64, Arc<Control>) {
+        let control = Arc::new(Control::default());
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(before) = current.1.replace(Arc::clone(&control)) {
+            before.cancel();
+        }
+        current.0 += 1;
+        (current.0, control)
+    }
+
+    fn cancel_current(&self) {
+        let current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(control) = &current.1 {
+            control.cancel();
+        }
+    }
+
+    /// Whether no call has begun since call `number`.
+    fn is_current(&self, number: u64) -> bool {
+        self.current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            == number
+    }
+}
+
 /// A call of the carrier of the target `index`, on a thread of its own with a control of its own,
-/// whose end is told to the window.
+/// whose end is told to the window unless a later call took its place.
 fn call<'scope, 'env, F>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     carriers: &'env [Carrier<'env>],
-    running: &'env Mutex<Option<Arc<Control>>>,
+    running: &'env Calls,
     deliver: &'env (dyn Fn(Update) + Send + Sync),
     index: usize,
     work: F,
@@ -209,18 +243,13 @@ fn call<'scope, 'env, F>(
     let Some(carrier) = carriers.get(index) else {
         return;
     };
-    let control = hold(running);
+    let (number, control) = running.begin();
     scope.spawn(move || {
         let outcome = work(carrier, &control);
-        deliver(Update::Ended { index, outcome });
+        if running.is_current(number) {
+            deliver(Update::Ended { index, outcome });
+        }
     });
-}
-
-/// A new control for the call that starts, which a cancel then reaches.
-fn hold(running: &Mutex<Option<Arc<Control>>>) -> Arc<Control> {
-    let control = Arc::new(Control::default());
-    *running.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&control));
-    control
 }
 
 #[cfg(test)]
