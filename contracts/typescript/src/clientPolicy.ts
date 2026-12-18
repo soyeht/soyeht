@@ -231,6 +231,16 @@ export const clientPolicy = {
     "diagnosticsCopied": "Diagnostics copied. Paste them into your message.",
     "diagnosticsFailed": "Soyeht could not collect the diagnostics.",
     "diagnosticsUnavailable": "This copy of Soyeht has no diagnostics program.",
+    "keepAwakeTitle": "Keep awake",
+    "keepAwakeHelp": "Keep the computer awake for agents. The screen can still turn off.",
+    "keepAwakeLidNote": "Closing the lid may still put this computer to sleep.",
+    "keepAwakeBatteryNote": "On battery, a closed lid drains the charge and can heat up a bag.",
+    "keepAwakePausedFloor": "Paused: battery at {percent}%.",
+    "keepAwakePausedBatteryOnly": "Paused: running on battery.",
+    "keepAwakeBatteryFloorTitle": "On battery, keep awake down to",
+    "keepAwakeBatteryFloorOnly": "Never on battery",
+    "keepAwakeUnsupported": "This computer cannot be kept awake from Soyeht.",
+    "keepAwakeFailed": "Soyeht could not keep the computer awake. Try again.",
     "copyCode": "Copy code",
     "copiedCode": "Copied",
     "crashNoticeTitle": "Soyeht closed unexpectedly",
@@ -530,6 +540,10 @@ export const clientPolicy = {
     "closePane": {
       "key": "w",
       "label": "W"
+    },
+    "zoomPane": {
+      "key": "z",
+      "label": "Z"
     }
   }
 } as const;

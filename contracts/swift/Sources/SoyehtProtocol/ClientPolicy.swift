@@ -90,6 +90,16 @@ public enum ClientPolicy {
     public static let diagnosticsCopied = "Diagnostics copied. Paste them into your message."
     public static let diagnosticsFailed = "Soyeht could not collect the diagnostics."
     public static let diagnosticsUnavailable = "This copy of Soyeht has no diagnostics program."
+    public static let keepAwakeTitle = "Keep awake"
+    public static let keepAwakeHelp = "Keep the computer awake for agents. The screen can still turn off."
+    public static let keepAwakeLidNote = "Closing the lid may still put this computer to sleep."
+    public static let keepAwakeBatteryNote = "On battery, a closed lid drains the charge and can heat up a bag."
+    public static let keepAwakePausedFloor = "Paused: battery at {percent}%."
+    public static let keepAwakePausedBatteryOnly = "Paused: running on battery."
+    public static let keepAwakeBatteryFloorTitle = "On battery, keep awake down to"
+    public static let keepAwakeBatteryFloorOnly = "Never on battery"
+    public static let keepAwakeUnsupported = "This computer cannot be kept awake from Soyeht."
+    public static let keepAwakeFailed = "Soyeht could not keep the computer awake. Try again."
     public static let copyCode = "Copy code"
     public static let copiedCode = "Copied"
     public static let crashNoticeTitle = "Soyeht closed unexpectedly"
@@ -440,7 +450,7 @@ extension PaneState {
 /// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the
 /// Mac, Control and Shift elsewhere.
 public enum PaneShortcut: String, Sendable, CaseIterable {
-    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane
+    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane, zoomPane
 
     /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
     public var key: String {
@@ -455,6 +465,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "["
         case .newPane: "n"
         case .closePane: "w"
+        case .zoomPane: "z"
         }
     }
 
@@ -471,6 +482,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "{"
         case .newPane: "n"
         case .closePane: "w"
+        case .zoomPane: "z"
         }
     }
 
@@ -487,6 +499,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "["
         case .newPane: "N"
         case .closePane: "W"
+        case .zoomPane: "Z"
         }
     }
 }

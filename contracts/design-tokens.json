@@ -260,7 +260,8 @@
     "x16": 16,
     "x18": 18,
     "x20": 20,
-    "x22": 22
+    "x22": 22,
+    "x24": 24
   },
   "typeScale": {
     "micro": 10,
@@ -370,7 +371,7 @@
     "needsYouPickerWidth": 560,
     "needsYouRowHeight": 48,
     "needsYouListMaximumHeight": 336,
-    "switchPopoverWidth": 448,
+    "switchPopoverWidth": 380,
     "harnessPickerWidth": 420,
     "harnessListHeight": 260,
     "searchFieldHeight": 32,
@@ -478,6 +479,56 @@
     "previewMaxWidth": 460,
     "previewHeaderHeight": 26
   },
+  "floating": {
+    "ambientOffset": 1,
+    "ambientBlur": 3,
+    "ambientOpacity": 0.12,
+    "menuOffset": 10,
+    "menuBlur": 28,
+    "menuOpacity": 0.22,
+    "sheetOffset": 16,
+    "sheetBlur": 48,
+    "sheetOpacity": 0.28,
+    "scrimOpacity": 0.24,
+    "darkAmbientOpacity": 0.3,
+    "darkMenuOpacity": 0.5,
+    "darkSheetOpacity": 0.6,
+    "darkScrimOpacity": 0.5,
+    "hairlineWidth": 1
+  },
+  "menu": {
+    "rowHeight": 32,
+    "rowHeightDetail": 44,
+    "rowHeightCommand": 36,
+    "padding": 6,
+    "rowRadius": 8,
+    "minWidth": 220,
+    "maxWidth": 320,
+    "iconSize": 16,
+    "checkSize": 16,
+    "chevronSize": 14,
+    "maxHeight": 340,
+    "iconGlyphSize": 14,
+    "checkGlyphSize": 12
+  },
+  "control": {
+    "height": 32,
+    "radius": 8,
+    "focusWidth": 1.5,
+    "toggleWidth": 40,
+    "toggleHeight": 22,
+    "toggleKnobSize": 16
+  },
+  "sheet": {
+    "width": 560,
+    "rowHeight": 48,
+    "closeSize": 28
+  },
+  "preferences": {
+    "width": 880,
+    "height": 624,
+    "sidebarWidth": 208
+  },
   "eink": {
     "bodyTextSize": 18,
     "captionTextSize": 16,
@@ -517,7 +568,6 @@
     "disclosureGlyph": 10,
     "statusDot": 7,
     "chipMaxWidth": 180,
-    "menuMinWidth": 180,
     "tooltipMaxWidth": 360,
     "themeCardWidth": 300,
     "themeCardHeight": 76,
@@ -531,8 +581,6 @@
     "swatchAccentHeight": 18,
     "swatchWellLeft": 59,
     "swatchWellSize": 22,
-    "menuCheckGlyph": 14,
-    "menuHarnessRowHeight": 42,
     "paneTitleMaxWidth": 260,
     "renameFieldMinWidth": 120,
     "popupGap": 4,
@@ -571,10 +619,7 @@
     "switchPopoverMaximumHeight": 780,
     "switchPopoverPadding": 14,
     "effortSegmentInset": 3,
-    "preferencesWidth": 1080,
-    "preferencesHeight": 700,
     "preferencesInset": 12,
-    "preferencesSidebarWidth": 220,
     "preferencesSidebarRowHeight": 34,
     "preferencesSidePadding": 22,
     "preferencesTitleSize": 16,

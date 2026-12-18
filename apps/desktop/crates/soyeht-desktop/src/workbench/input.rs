@@ -95,6 +95,11 @@ impl Workbench {
             }
             return;
         }
+        // Escape leaves the zoom, unless the keyboard needs it (a terminal gets every Escape).
+        if keystroke.key == "escape" && self.escape_ends_zoom(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // The pane in front takes the keys only while the stage shows it and no field holds the
         // keyboard (`keys_target`, the rule the typed text follows too).
         let target = self.keys_target(window, cx);

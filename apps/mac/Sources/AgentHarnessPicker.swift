@@ -12,6 +12,10 @@ struct AgentHarnessPicker: View {
   let catalogue: AgentCatalogue?
   let effortOption: ConfigOption?
   let excludingHarness: String?
+  /// The picker's own width, and its height; a popover narrower than the sheet's passes its own
+  /// width and no height, so it is as tall as its content.
+  var width = DesignTokens.Layout.harnessPickerWidth
+  var height: CGFloat? = 510
   @State private var query = ""
   @State private var showingMore = false
 
@@ -20,7 +24,7 @@ struct AgentHarnessPicker: View {
       client.harnesses.filter { $0.id != excludingHarness }, query: query)
   }
 
-  /// "More harnesses" opens on request, while searching, when nothing installed is
+  /// "More agents" opens on request, while searching, when nothing installed is
   /// left to show, or when the selection lives there.
   private func moreExpanded(_ layout: HarnessPickerLayout) -> Bool {
     HarnessPickerModel.moreExpanded(
@@ -56,10 +60,7 @@ struct AgentHarnessPicker: View {
         TextField("Search agents", text: $query)
           .textFieldStyle(.plain)
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-          .padding(.horizontal, MacTheme.Space.x10).frame(
-            height: DesignTokens.Layout.searchFieldHeight
-          )
-          .paneWell(radius: MacTheme.Radius.compact)
+          .floatingField()
         Button {
           client.refreshHarnesses(rescan: true)
         } label: {
@@ -106,7 +107,7 @@ struct AgentHarnessPicker: View {
         ScrollView {
           LazyVStack(alignment: .leading, spacing: MacTheme.Space.x12) {
             ForEach(shown.sections, id: \.group.rawValue) { section in
-              Text(section.group.title.uppercased()).pickerHeading()
+              Text(section.group.title).pickerHeading()
               ForEach(section.items, id: \.id) { item in harnessRow(item) }
             }
             if !shown.more.isEmpty {
@@ -114,10 +115,10 @@ struct AgentHarnessPicker: View {
                 showingMore.toggle()
               } label: {
                 HStack(spacing: MacTheme.Space.x6) {
-                  Text("\(HarnessPickerLayout.moreTitle.uppercased()) · \(shown.more.count)")
+                  Text("\(HarnessPickerLayout.moreTitle) · \(shown.more.count)")
                     .pickerHeading()
                   Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: MacTheme.TypeScale.micro, weight: .bold))
+                    .font(.system(size: MacTheme.TypeScale.micro, weight: .semibold))
                     .foregroundStyle(MacTheme.muted)
                   Spacer()
                 }
@@ -134,13 +135,13 @@ struct AgentHarnessPicker: View {
           }
           .padding(.trailing, MacTheme.Space.x4)
         }
-        .frame(height: DesignTokens.Layout.harnessListHeight)
+        .modifier(HarnessListHeight(fixed: height != nil))
       }
       Divider().overlay(MacTheme.border)
       selectedConfiguration
     }
     .padding(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
-    .frame(width: DesignTokens.Layout.harnessPickerWidth, height: 510, alignment: .top)
+    .frame(width: width, height: height, alignment: .top)
     .foregroundStyle(MacTheme.ink)
     .background(MacTheme.face)
     .onAppear {
@@ -152,28 +153,13 @@ struct AgentHarnessPicker: View {
 
   private func harnessRow(_ item: HarnessInfo) -> some View {
     let status = HarnessPickerModel.shownState(for: item)
-    return Button {
+    return FloatingMenuRow(
+      item.name, detail: HarnessPickerModel.statusLabel(for: item),
+      systemImage: HarnessPickerModel.statusSymbol(status), imageColor: statusColor(status),
+      selected: item.id == harness, reservesCheck: true
+    ) {
       harness = item.id
-    } label: {
-      HStack(spacing: MacTheme.Space.x10) {
-        Image(systemName: HarnessPickerModel.statusSymbol(status))
-          .foregroundStyle(statusColor(status)).frame(width: 18)
-        VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-          Text(item.name)
-            .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold)).lineLimit(1)
-          Text(HarnessPickerModel.statusLabel(for: item))
-            .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-            .foregroundStyle(MacTheme.muted)
-        }
-        Spacer()
-        if item.id == harness { Image(systemName: "checkmark").foregroundStyle(MacTheme.accent) }
-      }
-      .padding(.horizontal, MacTheme.Space.x10).frame(height: 42)
-      .background(
-        item.id == harness ? MacTheme.well : .clear,
-        in: RoundedRectangle(cornerRadius: MacTheme.Radius.compact))
     }
-    .buttonStyle(.plain)
     .accessibilityLabel("\(item.name), \(HarnessPickerModel.statusLabel(for: item))")
     .accessibilityIdentifier("agent-choice-\(item.id)")
   }
@@ -187,7 +173,7 @@ struct AgentHarnessPicker: View {
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("agent-setup-reason")
       }
-      Text("MODEL").pickerHeading()
+      Text("Model").pickerHeading()
       if modelContentState == .loading {
         HStack(spacing: MacTheme.Space.x8) {
           ProgressView().controlSize(.small)
@@ -195,10 +181,7 @@ struct AgentHarnessPicker: View {
         }
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         .foregroundStyle(MacTheme.muted)
-        .padding(.horizontal, MacTheme.Space.x10).frame(
-          height: DesignTokens.Layout.modelFieldHeight
-        )
-        .paneWell(radius: MacTheme.Radius.compact)
+        .floatingField()
         .accessibilityIdentifier("model-picker-loading")
       } else {
         if modelContentState == .failed {
@@ -229,11 +212,7 @@ struct AgentHarnessPicker: View {
             Image(systemName: "chevron.up.chevron.down")
               .font(.system(size: MacTheme.TypeScale.micro)).foregroundStyle(MacTheme.muted)
           }
-          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-          .padding(.horizontal, MacTheme.Space.x10).frame(
-            height: DesignTokens.Layout.modelFieldHeight
-          )
-          .paneWell(radius: MacTheme.Radius.compact)
+          .floatingField()
         }
         .menuStyle(.borderlessButton)
         if let reason = HarnessPickerModel.modelRefusalReason(for: selectedModel) {
@@ -258,18 +237,27 @@ struct AgentHarnessPicker: View {
         }
       }
       if let choices = effortOption?.options, !choices.isEmpty {
-        Text("EFFORT").pickerHeading()
+        Text("Effort").pickerHeading()
         HStack(spacing: MacTheme.Space.x2) {
           ForEach(choices, id: \.value) { choice in
             Button(choice.name) { effort = choice.value }
+              .buttonStyle(.plain)
               .font(
                 MacTheme.ui(
-                  MacTheme.TypeScale.control, weight: effort == choice.value ? .bold : .semibold)
+                  MacTheme.TypeScale.control, weight: effort == choice.value ? .semibold : .medium)
               )
+              .foregroundStyle(effort == choice.value ? MacTheme.ink : MacTheme.secondary)
               .frame(maxWidth: .infinity).padding(.vertical, MacTheme.Space.x6)
-              .background(effort == choice.value ? MacTheme.face : .clear, in: Capsule())
+              .background(
+                effort == choice.value ? MacTheme.hover : .clear,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius))
           }
-        }.padding(3).background(MacTheme.well, in: Capsule())
+        }
+        .padding(MacTheme.Space.x2)
+        .background(
+          MacTheme.canvas, in: RoundedRectangle(cornerRadius: DesignTokens.Control.radius)
+        )
+        .floatingHairline(in: RoundedRectangle(cornerRadius: DesignTokens.Control.radius))
       }
     } else if let selected {
       Label(
@@ -296,6 +284,22 @@ struct AgentHarnessPicker: View {
     case .not_checked: MacTheme.muted
     case .sign_in, .check_setup, .unknown: MacTheme.warning
     case .not_installed: MacTheme.muted
+    }
+  }
+}
+
+/// The height of the picker's list of agents: `harnessListHeight` when the picker has a fixed
+/// height (the sheet), and no more than that, as tall as its rows, in a popover sized to its
+/// content.
+private struct HarnessListHeight: ViewModifier {
+  let fixed: Bool
+
+  func body(content: Content) -> some View {
+    if fixed {
+      content.frame(height: DesignTokens.Layout.harnessListHeight)
+    } else {
+      content.frame(maxHeight: DesignTokens.Layout.harnessListHeight)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 }
