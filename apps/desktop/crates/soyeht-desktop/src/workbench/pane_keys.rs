@@ -24,7 +24,8 @@ actions!(
         FocusNext,
         FocusPrevious,
         OpenNewPane,
-        ClosePane
+        ClosePane,
+        ZoomPane
     ]
 );
 
@@ -46,6 +47,7 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
                 PaneShortcut::PreviousPane => KeyBinding::new(&keys, FocusPrevious, context),
                 PaneShortcut::NewPane => KeyBinding::new(&keys, OpenNewPane, context),
                 PaneShortcut::ClosePane => KeyBinding::new(&keys, ClosePane, context),
+                PaneShortcut::ZoomPane => KeyBinding::new(&keys, ZoomPane, context),
             }
         })
         .collect()
@@ -99,6 +101,7 @@ pub(crate) fn handlers(
         )
         .on_action(cx.listener(|this, _: &OpenNewPane, _, cx| this.open_new_pane_menu(cx)))
         .on_action(cx.listener(|this, _: &ClosePane, _, cx| this.close_focused(cx)))
+        .on_action(cx.listener(|this, _: &ZoomPane, _, cx| this.zoom_focused(cx)))
 }
 
 #[cfg(test)]

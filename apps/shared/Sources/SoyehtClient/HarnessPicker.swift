@@ -30,10 +30,10 @@ public struct HarnessPickerSection: Sendable {
 }
 
 /// A picker's harnesses split for display: the installed ones in readiness groups,
-/// then everything else under one collapsed "More harnesses" entry, so a catalogue
+/// then everything else under one collapsed "More agents" entry, so a catalogue
 /// of dozens of registry adapters does not bury the few that can run.
 public struct HarnessPickerLayout: Sendable {
-  public static let moreTitle = "More harnesses"
+  public static let moreTitle = "More agents"
 
   public let sections: [HarnessPickerSection]
   /// Harnesses that are not installed, in readiness-group order, then by name.
@@ -164,7 +164,7 @@ public enum HarnessPickerModel {
       ? .ready : state
   }
 
-  /// Whether a picker shows the "More harnesses" entries: on request, while searching, when
+  /// Whether a picker shows the "More agents" entries: on request, while searching, when
   /// nothing installed is left to show, or when the chosen harness lives there.
   public static func moreExpanded(
     requested: Bool, query: String, layout: HarnessPickerLayout, selectedId: String

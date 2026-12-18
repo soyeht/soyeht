@@ -1,12 +1,13 @@
-//! Popup menus: a raised card that opens beside the control that asked for it and closes when
-//! the person clicks anywhere else.
+//! Popup menus: a flat floating card that opens beside the control that asked for it and closes
+//! when the person clicks anywhere else. Rows have fixed heights, one hover fill and one signal
+//! for the chosen row, a check (`docs/design`, proposal C).
 
-use super::ui::{ChromeBold, OwnPress, Typeface, bounds_probe, column, icon, id, row};
+use super::ui::{OwnPress, Typeface, UiSemibold, bounds_probe, column, icon, id, row};
 use crate::{
     assets::Icon,
-    neo,
+    neo::{self, Float},
     popup_fit::{self, Extent, Side, Want},
-    theme::{Palette, desktop, elevation, layout, pane_interior, radius, space, type_scale},
+    theme::{Palette, layout, menu, pane_interior, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -171,19 +172,22 @@ pub fn popup_at(
     .into_any_element()
 }
 
-/// The card of the approved harness picker: radius 20 and the panel elevation.
+/// The card of a menu: a flat floating surface of radius 12, padded so that its rows reach the
+/// padding from its edge, as wide as its content from the least a menu is.
 fn card(
     palette: &Palette,
     max_height: f32,
     body: Div,
     cx: &mut Context<Workbench>,
 ) -> Stateful<Div> {
-    neo::raised(palette, radius::CARD, elevation::PANEL)
+    neo::floating(palette, Float::Menu, radius::CONTROL)
         .flex()
         .flex_col()
-        .px(px(space::X14))
-        .py(px(space::X12))
-        .min_w(px(desktop::MENU_MIN_WIDTH))
+        .p(px(menu::PADDING))
+        .min_w(px(menu::MIN_WIDTH))
+        .ui()
+        .text_size(px(type_scale::CAPTION))
+        .text_color(rgb(palette.ink))
         // The Mac's popover height: a longer list scrolls inside the card, and the card snaps
         // into the window.
         .max_h(px(max_height))
@@ -194,57 +198,64 @@ fn card(
         .child(body)
 }
 
-/// The frame of a row of the approved menus: a rounded row that fills with the well while it is
-/// the chosen one and with the hover color under the pointer. `enabled` false draws it dimmed and
-/// without hover or a pointer.
+/// The frame of a row of a menu: `height` tall, rounded, filled with the hover color under the
+/// pointer and with nothing else; the chosen row is told apart by its weight and a check, never by
+/// a fill. `enabled` false draws it dimmed and without hover or a pointer.
 pub(super) fn row_frame(
     palette: &Palette,
     key: &str,
-    checked: bool,
-    enabled: bool,
+    (height, checked, enabled): (f32, bool, bool),
 ) -> Stateful<Div> {
     row()
         .id(id("menu-item", key))
-        .gap(px(space::X8))
+        .h(px(height))
+        .flex_none()
+        .gap(px(space::X10))
         .px(px(space::X10))
-        .py(px(space::X7))
-        .rounded(px(radius::COMPACT))
-        .chrome()
+        .rounded(px(menu::ROW_RADIUS))
+        .ui()
         .text_size(px(type_scale::CAPTION))
-        .font_weight(if checked {
-            FontWeight::BOLD
-        } else {
-            FontWeight::SEMIBOLD
-        })
-        .text_color(rgb(if checked {
-            palette.ink
-        } else {
-            palette.secondary
-        }))
-        .when(checked, |row| row.bg(rgb(palette.well)))
-        .when(enabled && !checked, |row| {
+        .chosen_weight(checked)
+        .text_color(rgb(palette.ink))
+        .when(enabled, |row| {
             row.cursor_pointer()
                 .hover(|style| style.bg(rgb(palette.hover)))
         })
-        .when(enabled && checked, |row| row.cursor_pointer())
         .when(!enabled, |row| row.opacity(pane_interior::DISABLED_OPACITY))
 }
 
-/// The check at the trailing edge of the chosen row.
-fn check(palette: &Palette) -> AnyElement {
-    icon(Icon::Check, desktop::MENU_CHECK_GLYPH, palette.accent).into_any_element()
+/// The slot at the trailing edge of a row of a list that has a check: the check in the accent
+/// on the chosen row, empty on the others, so that the values line up.
+fn check_slot(palette: &Palette, checked: bool) -> Div {
+    let slot = div().flex_none().size(px(menu::CHECK_SIZE));
+    if checked {
+        slot.child(icon(Icon::Check, menu::CHECK_SIZE, palette.accent))
+    } else {
+        slot
+    }
 }
 
-/// A selectable row of a menu.
-pub fn item(
+/// The label of a row: it takes the room that is left and is cut short when it does not fit.
+fn label_cell(label: SharedString) -> Div {
+    div().flex_1().min_w_0().truncate().child(label)
+}
+
+/// A row of a menu that does something when it is pressed.
+pub fn item(palette: &Palette, key: &str, label: impl Into<SharedString>) -> Stateful<Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, false, true)).child(label_cell(label.into()))
+}
+
+/// A row of a list of choices: the chosen one has a check at its trailing edge and every row keeps
+/// the room for it, so that the values line up.
+pub fn choice(
     palette: &Palette,
     key: &str,
     label: impl Into<SharedString>,
     checked: bool,
 ) -> Stateful<Div> {
-    row_frame(palette, key, checked, true)
-        .child(div().flex_1().min_w_0().truncate().child(label.into()))
-        .children(checked.then(|| check(palette)))
+    row_frame(palette, key, (menu::ROW_HEIGHT, checked, true))
+        .child(label_cell(label.into()))
+        .child(check_slot(palette, checked))
 }
 
 /// A row that runs a command, with its shortcut at the trailing edge. `enabled` false draws it
@@ -256,76 +267,84 @@ pub fn command(
     shortcut: impl Into<SharedString>,
     enabled: bool,
 ) -> Stateful<Div> {
-    row_frame(palette, key, false, enabled)
-        .gap(px(space::X18))
-        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+    row_frame(palette, key, (menu::ROW_HEIGHT_COMMAND, false, enabled))
+        .child(label_cell(label.into()))
         .child(
             div()
                 .flex_none()
-                .text_color(rgb(palette.muted))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(palette.secondary))
                 .text_size(px(type_scale::SMALL))
                 .child(shortcut.into()),
         )
 }
 
-/// A row of the harness lists, as the Mac's picker draws it: a mark of how ready the harness
-/// is, its name, and under it in small type how ready it is, so that two rows with the same
-/// name can be told apart.
+/// A row of the agent lists, as the Mac's picker draws it: a mark of how ready the agent is, its
+/// name, and under it in small type how ready it is, so that two rows with the same name can be
+/// told apart.
 pub fn detail_item(
     palette: &Palette,
     key: &str,
     mark: AnyElement,
     label: impl Into<SharedString>,
     detail: impl Into<SharedString>,
-    checked: bool,
-    enabled: bool,
+    (checked, enabled): (bool, bool),
 ) -> Stateful<Div> {
-    row_frame(palette, key, checked, enabled)
-        .min_h(px(desktop::MENU_HARNESS_ROW_HEIGHT))
-        .child(div().w(px(space::X18)).flex_none().child(mark))
+    row_frame(palette, key, (menu::ROW_HEIGHT_DETAIL, checked, enabled))
+        .child(
+            div()
+                .w(px(menu::ICON_SIZE))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .child(mark),
+        )
         .child(
             column()
                 .flex_1()
                 .min_w_0()
+                .child(div().truncate().child(label.into()))
                 .child(
                     div()
                         .truncate()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(palette.ink))
-                        .child(label.into()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(type_scale::SMALL))
-                        .text_color(rgb(palette.muted))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_size(px(type_scale::CONTROL))
+                        .text_color(rgb(palette.secondary))
                         .child(detail.into()),
                 ),
         )
-        .children(checked.then(|| check(palette)))
+        .child(check_slot(palette, checked))
 }
 
-/// The face of a heading: small bold chrome type in the muted ink, with room above.
-fn heading_face(palette: &Palette, base: Div) -> Div {
-    base.pt(px(space::X6))
-        .pb(px(space::X4))
-        .chrome_bold(type_scale::SMALL)
-        .text_color(rgb(palette.muted))
-}
-
-/// A small heading above a group of rows.
+/// A small heading above a group of rows: sentence case, in the secondary ink.
 pub fn heading(palette: &Palette, text: &str) -> Div {
-    heading_face(palette, div()).child(text.to_uppercase())
+    div()
+        .px(px(space::X10))
+        .pt(px(space::X8))
+        .pb(px(space::X4))
+        .ui_semibold(type_scale::SMALL)
+        .text_color(rgb(palette.secondary))
+        .child(text.to_owned())
 }
 
-/// A heading that opens or closes the group under it, with the chevron of its state.
+/// A row that opens or closes the group under it: its name and the chevron of its state at the
+/// trailing edge, down while the group is shown and right while it is folded.
 pub fn disclosure(palette: &Palette, key: &str, text: &str, expanded: bool) -> Stateful<Div> {
-    heading_face(palette, row().gap(px(space::X6)))
-        .id(id("menu-disclosure", key))
-        .cursor_pointer()
-        .child(text.to_uppercase())
-        .child(super::ui::disclosure_chevron(expanded, palette.muted))
+    row_frame(
+        palette,
+        &format!("disclosure-{key}"),
+        (menu::ROW_HEIGHT, false, true),
+    )
+    .child(label_cell(text.to_owned().into()))
+    .child(icon(
+        if expanded {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
+        menu::CHEVRON_SIZE,
+        palette.muted,
+    ))
 }
 
 /// A row of plain text that is not selectable.
@@ -338,9 +357,14 @@ pub fn note(palette: &Palette, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// Items in a column.
-pub fn list(items: Vec<AnyElement>) -> Div {
+/// Items in a column, two points apart, as wide as what holds them (a popover's content).
+pub fn stack(items: Vec<AnyElement>) -> Div {
     column().gap(px(space::X2)).children(items)
+}
+
+/// Items in a column, two points apart, no wider than a menu is.
+pub fn list(items: Vec<AnyElement>) -> Div {
+    stack(items).max_w(px(menu::MAX_WIDTH - 2.0 * menu::PADDING))
 }
 
 /// Runs `on_pick` when the item is clicked, then closes nothing itself: the handler decides.
@@ -377,8 +401,7 @@ pub fn folder_rows(
                 div().into_any_element(),
                 folder.name,
                 folder.path,
-                is_chosen,
-                true,
+                (is_chosen, true),
             ),
             cx,
             move |this, cx| pick(this, &path, cx),

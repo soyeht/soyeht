@@ -5,7 +5,7 @@
 
 use super::{menus::row_frame, pane::dot_color, prelude::*, switch_popover::search_field, ui::dot};
 use crate::inbox_flow::Listing;
-use crate::theme::{Palette, layout, space, type_scale};
+use crate::theme::{Palette, layout, menu, space, type_scale};
 use soyeht_client::needs_you::{Filter, Row};
 
 /// The body of the picker's popup.
@@ -85,9 +85,10 @@ fn filter_chip(
     row_frame(
         palette,
         &format!("needs-you-filter-{}", filter.title()),
-        chosen,
-        true,
+        (menu::ROW_HEIGHT, chosen, true),
     )
+    // The chosen filter sits on the well.
+    .when(chosen, |chip| chip.bg(rgb(palette.well)))
     .own_press()
     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
         if let Some(inbox) = this.inbox.as_mut() {
@@ -111,9 +112,10 @@ fn inbox_row(
     row_frame(
         palette,
         &format!("needs-you-row-{}", shown.pane_id),
-        chosen,
-        true,
+        (menu::ROW_HEIGHT, chosen, true),
     )
+    // The chosen row sits on the well.
+    .when(chosen, |row| row.bg(rgb(palette.well)))
     .h(px(layout::NEEDS_YOU_ROW_HEIGHT))
     .flex_none()
     .own_press()

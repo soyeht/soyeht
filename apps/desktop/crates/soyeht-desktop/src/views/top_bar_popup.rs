@@ -35,6 +35,7 @@ pub(super) fn inbox_button(
         ("needs-you", Menu::Inbox, Icon::Inbox),
         (
             connected,
+            open,
             format!("Needs you ({})", shortcuts::NEEDS_YOU.label()),
         ),
         cx,
@@ -85,11 +86,11 @@ pub(super) fn with_body(
 }
 
 /// The round button of the top bar that opens `menu`: dimmed and without a pointer while the
-/// engine is out of reach.
+/// engine is out of reach, and without a tooltip while `open`.
 pub(super) fn popup_button(
     palette: &'static Palette,
     (key, menu, symbol): (&'static str, Menu, Icon),
-    (connected, note): (bool, impl Into<SharedString>),
+    (connected, open, note): (bool, bool, impl Into<SharedString>),
     cx: &mut Context<Workbench>,
 ) -> Stateful<Div> {
     top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
@@ -99,7 +100,8 @@ pub(super) fn popup_button(
             button.opacity(pane_interior::DISABLED_OPACITY)
         })
         .when(connected, |button| button.cursor_pointer())
-        .tooltip(hint(note, palette))
+        // The tooltip of a button whose menu is open stays under the menu's rows: no tooltip then.
+        .when(!open, |button| button.tooltip(hint(note, palette)))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             if connected {
                 this.toggle_menu(menu.clone(), cx);
