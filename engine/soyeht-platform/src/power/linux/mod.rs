@@ -170,32 +170,42 @@ impl Bus {
         let body = wire::inhibit_body(what, WHO, reason, "block");
         let (signature, fds, body) = self.call(&LOGIND, "ssss", &body)?;
         let index = wire::fd_index(&body).ok_or(Error::Io)? as usize;
-        if signature != "h" || fds == 0 || index >= self.fds.len() {
+        if signature != "h" {
             return Err(Error::Io);
         }
-        Ok(self.fds.remove(index))
+        // The index counts the descriptors of this message only.
+        fds.into_iter().nth(index).ok_or(Error::Io)
     }
 
-    /// Sends a call and reads until its answer arrives.
+    /// Sends a call and reads until its answer arrives. The descriptors that came with the answer
+    /// are returned with it: each message takes the ones it says it carries, in the order they
+    /// arrived, so one message's descriptors are never taken for another's.
     fn call(
         &mut self,
         call: &Call<'_>,
         signature: &str,
         body: &[u8],
-    ) -> Result<(String, u32, Vec<u8>), Error> {
+    ) -> Result<(String, Vec<OwnedFd>, Vec<u8>), Error> {
         self.serial += 1;
         let serial = self.serial;
         self.write(&wire::method_call(serial, call, signature, body))?;
         loop {
             let message = self.next()?;
-            match wire::read(&message).map_err(|_| Error::Io)? {
+            let message = wire::read(&message).map_err(|_| Error::Io)?;
+            let carried = match &message {
+                Message::Answer {
+                    answer: Answer::Return { fds, .. },
+                    ..
+                } => *fds as usize,
+                _ => 0,
+            };
+            let carried: Vec<OwnedFd> = self.fds.drain(..carried.min(self.fds.len())).collect();
+            match message {
                 Message::Answer { to, answer } if to == serial => {
                     return match answer {
                         Answer::Return {
-                            signature,
-                            fds,
-                            body,
-                        } => Ok((signature, fds, body)),
+                            signature, body, ..
+                        } => Ok((signature, carried, body)),
                         Answer::Error(name) => Err(refusal(&name)),
                     };
                 }
@@ -280,8 +290,12 @@ fn receive(socket: RawFd, buffer: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Resu
         let mut message = libc::CMSG_FIRSTHDR(&raw const header);
         while !message.is_null() {
             let (level, kind) = ((*message).cmsg_level, (*message).cmsg_type);
+            let length = (*message).cmsg_len as usize;
+            if length < libc::CMSG_LEN(0) as usize {
+                break;
+            }
             if level == libc::SOL_SOCKET && kind == libc::SCM_RIGHTS {
-                let size = (*message).cmsg_len as usize - libc::CMSG_LEN(0) as usize;
+                let size = length - libc::CMSG_LEN(0) as usize;
                 let first = libc::CMSG_DATA(message).cast::<RawFd>();
                 for index in 0..size / mem::size_of::<RawFd>() {
                     let fd = first.add(index).read_unaligned();
@@ -295,6 +309,10 @@ fn receive(socket: RawFd, buffer: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Resu
             }
             message = libc::CMSG_NXTHDR(&raw const header, message);
         }
+    }
+    // Descriptors that did not fit were closed by the system and the ones that did are kept above.
+    if header.msg_flags & libc::MSG_CTRUNC != 0 {
+        return Err(io::Error::other("the descriptors of a message were cut"));
     }
     Ok(read as usize)
 }

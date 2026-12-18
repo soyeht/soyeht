@@ -14,6 +14,15 @@
 //!   when mains power returns, lets go when the charge reaches the floor, and tries again a lock
 //!   the system refused. It is also what holds the lock at the start of an engine whose setting
 //!   was left on.
+//!
+//! The setting is the truth and the system's lock follows it. Every pass, whoever makes it, takes
+//! a number under the Core lock (`State::issue`), and a pass that is no longer the newest does not
+//! touch the lock when its turn on the port comes, and is not recorded. So two requests that
+//! finish in the other order, a request that was answered late, and a watch pass that a switch
+//! overtook leave the lock as the newest pass wanted it. When a pass was lost this way, or a
+//! request failed, the watch is woken to make a pass of its own at once, and it makes one
+//! whatever the setting says, so a lock that no state accounts for is let go within a minute at
+//! most.
 
 mod policy;
 mod port;
@@ -35,7 +44,14 @@ use soyeht_platform::{
     power::{self, Source},
 };
 use soyeht_protocol::{PowerState, PowerStatus, event, setting};
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::Notify;
 
 pub(crate) use port::SystemAwake;
 pub use port::{Applied, AwakePort};
@@ -50,12 +66,18 @@ const SYSTEM_WAIT: Duration = Duration::from_secs(30);
 pub(crate) struct State {
     port: SharedPort<dyn AwakePort>,
     status: PowerStatus,
+    /// The number of the newest pass; a pass with another number has been overtaken.
+    newest: Arc<AtomicU64>,
+    /// Wakes the watch before its minute is over.
+    wake: Arc<Notify>,
 }
 
 impl State {
     pub(crate) fn new(port: Box<dyn AwakePort>) -> Self {
         Self {
             port: SharedPort::new(port),
+            newest: Arc::new(AtomicU64::new(0)),
+            wake: Arc::new(Notify::new()),
             status: PowerStatus {
                 keep_awake: false,
                 state: PowerState::Off,
@@ -74,32 +96,68 @@ impl std::fmt::Debug for State {
 }
 
 impl State {
-    /// Whether nothing is asked and nothing is held.
-    fn is_idle(&self) -> bool {
-        !self.status.keep_awake && self.status.state == PowerState::Off
+    /// The number of a new pass, which overtakes every one before it. Under the Core lock.
+    fn issue(&self) -> u64 {
+        self.newest.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn is_newest(&self, number: u64) -> bool {
+        self.newest.load(Ordering::SeqCst) == number
+    }
+
+    /// Overtakes the passes in flight and has the watch look at the lock again now.
+    fn reconcile_soon(&self) {
+        self.issue();
+        self.wake.notify_one();
+    }
+}
+
+/// What the port needs to know to take its turn.
+#[derive(Clone)]
+struct Turn {
+    port: SharedPort<dyn AwakePort>,
+    newest: Arc<AtomicU64>,
+    number: u64,
+}
+
+impl Turn {
+    /// A new pass's turn, from the state under the Core lock.
+    fn issue(state: &State) -> Self {
+        Self {
+            port: state.port.clone(),
+            newest: Arc::clone(&state.newest),
+            number: state.issue(),
+        }
     }
 }
 
 /// What a pass off the lock found and did.
 struct Pass {
+    number: u64,
     wish: bool,
     want: Want,
     source: Source,
     applied: std::result::Result<Applied, power::Error>,
 }
 
-/// Looks at the power source, decides, and asks the system. It runs off the Core lock.
-fn pass(port: &SharedPort<dyn AwakePort>, wish: bool, floor: i64) -> Result<Pass> {
-    port.with(|port| {
-        let source = port.source();
+/// Looks at the power source, decides, and asks the system, when no newer pass has been issued by
+/// the time this one has the port. It runs off the Core lock. Nothing asks for the power source
+/// when the lock is not wanted, which is what keeps this cheap to make every minute.
+fn pass(turn: &Turn, wish: bool, floor: i64) -> Result<Option<Pass>> {
+    turn.port.with(|port| {
+        if turn.newest.load(Ordering::SeqCst) != turn.number {
+            return Ok(None);
+        }
+        let source = if wish { port.source() } else { Source::MAINS };
         let want = policy::decide(wish, floor, source);
         let applied = port.apply(want == Want::Hold);
-        Ok(Pass {
+        Ok(Some(Pass {
+            number: turn.number,
             wish,
             want,
             source,
             applied,
-        })
+        }))
     })
 }
 
@@ -125,20 +183,44 @@ fn status_after(pass: &Pass) -> PowerStatus {
     }
 }
 
-/// Records what a pass did, and tells the clients when it changed what they show.
-fn record(core: &mut Core, pass: &Pass) -> Result<()> {
+/// What recording a pass came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Recorded {
+    /// A newer pass or a newer setting overtook it: nothing was changed.
+    Dropped,
+    Done,
+    /// The system refused; the kind of the failure.
+    Failed(String),
+}
+
+/// Records what a pass did, and tells the clients when it changed what they show. A pass that was
+/// overtaken is dropped. A failure is returned, not logged: whoever called knows whether it can
+/// repeat.
+fn record(core: &mut Core, pass: &Pass) -> Result<Recorded> {
+    if !core.host.power.is_newest(pass.number) || pass.wish != wish(core)? {
+        return Ok(Recorded::Dropped);
+    }
     let status = status_after(pass);
-    if let Err(error) = &pass.applied {
-        log::failure("engine.keep_awake_failed", error);
+    let failure = pass
+        .applied
+        .as_ref()
+        .err()
+        .map(|error| error.failure_kind());
+    if core.host.power.status != status {
+        core.host.power.status = status;
+        core.transient_event(
+            event::POWER_CHANGED,
+            model::to_value(&core.host.power.status)?,
+        )?;
     }
-    if core.host.power.status == status {
-        return Ok(());
-    }
-    core.host.power.status = status;
-    core.transient_event(
-        event::POWER_CHANGED,
-        model::to_value(&core.host.power.status)?,
-    )
+    Ok(failure.map_or(Recorded::Done, Recorded::Failed))
+}
+
+/// What the person asked for.
+fn wish(core: &Core) -> Result<bool> {
+    Ok(settings::read(&core.store, setting::POWER_KEEP_AWAKE)?
+        .as_bool()
+        .unwrap_or(false))
 }
 
 fn floor(core: &Core) -> Result<i64> {
@@ -154,77 +236,106 @@ pub(crate) fn status(core: &Core) -> Result<Value> {
 
 /// `settings.set power.keepAwake`: the lock is made or let go off the Core lock, then the setting
 /// is stored under it.
+///
+/// A request that was overtaken, by a later one or by its own lateness, stores nothing and answers
+/// with the setting as it is: the newest request stores its own wish. Every way a request does not
+/// get to record what it did wakes the watch, which then brings the lock to the setting.
 pub(crate) fn set(
     core: &mut Core,
     connection: &str,
     params: &Value,
     wish: bool,
 ) -> Result<Outcome> {
-    let port = core.host.power.port.clone();
+    let turn = Turn::issue(&core.host.power);
     let floor = floor(core)?;
     let connection = connection.to_owned();
     let params = params.clone();
     Ok(Outcome::Offload(Offload::new(
         "The system took too long to change the wake lock",
         SYSTEM_WAIT,
-        move || pass(&port, wish, floor),
-        move |core, pass| {
-            let pass = pass?;
+        move || pass(&turn, wish, floor),
+        move |core, found| {
+            let pass = match found {
+                Ok(Some(pass)) if core.host.power.is_newest(pass.number) => pass,
+                Ok(_) => {
+                    core.host.power.reconcile_soon();
+                    return Ok(Outcome::Reply(json!({
+                        "key": setting::POWER_KEEP_AWAKE,
+                        "value": self::wish(core)?,
+                    })));
+                }
+                Err(error) => {
+                    core.host.power.reconcile_soon();
+                    return Err(error);
+                }
+            };
             let result = core.store_setting(
                 &connection,
                 &params,
                 setting::POWER_KEEP_AWAKE,
                 &json!(wish),
             )?;
-            record(core, &pass)?;
+            if let Recorded::Failed(kind) = record(core, &pass)? {
+                log::event("engine.keep_awake_failed", &[("kind", &kind)]);
+            }
             Ok(Outcome::Reply(result))
         },
     )))
 }
 
-/// The pass the watch makes next, or none when the lock is not asked for and nothing is held.
-fn plan(core: &Core) -> Result<Option<(SharedPort<dyn AwakePort>, bool, i64)>> {
-    let wish = settings::read(&core.store, setting::POWER_KEEP_AWAKE)?
-        .as_bool()
-        .unwrap_or(false);
-    if !wish && core.host.power.is_idle() {
-        return Ok(None);
-    }
-    Ok(Some((core.host.power.port.clone(), wish, floor(core)?)))
+/// The pass the watch makes next, from the state under the Core lock.
+fn plan(core: &Core) -> Result<(Turn, bool, i64, Arc<Notify>)> {
+    Ok((
+        Turn::issue(&core.host.power),
+        wish(core)?,
+        floor(core)?,
+        Arc::clone(&core.host.power.wake),
+    ))
 }
 
-/// Keeps the lock in step with the setting and the power source for as long as the engine runs.
+/// One pass of the watch: looks, decides, asks the system off the Core lock, and records. Returns
+/// what to wait on before the next, and the kind of a failure that is to be logged.
+async fn reconcile(core: &Shared, failures: &mut Streak) -> Result<(Arc<Notify>, Option<String>)> {
+    let (turn, wish, floor, wake) = core_lock::with(core, "keep_awake", |core| plan(core)).await?;
+    let found = tokio::task::spawn_blocking(move || pass(&turn, wish, floor)).await;
+    let recorded = core_lock::with(core, "keep_awake", move |core| {
+        Ok(match found {
+            Ok(Ok(Some(found))) => record(core, &found).map_err(|error| error.failure_kind()),
+            Ok(Ok(None)) => Ok(Recorded::Dropped),
+            Ok(Err(error)) => Err(error.failure_kind()),
+            Err(error) => Err(if error.is_panic() {
+                "pass_panicked"
+            } else {
+                "pass_cancelled"
+            }
+            .to_owned()),
+        })
+    })
+    .await?;
+    let to_log = match recorded {
+        Ok(Recorded::Dropped) => None,
+        Ok(Recorded::Done) => {
+            failures.succeed();
+            None
+        }
+        Ok(Recorded::Failed(kind)) | Err(kind) => failures.fail(&kind).then_some(kind),
+    };
+    Ok((wake, to_log))
+}
+
+/// Keeps the lock in step with the setting and the power source for as long as the engine runs. A
+/// failure that repeats is logged at its first pass and when its kind changes (`Streak`).
 pub(crate) async fn watch(core: Shared) -> Result<()> {
     let mut failures = Streak::once();
     loop {
-        let planned = core_lock::with(&core, "keep_awake", |core| plan(core)).await?;
-        if let Some((port, wish, floor)) = planned {
-            let found = tokio::task::spawn_blocking(move || pass(&port, wish, floor)).await;
-            let recorded = core_lock::with(&core, "keep_awake", move |core| {
-                Ok(match found {
-                    Ok(Ok(found)) => record(core, &found).map_err(|error| error.failure_kind()),
-                    Ok(Err(error)) => Err(error.failure_kind()),
-                    Err(error) => Err(if error.is_panic() {
-                        "pass_panicked"
-                    } else {
-                        "pass_cancelled"
-                    }
-                    .to_owned()),
-                })
-            })
-            .await?;
-            match recorded {
-                Ok(()) => {
-                    failures.succeed();
-                }
-                Err(kind) => {
-                    if failures.fail(&kind) {
-                        log::event("engine.keep_awake_error", &[("kind", &kind)]);
-                    }
-                }
-            }
+        let (wake, to_log) = reconcile(&core, &mut failures).await?;
+        if let Some(kind) = to_log {
+            log::event("engine.keep_awake_failed", &[("kind", &kind)]);
         }
-        tokio::time::sleep(POLL).await;
+        tokio::select! {
+            () = tokio::time::sleep(POLL) => {}
+            () = wake.notified() => {}
+        }
     }
 }
 
