@@ -17,7 +17,7 @@ pub(super) const SIZES: [(f32, f32); 4] = [
 
 /// What a scene changes in the window once it is open, before it draws. `scratch` is a folder of
 /// the run's own, for a scene that needs one; it is removed when the scene has been drawn.
-pub(super) type Prepare = fn(&mut Workbench, &Path, &mut Context<Workbench>);
+pub(super) type Prepare = std::rc::Rc<dyn Fn(&mut Workbench, &Path, &mut Context<Workbench>)>;
 
 /// A folder that is made for one render and removed with it.
 struct Scratch(PathBuf);
@@ -90,8 +90,11 @@ impl Scene {
         self
     }
 
-    fn prepared(mut self, prepare: Prepare) -> Scene {
-        self.prepare = Some(prepare);
+    fn prepared(
+        mut self,
+        prepare: impl Fn(&mut Workbench, &Path, &mut Context<Workbench>) + 'static,
+    ) -> Scene {
+        self.prepare = Some(std::rc::Rc::new(prepare));
         self
     }
 }
@@ -135,69 +138,55 @@ fn software_note() -> String {
     crate::graphics::software_note(Some(&specs)).unwrap_or_default()
 }
 
-/// The engine's word about the wake lock, as the window learns it on connecting (contract 27).
-fn powered(wb: &mut Workbench, status: Value, floor: i64) {
-    let status = serde_json::from_value(status)
-        .unwrap_or_else(|error| panic!("the state of the lock is not the wire's shape: {error}"));
-    wb.state
-        .apply(Event::KeepAwake(KeepAwakeEvent::Loaded { status, floor }));
-}
-
-/// The lock held, the lid not covered and a battery in use: the popover says both notes.
-fn held_with_notes(wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>) {
-    powered(
-        wb,
-        json!({"keepAwake": true, "state": "held", "lidCovered": false, "batteryPercent": 62}),
+/// The engine's word about the wake lock, as the window learns it on connecting (contract 27):
+/// held with the lid not covered and a battery in use (the popover says both notes), let go at
+/// the floor, and refused by the system.
+const POWER_STATES: [(&str, &str, i64); 3] = [
+    (
+        "held, with the notes",
+        r#"{"keepAwake": true, "state": "held", "lidCovered": false, "batteryPercent": 62}"#,
         50,
-    );
-}
-
-/// The lock let go at the floor.
-fn paused_at_the_floor(wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>) {
-    powered(
-        wb,
-        json!({
-            "keepAwake": true, "state": "paused", "pausedReason": "battery_floor",
-            "lidCovered": false, "batteryPercent": 19
-        }),
+    ),
+    (
+        "paused at the floor",
+        r#"{"keepAwake": true, "state": "paused", "pausedReason": "battery_floor",
+            "lidCovered": false, "batteryPercent": 19}"#,
         20,
-    );
-}
-
-/// The lock refused by the system, and one that cannot be held at all.
-fn failed(wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>) {
-    powered(
-        wb,
-        json!({"keepAwake": true, "state": "failed", "lidCovered": false}),
+    ),
+    (
+        "refused by the system",
+        r#"{"keepAwake": true, "state": "failed", "lidCovered": false}"#,
         100,
-    );
-}
+    ),
+];
 
 /// The keep-awake button, popover and Setup block in each state the engine can say.
 fn power_scenes() -> Vec<Scene> {
     let mut scenes = Vec::new();
-    for (name, prepare) in [
-        ("held, with the notes", held_with_notes as Prepare),
-        ("paused at the floor", paused_at_the_floor),
-        ("refused by the system", failed),
-    ] {
-        scenes.push(
-            Scene::new(format!("the keep-awake popover {name}"), false, "ws-ci")
-                .opened("keep-awake")
-                .prepared(prepare),
-        );
-        scenes.push(
-            Scene::new(
-                format!("the keep-awake panel of setup {name}"),
-                false,
+    for (name, status, floor) in POWER_STATES {
+        let power = move |wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>| {
+            let status = serde_json::from_str(status).unwrap_or_else(|error| {
+                panic!("the lock's state is not the wire's shape: {error}")
+            });
+            wb.state
+                .apply(Event::KeepAwake(KeepAwakeEvent::Loaded { status, floor }));
+        };
+        let views = [
+            ("the keep-awake popover", "ws-ci", Some("keep-awake")),
+            (
+                "the keep-awake panel of setup",
                 "ws-ci",
-            )
-            .opened("settings:setup")
-            .prepared(prepare),
-        );
-        scenes.push(
-            Scene::new(format!("the keep-awake button {name}"), false, "ws-mix").prepared(prepare),
-        );
+                Some("settings:setup"),
+            ),
+            ("the keep-awake button", "ws-mix", None),
+        ];
+        for (view, workspace, open) in views {
+            let scene = Scene::new(format!("{view} {name}"), false, workspace).prepared(power);
+            scenes.push(match open {
+                Some(open) => scene.opened(open),
+                None => scene,
+            });
+        }
     }
     scenes
 }
@@ -319,7 +308,7 @@ pub(super) fn render(scene: &Scene, size: (f32, f32)) -> Result<Frame, String> {
     let replay = fixture::replay(&fixture, ThemeName::DEFAULT, Some(size), scene.open)?;
     let mut render = Render::open(replay.into_setup(), size)?;
     let scratch = Scratch::new();
-    if let Some(prepare) = scene.prepare {
+    if let Some(prepare) = &scene.prepare {
         render.update(|wb, _, cx| prepare(wb, &scratch.0, cx))?;
     }
     let mut frame = render.settled()?;

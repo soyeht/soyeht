@@ -112,17 +112,22 @@ The window reads `power.status` when it connects and keeps what `power.changed` 
 what the three places show, so they never disagree:
 
 - a button at the top right of the window, left of the system's window controls: the coffee cup in
-  the accent while `held`, in the warning colour while `paused`, and in the secondary ink
-  otherwise. It is out of reach until the engine has answered, and its tooltip says why while
-  `paused`;
+  the accent while `held`, in the warning colour while the wish is on and the lock is not held, and in the secondary ink
+  otherwise. It is out of reach until the engine has answered, and its tooltip says why in that state;
 - its popover (`desktop.keepAwakePopoverWidth` wide until the Mac draws it too): the switch, `keepAwakeHelp`, the line of
   `paused`, `failed` or `unsupported`, the choices of the floor with the chosen one checked, and the
   notes of the lid and of the battery;
 - the same switch and the same choices in the Setup panel of Preferences.
 
-A switch that is `paused` reads on, in the warning colour, because the engine holds again by itself;
-one that is `failed` or `unsupported` reads off. A press shows the new position at once as pending,
-and the switch cannot be pressed again until the engine answers.
+A switch whose wish is on but whose lock is not held (`paused`, `failed`, or `unsupported` with
+the wish still on, or a state this build does not know) reads on in the warning colour, with the
+line that says why, and a press turns the wish off. A wish that is off on an `unsupported` system
+cannot be turned on. A press shows the new position at once as pending, and the switch cannot be
+pressed again until the engine answers or the connection ends.
+
+The window reads the state after the subscription is open. The engine sends `power.changed` only
+when the state really changes, so a `power.changed` or `settings.changed` heard while the read was
+in flight is newer than the read's answer, and the answer does not overwrite it.
 
 ## 7. What a test can show
 

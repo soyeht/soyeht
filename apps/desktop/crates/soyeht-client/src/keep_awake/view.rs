@@ -7,37 +7,32 @@ use soyeht_protocol::{PowerPauseReason, PowerState, PowerStatus};
 /// How the switch looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    /// Not asked, or the system said no: the switch reads off.
+    /// Not asked: the switch reads off.
     Off,
     /// Held: the switch reads on.
     On,
-    /// Asked, and let go for a reason that ends by itself: the switch reads on in the warning
-    /// colour and the line says why.
-    Paused,
-}
-
-/// A sentence under the switch, and whether it is a problem.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
-    pub text: String,
-    pub problem: bool,
+    /// Asked, and not held: paused for a reason that ends by itself, refused by the system, a
+    /// system that cannot hold a lock, or a state this build does not know. The switch reads on in
+    /// the warning color, since it is still asked for, and a press turns the wish off.
+    Waiting,
 }
 
 /// Everything the views read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub look: Look,
-    /// Where the knob is: the position the person asked for while the engine has not answered.
+    /// Where the knob is: the position the person asked for while the engine has not answered,
+    /// else the wish the engine holds.
     pub on: bool,
     /// A change waits for the engine's answer.
     pub busy: bool,
     /// The engine has told its state: until it has, the switch is out of reach.
     pub loaded: bool,
-    /// The switch can be pressed: the engine has answered, can hold a lock here, and is not
-    /// answering a change.
+    /// The switch can be pressed: the engine has answered and is not answering a change. A system
+    /// that cannot hold a lock still lets a wish that is on be turned off.
     pub can_change: bool,
     /// Why the lock is let go, or that it failed or cannot be held.
-    pub line: Option<Line>,
+    pub line: Option<String>,
     /// Said while the lock is held and the lid is not covered.
     pub lid_note: Option<&'static str>,
     /// Said while the lock is held with the lid covered on a computer that runs on its battery.
@@ -50,13 +45,6 @@ pub struct View {
 fn default_floor() -> i64 {
     soyeht_protocol::setting::default_value(soyeht_protocol::setting::POWER_BATTERY_FLOOR_PERCENT)
         .map_or(0, |value| value.as_i64().unwrap_or_default())
-}
-
-fn problem(sentence: &str) -> Line {
-    Line {
-        text: sentence.to_owned(),
-        problem: true,
-    }
 }
 
 /// "Paused: battery at {percent}%." with the charge the engine read, or the floor when it read
@@ -88,32 +76,29 @@ impl View {
                 floor,
             };
         };
-        let (look, line) = match status.state {
-            PowerState::Held => (Look::On, None),
-            PowerState::Paused => {
-                let sentence = match status.paused_reason {
-                    Some(PowerPauseReason::BatteryOnly) => text::PAUSED_BATTERY_ONLY.to_owned(),
-                    _ => paused_at_floor(status, floor),
-                };
-                (
-                    Look::Paused,
-                    Some(Line {
-                        text: sentence,
-                        problem: true,
-                    }),
-                )
-            }
-            PowerState::Unsupported => (Look::Off, Some(problem(text::UNSUPPORTED))),
-            PowerState::Failed => (Look::Off, Some(problem(text::FAILED))),
-            _ => (Look::Off, None),
-        };
         let held = status.state == PowerState::Held;
+        let line = match status.state {
+            PowerState::Paused => Some(match status.paused_reason {
+                Some(PowerPauseReason::BatteryOnly) => text::PAUSED_BATTERY_ONLY.to_owned(),
+                _ => paused_at_floor(status, floor),
+            }),
+            PowerState::Unsupported => Some(text::UNSUPPORTED.to_owned()),
+            PowerState::Failed => Some(text::FAILED.to_owned()),
+            _ => None,
+        };
+        let look = match (status.keep_awake, held) {
+            (_, true) => Look::On,
+            (true, false) => Look::Waiting,
+            (false, false) => Look::Off,
+        };
+        // Nothing is held by a system that cannot, so a wish that is off cannot be turned on there.
+        let cannot = status.state == PowerState::Unsupported && !status.keep_awake;
         Self {
             look,
             loaded: true,
-            on: pending.unwrap_or(matches!(look, Look::On | Look::Paused)),
+            on: pending.unwrap_or(status.keep_awake || held),
             busy: pending.is_some(),
-            can_change: pending.is_none() && status.state != PowerState::Unsupported,
+            can_change: pending.is_none() && !cannot,
             line,
             lid_note: (held && !status.lid_covered).then_some(text::LID_NOTE),
             battery_note: (held && status.lid_covered && status.battery_percent.is_some())

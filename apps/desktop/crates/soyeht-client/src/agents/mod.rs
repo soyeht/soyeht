@@ -344,6 +344,7 @@ impl State {
             Effect::LoadReadiness,
             Effect::LoadSupervisor,
         ];
+        self.keep_awake.begin_load();
         // Only an engine that offers avatars is asked for them; one that does not has none.
         if self.avatars.offered() {
             effects.push(Effect::LoadAvatars);

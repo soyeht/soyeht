@@ -316,7 +316,10 @@ impl State {
                 self.problem = None;
                 self.adopt(snapshot)
             }
-            Event::Disconnected(reason) => self.disconnected(reason),
+            Event::Disconnected(reason) => {
+                self.keep_awake.disconnected();
+                self.disconnected(reason)
+            }
             Event::Starting => {
                 self.connection = Connection::Starting;
                 Vec::new()

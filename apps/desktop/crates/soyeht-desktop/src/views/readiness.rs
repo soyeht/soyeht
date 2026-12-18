@@ -27,7 +27,7 @@ impl Workbench {
         let content = self
             .readiness_list(palette, cx)
             .child(self.login_start_section(palette, cx))
-            .child(self.keep_awake_section(palette, cx))
+            .child(super::keep_awake::setup_section(palette, self, cx))
             .child(self.updates_section(palette, cx))
             .child(self.diagnostics_section(palette, cx))
             .children(

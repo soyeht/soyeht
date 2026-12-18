@@ -4,7 +4,7 @@
 
 use super::{
     harness_menu::{Pick, Picker},
-    menus,
+    keep_awake, menus,
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
         spacer, text_width, top_bar_button, waiting_badge, working_dot,
@@ -75,7 +75,7 @@ impl Workbench {
                     .map(|note| self.trust_shield(note, palette, cx)),
             )
             .child(self.new_pane_button(connected, palette, cx))
-            .child(self.keep_awake_button(connected, palette, cx))
+            .child(keep_awake::button(palette, self, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
     }

@@ -14,7 +14,7 @@ mod tests;
 mod view;
 
 pub use commands::{Command, run};
-pub use view::{Line, Look, View, floor_label};
+pub use view::{Look, View, floor_label};
 
 use serde_json::Value;
 use soyeht_protocol::{PowerStatus, setting};
@@ -52,6 +52,14 @@ pub struct KeepAwake {
     floor: Option<i64>,
     /// The position of the switch the person asked for, until the engine answers.
     pending: Option<bool>,
+    /// The engine has told the state (`power.changed`, or the wish in `settings.changed`) since the
+    /// connection was made. Every state a read answers was sent as an event on the same ordered
+    /// connection before the answer, so an event heard in that window is the answer or newer than
+    /// it. The engine sends an event only when the state really changes, so a state taken from an
+    /// older reply would never be put right.
+    heard_status: bool,
+    /// The same for the floor, from `settings.changed`.
+    heard_floor: bool,
 }
 
 /// What the replica learns from the engine about the lock.
@@ -72,12 +80,28 @@ impl KeepAwake {
     pub fn apply(&mut self, event: Event) {
         match event {
             Event::Loaded { status, floor } => {
-                self.status = Some(status);
-                self.floor = Some(floor);
+                if !self.heard_status || self.status.is_none() {
+                    self.status = Some(status);
+                }
+                if !self.heard_floor || self.floor.is_none() {
+                    self.floor = Some(floor);
+                }
             }
             Event::Answered | Event::Refused => self.pending = None,
             Event::FloorSet(percent) => self.floor = Some(percent),
         }
+    }
+
+    /// The state is being read again (a connection was made): an event that arrives from now on is
+    /// newer than the answer.
+    pub(crate) fn begin_load(&mut self) {
+        self.heard_status = false;
+        self.heard_floor = false;
+    }
+
+    /// The connection ended: nothing asked of the engine will be answered.
+    pub(crate) fn disconnected(&mut self) {
+        self.pending = None;
     }
 
     /// `power.changed`: the engine let go of the lock, took it, or paused it. A state that arrives
@@ -86,6 +110,7 @@ impl KeepAwake {
         if self.pending == Some(status.keep_awake) {
             self.pending = None;
         }
+        self.heard_status = true;
         self.status = Some(status);
     }
 
@@ -93,10 +118,24 @@ impl KeepAwake {
     pub fn setting_changed(&mut self, key: &str, value: &Value) -> bool {
         match key {
             setting::POWER_BATTERY_FLOOR_PERCENT => {
-                self.floor = value.as_i64().or(self.floor);
+                if let Some(percent) = value.as_i64() {
+                    self.floor = Some(percent);
+                    self.heard_floor = true;
+                }
                 true
             }
-            setting::POWER_KEEP_AWAKE => true,
+            setting::POWER_KEEP_AWAKE => {
+                // The wish changed, here or on another device: follow it, whatever the state
+                // that goes with it is, which `power.changed` brings.
+                if let (Some(status), Some(wish)) = (self.status.as_mut(), value.as_bool()) {
+                    status.keep_awake = wish;
+                    self.heard_status = true;
+                    if self.pending == Some(wish) {
+                        self.pending = None;
+                    }
+                }
+                true
+            }
             _ => false,
         }
     }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{Event as ClientEvent, State, snapshot::Snapshot};
 use serde_json::json;
-use soyeht_protocol::{EventName, PowerPauseReason, PowerState, client_policy};
+use soyeht_protocol::{EventName, PowerPauseReason, PowerState, client_policy, setting};
 
 fn status(state: PowerState, keep_awake: bool) -> PowerStatus {
     PowerStatus {
@@ -93,44 +93,113 @@ fn a_pause_at_the_floor_says_the_charge_and_one_for_battery_only_says_so() {
     paused.paused_reason = Some(PowerPauseReason::BatteryFloor);
     paused.battery_percent = Some(19);
     let view = loaded(paused.clone(), 20).view();
-    assert_eq!(view.look, Look::Paused);
+    assert_eq!(view.look, Look::Waiting);
     assert!(view.on, "it is still asked for, and holds again by itself");
-    assert_eq!(
-        view.line,
-        Some(Line {
-            text: "Paused: battery at 19%.".into(),
-            problem: true
-        })
-    );
+    assert_eq!(view.line.as_deref(), Some("Paused: battery at 19%."));
     paused.battery_percent = None;
     assert_eq!(
-        loaded(paused.clone(), 20).view().line.map(|line| line.text),
+        loaded(paused.clone(), 20).view().line,
         Some("Paused: battery at 20%.".into()),
         "with no reading, the floor"
     );
     paused.paused_reason = Some(PowerPauseReason::BatteryOnly);
     assert_eq!(
-        loaded(paused, 100).view().line.map(|line| line.text),
+        loaded(paused, 100).view().line,
         Some(client_policy::KEEP_AWAKE_PAUSED_BATTERY_ONLY.to_owned())
     );
 }
 
 #[test]
-fn a_failure_and_an_unsupported_system_say_so_and_the_switch_reads_off() {
+fn a_failure_reads_as_asked_and_waiting_and_an_unsupported_system_still_lets_the_wish_go_off() {
     let failed = loaded(status(PowerState::Failed, true), 20).view();
     assert_eq!(
         (failed.look, failed.on, failed.can_change),
-        (Look::Off, false, true)
+        (Look::Waiting, true, true),
+        "the wish stands, and a press turns it off"
     );
     assert_eq!(
-        failed.line.map(|line| line.text),
+        failed.line,
         Some(client_policy::KEEP_AWAKE_FAILED.to_owned())
     );
     let unsupported = loaded(status(PowerState::Unsupported, false), 20).view();
     assert!(!unsupported.can_change, "nothing can be held here");
     assert_eq!(
-        unsupported.line.map(|line| line.text),
+        unsupported.line,
         Some(client_policy::KEEP_AWAKE_UNSUPPORTED.to_owned())
+    );
+    let mut asked = loaded(status(PowerState::Unsupported, true), 20);
+    assert!(
+        asked.view().can_change,
+        "an existing wish can be turned off"
+    );
+    assert_eq!(asked.ask(false), Some(Command::SetKeepAwake(false)));
+}
+
+#[test]
+fn a_state_this_build_does_not_know_keeps_the_switch_in_reach() {
+    let status: PowerStatus = serde_json::from_value(json!({
+        "keepAwake": true, "state": "some-future-state", "lidCovered": false
+    }))
+    .unwrap();
+    let view = loaded(status, 20).view();
+    assert_eq!(
+        (view.loaded, view.can_change, view.look, view.line),
+        (true, true, Look::Waiting, None)
+    );
+}
+
+#[test]
+fn an_event_heard_while_the_state_was_being_read_is_not_overwritten_by_the_older_reply() {
+    let mut power = KeepAwake::default();
+    power.begin_load();
+    power.changed(status(PowerState::Held, true));
+    power.apply(Event::Loaded {
+        status: status(PowerState::Off, false),
+        floor: 20,
+    });
+    assert_eq!(power.view().look, Look::On, "the event is the newer word");
+    power.setting_changed(setting::POWER_BATTERY_FLOOR_PERCENT, &json!(50));
+    power.apply(Event::Loaded {
+        status: status(PowerState::Held, true),
+        floor: 20,
+    });
+    assert_eq!(power.view().floor, 50);
+    power.begin_load();
+    power.apply(Event::Loaded {
+        status: status(PowerState::Off, false),
+        floor: 30,
+    });
+    assert_eq!(
+        (power.view().look, power.view().floor),
+        (Look::Off, 30),
+        "a new connection reads again and takes the answer"
+    );
+}
+
+#[test]
+fn the_wish_in_a_settings_change_moves_the_switch_and_ends_its_wait() {
+    let mut power = loaded(status(PowerState::Off, false), 20);
+    power.ask(true);
+    assert!(power.setting_changed(setting::POWER_KEEP_AWAKE, &json!(true)));
+    let view = power.view();
+    assert_eq!((view.busy, view.on), (false, true));
+}
+
+#[test]
+fn a_lost_connection_ends_a_wait_with_no_message() {
+    let mut state = State::default();
+    state.apply(ClientEvent::Connected(Snapshot::default()));
+    state.apply(ClientEvent::KeepAwake(Event::Loaded {
+        status: status(PowerState::Off, false),
+        floor: 20,
+    }));
+    state.keep_awake.ask(true);
+    state.apply(ClientEvent::Disconnected("gone".into()));
+    let view = state.keep_awake.view();
+    assert!(!view.busy);
+    assert_eq!(
+        view.line, None,
+        "no 'could not keep awake' for a dropped line"
     );
 }
 
