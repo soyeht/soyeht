@@ -1,8 +1,8 @@
 // Generated from contracts/design-tokens.json. Do not edit.
 use super::Palette;
 
-/// The reviewed themes, in the order of `palettes` in the token file. The first one is the
-/// seeded default.
+/// The reviewed themes, in the order of `palettes` in the token file. `DEFAULT` is the one the
+/// token file names as `defaultPalette`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeName {
     NeoMilk,
@@ -28,7 +28,7 @@ impl ThemeName {
         Self::NeoMidnightTeal,
         Self::NeoDeepHarbor,
     ];
-    pub const DEFAULT: Self = Self::ALL[0];
+    pub const DEFAULT: Self = Self::NeoSunriseGold;
 
     pub fn palette(self) -> &'static Palette {
         match self {
@@ -95,6 +95,7 @@ pub(super) static MILK: Palette = Palette {
     well_shadow: 0xA6B4C8,
     well_rim: 0xFFFFFF,
     track: 0xFFFFFF,
+    cast: 0x3E4A66,
     selection: 0xC9D6EE,
     presentation_letterbox: 0x151A24,
     well_lip: None,
@@ -123,6 +124,7 @@ pub(super) static PALE_MIST: Palette = Palette {
     well_shadow: 0x8C9395,
     well_rim: 0xD1D9DB,
     track: 0xD1D9DB,
+    cast: 0x25363B,
     selection: 0x99B2CC,
     presentation_letterbox: 0x172226,
     well_lip: None,
@@ -151,6 +153,7 @@ pub(super) static MISTY_BLUE: Palette = Palette {
     well_shadow: 0x517480,
     well_rim: 0x93B7C5,
     track: 0x93B7C5,
+    cast: 0x0C1012,
     selection: 0x6691AE,
     presentation_letterbox: 0x0B151A,
     well_lip: None,
@@ -179,6 +182,7 @@ pub(super) static SUNLIT_CHARTREUSE: Palette = Palette {
     well_shadow: 0xA2A13C,
     well_rim: 0xECE77F,
     track: 0xECE77F,
+    cast: 0x3E3D28,
     selection: 0xD3BD58,
     presentation_letterbox: 0x242315,
     well_lip: None,
@@ -207,6 +211,7 @@ pub(super) static SUNRISE_GOLD: Palette = Palette {
     well_shadow: 0xB38531,
     well_rim: 0xFFCA73,
     track: 0xFFCA73,
+    cast: 0x362E22,
     selection: 0xDE9F4E,
     presentation_letterbox: 0x241D14,
     well_lip: None,
@@ -235,6 +240,7 @@ pub(super) static DEEP_VINE: Palette = Palette {
     well_shadow: 0x131400,
     well_rim: 0x3F412A,
     track: 0x4A4C35,
+    cast: 0x242711,
     selection: 0x736631,
     presentation_letterbox: 0x11120B,
     well_lip: Some(0x060700),
@@ -263,6 +269,7 @@ pub(super) static DEEP_FOREST: Palette = Palette {
     well_shadow: 0x001200,
     well_rim: 0x264126,
     track: 0x324C32,
+    cast: 0x0D270E,
     selection: 0x4D6A31,
     presentation_letterbox: 0x071008,
     well_lip: Some(0x000100),
@@ -291,6 +298,7 @@ pub(super) static MIDNIGHT_TEAL: Palette = Palette {
     well_shadow: 0x000104,
     well_rim: 0x0B2A39,
     track: 0x1A3746,
+    cast: 0x001019,
     selection: 0x2A4D72,
     presentation_letterbox: 0x000B10,
     well_lip: Some(0x000104),
@@ -319,6 +327,7 @@ pub(super) static DEEP_HARBOR: Palette = Palette {
     well_shadow: 0x001E26,
     well_rim: 0x304D56,
     track: 0x3B5861,
+    cast: 0x13313A,
     selection: 0x266885,
     presentation_letterbox: 0x0B161A,
     well_lip: Some(0x00151B),
@@ -354,6 +363,7 @@ pub mod space {
     pub const X18: f32 = 18.0;
     pub const X20: f32 = 20.0;
     pub const X22: f32 = 22.0;
+    pub const X24: f32 = 24.0;
 }
 pub mod type_scale {
     pub const MICRO: f32 = 10.0;
@@ -435,6 +445,7 @@ pub mod layout {
     pub const TOP_BAR_LEADING_INSET: f32 = 52.0;
     pub const TOP_BAR_CONTROL_HEIGHT: f32 = 34.0;
     pub const WORKSPACE_TAB_HEIGHT: f32 = 36.0;
+    pub const WORKSPACE_TAB_FACE: f32 = 28.0;
     pub const WORKSPACE_TAB_MAXIMUM_WIDTH: f32 = 216.0;
     pub const WORKSPACE_OVERFLOW_BUTTON_WIDTH: f32 = 44.0;
     pub const WORKSPACE_OVERFLOW_POPOVER_WIDTH: f32 = 340.0;
@@ -450,7 +461,7 @@ pub mod layout {
     pub const NEEDS_YOU_PICKER_WIDTH: f32 = 560.0;
     pub const NEEDS_YOU_ROW_HEIGHT: f32 = 48.0;
     pub const NEEDS_YOU_LIST_MAXIMUM_HEIGHT: f32 = 336.0;
-    pub const SWITCH_POPOVER_WIDTH: f32 = 448.0;
+    pub const SWITCH_POPOVER_WIDTH: f32 = 380.0;
     pub const HARNESS_PICKER_WIDTH: f32 = 420.0;
     pub const HARNESS_LIST_HEIGHT: f32 = 260.0;
     pub const SEARCH_FIELD_HEIGHT: f32 = 32.0;
@@ -471,6 +482,7 @@ pub mod layout {
     pub const TASK_FIELD_HEIGHT: f32 = 40.0;
     pub const TASK_TOOLBAR_HEIGHT: f32 = 34.0;
     pub const AVATAR_STAGE_HEIGHT: f32 = 168.0;
+    pub const AVATAR_DOCK_SIDE: f32 = 296.0;
     pub const AVATAR_STAGE_COLLAPSED_HEIGHT: f32 = 56.0;
     pub const AVATAR_THUMBNAIL_SIZE: f32 = 72.0;
 }
@@ -557,6 +569,49 @@ pub mod editor {
     pub const PREVIEW_MAX_WIDTH: f32 = 460.0;
     pub const PREVIEW_HEADER_HEIGHT: f32 = 26.0;
 }
+pub mod floating {
+    pub const AMBIENT_OFFSET: f32 = 1.0;
+    pub const AMBIENT_BLUR: f32 = 3.0;
+    pub const AMBIENT_OPACITY: f32 = 0.12;
+    pub const MENU_OFFSET: f32 = 10.0;
+    pub const MENU_BLUR: f32 = 28.0;
+    pub const MENU_OPACITY: f32 = 0.22;
+    pub const SHEET_OFFSET: f32 = 16.0;
+    pub const SHEET_BLUR: f32 = 48.0;
+    pub const SHEET_OPACITY: f32 = 0.28;
+    pub const SCRIM_OPACITY: f32 = 0.24;
+    pub const DARK_AMBIENT_OPACITY: f32 = 0.3;
+    pub const DARK_MENU_OPACITY: f32 = 0.5;
+    pub const DARK_SHEET_OPACITY: f32 = 0.6;
+    pub const DARK_SCRIM_OPACITY: f32 = 0.5;
+}
+pub mod menu {
+    pub const ROW_HEIGHT: f32 = 32.0;
+    pub const ROW_HEIGHT_DETAIL: f32 = 44.0;
+    pub const ROW_HEIGHT_COMMAND: f32 = 36.0;
+    pub const PADDING: f32 = 6.0;
+    pub const ROW_RADIUS: f32 = 8.0;
+    pub const MIN_WIDTH: f32 = 220.0;
+    pub const MAX_WIDTH: f32 = 320.0;
+    pub const ICON_SIZE: f32 = 16.0;
+    pub const CHECK_SIZE: f32 = 16.0;
+    pub const CHEVRON_SIZE: f32 = 14.0;
+}
+pub mod control {
+    pub const HEIGHT: f32 = 32.0;
+    pub const RADIUS: f32 = 8.0;
+    pub const FOCUS_WIDTH: f32 = 1.5;
+}
+pub mod sheet {
+    pub const WIDTH: f32 = 560.0;
+    pub const ROW_HEIGHT: f32 = 48.0;
+    pub const CLOSE_SIZE: f32 = 28.0;
+}
+pub mod preferences {
+    pub const WIDTH: f32 = 880.0;
+    pub const HEIGHT: f32 = 624.0;
+    pub const SIDEBAR_WIDTH: f32 = 208.0;
+}
 pub mod desktop {
     pub const WINDOW_WIDTH: f32 = 1280.0;
     pub const WINDOW_HEIGHT: f32 = 800.0;
@@ -581,7 +636,6 @@ pub mod desktop {
     pub const DISCLOSURE_GLYPH: f32 = 10.0;
     pub const STATUS_DOT: f32 = 7.0;
     pub const CHIP_MAX_WIDTH: f32 = 180.0;
-    pub const MENU_MIN_WIDTH: f32 = 180.0;
     pub const TOOLTIP_MAX_WIDTH: f32 = 360.0;
     pub const THEME_CARD_WIDTH: f32 = 300.0;
     pub const THEME_CARD_HEIGHT: f32 = 76.0;
@@ -595,8 +649,6 @@ pub mod desktop {
     pub const SWATCH_ACCENT_HEIGHT: f32 = 18.0;
     pub const SWATCH_WELL_LEFT: f32 = 59.0;
     pub const SWATCH_WELL_SIZE: f32 = 22.0;
-    pub const MENU_CHECK_GLYPH: f32 = 14.0;
-    pub const MENU_HARNESS_ROW_HEIGHT: f32 = 42.0;
     pub const PANE_TITLE_MAX_WIDTH: f32 = 260.0;
     pub const RENAME_FIELD_MIN_WIDTH: f32 = 120.0;
     pub const POPUP_GAP: f32 = 4.0;
@@ -635,10 +687,7 @@ pub mod desktop {
     pub const SWITCH_POPOVER_MAXIMUM_HEIGHT: f32 = 780.0;
     pub const SWITCH_POPOVER_PADDING: f32 = 14.0;
     pub const EFFORT_SEGMENT_INSET: f32 = 3.0;
-    pub const PREFERENCES_WIDTH: f32 = 1080.0;
-    pub const PREFERENCES_HEIGHT: f32 = 700.0;
     pub const PREFERENCES_INSET: f32 = 12.0;
-    pub const PREFERENCES_SIDEBAR_WIDTH: f32 = 220.0;
     pub const PREFERENCES_SIDEBAR_ROW_HEIGHT: f32 = 34.0;
     pub const PREFERENCES_SIDE_PADDING: f32 = 22.0;
     pub const PREFERENCES_TITLE_SIZE: f32 = 16.0;

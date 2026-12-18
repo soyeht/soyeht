@@ -94,3 +94,22 @@ fn a_route_that_waits_is_dialled_at_once_and_its_waits_start_over() {
     );
     engine.stop();
 }
+
+#[test]
+fn a_request_to_dial_while_connected_does_not_cut_the_next_wait_short() {
+    let (listener, path) = listen("wake-stale");
+    let (engine, inbox) = Engine::start(path);
+    let remote = accept_connected(&listener, &inbox);
+    // Nothing is waiting: neither request means anything to a live route.
+    engine.try_again();
+    drop(remote);
+    wait_for(&inbox, |event| matches!(event, Event::Disconnected(_)));
+    let ended = Instant::now();
+    let _again = FakeEngine::accept(&listener);
+    assert!(
+        ended.elapsed() >= Duration::from_millis(800),
+        "dialled at once: {:?}",
+        ended.elapsed()
+    );
+    engine.stop();
+}

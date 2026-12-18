@@ -10,7 +10,7 @@ read "Status" in the [README](../README.md).
   Linux PC. The terminals and agents run on this computer, and your phone is a window onto it.
 - **Git** and **Node.js**. Soyeht lists them as required, and starts the agents' adapters through
   Node.js. The Setup list (below) shows the command that installs each one that is missing.
-- At least one agent: Claude Code, Codex, Cursor or OpenCode. The list says "one is enough".
+- At least one agent: Claude Code, Codex, Cursor, OpenCode or Antigravity. The list says "one is enough".
 - To use a phone: [Tailscale](https://tailscale.com) on the computer and on the phone, signed in
   to the same tailnet, and a Mac (see "Pair an iPhone or iPad").
 
@@ -60,8 +60,8 @@ choose "Check again".
 
 ## Install and sign in to an agent
 
-Under "Agents · one is enough" the list names the four supported agents (Claude Agent, Codex,
-Cursor and OpenCode) with their install commands. Run the command for the one you use, in a
+Under "Agents · one is enough" the list names the five supported agents (Claude Agent, Codex,
+Cursor, OpenCode and Antigravity) with their install commands. Run the command for the one you use, in a
 terminal, and choose "Check again". You can also use any other program that runs in a terminal;
 open it in a terminal pane.
 
@@ -116,6 +116,7 @@ tooltips of the pane's header buttons on Windows and Linux).
 | Shift-Command-arrow / Ctrl+Shift+arrow | Move the focus to the pane to the left, right, above or below |
 | Shift-Command-] and [ / Ctrl+Shift+] and [ | Move the focus to the next or the previous pane, in the order they are drawn |
 | Shift-Command-N / Ctrl+Shift+N | New pane: the menu of the "+" button (Mac: the new pane form) |
+| Shift-Command-Z / Ctrl+Shift+Z | Zoom the focused pane to the whole stage; the same key brings the others back. Escape does too, unless a terminal or a text field needs it. The other panes keep running |
 | Shift-Command-W / Ctrl+Shift+W | Close the pane (it asks first when it runs a process or holds unsaved text) |
 
 The bar is the key to the left of Return and the minus is the key next to 0, on a US keyboard.
@@ -127,7 +128,7 @@ takes Ctrl+_ (readline's undo) and Ctrl+Shift with an arrow takes the key some t
 use. A terminal gets
 every other key it had, Ctrl+B included: the pane keys always hold Shift together with the window
 key. These keys replace the Command-D, Shift-Command-D, Option-Command-arrow and Command-[ and ]
-of earlier builds on the Mac. The keys are `paneShortcuts` of `x-clientPolicy` in
+of earlier builds on the Mac. While a pane is zoomed the arrows and the next and previous keys show the pane they reach. Shift-Command-Z is Redo in a text on the Mac, which still redoes there when there is something to redo; on Windows and Linux Ctrl+Y redoes, as Ctrl+Shift+Z is the zoom. The keys are `paneShortcuts` of `x-clientPolicy` in
 `contracts/protocol.json`
 ([ADR 0183](adr/0183-pane-keys-are-command-shift-and-one-table.md)).
 

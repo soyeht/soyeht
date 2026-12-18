@@ -35,12 +35,31 @@ COLOR_ROLES = (
     "wellShadow",
     "wellRim",
     "track",
+    "cast",
 )
 # Roles that take the value of another role of the same palette unless the palette spells its own
 # (ADR 0189): `window` is the ground of the window and its chrome, the figure-ground step under the
 # panes (`face`) that a flat well inside a pane (`canvas`) does not give; `track` is the groove of a
 # gauge or a segmented control that sits on the window, where `well` would vanish.
 DERIVED_ROLES = {"window": "well", "track": "shadowLight"}
+
+
+def luma(color):
+    """The luminance of a `#RRGGBB` colour as the clients weigh it: the channels as they are."""
+    red, green, blue = (int(color[index : index + 2], 16) for index in (1, 3, 5))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def cast_role(palette):
+    """The colour a floating surface casts and the scrim dims with (ADR 0191): the `ink` where the ink
+    is darker than the face (every light palette), the palette's own `well` where it is not (a dark
+    palette's ink is a light text colour, and a light shadow would read as a glow). Never typed per
+    palette, so the rule exists once; `cast` is `well` exactly on the dark palettes."""
+    return palette["ink"] if luma(palette["ink"]) < luma(palette["face"]) else palette["well"]
+
+
+# Roles computed from the others of the palette unless the palette spells its own.
+COMPUTED_ROLES = {"cast": cast_role}
 # Optional roles of a palette: a missing syntaxType or diffAdded falls back to an ANSI slot,
 # exactly as `SoyehtThemePalette.make` does.
 FALLBACKS = {"syntaxType": 13, "diffAdded": 10}
@@ -49,6 +68,9 @@ FALLBACKS = {"syntaxType": 13, "diffAdded": 10}
 # which is a lighter step there and never an alpha.
 EINK_ROLES = ("border", "dim")
 EINK_PALETTE = "einkPalette"
+# The palette every client seeds an unset theme preference with: the name of one of `palettes`,
+# whatever its place in that list, so that the order of the themes and their names stay as they are.
+DEFAULT_PALETTE = "defaultPalette"
 PALETTE_KEYS = set(COLOR_ROLES) | {
     "displayName",
     "wellLip",
@@ -70,6 +92,11 @@ NUMERIC_SECTIONS = {
     "paneInterior": "PaneInterior",
     "composer": "Composer",
     "editor": "Editor",
+    "floating": "Floating",
+    "menu": "Menu",
+    "control": "Control",
+    "sheet": "Sheet",
+    "preferences": "Preferences",
 }
 # Sections only the Android app reads (its e-ink mode, ADR 0155): the Kotlin output has them and the Swift and
 # Rust outputs do not, so a client that does not use them carries no unused public name.
@@ -103,7 +130,7 @@ def validate_palette(name, palette, extra=()):
     if not isinstance(palette.get("displayName"), str) or not palette["displayName"]:
         raise ValueError(f"palette {name}: displayName is required")
     for role in (*COLOR_ROLES, "selection", "presentationLetterbox"):
-        if role in DERIVED_ROLES and role not in palette:
+        if (role in DERIVED_ROLES or role in COMPUTED_ROLES) and role not in palette:
             continue
         _hex(palette.get(role), f"palette {name} {role}")
     if "wellLip" not in palette:
@@ -126,7 +153,7 @@ def validate_palette(name, palette, extra=()):
 
 def validate_tokens(document):
     expected = {
-        "palettes", EINK_PALETTE, "fonts", "elevation", DESKTOP_SECTION, *NUMERIC_SECTIONS, *ANDROID_SECTIONS
+        "palettes", DEFAULT_PALETTE, EINK_PALETTE, "fonts", "elevation", DESKTOP_SECTION, *NUMERIC_SECTIONS, *ANDROID_SECTIONS
     }
     if set(document) != expected:
         raise ValueError(f"design tokens need exactly {sorted(expected)}")
@@ -136,6 +163,8 @@ def validate_tokens(document):
         raise ValueError("at least one palette is required")
     for name, palette in document["palettes"].items():
         validate_palette(name, palette)
+    if document[DEFAULT_PALETTE] not in document["palettes"]:
+        raise ValueError(f"{DEFAULT_PALETTE} must name one of the palettes")
     validate_palette(EINK_PALETTE, document[EINK_PALETTE], EINK_ROLES)
     for section in (*NUMERIC_SECTIONS, *ANDROID_SECTIONS, DESKTOP_SECTION):
         for key, value in document[section].items():
@@ -160,6 +189,8 @@ def expand_roles(document):
     for palette in (*expanded["palettes"].values(), expanded[EINK_PALETTE]):
         for role, source in DERIVED_ROLES.items():
             palette.setdefault(role, palette[source])
+        for role, compute in COMPUTED_ROLES.items():
+            palette.setdefault(role, compute(palette))
     return expanded
 
 
@@ -215,11 +246,11 @@ def swift_themes(document):
     )
     mapping = "\n".join(f"    case .{theme_case(name)}: .{name}" for name in palettes)
     return (
-        "/// The reviewed themes, in the order of `palettes` in the token file. The first one is\n"
-        "/// the seeded default.\n"
+        "/// The reviewed themes, in the order of `palettes` in the token file. `seededDefault` is\n"
+        "/// the one the token file names as `defaultPalette`.\n"
         "public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {\n"
         f"{cases}\n\n"
-        f"  public static let seededDefault = TerminalColorTheme.{theme_case(next(iter(palettes)))}\n\n"
+        f"  public static let seededDefault = TerminalColorTheme.{theme_case(document[DEFAULT_PALETTE])}\n\n"
         f"  public var displayName: String {{\n    switch self {{\n{names}\n    }}\n  }}\n\n"
         f"  public var palette: SoyehtThemePalette {{\n    switch self {{\n{mapping}\n    }}\n  }}\n"
         "}\n"
@@ -242,13 +273,13 @@ def rust_themes(document):
         f"Self::{v} => {json.dumps(theme_case(name))}," for v, name in zip(variants, palettes)
     )
     return (
-        "/// The reviewed themes, in the order of `palettes` in the token file. The first one is the\n"
-        "/// seeded default.\n"
+        "/// The reviewed themes, in the order of `palettes` in the token file. `DEFAULT` is the one the\n"
+        "/// token file names as `defaultPalette`.\n"
         "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n"
         f"pub enum ThemeName {{\n{cases}\n}}\n\n"
         "impl ThemeName {\n"
         f"pub const ALL: &[Self] = &[{listed}];\n"
-        "pub const DEFAULT: Self = Self::ALL[0];\n\n"
+        f"pub const DEFAULT: Self = Self::{variants[list(palettes).index(document[DEFAULT_PALETTE])]};\n\n"
         f"pub fn palette(self) -> &'static Palette {{\nmatch self {{\n{palette_arms}\n}}\n}}\n\n"
         f"pub fn display_name(self) -> &'static str {{\nmatch self {{\n{name_arms}\n}}\n}}\n\n"
         "/// The name a client persists the choice under: the Mac's `TerminalColorTheme` raw value.\n"
@@ -441,8 +472,10 @@ def render_kotlin(document, header):
         "    val border: Long?,\n    val dim: Long?,\n)\n\n"
         f"object Palettes {{\n{palettes}\n\n"
         "    /** The palette of the e-ink mode: not a theme the person picks, so it is not in [all]. */\n"
-        f"{eink}\n\n    /** The themes by name, in the order of the token file; the first is the default. */\n"
-        f"    val all: List<Pair<String, Palette>> = listOf({listed})\n}}\n\n"
+        f"{eink}\n\n    /** The themes by name, in the order of the token file. */\n"
+        f"    val all: List<Pair<String, Palette>> = listOf({listed})\n\n"
+        "    /** The theme the token file names as `defaultPalette`: the one an unset preference gets. */\n"
+        f"    val seededDefault: Palette = {document[DEFAULT_PALETTE]}\n}}\n\n"
         f"{sections}\n\n{kotlin_elevation(document)}\n\nobject Fonts {{\n{fonts}\n}}\n"
     )
 

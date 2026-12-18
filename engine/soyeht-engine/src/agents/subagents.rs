@@ -89,6 +89,12 @@ pub(crate) fn folds_wait(
     true
 }
 
+/// Whether the agent has subagents the harness reported and that have not finished: helpers that
+/// would end with the agent's process.
+pub(crate) fn any_running(state: &State) -> bool {
+    state.subagents.values().any(|tracked| !tracked.finished)
+}
+
 /// Forgets every subagent and every wait folded into them: the session they belonged to is gone.
 pub(crate) fn forget_all(state: &mut State) {
     state.subagents.clear();

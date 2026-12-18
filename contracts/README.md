@@ -57,9 +57,11 @@ palettes (colors per role, ANSI slots, agent plates), radii, spacing, type scale
 elevations, layout metrics, composer metrics and font families. The generator emits
 `apps/shared/Sources/SoyehtTheme/Generated.swift` (`TerminalColorTheme`, the palettes and `DesignTokens`)
 and `apps/desktop/crates/soyeht-desktop/src/theme/generated.rs` (`ThemeName`, the palettes and
-`f32` constants per section). Names are the JSON keys: `radius.compact` is
+`f32` constants per section). `defaultPalette` names the palette an unset theme preference gets (Swift
+`TerminalColorTheme.seededDefault`, Rust `ThemeName::DEFAULT`, Kotlin `Palettes.seededDefault`); it is a name, not a
+position, so the order and the display names of the themes do not depend on it. Names are the JSON keys: `radius.compact` is
 `DesignTokens.Radius.compact` in Swift and `theme::radius::COMPACT` in Rust. The
-Mac values are pinned to the pre-generation ones by `test_design_tokens.py`.
+Mac values are pinned to the pre-generation ones by `test_design_tokens_mac.py`.
 
 `profiles.json` is the single source for installed profile values. It defines the Dev and
 production profiles: their data directory on each system (below the system's native data
@@ -130,6 +132,12 @@ are a target, the exact arguments a client gives `ssh` for each, where the bridg
 what the client reads, and the reason of every way the route can end. It is written by
 `contracts/ssh_route_vectors.py` from `x-clientPolicy.remote` (`--check` fails when it is stale), and
 the Rust and Swift clients pass it from the slices that start `ssh`.
+
+`vectors/move.json` holds the rules of moving a live session to another computer (contract 26): the
+repository key of an origin, which file names look like secrets and stay behind (the list is
+`x-moveSecretNames`, generated into `soyeht_protocol::move_rules`), and the words of each refusal.
+`contracts/test_move_rules.py` and the engine crate pass the secret names and the words; the
+repository keys are passed from M3 (the engine) and the carriers add the order of their steps.
 
 `vectors/agent-cards.json`, `attachments.json`, `loop-panel.json` and `tasks.json` fix what
 the clients compute for the person rather than what travels: the wording of the transcript's

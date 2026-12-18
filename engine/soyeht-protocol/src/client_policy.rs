@@ -203,6 +203,93 @@ pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
 pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
+pub const MOVE_TITLE: &str = "Move this session";
+pub const MOVE_SHEET_MACHINE: &str = "Computer";
+pub const MOVE_SHEET_PROJECT: &str = "Project on {machine}";
+pub const MOVE_DATA_NOTICE: &str = "The conversation and the changed files go to {machine}, over the connection you already use to reach it.";
+pub const MOVE_CONTINUE_AFTER: &str = "After the move";
+pub const MOVE_CONTINUE: &str = "Continue the work";
+pub const MOVE_WAIT: &str = "Wait for me";
+pub const MOVE_STOP_TURN: &str = "Stop the turn and move";
+pub const MOVE_BUTTON: &str = "Move";
+pub const MOVE_PROGRESS_STOPPING: &str = "Stopping the agent";
+pub const MOVE_PROGRESS_PACKING: &str = "Packing the work";
+pub const MOVE_PROGRESS_SENDING: &str = "Sending {done} of {total}";
+pub const MOVE_PROGRESS_UNPACKING: &str = "Setting it up on {machine}";
+pub const MOVE_PROGRESS_STARTING: &str = "Starting the agent";
+pub const MOVE_DONE: &str = "Moved to {machine}.";
+pub const MOVE_RECORD: &str = "Moved to {machine}, {time}";
+pub const MOVE_OPEN_THERE: &str = "Open there";
+pub const MOVE_BRING_BACK: &str = "Bring it back";
+pub const MOVE_ARRIVED: &str = "Moved here from {machine}, {time}";
+pub const MOVE_UNFINISHED: &str = "A move to {machine} didn't finish.";
+pub const MOVE_FINISH: &str = "Finish";
+pub const MOVE_CANCEL_MOVE: &str = "Cancel the move";
+pub const MOVE_CANCELLED: &str = "The move was cancelled.";
+pub const MOVE_NOTHING_LOST: &str = "Nothing was lost: the session is still here.";
+pub const MOVE_DIFFERENT_ORIGIN: &str = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.";
+pub const MOVE_SAME_PROJECT: &str = "This is the same project";
+pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
+    "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
+pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =
+    "{machine} doesn't have this project open. Open it there first, then move.";
+pub const MOVE_REFUSAL_NO_ORIGIN: &str =
+    "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.";
+pub const MOVE_REFUSAL_BASE_MISSING: &str = "{machine} can't get the commits this branch is built on. Push the branch from this computer, then move.";
+pub const MOVE_REFUSAL_HARNESS_NOT_INSTALLED: &str =
+    "{harness} isn't installed on {machine}. Set it up there, then move.";
+pub const MOVE_REFUSAL_HARNESS_NEEDS_LOGIN: &str =
+    "{harness} isn't signed in on {machine}. Sign in there. Logins never travel with a session.";
+pub const MOVE_REFUSAL_FOLDER_NOT_TRUSTED: &str =
+    "You haven't trusted this folder on {machine} yet. Trust it there, then move.";
+pub const MOVE_REFUSAL_NO_SPACE: &str = "{machine} doesn't have room for this move.";
+pub const MOVE_REFUSAL_UNSAFE_PATH: &str = "A file in this move can't exist on {machine} ({name}): it would be written outside the project, or its name collides with another or is not allowed there. Nothing was changed.";
+pub const MOVE_REFUSAL_TOO_MANY_MOVES: &str =
+    "{machine} is busy with other moves. Wait for one to finish.";
+pub const MOVE_REFUSAL_NOT_AN_AGENT_PANE: &str =
+    "In a terminal, the conversation belongs to the program that runs there.";
+pub const MOVE_REFUSAL_NO_REPOSITORY: &str =
+    "This agent isn't working in a git project, so there is no branch to move.";
+pub const MOVE_REFUSAL_DETACHED_HEAD: &str =
+    "This project isn't on a branch. Check out a branch, then move.";
+pub const MOVE_REFUSAL_NO_COMMITS: &str =
+    "This project has no commits yet, so there is no branch to move.";
+pub const MOVE_REFUSAL_GIT_BUSY: &str =
+    "A {operation} is in progress here. Finish or abort it, then move.";
+pub const MOVE_REFUSAL_CONFLICTS: &str =
+    "Some files have unresolved conflicts. Resolve them, then move.";
+pub const MOVE_REFUSAL_NESTED_REPOSITORY: &str =
+    "{folder} is a separate git project inside this one. Soyeht can't move its files.";
+pub const MOVE_REFUSAL_SUBMODULE_UNPUSHED: &str =
+    "The submodule {name} has work that isn't pushed. Push it, then move.";
+pub const MOVE_REFUSAL_LFS_UNPUSHED: &str =
+    "Some large files managed by Git LFS aren't pushed. Push them, then move.";
+pub const MOVE_REFUSAL_TOO_LARGE: &str = "This move is {size}, and a move carries up to {limit}. Push the branch and move again, or commit less.";
+pub const MOVE_REFUSAL_TURN_RUNNING: &str =
+    "The agent is working. Stop its turn and move, or wait until it finishes.";
+pub const MOVE_REFUSAL_OWNS_TASK: &str =
+    "This agent owns a task on the board. Release the task first.";
+pub const MOVE_REFUSAL_HAS_HELPERS: &str =
+    "This agent has helpers running. Let them finish or stop them first.";
+pub const MOVE_REFUSAL_CHANGED_SINCE_PREPARE: &str =
+    "Files changed while the session was moving, so it stayed here. Try again.";
+pub const MOVE_REFUSAL_ALREADY_MOVING: &str = "This session is already being moved.";
+pub const MOVE_REFUSAL_ALREADY_MOVED: &str = "This session already moved to {machine}.";
+pub const MOVE_REFUSAL_LEASE_RUNNING: &str = "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.";
+pub const MOVE_REFUSAL_OTHER: &str = "This session can't be moved right now.";
+pub const MOVE_WARNING_FOLDER_SHARED: &str =
+    "Another pane works in this folder. Its changes after the move starts do not travel.";
+pub const MOVE_WARNING_MODEL_NOT_OFFERED: &str =
+    "{machine} doesn't offer the model this session used, so the agent uses its own default.";
+pub const MOVE_WARNING_EFFORT_NOT_OFFERED: &str =
+    "{machine} doesn't offer the effort this session used, so the agent uses its own default.";
+pub const MOVE_WARNING_MODE_NOT_CARRIED: &str =
+    "Permissions are back to {mode} on this computer. Change them here if you want more.";
+pub const MOVE_WARNING_WORKTREE_UNTRUSTED: &str = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there.";
+pub const MOVE_WARNING_BRANCH_IN_USE: &str =
+    "Arrived on the branch {branch} because {original} is in use here.";
+pub const MOVE_WARNING_LFS_POINTERS: &str =
+    "Some files are Git LFS pointers. Run git lfs pull here to fetch them.";
 pub const CLIENT_NAME_MAC: &str = "mac";
 pub const CLIENT_NAME_MAC_DEV: &str = "mac-dev";
 pub const CLIENT_NAME_IPHONE: &str = "iphone";
@@ -326,6 +413,10 @@ pub const REMOTE_BRIDGE_GREETING: &str = "soyeht-connect 1";
 pub const REMOTE_BRIDGE_COMMAND: &str =
     "exec sh -c 'PATH=\"$PATH:$HOME/.local/bin\" exec soyeht connect --start'";
 pub const PERMISSION_FULL_ACCESS_KIND: &str = "full_access";
+pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
+pub const MOVE_PART_RETRIES: u64 = 3;
+pub const MOVE_PROGRESS_MS: u64 = 250;
+pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -398,11 +489,12 @@ pub enum PaneShortcut {
     PreviousPane,
     NewPane,
     ClosePane,
+    ZoomPane,
 }
 
 impl PaneShortcut {
     /// Every shortcut, in the order a menu lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::SplitRight,
         Self::SplitDown,
         Self::FocusLeft,
@@ -413,6 +505,7 @@ impl PaneShortcut {
         Self::PreviousPane,
         Self::NewPane,
         Self::ClosePane,
+        Self::ZoomPane,
     ];
 
     /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
@@ -428,6 +521,7 @@ impl PaneShortcut {
             Self::PreviousPane => "[",
             Self::NewPane => "n",
             Self::ClosePane => "w",
+            Self::ZoomPane => "z",
         }
     }
 
@@ -444,6 +538,7 @@ impl PaneShortcut {
             Self::PreviousPane => "{",
             Self::NewPane => "n",
             Self::ClosePane => "w",
+            Self::ZoomPane => "z",
         }
     }
 
@@ -460,6 +555,7 @@ impl PaneShortcut {
             Self::PreviousPane => "[",
             Self::NewPane => "N",
             Self::ClosePane => "W",
+            Self::ZoomPane => "Z",
         }
     }
 }
@@ -521,6 +617,7 @@ impl UsageProvider {
             Self::Codex => "Codex",
             Self::Cursor => "Cursor",
             Self::Opencode => "OpenCode",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -533,6 +630,7 @@ impl UsageProvider {
             ("codex", Self::Codex),
             ("cursor", Self::Cursor),
             ("opencode", Self::Opencode),
+            ("antigravity", Self::Antigravity),
         ]
         .into_iter()
         .find(|(fragment, _)| id.contains(fragment))

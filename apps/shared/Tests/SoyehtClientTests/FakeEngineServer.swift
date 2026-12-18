@@ -5,7 +5,8 @@
 
   @testable import SoyehtClient
 
-  @MainActor private func busySlice() { Thread.sleep(forTimeInterval: 0.05) }
+  /// The first slice of a busy main actor, and the one it stays at unless it is asked to grow.
+  private let firstBusySlice = 0.05
 
   /// The main actor held, with no turn for anything else, for `seconds`.
   @MainActor func holdMainActor(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
@@ -15,13 +16,20 @@
   /// actor costs a slice. (A hold with no turns at all would also stop every other test of the
   /// suite, which share the main actor.) It lasts at least `seconds` and until `condition` holds,
   /// and never more than `cap` seconds; a test asserts on `condition`, not on the time.
+  ///
+  /// A test whose condition is a backlog of what the engine sends (a stall long enough for more
+  /// than a limit to arrive) passes `longestSlice`: the slices double up to it, so the stall
+  /// outlasts however slowly a loaded host makes the engine send, and no rate is assumed.
   @MainActor func keepMainActorBusy(
-    for seconds: Double = 0, until condition: () -> Bool = { true }, cap: Double = 30
+    for seconds: Double = 0, until condition: () -> Bool = { true }, cap: Double = 30,
+    longestSlice: Double = firstBusySlice
   ) async {
     let now = { DispatchTime.now().uptimeNanoseconds }
     let (least, most) = (now() + UInt64(seconds * 1e9), now() + UInt64(cap * 1e9))
+    var slice = firstBusySlice
     while now() < most, now() < least || !condition() {
-      busySlice()
+      holdMainActor(slice)
+      slice = min(slice * 2, longestSlice)
       try? await Task.sleep(for: .milliseconds(20))
     }
   }
@@ -88,6 +96,23 @@
     func push(json values: [JsonValue]) throws {
       try push(
         try values.map { Frame(kind: FrameKind.json, payload: try JSONEncoder().encode($0)) })
+    }
+
+    /// A wire to this engine with its greeting read. The greeting deadline runs from `open`, and
+    /// the suites that use this run on the main actor, which on a loaded host the other tests keep
+    /// for minutes between `open` and the read of the greeting: a deadline of a minute closed the
+    /// wire behind a test that had not had its turn yet, and its next read said `.disconnected`.
+    /// What a deadline does is `WireTimeoutTests`'s business, so none can fire here.
+    @MainActor func openedWire() async throws -> Wire {
+      let wire = Wire(socket: path)
+      do {
+        try await wire.open(greetingTimeout: .seconds(86_400))
+        _ = try await wire.next()
+      } catch {
+        wire.close()
+        throw error
+      }
+      return wire
     }
 
     func stop() {

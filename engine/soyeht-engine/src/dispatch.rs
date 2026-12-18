@@ -3,6 +3,7 @@ use crate::{
     core::Core,
     errors::{self, Result},
     model::{self, Connected},
+    moves,
     outbox::Outbox,
     pane_binding::{Bound, identify, require_current},
     ports::StorePort,
@@ -350,7 +351,8 @@ impl Core {
                 method::WRITING_STRUCTURE | method::WRITING_VARIANT_ADD
             )
             && method != method::LOOP_SET
-            && !(method == method::AGENT_PANE_OPEN && actor.role == Role::Chief)
+            && !(matches!(method, method::AGENT_PANE_OPEN | method::HARNESS_LIST)
+                && actor.role == Role::Chief)
         {
             return Err(errors::forbidden_role(
                 "Agent binding method is not allowed",
@@ -502,10 +504,9 @@ impl Core {
             method::PANE_STREAM_SUBSCRIBE | method::PANE_STREAM_UNSUBSCRIBE => {
                 return self.stream_request(connection, request_id, method, params);
             }
-            method::ENGINE_STATUS => {
-                self.host.in_status(json!({"version":env!("CARGO_PKG_VERSION"),"generation":self.generation,"ptyd":{"connected":self.ptyd.is_some(),"version":soyeht_ptyd::wire::VERSION,"generation":self.ptyd.as_ref().map_or(0,|p|p.supervisor_generation())},"db":{"id":self.store.db_id,"schemaVersion":soyeht_store::database::SCHEMA_VERSION},"reachability":self.host.reachability()}))
-            }
+            method::ENGINE_STATUS => self.engine_status(),
             method::SETTINGS_GET => self.setting_get(params)?,
+            method if moves::handles(method) => return moves::request(self, method, params),
             method::SETTINGS_SET => self.setting_set(connection, params)?,
             method::DEVICE_LIST => json!({"items":self.snapshot_section("devices")?}),
             method if crate::pairing::handles_device_method(method) => {
@@ -520,11 +521,6 @@ impl Core {
             return self.native_rpc_result(connection, request_id, method, params, result);
         }
         Ok(Outcome::Reply(result))
-    }
-
-    fn setting_get(&self, params: &Value) -> Result<Value> {
-        let key = errors::param_str(params, "key")?;
-        Ok(json!({"key":params["key"],"value":self.setting(key)?}))
     }
 
     fn permission_answer(

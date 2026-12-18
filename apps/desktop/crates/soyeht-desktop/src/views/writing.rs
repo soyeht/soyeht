@@ -15,7 +15,7 @@ use super::{
 use crate::{
     neo,
     open_menu::Menu,
-    theme::{Palette, desktop, elevation, fonts, pane_layout, radius, space, type_scale},
+    theme::{Palette, desktop, fonts, pane_layout, radius, space, type_scale},
 };
 use gpui::{Anchor, relative};
 use soyeht_client::{
@@ -249,7 +249,7 @@ impl Workbench {
             .filter(|action| !action.asks_destination())
             .map(|action| self.toolbar_button(cx, palette, (pane_id, *action), connected))
             .collect();
-        neo::raised(palette, radius::PILL, elevation::CHIP)
+        neo::floating(palette, neo::Float::Menu, radius::PILL)
             .occlude()
             .child(
                 row()
@@ -310,7 +310,6 @@ impl Workbench {
                             palette,
                             &format!("writing-{}-{label}", action.name()),
                             *label,
-                            false,
                         ),
                         cx,
                         move |this, cx| this.format_selection(&owner, kind.clone(), cx),

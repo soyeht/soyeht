@@ -24,10 +24,15 @@ from e2e_platform import (
 # The engine's registry snapshot pins the adapter versions the app launches.
 REGISTRY = ROOT / "engine/soyeht-engine/src/agents/acp_registry_snapshot.json"
 HARNESSES = {"claude": "registry.claude-acp", "codex": "registry.codex-acp"}
-# Harnesses whose registry entry is the CLI itself (`cursor-agent acp`, `opencode acp`): nothing
-# to install, and the engine resolves and launches them from its built-in id exactly as the app
-# does. The pinned-adapter harnesses above are launched through a disposable launcher script.
-NATIVE_HARNESSES = {"cursor": "registry.cursor", "opencode": "registry.opencode"}
+# Harnesses whose registry entry is the CLI itself (`cursor-agent acp`, `opencode acp`,
+# `agy acp`): nothing to install, and the engine resolves and launches them from its built-in id
+# exactly as the app does. The pinned-adapter harnesses above are launched through a disposable
+# launcher script.
+NATIVE_HARNESSES = {
+    "antigravity": "registry.antigravity-acp",
+    "cursor": "registry.cursor",
+    "opencode": "registry.opencode",
+}
 ALL_HARNESSES = (*sorted(HARNESSES), *sorted(NATIVE_HARNESSES))
 FULL_ACCESS = "full_access"
 # A person's own agent extensions (MCP servers, hooks, plugins) often run from
