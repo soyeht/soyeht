@@ -47,20 +47,18 @@ struct EditorNavigationPalette: View {
       header
       TextField(activeMode.placeholder, text: $query)
         .textFieldStyle(.plain)
-        .font(MacTheme.mono(MacTheme.TypeScale.control))
-        .padding(.horizontal, MacTheme.Space.x12).frame(height: 36)
-        .paneWell(radius: MacTheme.Radius.control)
+        .floatingField(focused: queryFocused)
         .focused($queryFocused)
         .onSubmit { submitPrimary() }
       if activeMode == .project { replacementField }
       resultList
       if let status {
-        Text(status).font(MacTheme.chrome(MacTheme.TypeScale.small))
+        Text(status).font(MacTheme.ui(MacTheme.TypeScale.small))
           .foregroundStyle(MacTheme.secondary)
       }
     }
     .padding(MacTheme.Space.x14).frame(width: 620).frame(maxHeight: 520)
-    .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+    .floatingSurface(.sheet)
     .task(id: searchKey) { await updateResults() }
     .task {
       // The overlay is inserted in the same update that opens the palette. Wait until SwiftUI
@@ -78,9 +76,9 @@ struct EditorNavigationPalette: View {
       Image(systemName: activeMode == .commands ? "command" : "magnifyingglass")
         .font(.system(size: 13, weight: .semibold)).foregroundStyle(MacTheme.accent)
       Text(activeMode.title)
-        .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
       Spacer()
-      Text("esc").font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .bold))
+      Text("esc").font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
     }
   }
@@ -88,11 +86,9 @@ struct EditorNavigationPalette: View {
   private var replacementField: some View {
     HStack(spacing: MacTheme.Space.x8) {
       TextField("Replace with", text: $replacement)
-        .textFieldStyle(.plain).font(MacTheme.mono(MacTheme.TypeScale.control))
-        .padding(.horizontal, MacTheme.Space.x12).frame(height: 34)
-        .paneWell(radius: MacTheme.Radius.control)
+        .textFieldStyle(.plain).floatingField()
       Button("Replace all") { replaceAll() }
-        .buttonStyle(.panePrimary).disabled(query.isEmpty)
+        .buttonStyle(.floatingPrimary).disabled(query.isEmpty)
     }
   }
 
@@ -112,7 +108,7 @@ struct EditorNavigationPalette: View {
         }
         if filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty && !query.isEmpty {
           Text("No matches")
-            .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+            .font(MacTheme.ui(MacTheme.TypeScale.caption))
             .foregroundStyle(MacTheme.secondary).padding(.vertical, MacTheme.Space.x18)
         }
       }
@@ -128,8 +124,8 @@ struct EditorNavigationPalette: View {
         Image(systemName: command.icon).font(.system(size: 13, weight: .medium))
           .frame(width: 20).foregroundStyle(MacTheme.accent)
         VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-          Text(command.title).font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
-          Text(command.hint).font(MacTheme.chrome(MacTheme.TypeScale.small))
+          Text(command.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
+          Text(command.hint).font(MacTheme.ui(MacTheme.TypeScale.small))
             .foregroundStyle(MacTheme.secondary)
         }
         Spacer()
@@ -177,7 +173,7 @@ struct EditorNavigationPalette: View {
         VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
           Text(symbol.name).font(MacTheme.mono(MacTheme.TypeScale.caption, weight: .semibold))
           Text("Symbol · \(symbol.kind.rawValue)")
-            .font(MacTheme.chrome(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.secondary)
+            .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.secondary)
         }
         Spacer()
         Text("\(identifier: UInt64(symbol.selectionRange.start.line) + 1)")

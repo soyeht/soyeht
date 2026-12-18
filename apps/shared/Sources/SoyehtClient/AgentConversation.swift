@@ -18,6 +18,8 @@ extension AgentMessageSource {
 struct TranscriptSnapshot {
   let view: AgentPaneView
   let workspaceId: String
+  /// The folder of the pane's workspace, which a tool row's paths are shown relative to.
+  let workspaceRoot: String?
 
   /// What a row shows of the transcript: its messages and how far each was written. Two entries
   /// with the same key draw the same.
@@ -50,6 +52,7 @@ struct TranscriptRowKey: Equatable {
 struct AgentSettledRows: View, Equatable {
   let entries: [AgentTranscriptEntry]
   let workspaceId: String
+  let workspaceRoot: String?
   let style: AgentConversationStyle
   let row: (AgentTranscriptEntry) -> AnyView
   private let keys: [[TranscriptRowKey]]
@@ -60,13 +63,15 @@ struct AgentSettledRows: View, Equatable {
   ) {
     self.entries = entries
     workspaceId = snapshot.workspaceId
+    workspaceRoot = snapshot.workspaceRoot
     self.style = style
     self.row = row
     keys = entries.map(snapshot.key)
   }
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.style == rhs.style && lhs.workspaceId == rhs.workspaceId && lhs.keys == rhs.keys
+    lhs.style == rhs.style && lhs.workspaceId == rhs.workspaceId
+      && lhs.workspaceRoot == rhs.workspaceRoot && lhs.keys == rhs.keys
   }
 
   var body: some View {
@@ -175,6 +180,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
   }
 
   private var pane: Pane? { client.pane(paneId) }
+  /// The folder of the pane's workspace.
+  private var workspaceRoot: String? {
+    pane.flatMap { pane in client.workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+  }
   /// What is typed and not sent; it outlives this view (see `AgentPromptDrafts`).
   private var prompt: String {
     get { client.drafts.text(for: paneId) }
@@ -316,7 +325,8 @@ extension AgentConversationView where HarnessControl == EmptyView {
           let entries = groupedEntries
           // Read here, once, and handed to the rows: a read inside the row closure makes every
           // row follow the pane, so each streamed chunk would invalidate each row of the transcript.
-          let snapshot = TranscriptSnapshot(view: view, workspaceId: pane?.workspaceId ?? "")
+          let snapshot = TranscriptSnapshot(
+            view: view, workspaceId: pane?.workspaceId ?? "", workspaceRoot: workspaceRoot)
           // The rows before the newest are drawn by a view that is the same while none of them
           // changed, so a streamed chunk evaluates the newest row and not the whole transcript.
           AgentSettledRows(
@@ -382,7 +392,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
       AnyView(
         AgentTranscriptRow(
           message: message, revision: snapshot.view.revision(of: message.localId),
-          workspaceId: snapshot.workspaceId, style: style
+          workspaceId: snapshot.workspaceId, workspaceRoot: snapshot.workspaceRoot, style: style
         ).equatable())
     case .subagent(let group):
       AnyView(
