@@ -507,7 +507,8 @@ impl Core {
             method::ENGINE_STATUS => self.engine_status(),
             method::SETTINGS_GET => self.setting_get(params)?,
             method if moves::handles(method) => return moves::request(self, method, params),
-            method::SETTINGS_SET => self.setting_set(connection, params)?,
+            method::SETTINGS_SET => return self.setting_set(connection, params),
+            method::POWER_STATUS => crate::keep_awake::status(self)?,
             method::DEVICE_LIST => json!({"items":self.snapshot_section("devices")?}),
             method if crate::pairing::handles_device_method(method) => {
                 self.device_request(connection, method, params)?
