@@ -79,25 +79,6 @@ public protocol MoveTime: Sendable {
   func newId() -> String
 }
 
-/// The system's time: the clock of the process, real waits, and a random lower-case `moveId`.
-public struct MoveWallTime: MoveTime {
-  private static let start = ContinuousClock.now
-
-  public init() {}
-
-  public func nowMs() -> UInt64 {
-    let elapsed = Self.start.duration(to: ContinuousClock.now)
-    let (seconds, attoseconds) = elapsed.components
-    return UInt64(max(0, seconds)) * 1000 + UInt64(max(0, attoseconds) / 1_000_000_000_000_000)
-  }
-
-  public func pause(_ duration: Duration) async {
-    try? await Task.sleep(for: duration)  // ignored: a cancelled wait only ends sooner
-  }
-
-  public func newId() -> String { UUID().uuidString.lowercased() }
-}
-
 /// The person's hand on one call of the carrier: "Cancel", at any time.
 ///
 /// A `MoveControl` belongs to one call (`run`, or one `finish`): `cancel` is for good, and every
@@ -155,8 +136,13 @@ public final class MoveInbox: Sendable {
   /// Keeps `params` when `name` is `move.updated` and they read as one.
   public func accept(_ name: EventName, _ params: JsonValue) {
     guard name == .moveUpdated else { return }
-    // An event this build cannot read is not one it can act on; the carrier asks the engine.
-    guard let update = try? params.decoded(MoveUpdatedEvent.self) else { return }
+    let update: MoveUpdatedEvent
+    do {
+      update = try params.decoded(MoveUpdatedEvent.self)
+    } catch {
+      // An event this build cannot read is not one it can act on; the carrier asks the engine.
+      return
+    }
     let woken: (CheckedContinuation<MoveUpdatedEvent?, Never>, MoveUpdatedEvent)? =
       held.withLock { held in
         if update.state == .prepared, let manifest = update.manifest {

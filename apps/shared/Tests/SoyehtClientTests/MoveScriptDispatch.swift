@@ -6,11 +6,7 @@ import SoyehtProtocol
 /// What each scripted engine does with each method: the states of section 8.2.
 extension MoveEngine {
   private func refused(_ kind: ErrorKind, _ reason: String? = nil) -> MoveMachineFailure {
-    .remote(
-      RpcError(
-        code: -32000, message: "refused",
-        data: ErrorData(
-          kind: kind, moveReason: reason.flatMap { MoveRefusal(rawValue: $0) }, side: end.side)))
+    remote(kind, reason, end)
   }
 
   func dispatch(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {

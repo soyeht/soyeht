@@ -10,12 +10,6 @@ private enum MoveStarted: Sendable {
   case nowhere
 }
 
-/// A move as the carrier holds it and as each engine says it, or why it could not be read.
-private enum MoveOpened: Sendable {
-  case found(MoveRun, source: MoveInfo?, target: MoveInfo?)
-  case stopped(MoveOutcome)
-}
-
 /// What a move that two engines hold in these states needs next (section 8.3).
 enum MoveResume: Sendable, Equatable {
   case go(MoveStep)
@@ -167,52 +161,41 @@ extension MoveCall {
   /// Takes up a move a client left (section 10.5, "Finish"): it asks both engines where the move is
   /// and goes on from there.
   private func takeUp(_ moveId: String, _ choice: MoveChoice) async -> MoveOutcome {
-    var run: MoveRun
-    let source: MoveInfo?
-    let target: MoveInfo?
-    switch await open(moveId, choice) {
-    case .stopped(let outcome): return outcome
-    case .found(let opened, let sourceInfo, let targetInfo):
-      (run, source, target) = (opened, sourceInfo, targetInfo)
-    }
-    run.manifest = self.source.machine.preparedManifest(moveId: moveId)
-    switch moveResumeAt(source: source?.state, target: target?.state) {
-    case .go(let step):
-      run.commitSeq = source?.commitSeq
-      return await advance(run, step)
-    case .started:
-      guard let target else { return .moved(run.arrival) }
-      return .moved(moveStartedArrival(run.arrival, MoveSeen(target)))
-    case .release(let undo): return await finishRelease(run, undo, moveCancelled())
-    case .nowhere: return .paused(.nowhere)
-    case .nothing: return moveCancelled()
+    await open(moveId, choice) { opened, source, target in
+      var run = opened
+      run.manifest = self.source.machine.preparedManifest(moveId: moveId)
+      switch moveResumeAt(source: source?.state, target: target?.state) {
+      case .go(let step):
+        run.commitSeq = source?.commitSeq
+        return await advance(run, step)
+      case .started:
+        guard let target else { return .moved(run.arrival) }
+        return .moved(moveStartedArrival(run.arrival, MoveSeen(target)))
+      case .release(let undo): return await finishRelease(run, undo, moveCancelled())
+      case .nowhere: return .paused(.nowhere)
+      case .nothing: return moveCancelled()
+      }
     }
   }
 
   /// "Cancel the move" for a move that is open: before the commit both engines are cancelled; after
   /// it, this is "Bring it back" (section 8.3).
   private func cancelMove(_ moveId: String, _ choice: MoveChoice) async -> MoveOutcome {
-    let run: MoveRun
-    let source: MoveInfo?
-    let target: MoveInfo?
-    switch await open(moveId, choice) {
-    case .stopped(let outcome): return outcome
-    case .found(let opened, let sourceInfo, let targetInfo):
-      (run, source, target) = (opened, sourceInfo, targetInfo)
-    }
-    let next: MoveNext
-    if source?.state == .committed {
-      next = await bringBack(run, moveCancelled())
-    } else if let state = source?.state, !isFinal(state) {
-      next = await release(run, target != nil ? .both : .source, moveCancelled())
-    } else if let state = target?.state, !isFinal(state) {
-      next = await releaseTarget(run, moveCancelled())
-    } else {
-      next = .end(moveCancelled())
-    }
-    switch next {
-    case .end(let outcome): return outcome
-    case .go(let step): return await advance(run, step)
+    await open(moveId, choice) { run, source, target in
+      let next: MoveNext
+      if source?.state == .committed {
+        next = await bringBack(run, moveCancelled())
+      } else if let state = source?.state, !isFinal(state) {
+        next = await release(run, target != nil ? .both : .source, moveCancelled())
+      } else if let state = target?.state, !isFinal(state) {
+        next = await releaseTarget(run, moveCancelled())
+      } else {
+        next = .end(moveCancelled())
+      }
+      switch next {
+      case .end(let outcome): return outcome
+      case .go(let step): return await advance(run, step)
+      }
     }
   }
 
@@ -280,17 +263,20 @@ extension MoveCall {
     }
   }
 
-  /// The move as the two engines say it: what the carrier holds of it, and each end's status.
-  private func open(_ moveId: String, _ choice: MoveChoice) async -> MoveOpened {
+  /// Reads the move as the two engines say it (what the carrier holds of it, and each end's status)
+  /// and goes on with it, or ends with the reason it could not be read.
+  private func open(
+    _ moveId: String, _ choice: MoveChoice,
+    then next: (MoveRun, MoveInfo?, MoveInfo?) async -> MoveOutcome
+  ) async -> MoveOutcome {
     var infos: [MoveInfo?] = []
     for end in [MoveEnd.source, .target] {
       switch await status(end, moveId, .patient) {
       case .success(let info): infos.append(info)
-      case .failure(let halt): return .stopped(endedBy(end, halt, .cancelled))
+      case .failure(let halt): return endedBy(end, halt, .cancelled)
       }
     }
-    return .found(
-      MoveRun(moveId: moveId, nonce: time.newId(), choice: choice), source: infos[0],
-      target: infos[1])
+    return await next(
+      MoveRun(moveId: moveId, nonce: time.newId(), choice: choice), infos[0], infos[1])
   }
 }

@@ -174,7 +174,7 @@ func scenarioManifest(_ scenario: JsonValue) -> MoveManifest? {
   return try? manifest.decoded(MoveManifest.self)  // a failure fails the case that needs it
 }
 
-private func remote(_ kind: ErrorKind, _ reason: String? = nil, _ end: MoveEnd)
+func remote(_ kind: ErrorKind, _ reason: String? = nil, _ end: MoveEnd)
   -> MoveMachineFailure
 {
   .remote(
