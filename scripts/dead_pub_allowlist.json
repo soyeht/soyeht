@@ -1,5 +1,4 @@
 {
-  "apps/desktop/crates/soyeht-client/src/engine.rs::start_ssh": "The window's machine list (contract 22, slice F4) starts the route of a saved machine with it; the set of machines that calls it lands in the next part of slice F3, and the client's own tests call it until then.",
   "apps/desktop/crates/soyeht-client/src/move/sheet.rs::choose_project": "The window's views of the move (contract 26, slice M8b) read it; they land in the next part, and the client's own tests call it until then.",
   "apps/desktop/crates/soyeht-client/src/state/moves.rs::move_arrival": "The window's views of the move (contract 26, slice M8b) read it; they land in the next part, and the client's own tests call it until then.",
   "apps/desktop/crates/soyeht-client/src/state/moves.rs::move_chip": "The window's views of the move (contract 26, slice M8b) read it; they land in the next part, and the client's own tests call it until then.",

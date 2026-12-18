@@ -547,6 +547,10 @@ export const clientPolicy = {
     "closePane": {
       "key": "w",
       "label": "W"
+    },
+    "zoomPane": {
+      "key": "z",
+      "label": "Z"
     }
   }
 } as const;

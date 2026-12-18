@@ -34,7 +34,7 @@ use soyeht_protocol::{
     PlanStatus, TerminalOutput, ToolCall, ToolStatus, TranscriptKind, TranscriptMessage,
     TranscriptRole,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc};
 
 /// What a message row is drawn from: the message, whether its thought is open, and how many pages
 /// of its reply are drawn.
@@ -44,6 +44,8 @@ pub(super) struct MessageRow<'a> {
     pub message: &'a TranscriptMessage,
     pub open: bool,
     pub pages: usize,
+    /// The folder of the pane's workspace, which a tool row's paths are shown relative to.
+    pub root: Option<&'a Path>,
 }
 
 /// How far from the end of the transcript, in pixels, still counts as at the newest message.
@@ -361,10 +363,14 @@ pub(super) fn transcript_row(
         pane_id,
         message,
         open,
+        root,
         ..
     } = line;
     match message.kind {
-        TranscriptKind::Tool => message.tool.as_ref().map(|tool| tool_row(tool, palette)),
+        TranscriptKind::Tool => message
+            .tool
+            .as_ref()
+            .map(|tool| tool_row(tool, root, palette)),
         TranscriptKind::Thought => {
             let body = open.then(|| markdown_body(line, markdown, palette, palette.secondary, cx));
             Some(thought_row(pane_id, message, body, palette, cx))
@@ -560,10 +566,11 @@ fn status_text(status: &ToolStatus, palette: &'static Palette) -> (&'static str,
 
 /// A tool call as a plain row between two thin lines: the kind in bold, then what it works on
 /// and the lines its diff added and removed in mono ("Edit calc.py . +3 -0"), the status at the
-/// trailing edge.
-fn tool_row(tool: &ToolCall, palette: &'static Palette) -> AnyElement {
+/// trailing edge. What it works on is named once and, for a command, shortened to the workspace
+/// folder (`action::line`).
+fn tool_row(tool: &ToolCall, root: Option<&Path>, palette: &'static Palette) -> AnyElement {
     let (status, color) = status_text(&tool.status, palette);
-    let told = action::line(tool);
+    let told = action::line(tool, root);
     row()
         .items_start()
         .gap(px(pane_interior::ROW_SPACING))
@@ -740,6 +747,7 @@ mod tests {
                     message,
                     open: false,
                     pages: 1,
+                    root: None,
                 },
                 &mut markdown,
             )
