@@ -21,7 +21,10 @@ use windows_sys::Win32::System::Power::{
 const OFFLINE: u8 = 0;
 /// `BatteryFlag`: there is no system battery.
 const NO_BATTERY: u8 = 128;
-/// `BatteryLifePercent` when the charge is not known.
+/// `BatteryFlag` when the status of the battery is not known.
+const UNKNOWN_FLAG: u8 = 255;
+/// `BatteryLifePercent` when the charge is not known (anything over 100 reads as unknown).
+#[cfg(test)]
 const UNKNOWN_PERCENT: u8 = 255;
 
 #[derive(Debug)]
@@ -72,7 +75,7 @@ pub(super) fn acquire(_reason: &str) -> Result<(Hold, bool), Error> {
 
 /// The reading a `GetSystemPowerStatus` answer means.
 fn read(status: &SYSTEM_POWER_STATUS) -> super::Source {
-    let has_battery = status.BatteryFlag & NO_BATTERY == 0 && status.BatteryFlag != UNKNOWN_PERCENT;
+    let has_battery = status.BatteryFlag & NO_BATTERY == 0 && status.BatteryFlag != UNKNOWN_FLAG;
     super::Source {
         on_battery: has_battery && status.ACLineStatus == OFFLINE,
         percent: (has_battery && status.BatteryLifePercent <= 100)

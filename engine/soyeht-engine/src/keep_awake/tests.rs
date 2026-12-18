@@ -1,6 +1,7 @@
 //! The wake lock through the engine's own dispatch, with a port that holds nothing.
 
 use super::*;
+use crate::core_lock::Shared;
 use crate::{hooks::Hooks, outbox, test_panes};
 use serde_json::json;
 use soyeht_protocol::{PowerPauseReason, Role};
@@ -43,6 +44,14 @@ impl Hooks for FakeSystem {
     fn keep_awake_port(&self) -> Option<Box<dyn AwakePort>> {
         Some(Box::new(Port(Arc::clone(&self.0))))
     }
+}
+
+type Apply = Box<dyn FnOnce(&mut Core) -> Result<Outcome> + Send>;
+
+/// A request between its steps.
+struct Begun {
+    work: Box<dyn FnOnce() -> Apply + Send>,
+    expire: Apply,
 }
 
 struct Rig {
@@ -123,10 +132,30 @@ impl Rig {
 
     /// What the watch does once, with nothing waiting for it.
     fn watch_once(&mut self) {
-        if let Some(planned) = plan(&self.core).unwrap() {
-            let pass = pass(&planned.port, planned.wish, planned.floor, &planned.socket).unwrap();
+        let (turn, wish, floor, _) = plan(&self.core).unwrap();
+        if let Some(pass) = pass(&turn, wish, floor).unwrap() {
             record(&mut self.core, &pass).unwrap();
         }
+    }
+
+    /// A `settings.set power.keepAwake` that has been asked and not yet run: the work that goes to
+    /// the port, and the answer used when it is late.
+    fn begin(&mut self, wish: bool) -> Begun {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"settings.set","params":{
+            "key":"power.keepAwake","value":wish,"idempotencyKey":Uuid::new_v4().to_string()}});
+        let Outcome::Offload(offload) = self.core.dispatch(&self.connection, request).unwrap()
+        else {
+            panic!("settings.set did not offload");
+        };
+        let (_, work, expire) = offload.into_parts();
+        Begun { work, expire }
+    }
+
+    fn setting(&mut self) -> bool {
+        self.call("settings.get", json!({"key": "power.keepAwake"}))
+            .unwrap()["value"]
+            .as_bool()
+            .unwrap()
     }
 
     fn on_battery(&mut self, percent: Option<u8>) {
@@ -179,7 +208,10 @@ fn nothing_is_held_until_the_person_asks() {
     let mut rig = Rig::new();
     rig.watch_once();
     assert!(!rig.held());
-    assert!(rig.system.lock().unwrap().asked.is_empty());
+    assert!(
+        rig.system.lock().unwrap().asked.iter().all(|hold| !hold),
+        "nothing but letting go is asked"
+    );
     let status = rig.status();
     assert_eq!(status.state, PowerState::Off);
     assert!(!status.keep_awake);
@@ -360,6 +392,7 @@ fn an_agent_may_not_change_the_lock() {
 #[test]
 fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     let pass = |applied, want, source| Pass {
+        number: 1,
         wish: true,
         want,
         source,
@@ -408,4 +441,111 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
     ));
     assert_eq!(paused.state, PowerState::Paused);
     assert_eq!(paused.battery_percent, Some(9));
+}
+
+/// The lock after the requests finish their steps in every order the server can run them.
+#[test]
+fn two_requests_that_finish_in_the_other_order_leave_the_lock_as_the_newest_wanted() {
+    for (port_first, apply_first) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let mut rig = Rig::new();
+        let on = rig.begin(true);
+        let off = rig.begin(false);
+        // Which of the two reaches the port first, and which answers first.
+        let (on_apply, off_apply) = if port_first == 0 {
+            let first = (on.work)();
+            (first, (off.work)())
+        } else {
+            let second = (off.work)();
+            ((on.work)(), second)
+        };
+        if apply_first == 0 {
+            on_apply(&mut rig.core).unwrap();
+            off_apply(&mut rig.core).unwrap();
+        } else {
+            off_apply(&mut rig.core).unwrap();
+            on_apply(&mut rig.core).unwrap();
+        }
+        assert!(!rig.setting(), "port {port_first}, apply {apply_first}");
+        assert!(!rig.held(), "port {port_first}, apply {apply_first}");
+        let status = rig.status();
+        assert_eq!((status.keep_awake, status.state), (false, PowerState::Off));
+    }
+}
+
+#[test]
+fn a_request_answered_late_does_not_leave_the_lock_held() {
+    // The request is answered with an error before its work reaches the port.
+    let mut rig = Rig::new();
+    let late = rig.begin(true);
+    assert!(
+        (late.expire)(&mut rig.core).is_err(),
+        "the person is told it took too long"
+    );
+    let apply = (late.work)();
+    assert!(apply(&mut rig.core).is_err(), "it was answered already");
+    assert!(!rig.held());
+    assert!(!rig.setting());
+    assert!(rig.system.lock().unwrap().asked.is_empty());
+
+    // The work was already holding the lock when the answer came.
+    let late = rig.begin(true);
+    let apply = (late.work)();
+    assert!(rig.held());
+    assert!((late.expire)(&mut rig.core).is_err());
+    assert!(apply(&mut rig.core).is_err());
+    assert!(!rig.setting());
+    assert!(rig.held(), "nothing has looked yet");
+    rig.watch_once();
+    assert!(!rig.held(), "the watch lets go of what no setting asks for");
+    assert_eq!(rig.status().state, PowerState::Off);
+}
+
+#[test]
+fn a_pass_of_the_watch_that_a_switch_overtook_is_not_recorded() {
+    let mut rig = Rig::new();
+    rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
+    let (turn, wish, floor, _) = plan(&rig.core).unwrap();
+    let found = pass(&turn, wish, floor).unwrap().unwrap();
+    rig.set(setting::POWER_KEEP_AWAKE, json!(false)).unwrap();
+    rig.told_of_state();
+    assert_eq!(record(&mut rig.core, &found).unwrap(), Recorded::Dropped);
+    assert_eq!(rig.told_of_state(), 0);
+    let status = rig.status();
+    assert_eq!((status.keep_awake, status.state), (false, PowerState::Off));
+    assert!(!rig.held());
+}
+
+#[test]
+fn a_failure_that_repeats_is_logged_once_and_again_when_its_kind_changes() {
+    let mut rig = Rig::new();
+    rig.system.lock().unwrap().refuse = Some(power::Error::Refused);
+    rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
+    let system = Arc::clone(&rig.system);
+    let core = rig.core;
+    let shared: Shared = Arc::new(Mutex::new(core));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut failures = Streak::once();
+    let mut logged = |system_refuses: Option<power::Error>| {
+        system.lock().unwrap().refuse = system_refuses;
+        runtime
+            .block_on(reconcile(&shared, &mut failures))
+            .unwrap()
+            .1
+    };
+    let first = logged(Some(power::Error::Refused));
+    assert!(first.is_some(), "the first failure is logged");
+    assert_eq!(logged(Some(power::Error::Refused)), None);
+    assert_eq!(logged(Some(power::Error::Refused)), None);
+    assert!(
+        logged(Some(power::Error::Io)).is_some_and(|kind| Some(&kind) != first.as_ref()),
+        "a failure of another kind is logged"
+    );
+    assert_eq!(logged(None), None, "the recovery is not a failure");
+    assert!(
+        logged(Some(power::Error::Refused)).is_some(),
+        "a failure after a recovery is a new one"
+    );
 }
