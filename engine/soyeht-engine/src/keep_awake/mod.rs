@@ -339,5 +339,29 @@ pub(crate) async fn watch(core: Shared) -> Result<()> {
     }
 }
 
+/// Lets go of the lock when the engine ends. The state is dropped with the last `Arc` of the Core,
+/// which is later than the end of the engine's tasks and not a thing to rely on for a lock that
+/// changed the system (the lid action of Windows is put back by the drop of the hold). The pass
+/// that does it overtakes any in flight, so none holds the lock again after it.
+pub(crate) async fn release(core: &Shared) {
+    let issued =
+        core_lock::with(core, "keep_awake", |core| Ok(Turn::issue(&core.host.power))).await;
+    let released = match issued {
+        Ok(turn) => {
+            tokio::task::spawn_blocking(move || turn.port.with(|port| Ok(port.apply(false)))).await
+        }
+        Err(error) => return log::failure("engine.keep_awake_release_failed", &error),
+    };
+    match released {
+        Ok(Ok(Ok(_))) => {}
+        Ok(Ok(Err(error))) => log::failure("engine.keep_awake_release_failed", &error),
+        Ok(Err(error)) => log::failure("engine.keep_awake_release_failed", &error),
+        Err(_) => log::event(
+            "engine.keep_awake_release_failed",
+            &[("kind", "pass_ended")],
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests;

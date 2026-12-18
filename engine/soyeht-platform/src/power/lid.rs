@@ -11,7 +11,15 @@
 //! - what is put back is put back only while it still says what the engine set: a plan the
 //!   person edited meanwhile is left as they made it;
 //! - the record is read again, and acted on, when the engine starts (`recover`), so a crash or a
-//!   power cut does not leave the lid doing nothing for good.
+//!   power cut does not leave the lid doing nothing for good;
+//! - the record is removed only when every side it names was written back or reads a value the
+//!   person chose (anything but "do nothing"): a plan that could not be read or written leaves
+//!   the record for the next try, and nothing is covered over a record that is still there.
+//!
+//! What it does not cover: a plan the person switches to during the hold keeps its own lid action
+//! (the hold covers the plan that was in use when it was taken), and a person who deliberately
+//! sets "do nothing" on a covered side during the hold gets the old value back at the end, since
+//! the plan cannot say who wrote a "do nothing".
 //!
 //! This file has no system call: [`Plan`] is the plan, which Windows implements with `powrprof`
 //! and the tests with a table.
@@ -170,8 +178,12 @@ impl Store {
 /// Sets the lid action to "do nothing" on the sides that are not, after recording them. Returns
 /// whether closing the lid does nothing now, on both sides.
 pub(super) fn cover(plan: &mut dyn Plan, store: &Store) -> bool {
-    // A record that is still here is a run that did not put things back: do that first.
+    // A record that is still here is a run that did not put things back: do that first, and
+    // leave the plan alone when it cannot be done (what is covered now would be lost).
     put_back(plan, store);
+    if store.load().is_some() {
+        return false;
+    }
     let Some(scheme) = plan.active() else {
         return false;
     };
@@ -202,27 +214,40 @@ pub(super) fn cover(plan: &mut dyn Plan, store: &Store) -> bool {
     covered
 }
 
-/// Puts back what a record says was changed, and removes the record. A value the person changed
-/// since is left as it is.
+/// Puts back what a record says was changed, and removes the record once every side it names is
+/// settled: written back, or holding a value the person chose since. A side that could not be
+/// read or written keeps the record, for the next try.
 pub(super) fn put_back(plan: &mut dyn Plan, store: &Store) {
     let Some(record) = store.load() else {
         return;
     };
     let mut touched = false;
+    let mut settled = true;
     for (side, before) in [(Side::Ac, record.ac), (Side::Dc, record.dc)] {
         let Some(before) = before else {
             continue;
         };
-        if plan.read(&record.scheme, side) == Some(DO_NOTHING)
-            && plan.write(&record.scheme, side, before)
-        {
-            touched = true;
+        match plan.read(&record.scheme, side) {
+            Some(DO_NOTHING) => {
+                if plan.write(&record.scheme, side, before) {
+                    touched = true;
+                } else {
+                    settled = false;
+                }
+            }
+            // The person's own value, or what an earlier try wrote back.
+            Some(_) => (),
+            None => settled = false,
         }
     }
     if touched && plan.active().as_deref() == Some(record.scheme.as_str()) {
         plan.apply(&record.scheme);
     }
-    store.clear();
+    if settled {
+        store.clear();
+    } else {
+        crate::log::event("platform.power_lid_not_put_back", &[]);
+    }
 }
 
 #[cfg(test)]
@@ -343,6 +368,38 @@ mod tests {
         // Recovering with nothing to recover is a no-op.
         put_back(&mut plan, &store);
         assert_eq!(values(&plan), (2, 1));
+    }
+
+    #[test]
+    fn a_record_stays_until_every_side_is_written_back_or_chosen_by_the_person() {
+        let store = store("lid-kept");
+        let mut plan = table(1, 2);
+        assert!(cover(&mut plan, &store));
+
+        // The plan refuses the write: the record stays and the plan is not covered over it.
+        plan.refuse_writes = true;
+        put_back(&mut plan, &store);
+        assert!(store.load().is_some());
+        assert_eq!(values(&plan), (0, 0));
+        assert!(!cover(&mut plan, &store));
+        assert_eq!(
+            store.load().map(|record| (record.ac, record.dc)),
+            Some((Some(1), Some(2)))
+        );
+
+        // The plan cannot be read: the same.
+        plan.refuse_writes = false;
+        let kept = plan.values.clone();
+        plan.values.clear();
+        put_back(&mut plan, &store);
+        assert!(store.load().is_some());
+        plan.values = kept;
+
+        // One side is written back and the other is the person's now: nothing is left to do.
+        plan.values.insert((ONE, false), 3);
+        put_back(&mut plan, &store);
+        assert_eq!(values(&plan), (1, 3));
+        assert!(store.load().is_none());
     }
 
     #[test]

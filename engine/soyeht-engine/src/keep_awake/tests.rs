@@ -533,3 +533,25 @@ fn a_failure_that_repeats_is_logged_once_and_again_when_its_kind_changes() {
         "a failure after a recovery is a new one"
     );
 }
+
+#[test]
+fn the_lock_is_let_go_when_the_engine_ends_and_nothing_holds_it_again_after() {
+    let mut rig = Rig::new();
+    rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
+    assert!(rig.held());
+    // A pass of the watch is in flight when the engine is asked to end.
+    let (turn, wish, floor, _) = plan(&rig.core).unwrap();
+    let system = Arc::clone(&rig.system);
+    let shared: Shared = Arc::new(Mutex::new(rig.core));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(release(&shared));
+    assert!(!system.lock().unwrap().held);
+    assert!(
+        pass(&turn, wish, floor).unwrap().is_none(),
+        "the pass in flight was overtaken"
+    );
+    assert!(!system.lock().unwrap().held);
+}

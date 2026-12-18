@@ -65,6 +65,14 @@ enough on those two.
   (`PowerWriteACValueIndex` and `PowerWriteDCValueIndex` through `powrprof`, then
   `PowerSetActiveScheme`), which was checked on Windows 11 from a process that was not elevated. A plan that
   is not the one in use when the record is read is written back too, without being made active.
+  The record stays until every side it names is written back or holds a value the person chose,
+  and nothing is covered over a record that is still there. Task Scheduler ends the engine's
+  process, which runs no destructor, so the service seam puts the settings back itself once the
+  engine is gone, when it stops the engine and when it removes the task (`Commands::put_power_back`,
+  which calls `power::recover`), and a graceful engine end lets go of the lock before it exits.
+  Two things are not covered: a plan the person switches to during the hold keeps its own lid
+  action, and a person who sets "do nothing" on a covered side during the hold gets the old value
+  back at the end, since the plan cannot say who wrote it.
 
 **The battery protects the lid.** Running closed on a battery drains it and a bag can heat up. The
 floor applies to it as to everything else, the UI says so (`keepAwakeBatteryNote`), and the Mac

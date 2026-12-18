@@ -173,6 +173,23 @@ mod tests {
         assert_eq!(read(&status(0, 1, UNKNOWN_PERCENT)).percent, None);
     }
 
+    /// Puts the lid action of the real plan back to what a test read, whatever the test did.
+    struct Restore {
+        scheme: String,
+        ac: u32,
+        dc: u32,
+    }
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            use super::super::lid::{Plan, Side};
+            let mut plan = plan::System;
+            plan.write(&self.scheme, Side::Ac, self.ac);
+            plan.write(&self.scheme, Side::Dc, self.dc);
+            plan.apply(&self.scheme);
+        }
+    }
+
     /// The hold on the real plan of the computer the test runs on: while it lasts the lid does
     /// nothing, on both sides, and when it ends both sides read what they read before. One test, so
     /// that no other test changes the plan at the same time.
@@ -185,6 +202,14 @@ mod tests {
             Some((plan.read(&scheme, Side::Ac)?, plan.read(&scheme, Side::Dc)?))
         };
         let before = sides(&mut plan);
+        // A panic below leaves the plan as it was found.
+        let _restore = before.and_then(|(ac, dc)| {
+            Some(Restore {
+                scheme: plan.active()?,
+                ac,
+                dc,
+            })
+        });
         let hold = keep_awake(
             "Soyeht platform test",
             &crate::testing::scratch_dir("power-hold"),
