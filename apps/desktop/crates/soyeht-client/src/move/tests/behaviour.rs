@@ -234,9 +234,9 @@ fn a_force_made_while_the_run_is_starting_the_target_stops_the_run_and_the_targe
             wait.lock().unwrap().recv().unwrap();
         }
     };
+    let choice = super::vector::choice_of(&scenario);
     let clock = Clock(Arc::clone(&rig.world));
     let carrier = super::vector::carrier_of(&rig, &clock, &report);
-    let choice = super::vector::choice_of(&scenario);
     let (run, forced) = std::thread::scope(|scope| {
         let runner = scope.spawn(|| carrier.run(&Control::default(), &choice));
         hear.recv().unwrap();
