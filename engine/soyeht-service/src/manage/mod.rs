@@ -305,8 +305,8 @@ impl<'a, C: Commands> Manager<'a, C> {
     /// Puts back what the wake lock changed in the system, when the engine is among
     /// `components` and no longer runs: an engine that still runs holds the lock and would not
     /// know that its change was undone. The engine's singleton lock is held while it is done, so
-    /// that a window that starts the engine again (ADR 0102) waits for the settings to be right
-    /// before an engine takes them over, and not the other way round.
+    /// that an engine a window starts meanwhile (ADR 0102) finds the lock taken and exits, and
+    /// cannot take the settings over before they are put right; the window starts it again.
     fn put_power_back(&self, components: &[Component]) -> Result<()> {
         if !components.contains(&Component::Engine) {
             return Ok(());

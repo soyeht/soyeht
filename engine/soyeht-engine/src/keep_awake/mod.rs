@@ -253,10 +253,15 @@ pub(crate) fn set(
     core: &mut Core,
     connection: &str,
     params: &Value,
-    wish: bool,
+    asked: bool,
 ) -> Result<Outcome> {
     let floor = floor(core)?;
-    let result = core.store_setting(connection, params, setting::POWER_KEEP_AWAKE, &json!(wish))?;
+    let result =
+        core.store_setting(connection, params, setting::POWER_KEEP_AWAKE, &json!(asked))?;
+    // What the setting is now, not what this request said: a request that is replayed (the same
+    // idempotency key) gets its first answer and stores nothing, so it must not bring back the
+    // wish it had.
+    let wish = self::wish(core)?;
     let turn = Turn::issue(&core.host.power);
     Ok(Outcome::Offload(Offload::new(
         "The system took too long to change the wake lock",
@@ -265,8 +270,18 @@ pub(crate) fn set(
         move |core, found| {
             match found {
                 Ok(Some(pass)) if core.host.power.is_newest(pass.number) => {
-                    if let Recorded::Failed(kind) = record(core, &pass)? {
-                        log::event("engine.keep_awake_failed", &[("kind", &kind)]);
+                    // The setting is stored, so the reply is the stored setting whatever happens
+                    // here; the state carries a failure.
+                    match record(core, &pass) {
+                        Ok(Recorded::Done) => (),
+                        Ok(Recorded::Failed(kind)) => {
+                            log::event("engine.keep_awake_failed", &[("kind", &kind)]);
+                        }
+                        Ok(Recorded::Dropped) => core.host.power.reconcile_soon(),
+                        Err(error) => {
+                            log::failure("engine.keep_awake_record_failed", &error);
+                            core.host.power.reconcile_soon();
+                        }
                     }
                 }
                 Ok(_) => core.host.power.reconcile_soon(),

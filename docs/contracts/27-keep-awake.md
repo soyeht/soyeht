@@ -107,7 +107,9 @@ off stores the setting under the lock when the request arrives and answers throu
 The setting is the truth and the system's lock follows it. Each pass takes a number, a pass that a
 newer one overtook does not touch the lock and is not recorded, and a request that is answered
 late or overtaken wakes the watch, which makes a pass whatever the setting says, so a lock nothing
-accounts for is let go within a minute. A failure of the system or of the store that repeats is
+accounts for is let go within a minute. A request whose system call outlasts its wait is answered
+with the setting it stored, before the lock is known to be held: the `power.changed` event comes
+after the reply, when the watch records what the system did. A failure of the system or of the store that repeats is
 logged at its first round and when its kind changes, and never ends the watch. When the engine
 ends it lets go of the lock first (bounded to a few seconds) and marks itself closed, so a pass
 of the detached watch cannot hold again.

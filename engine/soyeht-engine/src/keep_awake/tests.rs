@@ -118,7 +118,7 @@ impl Rig {
     }
 
     fn call(&mut self, method: &str, mut params: Value) -> Result<Value> {
-        if method == "settings.set" {
+        if method == "settings.set" && params.get("idempotencyKey").is_none() {
             params["idempotencyKey"] = json!(Uuid::new_v4().to_string());
         }
         let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
@@ -505,6 +505,30 @@ fn a_request_answered_late_still_has_its_setting_and_the_watch_brings_the_lock_t
     assert!(apply(&mut rig.core).is_err());
     rig.watch_once();
     assert_eq!(rig.status().state, PowerState::Held);
+}
+
+#[test]
+fn a_replayed_request_does_not_bring_back_the_wish_it_had() {
+    let mut rig = Rig::new();
+    let first = json!({"key":"power.keepAwake","value":true,"idempotencyKey":"first"});
+    rig.call("settings.set", first.clone()).unwrap();
+    rig.call(
+        "settings.set",
+        json!({"key":"power.keepAwake","value":false,"idempotencyKey":"second"}),
+    )
+    .unwrap();
+    assert!(!rig.held());
+    // The first request is sent again: its answer is the receipt, and nothing is stored.
+    rig.call("settings.set", first).unwrap();
+    assert!(!rig.setting());
+    assert!(!rig.held(), "the lock follows the setting, not the replay");
+    assert_eq!(rig.status().state, PowerState::Off);
+    assert!(!rig.status().keep_awake);
+    assert_eq!(
+        rig.system.lock().unwrap().asked.last(),
+        Some(&false),
+        "the system was not asked to hold again"
+    );
 }
 
 #[test]
