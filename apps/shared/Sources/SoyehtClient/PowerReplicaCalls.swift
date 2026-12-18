@@ -5,6 +5,13 @@ import SoyehtProtocol
 /// `settings.set` like any setting; the engine answers the switch once the system took or let go
 /// of the lock.
 extension PowerReplica {
+  /// How long the engine may take to answer the switch: the system's call to hold or let go of the
+  /// lock can be slow, and the engine ends it at `keepAwakeSetTimeoutMs`. The client waits that
+  /// long and the margin for the engine's own failure to come back.
+  static var setTimeoutSeconds: Double {
+    ClientPolicy.keepAwakeSetTimeoutSeconds + ClientPolicy.engineDeadlineMarginSeconds
+  }
+
   /// Reads the state and the floor. An engine that does not know the question leaves the switch
   /// unavailable and does not fail the connection. Events are already subscribed, so the status is
   /// applied as soon as it is read, and not at all when an event came after it was asked for.
@@ -60,7 +67,8 @@ extension PowerReplica {
       let result = try await client.mutation(
         .settingsSet,
         SettingsSetParams(
-          key: Setting.powerKeepAwake, value: .bool(wish), idempotencyKey: UUID().uuidString)
+          key: Setting.powerKeepAwake, value: .bool(wish), idempotencyKey: UUID().uuidString),
+        timeoutSeconds: Self.setTimeoutSeconds
       ).decoded(SettingsSetResult.self)
       applyKeepAwake(result.value)
       return true
