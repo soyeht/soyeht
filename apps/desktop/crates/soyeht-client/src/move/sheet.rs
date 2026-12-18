@@ -144,6 +144,22 @@ impl Sheet {
         }
     }
 
+    /// The sheet over a move that is open (the banner of section 10.5 finishes it): it is already
+    /// on the computer that holds the other end, and shows the progress of the call that follows.
+    pub fn over_open_move(
+        pane_id: &str,
+        harness: &str,
+        computers: &[(String, String)],
+        chosen: usize,
+        move_id: &str,
+    ) -> Self {
+        let mut sheet = Self::new(pane_id, harness, computers);
+        sheet.chosen = Some(chosen).filter(|index| *index < sheet.candidates.len());
+        sheet.move_id = Some(move_id.to_owned());
+        sheet.begin();
+        sheet
+    }
+
     pub fn candidate(&self) -> Option<&Candidate> {
         self.chosen.and_then(|index| self.candidates.get(index))
     }
@@ -219,9 +235,26 @@ impl Sheet {
 
     /// What the person chose, for the carrier; none until "Move" does something.
     pub fn choice(&self) -> Option<(usize, Choice)> {
-        if !self.can_move() {
-            return None;
-        }
+        self.can_move().then(|| self.made()).flatten()
+    }
+
+    /// What the person chose for a move that has begun, with the move and the decision of a button
+    /// of its last page (Try again, Finish, Cancel the move, Release it here anyway). A sheet that
+    /// is not over the move it finishes (the banner of section 10.5) has no project chosen: the
+    /// carrier takes the states of the engines and asks the project of nobody.
+    pub fn deciding(&self, action: Action) -> Option<(usize, String, Choice, Decision)> {
+        let index = self.chosen?;
+        let choice = self.made().map_or_else(
+            || Choice {
+                pane_id: self.pane_id.clone(),
+                ..Choice::default()
+            },
+            |(_, choice)| choice,
+        );
+        Some((index, self.move_id.clone()?, choice, action.decision()))
+    }
+
+    fn made(&self) -> Option<(usize, Choice)> {
         let project = self.projects().into_iter().nth(self.project?)?;
         Some((
             self.chosen?,

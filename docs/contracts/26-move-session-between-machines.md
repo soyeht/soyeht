@@ -644,7 +644,9 @@ words of `moveRefusalOther`, never as a failure to decode.
 
 ### 9.5 Texts, secret names and client policy
 
-`x-clientPolicy.texts` gains the keys named in this file (`moveTitle`, `moveSheetMachine`,
+`x-clientPolicy.texts` gains the keys named in this file (`moveMenu` and `moveNoComputers` (the
+menu row and why it is dimmed with no other computer), `moveChecking`, `moveReady` and `moveCheckFailed` (a computer
+the sheet is asking, that can receive the session, or that did not answer), `moveTitle`, `moveSheetMachine`,
 `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
 `moveBringBack`, `moveArrived` (and `moveArrivedNoTime`, for an arrival whose time is not known),

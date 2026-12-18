@@ -301,3 +301,31 @@ fn an_engine_refusal_while_moving_ends_the_sheet_with_its_words() {
     };
     assert_eq!(lines, ["Linux box doesn't have room for this move."]);
 }
+
+#[test]
+fn a_sheet_over_an_open_move_is_already_moving_and_decides_with_the_states_of_the_engines() {
+    let computers = [("e1".to_owned(), "Linux box".to_owned())];
+    let mut over = Sheet::over_open_move("pane-1", "Claude Code", &computers, 0, "move-9");
+    assert!(matches!(over.stage, Stage::Moving { .. }));
+    assert_eq!(over.move_id.as_deref(), Some("move-9"));
+    let (index, move_id, choice, decision) = over.deciding(Action::Finish).unwrap();
+    assert_eq!((index, move_id.as_str()), (0, "move-9"));
+    assert_eq!(choice.pane_id, "pane-1");
+    assert!(choice.workspace_id.is_empty());
+    assert_eq!(decision, Action::Finish.decision());
+    // A computer that is not in the list is no computer to finish on.
+    over = Sheet::over_open_move("pane-1", "Claude Code", &computers, 4, "move-9");
+    assert!(over.deciding(Action::Finish).is_none());
+}
+
+#[test]
+fn a_decision_of_the_last_page_carries_what_the_person_chose() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.choose(0);
+    sheet.choose_project(1);
+    sheet.begin();
+    sheet.move_id = Some("move-1".to_owned());
+    let (_, _, choice, _) = sheet.deciding(Action::CancelMove).unwrap();
+    assert_eq!(choice.workspace_id, "two");
+}

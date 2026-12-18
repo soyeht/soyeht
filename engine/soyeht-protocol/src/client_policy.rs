@@ -203,6 +203,11 @@ pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
 pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
+pub const MOVE_MENU: &str = "Move to…";
+pub const MOVE_NO_COMPUTERS: &str = "Add another computer to move a session to it.";
+pub const MOVE_CHECKING: &str = "Checking…";
+pub const MOVE_READY: &str = "Ready";
+pub const MOVE_CHECK_FAILED: &str = "{machine} did not answer.";
 pub const MOVE_TITLE: &str = "Move this session";
 pub const MOVE_SHEET_MACHINE: &str = "Computer";
 pub const MOVE_SHEET_PROJECT: &str = "Project on {machine}";

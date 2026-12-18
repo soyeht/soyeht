@@ -26,6 +26,7 @@
 mod carrier;
 mod copy;
 mod machine;
+pub mod menu;
 mod mover;
 mod outcome;
 mod seen;
