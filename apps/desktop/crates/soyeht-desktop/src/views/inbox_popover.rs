@@ -75,6 +75,12 @@ fn empty_note(palette: &Palette) -> Div {
         .child("No agent panes here.")
 }
 
+/// The frame of a filter or a pane of the list: the chosen one sits on the well.
+fn pick_row(palette: &Palette, key: &str, chosen: bool) -> gpui::Stateful<gpui::Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, chosen, true))
+        .when(chosen, |frame| frame.bg(rgb(palette.well)))
+}
+
 /// A filter of the list: the chosen one sits on the well.
 fn filter_chip(
     filter: Filter,
@@ -82,13 +88,11 @@ fn filter_chip(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    row_frame(
+    pick_row(
         palette,
         &format!("needs-you-filter-{}", filter.title()),
-        (menu::ROW_HEIGHT, chosen, true),
+        chosen,
     )
-    // The chosen filter sits on the well.
-    .when(chosen, |chip| chip.bg(rgb(palette.well)))
     .own_press()
     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
         if let Some(inbox) = this.inbox.as_mut() {
@@ -109,42 +113,36 @@ fn inbox_row(
 ) -> AnyElement {
     let pane_id = shown.pane_id.clone();
     let color = dot_color(shown.state.dot(), palette);
-    row_frame(
-        palette,
-        &format!("needs-you-row-{}", shown.pane_id),
-        (menu::ROW_HEIGHT, chosen, true),
-    )
-    // The chosen row sits on the well.
-    .when(chosen, |row| row.bg(rgb(palette.well)))
-    .h(px(layout::NEEDS_YOU_ROW_HEIGHT))
-    .flex_none()
-    .own_press()
-    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-        crate::inbox_flow::open_row(this, &pane_id, window, cx);
-    }))
-    .child(dot(color))
-    .child(
-        grow()
-            .child(
-                div()
-                    .truncate()
-                    .text_color(rgb(palette.ink))
-                    .child(format!("{} / {}", shown.workspace_name, shown.pane_name)),
-            )
-            .child(
-                div()
-                    .truncate()
-                    .text_size(px(type_scale::SMALL))
-                    .text_color(rgb(palette.secondary))
-                    .child(shown.summary.clone()),
-            ),
-    )
-    .child(
-        div()
-            .flex_none()
-            .text_size(px(type_scale::SMALL))
-            .text_color(rgb(color))
-            .child(shown.state.label()),
-    )
-    .into_any_element()
+    pick_row(palette, &format!("needs-you-row-{}", shown.pane_id), chosen)
+        .h(px(layout::NEEDS_YOU_ROW_HEIGHT))
+        .flex_none()
+        .own_press()
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            crate::inbox_flow::open_row(this, &pane_id, window, cx);
+        }))
+        .child(dot(color))
+        .child(
+            grow()
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(rgb(palette.ink))
+                        .child(format!("{} / {}", shown.workspace_name, shown.pane_name)),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(type_scale::SMALL))
+                        .text_color(rgb(palette.secondary))
+                        .child(shown.summary.clone()),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(type_scale::SMALL))
+                .text_color(rgb(color))
+                .child(shown.state.label()),
+        )
+        .into_any_element()
 }

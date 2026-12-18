@@ -4,7 +4,7 @@
 use super::{
     inbox_popover::inbox_popover,
     menus,
-    ui::{HoverFill, hint, icon, top_bar_button, waiting_badge},
+    ui::{HoverFill, corner_badge, hint, icon, top_bar_button},
 };
 use crate::{
     assets::Icon,
@@ -41,13 +41,7 @@ pub(super) fn inbox_button(
         cx,
     )
     .relative()
-    .children((waiting > 0).then(|| {
-        div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .child(waiting_badge(waiting, palette))
-    }));
+    .children((waiting > 0).then(|| corner_badge(waiting, palette)));
     with_body(
         palette,
         popover,

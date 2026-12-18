@@ -189,6 +189,15 @@ pub fn waiting_badge(count: usize, palette: &Palette) -> Div {
         .child(count.to_string())
 }
 
+/// `waiting_badge` pinned to the top right corner of the button it sits on.
+pub fn corner_badge(count: usize, palette: &Palette) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .child(waiting_badge(count, palette))
+}
+
 /// A dot of `color`, seven points wide: the mark of a state; `working_dot` is the accent one.
 pub fn dot(color: u32) -> Div {
     div()
