@@ -211,9 +211,7 @@ public final class EngineClient {
           if case ClientFailure.remote(let kind, _, _) = error {
             // Another Mac app already hosts the browser: connect without claiming it.
             if kind == ErrorKind.web_host_unavailable.rawValue { self.webHostRefused = true }
-            if self.pairedDevice
-              && ClientFailure.refusesCredential(kind: kind)
-            {
+            if self.pairedDevice && ClientFailure.refusesCredential(kind: kind) {
               self.credentialRejection = kind
               self.disconnect()
               return
@@ -299,8 +297,7 @@ public final class EngineClient {
     // What the engine says it is is a claim, and the owner of this client may refuse it before
     // anything is sent (a paired engine proves it in `welcome`).
     if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
-    // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
-    // only once it is attached here.
+    // Nothing a caller asks reaches the engine before that verdict: the wire is attached only now.
     try Task.checkCancellation()
     channel.attach(wire)
     channel.endDial(of: wire)

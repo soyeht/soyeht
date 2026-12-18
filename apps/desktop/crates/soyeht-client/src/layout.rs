@@ -406,6 +406,12 @@ fn find_leaf(node: &Node, pane_id: &str) -> Option<Leaf> {
     }
 }
 
+/// The tree that shows `pane_id` alone, when it is in `tree`: what the stage draws while a pane is
+/// zoomed (`pane_zoom`). The stored arrangement is not touched.
+pub fn zoomed(tree: &Node, pane_id: &str) -> Option<Node> {
+    find_leaf(tree, pane_id).map(Node::V0)
+}
+
 /// The envelope to store: an arrangement the person chose, so it is `custom`.
 pub fn envelope(tree: Node) -> Envelope {
     Envelope {
@@ -524,6 +530,15 @@ mod tests {
             .map(|id| json!({"weight": 1.0, "node": leaf_json(id)}))
             .collect();
         serde_json::from_value(json!({"axis": "horizontal", "children": children})).unwrap()
+    }
+
+    #[test]
+    fn a_zoomed_pane_is_a_tree_of_that_pane_alone_and_the_stored_one_is_untouched() {
+        let tree = row(&["a", "b", "c"]);
+        let alone = zoomed(&tree, "b").unwrap();
+        assert_eq!(pane_ids(&alone), ["b"]);
+        assert_eq!(pane_ids(&tree), ["a", "b", "c"]);
+        assert!(zoomed(&tree, "gone").is_none());
     }
 
     fn stored(tree: Value) -> Value {
