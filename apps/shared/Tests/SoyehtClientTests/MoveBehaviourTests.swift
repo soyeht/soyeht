@@ -192,8 +192,8 @@ struct MoveInboxTests {
   func wakeBeforeTheTimeout() async throws {
     let inbox = MoveInbox()
     let waiting = Task { await inbox.next(moveId: "a", within: .seconds(30)) }
-    // The call is parked on its continuation by now.
-    try await Task.sleep(for: .milliseconds(100))
+    // Wait until the call is parked on its continuation, so that the update always wakes it.
+    while inbox.waitingCount == 0 { try await Task.sleep(for: .milliseconds(5)) }
     inbox.accept(.moveUpdated, update("a", "prepared"))
     let woken = await waiting.value
     #expect(woken?.state == .prepared)
@@ -215,12 +215,12 @@ struct MoveInboxTests {
   @Test("a wake and its timeout meet and the call is resumed once")
   func noDoubleResume() async throws {
     let inbox = MoveInbox()
-    let waiting = Task { await inbox.next(moveId: "a", within: .milliseconds(150)) }
+    let waiting = Task { await inbox.next(moveId: "a", within: .seconds(2)) }
     try await Task.sleep(for: .milliseconds(30))
     inbox.accept(.moveUpdated, update("a", "prepared"))
     #expect(await waiting.value?.state == .prepared)
     // The timer of the call that was woken runs out now and finds nobody to resume.
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(2500))
     #expect(await inbox.next(moveId: "a", within: .zero) == nil)
   }
 

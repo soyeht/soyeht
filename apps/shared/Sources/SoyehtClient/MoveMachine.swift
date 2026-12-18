@@ -162,6 +162,9 @@ public final class MoveInbox: Sendable {
     woken?.0.resume(returning: woken?.1)
   }
 
+  /// The calls parked in `next` now: what a test waits for before it sends the update that wakes one.
+  var waitingCount: Int { held.withLock { $0.waiters.count } }
+
   /// The oldest unread update of `moveId`, waiting up to `within` for one.
   public func next(moveId: String, within: Duration) async -> MoveUpdatedEvent? {
     if let found = take(moveId) { return found }
