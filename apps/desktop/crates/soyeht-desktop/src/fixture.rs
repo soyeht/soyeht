@@ -122,6 +122,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
             });
         }
     }
+    events.extend(avatars(section("avatars"))?);
     if let Value::Object(screens) = section("terminals") {
         for (pane_id, text) in screens {
             let bytes = text.as_str().unwrap_or_default().as_bytes().to_vec();
@@ -310,7 +311,7 @@ pub fn panel(spec: &str) -> Option<Section> {
     section(spec.strip_prefix("settings:")?)
 }
 
-/// The panel called `name` (`appearance`, `harnesses`, `usage`, `skills`).
+/// The panel called `name`, as its title says it (`appearance`, `agents`, `usage`, `skills`).
 fn section(name: &str) -> Option<Section> {
     Section::ALL
         .into_iter()
@@ -342,6 +343,16 @@ pub fn tasks_start(spec: &str) -> Option<TasksStart> {
     })
 }
 
+/// The avatar library of a fixture (`avatars`: the list the engine answers, with its bindings).
+fn avatars(section: Value) -> Result<Option<Event>, String> {
+    match section {
+        Value::Object(_) => Ok(Some(Event::Avatars(
+            serde_json::from_value(section).map_err(describe("avatars"))?,
+        ))),
+        _ => Ok(None),
+    }
+}
+
 /// What a replay shows: the events an engine would send, and how the window starts from them.
 pub(crate) struct Replay {
     events: Vec<Event>,
@@ -350,6 +361,7 @@ pub(crate) struct Replay {
     tasks: Option<TasksStart>,
     panel: Option<Section>,
     destination: Option<Destination>,
+    avatar_sheet: Option<String>,
     menu: Option<Menu>,
     theme: ThemeName,
     size: Option<(f32, f32)>,
@@ -369,7 +381,18 @@ pub(crate) fn replay(
     let tasks = open.and_then(tasks_start);
     let panel = open.and_then(panel);
     let destination = open.and_then(place);
+    // The avatar screen of the workspace in focus (`--open avatar`), opened as the window starts.
+    let avatar_sheet = (open == Some("avatar")).then(|| {
+        let focused = fixture.pointer("/focus/workspaceId");
+        let first = fixture.pointer("/workspaces/0/workspaceId");
+        focused
+            .or(first)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    });
     let menu = match (open, &tasks, destination) {
+        (Some("avatar"), None, None) => None,
         (Some(spec), None, None) => {
             Some(menu(spec).ok_or_else(|| format!("no menu is named {spec}"))?)
         }
@@ -382,6 +405,7 @@ pub(crate) fn replay(
         tasks,
         panel,
         destination,
+        avatar_sheet,
         menu,
         theme,
         size,
@@ -414,6 +438,7 @@ impl Replay {
             drafts: self.drafts,
             tasks: self.tasks,
             destination: self.destination,
+            avatar_sheet: self.avatar_sheet,
             web: None,
             login_start: false,
             update_checks: false,
@@ -464,6 +489,8 @@ mod tests {
     #[test]
     fn a_panel_is_found_by_its_name() {
         assert_eq!(panel("settings:usage"), Some(Section::Usage));
+        assert_eq!(panel("settings:agents"), Some(Section::Harnesses));
+        assert_eq!(panel("settings:harnesses"), None);
         assert_eq!(panel("settings:Skills"), Some(Section::Skills));
         assert_eq!(panel("settings:shortcuts"), None);
         assert_eq!(panel("usage"), None);

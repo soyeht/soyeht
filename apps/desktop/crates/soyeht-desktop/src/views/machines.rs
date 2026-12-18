@@ -92,7 +92,15 @@ fn machine_rows(
             let open = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
                 machines::open_workspace(this, &machine, &workspace_id, cx)
             };
-            rows.push(pick(palette, "workspace", &row, name, chosen, cx, open));
+            rows.push(pick(
+                palette,
+                "workspace",
+                &row,
+                name,
+                Some(chosen),
+                cx,
+                open,
+            ));
         }
         rows.extend(machine_notes(&row, cx, palette));
     }
@@ -135,7 +143,7 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
         let again = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
             machines::try_again(this, &machine, cx)
         };
-        notes.push(pick(palette, "again", row, TRY_AGAIN, false, cx, again));
+        notes.push(pick(palette, "again", row, TRY_AGAIN, None, cx, again));
     }
     if row.presence.changed_to().is_some() {
         let machine = row.id.clone();
@@ -143,23 +151,28 @@ fn machine_notes(row: &Row<'_>, cx: &mut Context<Workbench>, palette: &Palette) 
             machines::confirm(this, &machine, cx)
         };
         let text = MACHINE_ENGINE_CHANGED_CONFIRM;
-        notes.push(pick(palette, "confirm", row, text, false, cx, confirm));
+        notes.push(pick(palette, "confirm", row, text, None, cx, confirm));
     }
     notes
 }
 
-/// A row of a machine's list that runs `run` when it is picked.
+/// A row of a machine's list that runs `run` when it is picked: a choice of the list, checked or
+/// not, when `chosen` is given, else a plain row.
 fn pick(
     palette: &Palette,
     kind: &str,
     row: &Row<'_>,
     text: impl Into<SharedString>,
-    chosen: bool,
+    chosen: Option<bool>,
     cx: &mut Context<Workbench>,
     run: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
     let key = id(&format!("machine-{kind}"), row.id.as_str());
-    menus::on_pick(menus::item(palette, &key, text, chosen), cx, run)
+    let frame = match chosen {
+        Some(chosen) => menus::choice(palette, &key, text, chosen),
+        None => menus::item(palette, &key, text),
+    };
+    menus::on_pick(frame, cx, run)
 }
 
 /// A command the person runs once, in the mono face, in a well of its own.

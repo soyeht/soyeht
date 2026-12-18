@@ -1,27 +1,30 @@
-//! The parts the sheets of the window share (the new-task form, "Trust this folder?"): the raised
-//! card, its title row with the way to close it, the round buttons of its footer, and the layer
-//! that centers a panel over the whole window.
+//! The parts the sheets of the window share (the new-task form, "Trust this folder?"): the flat
+//! floating card, its title row with the way to close it, the buttons of its footer, and the layer
+//! that dims the window and centers a panel over it.
 
 use super::{
+    cards::Role,
     prelude::*,
-    ui::{caption, chrome_text},
+    ui::{Typeface, UiSemibold, caption, hairline_box},
 };
 use crate::{
-    neo,
-    theme::{Palette, elevation, radius, space, type_scale},
+    neo::{self, Float},
+    theme::{Palette, control, radius, space, type_scale},
 };
 use gpui::MouseButton;
 
-/// The raised card of a sheet: its rows are spaced and padded as the Mac's sheets are, and it
-/// takes the pointer so nothing under it does.
+/// The card of a sheet: flat `face` with a hairline and the sheet's shadow, its rows spaced and
+/// padded as the Mac's sheets are, and it takes the pointer so nothing under it does.
 pub(super) fn card(palette: &'static Palette, key: &'static str) -> gpui::Stateful<Div> {
-    neo::raised(palette, radius::CARD, elevation::PANEL)
+    neo::floating(palette, Float::Sheet, radius::PANEL)
         .id(key)
         .flex()
         .flex_col()
-        .gap(px(space::X14))
-        .px(px(space::X18 + space::X4))
-        .py(px(space::X18))
+        .gap(px(space::X16))
+        .px(px(space::X24))
+        .py(px(space::X20))
+        .ui()
+        .text_size(px(type_scale::CAPTION))
         .occlude()
 }
 
@@ -40,7 +43,7 @@ pub(super) fn panel(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// The title of a sheet with a line under it, and the close control on the right.
+/// The title of a sheet, the sentence under it, and the way to close it on the right.
 pub(super) fn header(
     palette: &'static Palette,
     title: &'static str,
@@ -54,46 +57,59 @@ pub(super) fn header(
             column()
                 .flex_1()
                 .min_w_0()
-                .gap(px(space::X3))
-                .child(chrome_text(FontWeight::BOLD, type_scale::SUBHEADING).child(title))
+                .gap(px(space::X2))
+                .child(div().ui_semibold(type_scale::BODY).child(title))
                 .child(caption(palette).child(subtitle.into())),
         )
         .child(close)
         .into_any_element()
 }
 
-/// A round button of a sheet's footer: the accent one is the primary answer, the other is raised.
-pub(super) fn button(
-    palette: &'static Palette,
-    key: SharedString,
-    accent: bool,
-) -> gpui::Stateful<Div> {
-    let base = if accent {
-        div()
-            .bg(rgb(palette.accent))
-            .text_color(rgb(palette.on_accent))
-    } else {
-        neo::raised(palette, radius::PILL, elevation::ACTION).text_color(rgb(palette.ink))
+/// A button of a sheet or a page: 32 high, rounded 8, one weight. The primary one is the answer
+/// the surface exists for (ink with a `face` label) and there is one per surface; a secondary one
+/// is a hairline with an ink label, and a destructive one the same with the danger red.
+pub(super) fn role_button(palette: &Palette, key: SharedString, role: Role) -> gpui::Stateful<Div> {
+    let base = match role {
+        Role::Primary => div().bg(rgb(palette.ink)).text_color(rgb(palette.face)),
+        Role::Secondary => hairline_box(palette).text_color(rgb(palette.ink)),
+        Role::Destructive => hairline_box(palette).text_color(rgb(palette.danger())),
     };
     base.id(key)
+        .h(px(control::HEIGHT))
         .flex()
         .flex_row()
         .items_center()
+        .justify_center()
         .gap(px(space::X6))
         .px(px(space::X14))
-        .py(px(space::X6))
-        .rounded_full()
-        .chrome_bold(type_scale::CONTROL)
+        .rounded(px(control::RADIUS))
+        .ui_semibold(type_scale::CAPTION)
+        .cursor_pointer()
         .own_press()
 }
 
-/// A layer over the whole window that centers what it holds.
-pub(super) fn centered_layer() -> Div {
+/// A button of a sheet's footer, whose content the caller adds: the primary one or a secondary one.
+pub(super) fn button(
+    palette: &'static Palette,
+    key: SharedString,
+    primary: bool,
+) -> gpui::Stateful<Div> {
+    let role = if primary {
+        Role::Primary
+    } else {
+        Role::Secondary
+    };
+    role_button(palette, key, role)
+}
+
+/// A layer over the whole window that dims it and centers what it holds.
+pub(super) fn centered_layer(palette: &Palette) -> Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
+        .bg(neo::scrim(palette))
         .flex()
         .items_center()
         .justify_center()

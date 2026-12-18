@@ -5,17 +5,21 @@
 
 use super::{
     cards::{Role, button},
+    controls::flat_block,
+    form_fields::single_line,
     prelude::*,
-    switch_popover::well_row,
-    ui::{caption, chrome_text, empty_state, mono_note, pane_card_shell, pressable},
+    ui::{
+        Typeface, caption, chrome_text, empty_state, field_box, mono_note, pane_card_shell,
+        pressable,
+    },
     writing::{title_face, titled_bar},
 };
 use crate::{
-    composer_field::{ComposerField, focus_on_press},
+    composer_field::ComposerField,
     destination::Destination,
-    theme::{Palette, desktop, layout, radius, space, type_scale},
+    theme::{Palette, control, desktop, radius, space, type_scale},
 };
-use gpui::Entity;
+use gpui::{App, Entity};
 use soyeht_client::{
     Connection,
     writing::{SectionList, rules},
@@ -45,7 +49,7 @@ impl Workbench {
         let page = place_page()
             .child(self.place_title(cx, connected, palette, section))
             .children(self.place_form(palette, section, cx))
-            .child(search_line(search, palette))
+            .child(search_line(search, palette, cx))
             .child(self.place_list(workspace, section, &list, &query, palette, cx));
         place_card(
             palette,
@@ -120,15 +124,15 @@ impl Workbench {
             move |this, cx| this.place_create(&creating_in, cx),
         );
         Some(
-            well_card(palette)
+            flat_block(palette)
                 .flex_none()
                 .child(
                     chrome_text(FontWeight::BOLD, type_scale::SUBHEADING)
                         .text_color(rgb(palette.ink))
                         .child(rules::new_document_title(section)),
                 )
-                .child(field_line(title, palette))
-                .child(field_line(folder, palette))
+                .child(single_line(palette, &title, cx))
+                .child(single_line(palette, &folder, cx))
                 .child(caption(palette).child(rules::new_document_note(section)))
                 .child(
                     row()
@@ -270,15 +274,6 @@ pub(super) fn scrolling_list(key: &'static str, gap: f32, rows: Vec<AnyElement>)
         .into_any_element()
 }
 
-/// A card on the well that holds one thing: a form, a request, a question.
-pub(super) fn well_card(palette: &Palette) -> Div {
-    column()
-        .gap(px(space::X10))
-        .p(px(space::X14))
-        .rounded(px(radius::CONTROL))
-        .bg(rgb(palette.well))
-}
-
 /// The mark at the start of a line of a list: `glyph` in a well.
 pub(super) fn entry_mark(palette: &Palette, glyph: Icon) -> Div {
     row()
@@ -376,26 +371,16 @@ pub(super) fn make_pill(
         .child(label)
 }
 
-/// The well that holds a line of the form.
-pub(super) fn field_line(field: Entity<ComposerField>, palette: &Palette) -> Div {
-    focus_on_press(
-        well_row(palette)
-            .bg(rgb(palette.face))
-            .h(px(layout::SEARCH_FIELD_HEIGHT)),
-        &field,
-    )
-    .child(div().flex_1().min_w_0().overflow_hidden().child(field))
-}
-
-/// The search line: a glyph and the field, in a well.
-fn search_line(field: Entity<ComposerField>, palette: &Palette) -> Div {
-    focus_on_press(
-        well_row(palette)
-            .flex_none()
-            .gap(px(space::X8))
-            .h(px(layout::SEARCH_FIELD_HEIGHT)),
-        &field,
-    )
-    .child(icon(Icon::Search, desktop::INLINE_GLYPH, palette.secondary))
-    .child(div().flex_1().min_w_0().overflow_hidden().child(field))
+/// The search line: a glyph and the field, in a box.
+fn search_line(field: Entity<ComposerField>, palette: &Palette, cx: &App) -> Div {
+    field_box(palette, &field, control::HEIGHT, cx)
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(px(space::X8))
+        .px(px(space::X10))
+        .ui_medium(type_scale::CAPTION)
+        .child(icon(Icon::Search, desktop::INLINE_GLYPH, palette.secondary))
+        .child(div().flex_1().min_w_0().overflow_hidden().child(field))
 }

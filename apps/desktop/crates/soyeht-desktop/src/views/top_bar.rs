@@ -405,7 +405,7 @@ impl Workbench {
             .map(|(workspace_id, name)| {
                 let picked = workspace_id.clone();
                 menus::on_pick(
-                    menus::item(palette, workspace_id, name.clone(), false),
+                    menus::item(palette, workspace_id, name.clone()),
                     cx,
                     move |this, cx| {
                         this.select_workspace(&picked, cx);
@@ -524,12 +524,12 @@ impl Workbench {
             return Vec::new();
         }
         let folder = menus::on_pick(
-            menus::item(palette, "folder", "Folder\u{2026}", false),
+            menus::item(palette, "folder", "Folder\u{2026}"),
             cx,
             Workbench::choose_folder,
         );
         let start = menus::on_pick(
-            menus::item(palette, "start-agent", "Start with an agent\u{2026}", false),
+            menus::item(palette, "start-agent", "Start with an agent\u{2026}"),
             cx,
             Workbench::open_start,
         );
@@ -553,11 +553,7 @@ impl Workbench {
         let pick: Pick = Rc::new(|this, harness, cx| this.open_pane(Some(harness.to_owned()), cx));
         rows.push(menus::heading(palette, "Open a pane").into_any_element());
         for (id, label, open) in open_pane_entries() {
-            rows.push(menus::on_pick(
-                menus::item(palette, id, label, false),
-                cx,
-                open,
-            ));
+            rows.push(menus::on_pick(menus::item(palette, id, label), cx, open));
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));
         // The avatar of the workspace, from an engine that has avatars: a workspace with none has no
@@ -569,7 +565,6 @@ impl Workbench {
                     palette,
                     "avatar-settings",
                     "Avatar of This Workspace\u{2026}",
-                    false,
                 ),
                 cx,
                 |this, cx| {

@@ -29,6 +29,8 @@ pub(super) struct FilePlan {
     /// Untracked files that travel.
     pub(super) untracked: Vec<String>,
     pub(super) left_behind: LeftBehind,
+    /// How many tracked files the work changes (a deleted one included) and carries.
+    pub(super) changed: usize,
     /// What the work weighs on disk, as an estimate.
     pub(super) work_bytes: u64,
 }
@@ -63,6 +65,7 @@ pub(super) fn plan(source: &Source, rules: &Rules) -> Result<FilePlan> {
         .filter(|name| !rules.is_secret(name))
         .collect();
     let work_bytes = size_of_all(git.root(), changed.iter().chain(&untracked));
+    let changed_count = changed.len();
     let paths: Vec<String> = changed.into_iter().chain(untracked.clone()).collect();
     lfs::check(source, &paths)?;
     if work_bytes > rules.limits.git_bytes {
@@ -81,6 +84,7 @@ pub(super) fn plan(source: &Source, rules: &Rules) -> Result<FilePlan> {
             large: Listing::of(large, &rules.limits),
             secrets: Listing::of(secrets, &rules.limits),
         },
+        changed: changed_count,
         work_bytes,
     })
 }

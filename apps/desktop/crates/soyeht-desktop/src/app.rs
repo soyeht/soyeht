@@ -11,7 +11,7 @@ use crate::{
     window_size::{self, opening_size},
     workbench::{
         ClosePane, CopySelection, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight,
-        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, Workbench,
+        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, Workbench, ZoomPane,
     },
 };
 use gpui::{
@@ -67,6 +67,8 @@ pub(crate) struct Setup {
     pub tasks: Option<TasksStart>,
     /// The place of the rail the window opens on, when it is not the first.
     pub destination: Option<crate::destination::Destination>,
+    /// The workspace whose avatar screen is open from the first frame, for a replay.
+    pub avatar_sheet: Option<String>,
     /// The web view of the window and the signals its pages raise; none where the system has
     /// no web view (a replay has none either).
     pub web: Option<(std::sync::Arc<WebRegistry>, async_channel::Receiver<Signal>)>,
@@ -130,6 +132,7 @@ pub fn run(notice: Notice) {
             drafts: Vec::new(),
             tasks: None,
             destination: None,
+            avatar_sheet: None,
             web,
             login_start,
             update_checks: true,
@@ -190,6 +193,7 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 MenuItem::action("Focus Next Pane", FocusNext),
                 MenuItem::action("Focus Previous Pane", FocusPrevious),
                 MenuItem::separator(),
+                MenuItem::action("Zoom Pane", ZoomPane),
                 MenuItem::action("Close Pane", ClosePane),
             ]),
             Menu::new("Terminal").items([
@@ -322,6 +326,9 @@ pub(crate) fn build_workbench(
         }
         if let Some(menu) = setup.menu {
             workbench.toggle_menu(menu, cx);
+        }
+        if let Some(workspace_id) = setup.avatar_sheet {
+            crate::avatar_settings_ui::open_sheet(&mut workbench, &workspace_id, cx);
         }
         workbench
     });
