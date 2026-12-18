@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import third_party_licenses
+from package_common import SERVER_EXTENSION
 from release_manifest import sha256_of
 
 CHECKSUMS = "SHA256SUMS"
@@ -32,8 +33,10 @@ REQUIRED = (
     ("macos", "aarch64", "dmg"),
     ("linux", "x86_64", "deb"),
     ("linux", "x86_64", "AppImage"),
+    ("linux", "x86_64", SERVER_EXTENSION),
     ("linux", "aarch64", "deb"),
     ("linux", "aarch64", "AppImage"),
+    ("linux", "aarch64", SERVER_EXTENSION),
     ("windows", "x86_64", "exe"),
     ("windows", "aarch64", "exe"),
 )

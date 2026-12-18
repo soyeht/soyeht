@@ -6,7 +6,8 @@ device). What is built: the wire fields of section 6, their generated types and 
 values of the route in `x-clientPolicy` (`remote`, and the `machine…` texts), the vector files
 `contracts/vectors/ssh-route.json` and the `wake` rule of `reconnect.json`, the engine's side of
 the wire fields (it names its machine, answers about the logout, and keeps the kind of a device),
-the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
+the bridge of section 4.1, `soyeht connect`, the archive of the engine programs for a server
+(`docs/server.md`) and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`), the `wake` rule (`Engine::wake`), the check of which engine answered
 before anything is said to it, and the set of engines of a session (`machines::Set`: the local engine,
