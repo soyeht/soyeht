@@ -103,13 +103,13 @@ pub(super) fn button(
 }
 
 /// A box laid over the whole of its parent.
-pub(super) fn overlay() -> Div {
+pub(super) fn cover() -> Div {
     div().absolute().top_0().left_0().size_full()
 }
 
 /// A layer over the whole window that dims it and centers what it holds.
 pub(super) fn centered_layer(palette: &Palette) -> Div {
-    overlay()
+    cover()
         .bg(neo::scrim(palette))
         .flex()
         .items_center()
