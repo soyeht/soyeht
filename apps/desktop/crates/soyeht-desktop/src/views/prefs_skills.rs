@@ -2,14 +2,15 @@
 //! loads. Kept simple: list, create and delete.
 
 use super::{
-    cards::{Role, button},
-    preferences::{page, pill_button},
-    ui::{OwnPress, Typeface, chrome_text, column, id, row},
+    cards::Role,
+    form_fields::single_line,
+    preferences::{flat_row, hairline_button, page},
+    sheet::role_button,
+    ui::{OwnPress, Typeface, column, id, row, ui_text},
 };
 use crate::{
-    composer_field::{ComposerField, focus_on_press},
-    neo,
-    theme::{Palette, elevation, layout, pane_interior, radius, space, type_scale},
+    composer_field::ComposerField,
+    theme::{Palette, pane_interior, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -18,7 +19,7 @@ use gpui::{
 };
 use soyeht_protocol::Skill;
 
-const SUMMARY: &str = "Reusable instructions every agent in Soyeht can load: natively in some harnesses, through the soyeht MCP server in the others. Ask any agent to \u{201c}create a skill that\u{2026}\u{201d}, or add one here.";
+const SUMMARY: &str = "Reusable instructions every agent in Soyeht can load: natively in some agents, through the soyeht MCP server in the others. Ask any agent to \u{201c}create a skill that\u{2026}\u{201d}, or add one here.";
 
 impl Workbench {
     pub(super) fn skills_page(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
@@ -28,12 +29,12 @@ impl Workbench {
             .gap(px(space::X10))
             .child(
                 div()
-                    .chrome()
+                    .ui()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(px(type_scale::SMALL))
-                    .text_color(rgb(palette.muted))
+                    .text_color(rgb(palette.secondary))
                     .child(SharedString::from(
                         listing
                             .as_ref()
@@ -42,7 +43,7 @@ impl Workbench {
                     )),
             )
             .child(
-                pill_button(palette, "new-skill".into(), None, "New Skill")
+                hairline_button(palette, "new-skill".into(), None, "New Skill")
                     .when(drafting, |button| {
                         button.opacity(pane_interior::DISABLED_OPACITY)
                     })
@@ -74,7 +75,7 @@ impl Workbench {
                         .children(skills)
                         .children(empty.then(|| {
                             div()
-                                .chrome()
+                                .ui()
                                 .text_size(px(type_scale::CAPTION))
                                 .text_color(rgb(palette.secondary))
                                 .child("No skills yet.")
@@ -98,7 +99,7 @@ impl Workbench {
                 palette.secondary,
             ),
         };
-        neo::raised(palette, radius::CONTROL, elevation::TASK_CARD)
+        flat_row(palette)
             .id(id("skill", &skill.name))
             .flex()
             .flex_row()
@@ -111,26 +112,26 @@ impl Workbench {
                     .min_w_0()
                     .gap(px(space::X4))
                     .child(
-                        chrome_text(FontWeight::BOLD, type_scale::BODY)
+                        ui_text(FontWeight::SEMIBOLD, type_scale::BODY)
                             .child(SharedString::from(skill.name.clone())),
                     )
                     .child(
                         div()
-                            .chrome()
+                            .ui()
                             .text_size(px(type_scale::CONTROL))
                             .text_color(rgb(detail.1))
                             .child(SharedString::from(detail.0)),
                     )
                     .children(skill.allowed_tools.as_ref().map(|tools| {
                         div()
-                            .chrome()
+                            .ui()
                             .text_size(px(type_scale::CONTROL))
                             .text_color(rgb(palette.warning()))
-                            .child(format!("Pre-approves tools in some harnesses: {tools}"))
+                            .child(format!("Pre-approves tools in some agents: {tools}"))
                     })),
             )
             .child(
-                pill_button(
+                hairline_button(
                     palette,
                     id("delete-skill", &skill.name),
                     None,
@@ -201,12 +202,13 @@ pub(super) fn form_buttons(
         .justify_end()
         .gap(px(space::X8))
         .child(
-            button(cancel.into(), Role::Secondary, "Cancel", palette)
-                .own_press()
+            role_button(palette, cancel.into(), Role::Secondary)
+                .child("Cancel")
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| on_cancel(this, cx))),
         )
         .child(
-            button(send.into(), Role::Primary, label, palette)
+            role_button(palette, send.into(), Role::Primary)
+                .child(label)
                 .when(!ready, |button| {
                     button.opacity(pane_interior::DISABLED_OPACITY)
                 })
@@ -222,7 +224,7 @@ pub(super) fn form_buttons(
 /// What a button of a form does to the window.
 pub(super) type WorkbenchAct = fn(&mut Workbench, &mut Context<Workbench>);
 
-/// A well that holds one text field, with `hint` while it is empty.
+/// A box that holds one text field, with `hint` while it is empty.
 pub(super) fn well_field(
     field: Entity<ComposerField>,
     hint: &str,
@@ -230,19 +232,5 @@ pub(super) fn well_field(
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
     field.update(cx, |field, _| field.style(palette, hint));
-    focus_on_press(
-        div()
-            .w_full()
-            .min_h(px(layout::SEARCH_FIELD_HEIGHT))
-            .flex()
-            .items_center()
-            .px(px(space::X10))
-            .py(px(space::X6))
-            .rounded(px(radius::COMPACT))
-            .bg(rgb(palette.well))
-            .text_size(px(type_scale::CONTROL)),
-        &field,
-    )
-    .child(div().flex_1().min_w_0().child(field))
-    .into_any_element()
+    single_line(palette, &field, cx).w_full().into_any_element()
 }

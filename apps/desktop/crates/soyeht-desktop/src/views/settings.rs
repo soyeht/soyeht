@@ -3,12 +3,12 @@
 
 use super::{
     preferences::page,
+    theme_swatch::swatch,
     ui::{Typeface, column, grow, icon, id, row},
 };
 use crate::{
     assets::Icon,
-    neo,
-    theme::{Palette, ThemeName, desktop, elevation, radius, space, type_scale},
+    theme::{Palette, ThemeName, desktop, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -38,9 +38,9 @@ impl Workbench {
                 .child(row().flex_wrap().gap(px(space::X12)).children(cards))
                 .child(
                     div()
-                        .chrome()
+                        .ui()
                         .text_size(px(type_scale::SMALL))
-                        .text_color(rgb(palette.muted))
+                        .text_color(rgb(palette.secondary))
                         .child("Your choice applies immediately."),
                 ),
         )
@@ -63,7 +63,6 @@ fn theme_card(
         .gap(px(space::X12))
         .p(px(space::X12))
         .rounded(px(radius::CONTROL))
-        .bg(rgb(if selected { palette.well } else { palette.face }))
         .border(px(if selected {
             desktop::THEME_CARD_SELECTED_BORDER
         } else {
@@ -82,12 +81,12 @@ fn theme_card(
         .child(
             grow()
                 .truncate()
-                .chrome()
+                .ui()
                 .text_size(px(type_scale::CAPTION))
                 .font_weight(if selected {
-                    FontWeight::BOLD
-                } else {
                     FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
                 })
                 .child(theme.display_name()),
         )
@@ -103,54 +102,7 @@ fn theme_card(
                 .child(icon(Icon::Check, desktop::CHECK_GLYPH, palette.on_accent))
                 .into_any_element()
         } else {
-            icon(Icon::Circle, desktop::THEME_CHECK_SIZE, palette.muted).into_any_element()
+            icon(Icon::Circle, desktop::THEME_CHECK_SIZE, palette.secondary).into_any_element()
         })
         .into_any_element()
-}
-
-/// A theme's own surfaces on its own canvas: a raised plate with the accent, and a well.
-fn swatch(own: &'static Palette) -> Div {
-    div()
-        .relative()
-        .w(px(desktop::SWATCH_WIDTH))
-        .h(px(desktop::SWATCH_HEIGHT))
-        .flex_none()
-        .rounded(px(radius::CONTROL))
-        .bg(rgb(own.canvas))
-        .overflow_hidden()
-        .child(
-            neo::raised(own, radius::COMPACT, elevation::TOGGLE)
-                .absolute()
-                .left(px(desktop::SWATCH_PLATE_LEFT))
-                .top(px(
-                    (desktop::SWATCH_HEIGHT - desktop::SWATCH_PLATE_HEIGHT) / 2.0
-                ))
-                .w(px(desktop::SWATCH_PLATE_WIDTH))
-                .h(px(desktop::SWATCH_PLATE_HEIGHT))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(space::X8))
-                        .top(px((desktop::SWATCH_PLATE_HEIGHT
-                            - desktop::SWATCH_ACCENT_HEIGHT)
-                            / 2.0))
-                        .w(px(space::X6))
-                        .h(px(desktop::SWATCH_ACCENT_HEIGHT))
-                        .rounded_full()
-                        .bg(rgb(own.accent)),
-                ),
-        )
-        .child(
-            neo::well(own, radius::PILL, desktop::WELL_DEPTH)
-                .absolute()
-                .left(px(desktop::SWATCH_WELL_LEFT))
-                .top(px(
-                    (desktop::SWATCH_HEIGHT - desktop::SWATCH_WELL_SIZE) / 2.0
-                ))
-                .size(px(desktop::SWATCH_WELL_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().size(px(space::X5)).rounded_full().bg(rgb(own.ink))),
-        )
 }
