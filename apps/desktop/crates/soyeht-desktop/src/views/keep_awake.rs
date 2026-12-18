@@ -113,7 +113,7 @@ fn popover(palette: &'static Palette, view: &View, cx: &mut Context<Workbench>) 
         .child(menus::note(palette, text::HELP))
         .children(status_line(view, palette))
         .child(menus::heading(palette, text::BATTERY_FLOOR_TITLE))
-        .children(floor_rows(Place::Popover, view, palette, cx))
+        .children(floor_rows(palette, view, Place::Popover, cx))
         .children(notes(view, palette))
 }
 
@@ -136,7 +136,7 @@ pub(super) fn setup_section(
             column()
                 .gap(px(space::X2))
                 .child(menus::heading(palette, text::BATTERY_FLOOR_TITLE))
-                .children(floor_rows(Place::Preferences, &view, palette, cx)),
+                .children(floor_rows(palette, &view, Place::Preferences, cx)),
         )
         .children(notes(&view, palette))
 }
@@ -176,9 +176,9 @@ fn power_switch(
 
 /// One row for each choice of the floor, the chosen one checked.
 fn floor_rows(
-    place: Place,
-    view: &View,
     palette: &'static Palette,
+    view: &View,
+    place: Place,
     cx: &mut Context<Workbench>,
 ) -> Vec<AnyElement> {
     let rows = floors().iter().map(|&percent| {

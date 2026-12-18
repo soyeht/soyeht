@@ -306,6 +306,7 @@ impl State {
         self.editors.connection_lost();
         self.trust.connection_lost();
         self.pairing.connection_lost();
+        self.keep_awake.disconnected();
         Vec::new()
     }
 
@@ -316,10 +317,7 @@ impl State {
                 self.problem = None;
                 self.adopt(snapshot)
             }
-            Event::Disconnected(reason) => {
-                self.keep_awake.disconnected();
-                self.disconnected(reason)
-            }
+            Event::Disconnected(reason) => self.disconnected(reason),
             Event::Starting => {
                 self.connection = Connection::Starting;
                 Vec::new()
