@@ -441,7 +441,7 @@ extension PaneState {
 /// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the
 /// Mac, Control and Shift elsewhere.
 public enum PaneShortcut: String, Sendable, CaseIterable {
-    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane
+    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane, zoomPane
 
     /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
     public var key: String {
@@ -456,6 +456,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "["
         case .newPane: "n"
         case .closePane: "w"
+        case .zoomPane: "z"
         }
     }
 
@@ -472,6 +473,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "{"
         case .newPane: "n"
         case .closePane: "w"
+        case .zoomPane: "z"
         }
     }
 
@@ -488,6 +490,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "["
         case .newPane: "N"
         case .closePane: "W"
+        case .zoomPane: "Z"
         }
     }
 }

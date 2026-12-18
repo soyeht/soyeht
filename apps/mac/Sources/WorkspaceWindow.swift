@@ -14,6 +14,7 @@ struct WorkspaceWindow: View {
   let webHost: MacWebHost
   @State private var addingMachine = false
   @State private var navigation = WorkspaceNavigation()
+  @State private var zoom = PaneZoom()
   @State private var paneToClose: String?
   @State private var workspaceToClose: String?
   @State private var newPaneDraft: NewPaneDraft?
@@ -147,7 +148,11 @@ struct WorkspaceWindow: View {
     .onChange(of: machines.local.connected) { _, _ in observeAttention() }
     .onChange(of: client.connected) { _, _ in openPendingAgentAttention() }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
-    .onExitCommand { showPreferences = false }
+    .onExitCommand {
+      // Escape closes Preferences, else ends the zoom; a terminal and a text field that take
+      // Escape never let it reach here.
+      if showPreferences { showPreferences = false } else { zoom.escape(keyboardOwnsIt: false) }
+    }
     .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
   }
@@ -197,7 +202,12 @@ struct WorkspaceWindow: View {
     .padding(.bottom, CGFloat(policy.paneVerticalInset))
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
-    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents)
+    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents && !sheetShown)
+    .modifier(
+      PaneKeysHost(
+        zoom: $zoom, client: client, workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
+        agentsPlace: navigation.destination == .agents, sheetShown: sheetShown)
+    )
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
       guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
         let paneId = client.selectedPaneId
@@ -211,16 +221,6 @@ struct WorkspaceWindow: View {
     .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
       guard navigation.destination == .agents, let paneId = client.selectedPaneId else { return }
       askToClosePane(paneId)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in
-      guard navigation.destination == .agents, let move = note.object as? PaneFocusMove,
-        let workspaceId = selectedTaskWorkspaceId,
-        let paneId = client.paneToFocus(
-          move, workspaceId: workspaceId,
-          viewport: PaneLayoutSize(width: contentSize.width, height: contentSize.height),
-          sizing: MacPaneLayoutMetrics.sizing)
-      else { return }
-      client.select(paneId)
     }
   }
 
@@ -252,7 +252,7 @@ struct WorkspaceWindow: View {
       PaneGrid(
         client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: nil,
         viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
-        newPane: newPanePresentation,
+        newPane: newPanePresentation, zoomedPaneId: zoom.shown(focused: client.selectedPaneId),
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .terminal:
@@ -354,7 +354,14 @@ struct WorkspaceWindow: View {
     client.beginPairing()
     showPairing = true
   }
+  /// A sheet, an alert or a question is over the window: the pane keys wait for it.
+  private var sheetShown: Bool {
+    showPairing || showPreferences || paneToClose != nil || workspaceToClose != nil
+      || deviceToRevoke != nil
+  }
+
   private func presentNewPane() {
+    zoom.leave()
     do {
       let workspaceId = selectedTaskWorkspaceId
       let snapshot = try workspaceId.map(layoutSnapshot)
@@ -373,6 +380,7 @@ struct WorkspaceWindow: View {
   /// A split opens a pane beside the pane at once, as tmux does (`PaneSplitPolicy`); only a
   /// writing pane asks what its companion is.
   private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis) {
+    zoom.leave()
     guard let anchor = client.panes.first(where: { $0.paneId == paneId }) else { return }
     guard PaneSplitPolicy.kind(splitting: anchor) != .chooser else {
       presentSplitChooser(anchor, axis)
@@ -648,59 +656,6 @@ struct WorkspaceWindow: View {
       let cg = CIContext().createCGImage(image, from: image.extent)
     else { return nil }
     return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-  }
-}
-
-private struct PairedPhoneRow: View {
-  let device: Device
-  @State private var showingFingerprint = false
-
-  var body: some View {
-    HStack(spacing: MacTheme.Space.x12) {
-      Image(systemName: device.kind == .computer ? "laptopcomputer" : "iphone")
-        .font(.system(size: 18, weight: .medium))
-        .foregroundStyle(MacTheme.accent)
-      VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-        Text(PairingCopy.kindWord(device.kind).map { "\($0) · \(device.name)" } ?? device.name)
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
-        Button {
-          showingFingerprint = true
-        } label: {
-          HStack(spacing: MacTheme.Space.x4) {
-            Text(compactFingerprint)
-              .font(MacTheme.mono(MacTheme.TypeScale.small))
-            Image(systemName: "ellipsis.circle")
-              .font(.system(size: MacTheme.TypeScale.small, weight: .medium))
-          }
-          .foregroundStyle(MacTheme.secondary)
-        }
-        .buttonStyle(.plain)
-        .help("Show full device fingerprint")
-        .accessibilityLabel("Show full fingerprint for \(device.name)")
-        .popover(isPresented: $showingFingerprint, arrowEdge: .bottom) {
-          VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-            Text("Device fingerprint")
-              .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
-            Text(device.fingerprint)
-              .font(MacTheme.mono(MacTheme.TypeScale.small))
-              .textSelection(.enabled)
-          }
-          .padding(MacTheme.Space.x16)
-          .frame(width: 520, alignment: .leading)
-        }
-      }
-      Spacer()
-      Text(device.revoked ? "Revoked" : "Paired")
-        .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(device.revoked ? MacTheme.danger : MacTheme.success)
-    }
-    .padding(MacTheme.Space.x14)
-    .neoRaised(radius: MacTheme.Radius.control, elevation: .chip)
-  }
-
-  private var compactFingerprint: String {
-    guard device.fingerprint.count > 17 else { return device.fingerprint }
-    return "\(device.fingerprint.prefix(8))…\(device.fingerprint.suffix(8))"
   }
 }
 

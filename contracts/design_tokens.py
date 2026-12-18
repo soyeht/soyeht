@@ -35,12 +35,31 @@ COLOR_ROLES = (
     "wellShadow",
     "wellRim",
     "track",
+    "cast",
 )
 # Roles that take the value of another role of the same palette unless the palette spells its own
 # (ADR 0189): `window` is the ground of the window and its chrome, the figure-ground step under the
 # panes (`face`) that a flat well inside a pane (`canvas`) does not give; `track` is the groove of a
 # gauge or a segmented control that sits on the window, where `well` would vanish.
 DERIVED_ROLES = {"window": "well", "track": "shadowLight"}
+
+
+def luma(color):
+    """The luminance of a `#RRGGBB` colour as the clients weigh it: the channels as they are."""
+    red, green, blue = (int(color[index : index + 2], 16) for index in (1, 3, 5))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def cast_role(palette):
+    """The colour a floating surface casts and the scrim dims with (ADR 0191): the `ink` where the ink
+    is darker than the face (every light palette), the palette's own `well` where it is not (a dark
+    palette's ink is a light text colour, and a light shadow would read as a glow). Never typed per
+    palette, so the rule exists once; `cast` is `well` exactly on the dark palettes."""
+    return palette["ink"] if luma(palette["ink"]) < luma(palette["face"]) else palette["well"]
+
+
+# Roles computed from the others of the palette unless the palette spells its own.
+COMPUTED_ROLES = {"cast": cast_role}
 # Optional roles of a palette: a missing syntaxType or diffAdded falls back to an ANSI slot,
 # exactly as `SoyehtThemePalette.make` does.
 FALLBACKS = {"syntaxType": 13, "diffAdded": 10}
@@ -73,6 +92,11 @@ NUMERIC_SECTIONS = {
     "paneInterior": "PaneInterior",
     "composer": "Composer",
     "editor": "Editor",
+    "floating": "Floating",
+    "menu": "Menu",
+    "control": "Control",
+    "sheet": "Sheet",
+    "preferences": "Preferences",
 }
 # Sections only the Android app reads (its e-ink mode, ADR 0155): the Kotlin output has them and the Swift and
 # Rust outputs do not, so a client that does not use them carries no unused public name.
@@ -106,7 +130,7 @@ def validate_palette(name, palette, extra=()):
     if not isinstance(palette.get("displayName"), str) or not palette["displayName"]:
         raise ValueError(f"palette {name}: displayName is required")
     for role in (*COLOR_ROLES, "selection", "presentationLetterbox"):
-        if role in DERIVED_ROLES and role not in palette:
+        if (role in DERIVED_ROLES or role in COMPUTED_ROLES) and role not in palette:
             continue
         _hex(palette.get(role), f"palette {name} {role}")
     if "wellLip" not in palette:
@@ -165,6 +189,8 @@ def expand_roles(document):
     for palette in (*expanded["palettes"].values(), expanded[EINK_PALETTE]):
         for role, source in DERIVED_ROLES.items():
             palette.setdefault(role, palette[source])
+        for role, compute in COMPUTED_ROLES.items():
+            palette.setdefault(role, compute(palette))
     return expanded
 
 
