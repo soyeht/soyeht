@@ -172,7 +172,7 @@ fn admission(engine_identifier: &str) -> Arc<dyn Admit> {
             }
         },
     };
-    Arc::new(peer::Console { code })
+    Arc::new(peer::Console::new(code))
 }
 
 pub fn run(arguments: impl IntoIterator<Item = String>) -> ExitCode {

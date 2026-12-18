@@ -2,7 +2,10 @@
 //! then as a count once a window: a program that connects in a loop cannot fill the disk of a
 //! root daemon whose log nothing else watches.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 pub struct Throttle {
     window: Duration,
@@ -33,6 +36,31 @@ impl Throttle {
     }
 }
 
+/// One [`Throttle`] for each kind of a line, so a flood of one kind does not hide the first line of
+/// another and each counted line stands for its own kind.
+pub struct Throttles {
+    window: Duration,
+    by_kind: HashMap<String, Throttle>,
+}
+
+impl Throttles {
+    pub fn new(window: Duration) -> Self {
+        Self {
+            window,
+            by_kind: HashMap::new(),
+        }
+    }
+
+    /// As [`Throttle::note`], for the line of `kind`.
+    pub fn note(&mut self, kind: &str, now: Instant) -> Option<u64> {
+        let window = self.window;
+        self.by_kind
+            .entry(kind.to_owned())
+            .or_insert_with(|| Throttle::new(window))
+            .note(now)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +79,26 @@ mod tests {
             "59 held back and this one"
         );
         assert_eq!(throttle.note(start + Duration::from_secs(61)), None);
+    }
+
+    #[test]
+    fn each_kind_has_its_own_window_and_count() {
+        let start = Instant::now();
+        let mut throttles = Throttles::new(Duration::from_secs(60));
+        assert_eq!(throttles.note("user", start), Some(1));
+        assert_eq!(throttles.note("user", start), None);
+        assert_eq!(
+            throttles.note("code", start),
+            Some(1),
+            "a new kind is written at once"
+        );
+        assert_eq!(throttles.note("user", start), None);
+        let later = start + Duration::from_secs(60);
+        assert_eq!(
+            throttles.note("user", later),
+            Some(3),
+            "the user line counts only users"
+        );
+        assert_eq!(throttles.note("code", later), Some(1));
     }
 }

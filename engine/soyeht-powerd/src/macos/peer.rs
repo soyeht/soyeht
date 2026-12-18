@@ -4,12 +4,17 @@ use super::{
     cf::{Object, Owned, text_of},
     signature,
 };
-use crate::{admission::is_console_user, server::Admit};
+use crate::{
+    admission::{CachedConsole, is_console_user},
+    server::Admit,
+};
 use std::{
     ffi::c_void,
     io,
     mem::size_of,
     os::{fd::AsRawFd, unix::net::UnixStream},
+    sync::Mutex,
+    time::{Duration, Instant},
 };
 
 #[link(name = "SystemConfiguration", kind = "framework")]
@@ -94,7 +99,21 @@ pub enum CodeCheck {
 
 /// The console user's programs, and when the helper is signed, only the engine's.
 pub struct Console {
-    pub code: CodeCheck,
+    code: CodeCheck,
+    console: Mutex<CachedConsole>,
+}
+
+/// How long the console user is remembered: a person switching users waits no longer than this
+/// for a connection, and a flood of connections costs one lookup a second.
+const CONSOLE_TTL: Duration = Duration::from_secs(1);
+
+impl Console {
+    pub fn new(code: CodeCheck) -> Self {
+        Self {
+            code,
+            console: Mutex::new(CachedConsole::new(CONSOLE_TTL)),
+        }
+    }
 }
 
 impl Admit for Console {
@@ -102,7 +121,12 @@ impl Admit for Console {
         let Ok(uid) = peer_uid(stream) else {
             return false;
         };
-        is_console_user(uid, console_uid())
+        let console = self
+            .console
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(Instant::now(), console_uid);
+        is_console_user(uid, console)
     }
 
     fn admit_code(&self, stream: &UnixStream) -> bool {
@@ -144,17 +168,7 @@ mod code_tests {
     #[test]
     fn a_signed_helper_that_cannot_make_its_requirement_lets_nobody_in() {
         let (one, _two) = UnixStream::pair().unwrap();
-        assert!(
-            !Console {
-                code: CodeCheck::RefuseAll
-            }
-            .admit_code(&one)
-        );
-        assert!(
-            Console {
-                code: CodeCheck::Skipped
-            }
-            .admit_code(&one)
-        );
+        assert!(!Console::new(CodeCheck::RefuseAll).admit_code(&one));
+        assert!(Console::new(CodeCheck::Skipped).admit_code(&one));
     }
 }

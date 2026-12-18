@@ -8,7 +8,7 @@
 
 use crate::{
     controller::{Controller, Readings},
-    throttle::Throttle,
+    throttle::Throttles,
 };
 use soyeht_platform::{
     log,
@@ -57,8 +57,8 @@ pub struct Server {
     config: Config,
     next_connection: AtomicU64,
     active: AtomicUsize,
-    refused: Mutex<Throttle>,
-    failed: Mutex<Throttle>,
+    refused: Mutex<Throttles>,
+    failed: Mutex<Throttles>,
 }
 
 /// A place among the connections being served, given back when the connection ends.
@@ -105,18 +105,18 @@ impl Server {
             admit,
             next_connection: AtomicU64::new(1),
             active: AtomicUsize::new(0),
-            refused: Mutex::new(Throttle::new(config.log_window)),
-            failed: Mutex::new(Throttle::new(config.log_window)),
+            refused: Mutex::new(Throttles::new(config.log_window)),
+            failed: Mutex::new(Throttles::new(config.log_window)),
             config,
         }
     }
 
     /// Logs `name` with the kind, once per window with the count of what it stands for.
-    fn log_throttled(&self, throttle: &Mutex<Throttle>, name: &str, kind: &str) {
+    fn log_throttled(&self, throttle: &Mutex<Throttles>, name: &str, kind: &str) {
         let noted = throttle
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .note(Instant::now());
+            .note(kind, Instant::now());
         if let Some(count) = noted {
             log::event(name, &[("kind", kind), ("count", &count.to_string())]);
         }

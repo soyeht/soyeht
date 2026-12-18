@@ -170,7 +170,8 @@ impl Controller {
         }
         if self.flag.set(true).is_err() {
             if written && self.marker.remove().is_err() {
-                // Only a later start can clear it, and it finds the flag off.
+                // The marker stays, though the flag was never set: the next start finds the flag
+                // off and clears nothing, so it is a leftover and not a flag left on.
                 log::event("powerd.clear_failed", &[("kind", "remove_marker")]);
             }
             return Err("set_flag");
