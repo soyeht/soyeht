@@ -577,6 +577,26 @@ fn a_failure_that_repeats_is_logged_once_and_again_when_its_kind_changes() {
     );
 }
 
+/// A rig whose Core is shared the way the watch shares it, with a runtime to drive its steps.
+struct Driven {
+    system: Arc<Mutex<System>>,
+    shared: Shared,
+    runtime: tokio::runtime::Runtime,
+    /// Kept so the data directory outlives the Core.
+    _directory: crate::test_paths::Folder,
+}
+
+impl Rig {
+    fn shared(self) -> Driven {
+        Driven {
+            system: self.system,
+            shared: Arc::new(Mutex::new(self.core)),
+            runtime: runtime(),
+            _directory: self.directory,
+        }
+    }
+}
+
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -591,9 +611,12 @@ fn the_lock_is_let_go_when_the_engine_ends_and_nothing_holds_it_again_after() {
     assert!(rig.held());
     // A pass of the watch is in flight when the engine is asked to end.
     let (turn, wish, floor, _) = plan(&rig.core).unwrap();
-    let system = Arc::clone(&rig.system);
-    let shared: Shared = Arc::new(Mutex::new(rig.core));
-    let runtime = runtime();
+    let Driven {
+        system,
+        shared,
+        runtime,
+        _directory,
+    } = rig.shared();
     runtime.block_on(release(&shared));
     assert!(!system.lock().unwrap().held);
     assert!(
@@ -642,9 +665,12 @@ fn a_store_that_cannot_be_read_does_not_end_the_watch_and_is_logged_once() {
             &json!("not a number"),
         )
         .unwrap();
-    let system = Arc::clone(&rig.system);
-    let shared: Shared = Arc::new(Mutex::new(rig.core));
-    let runtime = runtime();
+    let Driven {
+        system,
+        shared,
+        runtime,
+        _directory,
+    } = rig.shared();
     let mut failures = Streak::once();
     let first = runtime.block_on(round(&shared, &mut failures));
     assert!(first.to_log.is_some(), "the first failure is logged");
