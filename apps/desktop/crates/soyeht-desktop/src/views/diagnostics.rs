@@ -3,7 +3,7 @@
 //! shows it with its explanation, and the stage shows the button alone while the engine is not
 //! running, which is when a person needs the report most. The Mac shows the same sentences.
 
-use super::{preferences::pill_button, prelude::*, ui::section};
+use super::{preferences::hairline_button, prelude::*, ui::section};
 use crate::theme::{Palette, pane_interior, space, type_scale};
 use soyeht_protocol::client_policy::{DIAGNOSTICS_ACTION, DIAGNOSTICS_SUMMARY, DIAGNOSTICS_TITLE};
 
@@ -48,7 +48,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let working = self.diagnostics.working();
-        pill_button(palette, key, Some(Icon::Copy), label)
+        hairline_button(palette, key, Some(Icon::Copy), label)
             .when(working, |button| {
                 button
                     .opacity(pane_interior::DISABLED_OPACITY)

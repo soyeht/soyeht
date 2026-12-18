@@ -20,7 +20,7 @@ import Testing
 }
 
 /// The switch menu of a 41-entry registry catalogue: the two installed harnesses lead,
-/// and the rest wait under "More harnesses" in a stable order.
+/// and the rest wait under "More agents" in a stable order.
 @Test func switchMenuCollapsesTheUninstalledCatalogueUnderMoreHarnesses() {
   let claude = switchHarness(id: "registry.claude-acp", name: "Claude", state: .ready)
   let codex = switchHarness(id: "registry.codex-acp", name: "Codex", state: .ready)
@@ -37,7 +37,7 @@ import Testing
   #expect(
     HarnessSwitchModel.layout(catalogue.reversed(), current: claude.id).more.map(\.id)
       == layout.more.map(\.id))
-  #expect(HarnessPickerLayout.moreTitle == "More harnesses")
+  #expect(HarnessPickerLayout.moreTitle == "More agents")
 }
 
 @Test func switchDefaultTargetNeverPicksTheRunningHarness() {
