@@ -51,10 +51,6 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.run_main(completed(PASSED.replace("FETCHED\n", "")))[0], 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class EmptyHome(unittest.TestCase):
     """A test that starts the engine programs gives them a home of their own.
 
@@ -72,12 +68,18 @@ class EmptyHome(unittest.TestCase):
         ):
             text = started_from(path).read_text()
             self.assertTrue('"HOME"' in text or "fixtureProcessEnvironment" in text, path)
+        tracked = subprocess.run(
+            ["git", "ls-files", "apps", "engine"], cwd=fetch.e2e.ROOT, check=True,
+            capture_output=True, text=True).stdout.splitlines()
         self.assertEqual(
-            sorted(str(file.relative_to(fetch.e2e.ROOT)) for root in ("apps", "engine")
-                   for file in fetch.e2e.ROOT.joinpath(root).rglob("*")
-                   if file.suffix in (".rs", ".swift") and "target" not in file.parts
-                   and "SOYEHT_TEST_BIN_DIR" in file.read_text(errors="ignore")),
+            sorted(name for name in tracked
+                   if name.endswith((".rs", ".swift"))
+                   and "SOYEHT_TEST_BIN_DIR" in fetch.e2e.ROOT.joinpath(name).read_text(errors="ignore")),
             sorted(["apps/desktop/crates/soyeht-client/tests/avatar_package_engine.rs",
                     "apps/shared/Tests/SoyehtClientTests/PhoneConnectionTests.swift",
                     "apps/shared/Tests/SoyehtClientTests/EngineFixture.swift"]),
             "a new test starts the engine programs: give it an empty home and list it here")
+
+
+if __name__ == "__main__":
+    unittest.main()
