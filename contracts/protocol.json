@@ -18392,7 +18392,8 @@
       "nextPane": { "key": "]", "typed": "}", "label": "]" },
       "previousPane": { "key": "[", "typed": "{", "label": "[" },
       "newPane": { "key": "n", "label": "N" },
-      "closePane": { "key": "w", "label": "W" }
+      "closePane": { "key": "w", "label": "W" },
+      "zoomPane": { "key": "z", "label": "Z" }
     }
   },
   "x-readiness": {

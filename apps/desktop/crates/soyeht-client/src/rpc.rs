@@ -9,6 +9,7 @@ use soyeht_protocol::{
     attachment::attachment_frames,
     client_policy,
     frame::{Frame, write_json},
+    limits,
 };
 use std::{
     collections::HashMap,
@@ -23,6 +24,21 @@ use std::{
 
 /// How long a request may wait for its answer: the contract's, as on the Mac client.
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(client_policy::REQUEST_TIMEOUT_MS);
+
+/// How long `request` may wait for its answer. Most answer within the contract's request time.
+/// A switch of harness and a change of a configuration option wait on an agent that may start
+/// cold (30 to 35 seconds on a slow machine), and the engine gives them its own deadline: the
+/// client waits that deadline and the margin, as the Mac does (`engineDeadlineTimeout`). Giving
+/// up earlier shows a failure for a switch that then completes, and ends the connection.
+fn answer_deadline(request: &Request) -> Duration {
+    let engine_seconds = match request {
+        Request::PaneHarnessSwitch(_) => limits::HARNESS_SWITCH_TIMEOUT_SEC,
+        Request::PaneConfigSet(_) => limits::NO_SIGNAL_SEC,
+        _ => return REQUEST_TIMEOUT,
+    };
+    Duration::from_secs(engine_seconds as u64)
+        + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
+}
 
 /// What the reader must do besides delivering a successful result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +152,7 @@ impl Rpc {
     }
 
     fn exchange(&self, request: &Request, uploads: &[Upload], plain: Kind) -> Result<Answer> {
-        self.exchange_within(request, uploads, plain, REQUEST_TIMEOUT)
+        self.exchange_within(request, uploads, plain, answer_deadline(request))
     }
 
     fn exchange_within(
@@ -234,5 +250,48 @@ impl Rpc {
 
     fn lock_pending(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Pending>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(method: &str, params: Value) -> Request {
+        serde_json::from_value(json!({"method": method, "params": params}))
+            .expect("a request of the contract")
+    }
+
+    #[test]
+    fn a_switch_of_harness_waits_for_the_engines_deadline_and_its_margin() {
+        let switch = request(
+            "pane.harness.switch",
+            json!({"paneId": "p", "harness": "h", "idempotencyKey": "k"}),
+        );
+        assert_eq!(
+            answer_deadline(&switch),
+            Duration::from_secs(limits::HARNESS_SWITCH_TIMEOUT_SEC as u64)
+                + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
+        );
+        assert!(answer_deadline(&switch) > REQUEST_TIMEOUT * 4);
+    }
+
+    #[test]
+    fn a_change_of_option_waits_for_the_engines_no_signal_deadline() {
+        let set = request(
+            "pane.config.set",
+            json!({"paneId": "p", "configId": "c", "value": "v", "idempotencyKey": "k"}),
+        );
+        assert_eq!(
+            answer_deadline(&set),
+            Duration::from_secs(limits::NO_SIGNAL_SEC as u64)
+                + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
+        );
+    }
+
+    #[test]
+    fn every_other_request_keeps_the_contracts_request_time() {
+        let focus = request("pane.focus", json!({"paneId": "p", "idempotencyKey": "k"}));
+        assert_eq!(answer_deadline(&focus), REQUEST_TIMEOUT);
     }
 }

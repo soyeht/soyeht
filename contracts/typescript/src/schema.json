@@ -18682,6 +18682,10 @@
       "closePane": {
         "key": "w",
         "label": "W"
+      },
+      "zoomPane": {
+        "key": "z",
+        "label": "Z"
       }
     }
   },

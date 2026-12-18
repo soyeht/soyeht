@@ -11,6 +11,7 @@ soyeht-process = { path = "../soyeht-process" }
 sha2.workspace = true
 soyeht-platform = { path = "../soyeht-platform" }
 similar = "3.2"
+icu_normalizer.workspace = true
 
 [dev-dependencies]
 soyeht-platform = { path = "../soyeht-platform", features = ["test-support"] }
