@@ -4,7 +4,7 @@
 use super::{
     cards::{Role, button},
     editor::strip,
-    menus,
+    menus, race_keep,
     ui::{
         OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
         row, rule,
@@ -156,7 +156,7 @@ impl Workbench {
             .get(&pane.pane_id)
             .and_then(|ui| ui.closing.clone())
             .map(|closing| self.close_question(&pane.pane_id, &closing, palette, cx));
-        let keep_question = self.keep_race_question(pane, cx);
+        let keep_question = race_keep::question(self, &pane.pane_id, cx);
         let card = pane_card_shell(palette)
             .id(id("pane", &pane.pane_id))
             .on_mouse_down(
@@ -185,61 +185,6 @@ impl Workbench {
         close_question_strip(pane_id, closing, palette, cx, move |this, close, cx| {
             this.answer_close(&owner, close, cx);
         })
-    }
-
-    /// The question "Keep this one" asks, in a line under the header, while it waits for the
-    /// answer. It names what happens to the other panes of the race.
-    fn keep_race_question(&mut self, pane: &Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (pane_id, palette) = (pane.pane_id.as_str(), self.theme.palette());
-        self.race.is_asking_about(pane_id).then_some(())?;
-        let Some(plan) = self.state.race_keep_plan(pane_id) else {
-            // The race ended meanwhile: there is nothing to ask.
-            self.race.answered();
-            return None;
-        };
-        let owner = pane_id.to_owned();
-        Some(close_question_strip(
-            &format!("race-keep-{pane_id}"),
-            &Closing::Confirm {
-                title: plan.question(),
-                message: plan.detail().to_owned(),
-                confirm_title: "Keep this one".to_owned(),
-            },
-            palette,
-            cx,
-            move |this, keep, cx| this.answer_keep_race(&owner, keep, cx),
-        ))
-    }
-
-    /// "Keep this one", on each pane of a harness race that has another open pane.
-    fn keep_race_button(&mut self, pane: &Pane, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (pane_id, palette) = (pane.pane_id.as_str(), self.theme.palette());
-        self.state.race_keep_plan(pane_id)?;
-        let pane = pane_id.to_owned();
-        let connected = self.state.connection == soyeht_client::Connection::Connected;
-        Some(
-            pressable(
-                button(
-                    id("race-keep", pane_id),
-                    Role::Primary,
-                    "Keep this one",
-                    palette,
-                )
-                .flex_none()
-                .text_size(px(type_scale::SMALL))
-                .tooltip(hint(
-                    "Keep this pane and close the other panes of the race",
-                    palette,
-                )),
-                connected,
-                cx,
-                move |this, cx| {
-                    this.race.ask_keep(&pane);
-                    cx.notify();
-                },
-            )
-            .into_any_element(),
-        )
     }
 
     /// The question closing a workspace asks, in a line under the top bar, while the person has
@@ -289,7 +234,9 @@ impl Workbench {
             .filter(|_| pane.state.is_turn_running())
             .and_then(|view| view.turn.elapsed(Instant::now()))
             .map(elapsed_text);
-        let keep = is_agent.then(|| self.keep_race_button(pane, cx)).flatten();
+        let keep = is_agent
+            .then(|| race_keep::button(self, pane, cx))
+            .flatten();
         let buttons: Vec<AnyElement> = HEADER_ACTIONS
             .into_iter()
             .map(|action| self.header_button(pane, action, palette, cx))

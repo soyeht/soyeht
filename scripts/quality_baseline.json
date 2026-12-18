@@ -203,7 +203,6 @@
     }
   },
   "oversized_files": {
-    "apps/desktop/crates/soyeht-desktop/src/views/pane.rs": 813,
     "engine/soyeht-store/src/editor.rs": 828,
     "engine/soyeht-store/tests/agents.rs": 953,
     "engine/soyeht-store/tests/tasks.rs": 887
