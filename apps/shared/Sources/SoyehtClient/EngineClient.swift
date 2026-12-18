@@ -211,9 +211,7 @@ public final class EngineClient {
           if case ClientFailure.remote(let kind, _, _) = error {
             // Another Mac app already hosts the browser: connect without claiming it.
             if kind == ErrorKind.web_host_unavailable.rawValue { self.webHostRefused = true }
-            if self.pairedDevice
-              && ClientFailure.refusesCredential(kind: kind)
-            {
+            if self.pairedDevice && ClientFailure.refusesCredential(kind: kind) {
               self.credentialRejection = kind
               self.disconnect()
               return
