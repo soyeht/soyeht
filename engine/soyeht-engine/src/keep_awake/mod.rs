@@ -356,9 +356,16 @@ pub(crate) async fn release(core: &Shared) {
         Ok(Ok(Ok(_))) => {}
         Ok(Ok(Err(error))) => log::failure("engine.keep_awake_release_failed", &error),
         Ok(Err(error)) => log::failure("engine.keep_awake_release_failed", &error),
-        Err(_) => log::event(
+        Err(error) => log::event(
             "engine.keep_awake_release_failed",
-            &[("kind", "pass_ended")],
+            &[(
+                "kind",
+                if error.is_panic() {
+                    "pass_panicked"
+                } else {
+                    "pass_cancelled"
+                },
+            )],
         ),
     }
 }
