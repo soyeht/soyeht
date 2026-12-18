@@ -127,7 +127,8 @@ fn shortcut(key: &str, shift: bool) -> Option<Action> {
         "c" => Action::Copy,
         "x" => Action::Cut,
         "v" => Action::Paste,
-        "z" if shift => Action::Redo,
+        // Ctrl+Shift+Z is the pane zoom key (ADR 0184), which wins over the editor; Ctrl+Y redoes.
+        "z" if shift => return None,
         "z" => Action::Undo,
         "y" => Action::Redo,
         "s" => Action::Save,
@@ -284,11 +285,11 @@ mod tests {
             };
             assert_eq!(action(&mac), Some(wanted), "{key}");
         }
-        let redo = Chord {
+        let zoom = Chord {
             shift: true,
             ..command("z")
         };
-        assert_eq!(action(&redo), Some(Action::Redo));
+        assert_eq!(action(&zoom), None, "the zoom key is not the editor's");
         let panel = Chord {
             shift: true,
             ..command("e")

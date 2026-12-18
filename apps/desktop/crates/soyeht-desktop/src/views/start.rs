@@ -3,10 +3,12 @@
 //! The rules are `soyeht_client::new_agent`; the flow is `start_flow`.
 
 use super::{
-    composer::{ControlChip, card_frame, ink_button},
+    cards::Role,
+    composer::{ControlChip, card_frame},
     harness_menu::{Pick, Picker},
     menus,
-    ui::{caption, chrome_text, empty_state, icon, logo, pane_card_shell, pressable, row},
+    sheet::role_button,
+    ui::{caption, icon, logo, pane_card_shell, pressable, question, row, ui_text},
 };
 use crate::assets::{self, Icon};
 use crate::{
@@ -54,6 +56,7 @@ impl Workbench {
                 .child(folder)
                 .child(agent)
                 .child(div().flex_1())
+                .child(caption(palette).child("Enter"))
                 .child(start_button(can_start, palette, cx)),
         );
         let note = blocker.map_or("Enter starts. Shift+Enter adds a line.", |blocker| {
@@ -66,7 +69,7 @@ impl Workbench {
             |this, cx| this.close_start(cx),
         )
         .child(
-            chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
+            ui_text(FontWeight::SEMIBOLD, type_scale::SMALL)
                 .text_color(rgb(palette.secondary))
                 .child("Cancel"),
         );
@@ -79,14 +82,9 @@ impl Workbench {
         Some(
             pane_card_shell(palette)
                 .child(
-                    empty_state(
-                        palette,
-                        Some(Icon::Cpu),
-                        "What do you want to make?",
-                        Some(DETAIL.into()),
-                    )
-                    .child(card)
-                    .child(footer),
+                    question(palette, "What do you want to make?", DETAIL)
+                        .child(card)
+                        .child(footer),
                 )
                 .into_any_element(),
         )
@@ -102,12 +100,7 @@ impl Workbench {
     ) -> (AnyElement, AnyElement) {
         let tall = desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT;
         let folder_popup = self.menus.is_open(&Menu::StartFolder).then(|| {
-            let choose = menus::item(
-                palette,
-                "start-folder-choose",
-                "Choose folder\u{2026}",
-                false,
-            );
+            let choose = menus::item(palette, "start-folder-choose", "Choose folder\u{2026}");
             let mut rows = vec![menus::on_pick(choose, cx, Workbench::choose_start_folder)];
             rows.extend(menus::folder_rows(
                 ("start-folder", &form.directory),
@@ -163,18 +156,19 @@ impl Workbench {
     }
 }
 
-/// The round button that starts the agent: ink on the face, dimmed while the form is not ready.
+/// The button that starts the agent: the one primary button of the stage, dimmed while the form is
+/// not ready.
 fn start_button(
     enabled: bool,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
     pressable(
-        ink_button("start-agent", enabled, palette),
+        role_button(palette, "start-agent".into(), Role::Primary),
         enabled,
         cx,
         |this, cx| this.submit_start(cx),
     )
-    .child(icon(Icon::ArrowUp, desktop::COMPOSER_GLYPH, palette.face))
+    .child("Start")
     .into_any_element()
 }

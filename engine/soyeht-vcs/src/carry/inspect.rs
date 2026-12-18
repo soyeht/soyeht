@@ -14,6 +14,11 @@ pub struct Inspection {
     pub head: String,
     /// The folder relative to the repository root.
     pub subfolder: PathBuf,
+    /// The URL of the `origin` remote, as the repository has it, which may hold credentials.
+    pub origin: String,
+    /// How many tracked files the work changes, and how many new files it carries.
+    pub changed_files: usize,
+    pub new_files: usize,
     pub left_behind: LeftBehind,
     /// The size on disk of the changed and new files that would travel.
     pub work_bytes: u64,
@@ -28,6 +33,9 @@ pub fn inspect(folder: &Path, rules: &Rules) -> Result<Inspection> {
         branch: source.branch.clone(),
         head: source.head.clone(),
         subfolder: source.subfolder.clone(),
+        origin: source.origin.clone(),
+        changed_files: files.changed,
+        new_files: files.untracked.len(),
         left_behind: files.left_behind,
         work_bytes: files.work_bytes,
     })

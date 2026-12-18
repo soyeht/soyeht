@@ -35,6 +35,7 @@ mod machine;
 #[cfg(feature = "test-hooks")]
 mod measuring;
 pub mod model;
+mod moves;
 pub mod network;
 pub mod offload;
 mod operation_log;
