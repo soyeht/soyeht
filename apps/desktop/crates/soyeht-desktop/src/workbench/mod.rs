@@ -31,6 +31,7 @@ mod crash_notice;
 mod effects;
 mod focus;
 mod input;
+mod keep_awake;
 mod lifecycle;
 mod login_start;
 mod menus;

@@ -4,7 +4,7 @@ use super::{Render, capture::Frame};
 use crate::{fixture, theme::ThemeName, workbench::Workbench};
 use gpui::Context;
 use serde_json::{Value, json};
-use soyeht_client::login_start::Registration;
+use soyeht_client::{Event, keep_awake::Event as KeepAwakeEvent, login_start::Registration};
 use std::path::{Path, PathBuf};
 
 /// The sizes of a window people use, and the smallest the window can be.
@@ -135,6 +135,44 @@ fn software_note() -> String {
     crate::graphics::software_note(Some(&specs)).unwrap_or_default()
 }
 
+/// The engine's word about the wake lock, as the window learns it on connecting (contract 27).
+fn powered(wb: &mut Workbench, status: Value, floor: i64) {
+    let status = serde_json::from_value(status)
+        .unwrap_or_else(|error| panic!("the state of the lock is not the wire's shape: {error}"));
+    wb.state
+        .apply(Event::KeepAwake(KeepAwakeEvent::Loaded { status, floor }));
+}
+
+/// The lock held, the lid not covered and a battery in use: the popover says both notes.
+fn held_with_notes(wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>) {
+    powered(
+        wb,
+        json!({"keepAwake": true, "state": "held", "lidCovered": false, "batteryPercent": 62}),
+        50,
+    );
+}
+
+/// The lock let go at the floor.
+fn paused_at_the_floor(wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>) {
+    powered(
+        wb,
+        json!({
+            "keepAwake": true, "state": "paused", "pausedReason": "battery_floor",
+            "lidCovered": false, "batteryPercent": 19
+        }),
+        20,
+    );
+}
+
+/// The lock refused by the system, and one that cannot be held at all.
+fn failed(wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>) {
+    powered(
+        wb,
+        json!({"keepAwake": true, "state": "failed", "lidCovered": false}),
+        100,
+    );
+}
+
 /// The views of the audit.
 pub(super) fn all() -> Vec<Scene> {
     let mut scenes = Vec::new();
@@ -200,6 +238,29 @@ pub(super) fn all() -> Vec<Scene> {
             crate::avatar_settings_ui::open(wb, "ws-ci", cx)
         }),
     );
+    for (name, prepare) in [
+        ("held, with the notes", held_with_notes as Prepare),
+        ("paused at the floor", paused_at_the_floor),
+        ("refused by the system", failed),
+    ] {
+        scenes.push(
+            Scene::new(format!("the keep-awake popover {name}"), false, "ws-ci")
+                .opened("keep-awake")
+                .prepared(prepare),
+        );
+        scenes.push(
+            Scene::new(
+                format!("the keep-awake panel of setup {name}"),
+                false,
+                "ws-ci",
+            )
+            .opened("settings:setup")
+            .prepared(prepare),
+        );
+        scenes.push(
+            Scene::new(format!("the keep-awake button {name}"), false, "ws-mix").prepared(prepare),
+        );
+    }
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
     scenes.push(
         Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),

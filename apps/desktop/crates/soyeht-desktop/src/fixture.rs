@@ -286,13 +286,14 @@ fn describe(section: &str) -> impl Fn(serde_json::Error) -> String + '_ {
     move |error| format!("the fixture's {section} are not the wire's shapes: {error}")
 }
 
-/// The menu a spec names: `new-pane`, `overflow`, `settings` or `settings:<panel>`,
+/// The menu a spec names: `new-pane`, `overflow`, `keep-awake`, `settings` or `settings:<panel>`,
 /// `harness:<pane>`, `loop:<pane>` or `config:<pane>:<option>`.
 pub fn menu(spec: &str) -> Option<Menu> {
     let mut parts = spec.splitn(3, ':');
     match (parts.next()?, parts.next(), parts.next()) {
         ("new-pane", None, None) => Some(Menu::NewPane),
         ("overflow", None, None) => Some(Menu::Overflow),
+        ("keep-awake", None, None) => Some(Menu::KeepAwake),
         ("settings", None, None) => Some(Menu::Settings),
         ("settings", Some(panel), None) => section(panel).map(|_| Menu::Settings),
         ("harness", Some(pane), None) => Some(Menu::Harness(pane.to_owned())),
@@ -597,6 +598,7 @@ mod tests {
             })
         );
         assert_eq!(menu("settings:usage"), Some(Menu::Settings));
+        assert_eq!(menu("keep-awake"), Some(Menu::KeepAwake));
         assert_eq!(panel("settings:usage"), Some(Section::Usage));
         assert_eq!(menu("settings:shortcuts"), None);
         assert_eq!(panel("settings"), None);

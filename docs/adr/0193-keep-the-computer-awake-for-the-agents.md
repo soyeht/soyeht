@@ -103,7 +103,7 @@ its slice is reviewed as such.
 2. The Windows lid action.
 3. `soyeht-powerd` and the Mac's registration.
 4. The switch and its popover on the Mac, in `apps/shared` and `apps/mac`.
-5. The switch and its popover in the Windows and Linux app.
+5. The switch and its popover in the Windows and Linux app (contract 27, section 6).
 
 ## Consequences
 

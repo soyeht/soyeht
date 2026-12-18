@@ -105,6 +105,8 @@ pub struct State {
     trust: Trusts,
     /// The pairing sheet, the requests that come in on its window and the paired devices.
     pub pairing: Pairing,
+    /// What the engine says about keeping this computer awake for the agents.
+    pub keep_awake: crate::keep_awake::KeepAwake,
     pub(crate) expected: Vec<Expected>,
     /// The arrangement a divider is being dragged to, shown in place of the stored one.
     pub(crate) layout_draft: Option<layout_draft::LayoutDraft>,
@@ -159,6 +161,7 @@ impl Default for State {
             writings: Writings::default(),
             trust: Trusts::default(),
             pairing: Pairing::default(),
+            keep_awake: crate::keep_awake::KeepAwake::default(),
             expected: Vec::new(),
             layout_draft: None,
             confirmed_layouts: HashMap::new(),
@@ -413,6 +416,10 @@ impl State {
             Event::Writing(event) => self.writing_event(event),
             Event::Pairing(event) => {
                 self.pairing.apply(event);
+                Vec::new()
+            }
+            Event::KeepAwake(event) => {
+                self.keep_awake.apply(event);
                 Vec::new()
             }
             Event::Avatar(event) => self.avatar_event(event),

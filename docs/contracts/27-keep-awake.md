@@ -104,7 +104,27 @@ runs beside the tick. No system call runs under the Core lock (ADR 0079): turnin
 off answers through `Outcome::Offload`, and the watch reads and holds off the lock and records the
 result under it.
 
-## 6. What a test can show
+## 6. The Windows and Linux app
+
+The window reads `power.status` when it connects and keeps what `power.changed` and
+`settings.changed` say, in `soyeht_client::keep_awake`; the sentences are the `texts` of
+`x-clientPolicy` and the floors are the choices of the setting. One value, `keep_awake::View`, says
+what the three places show, so they never disagree:
+
+- a button at the top right of the window, left of the system's window controls: the coffee cup in
+  the accent while `held`, in the warning colour while `paused`, and in the secondary ink
+  otherwise. It is out of reach until the engine has answered, and its tooltip says why while
+  `paused`;
+- its popover (`layout.keepAwakePopoverWidth` wide): the switch, `keepAwakeHelp`, the line of
+  `paused`, `failed` or `unsupported`, the choices of the floor with the chosen one checked, and the
+  notes of the lid and of the battery;
+- the same switch and the same choices in the Setup panel of Preferences.
+
+A switch that is `paused` reads on, in the warning colour, because the engine holds again by itself;
+one that is `failed` or `unsupported` reads off. A press shows the new position at once as pending,
+and the switch cannot be pressed again until the engine answers.
+
+## 7. What a test can show
 
 - `power::source` on Linux reads a folder of supplies: a discharging battery with no mains online, a
   charging one, a computer with no battery, and a device battery that is not the computer's.

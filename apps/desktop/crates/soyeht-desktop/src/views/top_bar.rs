@@ -75,6 +75,7 @@ impl Workbench {
                     .map(|note| self.trust_shield(note, palette, cx)),
             )
             .child(self.new_pane_button(connected, palette, cx))
+            .child(self.keep_awake_button(connected, palette, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
     }

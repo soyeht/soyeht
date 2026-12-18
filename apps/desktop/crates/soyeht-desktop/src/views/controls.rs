@@ -162,14 +162,20 @@ pub fn select_box(
 /// The on/off switch: an accent capsule with the knob on the right when on, a hairline capsule
 /// with the knob on the left when off.
 pub fn switch(on: bool, palette: &Palette) -> Div {
+    toned_switch(on, palette.accent, palette)
+}
+
+/// [`switch`] with the capsule of an on switch filled in `tone`: a warning for a switch that is
+/// on and waiting.
+pub fn toned_switch(on: bool, tone: u32, palette: &Palette) -> Div {
     row()
         .w(px(desktop::LOOP_TOGGLE_WIDTH))
         .h(px(desktop::LOOP_TOGGLE_HEIGHT))
         .p(px(space::X1))
         .rounded_full()
         .border_1()
-        .border_color(rgb(if on { palette.accent } else { palette.well }))
-        .bg(rgb(if on { palette.accent } else { palette.canvas }))
+        .border_color(rgb(if on { tone } else { palette.well }))
+        .bg(rgb(if on { tone } else { palette.canvas }))
         .when(on, |track| track.justify_end())
         .child(
             div()

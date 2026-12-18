@@ -368,6 +368,7 @@
     "taskSheetWidth": 460,
     "taskSheetHeight": 826,
     "attentionPopoverWidth": 340,
+    "keepAwakePopoverWidth": 340,
     "needsYouPickerWidth": 560,
     "needsYouRowHeight": 48,
     "needsYouListMaximumHeight": 336,

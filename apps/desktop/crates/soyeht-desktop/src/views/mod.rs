@@ -23,6 +23,7 @@ mod form_fields;
 mod ground;
 mod harness_menu;
 mod hint;
+mod keep_awake;
 #[cfg(test)]
 mod layout_tests;
 mod login_start;

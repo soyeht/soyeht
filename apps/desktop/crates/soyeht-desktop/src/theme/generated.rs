@@ -458,6 +458,7 @@ pub mod layout {
     pub const TASK_SHEET_WIDTH: f32 = 460.0;
     pub const TASK_SHEET_HEIGHT: f32 = 826.0;
     pub const ATTENTION_POPOVER_WIDTH: f32 = 340.0;
+    pub const KEEP_AWAKE_POPOVER_WIDTH: f32 = 340.0;
     pub const NEEDS_YOU_PICKER_WIDTH: f32 = 560.0;
     pub const NEEDS_YOU_ROW_HEIGHT: f32 = 48.0;
     pub const NEEDS_YOU_LIST_MAXIMUM_HEIGHT: f32 = 336.0;

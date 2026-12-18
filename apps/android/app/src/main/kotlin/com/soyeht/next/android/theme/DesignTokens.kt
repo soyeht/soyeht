@@ -466,6 +466,7 @@ object Layout {
     const val taskSheetWidth: Float = 460.0f
     const val taskSheetHeight: Float = 826.0f
     const val attentionPopoverWidth: Float = 340.0f
+    const val keepAwakePopoverWidth: Float = 340.0f
     const val needsYouPickerWidth: Float = 560.0f
     const val needsYouRowHeight: Float = 48.0f
     const val needsYouListMaximumHeight: Float = 336.0f

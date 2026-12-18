@@ -339,6 +339,7 @@ impl State {
         self.web_permissions.clear();
         let mut effects = vec![
             Effect::LoadUsage,
+            Effect::LoadPower,
             Effect::LoadHarnesses,
             Effect::LoadReadiness,
             Effect::LoadSupervisor,

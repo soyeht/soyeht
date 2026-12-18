@@ -118,6 +118,8 @@ pub enum Event {
     Writing(WritingEvent),
     /// The engine's answer to what the pairing sheet asked, or why it gave none.
     Pairing(pairing::Event),
+    /// What the engine said about the lock that keeps the computer awake.
+    KeepAwake(crate::keep_awake::Event),
     /// What the engine answered the avatar screen, or why it did not.
     Avatar(crate::avatar_settings::Event),
 }

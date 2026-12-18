@@ -291,6 +291,7 @@ public enum DesignTokens {
     public static let taskSheetWidth: CGFloat = 460
     public static let taskSheetHeight: CGFloat = 826
     public static let attentionPopoverWidth: CGFloat = 340
+    public static let keepAwakePopoverWidth: CGFloat = 340
     public static let needsYouPickerWidth: CGFloat = 560
     public static let needsYouRowHeight: CGFloat = 48
     public static let needsYouListMaximumHeight: CGFloat = 336
