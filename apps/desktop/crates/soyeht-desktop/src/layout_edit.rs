@@ -47,6 +47,8 @@ impl Workbench {
     /// workspace and the folder the pane is in, with no chooser (the Mac does the same:
     /// `PaneSplitPolicy`).
     pub(crate) fn split_pane(&mut self, pane_id: &str, axis: Axis, cx: &mut Context<Self>) {
+        // A new pane is opened beside the others, which are shown again (ADR 0184).
+        self.stage.zoom.leave();
         let (harness, cwd) = self.state.split_template(pane_id);
         let ticket = self.next_ticket();
         if let Some(workspace_id) = self.state.expect_split(ticket, pane_id, axis) {
