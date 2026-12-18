@@ -39,7 +39,7 @@ INFO="$DERIVED/Build/Products/Debug-$PLATFORM/Soyeht Dev.app/Info.plist"
 
 # The phone's app carries the watch app (contract 21), a companion of it.
 if [[ "$PLATFORM" == iphonesimulator ]]; then
-    WATCH="$(dirname "$INFO")/Watch/Soyeht Dev.app"
+    WATCH="$(dirname "$INFO")/Watch/SoyehtWatch.app"
     [[ "$(plutil -extract WKCompanionAppBundleIdentifier raw -o - "$WATCH/Info.plist")" == \
         "$(plutil -extract CFBundleIdentifier raw -o - "$INFO")" ]] || {
         echo 'check_ios: the app must carry the watch app, a companion of it' >&2
