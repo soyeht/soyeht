@@ -28,9 +28,9 @@ key for a split, the focus or closing a pane at all.
 3. **Directions as the old app had them.** `|` splits side by side (the new pane opens to the right,
    a vertical divider) and the minus key splits one above the other (the new pane opens below). The
    Mac menu item is bound to the character Shift makes of the key (`|`, `_`), which is what AppKit
-   matches a Shift chord on; Windows and Linux deliver Shift with a symbol as the character it
-   makes, with the Shift dropped (`Ctrl+Shift+\` arrives as `ctrl` and `|`), so they bind `ctrl-|`,
-   `ctrl-_`, `ctrl-}` and `ctrl-{` (the `typed` character of the table) and keep `ctrl-shift` for the
+   matches a Shift chord on; GPUI delivers Shift with a symbol as the character it makes, with the
+   Shift dropped, on Windows, Linux and the Mac alike (`Ctrl+Shift+\` arrives as `ctrl` and `|`),
+   so the GPUI app binds `ctrl-|`, `ctrl-_`, `ctrl-}` and `ctrl-{` (`cmd-` on the Mac) (the `typed` character of the table) and keep `ctrl-shift` for the
    letters and the arrows.
 4. **A text keeps its arrows.** Shift-Command-arrow and Ctrl+Shift+arrow extend a selection by a
    line or a word. A code editor and a text keep them always (the editor's key handling runs before
@@ -51,8 +51,7 @@ key for a split, the focus or closing a pane at all.
 
 ## Not done
 
-- Zoom. The older app zoomed a pane to the window; the rewrite has no such pane state, and a key
-  for it needs the feature first.
+- Zoom: ADR 0184 adds it as one more entry of the table.
 - On Windows and Linux the scheme costs two keys a terminal program could use: Ctrl+Shift+minus is
   Ctrl+_ (readline's undo) and Ctrl+Shift with an arrow is a program's own in some of them.
 - The iPad's menu keeps Option-Command and an arrow (there are no splits there, and its hardware

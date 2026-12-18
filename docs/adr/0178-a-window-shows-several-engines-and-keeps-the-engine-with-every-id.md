@@ -86,7 +86,8 @@ connection.
 ## Consequences
 
 - The clients change more than the engine does. Slices F3, F4 and F5 of contract 22 are this decision.
-- A pane cannot move between machines, and an agent on one machine does not see an agent on another:
+- A pane does not move between machines by itself (contract 26 and ADR 0187 move one, carried by the
+  client that holds both engines), and an agent on one machine does not see an agent on another:
   `agent.list` and `agent.message` stay inside an engine, and so does delegation (ADR 0148). Messages
   across engines are a later decision, which may bring back a narrow part of option 2 (two engines
   that pass messages, not one that serves the other's state).

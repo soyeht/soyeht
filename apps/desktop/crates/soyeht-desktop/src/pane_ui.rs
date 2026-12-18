@@ -65,6 +65,9 @@ pub(crate) struct PaneUi {
     pub web: WebUi,
     /// The conversation and the face of the pane when it is its workspace's avatar.
     pub avatar: Option<crate::avatar::pane::AvatarUi>,
+    /// The size of the pane's body as the last frame laid it out, which decides the side the
+    /// avatar is on.
+    pub body: Option<(f32, f32)>,
 }
 
 /// What the window keeps of a web pane besides the page itself.
@@ -345,6 +348,7 @@ mod tests {
                 "avatar",
                 soyeht_voice::Conversation::new(None, std::sync::Arc::new(|| {}), false),
             )),
+            body: Some((1000.0, 400.0)),
         }
     }
 

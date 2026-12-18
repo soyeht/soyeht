@@ -43,6 +43,9 @@ mod adapter_directory;
 #[cfg(unix)]
 mod agent_cli_choice;
 mod agent_message_names;
+// Its fake `agy` is a `#!/bin/sh` script, which Windows does not run.
+#[cfg(unix)]
+mod antigravity_harness;
 mod attack_floods;
 mod attack_pairing;
 mod attack_pairing_code;
@@ -63,6 +66,7 @@ mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
 mod language_and_project_search;
+mod move_check;
 // Its terminals run `awk` and `touch`, which a Windows shell does not have.
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;

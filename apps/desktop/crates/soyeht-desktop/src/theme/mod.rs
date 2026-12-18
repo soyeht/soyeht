@@ -8,8 +8,9 @@
 mod generated;
 
 pub use generated::{
-    ThemeName, composer, desktop, editor, elevation, fonts, glyph, layout, pane_interior,
-    pane_layout, pane_shell, radius, space, type_scale, usage_ring,
+    ThemeName, composer, control, desktop, editor, elevation, floating, fonts, glyph, layout, menu,
+    pane_interior, pane_layout, pane_shell, preferences, radius, sheet, space, type_scale,
+    usage_ring,
 };
 
 use soyeht_client::screen::{CellColor, xterm_color};
@@ -22,6 +23,13 @@ pub struct Palette {
     pub face: u32,
     pub hover: u32,
     pub well: u32,
+    /// The window and its chrome: the deeper ground the panes (`face`) stand on (ADR 0189).
+    pub window: u32,
+    /// The groove of a gauge or a segmented control on the window, where `well` would vanish.
+    pub track: u32,
+    /// What a floating surface casts and the scrim dims with: `ink` on a light palette, `well` on a
+    /// dark one (ADR 0191).
+    pub cast: u32,
     pub ink: u32,
     pub secondary: u32,
     pub muted: u32,
@@ -86,10 +94,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_seeded_default_is_neo_milk() {
-        assert_eq!(ThemeName::DEFAULT, ThemeName::NeoMilk);
-        assert_eq!(ThemeName::DEFAULT.palette().canvas, 0xE0E5EC);
-        assert_eq!(ThemeName::DEFAULT.display_name(), "Neo \u{b7} Milk");
+    fn the_seeded_default_is_neo_sunrise_gold() {
+        assert_eq!(ThemeName::DEFAULT, ThemeName::NeoSunriseGold);
+        assert_eq!(ThemeName::DEFAULT.palette().canvas, 0xE4B15C);
+        assert_eq!(ThemeName::DEFAULT.display_name(), "Neo \u{b7} Sunrise Gold");
+        assert_ne!(
+            ThemeName::DEFAULT,
+            ThemeName::ALL[0],
+            "the default is named, not first"
+        );
     }
 
     #[test]

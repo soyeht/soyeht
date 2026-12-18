@@ -94,6 +94,12 @@ pub enum SnapshotSection {
     Writing,
     #[serde(rename = "trust")]
     Trust,
+    #[serde(rename = "moves")]
+    Moves,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ErrorKind {
@@ -197,6 +203,8 @@ pub enum ErrorKind {
     PairingCodeInvalid,
     #[serde(rename = "too_many_open_files")]
     TooManyOpenFiles,
+    #[serde(rename = "move_refused")]
+    MoveRefused,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -219,6 +227,10 @@ pub struct ErrorData {
     pub detail: Option<String>,
     #[serde(rename = "retryAfterSec", skip_serializing_if = "Option::is_none")]
     pub retry_after_sec: Option<u32>,
+    #[serde(rename = "moveReason", skip_serializing_if = "Option::is_none")]
+    pub move_reason: Option<MoveRefusal>,
+    #[serde(rename = "side", skip_serializing_if = "Option::is_none")]
+    pub side: Option<MoveSide>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Actor {
@@ -376,6 +388,8 @@ pub struct Pane {
     pub writing_section: Option<WritingSection>,
     #[serde(rename = "terminalHarness", skip_serializing_if = "Option::is_none")]
     pub terminal_harness: Option<TerminalHarness>,
+    #[serde(rename = "move", skip_serializing_if = "Option::is_none")]
+    pub r#move: Option<PaneMove>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Device {
@@ -4363,6 +4377,8 @@ pub enum UsageProvider {
     Cursor,
     #[serde(rename = "opencode")]
     Opencode,
+    #[serde(rename = "antigravity")]
+    Antigravity,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum UsageState {
@@ -4430,6 +4446,8 @@ pub enum UsageSource {
     CursorCurrentPeriod,
     #[serde(rename = "cursor_app_login")]
     CursorAppLogin,
+    #[serde(rename = "cursor_cli_login")]
+    CursorCliLogin,
     #[serde(rename = "cursor_browser_cookies")]
     CursorBrowserCookies,
     #[serde(rename = "opencode_go_allowance")]
@@ -5551,6 +5569,8 @@ pub enum EngineCapability {
     PairingCode,
     #[serde(rename = "avatars")]
     Avatars,
+    #[serde(rename = "session-move")]
+    SessionMove,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WebInteractionMode {
@@ -7171,8 +7191,593 @@ pub struct AvatarModelsProgressEvent {
     #[serde(rename = "total")]
     pub total: u32,
 }
+pub type MoveHash = String;
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MoveState {
+    #[serde(rename = "preparing")]
+    Preparing,
+    #[serde(rename = "prepared")]
+    Prepared,
+    #[serde(rename = "committing")]
+    Committing,
+    #[serde(rename = "committed")]
+    Committed,
+    #[serde(rename = "released")]
+    Released,
+    #[serde(rename = "receiving")]
+    Receiving,
+    #[serde(rename = "received")]
+    Received,
+    #[serde(rename = "materializing")]
+    Materializing,
+    #[serde(rename = "arrived")]
+    Arrived,
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "started")]
+    Started,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MoveSide {
+    #[serde(rename = "source")]
+    Source,
+    #[serde(rename = "target")]
+    Target,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MoveRefusal {
+    #[serde(rename = "engine_too_old")]
+    EngineTooOld,
+    #[serde(rename = "repository_not_found")]
+    RepositoryNotFound,
+    #[serde(rename = "no_origin")]
+    NoOrigin,
+    #[serde(rename = "base_missing")]
+    BaseMissing,
+    #[serde(rename = "harness_not_installed")]
+    HarnessNotInstalled,
+    #[serde(rename = "harness_needs_login")]
+    HarnessNeedsLogin,
+    #[serde(rename = "folder_not_trusted")]
+    FolderNotTrusted,
+    #[serde(rename = "no_space")]
+    NoSpace,
+    #[serde(rename = "unsafe_path")]
+    UnsafePath,
+    #[serde(rename = "too_many_moves")]
+    TooManyMoves,
+    #[serde(rename = "not_an_agent_pane")]
+    NotAnAgentPane,
+    #[serde(rename = "no_repository")]
+    NoRepository,
+    #[serde(rename = "detached_head")]
+    DetachedHead,
+    #[serde(rename = "no_commits")]
+    NoCommits,
+    #[serde(rename = "git_busy")]
+    GitBusy,
+    #[serde(rename = "conflicts")]
+    Conflicts,
+    #[serde(rename = "nested_repository")]
+    NestedRepository,
+    #[serde(rename = "submodule_unpushed")]
+    SubmoduleUnpushed,
+    #[serde(rename = "lfs_unpushed")]
+    LfsUnpushed,
+    #[serde(rename = "too_large")]
+    TooLarge,
+    #[serde(rename = "turn_running")]
+    TurnRunning,
+    #[serde(rename = "owns_task")]
+    OwnsTask,
+    #[serde(rename = "has_helpers")]
+    HasHelpers,
+    #[serde(rename = "changed_since_prepare")]
+    ChangedSincePrepare,
+    #[serde(rename = "already_moving")]
+    AlreadyMoving,
+    #[serde(rename = "already_moved")]
+    AlreadyMoved,
+    #[serde(rename = "lease_running")]
+    LeaseRunning,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MoveWarningKind {
+    #[serde(rename = "folder_shared")]
+    FolderShared,
+    #[serde(rename = "model_not_offered")]
+    ModelNotOffered,
+    #[serde(rename = "effort_not_offered")]
+    EffortNotOffered,
+    #[serde(rename = "mode_not_carried")]
+    ModeNotCarried,
+    #[serde(rename = "worktree_untrusted")]
+    WorktreeUntrusted,
+    #[serde(rename = "branch_in_use")]
+    BranchInUse,
+    #[serde(rename = "lfs_pointers")]
+    LfsPointers,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MoveArtifactKind {
+    #[serde(rename = "git")]
+    Git,
+    #[serde(rename = "transcript")]
+    Transcript,
+    #[serde(rename = "native")]
+    Native,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MovePhase {
+    #[serde(rename = "stopping")]
+    Stopping,
+    #[serde(rename = "packing")]
+    Packing,
+    #[serde(rename = "sending")]
+    Sending,
+    #[serde(rename = "unpacking")]
+    Unpacking,
+    #[serde(rename = "starting")]
+    Starting,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MoveContinuation {
+    #[serde(rename = "native")]
+    Native,
+    #[serde(rename = "package")]
+    Package,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePeer {
+    #[serde(rename = "engineId")]
+    pub engine_id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveFileList {
+    #[serde(rename = "names")]
+    pub names: Vec<String>,
+    #[serde(rename = "count")]
+    pub count: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveLeftBehind {
+    #[serde(rename = "ignored")]
+    pub ignored: u32,
+    #[serde(rename = "large")]
+    pub large: MoveFileList,
+    #[serde(rename = "secret")]
+    pub secret: MoveFileList,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveFinding {
+    #[serde(rename = "reason")]
+    pub reason: MoveRefusal,
+    #[serde(rename = "subject", skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(rename = "size", skip_serializing_if = "Option::is_none")]
+    pub size: Option<Decimal>,
+    #[serde(rename = "limit", skip_serializing_if = "Option::is_none")]
+    pub limit: Option<Decimal>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveWarning {
+    #[serde(rename = "kind")]
+    pub kind: MoveWarningKind,
+    #[serde(rename = "subject", skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(rename = "original", skip_serializing_if = "Option::is_none")]
+    pub original: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveSummary {
+    #[serde(rename = "branch")]
+    pub branch: String,
+    #[serde(rename = "head")]
+    pub head: String,
+    #[serde(rename = "repoKey")]
+    pub repo_key: String,
+    #[serde(rename = "origin", skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(rename = "subfolder", skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
+    #[serde(rename = "changedFiles")]
+    pub changed_files: u32,
+    #[serde(rename = "newFiles")]
+    pub new_files: u32,
+    #[serde(rename = "leftBehind")]
+    pub left_behind: MoveLeftBehind,
+    #[serde(rename = "estimatedBytes")]
+    pub estimated_bytes: Decimal,
+    #[serde(rename = "harness")]
+    pub harness: Id,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "effort", skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(rename = "mode", skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(rename = "turnRunning")]
+    pub turn_running: bool,
+    #[serde(rename = "nativeLikely")]
+    pub native_likely: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveWorkspace {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "folder")]
+    pub folder: String,
+    #[serde(rename = "trust")]
+    pub trust: ProjectTrust,
+    #[serde(rename = "harness")]
+    pub harness: HarnessSetupState,
+    #[serde(rename = "origin", skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveArtifact {
+    #[serde(rename = "kind")]
+    pub kind: MoveArtifactKind,
+    #[serde(rename = "bytes")]
+    pub bytes: Decimal,
+    #[serde(rename = "sha256")]
+    pub sha256: MoveHash,
+    #[serde(rename = "parts")]
+    pub parts: u32,
+    #[serde(rename = "partHashes")]
+    pub part_hashes: Vec<MoveHash>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePaneSpec {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "harness")]
+    pub harness: Id,
+    #[serde(rename = "model", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "effort", skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(rename = "mode", skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveManifest {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "repoKey")]
+    pub repo_key: String,
+    #[serde(rename = "origin")]
+    pub origin: String,
+    #[serde(rename = "branch")]
+    pub branch: String,
+    #[serde(rename = "head")]
+    pub head: String,
+    #[serde(rename = "subfolder", skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
+    #[serde(rename = "artifacts")]
+    pub artifacts: Vec<MoveArtifact>,
+    #[serde(rename = "pane")]
+    pub pane: MovePaneSpec,
+    #[serde(rename = "harnessVersion", skip_serializing_if = "Option::is_none")]
+    pub harness_version: Option<String>,
+    #[serde(rename = "harnessFingerprint", skip_serializing_if = "Option::is_none")]
+    pub harness_fingerprint: Option<String>,
+    #[serde(rename = "leftBehind")]
+    pub left_behind: MoveLeftBehind,
+    #[serde(rename = "sourceName")]
+    pub source_name: String,
+    #[serde(rename = "at")]
+    pub at: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveMissing {
+    #[serde(rename = "artifact")]
+    pub artifact: MoveArtifactKind,
+    #[serde(rename = "indexes")]
+    pub indexes: Vec<u32>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePart {
+    #[serde(rename = "index")]
+    pub index: u32,
+    #[serde(rename = "bytes")]
+    pub bytes: Decimal,
+    #[serde(rename = "sha256")]
+    pub sha256: MoveHash,
+    #[serde(rename = "data")]
+    pub data: AttachmentRef,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveInfo {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "side")]
+    pub side: MoveSide,
+    #[serde(rename = "state")]
+    pub state: MoveState,
+    #[serde(rename = "paneId", skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<Id>,
+    #[serde(rename = "workspaceId", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Id>,
+    #[serde(rename = "peer", skip_serializing_if = "Option::is_none")]
+    pub peer: Option<MovePeer>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "commitSeq", skip_serializing_if = "Option::is_none")]
+    pub commit_seq: Option<Decimal>,
+    #[serde(rename = "branch", skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(rename = "continuation", skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<MoveContinuation>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneMove {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "state")]
+    pub state: MoveState,
+    #[serde(rename = "peer")]
+    pub peer: MovePeer,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveCheckParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveCheckResult {
+    #[serde(rename = "movable")]
+    pub movable: bool,
+    #[serde(rename = "refusals")]
+    pub refusals: Vec<MoveFinding>,
+    #[serde(rename = "warnings")]
+    pub warnings: Vec<MoveWarning>,
+    #[serde(rename = "summary", skip_serializing_if = "Option::is_none")]
+    pub summary: Option<MoveSummary>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveTargetCheckParams {
+    #[serde(rename = "repoKey")]
+    pub repo_key: String,
+    #[serde(rename = "origin")]
+    pub origin: String,
+    #[serde(rename = "harness")]
+    pub harness: Id,
+    #[serde(rename = "estimatedBytes")]
+    pub estimated_bytes: Decimal,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveTargetCheckResult {
+    #[serde(rename = "ready")]
+    pub ready: bool,
+    #[serde(rename = "refusals")]
+    pub refusals: Vec<MoveFinding>,
+    #[serde(rename = "workspaces")]
+    pub workspaces: Vec<MoveWorkspace>,
+    #[serde(rename = "otherOrigins")]
+    pub other_origins: Vec<MoveWorkspace>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePrepareParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "peer")]
+    pub peer: MovePeer,
+    #[serde(rename = "stopTurn", skip_serializing_if = "Option::is_none")]
+    pub stop_turn: Option<bool>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePrepareResult {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "state")]
+    pub state: MoveState,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePartGetParams {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "artifact")]
+    pub artifact: MoveArtifactKind,
+    #[serde(rename = "index")]
+    pub index: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveReceiveParams {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "manifest")]
+    pub manifest: MoveManifest,
+    #[serde(rename = "peer")]
+    pub peer: MovePeer,
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: Id,
+    #[serde(
+        rename = "confirmSameRepository",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub confirm_same_repository: Option<bool>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveReceiveResult {
+    #[serde(rename = "state")]
+    pub state: MoveState,
+    #[serde(rename = "missing")]
+    pub missing: Vec<MoveMissing>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePartPutParams {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "artifact")]
+    pub artifact: MoveArtifactKind,
+    #[serde(rename = "index")]
+    pub index: u32,
+    #[serde(rename = "sha256")]
+    pub sha256: MoveHash,
+    #[serde(rename = "data")]
+    pub data: AttachmentRef,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MovePartPutResult {
+    #[serde(rename = "received")]
+    pub received: u32,
+    #[serde(rename = "missing")]
+    pub missing: Vec<MoveMissing>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveMaterializeParams {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "trustWorktree", skip_serializing_if = "Option::is_none")]
+    pub trust_worktree: Option<bool>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveStateResult {
+    #[serde(rename = "state")]
+    pub state: MoveState,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveCommitParams {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveStartParams {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "commitSeq")]
+    pub commit_seq: Decimal,
+    #[serde(rename = "continue")]
+    pub r#continue: bool,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveCancelParams {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "targetCancelled", skip_serializing_if = "Option::is_none")]
+    pub target_cancelled: Option<bool>,
+    #[serde(rename = "force", skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveWorktreeCleanParams {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveWorktreeCleanResult {
+    #[serde(rename = "cleaned")]
+    pub cleaned: bool,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveStatusParams {
+    #[serde(rename = "moveId", skip_serializing_if = "Option::is_none")]
+    pub move_id: Option<Id>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveStatusResult {
+    #[serde(rename = "moves")]
+    pub moves: Vec<MoveInfo>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveUpdatedEvent {
+    #[serde(rename = "eventId")]
+    pub event_id: Decimal,
+    #[serde(rename = "at")]
+    pub at: String,
+    #[serde(rename = "actor", skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Actor>,
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "side")]
+    pub side: MoveSide,
+    #[serde(rename = "state")]
+    pub state: MoveState,
+    #[serde(rename = "paneId", skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<Id>,
+    #[serde(rename = "workspaceId", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Id>,
+    #[serde(rename = "peer", skip_serializing_if = "Option::is_none")]
+    pub peer: Option<MovePeer>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "manifest", skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<MoveManifest>,
+    #[serde(rename = "warnings", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<MoveWarning>>,
+    #[serde(rename = "continuation", skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<MoveContinuation>,
+    #[serde(rename = "commitSeq", skip_serializing_if = "Option::is_none")]
+    pub commit_seq: Option<Decimal>,
+    #[serde(rename = "branch", skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MoveProgressEvent {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "phase")]
+    pub phase: MovePhase,
+    #[serde(rename = "done")]
+    pub done: u32,
+    #[serde(rename = "total")]
+    pub total: u32,
+}
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "method", content = "params")]
+// A request is parsed, dispatched and dropped; one large method (`move.receive` carries a manifest) is not worth a box on every other.
+#[allow(clippy::large_enum_variant)]
 pub enum Request {
     #[serde(rename = "hello")]
     Hello(HelloParams),
@@ -7508,6 +8113,30 @@ pub enum Request {
     AvatarModelsStatus(AvatarModelsStatusParams),
     #[serde(rename = "avatar.models.install")]
     AvatarModelsInstall(AvatarModelsInstallParams),
+    #[serde(rename = "move.check")]
+    MoveCheck(MoveCheckParams),
+    #[serde(rename = "move.target.check")]
+    MoveTargetCheck(MoveTargetCheckParams),
+    #[serde(rename = "move.prepare")]
+    MovePrepare(MovePrepareParams),
+    #[serde(rename = "move.part.get")]
+    MovePartGet(MovePartGetParams),
+    #[serde(rename = "move.receive")]
+    MoveReceive(MoveReceiveParams),
+    #[serde(rename = "move.part.put")]
+    MovePartPut(MovePartPutParams),
+    #[serde(rename = "move.materialize")]
+    MoveMaterialize(MoveMaterializeParams),
+    #[serde(rename = "move.commit")]
+    MoveCommit(MoveCommitParams),
+    #[serde(rename = "move.start")]
+    MoveStart(MoveStartParams),
+    #[serde(rename = "move.cancel")]
+    MoveCancel(MoveCancelParams),
+    #[serde(rename = "move.worktree.clean")]
+    MoveWorktreeClean(MoveWorktreeCleanParams),
+    #[serde(rename = "move.status")]
+    MoveStatus(MoveStatusParams),
     #[serde(rename = "avatar.frames.generate")]
     AvatarFramesGenerate(AvatarFramesGenerateParams),
 }
@@ -8244,6 +8873,48 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "AvatarModelsStatus",
         false,
     ),
+    ("move.check", "MoveCheckParams", "MoveCheckResult", false),
+    (
+        "move.target.check",
+        "MoveTargetCheckParams",
+        "MoveTargetCheckResult",
+        false,
+    ),
+    (
+        "move.prepare",
+        "MovePrepareParams",
+        "MovePrepareResult",
+        true,
+    ),
+    ("move.part.get", "MovePartGetParams", "MovePart", false),
+    (
+        "move.receive",
+        "MoveReceiveParams",
+        "MoveReceiveResult",
+        true,
+    ),
+    (
+        "move.part.put",
+        "MovePartPutParams",
+        "MovePartPutResult",
+        true,
+    ),
+    (
+        "move.materialize",
+        "MoveMaterializeParams",
+        "MoveStateResult",
+        true,
+    ),
+    ("move.commit", "MoveCommitParams", "MoveStateResult", true),
+    ("move.start", "MoveStartParams", "MoveStateResult", true),
+    ("move.cancel", "MoveCancelParams", "MoveStateResult", true),
+    (
+        "move.worktree.clean",
+        "MoveWorktreeCleanParams",
+        "MoveWorktreeCleanResult",
+        true,
+    ),
+    ("move.status", "MoveStatusParams", "MoveStatusResult", false),
     (
         "avatar.frames.generate",
         "AvatarFramesGenerateParams",
@@ -8310,6 +8981,8 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("web.host.navigated", "paneId"),
     ("web.host.console_counts", "paneId"),
     ("writing.variant.request", "agentPaneId"),
+    ("move.check", "paneId"),
+    ("move.prepare", "paneId"),
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum EventName {
@@ -8475,6 +9148,10 @@ pub enum EventName {
     AvatarModelsChanged,
     #[serde(rename = "avatar.models.progress")]
     AvatarModelsProgress,
+    #[serde(rename = "move.updated")]
+    MoveUpdated,
+    #[serde(rename = "move.progress")]
+    MoveProgress,
 }
 impl EventName {
     pub const fn as_str(self) -> &'static str {
@@ -8560,6 +9237,8 @@ impl EventName {
             Self::AvatarBuildProgress => "avatar.build.progress",
             Self::AvatarModelsChanged => "avatar.models.changed",
             Self::AvatarModelsProgress => "avatar.models.progress",
+            Self::MoveUpdated => "move.updated",
+            Self::MoveProgress => "move.progress",
         }
     }
 }
@@ -8973,6 +9652,16 @@ pub const EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         name: EventName::AvatarModelsProgress,
         params_type: "AvatarModelsProgressEvent",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::MoveUpdated,
+        params_type: "MoveUpdatedEvent",
+        durable: true,
+    },
+    EventDescriptor {
+        name: EventName::MoveProgress,
+        params_type: "MoveProgressEvent",
         durable: false,
     },
 ];
@@ -9800,6 +10489,39 @@ impl EventParams for AvatarModelsStatus {
 impl EventParams for AvatarModelsProgressEvent {
     const NAME: EventName = EventName::AvatarModelsProgress;
 }
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct MoveUpdatedDraft {
+    #[serde(rename = "moveId")]
+    pub move_id: Id,
+    #[serde(rename = "side")]
+    pub side: MoveSide,
+    #[serde(rename = "state")]
+    pub state: MoveState,
+    #[serde(rename = "paneId", skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<Id>,
+    #[serde(rename = "workspaceId", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Id>,
+    #[serde(rename = "peer", skip_serializing_if = "Option::is_none")]
+    pub peer: Option<MovePeer>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "manifest", skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<MoveManifest>,
+    #[serde(rename = "warnings", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<MoveWarning>>,
+    #[serde(rename = "continuation", skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<MoveContinuation>,
+    #[serde(rename = "commitSeq", skip_serializing_if = "Option::is_none")]
+    pub commit_seq: Option<Decimal>,
+    #[serde(rename = "branch", skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+impl EventParams for MoveUpdatedDraft {
+    const NAME: EventName = EventName::MoveUpdated;
+}
+impl EventParams for MoveProgressEvent {
+    const NAME: EventName = EventName::MoveProgress;
+}
 pub mod method {
     pub const HELLO: &str = "hello";
     pub const STATE_SNAPSHOT: &str = "state.snapshot";
@@ -9968,6 +10690,18 @@ pub mod method {
     pub const AVATAR_PACKAGE_READ: &str = "avatar.package.read";
     pub const AVATAR_MODELS_STATUS: &str = "avatar.models.status";
     pub const AVATAR_MODELS_INSTALL: &str = "avatar.models.install";
+    pub const MOVE_CHECK: &str = "move.check";
+    pub const MOVE_TARGET_CHECK: &str = "move.target.check";
+    pub const MOVE_PREPARE: &str = "move.prepare";
+    pub const MOVE_PART_GET: &str = "move.part.get";
+    pub const MOVE_RECEIVE: &str = "move.receive";
+    pub const MOVE_PART_PUT: &str = "move.part.put";
+    pub const MOVE_MATERIALIZE: &str = "move.materialize";
+    pub const MOVE_COMMIT: &str = "move.commit";
+    pub const MOVE_START: &str = "move.start";
+    pub const MOVE_CANCEL: &str = "move.cancel";
+    pub const MOVE_WORKTREE_CLEAN: &str = "move.worktree.clean";
+    pub const MOVE_STATUS: &str = "move.status";
     pub const AVATAR_FRAMES_GENERATE: &str = "avatar.frames.generate";
 }
 pub mod method_family {
@@ -10023,6 +10757,7 @@ pub mod method_family {
         super::method::PANE_PROMPT,
         super::method::WRITING_FORMAT,
         super::method::AVATAR_CREATE,
+        super::method::MOVE_PART_PUT,
     ];
 }
 pub mod event {
@@ -10107,6 +10842,8 @@ pub mod event {
     pub const AVATAR_BUILD_PROGRESS: &str = "avatar.build.progress";
     pub const AVATAR_MODELS_CHANGED: &str = "avatar.models.changed";
     pub const AVATAR_MODELS_PROGRESS: &str = "avatar.models.progress";
+    pub const MOVE_UPDATED: &str = "move.updated";
+    pub const MOVE_PROGRESS: &str = "move.progress";
 }
 pub mod avatar_build {
     pub const STATE_NONE: &str = "none";
@@ -10233,6 +10970,7 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::InkRecognitionFailed => -32047,
         ErrorKind::PairingCodeInvalid => -32048,
         ErrorKind::TooManyOpenFiles => -32049,
+        ErrorKind::MoveRefused => -32050,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }

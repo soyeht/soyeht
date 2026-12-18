@@ -6,6 +6,7 @@ public struct SoyehtThemePalette: Equatable, Sendable {
   public let face: String
   public let hover: String
   public let well: String
+  public let window: String
   public let ink: String
   public let secondary: String
   public let muted: String
@@ -15,6 +16,9 @@ public struct SoyehtThemePalette: Equatable, Sendable {
   public let shadowLight: String
   public let wellShadow: String
   public let wellRim: String
+  public let track: String
+  /// What a floating surface casts and the scrim dims with: `ink` on a light palette, `well` on a dark one.
+  public let cast: String
   public let wellLip: String?
   public let selection: String
   public let agentPlates: [String]
@@ -33,17 +37,18 @@ extension SoyehtThemePalette {
   /// The nine palettes are generated from `contracts/design-tokens.json` (`Generated.swift`).
   static func make(
     screen: String, canvas: String, face: String, hover: String, well: String,
-    ink: String, secondary: String, muted: String, accent: String, onAccent: String,
-    shadowDark: String, shadowLight: String, wellShadow: String, wellRim: String,
-    wellLip: String?, selection: String, presentationLetterbox: String,
+    window: String, ink: String, secondary: String, muted: String, accent: String,
+    onAccent: String, shadowDark: String, shadowLight: String, wellShadow: String, wellRim: String,
+    track: String, cast: String, wellLip: String?, selection: String, presentationLetterbox: String,
     agents: [String], ansi: [String],
     syntaxType: String? = nil, diffAdded: String? = nil
   ) -> SoyehtThemePalette {
     SoyehtThemePalette(
-      screen: screen, canvas: canvas, face: face, hover: hover, well: well, ink: ink,
-      secondary: secondary, muted: muted, accent: accent, onAccent: onAccent,
+      screen: screen, canvas: canvas, face: face, hover: hover, well: well, window: window,
+      ink: ink, secondary: secondary, muted: muted, accent: accent, onAccent: onAccent,
       shadowDark: shadowDark, shadowLight: shadowLight, wellShadow: wellShadow,
-      wellRim: wellRim, wellLip: wellLip, selection: selection, agentPlates: agents, ansi: ansi,
+      wellRim: wellRim, track: track, cast: cast, wellLip: wellLip, selection: selection,
+      agentPlates: agents, ansi: ansi,
       syntaxType: syntaxType ?? ansi[13], diffAdded: diffAdded ?? ansi[10],
       presentationLetterbox: presentationLetterbox)
   }

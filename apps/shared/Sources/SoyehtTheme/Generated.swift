@@ -1,8 +1,8 @@
 // Generated from contracts/design-tokens.json. Do not edit.
 import CoreGraphics
 
-/// The reviewed themes, in the order of `palettes` in the token file. The first one is
-/// the seeded default.
+/// The reviewed themes, in the order of `palettes` in the token file. `seededDefault` is
+/// the one the token file names as `defaultPalette`.
 public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {
   case neoMilk
   case neoPaleMist
@@ -14,7 +14,7 @@ public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {
   case neoMidnightTeal
   case neoDeepHarbor
 
-  public static let seededDefault = TerminalColorTheme.neoMilk
+  public static let seededDefault = TerminalColorTheme.neoSunriseGold
 
   public var displayName: String {
     switch self {
@@ -48,8 +48,9 @@ public enum TerminalColorTheme: String, CaseIterable, Codable, Sendable {
 extension SoyehtThemePalette {
   static let milk = make(
     screen: "#E8EDF4", canvas: "#E0E5EC", face: "#E8EDF4", hover: "#DCE2EA", well: "#D8DEE8",
-    ink: "#3E4A66", secondary: "#6E7A96", muted: "#8E9AB3", accent: "#5B7CFA", onAccent: "#FFFFFF",
-    shadowDark: "#A6B4C8", shadowLight: "#FFFFFF", wellShadow: "#A6B4C8", wellRim: "#FFFFFF",
+    window: "#D8DEE8", ink: "#3E4A66", secondary: "#6E7A96", muted: "#8E9AB3", accent: "#5B7CFA",
+    onAccent: "#FFFFFF", shadowDark: "#A6B4C8", shadowLight: "#FFFFFF", wellShadow: "#A6B4C8",
+    wellRim: "#FFFFFF", track: "#FFFFFF", cast: "#3E4A66",
     wellLip: nil, selection: "#C9D6EE",
     presentationLetterbox: "#151A24",
     agents: ["#D8E0FE", "#CDE7DD", "#F6D6DB", "#EEE3CD"],
@@ -60,8 +61,9 @@ extension SoyehtThemePalette {
 
   static let paleMist = make(
     screen: "#C0C8CA", canvas: "#B8C0C2", face: "#C0C8CA", hover: "#B2BABC", well: "#AFB7B9",
-    ink: "#25363B", secondary: "#4B6268", muted: "#5E8089", accent: "#0F64D1", onAccent: "#FFFFFF",
-    shadowDark: "#8C9395", shadowLight: "#D1D9DB", wellShadow: "#8C9395", wellRim: "#D1D9DB",
+    window: "#AFB7B9", ink: "#25363B", secondary: "#4B6268", muted: "#5E8089", accent: "#0F64D1",
+    onAccent: "#FFFFFF", shadowDark: "#8C9395", shadowLight: "#D1D9DB", wellShadow: "#8C9395",
+    wellRim: "#D1D9DB", track: "#D1D9DB", cast: "#25363B",
     wellLip: nil, selection: "#99B2CC",
     presentationLetterbox: "#172226",
     agents: ["#C3A2D1", "#E19BA9", "#94B88A", "#68BCB3", "#91AAC4"],
@@ -72,8 +74,9 @@ extension SoyehtThemePalette {
 
   static let mistyBlue = make(
     screen: "#83A7B4", canvas: "#7B9FAC", face: "#83A7B4", hover: "#769AA7", well: "#7296A2",
-    ink: "#0C1012", secondary: "#37464C", muted: "#4A626B", accent: "#004497", onAccent: "#FFFFFF",
-    shadowDark: "#517480", shadowLight: "#93B7C5", wellShadow: "#517480", wellRim: "#93B7C5",
+    window: "#7296A2", ink: "#0C1012", secondary: "#37464C", muted: "#4A626B", accent: "#004497",
+    onAccent: "#FFFFFF", shadowDark: "#517480", shadowLight: "#93B7C5", wellShadow: "#517480",
+    wellRim: "#93B7C5", track: "#93B7C5", cast: "#0C1012",
     wellLip: nil, selection: "#6691AE",
     presentationLetterbox: "#0B151A",
     agents: ["#9E7FAB", "#B97785", "#719368", "#41978F", "#5E89A6"],
@@ -84,8 +87,9 @@ extension SoyehtThemePalette {
 
   static let sunlitChartreuse = make(
     screen: "#DCD870", canvas: "#D2CE67", face: "#DCD870", hover: "#CDCA63", well: "#C6C35C",
-    ink: "#3E3D28", secondary: "#6A684C", muted: "#88865E", accent: "#B55C03", onAccent: "#FFFFFF",
-    shadowDark: "#A2A13C", shadowLight: "#ECE77F", wellShadow: "#A2A13C", wellRim: "#ECE77F",
+    window: "#C6C35C", ink: "#3E3D28", secondary: "#6A684C", muted: "#88865E", accent: "#B55C03",
+    onAccent: "#FFFFFF", shadowDark: "#A2A13C", shadowLight: "#ECE77F", wellShadow: "#A2A13C",
+    wellRim: "#ECE77F", track: "#ECE77F", cast: "#3E3D28",
     wellLip: nil, selection: "#D3BD58",
     presentationLetterbox: "#242315",
     agents: ["#D1AFDE", "#EEA8B5", "#A1C497", "#75C9C0", "#CAB550"],
@@ -96,8 +100,9 @@ extension SoyehtThemePalette {
 
   static let sunriseGold = make(
     screen: "#EDB964", canvas: "#E4B15C", face: "#EDB964", hover: "#DEAB57", well: "#D8A652",
-    ink: "#362E22", secondary: "#645948", muted: "#84755B", accent: "#A84500", onAccent: "#FFFFFF",
-    shadowDark: "#B38531", shadowLight: "#FFCA73", wellShadow: "#B38531", wellRim: "#FFCA73",
+    window: "#D8A652", ink: "#362E22", secondary: "#645948", muted: "#84755B", accent: "#A84500",
+    onAccent: "#FFFFFF", shadowDark: "#B38531", shadowLight: "#FFCA73", wellShadow: "#B38531",
+    wellRim: "#FFCA73", track: "#FFCA73", cast: "#362E22",
     wellLip: nil, selection: "#DE9F4E",
     presentationLetterbox: "#241D14",
     agents: ["#BE9ECC", "#DB96A4", "#90B386", "#63B7AE", "#D59746"],
@@ -108,8 +113,9 @@ extension SoyehtThemePalette {
 
   static let deepVine = make(
     screen: "#3B3D26", canvas: "#32341E", face: "#3B3D26", hover: "#464831", well: "#242711",
-    ink: "#F1F2E9", secondary: "#BFC0AE", muted: "#A1A38C", accent: "#F5C64C", onAccent: "#2C2511",
-    shadowDark: "#22240F", shadowLight: "#4A4C35", wellShadow: "#131400", wellRim: "#3F412A",
+    window: "#242711", ink: "#F1F2E9", secondary: "#BFC0AE", muted: "#A1A38C", accent: "#F5C64C",
+    onAccent: "#2C2511", shadowDark: "#22240F", shadowLight: "#4A4C35", wellShadow: "#131400",
+    wellRim: "#3F412A", track: "#4A4C35", cast: "#242711",
     wellLip: "#060700", selection: "#736631",
     presentationLetterbox: "#11120B",
     agents: ["#392840", "#47232C", "#1A3915", "#003531", "#6B5F2A"],
@@ -120,8 +126,9 @@ extension SoyehtThemePalette {
 
   static let deepForest = make(
     screen: "#223D22", canvas: "#1A341B", face: "#223D22", hover: "#2E482E", well: "#0D270E",
-    ink: "#E9F2E9", secondary: "#AEC0AE", muted: "#8CA38C", accent: "#B2D353", onAccent: "#252C11",
-    shadowDark: "#0B240B", shadowLight: "#324C32", wellShadow: "#001200", wellRim: "#264126",
+    window: "#0D270E", ink: "#E9F2E9", secondary: "#AEC0AE", muted: "#8CA38C", accent: "#B2D353",
+    onAccent: "#252C11", shadowDark: "#0B240B", shadowLight: "#324C32", wellShadow: "#001200",
+    wellRim: "#264126", track: "#324C32", cast: "#0D270E",
     wellLip: "#000100", selection: "#4D6A31",
     presentationLetterbox: "#071008",
     agents: ["#392840", "#47232C", "#3A5A33", "#003531", "#46632A"],
@@ -132,8 +139,9 @@ extension SoyehtThemePalette {
 
   static let midnightTeal = make(
     screen: "#062635", canvas: "#00202E", face: "#062635", hover: "#133140", well: "#001019",
-    ink: "#E9EFF2", secondary: "#AEBAC0", muted: "#8C9CA3", accent: "#7FA7FF", onAccent: "#001F45",
-    shadowDark: "#000F18", shadowLight: "#1A3746", wellShadow: "#000104", wellRim: "#0B2A39",
+    window: "#001019", ink: "#E9EFF2", secondary: "#AEBAC0", muted: "#8C9CA3", accent: "#7FA7FF",
+    onAccent: "#001F45", shadowDark: "#000F18", shadowLight: "#1A3746", wellShadow: "#000104",
+    wellRim: "#0B2A39", track: "#1A3746", cast: "#001019",
     wellLip: "#000104", selection: "#2A4D72",
     presentationLetterbox: "#000B10",
     agents: ["#402D48", "#4F2831", "#253920", "#003C37", "#22466A"],
@@ -144,8 +152,9 @@ extension SoyehtThemePalette {
 
   static let deepHarbor = make(
     screen: "#2B4851", canvas: "#223F48", face: "#2B4851", hover: "#37545D", well: "#13313A",
-    ink: "#E9F0F2", secondary: "#AEBCC0", muted: "#8C9DA3", accent: "#19B2FF", onAccent: "#002237",
-    shadowDark: "#112F37", shadowLight: "#3B5861", wellShadow: "#001E26", wellRim: "#304D56",
+    window: "#13313A", ink: "#E9F0F2", secondary: "#AEBCC0", muted: "#8C9DA3", accent: "#19B2FF",
+    onAccent: "#002237", shadowDark: "#112F37", shadowLight: "#3B5861", wellShadow: "#001E26",
+    wellRim: "#304D56", track: "#3B5861", cast: "#13313A",
     wellLip: "#00151B", selection: "#266885",
     presentationLetterbox: "#0B161A",
     agents: ["#3B2942", "#49252D", "#21351D", "#003733", "#1C617D"],
@@ -183,6 +192,7 @@ public enum DesignTokens {
     public static let x18: CGFloat = 18
     public static let x20: CGFloat = 20
     public static let x22: CGFloat = 22
+    public static let x24: CGFloat = 24
   }
 
   public enum TypeScale {
@@ -212,6 +222,7 @@ public enum DesignTokens {
     public static let headerHeight: CGFloat = 26
     public static let headerStateDot: CGFloat = 8
     public static let headerActionWidth: CGFloat = 24
+    public static let headerModeChipWidth: CGFloat = 112
     public static let headerTickerMinimumWidth: CGFloat = 80
     public static let terminalFontSize: CGFloat = 13
     public static let terminalFontSizeMinimum: CGFloat = 8
@@ -268,6 +279,7 @@ public enum DesignTokens {
     public static let topBarLeadingInset: CGFloat = 52
     public static let topBarControlHeight: CGFloat = 34
     public static let workspaceTabHeight: CGFloat = 36
+    public static let workspaceTabFace: CGFloat = 28
     public static let workspaceTabMaximumWidth: CGFloat = 216
     public static let workspaceOverflowButtonWidth: CGFloat = 44
     public static let workspaceOverflowPopoverWidth: CGFloat = 340
@@ -283,7 +295,7 @@ public enum DesignTokens {
     public static let needsYouPickerWidth: CGFloat = 560
     public static let needsYouRowHeight: CGFloat = 48
     public static let needsYouListMaximumHeight: CGFloat = 336
-    public static let switchPopoverWidth: CGFloat = 448
+    public static let switchPopoverWidth: CGFloat = 380
     public static let harnessPickerWidth: CGFloat = 420
     public static let harnessListHeight: CGFloat = 260
     public static let searchFieldHeight: CGFloat = 32
@@ -304,6 +316,7 @@ public enum DesignTokens {
     public static let taskFieldHeight: CGFloat = 40
     public static let taskToolbarHeight: CGFloat = 34
     public static let avatarStageHeight: CGFloat = 168
+    public static let avatarDockSide: CGFloat = 296
     public static let avatarStageCollapsedHeight: CGFloat = 56
     public static let avatarThumbnailSize: CGFloat = 72
   }
@@ -396,6 +409,54 @@ public enum DesignTokens {
     public static let previewHeaderHeight: CGFloat = 26
   }
 
+  public enum Floating {
+    public static let ambientOffset: CGFloat = 1
+    public static let ambientBlur: CGFloat = 3
+    public static let ambientOpacity: CGFloat = 0.12
+    public static let menuOffset: CGFloat = 10
+    public static let menuBlur: CGFloat = 28
+    public static let menuOpacity: CGFloat = 0.22
+    public static let sheetOffset: CGFloat = 16
+    public static let sheetBlur: CGFloat = 48
+    public static let sheetOpacity: CGFloat = 0.28
+    public static let scrimOpacity: CGFloat = 0.24
+    public static let darkAmbientOpacity: CGFloat = 0.3
+    public static let darkMenuOpacity: CGFloat = 0.5
+    public static let darkSheetOpacity: CGFloat = 0.6
+    public static let darkScrimOpacity: CGFloat = 0.5
+  }
+
+  public enum Menu {
+    public static let rowHeight: CGFloat = 32
+    public static let rowHeightDetail: CGFloat = 44
+    public static let rowHeightCommand: CGFloat = 36
+    public static let padding: CGFloat = 6
+    public static let rowRadius: CGFloat = 8
+    public static let minWidth: CGFloat = 220
+    public static let maxWidth: CGFloat = 320
+    public static let iconSize: CGFloat = 16
+    public static let checkSize: CGFloat = 16
+    public static let chevronSize: CGFloat = 14
+  }
+
+  public enum Control {
+    public static let height: CGFloat = 32
+    public static let radius: CGFloat = 8
+    public static let focusWidth: CGFloat = 1.5
+  }
+
+  public enum Sheet {
+    public static let width: CGFloat = 560
+    public static let rowHeight: CGFloat = 48
+    public static let closeSize: CGFloat = 28
+  }
+
+  public enum Preferences {
+    public static let width: CGFloat = 880
+    public static let height: CGFloat = 624
+    public static let sidebarWidth: CGFloat = 208
+  }
+
   public enum Fonts {
     public static let chrome = "Nunito"
     public static let ui = "Inter"
@@ -422,5 +483,7 @@ public enum DesignTokens {
     public static let panel = Elevation(lightOffset: 9, lightBlur: 18, darkOffset: 9, darkBlur: 18)
     public static let balloon = Elevation(
       lightOffset: 4, lightBlur: 10, darkOffset: 6, darkBlur: 14)
+    public static let rail = Elevation(lightOffset: 3, lightBlur: 5, darkOffset: 3, darkBlur: 5)
+    public static let flat = Elevation(lightOffset: 0, lightBlur: 0, darkOffset: 0, darkBlur: 0)
   }
 }

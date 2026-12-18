@@ -12,6 +12,7 @@ struct WorkspaceWindow: View {
   @Bindable var client: EngineClient
   let webHost: MacWebHost
   @State private var navigation = WorkspaceNavigation()
+  @State private var zoom = PaneZoom()
   @State private var paneToClose: String?
   @State private var workspaceToClose: String?
   @State private var newPaneDraft: NewPaneDraft?
@@ -29,7 +30,7 @@ struct WorkspaceWindow: View {
           \.macSheetAvailableSize,
           PaneLayoutSize(width: geometry.size.width, height: geometry.size.height))
     }
-    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
+    .background(MacTheme.window).foregroundStyle(MacTheme.ink).buttonStyle(.plain)
     .environment(
       \.terminalKeyboardInputEnabled, editorPaletteMode == nil && !slideShow.isPresenting
     )
@@ -149,7 +150,11 @@ struct WorkspaceWindow: View {
       openPendingAgentAttention()
     }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
-    .onExitCommand { showPreferences = false }
+    .onExitCommand {
+      // Escape closes Preferences, else ends the zoom; a terminal and a text field that take
+      // Escape never let it reach here.
+      if showPreferences { showPreferences = false } else { zoom.escape(keyboardOwnsIt: false) }
+    }
     .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
   }
@@ -186,7 +191,7 @@ struct WorkspaceWindow: View {
         if navigation.appBarOpen {
           appRail
             .frame(width: MacPaneLayoutMetrics.railWidth, height: paneViewport.height)
-            .background(placement.railOverlays ? MacTheme.canvas : Color.clear)  // halo shows
+            .background(placement.railOverlays ? MacTheme.window : Color.clear)  // halo shows
             .offset(x: placement.railLeading - horizontalInset)
             .transition(.move(edge: .leading).combined(with: .opacity))
             .zIndex(30)
@@ -198,7 +203,12 @@ struct WorkspaceWindow: View {
     .padding(.bottom, CGFloat(policy.paneVerticalInset))
     .padding(.horizontal, CGFloat(horizontalInset))
     .frame(width: windowSize.width, height: windowSize.height)
-    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents)
+    .focusedSceneValue(\.paneKeysActive, navigation.destination == .agents && !sheetShown)
+    .modifier(
+      PaneKeysHost(
+        zoom: $zoom, client: client, workspaceId: selectedTaskWorkspaceId, viewport: contentSize,
+        agentsPlace: navigation.destination == .agents, sheetShown: sheetShown)
+    )
     .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
       guard navigation.destination == .agents, let axis = note.object as? PaneSplitAxis,
         let paneId = client.selectedPaneId
@@ -212,16 +222,6 @@ struct WorkspaceWindow: View {
     .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
       guard navigation.destination == .agents, let paneId = client.selectedPaneId else { return }
       askToClosePane(paneId)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in
-      guard navigation.destination == .agents, let move = note.object as? PaneFocusMove,
-        let workspaceId = selectedTaskWorkspaceId,
-        let paneId = client.paneToFocus(
-          move, workspaceId: workspaceId,
-          viewport: PaneLayoutSize(width: contentSize.width, height: contentSize.height),
-          sizing: MacPaneLayoutMetrics.sizing)
-      else { return }
-      client.select(paneId)
     }
   }
 
@@ -253,7 +253,7 @@ struct WorkspaceWindow: View {
       PaneGrid(
         client: client, webHost: webHost, workspaceId: selectedTaskWorkspaceId, mode: nil,
         viewportSize: viewportSize, layoutPersistenceEnabled: !slideShow.isPresenting,
-        newPane: newPanePresentation,
+        newPane: newPanePresentation, zoomedPaneId: zoom.shown(focused: client.selectedPaneId),
         onClose: askToClosePane, onNewPane: presentNewPane,
         onSplit: presentSplit, onTasks: showTasks)
     case .terminal:
@@ -355,7 +355,14 @@ struct WorkspaceWindow: View {
     client.beginPairing()
     showPairing = true
   }
+  /// A sheet, an alert or a question is over the window: the pane keys wait for it.
+  private var sheetShown: Bool {
+    showPairing || showPreferences || paneToClose != nil || workspaceToClose != nil
+      || deviceToRevoke != nil
+  }
+
   private func presentNewPane() {
+    zoom.leave()
     do {
       let workspaceId = selectedTaskWorkspaceId
       let snapshot = try workspaceId.map(layoutSnapshot)
@@ -374,6 +381,7 @@ struct WorkspaceWindow: View {
   /// A split opens a pane beside the pane at once, as tmux does (`PaneSplitPolicy`); only a
   /// writing pane asks what its companion is.
   private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis) {
+    zoom.leave()
     guard let anchor = client.panes.first(where: { $0.paneId == paneId }) else { return }
     guard PaneSplitPolicy.kind(splitting: anchor) != .chooser else {
       presentSplitChooser(anchor, axis)

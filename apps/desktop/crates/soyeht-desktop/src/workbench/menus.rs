@@ -7,6 +7,10 @@ use std::time::Instant;
 
 impl Workbench {
     pub(crate) fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
+        if matches!(menu, Menu::NewPane) {
+            // The new pane lands among the others, which are shown again (ADR 0184).
+            self.stage.zoom.leave();
+        }
         if self.menus.toggle(menu.clone(), Instant::now()) {
             // The popup of another control is measured again.
             crate::views::menus::control_forgotten(cx);
@@ -51,7 +55,7 @@ impl Workbench {
         }
     }
 
-    /// Opens or closes the "More harnesses" entry of the open harness picker.
+    /// Opens or closes the "More agents" entry of the open harness picker.
     pub(crate) fn toggle_more_harnesses(&mut self, cx: &mut Context<Self>) {
         self.menus.toggle_more_harnesses();
         cx.notify();

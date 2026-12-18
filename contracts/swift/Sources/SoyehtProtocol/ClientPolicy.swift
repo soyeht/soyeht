@@ -133,6 +133,30 @@ public enum ClientPolicy {
     public static let projectTrustRestrict = "Keep restricted"
     public static let projectTrustRestrictedNote = "This folder is restricted: language servers run with code execution off, or do not start."
     public static let projectTrustFailed = "Soyeht could not save this choice."
+    public static let projectTrustStateTrusted = "Trusted"
+    public static let projectTrustStateRestricted = "Restricted"
+    public static let projectTrustTrustedNote = "This folder is trusted: language servers may run its build files."
+    public static let projectTrustChipHelp = "Click to review whether this folder is trusted."
+    public static let permissionChipHelp = "Permission mode: how much the agent may do without asking. Click to change it."
+    public static let permissionFullAccessNote = "Full access: the agent runs every action without asking."
+    public static let privacyTitle = "Privacy"
+    public static let privacyNoTelemetry = "Soyeht sends no telemetry. It has no account, no analytics and no advertising."
+    public static let privacyLocal = "Your workspaces, terminals and conversations stay on this computer, in Soyeht's own data folder. Each app keeps its own preferences on this computer too."
+    public static let privacyListening = "By default the engine accepts connections only from this computer and from your own Tailscale network, never from your local network or the internet."
+    public static let privacyNetworkHeading = "What uses the network"
+    public static let privacyNetworkUpdates = "The update check: once a day Soyeht asks GitHub for a small signed file and sends no identifier. You can turn it off in Preferences."
+    public static let privacyNetworkModels = "Models: voice, dictation and avatar face models are downloaded only after you ask for them, with an Install button or, for the face models, soyeht avatar models install."
+    public static let privacyNetworkUsage = "Usage meters: each agent's usage page is asked with the sign-in that agent keeps on this computer. On macOS, when that sign-in is missing or is refused, your browser's sign-in to claude.ai or cursor.com may be used instead."
+    public static let privacyNetworkAdapters = "Agent packages: the first time a pane starts a built-in agent, Soyeht fetches that agent's pinned adapter package from the public package registry through npm, npx or uvx, with no Install button."
+    public static let privacyNetworkSpeech = "Apple speech: on the Mac, iPhone and iPad, dictation and voice use Apple's speech recognition, which works on this device when your language supports it and otherwise may send the audio to Apple's servers."
+    public static let privacyNetworkSpeechDesktop = "Voice: on Windows and Linux, what you say is turned into words on this computer by the Whisper model you installed, or by a cloud provider you add yourself. Dictation is not available there."
+    public static let privacyNetworkAgents = "Agents: each agent talks to its own provider under your own account. Soyeht does not relay it."
+    public static let privacyNetworkProviders = "Providers you add yourself: a cloud speech or image provider gets only what you send it, under your own key. None is built in."
+    public static let privacyNetworkWeb = "Web panes load the pages you open."
+    public static let privacyCrashes = "Crash reports are written on this computer and are never sent. You choose whether to copy one into an issue."
+    public static let privacyLicence = "Soyeht is open source under the Apache License 2.0."
+    public static let privacyPlatforms = "It runs on macOS, Windows and Linux. The iPhone and iPad app is a companion to a computer that runs Soyeht."
+    public static let privacyPolicyPointer = "The full policy is PRIVACY.md in github.com/soyeht/soyeht."
     public static let updateSoyeht = "This app and the computer speak different versions of Soyeht. Update Soyeht on the older one."
     public static let pairingCodeTitle = "Type this code on your computer"
     public static let pairingCodeInstruction = "Open Soyeht on your computer, choose Pair a phone and type the code there. The computer shows the same code beside the request:"
@@ -168,6 +192,67 @@ public enum ClientPolicy {
     public static let deviceKindTablet = "tablet"
     public static let deviceKindComputer = "computer"
     public static let pairingFullControl = "This device will be able to do everything you can do at this computer."
+    public static let moveTitle = "Move this session"
+    public static let moveSheetMachine = "Computer"
+    public static let moveSheetProject = "Project on {machine}"
+    public static let moveDataNotice = "The conversation and the changed files go to {machine}, over the connection you already use to reach it."
+    public static let moveContinueAfter = "After the move"
+    public static let moveContinue = "Continue the work"
+    public static let moveWait = "Wait for me"
+    public static let moveStopTurn = "Stop the turn and move"
+    public static let moveButton = "Move"
+    public static let moveProgressStopping = "Stopping the agent"
+    public static let moveProgressPacking = "Packing the work"
+    public static let moveProgressSending = "Sending {done} of {total}"
+    public static let moveProgressUnpacking = "Setting it up on {machine}"
+    public static let moveProgressStarting = "Starting the agent"
+    public static let moveDone = "Moved to {machine}."
+    public static let moveRecord = "Moved to {machine}, {time}"
+    public static let moveOpenThere = "Open there"
+    public static let moveBringBack = "Bring it back"
+    public static let moveArrived = "Moved here from {machine}, {time}"
+    public static let moveUnfinished = "A move to {machine} didn't finish."
+    public static let moveFinish = "Finish"
+    public static let moveCancelMove = "Cancel the move"
+    public static let moveCancelled = "The move was cancelled."
+    public static let moveNothingLost = "Nothing was lost: the session is still here."
+    public static let moveDifferentOrigin = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it."
+    public static let moveSameProject = "This is the same project"
+    public static let moveRefusalEngineTooOld = "{machine} runs a version of Soyeht that can't receive a session. Update it there."
+    public static let moveRefusalRepositoryNotFound = "{machine} doesn't have this project open. Open it there first, then move."
+    public static let moveRefusalNoOrigin = "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one."
+    public static let moveRefusalBaseMissing = "{machine} can't get the commits this branch is built on. Push the branch from this computer, then move."
+    public static let moveRefusalHarnessNotInstalled = "{harness} isn't installed on {machine}. Set it up there, then move."
+    public static let moveRefusalHarnessNeedsLogin = "{harness} isn't signed in on {machine}. Sign in there. Logins never travel with a session."
+    public static let moveRefusalFolderNotTrusted = "You haven't trusted this folder on {machine} yet. Trust it there, then move."
+    public static let moveRefusalNoSpace = "{machine} doesn't have room for this move."
+    public static let moveRefusalUnsafePath = "A file in this move can't exist on {machine} ({name}): it would be written outside the project, or its name collides with another or is not allowed there. Nothing was changed."
+    public static let moveRefusalTooManyMoves = "{machine} is busy with other moves. Wait for one to finish."
+    public static let moveRefusalNotAnAgentPane = "In a terminal, the conversation belongs to the program that runs there."
+    public static let moveRefusalNoRepository = "This agent isn't working in a git project, so there is no branch to move."
+    public static let moveRefusalDetachedHead = "This project isn't on a branch. Check out a branch, then move."
+    public static let moveRefusalNoCommits = "This project has no commits yet, so there is no branch to move."
+    public static let moveRefusalGitBusy = "A {operation} is in progress here. Finish or abort it, then move."
+    public static let moveRefusalConflicts = "Some files have unresolved conflicts. Resolve them, then move."
+    public static let moveRefusalNestedRepository = "{folder} is a separate git project inside this one. Soyeht can't move its files."
+    public static let moveRefusalSubmoduleUnpushed = "The submodule {name} has work that isn't pushed. Push it, then move."
+    public static let moveRefusalLfsUnpushed = "Some large files managed by Git LFS aren't pushed. Push them, then move."
+    public static let moveRefusalTooLarge = "This move is {size}, and a move carries up to {limit}. Push the branch and move again, or commit less."
+    public static let moveRefusalTurnRunning = "The agent is working. Stop its turn and move, or wait until it finishes."
+    public static let moveRefusalOwnsTask = "This agent owns a task on the board. Release the task first."
+    public static let moveRefusalHasHelpers = "This agent has helpers running. Let them finish or stop them first."
+    public static let moveRefusalChangedSincePrepare = "Files changed while the session was moving, so it stayed here. Try again."
+    public static let moveRefusalAlreadyMoving = "This session is already being moved."
+    public static let moveRefusalAlreadyMoved = "This session already moved to {machine}."
+    public static let moveRefusalLeaseRunning = "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes."
+    public static let moveRefusalOther = "This session can't be moved right now."
+    public static let moveWarningFolderShared = "Another pane works in this folder. Its changes after the move starts do not travel."
+    public static let moveWarningModelNotOffered = "{machine} doesn't offer the model this session used, so the agent uses its own default."
+    public static let moveWarningEffortNotOffered = "{machine} doesn't offer the effort this session used, so the agent uses its own default."
+    public static let moveWarningModeNotCarried = "Permissions are back to {mode} on this computer. Change them here if you want more."
+    public static let moveWarningWorktreeUntrusted = "This folder isn't trusted on {machine} yet, so its language features stay off until you trust it there."
+    public static let moveWarningBranchInUse = "Arrived on the branch {branch} because {original} is in use here."
+    public static let moveWarningLfsPointers = "Some files are Git LFS pointers. Run git lfs pull here to fetch them."
     public static let clientNameMac = "mac"
     public static let clientNameMacDev = "mac-dev"
     public static let clientNameIphone = "iphone"
@@ -315,6 +400,13 @@ public enum ClientPolicy {
     public static let raceTitleSeparator = " · "
     public static let raceMustNotChange = "Nothing outside what the prompt asks for."
     public static let raceCancelReason = "Another harness was kept."
+    public static let permissionFullAccessKind = "full_access"
+    public static let movePartsInFlight = 2
+    public static let movePartRetries = 3
+    public static let moveProgressMs = 250
+    public static let moveProgressSeconds: Double = 0.25
+    public static let moveForceReleaseAfterMs = 120000
+    public static let moveForceReleaseAfterSeconds: Double = 120.0
 
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
@@ -355,7 +447,7 @@ extension PaneState {
 /// A pane action with a keyboard shortcut, the same on every client: Command and Shift on the
 /// Mac, Control and Shift elsewhere.
 public enum PaneShortcut: String, Sendable, CaseIterable {
-    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane
+    case splitRight, splitDown, focusLeft, focusRight, focusUp, focusDown, nextPane, previousPane, newPane, closePane, zoomPane
 
     /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
     public var key: String {
@@ -370,6 +462,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "["
         case .newPane: "n"
         case .closePane: "w"
+        case .zoomPane: "z"
         }
     }
 
@@ -386,6 +479,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "{"
         case .newPane: "n"
         case .closePane: "w"
+        case .zoomPane: "z"
         }
     }
 
@@ -402,6 +496,7 @@ public enum PaneShortcut: String, Sendable, CaseIterable {
         case .previousPane: "["
         case .newPane: "N"
         case .closePane: "W"
+        case .zoomPane: "Z"
         }
     }
 }
@@ -462,6 +557,7 @@ extension UsageProvider {
             case .codex: "Codex"
             case .cursor: "Cursor"
             case .opencode: "OpenCode"
+            case .antigravity: "Antigravity"
         }
     }
 
@@ -474,6 +570,7 @@ extension UsageProvider {
             ("codex", .codex),
             ("cursor", .cursor),
             ("opencode", .opencode),
+            ("antigravity", .antigravity),
         ]
         guard let rule = rules.first(where: { id.contains($0.0) }) else { return nil }
         self = rule.1
