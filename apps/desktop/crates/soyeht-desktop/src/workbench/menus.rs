@@ -7,6 +7,10 @@ use std::time::Instant;
 
 impl Workbench {
     pub(crate) fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
+        if matches!(menu, Menu::NewPane) {
+            // The new pane lands among the others, which are shown again (ADR 0184).
+            self.stage.zoom.leave();
+        }
         if self.menus.toggle(menu.clone(), Instant::now()) {
             // The popup of another control is measured again.
             crate::views::menus::control_forgotten(cx);
