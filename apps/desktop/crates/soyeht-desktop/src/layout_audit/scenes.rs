@@ -175,7 +175,7 @@ pub(super) fn all() -> Vec<Scene> {
         "new-pane",
         "overflow",
         "settings",
-        "settings:harnesses",
+        "settings:agents",
         "settings:usage",
         "settings:skills",
         "harness:claude",

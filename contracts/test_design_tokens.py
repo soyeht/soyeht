@@ -62,7 +62,7 @@ def swift_palettes(source):
 
 PALETTE_ROLES = (
     "screen canvas face hover well window ink secondary muted accent onAccent shadowDark shadowLight "
-    "wellShadow wellRim track selection presentationLetterbox"
+    "wellShadow wellRim track cast selection presentationLetterbox"
 ).split()
 
 
