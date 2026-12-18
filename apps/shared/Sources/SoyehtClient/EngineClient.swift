@@ -449,9 +449,7 @@ public final class EngineClient {
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
-      .moveUpdated, .moveProgress,
-      // The switch that keeps the computer awake (contract 27) reads this once it exists.
-      .powerChanged:
+      .moveUpdated, .moveProgress:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

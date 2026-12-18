@@ -126,6 +126,21 @@ private func held(asked: Bool = true) -> JsonValue {
   #expect(requested == 1)
 }
 
+@MainActor @Test func theHelperIsRegisteredOnlyWhenTheSwitchIsTurnedOn() async {
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  var registered = 0
+  client.power.registerHelper = { registered += 1 }
+  client.requestStub = { _, params in .object(["key": params["key"], "value": params["value"]]) }
+
+  _ = await client.power.setKeepAwake(false, through: client)
+  #expect(registered == 0)
+  _ = await client.power.setKeepAwake(true, through: client)
+  #expect(registered == 1)
+  _ = await client.power.setBatteryFloor(
+    Setting.powerBatteryFloorPercentChoices[0], through: client)
+  #expect(registered == 1)
+}
+
 @MainActor @Test func aPairedDeviceForgetsThePowerStateOnDisconnect() {
   let client = EngineClient(socket: "/tmp/power-replica.sock")
   client.power.apply(PowerStatus(keepAwake: true, state: .held, lidCovered: true))

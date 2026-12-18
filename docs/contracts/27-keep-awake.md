@@ -65,8 +65,10 @@ of the contract and names the largest one `keepAwakeBatteryFloorOnly`.
 
 On the Mac, while the helper of section 4 waits for the person's approval and the switch is on,
 the popover shows `keepAwakeNeedsApproval` with a button, `keepAwakeApprove`, that opens the place
-where it is approved. That state is the Mac's own (the helper's registration), not a field of
-`PowerStatus`.
+where it is approved. Until the helper slice lands, that state is the Mac's own (the helper's
+registration, `PowerReplica.helperNeedsApproval`), not a field of `PowerStatus`; turning the switch
+on calls `PowerReplica.registerHelper`, and only a click on the button calls
+`PowerReplica.requestHelperApproval`.
 
 ## 3. The battery
 

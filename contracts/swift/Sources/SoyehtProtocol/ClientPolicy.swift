@@ -100,7 +100,7 @@ public enum ClientPolicy {
     public static let keepAwakeBatteryFloorOnly = "Never on battery"
     public static let keepAwakeUnsupported = "This computer cannot be kept awake from Soyeht."
     public static let keepAwakeFailed = "Soyeht could not keep the computer awake. Try again."
-    public static let keepAwakeNeedsApproval = "Keeping the computer awake with the lid closed needs your approval in System Settings."
+    public static let keepAwakeNeedsApproval = "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items."
     public static let keepAwakeApprove = "Open System Settings"
     public static let copyCode = "Copy code"
     public static let copiedCode = "Copied"

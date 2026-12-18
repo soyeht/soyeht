@@ -39,6 +39,7 @@ extension PowerReplica {
   public func setKeepAwake(_ wish: Bool, through client: EngineClient) async -> Bool {
     guard beginChange(keepAwake: wish) else { return false }
     defer { endChange() }
+    if wish { registerHelper() }
     do {
       _ = try await client.mutation(
         .settingsSet,

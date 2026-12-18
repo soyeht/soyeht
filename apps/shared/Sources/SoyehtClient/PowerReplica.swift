@@ -19,6 +19,10 @@ public final class PowerReplica: ClientReplica {
   /// Whether this computer's helper for a closed lid waits for the person's approval. The Mac's
   /// helper slice (ADR 0193) sets it; nothing else does, so it stays `false` until that exists.
   public var helperNeedsApproval = false
+  /// What turning keep-awake on does for the Mac's helper: the helper slice fills it in with the
+  /// registration of the helper, which then sets `helperNeedsApproval`. Nothing registers before
+  /// the person turns the switch on.
+  @ObservationIgnored public var registerHelper: @MainActor () -> Void = {}
   /// What the "approve" button does. The Mac's helper slice fills it in: it opens the place where
   /// the person approves the helper.
   @ObservationIgnored public var requestHelperApproval: @MainActor () -> Void = {}
