@@ -4,9 +4,10 @@
 //! (`run`, and each `finish`) has its own thread and its own [`Control`], and **one call is the
 //! person's at a time**: a new call cancels the one before it, so a force can be asked while a run
 //! is waiting for the target, and the run ends rather than waiting for ever. The call that ended
-//! because a later one began says nothing to the window (its `Ended` would overwrite what the
-//! later call is showing), and the person's "Cancel" always reaches the call that is current.
-//! `check` only reads, and runs beside any of them.
+//! because a later one began says nothing to the window (neither its `Ended` nor its reports would
+//! overwrite what the later call is showing), and the person's "Cancel" always reaches the call
+//! that is current. Cancelling a call is not the end of its thread: it runs its undo (`move.cancel`
+//! on the engines) while the new call runs. `check` only reads, and runs beside any of them.
 
 use super::{
     carrier::{Carrier, Checked, Choice, Control, Party},
@@ -15,7 +16,10 @@ use super::{
     start::Decision,
 };
 use soyeht_protocol::MovePeer;
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::{
+    cell::Cell,
+    sync::{Arc, Mutex, PoisonError, mpsc},
+};
 
 /// One end of a move: the engine, and who this computer says it is to the other end.
 pub struct Side {
@@ -120,10 +124,16 @@ fn serve(
     deliver: &(dyn Fn(Update) + Send + Sync),
     queue: &mpsc::Receiver<Command>,
 ) {
+    let running = Calls::default();
+    let running = &running;
+    // A report is told on the thread of the call that made it, which says which call that is.
     let reports: Vec<Box<dyn Fn(Report) + Sync + '_>> = (0..targets.len())
         .map(|index| {
-            Box::new(move |report| deliver(Update::Report { index, report }))
-                as Box<dyn Fn(Report) + Sync + '_>
+            Box::new(move |report| {
+                running.deliver_if_current(CALL.get(), || {
+                    deliver(Update::Report { index, report });
+                });
+            }) as Box<dyn Fn(Report) + Sync + '_>
         })
         .collect();
     let carriers: Vec<Carrier<'_>> = targets
@@ -144,7 +154,6 @@ fn serve(
             )
         })
         .collect();
-    let running = Calls::default();
     std::thread::scope(|scope| {
         while let Ok(command) = queue.recv() {
             match command {
@@ -161,7 +170,7 @@ fn serve(
                     call(
                         scope,
                         &carriers,
-                        &running,
+                        running,
                         deliver,
                         index,
                         move |carrier, control| carrier.run(control, &choice),
@@ -176,7 +185,7 @@ fn serve(
                     call(
                         scope,
                         &carriers,
-                        &running,
+                        running,
                         deliver,
                         index,
                         move |carrier, control| {
@@ -190,6 +199,11 @@ fn serve(
             }
         }
     });
+}
+
+thread_local! {
+    /// The number of the call the thread runs, for a thread of a call.
+    static CALL: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 /// The call of the carrier that is the person's now: its control, and its number among the calls.
@@ -218,13 +232,14 @@ impl Calls {
         }
     }
 
-    /// Whether no call has begun since call `number`.
-    fn is_current(&self, number: u64) -> bool {
-        self.current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .0
-            == number
+    /// Tells the window by `send`, unless a call began since call `number` (a thread that is not a
+    /// call's has none and is always heard). The check and the send are under one lock, so a call
+    /// that begins cannot come between them: `send` only hands the update to the window.
+    fn deliver_if_current(&self, number: Option<u64>, send: impl FnOnce()) {
+        let current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if number.is_none_or(|number| number == current.0) {
+            send();
+        }
     }
 }
 
@@ -245,10 +260,9 @@ fn call<'scope, 'env, F>(
     };
     let (number, control) = running.begin();
     scope.spawn(move || {
+        CALL.set(Some(number));
         let outcome = work(carrier, &control);
-        if running.is_current(number) {
-            deliver(Update::Ended { index, outcome });
-        }
+        running.deliver_if_current(Some(number), || deliver(Update::Ended { index, outcome }));
     });
 }
 

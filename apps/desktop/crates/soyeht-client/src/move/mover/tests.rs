@@ -167,9 +167,42 @@ fn a_new_call_cancels_the_one_before_it_and_only_the_new_one_is_heard() {
     // word to the window, and the person's cancel then reaches the second.
     mover.run(0, choice_of(&scenario));
     mover.cancel();
+    // Dropping the mover ends its thread when every call is over, and then the channel closes: the
+    // end of what the window will hear.
+    drop(mover);
     let mut ends = 0;
-    while let Ok(update) = told.recv_timeout(Duration::from_secs(2)) {
+    while let Ok(update) = told.recv_timeout(Duration::from_secs(20)) {
         ends += usize::from(matches!(update, Update::Ended { .. }));
     }
+    assert!(
+        matches!(told.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+        "every call is over"
+    );
     assert_eq!(ends, 1, "the call that was replaced does not end the sheet");
+}
+
+#[test]
+fn a_call_that_is_replaced_while_it_tells_is_not_heard_after_the_new_one() {
+    let calls = Calls::default();
+    let (first, _) = calls.begin();
+    let (begun, began) = mpsc::channel();
+    let heard = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        calls.deliver_if_current(Some(first), || {
+            // A new call begins while the first one is telling: it waits for the telling to end.
+            scope.spawn(|| {
+                calls.begin();
+                begun.send(()).unwrap();
+            });
+            assert!(began.recv_timeout(Duration::from_millis(200)).is_err());
+            heard.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+    });
+    assert!(heard.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(began.try_recv().is_ok());
+    let mut told = false;
+    calls.deliver_if_current(Some(first), || told = true);
+    assert!(!told, "once a later call began, the first is not heard");
+    calls.deliver_if_current(None, || told = true);
+    assert!(told, "a thread that is not a call's is always heard");
 }
