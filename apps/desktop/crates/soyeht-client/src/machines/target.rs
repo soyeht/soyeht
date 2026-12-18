@@ -2,6 +2,7 @@
 //! the client gives the system's `ssh` for it (contract 22, sections 4.2 and 4.3). The cases are
 //! `contracts/vectors/ssh-route.json`.
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use soyeht_protocol::client_policy::{
     REMOTE_BRIDGE_COMMAND, REMOTE_SSH_ALIVE_MISSES, REMOTE_SSH_ALIVE_SECONDS,
     REMOTE_SSH_CONNECT_SECONDS,
@@ -80,11 +81,39 @@ impl Target {
         format!("ssh{port} {}", self.destination())
     }
 
+    /// The text the person typed, as the saved machine keeps it: `[user@]host[:port]`.
+    pub fn text(&self) -> String {
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        let port = self.port.map(|port| format!(":{port}")).unwrap_or_default();
+        match &self.user {
+            Some(user) => format!("{user}@{host}{port}"),
+            None => format!("{host}{port}"),
+        }
+    }
+
     fn destination(&self) -> String {
         match &self.user {
             Some(user) => format!("{user}@{}", self.host),
             None => self.host.clone(),
         }
+    }
+}
+
+impl Serialize for Target {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text())
+    }
+}
+
+/// A target read from a file is checked as one typed is.
+impl<'de> Deserialize<'de> for Target {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| serde::de::Error::custom("not a target"))
     }
 }
 
