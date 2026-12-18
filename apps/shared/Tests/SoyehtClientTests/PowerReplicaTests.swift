@@ -226,18 +226,37 @@ private func statusValue(_ state: PowerState, asked: Bool) -> JsonValue {
   #expect(client.power.status?.state == .off)
 }
 
-@MainActor @Test func aSuccessfulSetMovesTheWishWithoutWaitingForAnEvent() async {
+/// Turns the switch on against an engine that answers with the value it was given; `during`
+/// runs while the engine is answering.
+@MainActor private func keepAwakeAfterASet(
+  during: (@MainActor @Sendable (PowerReplica) -> Void)? = nil
+) async -> Bool? {
   let client = EngineClient(socket: "/tmp/power-replica.sock")
   client.power.apply(PowerStatus(keepAwake: false, state: .off, lidCovered: false))
-  client.requestStub = { _, params in .object(["key": params["key"], "value": params["value"]]) }
-
+  client.requestStub = { [power = client.power] _, params in
+    if let during { await MainActor.run { during(power) } }
+    return .object(["key": params["key"], "value": params["value"]])
+  }
   _ = await client.power.setKeepAwake(true, through: client)
+  return client.power.status?.keepAwake
+}
 
-  #expect(client.power.status?.keepAwake == true)
+@MainActor @Test func aSuccessfulSetMovesTheWishWithoutWaitingForAnEvent() async {
+  #expect(await keepAwakeAfterASet() == true)
+}
+
+@MainActor @Test func aSetAnsweredAfterANewerEventDoesNotOverwriteIt() async {
+  let wish = await keepAwakeAfterASet { power in
+    power.apply(PowerStatus(keepAwake: false, state: .off, lidCovered: false))
+  }
+
+  #expect(wish == false)
 }
 
 @MainActor @Test func aConnectionThatWentAwayDuringASetIsNotShownAsARefusal() async {
   let client = EngineClient(socket: "/tmp/power-replica.sock")
+  // Connected, so `mutation` does not wait through the reconnect delays for a link that is up.
+  client.connected = true
   client.requestStub = { _, _ in throw ClientFailure.disconnected }
 
   let taken = await client.power.setKeepAwake(true, through: client)

@@ -63,6 +63,7 @@ extension PowerReplica {
     guard beginChange(keepAwake: wish) else { return false }
     defer { endChange() }
     if wish { registerHelper() }
+    let askedAt = eventsApplied
     do {
       let result = try await client.mutation(
         .settingsSet,
@@ -70,7 +71,9 @@ extension PowerReplica {
           key: Setting.powerKeepAwake, value: .bool(wish), idempotencyKey: UUID().uuidString),
         timeoutSeconds: Self.setTimeoutSeconds
       ).decoded(SettingsSetResult.self)
-      applyKeepAwake(result.value)
+      // A `power.changed` that arrived while the engine was answering carries the wish too, and
+      // it is the newer word.
+      if eventsApplied == askedAt { applyKeepAwake(result.value) }
       return true
     } catch is CancellationError {
       return false
