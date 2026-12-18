@@ -88,7 +88,7 @@
         screen: p.screen, canvas: p.canvas, face: p.face, hover: p.hover, well: p.well,
         window: p.window, ink: "#FF00FF", secondary: p.secondary, muted: p.muted, accent: p.accent,
         onAccent: p.onAccent, shadowDark: p.shadowDark, shadowLight: p.shadowLight,
-        wellShadow: p.wellShadow, wellRim: p.wellRim, track: p.track,
+        wellShadow: p.wellShadow, wellRim: p.wellRim, track: p.track, cast: p.cast,
         wellLip: p.wellLip,
         selection: p.selection, agentPlates: p.agentPlates, ansi: p.ansi,
         syntaxType: p.syntaxType, diffAdded: p.diffAdded,
