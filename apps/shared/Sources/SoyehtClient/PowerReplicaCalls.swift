@@ -6,10 +6,10 @@ import SoyehtProtocol
 /// of the lock.
 extension PowerReplica {
   /// How long the engine may take to answer the switch: the system's call to hold or let go of the
-  /// lock can be slow, and the engine ends it at `keepAwakeSetTimeoutMs`. The client waits that
-  /// long and the margin for the engine's own failure to come back.
+  /// lock can be slow, and the engine ends it at `powerLockWaitSec`. The client waits that long
+  /// and the margin for the engine's own failure to come back.
   static var setTimeoutSeconds: Double {
-    ClientPolicy.keepAwakeSetTimeoutSeconds + ClientPolicy.engineDeadlineMarginSeconds
+    engineDeadlineTimeout(ProtocolLimits.powerLockWaitSec)
   }
 
   /// Reads the state and the floor. An engine that does not know the question leaves the switch

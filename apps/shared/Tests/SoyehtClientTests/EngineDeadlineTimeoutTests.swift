@@ -15,9 +15,10 @@ import Testing
         == Double(ProtocolLimits.noSignalSec) + margin)
   }
 
-  @Test func theKeepAwakeSwitchWaitsForTheEnginesDeadlinePlusTheMarginAndLongerThanARequest() {
+  @MainActor @Test
+  func theKeepAwakeSwitchWaitsForTheEnginesDeadlinePlusTheMarginAndLongerThanARequest() {
     let margin = ClientPolicy.engineDeadlineMarginSeconds
-    #expect(PowerReplica.setTimeoutSeconds == ClientPolicy.keepAwakeSetTimeoutSeconds + margin)
+    #expect(PowerReplica.setTimeoutSeconds == Double(ProtocolLimits.powerLockWaitSec) + margin)
     #expect(PowerReplica.setTimeoutSeconds > Double(ClientPolicy.requestTimeoutMs) / 1000)
   }
 }
