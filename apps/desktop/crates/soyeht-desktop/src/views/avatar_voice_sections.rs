@@ -184,7 +184,6 @@ fn provider_card(
                 .min_w_0()
                 .child(
                     div()
-                        .font_weight(FontWeight::BOLD)
                         .text_color(rgb(palette.ink))
                         .child(SharedString::from(row.name.clone())),
                 )
@@ -202,7 +201,9 @@ fn provider_card(
         row.license_label
             .as_deref()
             .map(|label| (label, palette.warning())),
-        row.disclosure.as_deref().map(|text| (text, palette.muted)),
+        row.disclosure
+            .as_deref()
+            .map(|text| (text, palette.secondary)),
         (row.unavailable_reason.is_none() && row.needs_model)
             .then_some((MODEL_NOT_READY, palette.secondary)),
     ];
@@ -228,9 +229,15 @@ fn row_frame(palette: &Palette, key: String, usable: bool, chosen: bool) -> gpui
         .text_size(px(type_scale::CONTROL))
         .px(px(space::X10))
         .py(px(space::X6))
-        .bg(rgb(if chosen { palette.well } else { palette.face }));
+        .font_weight(if chosen {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        });
     if usable {
-        frame.cursor_pointer()
+        frame
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(palette.hover)))
     } else {
         frame.opacity(pane_interior::DISABLED_OPACITY)
     }

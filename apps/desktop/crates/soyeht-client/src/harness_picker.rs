@@ -1,12 +1,12 @@
 //! How the agent pickers lay the engine's harnesses out, the rule of the Mac's
 //! `HarnessPickerModel`: the ones installed on this machine come first, in groups by how ready
-//! they are, and everything else sits under one collapsed "More harnesses" entry, so that a
+//! they are, and everything else sits under one collapsed "More agents" entry, so that a
 //! catalogue of dozens of registry adapters does not bury the few that can run.
 
 use soyeht_protocol::{HarnessInfo, HarnessSetupReason, HarnessSetupState, ModelInfo, ProbeResult};
 
 /// The title of the collapsed entry.
-pub const MORE_TITLE: &str = "More harnesses";
+pub const MORE_TITLE: &str = "More agents";
 
 /// How ready an installed harness is; the order here is the order of the groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,7 +285,7 @@ pub fn status_label(harness: &HarnessInfo) -> &'static str {
     group_of(harness).title()
 }
 
-/// Whether "More harnesses" is open: when asked to be, when a search is running, when it is all
+/// Whether "More agents" is open: when asked to be, when a search is running, when it is all
 /// there is, and when the chosen harness lives there, as the Mac's picker opens it.
 pub fn more_expanded(layout: &Layout, asked: bool, searching: bool, chosen: Option<&str>) -> bool {
     asked

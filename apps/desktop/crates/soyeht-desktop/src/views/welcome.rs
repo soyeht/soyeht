@@ -1,38 +1,43 @@
 //! What the stage says when the engine has no workspace yet: a workspace is a folder, and the
 //! way to start is to ask an agent to make something in a folder or to open one.
 
-use super::{prelude::*, ui::empty_state};
+use super::{cards::Role, prelude::*, sheet::role_button, ui::question};
 use crate::{
-    neo, shortcuts,
-    theme::{Palette, desktop, elevation, layout, radius, space, type_scale},
+    shortcuts,
+    theme::{Palette, desktop, layout, space, type_scale},
 };
 
 impl Workbench {
     pub(super) fn welcome(&self, palette: &'static Palette, cx: &mut Context<Self>) -> AnyElement {
         let start = action(
             palette,
-            ("welcome-start-agent", Icon::Cpu, "Start with an agent"),
+            (
+                "welcome-start-agent",
+                Icon::Cpu,
+                "Start with an agent",
+                Role::Primary,
+            ),
             cx.listener(|this, _: &ClickEvent, _, cx| this.open_start(cx)),
         );
         let button = action(
             palette,
-            ("welcome-open-folder", Icon::Folder, "Open a folder"),
+            (
+                "welcome-open-folder",
+                Icon::Folder,
+                "Open a folder",
+                Role::Secondary,
+            ),
             cx.listener(|this, _: &ClickEvent, _, cx| this.choose_folder(cx)),
         );
-        empty_state(
+        question(
             palette,
-            Some(Icon::Cpu),
             "What do you want to make?",
-            Some(
-                "Pick a folder, choose an agent and describe it. Or open a folder: a workspace is a folder, and Soyeht opens a terminal in it."
-                    .into(),
-            ),
+            "Pick a folder, choose an agent and describe it. Or open a folder: a workspace is a folder, and Soyeht opens a terminal in it.",
         )
-        .child(start)
-        .child(button)
+        .child(row().gap(px(space::X8)).child(start).child(button))
         .child(
-            chrome_text(FontWeight::MEDIUM, type_scale::SMALL)
-                .text_color(rgb(palette.muted))
+            ui_text(FontWeight::MEDIUM, type_scale::SMALL)
+                .text_color(rgb(palette.secondary))
                 .child(shortcuts::OPEN_FOLDER.label()),
         )
         .when(!self.state.readiness().complete, |stage| {
@@ -45,27 +50,24 @@ impl Workbench {
     }
 }
 
-/// A raised pill of the welcome screen: an icon and what it does, in the accent.
+/// A button of the welcome screen: an icon and what it does; the primary one is ink.
 fn action(
     palette: &'static Palette,
-    (key, glyph, label): (&'static str, Icon, &'static str),
+    (key, glyph, label, role): (&'static str, Icon, &'static str, Role),
     on_click: impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    neo::raised(palette, radius::PILL, elevation::PILL)
-        .id(key)
-        .cursor_pointer()
-        .h(px(layout::TOP_BAR_CONTROL_HEIGHT))
-        .px(px(space::X18))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::X8))
-        .own_press()
+    let ink = if role == Role::Primary {
+        palette.face
+    } else {
+        palette.ink
+    };
+    // A secondary button sits on the window, where the hairline is the window's own color: it gets
+    // the canvas fill that tells it from the window.
+    role_button(palette, key.into(), role)
+        .when(role == Role::Secondary, |button| {
+            button.bg(rgb(palette.canvas))
+        })
         .on_click(on_click)
-        .child(icon(glyph, desktop::INLINE_GLYPH, palette.accent))
-        .child(
-            chrome_text(FontWeight::SEMIBOLD, type_scale::CONTROL)
-                .text_color(rgb(palette.accent))
-                .child(label),
-        )
+        .child(icon(glyph, desktop::INLINE_GLYPH, ink))
+        .child(label)
 }

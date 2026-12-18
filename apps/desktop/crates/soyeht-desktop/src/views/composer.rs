@@ -7,7 +7,10 @@ use super::{
     attachments::chip_view,
     chip_menu::toggles_menu,
     menus,
-    ui::{OwnPress, Typeface, column, hint, icon, id, logo, row, sideways_scroller},
+    ui::{
+        OwnPress, Typeface, chip_chevron, chip_label, column, hint, icon, id, logo, row,
+        sideways_scroller,
+    },
     usage_ring::ring_canvas,
 };
 use crate::{
@@ -415,7 +418,7 @@ pub(super) fn config_rows(
             let (pane_id, config_id, picked) =
                 (pane_id.to_owned(), config_id.to_owned(), value.clone());
             let checked = current == Some(value.as_str());
-            let item = menus::item(palette, value, name.clone(), checked);
+            let item = menus::choice(palette, value, name.clone(), checked);
             let item = if *full_access {
                 item.text_color(rgb(palette.warning()))
             } else {
@@ -547,18 +550,8 @@ impl ControlChip<'_> {
             .child(
                 toggles_menu(frame, enabled, palette, menu, cx)
                     .children(leading)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .max_w(px(desktop::CHIP_MAX_WIDTH))
-                            .truncate()
-                            .child(SharedString::from(label.to_owned())),
-                    )
-                    .child(icon(
-                        Icon::ChevronDown,
-                        desktop::CHEVRON_GLYPH,
-                        palette.secondary,
-                    )),
+                    .child(chip_label(label))
+                    .child(chip_chevron(palette)),
             )
             .children(popup.map(|(body, max_height)| {
                 menus::popup_up_to(

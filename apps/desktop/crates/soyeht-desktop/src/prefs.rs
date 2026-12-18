@@ -1,7 +1,7 @@
 //! Preferences: which panel is open and the small choices inside them. The panels show what the
 //! engine holds (harnesses, settings, usage, skills) and what the person chose here (the theme).
 
-use crate::theme::{ThemeName, desktop, space};
+use crate::theme::{ThemeName, desktop, preferences};
 use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field},
     open_menu::Menu,
@@ -39,7 +39,7 @@ impl Section {
         match self {
             Self::Setup => "Setup",
             Self::Appearance => "Appearance",
-            Self::Harnesses => "Harnesses",
+            Self::Harnesses => "Agents",
             Self::Usage => "Usage",
             Self::Skills => "Skills",
             Self::Voice => "Voice",
@@ -80,14 +80,14 @@ pub struct Prefs {
 pub fn sheet_extent(window: (f32, f32)) -> (f32, f32) {
     let fit = |wanted: f32, room: f32| wanted.min(room - 2.0 * desktop::PREFERENCES_INSET);
     (
-        fit(desktop::PREFERENCES_WIDTH, window.0),
-        fit(desktop::PREFERENCES_HEIGHT, window.1),
+        fit(preferences::WIDTH, window.0),
+        fit(preferences::HEIGHT, window.1),
     )
 }
 
 /// The width of a panel's page in a sheet `sheet` points wide.
 pub fn page_width(sheet: f32) -> f32 {
-    sheet - 3.0 * space::X10 - desktop::PREFERENCES_SIDEBAR_WIDTH
+    sheet - preferences::SIDEBAR_WIDTH
 }
 
 /// Whether a harness row has to put its chips under its name: the page is too narrow for the
@@ -394,6 +394,7 @@ mod tests {
         );
         // The window of the audit and the default window.
         assert!(rows_wrap(page_width(sheet_extent((960.0, 640.0)).0)));
-        assert!(!rows_wrap(page_width(sheet_extent((1280.0, 800.0)).0)));
+        // The sheet is 880 wide, so a page of 672 points holds the chips under the name.
+        assert!(rows_wrap(page_width(sheet_extent((1280.0, 800.0)).0)));
     }
 }

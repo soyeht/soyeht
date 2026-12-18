@@ -20,7 +20,7 @@ struct AgentHarnessPicker: View {
       client.harnesses.filter { $0.id != excludingHarness }, query: query)
   }
 
-  /// "More harnesses" opens on request, while searching, when nothing installed is
+  /// "More agents" opens on request, while searching, when nothing installed is
   /// left to show, or when the selection lives there.
   private func moreExpanded(_ layout: HarnessPickerLayout) -> Bool {
     HarnessPickerModel.moreExpanded(
