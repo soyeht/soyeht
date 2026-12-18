@@ -16,10 +16,7 @@ use super::{
     start::Decision,
 };
 use soyeht_protocol::MovePeer;
-use std::{
-    cell::Cell,
-    sync::{Arc, Mutex, PoisonError, mpsc},
-};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 /// One end of a move: the engine, and who this computer says it is to the other end.
 pub struct Side {
@@ -117,6 +114,9 @@ impl Mover {
     }
 }
 
+/// What a carrier tells the window, and with which call's control.
+type Told<'a> = Box<dyn Fn(&Control, Report) + Sync + 'a>;
+
 fn serve(
     source: &Side,
     targets: &[Side],
@@ -126,14 +126,15 @@ fn serve(
 ) {
     let running = Calls::default();
     let running = &running;
-    // A report is told on the thread of the call that made it, which says which call that is.
-    let reports: Vec<Box<dyn Fn(Report) + Sync + '_>> = (0..targets.len())
+    // A report says which call made it, by the control of the call, so a thread the call starts
+    // tells it as the call's own.
+    let reports: Vec<Told<'_>> = (0..targets.len())
         .map(|index| {
-            Box::new(move |report| {
-                running.deliver_if_current(CALL.get(), || {
+            Box::new(move |control: &Control, report| {
+                running.deliver_if_current(control.number(), || {
                     deliver(Update::Report { index, report });
                 });
-            }) as Box<dyn Fn(Report) + Sync + '_>
+            }) as Told<'_>
         })
         .collect();
     let carriers: Vec<Carrier<'_>> = targets
@@ -201,11 +202,6 @@ fn serve(
     });
 }
 
-thread_local! {
-    /// The number of the call the thread runs, for a thread of a call.
-    static CALL: Cell<Option<u64>> = const { Cell::new(None) };
-}
-
 /// The call of the carrier that is the person's now: its control, and its number among the calls.
 #[derive(Default)]
 struct Calls {
@@ -216,13 +212,14 @@ impl Calls {
     /// Starts a call: the one before it is cancelled, and the new one has the control a cancel of
     /// the person reaches.
     fn begin(&self) -> (u64, Arc<Control>) {
-        let control = Arc::new(Control::default());
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = current.0 + 1;
+        let control = Arc::new(Control::numbered(number));
         if let Some(before) = current.1.replace(Arc::clone(&control)) {
             before.cancel();
         }
-        current.0 += 1;
-        (current.0, control)
+        current.0 = number;
+        (number, control)
     }
 
     fn cancel_current(&self) {
@@ -260,7 +257,6 @@ fn call<'scope, 'env, F>(
     };
     let (number, control) = running.begin();
     scope.spawn(move || {
-        CALL.set(Some(number));
         let outcome = work(carrier, &control);
         running.deliver_if_current(Some(number), || deliver(Update::Ended { index, outcome }));
     });

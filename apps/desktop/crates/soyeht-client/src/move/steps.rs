@@ -82,7 +82,7 @@ impl Call<'_, '_> {
     /// Steps 3 to 8 of section 10.1 for a new move.
     pub(super) fn begin(&self, choice: &Choice) -> Outcome {
         let run = Run::new(self.time.new_id(), self.time.new_id(), choice);
-        (self.report)(Report::Move(run.move_id.clone()));
+        self.tell(Report::Move(run.move_id.clone()));
         self.advance(run, Step::Prepare)
     }
 
@@ -106,7 +106,7 @@ impl Call<'_, '_> {
     fn prepare(&self, run: &mut Run) -> Next {
         // The agent is stopped only when the person asked for the turn to be stopped.
         if run.choice.stop_turn {
-            (self.report)(Report::Phase(MovePhase::Stopping));
+            self.tell(Report::Phase(MovePhase::Stopping));
         }
         let request = Request::MovePrepare(MovePrepareParams {
             pane_id: run.choice.pane_id.clone(),
@@ -118,7 +118,7 @@ impl Call<'_, '_> {
         if let Err(halt) = self.ask::<MovePrepareResult>(End::Source, &request, Persist::Patient) {
             return self.prepare_failed(run, halt);
         }
-        (self.report)(Report::Phase(MovePhase::Packing));
+        self.tell(Report::Phase(MovePhase::Packing));
         let seen = self.wait_for(End::Source, &run.move_id, |seen| match seen.state {
             Some(MoveState::Prepared) => Some(Ok(seen.clone())),
             Some(MoveState::Released) => Some(Err(seen.clone())),
@@ -176,7 +176,7 @@ impl Call<'_, '_> {
     }
 
     fn materialize(&self, run: &mut Run) -> Next {
-        (self.report)(Report::Phase(MovePhase::Unpacking));
+        self.tell(Report::Phase(MovePhase::Unpacking));
         let request = Request::MoveMaterialize(MoveMaterializeParams {
             move_id: run.move_id.clone(),
             trust_worktree: run.choice.trust_worktree.then_some(true),
