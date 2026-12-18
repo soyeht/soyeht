@@ -1,0 +1,125 @@
+import Foundation
+import SoyehtProtocol
+
+/// Why a step stopped.
+enum MoveHalt: Error, Sendable {
+  /// The person cancelled.
+  case person
+  /// An engine failed the step with an error that is not a lost connection.
+  case failed(MoveMachineFailure)
+}
+
+/// How long a request is sent again.
+enum MovePersist: Sendable {
+  /// Until the person cancels.
+  case patient
+  /// This many more times, and then the failure is the answer.
+  case times(UInt64)
+  /// Once, as a look at an engine: a failure to answer is the answer, and it does not move the time
+  /// the carrier counts the engine's silence from (it starts it when none is known).
+  case probe
+}
+
+/// How long to wait for an event before reading the engine's status.
+private let updateWait = Duration.seconds(1)
+/// How long to wait before asking an engine again that did not answer.
+let moveRetryPause = Duration.seconds(1)
+
+/// One call of the carrier: the carrier, and the person's hand on this call.
+struct MoveCall: Sendable {
+  let carrier: MoveCarrier
+  let control: MoveControl
+
+  var source: MoveParty { carrier.source }
+  var target: MoveParty { carrier.target }
+  var time: any MoveTime { carrier.time }
+
+  func report(_ report: MoveReport) { carrier.report(report) }
+
+  /// Sends `method` to `end` and decodes the answer, asking again while the engine is out of
+  /// reach.
+  func ask<T: Decodable, P: Encodable>(
+    _ end: MoveEnd, _ method: RequestMethod, _ params: P, _ persist: MovePersist
+  ) async -> Result<T, MoveHalt> {
+    let value: JsonValue
+    do { value = try JsonValue.encoded(params) } catch {
+      return .failure(.failed(.malformed("the request")))
+    }
+    switch await send(
+      end, persist, { try await carrier.party(end).machine.call(method, value) })
+    {
+    case .failure(let halt): return .failure(halt)
+    case .success(let answer):
+      do { return .success(try answer.decoded(T.self)) } catch {
+        return .failure(.failed(.malformed("the answer")))
+      }
+    }
+  }
+
+  /// Runs `attempt` until it answers, telling the person when the engine does not.
+  func send(
+    _ end: MoveEnd, _ persist: MovePersist, _ attempt: () async throws -> JsonValue
+  ) async -> Result<JsonValue, MoveHalt> {
+    var left: UInt64?
+    switch persist {
+    case .patient: left = nil
+    case .times(let times): left = times
+    case .probe: left = 0
+    }
+    var lost = false
+    while true {
+      if control.isCancelled && left == nil { return .failure(.person) }
+      do {
+        let value = try await attempt()
+        if lost { report(.reached(end)) }
+        return .success(value)
+      } catch {
+        let failure = moveFailure(of: error)
+        guard failure.isLost else { return .failure(.failed(failure)) }
+        if case .probe = persist { carrier.noteFirstFailure(end) } else { carrier.noteFailure(end) }
+        if !lost {
+          report(.unreachable(end))
+          lost = true
+        }
+        if let remaining = left {
+          if remaining == 0 { return .failure(.failed(failure)) }
+          left = remaining - 1
+        }
+        await time.pause(moveRetryPause)
+      }
+    }
+  }
+
+  /// What `end` says of the move, or nothing when it holds no such move.
+  func status(
+    _ end: MoveEnd, _ moveId: String, _ persist: MovePersist
+  ) async -> Result<MoveInfo?, MoveHalt> {
+    let result: Result<MoveStatusResult, MoveHalt> = await ask(
+      end, .moveStatus, MoveStatusParams(moveId: moveId), persist)
+    switch result {
+    case .success(let status): return .success(status.moves.first { $0.moveId == moveId })
+    case .failure(.failed(let failure)) where failure.isNotFound: return .success(nil)
+    case .failure(let halt): return .failure(halt)
+    }
+  }
+
+  /// Waits until `decide` accepts what `end` says of the move. An event is read as it arrives; when
+  /// none comes, the engine's status is, so an event that was lost on a connection that dropped
+  /// does not stop the move.
+  func waitFor<T: Sendable>(
+    _ end: MoveEnd, _ moveId: String, _ decide: @Sendable (MoveSeen) -> T?
+  ) async -> Result<T, MoveHalt> {
+    let machine = carrier.party(end).machine
+    while true {
+      if control.isCancelled { return .failure(.person) }
+      while let update = await machine.nextUpdate(moveId: moveId, within: updateWait) {
+        if let found = decide(MoveSeen(update)) { return .success(found) }
+      }
+      switch await status(end, moveId, .patient) {
+      case .failure(let halt): return .failure(halt)
+      case .success(let info):
+        if let info, let found = decide(MoveSeen(info)) { return .success(found) }
+      }
+    }
+  }
+}
