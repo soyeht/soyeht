@@ -114,7 +114,7 @@ agent works.
   and the source; a click on a ring of the rail opens it); Skills (the user's skills: list, create,
   delete). The footer says the build and whether the engine is connected.
 - The harness chip of an agent opens the Mac's switch popover: what switching does, a search over the
-  harnesses (installed ones by readiness, the rest under "More harnesses"), a rescan, the model and
+  harnesses (installed ones by readiness, the rest under "More agents"), a rescan, the model and
   effort of the harness picked (loaded from the engine's `model.list`; a model the agent refused
   before says so), the button "Restart conversation with ..." that sends the engine's
   `pane.harness.switch` with the choice, and under it the account of the agent that runs now
@@ -136,7 +136,7 @@ agent works.
   the pane that was focused or just opened is scrolled into view. The composer keeps its chips at
   full size and scrolls them sideways in the same way.
 - The "+" menu lists the installed agents by readiness, each with how ready it is, and the others
-  under a collapsed "More harnesses" entry; an agent that cannot start is shown dimmed. The grouping
+  under a collapsed "More agents" entry; an agent that cannot start is shown dimmed. The grouping
   and order are the rules of `contracts/vectors/harness-picker.json`, which the Mac passes too. The
   recent folders come last in the "+" menu, so that a window too short for the whole list shows the
   agents. Every popup menu fits the window (`popup_fit`): it opens on the side of its button that
@@ -289,7 +289,8 @@ problem line naming the missing program when one is not there.
 On Linux the window needs a Vulkan driver; a machine without a graphics card uses Mesa's
 software renderer, which needs an up-to-date Mesa (see "Graphics on Linux" in
 `docs/platforms.md`: `mesa-vulkan-drivers`, and `sudo dnf upgrade mesa-vulkan-drivers` on
-Fedora). The window does not mention the software renderer; the log names it.
+Fedora). The window's chrome does not mention the software renderer; the log names it, and
+Preferences, under Setup, has a Graphics section with the same facts.
 
 The socket is found in the data directory of the client's profile, in the system's native data
 location (`~/Library/Application Support/Soyeht.next/dev` on macOS, `%LOCALAPPDATA%\Soyeht.next\dev`
@@ -311,7 +312,7 @@ they never take keys a terminal program needs: New Terminal (`t`), Paste (`v`),
 Copy (`c`), Quit (`q`). The pane keys hold Command+Shift on macOS and Control+Shift elsewhere
 (`shortcuts::pane_binding`), from `x-clientPolicy.paneShortcuts`, the same as the Mac's
 (ADR 0183): split right (`|`) and down (`-`), the focus to the pane beside (the arrows) or the
-next and previous (`]`, `[`), the new pane menu (`n`) and close (`w`). They are in the Pane menu
+next and previous (`]`, `[`), the new pane menu (`n`), zoom (`z`, ADR 0184) and close (`w`). They are in the Pane menu
 and the tooltips of the pane header, and act in the agents' place only (the menu items are disabled
 elsewhere). GPUI delivers Shift with a symbol as the character it makes on every system, so those four
 are bound as `ctrl-|`, `ctrl-_`, `ctrl-}` and `ctrl-{` (`cmd-` on the Mac). In an editor, a text or a composer that
@@ -385,6 +386,28 @@ harness), `settings`, `skills`, `commands` (what `pane.commands.list` answers fo
 The same file feeds the Mac's own views, rendered offscreen, so that both clients draw the same
 conversation. The `.pen` frames "Interior da pane" (approved) and `DCzvR`, `OtYMZ` are the
 references for the interior, the composer and the header.
+
+## Layout audit
+
+`crates/soyeht-desktop/src/layout_audit` renders the views headless, with GPUI's test platform and
+the real text system of the machine that runs the test (the Linux one on a Linux host, where it
+matters most), at 1280x800, 1440x900, 1920x1080 and the smallest window, and fails when what a
+window drew collides with itself: two marks (glyphs, icons) sitting on each other, or a mark that
+a box cut off at its left or right (or that the window cut off at its top or bottom). It reads
+the finished frame, so it does not matter how a view was put together; a new view is covered by
+adding a scene to `layout_audit/scenes.rs`. The rules are plain rectangles, with the cases of
+`contracts/vectors/layout-overlap.json`, which only this audit reads so far. It also checks that
+the body of a pane (an agent's transcript, a terminal's screen, an editor's text) lies inside the
+slot the layout gave the pane and paints inside it, which is how a body pushed out over the pane
+above, or out past the last pane, is found. A render asks nobody anything: the update
+check and the crash-report look are off in a replay (`Setup`). Three things
+are not collisions: a button that is not shown (no opacity until the pointer is over it), a mark
+under the fade a scroller draws over an end that has more behind it (the app's own sign that the
+cut is a scroll), and an ellipsis that has no room. When a finding is real, fix the layout
+(`flex_1().min_w_0()` and `truncate()` for a line that must give way, a floor for a box that must
+not shrink, `fade_frame` for a scroller), not the audit. The audit runs with
+`cargo test -p soyeht-desktop --features dev-tools --lib layout_audit -- --test-threads=1`: the
+headless platform is one per process, so it is one test.
 
 ## Assets
 

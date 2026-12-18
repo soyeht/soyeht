@@ -80,6 +80,7 @@ SHORTCUT_ACTIONS = (
     "previousPane",
     "newPane",
     "closePane",
+    "zoomPane",
 )
 SHORTCUT_ARROWS = ("left", "right", "up", "down")
 SCALAR_GROUPS = (
@@ -103,6 +104,7 @@ SCALAR_GROUPS = (
     "remote",
     "race",
     "permission",
+    "move",
 )
 
 

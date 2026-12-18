@@ -17,7 +17,7 @@ SHARED = "apps/shared/Sources/SoyehtClient/"
 MAC = "apps/mac/Sources/"
 # Palette roles and elevations added after the tokens were generated (ADR 0189): the pre-generation
 # Mac has no value to prove them against, so the contract is their only source.
-ADDED_ROLES = {"window", "track"}
+ADDED_ROLES = {"window", "track", "cast"}
 ADDED_ELEVATIONS = {"rail", "flat"}
 # Tokens added after the tokens were generated: no pre-generation Mac literal exists to prove
 # them against, so the contract is their only source. Add one only for a rule that is new.
@@ -29,8 +29,13 @@ ADDED_AFTER_GENERATION = {
     ("layout", "avatarStageHeight"),
     # The narrowest the sheet "Race this prompt" is drawn, on the Mac (contract 27).
     ("layout", "raceSheetMinWidth"),
+    # The side of the avatar's square at the left of, or above, its conversation, on the Mac and in
+    # the Windows and Linux app.
+    ("layout", "avatarDockSide"),
     # The least the avatar's stage shrinks to when its pane is short, on the Mac and the phone.
     ("layout", "avatarStageCollapsedHeight"),
+    # The avatar's face in a workspace's tab, on the Mac and in the Windows and Linux app.
+    ("layout", "workspaceTabFace"),
     # The side of an avatar's picture in the picker of the avatar screen, on the Mac and the phone.
     ("layout", "avatarThumbnailSize"),
     # The needs-you picker (contract 24): its width, a row's height and how tall the list grows.
@@ -61,6 +66,28 @@ ADDED_AFTER_GENERATION = {
     ("space", "x20"),
     ("space", "x22"),
     ("typeScale", "label"),
+}
+ADDED_AFTER_GENERATION |= {("space", "x24")}
+# Floating surfaces (proposal C, ADR 0191): the menu, popover, tooltip, sheet and Preferences share one
+# flat look. Their shadows, sizes and rows are new, so the contract is their only source.
+ADDED_AFTER_GENERATION |= {
+    # Its value changed on purpose (448 on the pre-generation Mac, 380 in proposal C: the width of a
+    # popover with a form), so the old Mac literal no longer proves it.
+    ("layout", "switchPopoverWidth"),
+}
+ADDED_AFTER_GENERATION |= {
+    (section, key)
+    for section, keys in {
+        "floating": "ambientOffset ambientBlur ambientOpacity menuOffset menuBlur menuOpacity "
+        "sheetOffset sheetBlur sheetOpacity scrimOpacity darkAmbientOpacity darkMenuOpacity "
+        "darkSheetOpacity darkScrimOpacity",
+        "menu": "rowHeight rowHeightDetail rowHeightCommand padding rowRadius minWidth maxWidth "
+        "iconSize checkSize chevronSize",
+        "control": "height radius focusWidth",
+        "sheet": "width rowHeight closeSize",
+        "preferences": "width height sidebarWidth",
+    }.items()
+    for key in keys.split()
 }
 
 
@@ -367,12 +394,6 @@ INLINE_LITERALS = [
         ".frame(width: {}).foregroundStyle(MacTheme.ink) .neoRaised(radius: MacTheme.Radius.card",
         "layout",
         "loopPanelWidth",
-    ),
-    (
-        MAC + "WorkspaceWindow.swift",
-        ".frame(width: {}) .background(MacTheme.face) .onAppear {{ client.refreshHarnesses(rescan: false)",
-        "layout",
-        "switchPopoverWidth",
     ),
     (
         MAC + "AgentHarnessPicker.swift",

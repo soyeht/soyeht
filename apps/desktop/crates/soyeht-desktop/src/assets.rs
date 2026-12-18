@@ -48,6 +48,7 @@ icons! {
     Columns => "columns-2",
     Rows => "rows-2",
     Close => "x",
+    More => "ellipsis",
     Plus => "plus",
     Mic => "mic",
     Volume => "volume-2",

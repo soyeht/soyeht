@@ -135,6 +135,12 @@ pub(crate) fn open(wb: &mut Workbench, workspace_id: &str, cx: &mut Context<Work
     if !wb.require_connection(cx) {
         return;
     }
+    open_sheet(wb, workspace_id, cx);
+}
+
+/// Draws the screen of `workspace_id` over the window, whether or not an engine answers: the
+/// replay of a recorded state opens it this way.
+pub(crate) fn open_sheet(wb: &mut Workbench, workspace_id: &str, cx: &mut Context<Workbench>) {
     if let Some(models) = &wb.voice_models {
         models.refresh();
     }
@@ -201,7 +207,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
 }
 
 /// Where this device keeps the pictures of its avatars, when the profile has a data directory.
-fn faces_folder() -> Option<PathBuf> {
+pub(crate) fn faces_folder() -> Option<PathBuf> {
     match profile::data_directory_of_profile() {
         Ok(folder) => Some(folder),
         Err(error) => {
@@ -213,6 +219,7 @@ fn faces_folder() -> Option<PathBuf> {
 
 /// Looks, off the window's thread, for the pictures this device keeps.
 fn find_faces(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    wb.stage.forget_faces();
     let Some(folder) = wb.avatar_ui.as_ref().and_then(|ui| ui.face_folder.clone()) else {
         return;
     };

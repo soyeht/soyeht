@@ -13,20 +13,19 @@ use super::{
     option_row::{Detail, choice_block, choice_row, detail_rows},
     prelude::*,
     sheet,
-    ui::caption,
+    ui::{caption, rule},
 };
 use crate::{
     avatar_settings_ui::{self as ui_state, AvatarSheetUi, Choice},
-    theme::{Palette, layout, pane_interior, space, type_scale},
+    theme::{Palette, desktop, layout, pane_interior, space, type_scale},
 };
 use gpui::{ImageFormat, ImageSource, ObjectFit, StyledImage, img};
-use soyeht_client::avatar_settings::{Facts, Sheet};
+use soyeht_client::avatar_settings::{Facts, Sheet, initial};
 use soyeht_protocol::{Avatar, limits};
 use std::{rc::Rc, sync::Arc};
 
 const TITLE: &str = "Avatar";
-const SUBTITLE: &str =
-    "Who this workspace talks to: its picture, the agent it thinks with, how it hears and speaks.";
+const SUBTITLE: &str = "Who this workspace talks to.";
 const PICTURE_KEPT: &str = "The picture is kept by your Soyeht engine. You are responsible for the likeness of whoever it shows.";
 
 /// What the sheet is drawn from, read once per frame.
@@ -56,7 +55,7 @@ pub(super) fn sheet(
         ui: wb.avatar_ui.as_ref()?,
     };
     let body = column()
-        .gap(px(space::X14))
+        .gap(px(space::X24))
         .child(picture_section(&drawing, cx))
         .child(face_section(wb, &drawing, cx))
         .child(agent_section(wb, &drawing, cx))
@@ -72,6 +71,7 @@ pub(super) fn sheet(
         .text_color(rgb(palette.ink))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(sheet::header(palette, TITLE, SUBTITLE, close))
+        .child(rule(palette.well, desktop::HAIRLINE))
         .child(
             div()
                 .id("avatar-settings-body")
@@ -81,9 +81,10 @@ pub(super) fn sheet(
                 .track_scroll(&drawing.ui.scroll)
                 .child(body),
         )
+        .child(rule(palette.well, desktop::HAIRLINE))
         .child(bar(&drawing, cx));
     Some(
-        sheet::centered_layer()
+        sheet::centered_layer(palette)
             .id("avatar-settings-overlay")
             .occlude()
             .child(card)
@@ -117,7 +118,7 @@ fn picture_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     if selected.is_some() {
         section = section
             .child(small(palette, "Name"))
-            .child(single_line(palette, &ui.name));
+            .child(single_line(palette, &ui.name, cx));
     }
     section
 }
@@ -188,9 +189,7 @@ fn agent_section(wb: &Workbench, drawing: &Drawing, cx: &mut Context<Workbench>)
 
 /// A heading and what goes under it, the rhythm of every section of the screen.
 pub(super) fn group(palette: &Palette, title: &str) -> Div {
-    column()
-        .gap(px(space::X8))
-        .child(label(palette, &title.to_uppercase()))
+    column().gap(px(space::X8)).child(label(palette, title))
 }
 
 /// A line of small text in the secondary ink.
@@ -241,13 +240,7 @@ fn tile(
         None => centered(side)
             .text_size(px(type_scale::SUBHEADING))
             .text_color(rgb(palette.secondary))
-            .child(
-                avatar
-                    .name
-                    .chars()
-                    .next()
-                    .map_or(String::new(), |c| c.to_uppercase().collect()),
-            )
+            .child(initial(&avatar.name))
             .into_any_element(),
     };
     tile_frame(
@@ -378,7 +371,7 @@ fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
         .gap(px(space::X8))
         .child(row().gap(px(space::X10)).children(face).child(choose))
         .child(small(palette, "Name of the new avatar"))
-        .child(single_line(palette, &ui.upload_name))
+        .child(single_line(palette, &ui.upload_name, cx))
         .child(row().gap(px(space::X10)).child(add).children(why))
         .children(
             intake
@@ -407,9 +400,9 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
         .gap(px(space::X8))
         .child(editor(
             palette,
-            "PERSONA",
-            &ui.persona,
-            layout::TASK_EDITOR_HEIGHT,
+            "Persona",
+            (&ui.persona, layout::TASK_EDITOR_HEIGHT),
+            cx,
         ))
         .child(
             row()
@@ -419,7 +412,7 @@ fn persona_section(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
                     if over {
                         palette.danger()
                     } else {
-                        palette.muted
+                        palette.secondary
                     },
                 ))
                 .child(spacer())
@@ -443,7 +436,7 @@ fn bar(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let save = action_button(
         palette,
         "avatar-settings-save",
-        ("Save", can_save, can_save),
+        ("Save", true, can_save),
         cx,
         ui_state::save,
     );

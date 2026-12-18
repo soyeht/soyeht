@@ -7,7 +7,7 @@
 //! real engine could send, and no engine is needed.
 
 use crate::{
-    app::{self, Setup, TasksStart},
+    app::{self, TasksStart},
     destination::Destination,
     open_menu::Menu,
     prefs::Section,
@@ -121,6 +121,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
             });
         }
     }
+    events.extend(avatars(section("avatars"))?);
     if let Value::Object(screens) = section("terminals") {
         for (pane_id, text) in screens {
             let bytes = text.as_str().unwrap_or_default().as_bytes().to_vec();
@@ -309,7 +310,7 @@ pub fn panel(spec: &str) -> Option<Section> {
     section(spec.strip_prefix("settings:")?)
 }
 
-/// The panel called `name` (`appearance`, `harnesses`, `usage`, `skills`).
+/// The panel called `name`, as its title says it (`appearance`, `agents`, `usage`, `skills`).
 fn section(name: &str) -> Option<Section> {
     Section::ALL
         .into_iter()
@@ -341,6 +342,111 @@ pub fn tasks_start(spec: &str) -> Option<TasksStart> {
     })
 }
 
+/// The avatar library of a fixture (`avatars`: the list the engine answers, with its bindings).
+fn avatars(section: Value) -> Result<Option<Event>, String> {
+    match section {
+        Value::Object(_) => Ok(Some(Event::Avatars(
+            serde_json::from_value(section).map_err(describe("avatars"))?,
+        ))),
+        _ => Ok(None),
+    }
+}
+
+/// What a replay shows: the events an engine would send, and how the window starts from them.
+pub(crate) struct Replay {
+    events: Vec<Event>,
+    staged: Vec<(String, Staged)>,
+    drafts: Vec<(String, String)>,
+    tasks: Option<TasksStart>,
+    panel: Option<Section>,
+    destination: Option<Destination>,
+    avatar_sheet: Option<String>,
+    menu: Option<Menu>,
+    theme: ThemeName,
+    size: Option<(f32, f32)>,
+}
+
+/// The replay of `fixture` in `theme`, with the menu `open` names open (see [`menu`]) or the
+/// place of the rail it names (see [`place`]), in a window of `size` points when given.
+pub(crate) fn replay(
+    fixture: &Value,
+    theme: ThemeName,
+    size: Option<(f32, f32)>,
+    open: Option<&str>,
+) -> Result<Replay, String> {
+    let events = events(fixture)?;
+    let staged = staged(fixture)?;
+    let drafts = drafts(fixture);
+    let tasks = open.and_then(tasks_start);
+    let panel = open.and_then(panel);
+    let destination = open.and_then(place);
+    // The avatar screen of the workspace in focus (`--open avatar`), opened as the window starts.
+    let avatar_sheet = (open == Some("avatar")).then(|| {
+        let focused = fixture.pointer("/focus/workspaceId");
+        let first = fixture.pointer("/workspaces/0/workspaceId");
+        focused
+            .or(first)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    });
+    let menu = match (open, &tasks, destination) {
+        (Some("avatar"), None, None) => None,
+        (Some(spec), None, None) => {
+            Some(menu(spec).ok_or_else(|| format!("no menu is named {spec}"))?)
+        }
+        _ => None,
+    };
+    Ok(Replay {
+        events,
+        staged,
+        drafts,
+        tasks,
+        panel,
+        destination,
+        avatar_sheet,
+        menu,
+        theme,
+        size,
+    })
+}
+
+impl Replay {
+    /// What the window starts from. The engine it holds has nothing to reach: the window draws
+    /// the replay only.
+    pub(crate) fn into_setup(self) -> app::Setup {
+        let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
+        // Its threads stop when nobody listens, and then every command would fail: the window
+        // keeps the receiver for as long as the process lives.
+        std::mem::forget(unreached);
+        let (sender, inbox) = async_channel::unbounded();
+        for event in self.events {
+            if sender.try_send(event).is_err() {
+                break;
+            }
+        }
+        app::Setup {
+            app_id: soyeht_protocol::profile::DEV.linux_app_id,
+            engine,
+            inbox,
+            theme: self.theme,
+            preferences: None,
+            menu: self.menu,
+            panel: self.panel,
+            size: self.size,
+            staged: self.staged,
+            drafts: self.drafts,
+            tasks: self.tasks,
+            destination: self.destination,
+            avatar_sheet: self.avatar_sheet,
+            web: None,
+            login_start: false,
+            update_checks: false,
+            crash_reports: false,
+        }
+    }
+}
+
 /// Opens the window on `fixture`, in `theme`, with the menu `open` names open (see [`menu`]) or the
 /// place of the rail it names (see [`place`]),
 /// in a window of `size` points when given, and runs until it closes.
@@ -351,47 +457,8 @@ pub fn run(
     size: Option<(f32, f32)>,
     notice: app::Notice,
 ) -> Result<(), String> {
-    let events = events(fixture)?;
-    let staged = staged(fixture)?;
-    let drafts = drafts(fixture);
-    let tasks = open.and_then(tasks_start);
-    let panel = open.and_then(panel);
-    let destination = open.and_then(place);
-    let menu = match (open, &tasks, destination) {
-        (Some(spec), None, None) => {
-            Some(menu(spec).ok_or_else(|| format!("no menu is named {spec}"))?)
-        }
-        _ => None,
-    };
-    app::launch(notice, move || {
-        // The engine the window holds has nothing to reach: the window draws the replay only.
-        let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
-        // Its threads stop when nobody listens, and then every command would fail: the window
-        // keeps the receiver for as long as the process lives.
-        std::mem::forget(unreached);
-        let (sender, inbox) = async_channel::unbounded();
-        for event in events {
-            if sender.try_send(event).is_err() {
-                break;
-            }
-        }
-        Setup {
-            app_id: soyeht_protocol::profile::DEV.linux_app_id,
-            engine,
-            inbox,
-            theme,
-            preferences: None,
-            menu,
-            panel,
-            size,
-            staged,
-            drafts,
-            tasks,
-            destination,
-            web: None,
-            login_start: false,
-        }
-    });
+    let replay = replay(fixture, theme, size, open)?;
+    app::launch(notice, move || replay.into_setup());
     Ok(())
 }
 
@@ -422,6 +489,8 @@ mod tests {
     #[test]
     fn a_panel_is_found_by_its_name() {
         assert_eq!(panel("settings:usage"), Some(Section::Usage));
+        assert_eq!(panel("settings:agents"), Some(Section::Harnesses));
+        assert_eq!(panel("settings:harnesses"), None);
         assert_eq!(panel("settings:Skills"), Some(Section::Skills));
         assert_eq!(panel("settings:shortcuts"), None);
         assert_eq!(panel("usage"), None);
