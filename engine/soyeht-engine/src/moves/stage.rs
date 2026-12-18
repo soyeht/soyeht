@@ -136,10 +136,39 @@ pub(super) fn save_row(
     Ok(mutation.result)
 }
 
-/// Saves a row the engine itself changed (no request asked for it), and tells the clients.
+/// What a step of a target's move finds when a request for it comes.
+pub(super) enum Opened {
+    /// The same request was answered before: the answer it got.
+    Repeated(serde_json::Value),
+    /// The row of the move this engine holds as the target.
+    Row(Box<MoveRow>),
+}
+
+/// Opens a request that mutates a target's move: the answer of a repeated request, else the row,
+/// or `not_found`.
+pub(super) fn open_target(
+    core: &mut Core,
+    connection: &str,
+    method: &str,
+    params: &serde_json::Value,
+    move_id: &str,
+) -> Result<Opened> {
+    if let Some(result) = core.repeated_mutation(connection, method, params)? {
+        return Ok(Opened::Repeated(result));
+    }
+    moves::get(&core.store, move_id)
+        .map_err(errors::storage)?
+        .filter(|row| row.side == MoveSide::Target)
+        .map(|row| Opened::Row(Box::new(row)))
+        .ok_or_else(|| errors::not_found("Move not found"))
+}
+
+/// Saves a row alone (a pane that is gone keeps only the row, and the engine's own changes have no
+/// pane to carry), with the `result` of the request that asked for it, and tells the clients.
 pub(super) fn save_engine_row(
     core: &mut Core,
     row: &MoveRow,
+    result: serde_json::Value,
     events: Vec<(String, serde_json::Value)>,
 ) -> Result<()> {
     let saved = row.clone();
@@ -150,7 +179,7 @@ pub(super) fn save_engine_row(
         "transition",
         move |tx| {
             moves::save(tx, &saved)?;
-            Ok((serde_json::json!({}), events))
+            Ok((result, events))
         },
     )
     .map_err(errors::storage)?;

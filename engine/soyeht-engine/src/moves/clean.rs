@@ -14,7 +14,7 @@ use crate::{
     tasks::worktree::{CleanOutcome, WorktreePort},
 };
 use serde_json::Value;
-use soyeht_protocol::{MoveSide, MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
+use soyeht_protocol::{MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
 use soyeht_store::moves::{self, MoveRow};
 use std::{
     path::{Path, PathBuf},
@@ -73,13 +73,16 @@ pub(super) fn remove(
 /// `move.worktree.clean`.
 pub(super) fn worktree_clean(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
     let request: MoveWorktreeCleanParams = model::typed_params(params)?;
-    if let Some(result) = core.repeated_mutation(connection, method::MOVE_WORKTREE_CLEAN, params)? {
-        return Ok(Outcome::Reply(result));
-    }
-    let row = moves::get(&core.store, &request.move_id)
-        .map_err(errors::storage)?
-        .filter(|row| row.side == MoveSide::Target)
-        .ok_or_else(|| errors::not_found("Move not found"))?;
+    let row = match stage::open_target(
+        core,
+        connection,
+        method::MOVE_WORKTREE_CLEAN,
+        params,
+        &request.move_id,
+    )? {
+        stage::Opened::Row(row) => row,
+        stage::Opened::Repeated(result) => return Ok(Outcome::Reply(result)),
+    };
     let Some(worktree) = of(core, &row)? else {
         return answer(
             core,
@@ -148,5 +151,5 @@ fn keep_or_forget(core: &mut Core, move_id: &str, outcome: Result<CleanOutcome>)
     row.reason = Some("worktree_kept".into());
     row.updated_unix = core.now_unix();
     let event = status::updated(&row, false)?;
-    stage::save_engine_row(core, &row, vec![event])
+    stage::save_engine_row(core, &row, serde_json::json!({}), vec![event])
 }

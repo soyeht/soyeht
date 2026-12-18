@@ -9,7 +9,7 @@
 
 use super::{refused_by_target, stage, status, target};
 use crate::{
-    agents::{Changes, handover},
+    agents::handover,
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -17,9 +17,8 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    MoveArtifactKind, MoveSide, MoveStartParams, MoveState, MoveStateResult, PaneState, method,
+    MoveArtifactKind, MoveStartParams, MoveState, MoveStateResult, PaneState, method,
 };
-use soyeht_store::moves;
 
 /// Why the move continued from the package when its source sent the session's own files.
 const NATIVE_UNSUPPORTED: &str = "native_unsupported";
@@ -27,13 +26,16 @@ const NATIVE_UNSUPPORTED: &str = "native_unsupported";
 /// `move.start`.
 pub(super) fn start(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
     let request: MoveStartParams = model::typed_params(params)?;
-    if let Some(result) = core.repeated_mutation(connection, method::MOVE_START, params)? {
-        return Ok(Outcome::Reply(result));
-    }
-    let mut row = moves::get(&core.store, &request.move_id)
-        .map_err(errors::storage)?
-        .filter(|row| row.side == MoveSide::Target)
-        .ok_or_else(|| errors::not_found("Move not found"))?;
+    let mut row = match stage::open_target(
+        core,
+        connection,
+        method::MOVE_START,
+        params,
+        &request.move_id,
+    )? {
+        stage::Opened::Row(row) => *row,
+        stage::Opened::Repeated(result) => return Ok(Outcome::Reply(result)),
+    };
     match row.state {
         MoveState::Arrived => {}
         MoveState::Started => {
@@ -93,11 +95,7 @@ pub(super) fn start(core: &mut Core, connection: &str, params: &Value) -> Result
     let result = model::to_value(&MoveStateResult {
         state: MoveState::Starting,
     })?;
-    let changes = Changes {
-        moves: Some(row.clone()),
-        events: vec![status::updated(&row, false)?],
-        ..Changes::default()
-    };
+    let changes = status::row_changes(&row, status::updated(&row, false)?);
     core.commit_agent(
         saved,
         state,

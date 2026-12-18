@@ -42,13 +42,16 @@ fn answer(state: MoveState) -> Result<Outcome> {
 /// `move.materialize`.
 pub(super) fn materialize(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
     let request: MoveMaterializeParams = model::typed_params(params)?;
-    if let Some(result) = core.repeated_mutation(connection, method::MOVE_MATERIALIZE, params)? {
-        return Ok(Outcome::Reply(result));
-    }
-    let mut row = moves::get(&core.store, &request.move_id)
-        .map_err(errors::storage)?
-        .filter(|row| row.side == soyeht_protocol::MoveSide::Target)
-        .ok_or_else(|| errors::not_found("Move not found"))?;
+    let mut row = match stage::open_target(
+        core,
+        connection,
+        method::MOVE_MATERIALIZE,
+        params,
+        &request.move_id,
+    )? {
+        stage::Opened::Repeated(result) => return Ok(Outcome::Reply(result)),
+        stage::Opened::Row(row) => *row,
+    };
     match row.state {
         MoveState::Received => {}
         // The work is running, or the engine stopped while it ran and `reconcile` has not

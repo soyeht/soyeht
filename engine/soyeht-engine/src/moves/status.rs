@@ -36,6 +36,15 @@ pub(super) fn updated(row: &MoveRow, with_manifest: bool) -> Result<(String, Val
     updated_with(row, with_manifest, None)
 }
 
+/// The change that saves `row` with its `event`, as one commit with the pane's.
+pub(super) fn row_changes(row: &MoveRow, event: (String, Value)) -> crate::agents::Changes {
+    crate::agents::Changes {
+        moves: Some(row.clone()),
+        events: vec![event],
+        ..crate::agents::Changes::default()
+    }
+}
+
 /// [`updated`] with the warnings the arrival ends with.
 pub(super) fn updated_with(
     row: &MoveRow,

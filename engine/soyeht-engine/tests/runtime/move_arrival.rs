@@ -123,12 +123,7 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     // The branch is checked out in the target's own clone, so the arrival is on a move branch.
     let branch = arrived["branch"].as_str().unwrap();
     assert!(branch.starts_with("soyeht/move/main/"), "{branch}");
-    let kinds: Vec<_> = arrived["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|warning| warning["kind"].as_str().unwrap().to_owned())
-        .collect();
+    let kinds = warning_kinds(&arrived);
     assert_eq!(kinds, ["branch_in_use"]);
 
     let view = pair.to.pane(&pane);
@@ -225,18 +220,23 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     drop(pair.work);
 }
 
+/// The kinds of the warnings an `arrived` event carries.
+fn warning_kinds(arrived: &Value) -> Vec<String> {
+    arrived["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| warning["kind"].as_str().unwrap().to_owned())
+        .collect()
+}
+
 #[test]
 fn a_cancelled_arrival_takes_its_pane_and_worktree_away_and_a_changed_one_stays() {
     let mut pair = pair("cancel-arrival");
     pair.carry("arrive-two");
     let arrived = pair.materialize("arrive-two", false);
     let pane = arrived["paneId"].as_str().unwrap().to_owned();
-    let kinds: Vec<_> = arrived["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|warning| warning["kind"].as_str().unwrap().to_owned())
-        .collect();
+    let kinds = warning_kinds(&arrived);
     assert!(
         kinds.contains(&"worktree_untrusted".to_owned()),
         "{kinds:?}"
