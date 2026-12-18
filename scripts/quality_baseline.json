@@ -99,7 +99,7 @@
     },
     "apps/mac/Sources/WorkspaceWindow.swift": {
       "padding": 3,
-      "system_font_size": 2
+      "system_font_size": 1
     },
     "apps/mac/Sources/WritingBeatBoardPane.swift": {
       "padding": 3,
