@@ -16,6 +16,23 @@ export const settings = {
     "type": "boolean",
     "default": true
   },
+  "power.keepAwake": {
+    "type": "boolean",
+    "default": false
+  },
+  "power.batteryFloorPercent": {
+    "type": "integer",
+    "minimum": 10,
+    "maximum": 100,
+    "default": 20,
+    "choices": [
+      10,
+      20,
+      30,
+      50,
+      100
+    ]
+  },
   "harness.preferredId": {
     "type": "string",
     "maxLength": 128,

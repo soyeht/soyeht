@@ -150,8 +150,8 @@ public struct FloatingMenu: View {
     )
     .fixedSize(horizontal: width == nil, vertical: true)
     .floatingSurface(.menu, casts: casts)
-    .onExitCommand { dismiss() }
     #if os(macOS)
+      .onExitCommand { dismiss() }
       .onAppear { startKeys() }
       .onDisappear { stopKeys() }
     #endif
