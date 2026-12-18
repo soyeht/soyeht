@@ -2,7 +2,7 @@
 //! (contract 13, section 7, ADR 0131).
 
 use super::{
-    tests::{BOTH, installed, programs},
+    tests::{BOTH, installed, programs, task_scheduler},
     *,
 };
 use crate::commands::fake::{Recorder, no, ok};
@@ -205,4 +205,65 @@ fn uninstall_does_not_ask_a_program_that_ended_between_the_lock_and_the_request(
         .uninstall(&BOTH)
         .unwrap();
     assert!(held.borrow().is_empty());
+}
+
+/// What the wake lock changed in the system is put back when the service manager ends the engine,
+/// which does not let go of it (Task Scheduler ends the process).
+#[test]
+fn stop_puts_the_power_settings_back_once_the_engine_is_gone() {
+    let (_scratch, layout) = installed(
+        System::Windows,
+        "stop-power",
+        &task_scheduler("running"),
+        &BOTH,
+    );
+    let recorder = task_scheduler("running");
+    Manager::new(&layout, &recorder).stop(&BOTH).unwrap();
+    assert_eq!(*recorder.power_put_back.borrow(), [layout.data.clone()]);
+
+    // The supervisor alone has nothing to put back.
+    let recorder = task_scheduler("running");
+    Manager::new(&layout, &recorder)
+        .stop(&[Component::Ptyd])
+        .unwrap();
+    assert!(recorder.power_put_back.borrow().is_empty());
+
+    // An engine that still holds its lock would not know its change was undone.
+    let held = running_programs(&layout);
+    let recorder = task_scheduler("running");
+    Manager::new(&layout, &recorder).stop(&BOTH).unwrap();
+    assert!(recorder.power_put_back.borrow().is_empty());
+    drop(held);
+}
+
+#[test]
+fn uninstall_puts_the_power_settings_back_after_the_engine_is_ended() {
+    let (_scratch, layout) = installed(
+        System::Windows,
+        "uninstall-power",
+        &task_scheduler("running"),
+        &BOTH,
+    );
+    let held = running_programs(&layout);
+    let data = layout.data.clone();
+    let recorder = task_scheduler("stopped").ending_programs_with({
+        let held = held.clone();
+        move |_| held.borrow_mut().clear()
+    });
+    Manager::new(&layout, &recorder).uninstall(&BOTH).unwrap();
+    assert_eq!(*recorder.power_put_back.borrow(), [data]);
+    assert!(held.borrow().is_empty());
+
+    // An engine that cannot be ended is not undone under: the uninstall says so.
+    let (_scratch, layout) = installed(
+        System::Windows,
+        "uninstall-power-stuck",
+        &task_scheduler("running"),
+        &BOTH,
+    );
+    let held = running_programs(&layout);
+    let recorder = task_scheduler("stopped").ending_programs_with(|_| {});
+    assert!(Manager::new(&layout, &recorder).uninstall(&BOTH).is_err());
+    assert!(recorder.power_put_back.borrow().is_empty());
+    drop(held);
 }

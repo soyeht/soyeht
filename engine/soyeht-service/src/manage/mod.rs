@@ -195,6 +195,11 @@ impl<'a, C: Commands> Manager<'a, C> {
                 }
             }
         }
+        // The task is gone, so nothing starts the engine again to put the system's settings
+        // right: it is done here, whatever else failed.
+        if let Err(error) = self.put_power_back(components) {
+            deferred.get_or_insert(error);
+        }
         deferred.map_or(Ok(()), Err)
     }
 
@@ -282,7 +287,9 @@ impl<'a, C: Commands> Manager<'a, C> {
 
     /// Stops each component that runs, the engine first, and leaves it registered where the
     /// system allows: Linux and Windows start it again at the next login, and on the Mac it is
-    /// loaded again at the next login too.
+    /// loaded again at the next login too. An engine that held the wake lock does not let go of
+    /// it when the system ends it (Task Scheduler ends the process), so once it is gone what it
+    /// changed in the system's settings is put back.
     pub fn stop(&self, components: &[Component]) -> Result<()> {
         for component in ordered(components).into_iter().rev() {
             match self.layout.system {
@@ -290,6 +297,16 @@ impl<'a, C: Commands> Manager<'a, C> {
                 System::Linux => self.systemd_stop(component)?,
                 System::Windows => self.task_stop(component)?,
             }
+        }
+        self.put_power_back(components)
+    }
+
+    /// Puts back what the wake lock changed in the system, when the engine is among
+    /// `components` and no longer runs: an engine that still runs holds the lock and would not
+    /// know that its change was undone.
+    fn put_power_back(&self, components: &[Component]) -> Result<()> {
+        if components.contains(&Component::Engine) && !self.program_runs(Component::Engine)? {
+            self.commands.put_power_back(&self.layout.data);
         }
         Ok(())
     }

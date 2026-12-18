@@ -27,6 +27,14 @@ pub trait Commands {
         soyeht_platform::process::terminate(pid)
     }
 
+    /// Puts right what an engine that ended while it held the wake lock left changed in the
+    /// system's settings, from the record in `data` (`soyeht_platform::power::recover`): an engine
+    /// that is ended by the service manager does not let go of the lock itself. A test records the
+    /// call and changes nothing.
+    fn put_power_back(&self, data: &std::path::Path) {
+        soyeht_platform::power::recover(data);
+    }
+
     /// Waits before a command is tried again. A test waits for nothing.
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
@@ -88,6 +96,8 @@ pub(crate) mod fake {
         too_large: Vec<String>,
         /// The process ids asked to end, in order.
         pub(crate) terminated: RefCell<Vec<u32>>,
+        /// The data directories the power settings were put back for, in order.
+        pub(crate) power_put_back: RefCell<Vec<std::path::PathBuf>>,
         /// What a program that is asked to end does: a test drops the lock it holds.
         on_terminate: Option<Box<dyn Fn(u32)>>,
         /// The first request to end a program is refused with this error.
@@ -114,6 +124,7 @@ pub(crate) mod fake {
                 answer: Some(Box::new(answer)),
                 too_large: Vec::new(),
                 terminated: RefCell::default(),
+                power_put_back: RefCell::default(),
                 on_terminate: None,
                 refuse_first: std::cell::Cell::default(),
             }
@@ -158,6 +169,10 @@ pub(crate) mod fake {
                 ending(pid);
             }
             Ok(())
+        }
+
+        fn put_power_back(&self, data: &std::path::Path) {
+            self.power_put_back.borrow_mut().push(data.to_owned());
         }
 
         fn pause(&self, duration: Duration) {
