@@ -38,6 +38,16 @@ impl Place {
     }
 }
 
+/// The controls answer only on a live connection that has read the state; before that, and while
+/// the connection is down, the button, the switch and the floor rows are out of reach.
+fn read(workbench: &Workbench) -> (View, bool) {
+    let mut view = workbench.state.keep_awake.view();
+    let reachable =
+        view.loaded && workbench.state.connection == soyeht_client::Connection::Connected;
+    view.can_change &= reachable;
+    (view, reachable)
+}
+
 /// The button at the top right of the window and, while it is open, its popover. It reads on only
 /// while the engine holds the lock, in the warning color while it waits for a reason to end, and
 /// off otherwise.
@@ -46,9 +56,7 @@ pub(super) fn button(
     workbench: &Workbench,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    let view = workbench.state.keep_awake.view();
-    let connected = workbench.state.connection == soyeht_client::Connection::Connected;
-    let reachable = connected && view.loaded;
+    let (view, reachable) = read(workbench);
     let open = reachable && workbench.menus.is_open(&Menu::KeepAwake);
     let (tone, face) = match view.look {
         Look::On => (palette.accent, true),
@@ -59,7 +67,7 @@ pub(super) fn button(
         (Some(line), Look::Waiting) => line.clone(),
         _ => text::TITLE.to_owned(),
     };
-    let body = open.then(|| popover(palette, &view, cx));
+    let body = open.then(|| popover(palette, &view, reachable, cx));
     let pressed = top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
         .id("keep-awake")
         .when(face || open, |button| button.bg(rgb(palette.face)))
@@ -93,7 +101,12 @@ pub(super) fn button(
 
 /// The popover: the title with the switch, what it does, why it is paused, the floor and the notes
 /// about the lid and the battery.
-fn popover(palette: &'static Palette, view: &View, cx: &mut Context<Workbench>) -> Div {
+fn popover(
+    palette: &'static Palette,
+    view: &View,
+    reachable: bool,
+    cx: &mut Context<Workbench>,
+) -> Div {
     let header = row()
         .gap(px(space::X8))
         .px(px(space::X10))
@@ -113,7 +126,7 @@ fn popover(palette: &'static Palette, view: &View, cx: &mut Context<Workbench>) 
         .child(menus::note(palette, text::HELP))
         .children(status_line(view, palette))
         .child(menus::heading(palette, text::BATTERY_FLOOR_TITLE))
-        .children(floor_rows(palette, view, Place::Popover, cx))
+        .children(floor_rows(palette, view, reachable, Place::Popover, cx))
         .children(notes(view, palette))
 }
 
@@ -123,7 +136,7 @@ pub(super) fn setup_section(
     workbench: &Workbench,
     cx: &mut Context<Workbench>,
 ) -> Div {
-    let view = workbench.state.keep_awake.view();
+    let (view, reachable) = read(workbench);
     let toggle = well_row(palette)
         .py(px(space::X6))
         .gap(px(space::X10))
@@ -136,7 +149,13 @@ pub(super) fn setup_section(
             column()
                 .gap(px(space::X2))
                 .child(menus::heading(palette, text::BATTERY_FLOOR_TITLE))
-                .children(floor_rows(palette, &view, Place::Preferences, cx)),
+                .children(floor_rows(
+                    palette,
+                    &view,
+                    reachable,
+                    Place::Preferences,
+                    cx,
+                )),
         )
         .children(notes(&view, palette))
 }
@@ -178,12 +197,18 @@ fn power_switch(
 fn floor_rows(
     palette: &'static Palette,
     view: &View,
+    reachable: bool,
     place: Place,
     cx: &mut Context<Workbench>,
 ) -> Vec<AnyElement> {
     let rows = floors().iter().map(|&percent| {
         let key = place.key(&format!("floor-{percent}"));
         let row = menus::choice(palette, &key, floor_label(percent), percent == view.floor);
+        if !reachable {
+            return row
+                .opacity(pane_interior::DISABLED_OPACITY)
+                .into_any_element();
+        }
         menus::on_pick(row, cx, move |this, cx| {
             if let Some(command) = this.state.keep_awake.choose_floor(percent) {
                 this.send_telling(Command::KeepAwake(command));

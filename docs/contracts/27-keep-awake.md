@@ -54,7 +54,9 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwakeHelp`,
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
-`keepAwakeUnsupported`, `keepAwakeFailed`). The switch reads on only while the state is `held`. A
+`keepAwakeUnsupported`, `keepAwakeFailed`). The switch reads on while the wish is on: in the accent
+colour while the state is `held`, and in the warning colour, with the reason, while the wish is on
+and the lock is not held (`paused`, `failed`, `unsupported`, or a state a build does not know). A
 `paused` switch shows the reason ("Paused: battery at 20%."), a `failed` or `unsupported` one the
 matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
 of the switch and Preferences show the same two settings.
