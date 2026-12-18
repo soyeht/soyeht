@@ -8,7 +8,7 @@ use super::{
     menus,
     sheet::role_button,
     ui::{
-        OwnPress, UiSemibold, column, field_row, grow, hint, icon, id, row, rule, segment,
+        OwnPress, UiSemibold, column, field_row, grow, hint, icon, id, pickable_segment, row, rule,
         segments_box,
     },
 };
@@ -393,13 +393,7 @@ fn effort_segments(
     let segments = option.options.iter().map(|choice| {
         let picked = choice.value.clone();
         let selected = chosen == Some(choice.value.as_str());
-        segment(palette, selected)
-            .id(id("effort", &choice.value))
-            .cursor_pointer()
-            .when(!selected, |segment| {
-                segment.hover(|style| style.bg(rgb(palette.hover)))
-            })
-            .own_press()
+        pickable_segment(palette, id("effort", &choice.value), selected)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.choose_switch_effort(picked.clone(), cx)
             }))

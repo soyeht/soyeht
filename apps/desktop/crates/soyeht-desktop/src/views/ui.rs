@@ -1,7 +1,7 @@
 //! Small pieces every view uses.
 
 pub use super::controls::{
-    field_box, field_row, hairline_box, segment, segments_box, select_box, switch,
+    field_box, field_row, hairline_box, pickable_segment, segment, segments_box, select_box, switch,
 };
 use super::ground::Ground;
 pub use super::hint::hint;
@@ -187,6 +187,15 @@ pub fn waiting_badge(count: usize, palette: &Palette) -> Div {
         .chrome_bold(type_scale::MICRO)
         .text_color(rgb(palette.ink))
         .child(count.to_string())
+}
+
+/// A word of `color` in the small type: the state a header or a row says of what it shows.
+pub fn state_word(color: u32, word: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(type_scale::SMALL))
+        .text_color(rgb(color))
+        .child(word.into())
 }
 
 /// `waiting_badge` pinned to the top right corner of the button it sits on.

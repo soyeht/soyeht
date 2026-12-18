@@ -226,7 +226,7 @@ pub(super) fn row_frame(
 
 /// The slot at the trailing edge of a row of a list that has a check: the check in the accent
 /// on the chosen row, empty on the others, so that the values line up.
-fn check_slot(palette: &Palette, checked: bool) -> Div {
+pub(super) fn check_slot(palette: &Palette, checked: bool) -> Div {
     let slot = div().flex_none().size(px(menu::CHECK_SIZE));
     if checked {
         slot.child(icon(Icon::Check, menu::CHECK_SIZE, palette.accent))
