@@ -40,6 +40,10 @@ impl Core {
     pub fn setting(&self, key: &str) -> Result<Value> {
         read(&self.store, key)
     }
+    pub(crate) fn setting_get(&self, params: &Value) -> Result<Value> {
+        let key = errors::param_str(params, "key")?;
+        Ok(json!({"key":params["key"],"value":self.setting(key)?}))
+    }
     pub fn setting_set(&mut self, connection: &str, params: &Value) -> Result<Value> {
         let key = errors::param_str(params, "key")?;
         let value = &params["value"];
