@@ -9,9 +9,9 @@ struct ThemePreferencesPanel: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x16) {
       VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
         Text("Appearance")
-          .font(MacTheme.chrome(18, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
         Text("Choose one neomorphic theme for every Soyeht window and pane.")
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
       }
       ScrollView {
@@ -29,7 +29,7 @@ struct ThemePreferencesPanel: View {
         .padding(MacTheme.Space.x4)
       }
       Text("Your choice applies immediately and is remembered on this device.")
-        .font(MacTheme.chrome(MacTheme.TypeScale.small))
+        .font(MacTheme.ui(MacTheme.TypeScale.small))
         .foregroundStyle(MacTheme.muted)
     }
     .padding(.vertical, MacTheme.Space.x16)
@@ -49,7 +49,7 @@ private struct ThemePreferenceCard: View {
       HStack(spacing: MacTheme.Space.x12) {
         ThemePreviewSwatch(theme: theme)
         Text(theme.displayName)
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: selected ? .bold : .semibold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: selected ? .semibold : .medium))
           .foregroundStyle(MacTheme.ink)
           .lineLimit(1)
         Spacer(minLength: 0)
