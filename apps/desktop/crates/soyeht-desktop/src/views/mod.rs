@@ -91,6 +91,12 @@ use soyeht_client::Connection;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.stage.settle_zoom(
+            self.arrangement_editable(),
+            self.state
+                .selected_workspace()
+                .map(|workspace| workspace.workspace_id.as_str()),
+        );
         self.hold_trust_keys(window, cx);
         self.apply_focus_request(window, cx);
         self.settle_preedit(window, cx);
