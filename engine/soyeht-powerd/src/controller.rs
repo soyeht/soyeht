@@ -403,11 +403,15 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_clears_what_the_helper_set() {
+    fn shutdown_clears_what_the_helper_set_and_a_late_hold_cannot_set_it_again() {
         let world = Arc::default();
         let mut controller = controller(&world);
         controller.hold(1, 20, mains());
         controller.shutdown();
+        assert_eq!(state(&world), (false, false));
+        assert_eq!(controller.hold(1, 20, mains()), Reply::Error);
+        assert_eq!(controller.hold(2, 20, mains()), Reply::Error);
+        controller.tick(mains());
         assert_eq!(state(&world), (false, false));
     }
 
@@ -435,19 +439,6 @@ mod tests {
             (false, false),
             "no marker for a flag that was never set"
         );
-    }
-
-    #[test]
-    fn a_hold_that_arrives_after_shutdown_leaves_the_flag_off() {
-        let world = Arc::default();
-        let mut controller = controller(&world);
-        controller.hold(1, 20, mains());
-        controller.shutdown();
-        assert_eq!(state(&world), (false, false));
-        assert_eq!(controller.hold(1, 20, mains()), Reply::Error);
-        assert_eq!(controller.hold(2, 20, mains()), Reply::Error);
-        controller.tick(mains());
-        assert_eq!(state(&world), (false, false));
     }
 
     #[test]
