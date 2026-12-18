@@ -125,8 +125,7 @@ fn popover(
         .child(header)
         .child(menus::note(palette, text::HELP))
         .children(status_line(view, palette))
-        .child(menus::heading(palette, text::BATTERY_FLOOR_TITLE))
-        .children(floor_rows(palette, view, reachable, Place::Popover, cx))
+        .children(floor_choices(palette, view, reachable, Place::Popover, cx))
         .children(notes(view, palette))
 }
 
@@ -145,18 +144,13 @@ pub(super) fn setup_section(
     section(palette, text::TITLE, text::HELP)
         .child(toggle)
         .children(status_line(&view, palette))
-        .child(
-            column()
-                .gap(px(space::X2))
-                .child(menus::heading(palette, text::BATTERY_FLOOR_TITLE))
-                .children(floor_rows(
-                    palette,
-                    &view,
-                    reachable,
-                    Place::Preferences,
-                    cx,
-                )),
-        )
+        .child(column().gap(px(space::X2)).children(floor_choices(
+            palette,
+            &view,
+            reachable,
+            Place::Preferences,
+            cx,
+        )))
         .children(notes(&view, palette))
 }
 
@@ -193,8 +187,8 @@ fn power_switch(
         .into_any_element()
 }
 
-/// One row for each choice of the floor, the chosen one checked.
-fn floor_rows(
+/// The heading of the floor and one row for each choice, the chosen one checked.
+fn floor_choices(
     palette: &'static Palette,
     view: &View,
     reachable: bool,
@@ -216,7 +210,8 @@ fn floor_rows(
             }
         })
     });
-    rows.collect()
+    let heading = menus::heading(palette, text::BATTERY_FLOOR_TITLE).into_any_element();
+    std::iter::once(heading).chain(rows).collect()
 }
 
 /// Why the lock is let go, or that it failed or cannot be held.
