@@ -15,6 +15,11 @@ import os
 /// that was answered badly is sent again and [`finish`](MoveCarrier.finish) can take up a move from
 /// what the two engines say, whoever started it.
 ///
+/// **Cancelling.** A call is cancelled through its [`MoveControl`], the person's hand on it, and
+/// never by cancelling the `Task` that runs it: a cancelled task would cut the waits that undo what
+/// the call began (`move.cancel` after a person's cancel) short, and the engines would be left
+/// holding the move.
+///
 /// **Lifecycle.** One carrier serves one move, for as long as the sheet or the banner of that move
 /// is open: what it learned of the engines (when the target last failed to answer, which the wait
 /// before a forced release counts from) and that the person is forcing the source's release (which
@@ -141,9 +146,9 @@ public final class MoveCarrier: Sendable {
 
   /// The refusal an engine's error is, when it is one.
   func refusal(of end: MoveEnd, _ failure: MoveMachineFailure) -> MoveOutcome? {
-    guard case .remote(let remote) = failure, let reason = remote.data.moveReason,
-      !reason.isUnknown
-    else { return nil }
+    guard case .remote(let remote) = failure, let reason = remote.data.moveReason else {
+      return nil
+    }
     return moveRefused(remote.data.side ?? end.side, reason)
   }
 }

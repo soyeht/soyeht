@@ -233,7 +233,8 @@ extension MoveCall {
     let after = UInt64(ClientPolicy.moveForceReleaseAfterMs)
     let waited =
       gone
-      || (carrier.lastFailure(.target).map { time.nowMs() &- $0 >= after } ?? false)
+      || (carrier.lastFailure(.target).map { moveElapsed(since: $0, now: time.nowMs()) >= after }
+        ?? false)
     if !waited { return .paused(.tooSoon) }
     carrier.setForcing(moveId)
     let (method, params) = moveCancelRequest(moveId, .source, .force)
@@ -280,3 +281,6 @@ extension MoveCall {
       MoveRun(moveId: moveId, nonce: time.newId(), choice: choice), infos[0], infos[1])
   }
 }
+
+/// Milliseconds from `since` to `now` on the carrier's clock; a clock that read earlier counts none.
+func moveElapsed(since: UInt64, now: UInt64) -> UInt64 { now > since ? now - since : 0 }

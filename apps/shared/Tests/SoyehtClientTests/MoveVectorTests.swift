@@ -18,7 +18,14 @@ private func describe(_ outcome: MoveOutcome) -> JsonValue {
   case .refused(let refused):
     return json("{\"kind\": \"refused\"}")
       .with("side", .string(refused.side.rawValue))
-      .with("reasons", .array(refused.findings.map { .string($0.reason.rawValue) }))
+      .with(
+        "reasons",
+        .array(
+          refused.findings.map { finding in
+            // A reason this build does not know is the one word `unknown`, in both carriers.
+            if case .unknown = finding.reason { return .string("unknown") }
+            return .string(finding.reason.rawValue)
+          }))
   case .stopped(let cause, let tryAgain):
     let name: String
     switch cause {
@@ -68,7 +75,7 @@ func moveCarrier(_ rig: MoveRig, report: @escaping @Sendable (MoveReport) -> Voi
 }
 
 /// Runs one action of a case and says how it ended.
-private func act(_ carrier: MoveCarrier, _ rig: MoveRig, _ scenario: JsonValue, _ action: String)
+func act(_ carrier: MoveCarrier, _ rig: MoveRig, _ scenario: JsonValue, _ action: String)
   async -> JsonValue
 {
   if action.hasPrefix("wait:"), let millis = UInt64(action.dropFirst(5)) {
@@ -147,7 +154,6 @@ struct MoveVectorTests {
       }
       let (calls, parts) = callsAndParts(rig)
       #expect(calls == strings(testCase["calls"]), "\(name): calls")
-      if calls != strings(testCase["calls"]) { print("DEBUGCALLS", name, calls) }
       var expectedParts: [String: [String]] = [:]
       for (part, steps) in testCase["parts"].object ?? [:] { expectedParts[part] = strings(steps) }
       if testCase["onlyTheseParts"].bool == true {

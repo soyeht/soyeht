@@ -383,8 +383,8 @@ final class MoveEngine: MoveMachine {
 
   func call(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
     let label = label(method, params)
-    let after = try enter(label, params)
     if let gate = world.holds.withLock({ $0.removeValue(forKey: label) }) { await gate.hold() }
+    let after = try enter(label, params)
     let answer = try keyed(params) { try dispatch(method, params) }
     if after == "lose-answer" { throw MoveMachineFailure.lost }
     return answer

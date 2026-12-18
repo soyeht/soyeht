@@ -127,7 +127,10 @@ extension MoveCall {
     let told: (done: UInt64, total: UInt64)? = work.state.withLock { state in
       state.done += bytes
       let due =
-        state.reported.map { now &- $0 >= UInt64(ClientPolicy.moveProgressMs) } ?? true
+        state.reported.map {
+          moveElapsed(since: $0, now: now) >= UInt64(ClientPolicy.moveProgressMs)
+        }
+        ?? true
       guard due || state.done >= work.total else { return nil }
       state.reported = now
       return (state.done, work.total)

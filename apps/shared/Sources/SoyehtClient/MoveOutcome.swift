@@ -120,16 +120,9 @@ public struct MoveChecked: Sendable {
 
 /// What a source says of itself that its facts do not: the refusal of the contract a failure is.
 func moveRefusal(of text: String?) -> MoveRefusal? {
-  guard let text, let reason = MoveRefusal(rawValue: text), !reason.isUnknown else { return nil }
-  return reason
-}
-
-extension MoveRefusal {
-  /// A refusal this build does not know.
-  var isUnknown: Bool {
-    if case .unknown = self { return true }
-    return false
-  }
+  guard let text else { return nil }
+  // A reason this build has never heard of is `.unknown`, shown with the general words.
+  return MoveRefusal(rawValue: text)
 }
 
 /// What the carrier learns of one end of a move at a moment, whether an event told it or
