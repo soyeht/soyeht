@@ -59,6 +59,7 @@ struct KeepAwakePanel: View {
       notes(shown)
       floor(shown)
     }
+    .foregroundStyle(MacTheme.ink)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -74,45 +75,82 @@ struct KeepAwakePanel: View {
     }
     if let approval = shown.approval {
       VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-        note(approval.text, tone: shown.tone, identifier: "keep-awake-approval-text")
+        note(approval.text, tone: .quiet, identifier: "keep-awake-approval-text")
         Button(approval.buttonTitle) { client.power.requestHelperApproval() }
-          .buttonStyle(.paneSecondary)
+          .buttonStyle(.panePrimary)
           .accessibilityIdentifier("keep-awake-approve")
       }
     }
   }
 
+  /// A line under the switch. A warning is read in `ink` behind a dot of the warning role: the
+  /// role alone is too faint to read on every palette.
   private func note(_ text: String, tone: KeepAwakePresentation.Tone, identifier: String)
     -> some View
   {
-    Text(text)
-      .font(MacTheme.chrome(MacTheme.TypeScale.control))
-      .foregroundStyle(tone == .warning ? MacTheme.warning : MacTheme.secondary)
-      .fixedSize(horizontal: false, vertical: true)
-      .accessibilityIdentifier(identifier)
+    HStack(alignment: .firstTextBaseline, spacing: MacTheme.Space.x8) {
+      if tone == .warning {
+        Circle().fill(MacTheme.warning).frame(width: MacTheme.Space.x8, height: MacTheme.Space.x8)
+      }
+      Text(text)
+        .font(
+          MacTheme.chrome(
+            MacTheme.TypeScale.control, weight: tone == .warning ? .semibold : .regular)
+        )
+        .foregroundStyle(tone == .warning ? MacTheme.ink : MacTheme.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier(identifier)
   }
 
+  /// The select of design C: a label above a 32 high field on `canvas` with a hairline; its menu
+  /// is the system's, with a check on the chosen floor.
   private func floor(_ shown: KeepAwakePresentation) -> some View {
-    HStack(spacing: MacTheme.Space.x8) {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x6) {
       Text(shown.floorTitle)
         .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
         .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: MacTheme.Space.x8)
-      Picker(
-        shown.floorTitle,
-        selection: Binding(
-          get: { client.power.batteryFloorPercent },
-          set: { percent in Task { await client.power.setBatteryFloor(percent, through: client) } })
-      ) {
+      Menu {
         ForEach(shown.floorChoices, id: \.percent) { choice in
-          Text(choice.title).tag(choice.percent)
+          Button {
+            Task { await client.power.setBatteryFloor(choice.percent, through: client) }
+          } label: {
+            if choice.isSelected {
+              Label(choice.title, systemImage: "checkmark")
+            } else {
+              Text(choice.title)
+            }
+          }
         }
+      } label: {
+        HStack(spacing: MacTheme.Space.x8) {
+          Text(shown.floorChoices.first(where: \.isSelected)?.title ?? "")
+            .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+          Spacer(minLength: MacTheme.Space.x8)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.system(size: DesignTokens.Glyph.chevron, weight: .semibold))
+            .foregroundStyle(MacTheme.muted)
+        }
+        .padding(.horizontal, MacTheme.Space.x10)
+        .frame(maxWidth: .infinity)
+        .frame(height: DesignTokens.Control.height)
+        .background(
+          MacTheme.canvas, in: RoundedRectangle(cornerRadius: DesignTokens.Control.radius)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: DesignTokens.Control.radius)
+            .stroke(MacTheme.well, lineWidth: MacTheme.Space.x1)
+        )
+        .contentShape(Rectangle())
       }
-      .labelsHidden()
-      .pickerStyle(.menu)
-      .fixedSize()
+      .menuStyle(.button)
+      .menuIndicator(.hidden)
+      .buttonStyle(.plain)
       .disabled(!shown.canChooseFloor)
+      .opacity(shown.canChooseFloor ? 1 : DesignTokens.PaneInterior.disabledOpacity)
+      .accessibilityLabel(shown.floorTitle)
       .accessibilityIdentifier("keep-awake-floor")
     }
   }
