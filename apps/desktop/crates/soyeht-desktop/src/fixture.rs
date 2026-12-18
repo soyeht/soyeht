@@ -65,8 +65,7 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
         _ => Vec::new(),
     };
     let snapshot = Snapshot {
-        workspaces: serde_json::from_value(Value::Array(list("workspaces")))
-            .map_err(describe("workspaces"))?,
+        workspaces: typed(list("workspaces"), "workspaces")?,
         panes: serde_json::from_value(Value::Array(list("panes"))).map_err(describe("panes"))?,
         focus: match section("focus") {
             Value::Null => None,
@@ -77,11 +76,9 @@ pub fn events(fixture: &Value) -> Result<Vec<Event>, String> {
         tasks: list("tasks"),
         attention: list("attention"),
         files: serde_json::from_value(Value::Array(list("files"))).map_err(describe("files"))?,
-        writing: serde_json::from_value(Value::Array(list("writing")))
-            .map_err(describe("writing"))?,
+        writing: typed(list("writing"), "writing")?,
         trust: serde_json::from_value(Value::Array(list("trust"))).map_err(describe("trust"))?,
-        devices: serde_json::from_value(Value::Array(list("devices")))
-            .map_err(describe("devices"))?,
+        devices: typed(list("devices"), "devices")?,
         moves: serde_json::from_value(Value::Array(list("moves"))).map_err(describe("moves"))?,
         capabilities: list("capabilities"),
         cursor: 1,
@@ -281,6 +278,11 @@ pub fn drafts(fixture: &Value) -> Vec<(String, String)> {
         .iter()
         .filter_map(|(pane_id, text)| Some((pane_id.clone(), text.as_str()?.to_owned())))
         .collect()
+}
+
+/// The items of a section of the fixture, as the wire's type of that section.
+fn typed<T: serde::de::DeserializeOwned>(items: Vec<Value>, section: &str) -> Result<T, String> {
+    serde_json::from_value(Value::Array(items)).map_err(describe(section))
 }
 
 fn describe(section: &str) -> impl Fn(serde_json::Error) -> String + '_ {
