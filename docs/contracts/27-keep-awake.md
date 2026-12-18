@@ -115,7 +115,7 @@ what the three places show, so they never disagree:
   the accent while `held`, in the warning colour while `paused`, and in the secondary ink
   otherwise. It is out of reach until the engine has answered, and its tooltip says why while
   `paused`;
-- its popover (`layout.keepAwakePopoverWidth` wide): the switch, `keepAwakeHelp`, the line of
+- its popover (`desktop.keepAwakePopoverWidth` wide until the Mac draws it too): the switch, `keepAwakeHelp`, the line of
   `paused`, `failed` or `unsupported`, the choices of the floor with the chosen one checked, and the
   notes of the lid and of the battery;
 - the same switch and the same choices in the Setup panel of Preferences.

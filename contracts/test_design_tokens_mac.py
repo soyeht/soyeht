@@ -40,9 +40,6 @@ ADDED_AFTER_GENERATION = {
     ("layout", "needsYouPickerWidth"),
     ("layout", "needsYouRowHeight"),
     ("layout", "needsYouListMaximumHeight"),
-    # The popover of the keep-awake switch (contract 27), which the Mac and the Windows and Linux
-    # app draw.
-    ("layout", "keepAwakePopoverWidth"),
     ("paneLayout", "terminalFontSizeMinimum"),
     ("paneLayout", "terminalFontSizeMaximum"),
     ("paneLayout", "terminalFontSizeStep"),

@@ -128,6 +128,7 @@ fn audit(size: (f32, f32)) -> Vec<String> {
 /// one per process, and tests that run side by side abort it.
 #[test]
 fn no_view_collides_at_any_size() {
+    the_keep_awake_views_are_in_the_frames_the_audit_reads();
     let mut report = Vec::new();
     for size in SIZES {
         report.extend(
@@ -159,7 +160,7 @@ fn painted(frame: &Frame) -> Vec<String> {
 }
 
 /// The audit must see the popover and the panel: a scene that drew nothing of them would pass.
-#[test]
+/// It runs inside the audit's test, since two headless windows at once abort the process.
 fn the_keep_awake_views_are_in_the_frames_the_audit_reads() {
     let said = |name: &str| {
         let scene = scenes::all()

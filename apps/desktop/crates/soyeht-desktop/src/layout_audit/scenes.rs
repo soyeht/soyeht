@@ -173,6 +173,35 @@ fn failed(wb: &mut Workbench, _: &Path, _: &mut Context<Workbench>) {
     );
 }
 
+/// The keep-awake button, popover and Setup block in each state the engine can say.
+fn power_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    for (name, prepare) in [
+        ("held, with the notes", held_with_notes as Prepare),
+        ("paused at the floor", paused_at_the_floor),
+        ("refused by the system", failed),
+    ] {
+        scenes.push(
+            Scene::new(format!("the keep-awake popover {name}"), false, "ws-ci")
+                .opened("keep-awake")
+                .prepared(prepare),
+        );
+        scenes.push(
+            Scene::new(
+                format!("the keep-awake panel of setup {name}"),
+                false,
+                "ws-ci",
+            )
+            .opened("settings:setup")
+            .prepared(prepare),
+        );
+        scenes.push(
+            Scene::new(format!("the keep-awake button {name}"), false, "ws-mix").prepared(prepare),
+        );
+    }
+    scenes
+}
+
 /// The views of the audit.
 pub(super) fn all() -> Vec<Scene> {
     let mut scenes = Vec::new();
@@ -238,29 +267,7 @@ pub(super) fn all() -> Vec<Scene> {
             crate::avatar_settings_ui::open(wb, "ws-ci", cx)
         }),
     );
-    for (name, prepare) in [
-        ("held, with the notes", held_with_notes as Prepare),
-        ("paused at the floor", paused_at_the_floor),
-        ("refused by the system", failed),
-    ] {
-        scenes.push(
-            Scene::new(format!("the keep-awake popover {name}"), false, "ws-ci")
-                .opened("keep-awake")
-                .prepared(prepare),
-        );
-        scenes.push(
-            Scene::new(
-                format!("the keep-awake panel of setup {name}"),
-                false,
-                "ws-ci",
-            )
-            .opened("settings:setup")
-            .prepared(prepare),
-        );
-        scenes.push(
-            Scene::new(format!("the keep-awake button {name}"), false, "ws-mix").prepared(prepare),
-        );
-    }
+    scenes.extend(power_scenes());
     scenes.push(Scene::new("trust this folder", false, "ws-ci").untrusted());
     scenes.push(
         Scene::new("pairing", false, "ws-ci").prepared(|wb, _, cx| crate::pairing_ui::open(wb, cx)),

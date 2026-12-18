@@ -115,7 +115,7 @@ impl Workbench {
             )
             .child(self.power_switch(view, Place::Popover, palette, cx));
         column()
-            .w(px(layout::KEEP_AWAKE_POPOVER_WIDTH - 2.0 * menu::PADDING))
+            .w(px(desktop::KEEP_AWAKE_POPOVER_WIDTH - 2.0 * menu::PADDING))
             .gap(px(space::X4))
             .child(header)
             .child(menus::note(palette, text::HELP))

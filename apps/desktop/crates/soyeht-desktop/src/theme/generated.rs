@@ -458,7 +458,6 @@ pub mod layout {
     pub const TASK_SHEET_WIDTH: f32 = 460.0;
     pub const TASK_SHEET_HEIGHT: f32 = 826.0;
     pub const ATTENTION_POPOVER_WIDTH: f32 = 340.0;
-    pub const KEEP_AWAKE_POPOVER_WIDTH: f32 = 340.0;
     pub const NEEDS_YOU_PICKER_WIDTH: f32 = 560.0;
     pub const NEEDS_YOU_ROW_HEIGHT: f32 = 48.0;
     pub const NEEDS_YOU_LIST_MAXIMUM_HEIGHT: f32 = 336.0;
@@ -679,6 +678,7 @@ pub mod desktop {
     pub const DROP_ZONE_OPACITY: f32 = 0.24;
     pub const DRAG_GHOST_OPACITY: f32 = 0.92;
     pub const LOOP_PANEL_CONTENT_WIDTH: f32 = 372.0;
+    pub const KEEP_AWAKE_POPOVER_WIDTH: f32 = 340.0;
     pub const LOOP_PANEL_TITLE_SIZE: f32 = 14.0;
     pub const LOOP_TOGGLE_WIDTH: f32 = 40.0;
     pub const LOOP_TOGGLE_HEIGHT: f32 = 22.0;
