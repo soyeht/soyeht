@@ -131,18 +131,45 @@ struct AgentConfigMenuChip: View {
   let select: (String) -> Void
 
   var body: some View {
-    Menu {
-      AgentConfigMenuItems(menu: menu, select: select)
-    } label: {
-      AgentComposerChip(title: menu.label, emphasized: false, style: style) {
-        if menu.pending != nil { ProgressView().controlSize(.mini) }
+    chip
+      .disabled(!enabled || menu.pending != nil)
+      .accessibilityLabel(accessibilityName)
+      .accessibilityValue(menu.label)
+  }
+
+  private var label: some View {
+    AgentComposerChip(title: menu.label, emphasized: false, style: style) {
+      if menu.pending != nil { ProgressView().controlSize(.mini) }
+    }
+  }
+
+  #if os(macOS)
+    /// The choices in a floating menu: a second line from the agent's description, the current one
+    /// checked and not filled (ADR 0191).
+    private var chip: some View {
+      FloatingMenuPopover {
+        label
+      } choices: { dismiss in
+        menu.choices.map { choice in
+          FloatingMenuChoice(
+            choice.name, detail: choice.detail, selected: choice.id == menu.current
+          ) {
+            if choice.id != menu.current { select(choice.id) }
+            dismiss()
+          }
+        }
       }
     }
-    .composerMenuStyle()
-    .disabled(!enabled || menu.pending != nil)
-    .accessibilityLabel(accessibilityName)
-    .accessibilityValue(menu.label)
-  }
+  #else
+    private var chip: some View {
+      Menu {
+        AgentConfigMenuItems(menu: menu, select: select)
+      } label: {
+        label
+      }
+      .composerMenuStyle()
+    }
+  #endif
 }
 
 /// The items of a model or effort menu: one title per choice, a check on the current one,

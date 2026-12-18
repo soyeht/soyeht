@@ -1,3 +1,5 @@
+import SoyehtTheme
+
 public enum MacSheetKind: String, CaseIterable, Equatable, Sendable {
   case pairing
   case writingCreate
@@ -95,7 +97,8 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
     case .addMachine: (460, nil)
     case .harnessEditor: (560, nil)
     case .avatarSettings: (560, 720)
-    case .preferences: (1080, 700)
+    case .preferences:
+      (Double(DesignTokens.Preferences.width), Double(DesignTokens.Preferences.height))
     }
   }
 
