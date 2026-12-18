@@ -2,11 +2,11 @@
 //! the battery. Changing the plan in use is a thing an ordinary user may do: it needs no
 //! elevation.
 
-use super::super::lid::{self, Guid, Plan, Side};
+use super::super::lid::{self, Guid, Plan, Reading, Side};
 use std::ptr;
 use windows_sys::{
     Win32::{
-        Foundation::{ERROR_SUCCESS, LocalFree},
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, LocalFree},
         System::Power::{
             PowerGetActiveScheme, PowerReadACValueIndex, PowerReadDCValueIndex,
             PowerSetActiveScheme, PowerWriteACValueIndex, PowerWriteDCValueIndex,
@@ -69,8 +69,10 @@ impl Plan for System {
         Some(lid::format_guid(parts))
     }
 
-    fn read(&mut self, scheme: &str, side: Side) -> Option<u32> {
-        let scheme = guid(lid::parse_guid(scheme)?);
+    fn read(&mut self, scheme: &str, side: Side) -> Reading {
+        let Some(scheme) = lid::parse_guid(scheme).map(guid) else {
+            return Reading::NotFound;
+        };
         let mut value = 0u32;
         // SAFETY: the GUIDs are live for the call and `value` is a place for one `u32`.
         let status = unsafe {
@@ -83,7 +85,11 @@ impl Plan for System {
                 }
             }
         };
-        (status == ERROR_SUCCESS).then_some(value)
+        match status {
+            ERROR_SUCCESS => Reading::Value(value),
+            ERROR_FILE_NOT_FOUND => Reading::NotFound,
+            _ => Reading::Failed,
+        }
     }
 
     fn write(&mut self, scheme: &str, side: Side, value: u32) -> bool {
@@ -112,5 +118,20 @@ impl Plan for System {
                 &[("status", &status.to_string())],
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plan that is not there reads as not found, which is what lets a record of a deleted plan
+    /// be settled.
+    #[test]
+    fn a_plan_that_does_not_exist_reads_as_not_found() {
+        let gone = "{00000000-1111-2222-3333-444444444444}";
+        assert_eq!(System.read(gone, Side::Ac), Reading::NotFound);
+        assert_eq!(System.read(gone, Side::Dc), Reading::NotFound);
+        assert_eq!(System.read("not a guid", Side::Ac), Reading::NotFound);
     }
 }

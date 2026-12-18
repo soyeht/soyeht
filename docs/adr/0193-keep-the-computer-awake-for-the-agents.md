@@ -70,6 +70,9 @@ enough on those two.
   process, which runs no destructor, so the service seam puts the settings back itself once the
   engine is gone, when it stops the engine and when it removes the task (`Commands::put_power_back`,
   which calls `power::recover`), and a graceful engine end lets go of the lock before it exits.
+  A plan that was deleted meanwhile has nothing to put back and settles the record. The service
+  takes the engine's singleton lock while it puts the settings back, so that a window that starts
+  the engine again waits for it.
   Two things are not covered: a plan the person switches to during the hold keeps its own lid
   action, and a person who sets "do nothing" on a covered side during the hold gets the old value
   back at the end, since the plan cannot say who wrote it.

@@ -15,14 +15,23 @@ struct System {
     source: Option<Source>,
     refuse: Option<power::Error>,
     asked: Vec<bool>,
+    /// How long letting go takes.
+    slow_release: Option<std::time::Duration>,
 }
 
 struct Port(Arc<Mutex<System>>);
 
 impl AwakePort for Port {
     fn apply(&mut self, hold: bool) -> std::result::Result<Applied, power::Error> {
+        let slow = {
+            let mut system = self.0.lock().unwrap();
+            system.asked.push(hold);
+            system.slow_release.filter(|_| !hold)
+        };
+        if let Some(wait) = slow {
+            std::thread::sleep(wait);
+        }
         let mut system = self.0.lock().unwrap();
-        system.asked.push(hold);
         if hold && let Some(error) = system.refuse {
             return Err(error);
         }
@@ -457,31 +466,68 @@ fn two_requests_that_finish_in_the_other_order_leave_the_lock_as_the_newest_want
 }
 
 #[test]
-fn a_request_answered_late_does_not_leave_the_lock_held() {
-    // The request is answered with an error before its work reaches the port.
+fn a_request_answered_late_still_has_its_setting_and_the_watch_brings_the_lock_to_it() {
+    // The answer comes before the work reaches the port.
     let mut rig = Rig::new();
     let late = rig.begin(true);
     assert!(
-        (late.expire)(&mut rig.core).is_err(),
-        "the person is told it took too long"
+        rig.setting(),
+        "the setting is stored when the request arrives"
+    );
+    assert!(
+        (late.expire)(&mut rig.core).is_ok(),
+        "the request did what it asked"
     );
     let apply = (late.work)();
     assert!(apply(&mut rig.core).is_err(), "it was answered already");
-    assert!(!rig.held());
-    assert!(!rig.setting());
+    assert!(!rig.held(), "the late work did not reach the system");
     assert!(rig.system.lock().unwrap().asked.is_empty());
+    rig.watch_once();
+    assert!(rig.held());
+    assert_eq!(rig.status().state, PowerState::Held);
+
+    // Letting go that is late: the lock stays until the watch looks, and then it is let go.
+    let late = rig.begin(false);
+    assert!((late.expire)(&mut rig.core).is_ok());
+    assert!(!rig.setting());
+    assert!(rig.held(), "nothing has looked yet");
+    let apply = (late.work)();
+    assert!(apply(&mut rig.core).is_err());
+    rig.watch_once();
+    assert!(!rig.held());
+    assert_eq!(rig.status().state, PowerState::Off);
 
     // The work was already holding the lock when the answer came.
     let late = rig.begin(true);
     let apply = (late.work)();
     assert!(rig.held());
-    assert!((late.expire)(&mut rig.core).is_err());
+    assert!((late.expire)(&mut rig.core).is_ok());
     assert!(apply(&mut rig.core).is_err());
-    assert!(!rig.setting());
-    assert!(rig.held(), "nothing has looked yet");
     rig.watch_once();
-    assert!(!rig.held(), "the watch lets go of what no setting asks for");
-    assert_eq!(rig.status().state, PowerState::Off);
+    assert_eq!(rig.status().state, PowerState::Held);
+}
+
+#[test]
+fn a_pass_of_the_watch_between_a_request_and_its_turn_does_not_undo_the_request() {
+    for wish in [false, true] {
+        let mut rig = Rig::new();
+        rig.set(setting::POWER_KEEP_AWAKE, json!(!wish)).unwrap();
+        let request = rig.begin(wish);
+        // The watch plans and runs its pass after the request has its number and before the
+        // request's work has its turn on the port.
+        let (turn, planned, floor, _) = plan(&rig.core).unwrap();
+        assert_eq!(planned, wish, "the watch reads the wish the request stored");
+        let found = pass(&turn, planned, floor).unwrap().unwrap();
+        let apply = (request.work)();
+        apply(&mut rig.core).unwrap();
+        // The request's own pass was overtaken, so it woke the watch, and the pass the watch
+        // made is no longer the newest: the next round of the watch records what is so.
+        assert_eq!(record(&mut rig.core, &found).unwrap(), Recorded::Dropped);
+        rig.watch_once();
+        assert_eq!(rig.setting(), wish);
+        assert_eq!(rig.held(), wish);
+        assert_eq!(rig.status().keep_awake, wish);
+    }
 }
 
 #[test]
@@ -514,10 +560,7 @@ fn a_failure_that_repeats_is_logged_once_and_again_when_its_kind_changes() {
     let mut failures = Streak::once();
     let mut logged = |system_refuses: Option<power::Error>| {
         system.lock().unwrap().refuse = system_refuses;
-        runtime
-            .block_on(reconcile(&shared, &mut failures))
-            .unwrap()
-            .1
+        runtime.block_on(round(&shared, &mut failures)).to_log
     };
     let first = logged(Some(power::Error::Refused));
     assert!(first.is_some(), "the first failure is logged");
@@ -534,6 +577,13 @@ fn a_failure_that_repeats_is_logged_once_and_again_when_its_kind_changes() {
     );
 }
 
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
 #[test]
 fn the_lock_is_let_go_when_the_engine_ends_and_nothing_holds_it_again_after() {
     let mut rig = Rig::new();
@@ -543,15 +593,82 @@ fn the_lock_is_let_go_when_the_engine_ends_and_nothing_holds_it_again_after() {
     let (turn, wish, floor, _) = plan(&rig.core).unwrap();
     let system = Arc::clone(&rig.system);
     let shared: Shared = Arc::new(Mutex::new(rig.core));
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = runtime();
     runtime.block_on(release(&shared));
     assert!(!system.lock().unwrap().held);
     assert!(
         pass(&turn, wish, floor).unwrap().is_none(),
         "the pass in flight was overtaken"
     );
+
+    // The watch is detached: its next round, which still reads the setting as on, holds nothing
+    // and says it is the last.
+    let mut failures = Streak::once();
+    let last = runtime.block_on(round(&shared, &mut failures));
+    assert!(last.closed);
+    // A request that arrives after is no use to the lock either.
+    let asked = system.lock().unwrap().asked.clone();
+    assert_eq!(asked.iter().filter(|hold| **hold).count(), 1, "{asked:?}");
     assert!(!system.lock().unwrap().held);
+}
+
+#[test]
+fn the_end_of_the_engine_does_not_wait_for_a_system_that_is_slow_to_let_go() {
+    let mut rig = Rig::new();
+    rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
+    rig.system.lock().unwrap().slow_release = Some(std::time::Duration::from_millis(600));
+    let shared: Shared = Arc::new(Mutex::new(rig.core));
+    let runtime = runtime();
+    let started = std::time::Instant::now();
+    runtime.block_on(release_within(
+        &shared,
+        std::time::Duration::from_millis(50),
+    ));
+    // Measured before the runtime is dropped: dropping it waits for the blocked thread.
+    assert!(started.elapsed() < std::time::Duration::from_millis(400));
+}
+
+#[test]
+fn a_store_that_cannot_be_read_does_not_end_the_watch_and_is_logged_once() {
+    let mut rig = Rig::new();
+    rig.set(setting::POWER_KEEP_AWAKE, json!(true)).unwrap();
+    // A floor that is not a number, as a damaged store could give.
+    let connection = rig.connection.clone();
+    rig.core
+        .store_setting(
+            &connection,
+            &json!({"idempotencyKey": Uuid::new_v4().to_string()}),
+            setting::POWER_BATTERY_FLOOR_PERCENT,
+            &json!("not a number"),
+        )
+        .unwrap();
+    let system = Arc::clone(&rig.system);
+    let shared: Shared = Arc::new(Mutex::new(rig.core));
+    let runtime = runtime();
+    let mut failures = Streak::once();
+    let first = runtime.block_on(round(&shared, &mut failures));
+    assert!(first.to_log.is_some(), "the first failure is logged");
+    assert!(!first.closed, "and the watch goes on");
+    for _ in 0..2 {
+        assert_eq!(runtime.block_on(round(&shared, &mut failures)).to_log, None);
+    }
+    // The store answers again: the lock is looked after as before.
+    let connection = {
+        let core = shared.lock().unwrap();
+        core.clients.keys().next().cloned().unwrap()
+    };
+    shared
+        .lock()
+        .unwrap()
+        .store_setting(
+            &connection,
+            &json!({"idempotencyKey": Uuid::new_v4().to_string()}),
+            setting::POWER_BATTERY_FLOOR_PERCENT,
+            &json!(20),
+        )
+        .unwrap();
+    system.lock().unwrap().held = false;
+    let healed = runtime.block_on(round(&shared, &mut failures));
+    assert_eq!(healed.to_log, None);
+    assert!(system.lock().unwrap().held);
 }

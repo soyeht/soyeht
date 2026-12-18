@@ -217,9 +217,23 @@ fn stop_puts_the_power_settings_back_once_the_engine_is_gone() {
         &task_scheduler("running"),
         &BOTH,
     );
+    // The engine has run here: its lock file is there, and free.
+    drop(soyeht_platform::fs::lock_singleton(&layout.data, Component::Engine.lock()).unwrap());
     let recorder = task_scheduler("running");
     Manager::new(&layout, &recorder).stop(&BOTH).unwrap();
-    assert_eq!(*recorder.power_put_back.borrow(), [layout.data.clone()]);
+    assert_eq!(
+        *recorder.power_put_back.borrow(),
+        std::slice::from_ref(&layout.data)
+    );
+    assert_eq!(
+        *recorder.power_locked.borrow(),
+        [true],
+        "the engine's lock is held while the settings are put back"
+    );
+    assert!(
+        !soyeht_platform::fs::singleton_held(&layout.data, Component::Engine.lock()).unwrap(),
+        "and let go after"
+    );
 
     // The supervisor alone has nothing to put back.
     let recorder = task_scheduler("running");

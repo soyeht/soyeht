@@ -195,11 +195,14 @@ mod tests {
     /// that no other test changes the plan at the same time.
     #[test]
     fn a_hold_covers_the_lid_of_the_real_plan_and_puts_it_back() {
-        use super::super::lid::{DO_NOTHING, Plan, Side};
+        use super::super::lid::{DO_NOTHING, Plan, Reading, Side};
         let mut plan = plan::System;
         let sides = |plan: &mut plan::System| {
             let scheme = plan.active()?;
-            Some((plan.read(&scheme, Side::Ac)?, plan.read(&scheme, Side::Dc)?))
+            match (plan.read(&scheme, Side::Ac), plan.read(&scheme, Side::Dc)) {
+                (Reading::Value(ac), Reading::Value(dc)) => Some((ac, dc)),
+                _ => None,
+            }
         };
         let before = sides(&mut plan);
         // A panic below leaves the plan as it was found.

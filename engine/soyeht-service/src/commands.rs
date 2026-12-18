@@ -98,6 +98,8 @@ pub(crate) mod fake {
         pub(crate) terminated: RefCell<Vec<u32>>,
         /// The data directories the power settings were put back for, in order.
         pub(crate) power_put_back: RefCell<Vec<std::path::PathBuf>>,
+        /// For each of those, whether the engine's singleton lock was held meanwhile.
+        pub(crate) power_locked: RefCell<Vec<bool>>,
         /// What a program that is asked to end does: a test drops the lock it holds.
         on_terminate: Option<Box<dyn Fn(u32)>>,
         /// The first request to end a program is refused with this error.
@@ -125,6 +127,7 @@ pub(crate) mod fake {
                 too_large: Vec::new(),
                 terminated: RefCell::default(),
                 power_put_back: RefCell::default(),
+                power_locked: RefCell::default(),
                 on_terminate: None,
                 refuse_first: std::cell::Cell::default(),
             }
@@ -172,7 +175,12 @@ pub(crate) mod fake {
         }
 
         fn put_power_back(&self, data: &std::path::Path) {
+            // Whether the engine's lock was held by the caller while this ran.
+            let locked =
+                soyeht_platform::fs::singleton_held(data, soyeht_platform::fs::ENGINE_LOCK)
+                    .unwrap_or(false);
             self.power_put_back.borrow_mut().push(data.to_owned());
+            self.power_locked.borrow_mut().push(locked);
         }
 
         fn pause(&self, duration: Duration) {

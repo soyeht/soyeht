@@ -17,7 +17,8 @@ use crate::{
     system::{Component, System},
 };
 use soyeht_platform::fs::{
-    OpenOptionsPrivateExt as _, WriteMode, ensure_private_dir, set_private_file, write_atomic,
+    FileLock, OpenOptionsPrivateExt as _, WriteMode, ensure_private_dir, set_private_file,
+    try_lock_file, write_atomic,
 };
 use std::{
     fs::{self, OpenOptions},
@@ -303,11 +304,31 @@ impl<'a, C: Commands> Manager<'a, C> {
 
     /// Puts back what the wake lock changed in the system, when the engine is among
     /// `components` and no longer runs: an engine that still runs holds the lock and would not
-    /// know that its change was undone.
+    /// know that its change was undone. The engine's singleton lock is held while it is done, so
+    /// that a window that starts the engine again (ADR 0102) waits for the settings to be right
+    /// before an engine takes them over, and not the other way round.
     fn put_power_back(&self, components: &[Component]) -> Result<()> {
-        if components.contains(&Component::Engine) && !self.program_runs(Component::Engine)? {
-            self.commands.put_power_back(&self.layout.data);
+        if !components.contains(&Component::Engine) {
+            return Ok(());
         }
+        let path = self.layout.data.join(Component::Engine.lock());
+        // An engine that never ran here has no lock file, and left nothing to put back.
+        let lock = match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open_no_follow(&path)
+        {
+            Ok(lock) => Some(lock),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(lock) = &lock
+            && try_lock_file(lock)? == FileLock::Held
+        {
+            return Ok(());
+        }
+        self.commands.put_power_back(&self.layout.data);
+        drop(lock);
         Ok(())
     }
 

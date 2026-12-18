@@ -12,9 +12,10 @@
 //!   person edited meanwhile is left as they made it;
 //! - the record is read again, and acted on, when the engine starts (`recover`), so a crash or a
 //!   power cut does not leave the lid doing nothing for good;
-//! - the record is removed only when every side it names was written back or reads a value the
-//!   person chose (anything but "do nothing"): a plan that could not be read or written leaves
-//!   the record for the next try, and nothing is covered over a record that is still there.
+//! - the record is removed only when every side it names was written back, reads a value the
+//!   person chose (anything but "do nothing") or belongs to a plan that is gone: a plan that
+//!   could not be read or written leaves the record for the next try, and nothing is covered over
+//!   a record that is still there.
 //!
 //! What it does not cover: a plan the person switches to during the hold keeps its own lid action
 //! (the hold covers the plan that was in use when it was taken), and a person who deliberately
@@ -43,12 +44,22 @@ pub(super) enum Side {
     Dc,
 }
 
+/// What reading the lid action of a plan gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reading {
+    Value(u32),
+    /// The plan, or its lid action, is not there: a plan the person deleted.
+    NotFound,
+    /// The system would not say.
+    Failed,
+}
+
 /// The power plan, as far as the lid action goes.
 pub(super) trait Plan {
     /// The plan in use, by name (a GUID in braces).
     fn active(&mut self) -> Option<String>;
-    /// The value of the lid action of `scheme`, when it has one.
-    fn read(&mut self, scheme: &str, side: Side) -> Option<u32>;
+    /// The value of the lid action of `scheme`.
+    fn read(&mut self, scheme: &str, side: Side) -> Reading;
     /// Sets the value of the lid action of `scheme`.
     fn write(&mut self, scheme: &str, side: Side, value: u32) -> bool;
     /// Makes the system use the values of `scheme` as they are now.
@@ -187,7 +198,9 @@ pub(super) fn cover(plan: &mut dyn Plan, store: &Store) -> bool {
     let Some(scheme) = plan.active() else {
         return false;
     };
-    let (Some(ac), Some(dc)) = (plan.read(&scheme, Side::Ac), plan.read(&scheme, Side::Dc)) else {
+    let (Reading::Value(ac), Reading::Value(dc)) =
+        (plan.read(&scheme, Side::Ac), plan.read(&scheme, Side::Dc))
+    else {
         return false;
     };
     let record = Record {
@@ -228,7 +241,7 @@ pub(super) fn put_back(plan: &mut dyn Plan, store: &Store) {
             continue;
         };
         match plan.read(&record.scheme, side) {
-            Some(DO_NOTHING) => {
+            Reading::Value(DO_NOTHING) => {
                 if plan.write(&record.scheme, side, before) {
                     touched = true;
                 } else {
@@ -236,8 +249,10 @@ pub(super) fn put_back(plan: &mut dyn Plan, store: &Store) {
                 }
             }
             // The person's own value, or what an earlier try wrote back.
-            Some(_) => (),
-            None => settled = false,
+            Reading::Value(_) => (),
+            // A plan that is gone has nothing to put back, and must not block covering for ever.
+            Reading::NotFound => (),
+            Reading::Failed => settled = false,
         }
     }
     if touched && plan.active().as_deref() == Some(record.scheme.as_str()) {
@@ -262,6 +277,8 @@ mod tests {
         values: BTreeMap<(&'static str, bool), u32>,
         applied: Vec<String>,
         refuse_writes: bool,
+        /// The system will not say what the plan holds.
+        unreadable: bool,
     }
 
     const ONE: &str = "{one}";
@@ -272,6 +289,7 @@ mod tests {
             values: BTreeMap::from([((ONE, true), ac), ((ONE, false), dc)]),
             applied: Vec::new(),
             refuse_writes: false,
+            unreadable: false,
         }
     }
 
@@ -280,9 +298,18 @@ mod tests {
             Some(self.active.to_owned())
         }
 
-        fn read(&mut self, scheme: &str, side: Side) -> Option<u32> {
-            let scheme = if scheme == ONE { ONE } else { return None };
-            self.values.get(&(scheme, side == Side::Ac)).copied()
+        fn read(&mut self, scheme: &str, side: Side) -> Reading {
+            if self.unreadable {
+                return Reading::Failed;
+            }
+            let scheme = if scheme == ONE {
+                ONE
+            } else {
+                return Reading::NotFound;
+            };
+            self.values
+                .get(&(scheme, side == Side::Ac))
+                .map_or(Reading::NotFound, |value| Reading::Value(*value))
         }
 
         fn write(&mut self, scheme: &str, side: Side, value: u32) -> bool {
@@ -389,17 +416,35 @@ mod tests {
 
         // The plan cannot be read: the same.
         plan.refuse_writes = false;
-        let kept = plan.values.clone();
-        plan.values.clear();
+        plan.unreadable = true;
         put_back(&mut plan, &store);
         assert!(store.load().is_some());
-        plan.values = kept;
+        plan.unreadable = false;
 
         // One side is written back and the other is the person's now: nothing is left to do.
         plan.values.insert((ONE, false), 3);
         put_back(&mut plan, &store);
         assert_eq!(values(&plan), (1, 3));
         assert!(store.load().is_none());
+    }
+
+    #[test]
+    fn a_plan_the_person_deleted_settles_the_record_and_does_not_block_covering() {
+        let store = store("lid-deleted");
+        let mut plan = table(1, 2);
+        assert!(cover(&mut plan, &store));
+        // The plan is gone; another is in use.
+        plan.values.clear();
+        put_back(&mut plan, &store);
+        assert!(store.load().is_none(), "nothing is left to put back");
+
+        plan.values.insert((ONE, true), 2);
+        plan.values.insert((ONE, false), 2);
+        assert!(
+            cover(&mut plan, &store),
+            "and the next cover is not refused"
+        );
+        assert_eq!(values(&plan), (0, 0));
     }
 
     #[test]
