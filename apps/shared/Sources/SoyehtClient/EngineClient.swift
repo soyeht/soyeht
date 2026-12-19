@@ -92,8 +92,7 @@ public final class EngineClient {
   /// Whether paired devices can reach the engine; `nil` until the engine says.
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?
-  /// The name the engine's machine gave itself in `welcome`, as it may be shown; `nil` when it
-  /// sent none (the route then names the machine).
+  /// The name the engine's machine gave itself in `welcome`, as shown; `nil` when it sent none.
   public internal(set) var machineName: String?
   /// What is known of the machine this client shows, when it is not this computer's own.
   public internal(set) var remote = RemoteMachineState()
@@ -295,8 +294,7 @@ public final class EngineClient {
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
     let first = try JSONDecoder().decode(JsonValue.self, from: challenge.payload)
     guard first["method"].eventName == .authChallenge else { throw ClientFailure.invalidFrame }
-    // What the engine says it is is a claim, and the owner of this client may refuse it before
-    // anything is sent (a paired engine proves it in `welcome`).
+    // What the engine says it is is a claim the owner may refuse before anything is sent.
     if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
     // Nothing a caller asks reaches the engine before that verdict: the wire is attached only now.
     try Task.checkCancellation()
