@@ -94,8 +94,6 @@ public final class EngineClient {
   /// Whether paired devices can reach the engine; `nil` until the engine says.
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?
-  /// The name the engine's machine gave itself in `welcome`, as it may be shown; `nil` when it
-  /// sent none (the route then names the machine).
   public internal(set) var machineName: String?
   public internal(set) var engineCapabilities: Set<String> = []
   @ObservationIgnored private let terminalSinks = TerminalOutputSinks()
