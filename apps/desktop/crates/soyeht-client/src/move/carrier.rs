@@ -218,6 +218,11 @@ impl<'a> Carrier<'a> {
                 origin: summary.origin.clone().unwrap_or_default(),
                 harness: summary.harness.clone(),
                 estimated_bytes: summary.estimated_bytes.clone(),
+                // The desktop does not yet ask the target about a branch it would take.
+                branch: None,
+                head: None,
+                move_id: None,
+                source_engine_id: None,
             }),
         )?;
         if !target.ready {

@@ -96,6 +96,13 @@ pub trait Hooks: Send + Sync {
         soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000
     }
 
+    /// Whether a move may clone an origin that is a path on this machine, which is how a test has a
+    /// repository to clone with no network (contract 26, slice M11). `false` is the shipped
+    /// engine's: only the address of a remote repository is cloned.
+    fn clone_local_origins(&self) -> bool {
+        false
+    }
+
     /// Where a harness the test names keeps the files of a session, in place of the declaration
     /// the engine holds for the harnesses it knows (contract 26, section 6.2). `None` is the
     /// shipped engine's.

@@ -158,7 +158,8 @@ impl Call<'_, '_> {
             move_id: run.move_id.clone(),
             manifest,
             peer: self.source.peer.clone(),
-            workspace_id: run.choice.workspace_id.clone(),
+            workspace_id: Some(run.choice.workspace_id.clone()),
+            clone: None,
             confirm_same_repository: run.choice.confirm_same_repository.then_some(true),
             idempotency_key: run.run_key("receive"),
         });

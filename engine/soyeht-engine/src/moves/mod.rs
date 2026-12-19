@@ -27,6 +27,7 @@ mod arrival;
 mod artifacts;
 mod check;
 mod clean;
+mod clone;
 mod commit;
 mod guard;
 mod manifest;
