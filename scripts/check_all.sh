@@ -472,6 +472,7 @@ step e2e both e2e:tasks uv run python scripts/e2e_tasks.py --report .cache/e2e-t
 step e2e both e2e:editor uv run python scripts/e2e_editor.py --report .cache/e2e-editor.json
 step e2e both e2e:web uv run python scripts/e2e_web.py --report .cache/e2e-web.json
 step e2e both e2e:writing uv run python scripts/e2e_writing.py --report .cache/e2e-writing.json
+step e2e both e2e:move uv run python scripts/e2e_move.py --report .cache/e2e-move.json
 # The Swift client's integration test against the engine just built: a change to the engine can
 # break it with every Rust test green, and the full `swift test` runs only after the merge. It sits
 # between the TCC snapshot and its check, is the `swift` area's (the Mac runs it, the Linux host has
