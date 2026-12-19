@@ -25,12 +25,17 @@ from e2e import programs_directory
 
 TCC_DATABASE = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
 # tccd logs every request at the default level, which the log keeps for days:
-# AUTHREQ_CTX names the service and AUTHREQ_SUBJECT the executable, joined by
-# the daemon and message id. A request whose answer is already stored (for
-# example a silent denial) still logs both, although the database is unchanged.
+# AUTHREQ_CTX names the service, AUTHREQ_SUBJECT the app the request is charged to and
+# AUTHREQ_ATTRIBUTION the executable that accesses the data, joined by the daemon and message
+# id. A program started from Terminal is charged to Terminal (the subject), and only the
+# attribution names the program itself. A request whose answer is already stored (for example
+# a silent denial) still logs all of them, although the database is unchanged.
 LOG_PREDICATE = ('subsystem == "com.apple.TCC" AND (eventMessage BEGINSWITH "AUTHREQ_CTX: "'
-                 ' OR eventMessage BEGINSWITH "AUTHREQ_SUBJECT: ")')
+                 ' OR eventMessage BEGINSWITH "AUTHREQ_SUBJECT: "'
+                 ' OR eventMessage BEGINSWITH "AUTHREQ_ATTRIBUTION: ")')
 FIELD = re.compile(r"(\w+)=([^,]*)")
+# `attribution={accessing={TCCDProcess: identifier=..., binary_path=/path}, requesting={...}, }`
+ACCESSING_PATH = re.compile(r"accessing=\{[^}]*?binary_path=([^}]*)\}")
 # Every exec asks whether its parent is a developer tool; it never prompts.
 IGNORED_SERVICES = frozenset({"kTCCServiceDeveloperTool"})
 
@@ -50,8 +55,11 @@ def changed_records(before, after):
 
 
 def requests_in_log(lines, prefix):
-    """Privacy requests, other than ignored services, made for an executable under `prefix`."""
-    services, subjects = {}, {}
+    """Privacy requests, other than ignored services, made for an executable under `prefix`.
+
+    An executable is named by the request's subject or by the accessing process of its attribution.
+    """
+    services, executables = {}, {}
     for line in lines:
         try:
             event = json.loads(line)
@@ -64,9 +72,11 @@ def requests_in_log(lines, prefix):
         if kind == "AUTHREQ_CTX" and "service" in fields:
             services[key] = fields["service"]
         elif kind == "AUTHREQ_SUBJECT" and "subject" in fields:
-            subjects[key] = fields["subject"]
-    return sorted({f"{services[key]} for {subject}" for key, subject in subjects.items()
-                   if subject.startswith(prefix) and key in services
+            executables.setdefault(key, set()).add(fields["subject"])
+        elif kind == "AUTHREQ_ATTRIBUTION" and (accessing := ACCESSING_PATH.search(rest)):
+            executables.setdefault(key, set()).add(accessing.group(1))
+    return sorted({f"{services[key]} for {path}" for key, paths in executables.items()
+                   for path in paths if path.startswith(prefix) and key in services
                    and services[key] not in IGNORED_SERVICES})
 
 

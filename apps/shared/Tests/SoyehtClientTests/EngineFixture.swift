@@ -60,8 +60,7 @@
       if name == "soyeht-engine" || name == "soyeht-engine-test" {
         process.arguments! += ["--listen", "127.0.0.1:0"]
       }
-      process.environment = ProcessInfo.processInfo.environment
-      process.environment?["ZDOTDIR"] = directory.path
+      process.environment = try fixtureProcessEnvironment(data: directory)
       if name == engineProgram { process.environment?.merge(engineEnvironment) { _, new in new } }
       process.standardOutput = output
       process.standardError = output
@@ -114,6 +113,21 @@
       if supervisor?.isRunning == true { supervisor?.waitUntilExit() }
       try? FileManager.default.removeItem(at: directory)
     }
+  }
+
+  /// The environment a fixture's programs start with: the test process's own, with the shell's
+  /// configuration in `data` and a home of the fixture's own, an empty 0700 directory inside `data`
+  /// that goes with it. The engine reads the home's person's subscription usage (credential files,
+  /// keychain, browser cookies) when it starts, which macOS privacy reports as the engine asking
+  /// for other apps' data (`scripts/tcc_guard.py`).
+  func fixtureProcessEnvironment(data: URL) throws -> [String: String] {
+    let home = data.appendingPathComponent("home")
+    try FileManager.default.createDirectory(
+      at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    var environment = ProcessInfo.processInfo.environment
+    environment["HOME"] = home.path
+    environment["ZDOTDIR"] = data.path
+    return environment
   }
 
   /// Waits for `condition`, polling every 100 ms, for up to `seconds`; a deadline, never an assertion.
