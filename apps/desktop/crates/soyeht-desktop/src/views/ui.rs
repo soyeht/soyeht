@@ -1,7 +1,7 @@
 //! Small pieces every view uses.
 
 pub use super::controls::{
-    field_box, field_row, hairline_box, segment, segments_box, select_box, switch,
+    field_box, field_row, hairline_box, pickable_segment, segment, segments_box, select_box, switch,
 };
 use super::ground::Ground;
 pub use super::hint::hint;
@@ -189,13 +189,35 @@ pub fn waiting_badge(count: usize, palette: &Palette) -> Div {
         .child(count.to_string())
 }
 
-/// The dot that says an agent is working: the accent, seven points wide.
-pub fn working_dot(palette: &Palette) -> Div {
+/// A word of `color` in the small type: the state a header or a row says of what it shows.
+pub fn state_word(color: u32, word: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(type_scale::SMALL))
+        .text_color(rgb(color))
+        .child(word.into())
+}
+
+/// `waiting_badge` pinned to the top right corner of the button it sits on.
+pub fn corner_badge(count: usize, palette: &Palette) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .child(waiting_badge(count, palette))
+}
+
+/// A dot of `color`, seven points wide: the mark of a state; `working_dot` is the accent one.
+pub fn dot(color: u32) -> Div {
     div()
         .flex_none()
         .size(px(space::X7))
         .rounded_full()
-        .bg(rgb(palette.accent))
+        .bg(rgb(color))
+}
+
+pub fn working_dot(palette: &Palette) -> Div {
+    dot(palette.accent)
 }
 
 /// A line of small mono type in the muted ink that is cut short when it does not fit: a status,
@@ -710,7 +732,7 @@ mod tests {
         // `permission.rs` scrolls both ways and keeps every turn with `keep_every_wheel`.
         // `tiles.rs` is the stage itself and `top_bar.rs` the workspace tabs; the sheets (the avatar
         // screen, `sheet.rs`, the trust question) are over the window, not in a pane.
-        const OUTSIDE_PANES: [&str; 12] = [
+        const OUTSIDE_PANES: [&str; 13] = [
             "views/ui.rs",
             "views/permission.rs",
             "views/tiles.rs",
@@ -720,6 +742,7 @@ mod tests {
             "views/rail.rs",
             "views/menus.rs",
             "views/switch_popover.rs",
+            "views/inbox_popover.rs",
             "views/trust_prompt.rs",
             "views/sheet.rs",
             "views/avatar_settings.rs",

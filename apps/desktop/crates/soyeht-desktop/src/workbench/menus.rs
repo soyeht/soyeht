@@ -20,6 +20,7 @@ impl Workbench {
                     Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
                     Menu::Race(pane_id) => self.begin_race(pane_id, cx),
                     Menu::Settings => self.begin_prefs(cx),
+                    Menu::Inbox => crate::inbox_flow::begin(self, cx),
                     _ => {}
                 }
             }
