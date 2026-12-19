@@ -1,12 +1,10 @@
 //! The test declaration of where a harness keeps its session files (contract 26, section 6.2): the
-//! marker `test-session-layout` holds it as JSON, so a test can have the fake agent's sessions
+//! marker file holds it as JSON, so a test can have the fake agent's sessions
 //! travel in a move.
 
 use crate::{Layout, SessionFile, same_version};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-
-pub(super) const MARKER: &str = "test-session-layout";
 
 #[derive(Deserialize)]
 struct Spec {
@@ -29,12 +27,16 @@ fn never(_: &str, _: &str) -> bool {
     false
 }
 
-/// The layout the marker in `directory` declares for `harness`, if it declares one. The names it
+/// The layout the marker file declares for `harness`, if it declares one. The names it
 /// holds are kept for as long as the process runs: this is the test engine.
-pub(super) fn of(directory: &Path, harness: &str) -> Option<Layout> {
-    let text = std::fs::read(directory.join(MARKER)).ok()?;
+pub(super) fn of(marker: &Path, harness: &str) -> Option<Layout> {
+    let Ok(text) = std::fs::read(marker) else {
+        return None;
+    };
     // A marker that is not a declaration is the same as no marker.
-    let spec: Spec = serde_json::from_slice(&text).ok()?;
+    let Ok(spec) = serde_json::from_slice::<Spec>(&text) else {
+        return None;
+    };
     if spec.harness != harness {
         return None;
     }
@@ -48,7 +50,7 @@ pub(super) fn of(directory: &Path, harness: &str) -> Option<Layout> {
         })
         .collect();
     Some(Layout {
-        name: "test-adapter",
+        name: "fake-session",
         sessions: spec.sessions,
         files: Box::leak(files.into_boxed_slice()),
         rewrite: None,

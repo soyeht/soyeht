@@ -140,7 +140,7 @@ fn a_native_artifact_that_a_stranger_made_is_refused_and_places_nothing() {
         "native-d",
         Some((
             "native",
-            b"SOYEHT-NATIVE 1\n{\"adapter\":\"test-adapter\",\"session\":\"../../escape\",\"files\":[]}\n",
+            b"SOYEHT-NATIVE 1\n{\"adapter\":\"fake-session\",\"session\":\"../../escape\",\"files\":[]}\n",
         )),
     );
     let pane = pair.materialize("native-d", true)["paneId"]

@@ -61,6 +61,7 @@ const MOVE_FILES_DELAY: &str = "test-move-files-delay-ms";
 const MOVE_FILES_REACHED: &str = "test-move-files-reached";
 /// Storing a move's arrival fails while this file exists.
 const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
+const SESSION_LAYOUT: &str = "test-session-layout";
 /// Seconds a committed move's lease runs before a forced release is allowed.
 const MOVE_LEASE: &str = "test-move-lease-sec";
 /// Seconds a target's `receiving` or `received` move waits for a request before it expires.
@@ -292,7 +293,7 @@ impl Hooks for FileHooks {
     }
 
     fn session_layout(&self, harness: &str) -> Option<crate::Layout> {
-        session_layout::of(&self.directory, harness)
+        session_layout::of(&self.marker(SESSION_LAYOUT), harness)
     }
 
     fn fail_move_arrival(&self) -> bool {
