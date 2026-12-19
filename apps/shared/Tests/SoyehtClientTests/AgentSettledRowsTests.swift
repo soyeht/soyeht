@@ -29,7 +29,8 @@ private func runRow(_ seq: Int, _ status: SubagentStatus) -> TranscriptMessage {
   let entries = AgentTranscriptGrouping.entries(view.messages)
   return AgentSettledRows(
     entries: Array(entries.dropLast()),
-    snapshot: TranscriptSnapshot(view: view, workspaceId: workspace), style: .standard,
+    snapshot: TranscriptSnapshot(view: view, workspaceId: workspace, workspaceRoot: nil),
+    style: .standard,
     row: { _ in AnyView(EmptyView()) })
 }
 

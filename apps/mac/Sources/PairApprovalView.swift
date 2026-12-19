@@ -13,20 +13,20 @@ struct PairApprovalView: View {
   var body: some View {
     VStack(spacing: MacTheme.Space.x12) {
       Text(PairingCopy.allowQuestion(request.deviceName))
-        .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
       if let code = request.comparisonCode {
         Text(code).font(MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold))
           .textSelection(.enabled)
           .accessibilityIdentifier("pair-comparison-code")
-        Text(PairingCopy.compareOnMac).font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        Text(PairingCopy.compareOnMac).font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary).multilineTextAlignment(.center)
       } else {
-        Text(PairingCopy.noComparisonCode).font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        Text(PairingCopy.noComparisonCode).font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.danger).multilineTextAlignment(.center)
       }
       HStack {
-        Button("Deny") { decide(false) }.buttonStyle(.paneSecondary)
-        Button("Allow") { decide(true) }.buttonStyle(.panePrimary)
+        Button("Deny") { decide(false) }.buttonStyle(.floatingSecondary)
+        Button("Allow") { decide(true) }.buttonStyle(.floatingPrimary)
           .disabled(request.comparisonCode == nil)
       }
     }

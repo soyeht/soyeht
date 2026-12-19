@@ -532,3 +532,105 @@ fn an_arrival_from_full_access_starts_below_full_access() {
     });
     assert_ne!(super::current_mode(&mut pair.to, &pane), "allow_all");
 }
+
+/// What the engine asked the worktree program, in order.
+fn wt_calls(pair: &Pair) -> Vec<String> {
+    fs::read_to_string(pair.clone.join(".git/test-wt-calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A marker of the test in the target's clone, which the worktree program reads.
+fn wt_marker(pair: &Pair, name: &str, text: &str) {
+    fs::write(pair.clone.join(".git").join(name), text).unwrap();
+}
+
+/// The arrival is asked for and ends `cancelled` with the reason `reason`; the cleanup it starts
+/// has run `asked` of the worktree program by then, and the move never says a worktree was kept.
+fn fails_with(pair: &mut Pair, id: &str, reason: &str, asked: &[&str]) {
+    pair.carry(id);
+    pair.app.call(
+        "move.materialize",
+        json!({"moveId":id,"idempotencyKey":format!("materialize-{id}")}),
+    );
+    let ended = updated(&mut pair.to, id, "cancelled");
+    assert_eq!(ended["reason"], reason, "{ended}");
+    wait_until("the cleanup of the failed arrival", || {
+        wt_calls(pair) == asked && worktrees_of_moves(pair).is_empty()
+    });
+    // The cleanup answers under the lock after its work: give a wrong answer the time it needs.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(the_move(pair, id)["reason"], reason);
+    assert_eq!(wt_calls(pair), asked, "nothing more was asked");
+}
+
+#[test]
+fn a_worktree_that_cannot_be_made_ends_the_move_and_the_cleanup_only_looks() {
+    let mut pair = pair("step-two-fails");
+    wt_marker(&pair, "test-wt-fail", "switch\n");
+    // Listing, the failed switch, and the cleanup's listing: no second try to make it.
+    fails_with(
+        &mut pair,
+        "arrive-nine",
+        "failed",
+        &["list", "switch", "list"],
+    );
+}
+
+#[test]
+fn a_worktree_program_that_cannot_list_ends_the_move_and_is_not_said_to_have_kept_a_worktree() {
+    let mut pair = pair("step-two-lists");
+    wt_marker(&pair, "test-wt-fail", "list\n");
+    fails_with(&mut pair, "arrive-ten", "failed", &["list", "list"]);
+}
+
+#[test]
+fn an_arrival_that_cannot_record_its_branch_or_its_worktree_ends_the_move_and_leaves_none() {
+    for (step, asked) in [
+        ("branch", &["list"][..]),
+        ("worktree", &["list", "switch", "list", "remove"][..]),
+    ] {
+        let mut pair = pair(&format!("record-{step}"));
+        fs::write(pair.target.path.join("test-fail-move-record"), step).unwrap();
+        fails_with(&mut pair, &format!("arrive-{step}"), "failed", asked);
+    }
+}
+
+#[test]
+fn an_engine_that_stopped_while_the_worktree_was_made_finds_it_by_its_branch_and_removes_it() {
+    let mut pair = pair("stopped-step-two");
+    pair.carry("arrive-eleven");
+    // The program makes the worktree and then takes its time to answer.
+    wt_marker(&pair, "test-wt-delay-ms", "5000");
+    pair.app.call(
+        "move.materialize",
+        json!({"moveId":"arrive-eleven","idempotencyKey":"materialize-eleven"}),
+    );
+    wait_until("the worktree to be made", || {
+        wt_calls(&pair).iter().any(|call| call == "switch") && !worktrees_of_moves(&pair).is_empty()
+    });
+    pair.target.kill_engine();
+    fs::remove_file(pair.clone.join(".git/test-wt-delay-ms")).unwrap();
+    pair.target.start();
+    let mut to = pair.target.subscribed_client();
+    wait_until("the interrupted arrival is cancelled", || {
+        let row = to.call("move.status", json!({"moveId":"arrive-eleven"}))["moves"][0].clone();
+        row["state"] == "cancelled" && row["reason"] == "interrupted"
+    });
+    wait_until("what the arrival made is removed", || {
+        worktrees_of_moves(&pair).is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let row = to.call("move.status", json!({"moveId":"arrive-eleven"}))["moves"][0].clone();
+    assert_eq!(row["reason"], "interrupted");
+    // Made once, found by listing, never made again.
+    assert_eq!(
+        wt_calls(&pair)
+            .iter()
+            .filter(|call| *call == "switch")
+            .count(),
+        1
+    );
+}

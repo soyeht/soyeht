@@ -8,7 +8,7 @@ use super::{stage, status};
 use crate::{
     core::Core,
     dispatch::Outcome,
-    errors::{self, Result},
+    errors::{self, Error, Result},
     model,
     offload::{Offload, SharedPort},
     tasks::worktree::{CleanOutcome, WorktreePort},
@@ -16,7 +16,10 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
 use soyeht_store::moves::{self, MoveRow};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// A list, a process scan and a removal, plus a wait behind other users of `wt`.
 const CLEAN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -26,7 +29,7 @@ pub(super) struct Worktree {
     repository: PathBuf,
     /// The worktree itself, as the worktree program names it. A stop of the engine between the
     /// making of the worktree and the recording of it leaves none here: the branch is the name,
-    /// and the program says where it is.
+    /// and the program is asked where it is (never to make it).
     root: Option<PathBuf>,
     branch: String,
 }
@@ -43,32 +46,71 @@ pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
     })
 }
 
-/// Removes the worktree, off the lock.
+/// What removing the worktree of a move came to.
+pub(super) enum Removal {
+    /// The worktree program answered, or there was nothing of the move's to remove.
+    Done(CleanOutcome),
+    /// The worktree could not be looked for, so nothing is known of it: no removal was tried, and
+    /// the move does not say that a worktree was kept.
+    Unknown(Error),
+}
+
+/// Where the worktree to remove is, or why none is.
+enum Target {
+    Root(PathBuf),
+    /// The branch has no worktree: there is nothing to remove.
+    Nothing,
+    /// The branch is checked out where the move did not make it.
+    Foreign,
+}
+
+/// Removes the worktree, off the lock. Only a worktree the move can prove it made goes: the one it
+/// recorded, or the one the move's own branch is checked out in, never the project's own folder. A
+/// worktree is never made to be removed: when the move did not record it, the program is only
+/// asked where the branch is.
 pub(super) fn remove(
     worktrees: &SharedPort<dyn WorktreePort>,
     worktree: &Worktree,
-) -> Result<CleanOutcome> {
+) -> Result<Removal> {
     worktrees.with(|port| {
-        let root = match &worktree.root {
-            Some(root) => root.clone(),
-            None => {
-                // The worktree was made and the engine stopped before it was recorded: the
-                // program finds it by the branch the move made (and makes it when it never was,
-                // which the removal then undoes). The project's own folder is never removed.
-                let found =
-                    PathBuf::from(port.prepare(&worktree.repository, &worktree.branch)?.path);
-                if found == worktree.repository {
-                    return Ok(CleanOutcome {
-                        cleaned: false,
-                        reason: Some(
-                            "The branch is checked out in the project's own folder".into(),
-                        ),
-                    });
-                }
-                found
+        let root = match target(port, worktree) {
+            Ok(Target::Root(root)) => root,
+            Ok(Target::Nothing) => {
+                return Ok(Removal::Done(CleanOutcome {
+                    cleaned: true,
+                    reason: None,
+                }));
             }
+            Ok(Target::Foreign) => {
+                return Ok(Removal::Done(CleanOutcome {
+                    cleaned: false,
+                    reason: Some("The branch is checked out in the project's own folder".into()),
+                }));
+            }
+            Err(error) => return Ok(Removal::Unknown(error)),
         };
         port.clean(&worktree.repository, &root, &worktree.branch)
+            .map(Removal::Done)
+    })
+}
+
+fn target(port: &mut dyn WorktreePort, worktree: &Worktree) -> Result<Target> {
+    if let Some(root) = &worktree.root {
+        return Ok(Target::Root(root.clone()));
+    }
+    // The worktree was made and the engine stopped before it was recorded.
+    let Some(found) = port.locate(&worktree.repository, &worktree.branch)? else {
+        return Ok(Target::Nothing);
+    };
+    // Both as the system names them: a link or a different spelling of the folder is the same.
+    let named = |path: &Path| {
+        // a path that cannot be resolved is compared as it is: it is not the repository either
+        soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+    };
+    Ok(if named(&found) == named(&worktree.repository) {
+        Target::Foreign
+    } else {
+        Target::Root(found)
     })
 }
 
@@ -103,7 +145,13 @@ pub(super) fn worktree_clean(core: &mut Core, connection: &str, params: &Value) 
         "Worktree cleanup timed out",
         CLEAN_TIMEOUT,
         move || remove(&worktrees, &worktree),
-        move |core, outcome| answer(core, &connection, &params, outcome?).map(Outcome::Reply),
+        move |core, removal| {
+            let outcome = match removal? {
+                Removal::Done(outcome) => outcome,
+                Removal::Unknown(error) => return Err(error),
+            };
+            answer(core, &connection, &params, outcome).map(Outcome::Reply)
+        },
     )))
 }
 
@@ -136,22 +184,163 @@ pub(super) fn after_cancel(core: &mut Core, row: &MoveRow, worktree: Worktree) -
     )
 }
 
-fn keep_or_forget(core: &mut Core, move_id: &str, outcome: Result<CleanOutcome>) -> Result<()> {
-    let kept = match outcome {
-        Ok(outcome) => !outcome.cleaned,
+/// Whether the worktree stayed, for the person to be told: it did when the program refused its
+/// removal or failed it, not when nothing of the move's was found or the lookup itself failed.
+fn kept(removal: &Result<Removal>) -> bool {
+    match removal {
+        Ok(Removal::Done(outcome)) => !outcome.cleaned,
+        Ok(Removal::Unknown(error)) => {
+            soyeht_platform::log::failure("engine.move_worktree_lookup_failed", error);
+            false
+        }
         Err(error) => {
-            soyeht_platform::log::failure("engine.move_worktree_clean_failed", &error);
+            soyeht_platform::log::failure("engine.move_worktree_clean_failed", error);
             true
         }
-    };
+    }
+}
+
+fn keep_or_forget(core: &mut Core, move_id: &str, removal: Result<Removal>) -> Result<()> {
+    if !kept(&removal) {
+        return Ok(());
+    }
     let Some(mut row) = moves::get(&core.store, move_id).map_err(errors::storage)? else {
         return Ok(());
     };
-    if !kept {
-        return Ok(());
-    }
     row.reason = Some("worktree_kept".into());
     row.updated_unix = core.now_unix();
     let event = status::updated(&row, false)?;
     stage::save_engine_row(core, &row, serde_json::json!({}), vec![event])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tasks::worktree::PreparedWorktree;
+    use std::sync::{Arc, Mutex};
+
+    /// What a worktree program was asked, and what it answers to a lookup.
+    #[derive(Default)]
+    struct Calls {
+        prepared: usize,
+        cleaned: Vec<PathBuf>,
+    }
+
+    struct Port {
+        /// `None`: the lookup fails.
+        found: Option<Option<PathBuf>>,
+        calls: Arc<Mutex<Calls>>,
+    }
+
+    impl WorktreePort for Port {
+        fn prepare(&mut self, _: &Path, branch: &str) -> Result<PreparedWorktree> {
+            self.calls.lock().unwrap().prepared += 1;
+            Ok(PreparedWorktree {
+                path: "/made".into(),
+                branch: branch.into(),
+            })
+        }
+
+        fn locate(&mut self, _: &Path, _: &str) -> Result<Option<PathBuf>> {
+            self.found
+                .clone()
+                .ok_or_else(|| errors::internal("listing"))
+        }
+
+        fn clean(&mut self, _: &Path, worktree: &Path, _: &str) -> Result<CleanOutcome> {
+            self.calls.lock().unwrap().cleaned.push(worktree.to_owned());
+            Ok(CleanOutcome {
+                cleaned: true,
+                reason: None,
+            })
+        }
+    }
+
+    fn removal(
+        repository: &Path,
+        recorded: Option<&str>,
+        found: Option<Option<PathBuf>>,
+    ) -> (Result<Removal>, Arc<Mutex<Calls>>) {
+        let calls = Arc::default();
+        let port: SharedPort<dyn WorktreePort> = SharedPort::new(Box::new(Port {
+            found,
+            calls: Arc::clone(&calls),
+        }));
+        let worktree = Worktree {
+            repository: repository.to_owned(),
+            root: recorded.map(PathBuf::from),
+            branch: "move/one".into(),
+        };
+        (remove(&port, &worktree), calls)
+    }
+
+    fn done(removal: Result<Removal>) -> CleanOutcome {
+        match removal.unwrap() {
+            Removal::Done(outcome) => outcome,
+            Removal::Unknown(error) => panic!("unknown: {error}"),
+        }
+    }
+
+    #[test]
+    fn a_worktree_is_removed_as_recorded_or_found_by_listing_and_never_made() {
+        let one = PathBuf::from("/repo/.wt/one");
+        // Recorded, so it is not even asked where it is; not recorded, so it is found by listing.
+        for (recorded, found) in [
+            (Some("/repo/.wt/one"), Some(None)),
+            (None, Some(Some(one.clone()))),
+        ] {
+            let (result, calls) = removal(Path::new("/repo"), recorded, found);
+            assert!(done(result).cleaned);
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.cleaned, [one.clone()]);
+            assert_eq!(calls.prepared, 0);
+        }
+    }
+
+    #[test]
+    fn a_branch_with_no_worktree_has_nothing_to_remove_and_nothing_is_kept() {
+        let (result, calls) = removal(Path::new("/repo"), None, Some(None));
+        assert!(!kept(&Ok(Removal::Done(done(result)))));
+        let calls = calls.lock().unwrap();
+        assert!(calls.cleaned.is_empty());
+        assert_eq!(calls.prepared, 0);
+    }
+
+    #[test]
+    fn a_lookup_that_fails_removes_nothing_and_says_no_worktree_was_kept() {
+        let (result, calls) = removal(Path::new("/repo"), None, None);
+        assert!(matches!(result, Ok(Removal::Unknown(_))));
+        assert!(!kept(&result));
+        let calls = calls.lock().unwrap();
+        assert!(calls.cleaned.is_empty());
+        assert_eq!(calls.prepared, 0);
+    }
+
+    #[test]
+    fn a_removal_that_fails_or_is_refused_is_kept() {
+        assert!(kept(&Err(errors::internal("remove"))));
+        assert!(kept(&Ok(Removal::Done(CleanOutcome {
+            cleaned: false,
+            reason: Some("Worktree has uncommitted changes".into()),
+        }))));
+    }
+
+    #[test]
+    fn the_projects_own_folder_is_never_removed_by_whatever_name() {
+        let folder = std::env::temp_dir().join(format!("sn-clean-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let spellings = [
+            folder.clone(),
+            folder.join("."),
+            folder.join("..").join(folder.file_name().unwrap()),
+        ];
+        for found in spellings {
+            let (result, calls) = removal(&folder, None, Some(Some(found)));
+            let outcome = done(result);
+            assert!(!outcome.cleaned);
+            assert!(outcome.reason.unwrap().contains("own folder"));
+            assert!(calls.lock().unwrap().cleaned.is_empty());
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

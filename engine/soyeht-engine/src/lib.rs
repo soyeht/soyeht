@@ -25,6 +25,7 @@ mod immutable_file;
 pub mod ink;
 pub mod input;
 mod input_receipts;
+pub mod keep_awake;
 pub mod languages;
 mod last_follow_ups;
 pub mod launch;

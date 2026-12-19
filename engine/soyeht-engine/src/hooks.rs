@@ -96,6 +96,12 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// Whether recording what the arrival's `step` made (`branch` or `worktree`) fails, so a test
+    /// can see what the failure removes. `false` is the shipped engine's.
+    fn fail_move_record(&self, _step: &str) -> bool {
+        false
+    }
+
     /// The seconds a committed move's lease runs before the person may release it by force
     /// (contract 26, section 8.3). A test shortens it so the forced release does not wait five
     /// minutes.
@@ -180,6 +186,12 @@ pub trait Hooks: Send + Sync {
     /// The link to the supervisor, which a test may wrap to see the requests the engine makes.
     fn supervisor_port(&self, port: Box<dyn SupervisorPort>) -> Box<dyn SupervisorPort> {
         port
+    }
+
+    /// A wake lock and a power source that replace the system's: a test holds nothing and says
+    /// where the computer gets its power.
+    fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        None
     }
 
     /// A host that replaces the machine's files, commands and network for the usage sources.

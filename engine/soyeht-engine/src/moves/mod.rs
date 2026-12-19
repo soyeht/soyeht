@@ -54,7 +54,7 @@ use soyeht_protocol::{
 use soyeht_vcs::carry::{Author, Limits, Rules};
 use std::{collections::BTreeMap, time::Duration};
 
-pub(crate) use guard::{refuse_busy, refuse_close, refuse_message};
+pub(crate) use guard::{refuse_busy, refuse_busy_for, refuse_close, refuse_message};
 pub(crate) use prepare::lost;
 pub(crate) use put::{part_put, prepare as prepare_part};
 pub(crate) use status::snapshot;
@@ -200,7 +200,8 @@ pub(crate) fn rules() -> Rules {
         name: "Soyeht".into(),
         email: "move@soyeht.invalid".into(),
     };
-    Rules::new(limits, author, SECRET_NAMES)
+    // The module asks the file system whether names fold case, in the folder it works in.
+    Rules::new(limits, author, SECRET_NAMES, None)
 }
 
 /// A refusal of a step of a move, which a client reads as `move_refused` with the reason and the

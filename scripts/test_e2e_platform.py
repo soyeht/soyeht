@@ -92,6 +92,24 @@ class ServiceHome(unittest.TestCase):
     def test_a_run_of_the_real_harnesses_passes_the_home_it_needs(self):
         _, defined = self.definitions(home=Path("/person"))
         self.assertEqual(defined["engine"]["HOME"], "/person")
+        self.assertNotIn("USERPROFILE", defined["engine"])
+
+    def test_on_windows_the_user_profile_and_app_data_directories_are_inside_the_empty_home(self):
+        with mock.patch.object(e2e, "WINDOWS", True):
+            services, defined = self.definitions()
+        home = services.data / "home"
+        for environment in defined.values():
+            self.assertEqual(environment["HOME"], str(home))
+            self.assertEqual(environment["USERPROFILE"], str(home))
+            self.assertEqual(environment["APPDATA"], str(home / "AppData/Roaming"))
+            self.assertEqual(environment["LOCALAPPDATA"], str(home / "AppData/Local"))
+        self.assertTrue((home / "AppData/Local").is_dir())
+
+    def test_on_windows_a_real_home_sets_only_the_user_profile(self):
+        with mock.patch.object(e2e, "WINDOWS", True):
+            _, defined = self.definitions(home=Path("/person"))
+        self.assertEqual(defined["engine"]["USERPROFILE"], "/person")
+        self.assertNotIn("APPDATA", defined["engine"])
 
 
 class LaunchdBootstrap(unittest.TestCase):
