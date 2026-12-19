@@ -1564,6 +1564,8 @@ export interface PaneQueuedEvent {
   "n": number;
   "promptIds": Array<Id>;
   "draft": boolean;
+  "agentMessage"?: AgentMessageSource;
+  "paneName"?: string;
 }
 
 export interface PanePermissionRequestedEvent {
