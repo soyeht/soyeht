@@ -4,7 +4,7 @@
 
 use super::{
     harness_menu::{Pick, Picker},
-    menus,
+    keep_awake, menus,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
@@ -77,6 +77,7 @@ impl Workbench {
             )
             .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
+            .child(keep_awake::button(palette, self, cx))
             .children(reconnecting.then(|| reconnecting_note(palette)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
     }

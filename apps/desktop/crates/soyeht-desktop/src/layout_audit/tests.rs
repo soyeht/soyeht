@@ -6,6 +6,7 @@ use super::{
     scenes::{self, SIZES},
 };
 use serde_json::Value;
+use soyeht_client::keep_awake::text;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/layout-overlap.json");
 
@@ -127,6 +128,7 @@ fn audit(size: (f32, f32)) -> Vec<String> {
 /// one per process, and tests that run side by side abort it.
 #[test]
 fn no_view_collides_at_any_size() {
+    the_keep_awake_views_are_in_the_frames_the_audit_reads();
     let mut report = Vec::new();
     for size in SIZES {
         report.extend(
@@ -141,4 +143,52 @@ fn no_view_collides_at_any_size() {
         report.len(),
         report.join("\n")
     );
+}
+
+/// The lines of text a frame paints, as `line_of` reads them.
+fn painted(frame: &Frame) -> Vec<String> {
+    let mut lines: Vec<String> = (0..frame.marks.len())
+        .map(|index| {
+            line_of(frame, index)
+                .replace('\u{25a1}', "")
+                .replace('\u{2029}', " ")
+        })
+        .collect();
+    lines.sort();
+    lines.dedup();
+    lines
+}
+
+/// The audit must see the popover and the panel: a scene that drew nothing of them would pass.
+/// It runs inside the audit's test, since two headless windows at once abort the process.
+fn the_keep_awake_views_are_in_the_frames_the_audit_reads() {
+    let said = |name: &str| {
+        let scene = scenes::all()
+            .into_iter()
+            .find(|scene| scene.name == name)
+            .unwrap();
+        painted(&scenes::render(&scene, SIZES[0]).unwrap())
+    };
+    let lacks =
+        |lines: &[String], sentence: &str| !lines.iter().any(|line| line.contains(sentence));
+    let popover = said("the keep-awake popover paused at the floor");
+    // A line that shares its height with the text of a pane under the popover is read with it,
+    // so only what stands alone on its line is looked for.
+    for sentence in [
+        text::TITLE,
+        text::BATTERY_FLOOR_ONLY,
+        "Paused: battery at 19%.",
+    ] {
+        assert!(
+            !lacks(&popover, sentence),
+            "the popover lacks {sentence:?}: {popover:#?}"
+        );
+    }
+    let panel = said("the keep-awake panel of setup held, with the notes");
+    for sentence in [text::TITLE, text::BATTERY_FLOOR_ONLY] {
+        assert!(
+            !lacks(&panel, sentence),
+            "the panel lacks {sentence:?}: {panel:#?}"
+        );
+    }
 }
