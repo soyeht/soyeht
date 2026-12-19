@@ -1,5 +1,6 @@
 use super::{
     archive::{Left, Refused, likely, pack, place},
+    arrival::Placed,
     cursor::FILES,
     layout::{Layout, SessionFile, is_session_id, same_version},
 };
@@ -270,6 +271,24 @@ fn an_adapter_that_cannot_fix_a_file_ends_the_placing_and_takes_its_folder_away(
             .next()
             .is_none()
     );
+}
+
+#[test]
+fn a_placed_session_nobody_started_an_agent_for_takes_its_folder_away() {
+    let scratch = Scratch::new();
+    let (_, target) = pair(&scratch);
+    let whole = packed(&scratch, &layout(scratch.path("source")));
+    let session = place(&target, "move-a", &whole, "/new").unwrap();
+    let folder = target.folder_of(&session);
+    assert!(folder.is_dir());
+    let kept = Placed::new(session.clone(), target.clone());
+    assert!(kept.is_armed());
+    kept.keep();
+    drop(kept);
+    assert!(folder.is_dir(), "an agent started on it: the harness's now");
+    let dropped = Placed::new(session, target);
+    drop(dropped);
+    assert!(!folder.exists());
 }
 
 #[test]

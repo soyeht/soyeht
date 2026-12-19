@@ -482,7 +482,13 @@ pub(crate) fn session_response(
         Err(error) if soyeht_acp::rpc::is_auth_required(&error) => {
             needs_login(state, saved, changes)
         }
-        Err(error) if *purpose == Purpose::Load && soyeht_acp::rpc::is_session_missing(&error) => {
+        // A session a move placed that the harness cannot load, whatever the reason it gives, is
+        // one the harness lost: the move continues from the package (contract 26, section 6.2).
+        Err(error)
+            if *purpose == Purpose::Load
+                && (soyeht_acp::rpc::is_session_missing(&error)
+                    || state.loads_placed_session()) =>
+        {
             session_lost(
                 store,
                 runtime,
@@ -578,7 +584,7 @@ const LOST_NEW_SESSION: &str = "Native session lost; opening a new session";
 const LOST_NOT_CARRIED: &str =
     "Native session lost; opening a new session, and the latest messages could not be carried";
 
-fn session_lost(
+pub(super) fn session_lost(
     store: &(impl StorePort + TaskStorePort),
     runtime: &Runtime<'_>,
     state: &mut State,

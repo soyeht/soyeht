@@ -89,6 +89,13 @@ pub trait Hooks: Send + Sync {
         false
     }
 
+    /// How long a harness may take to load a session a move placed before the pane gives it up
+    /// and opens a new one from the package (contract 26, section 6.2), in milliseconds. A test
+    /// shortens it. The harness switch's own timeout is the shipped engine's.
+    fn placed_session_load_ms(&self) -> u64 {
+        soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000
+    }
+
     /// Where a harness the test names keeps the files of a session, in place of the declaration
     /// the engine holds for the harnesses it knows (contract 26, section 6.2). `None` is the
     /// shipped engine's.

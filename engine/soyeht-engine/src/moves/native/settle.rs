@@ -60,7 +60,7 @@ pub(crate) fn settle(core: &mut Core) -> Result<()> {
         if lost {
             let held = moves::get(&core.store, &moved.move_id).map_err(errors::storage)?;
             if let Some(mut row) = held {
-                row.reason = Some("native_lost".into());
+                row.reason = Some(super::reason::LOST.into());
                 row.updated_unix = core.now_unix();
                 changes.events.push(status::updated(&row, false)?);
                 changes.moves = Some(row);

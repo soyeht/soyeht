@@ -559,6 +559,16 @@ impl State {
         Ok(true)
     }
 
+    /// Whether the session the pane is on is one a move placed and the harness has not loaded
+    /// yet: if it cannot, the pane opens a new one from the package (contract 26, section 6.2).
+    pub(crate) fn loads_placed_session(&self) -> bool {
+        self.phase == Phase::Loading
+            && matches!(
+                (&self.moved_session, &self.session_id),
+                (Some(moved), Some(id)) if moved.session_id == *id
+            )
+    }
+
     /// Whether the prompt a move starts its arrival with is next, which a paused queue lets run.
     pub(crate) fn move_prompt_waits(&self) -> bool {
         self.queue
@@ -696,14 +706,17 @@ fn default_mcp_role() -> Role {
 }
 
 fn prompt_priority(item: &PromptItem) -> u8 {
-    if super::continuation::is_package(&item.prompt_id) {
+    if super::continuation::is_move_follow_up(&item.prompt_id) {
+        // After the package a lost session queues in its place, before every other prompt.
+        1
+    } else if super::continuation::is_package(&item.prompt_id) {
         0
     } else if item.origin == PromptOrigin::Human {
-        1
-    } else if item.prompt_id.starts_with("task-feedback:") {
         2
-    } else {
+    } else if item.prompt_id.starts_with("task-feedback:") {
         3
+    } else {
+        4
     }
 }
 

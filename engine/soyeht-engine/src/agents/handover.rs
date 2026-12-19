@@ -149,7 +149,13 @@ pub(crate) fn queue_move_start(
     let name = state.launch.name.clone();
     let previous = format!("{name} on {from}");
     let carried = if native {
-        Carried::Package
+        let note = native_note(from, (&saved.pane.cwd, branch));
+        queue_identified(
+            state,
+            move_prompt_id(engine_continuation::MOVE_NOTE_KIND),
+            note,
+            timestamp,
+        )
     } else {
         match package_of(
             store,
@@ -167,13 +173,22 @@ pub(crate) fn queue_move_start(
     if carried == Carried::Package && keep_going {
         // The prompt follows the package, and both come before the queue the source sent.
         state.enqueue_identified(
-            move_prompt_id("continue:"),
+            move_prompt_id(engine_continuation::MOVE_CONTINUE_KIND),
             CONTINUE_PROMPT.to_owned(),
             PromptOrigin::Automatic,
             timestamp.to_owned(),
         )?;
     }
     Ok(())
+}
+
+/// What a harness that resumed its own session is told: it remembers another folder and branch.
+fn native_note(from: &str, (cwd, branch): (&str, &str)) -> String {
+    format!(
+        "This conversation was moved from {from}. The files here are the \
+         ones that were there, including changes that were not committed, but the working folder \
+         is now {cwd}, on the branch {branch}: use this folder in place of any earlier one."
+    )
 }
 
 fn move_prompt_id(kind: &str) -> String {
@@ -207,9 +222,19 @@ pub(super) fn carry_latest_messages(
     if state
         .queue
         .iter()
-        .any(|prompt| engine_continuation::is_package(&prompt.prompt_id))
+        .any(|prompt| engine_continuation::is_waiting_package(&prompt.prompt_id))
     {
         return Ok(Carried::Package);
+    }
+    // The note of a move says the session it resumed is the one that runs; this one is new.
+    let notes: Vec<String> = state
+        .queue
+        .iter()
+        .filter(|prompt| engine_continuation::is_move_note(&prompt.prompt_id))
+        .map(|prompt| prompt.prompt_id.clone())
+        .collect();
+    for note in notes {
+        state.remove(&note)?;
     }
     let name = state.launch.name.clone();
     let Some((package, _)) = package(

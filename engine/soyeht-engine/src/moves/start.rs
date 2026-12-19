@@ -21,7 +21,7 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_protocol::{
-    MoveArtifactKind, MoveManifest, MoveStartParams, MoveState, MoveStateResult, PaneState, method,
+    MoveManifest, MoveStartParams, MoveState, MoveStateResult, PaneState, method,
 };
 use soyeht_store::moves::MoveRow;
 use std::time::Duration;
@@ -32,6 +32,10 @@ const PLACE_DEADLINE: Duration = Duration::from_secs(30);
 /// What the placing of the session found.
 type Placed = std::result::Result<native::arrival::Placed, &'static str>;
 
+fn start_key(move_id: &str) -> String {
+    format!("move-start:{move_id}")
+}
+
 /// `move.start`.
 pub(super) fn start(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
     let request: MoveStartParams = model::typed_params(params)?;
@@ -39,13 +43,6 @@ pub(super) fn start(core: &mut Core, connection: &str, params: &Value) -> Result
         Opened::Repeated(result) => return Ok(Outcome::Reply(result)),
         Opened::Ready(ready) => *ready,
     };
-    let carries_native = manifest
-        .artifacts
-        .iter()
-        .any(|artifact| artifact.kind == MoveArtifactKind::Native);
-    if !carries_native {
-        return finish(core, (connection, params), (row, manifest, pane), None);
-    }
     let cwd = core.pane(&pane)?.stored.pane.cwd.clone();
     let job = match native::arrival::plan(core, &row.move_id, &manifest, &cwd) {
         Plan::Place(job) => job,
@@ -54,39 +51,67 @@ pub(super) fn start(core: &mut Core, connection: &str, params: &Value) -> Result
                 core,
                 (connection, params),
                 (row, manifest, pane),
-                Some(Err(reason)),
+                Some(&Err(reason)),
             );
         }
     };
+    // Two starts of one move would write the same folder: the second waits for the first.
+    let key = start_key(&row.move_id);
+    if !core.background.accepts(&key) {
+        return Err(errors::pane_busy(
+            "The session of this move is being placed",
+        ));
+    }
+    core.background.activate(&key);
     let (connection, params) = (connection.to_owned(), params.clone());
     Ok(Outcome::Offload(Offload::new(
         "Placing the session of a move timed out",
         PLACE_DEADLINE,
         move || job.run(),
         move |core, placed| {
+            core.background.deactivate(&key);
             let placed: Placed = placed.unwrap_or_else(|error| {
                 soyeht_platform::log::failure("engine.move_native_failed", &error);
-                Err("native_refused")
+                Err(native::reason::REFUSED)
             });
-            // The move may have ended while the files were written: read it again.
-            let request: MoveStartParams = model::typed_params(&params)?;
-            let reopened = open(core, &connection, &params, &request);
-            match reopened {
-                Ok(Opened::Ready(ready)) => {
-                    finish(core, (&connection, &params), *ready, Some(placed))
-                }
-                other => {
-                    if let Ok(placed) = placed {
-                        native::remove(&placed.layout.folder_of(&placed.session));
-                    }
-                    other.and_then(|opened| match opened {
-                        Opened::Repeated(result) => Ok(Outcome::Reply(result)),
-                        Opened::Ready(_) => Err(errors::internal("The move is not ready")),
-                    })
-                }
-            }
+            let outcome = placed_start(core, (&connection, &params), &placed);
+            discard(core, &key, placed);
+            outcome
         },
     )))
+}
+
+/// Starts the agent with the placed session, if the move can still be started: it may have ended
+/// while the files were written, and is read again.
+fn placed_start(
+    core: &mut Core,
+    (connection, params): (&str, &Value),
+    placed: &Placed,
+) -> Result<Outcome> {
+    let request: MoveStartParams = model::typed_params(params)?;
+    match open(core, connection, params, &request)? {
+        Opened::Ready(ready) => finish(core, (connection, params), *ready, Some(placed)),
+        Opened::Repeated(result) => Ok(Outcome::Reply(result)),
+    }
+}
+
+/// Lets go of a placed session. One that no agent was started for takes its folder away, which
+/// walks it: that is a background job, never done under the lock.
+fn discard(core: &mut Core, key: &str, placed: Placed) {
+    if !matches!(&placed, Ok(placed) if placed.is_armed()) {
+        return;
+    }
+    let started = core.spawn_background(
+        format!("{key}:remove"),
+        move || {
+            drop(placed);
+            Ok(())
+        },
+        |_, removed| removed,
+    );
+    if let Err(error) = started {
+        soyeht_platform::log::failure("engine.move_native_remove_not_started", &error);
+    }
 }
 
 /// A move that can be started, with its manifest and its pane.
@@ -149,13 +174,13 @@ fn open(
     Ok(Opened::Ready(Box::new((row, manifest, pane))))
 }
 
-/// Starts the agent of the arrival. `placed` is what became of the harness's own session: `None`
-/// when the source sent none.
+/// Starts the agent of the arrival. `placed` is what became of the harness's own session, which
+/// the agent keeps once it is started.
 fn finish(
     core: &mut Core,
     (connection, params): (&str, &Value),
     (mut row, manifest, pane): Ready,
-    placed: Option<Placed>,
+    placed: Option<&Placed>,
 ) -> Result<Outcome> {
     let request: MoveStartParams = model::typed_params(params)?;
     let seq = request.commit_seq.parse::<u64>().unwrap_or(0);
@@ -177,10 +202,10 @@ fn finish(
     row.state = MoveState::Started;
     row.commit_seq = Some(seq);
     row.reason = match placed {
-        Some(Err(reason)) => Some(reason.to_owned()),
+        Some(Err(reason)) => Some((*reason).to_owned()),
         _ => None,
     };
-    if let Some(Ok(placed)) = &placed {
+    if let Some(Ok(placed)) = placed {
         // The harness loads the session by this id, as it does after any restart.
         state.session_id = Some(placed.session.clone());
         state.moved_session = Some(MovedSession {
@@ -204,6 +229,10 @@ fn finish(
         Some((connection, method::MOVE_START, params)),
         result.clone(),
     )?;
+    if let Some(Ok(placed)) = placed {
+        // The agent that loads the session is started: the folder is the harness's now.
+        placed.keep();
+    }
     status::forget(core, &row.move_id);
     super::commit::clean(core, &row.move_id, "started")?;
     core.spawn_then_reply(&pane, result)

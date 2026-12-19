@@ -61,6 +61,8 @@ const MOVE_FILES_DELAY: &str = "test-move-files-delay-ms";
 const MOVE_FILES_REACHED: &str = "test-move-files-reached";
 /// Storing a move's arrival fails while this file exists.
 const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
+/// Milliseconds a harness may take to load a session a move placed.
+const PLACED_SESSION_LOAD: &str = "test-placed-session-load-ms";
 /// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
 const SESSION_LAYOUT: &str = "test-session-layout";
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
@@ -302,6 +304,11 @@ impl Hooks for FileHooks {
 
     fn fail_move_arrival(&self) -> bool {
         self.marker(FAIL_MOVE_ARRIVAL).is_file()
+    }
+
+    fn placed_session_load_ms(&self) -> u64 {
+        self.number(PLACED_SESSION_LOAD)
+            .unwrap_or(soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000)
     }
 
     fn fail_move_record(&self, step: &str) -> bool {

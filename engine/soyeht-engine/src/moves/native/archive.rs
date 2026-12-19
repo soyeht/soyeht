@@ -44,7 +44,8 @@ pub(crate) enum Left {
     NoSession,
     /// A file the session cannot be resumed without is not there.
     Missing,
-    /// A file is a link, or has another name, or is not a regular file.
+    /// A file is a link, has another hard link, or is opened by a name that is not the
+    /// declaration's.
     Unsafe,
     /// A file is not a regular file, or the files together are over `moveNativeBytes`.
     Unfit,
@@ -111,9 +112,11 @@ pub(crate) fn pack(layout: &Layout, session: &str, into: &Path) -> Result<(), Le
     if !layout.can_carry() {
         return Err(Left::Grants);
     }
+    if !is_session_id(session) {
+        return Err(Left::NoSession);
+    }
     let folder = layout.folder_of(session);
-    let found = std::fs::symlink_metadata(&folder);
-    if !is_session_id(session) || !found.is_ok_and(|found| found.is_dir()) {
+    if !std::fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
         return Err(Left::NoSession);
     }
     let mut room = limits::MOVE_NATIVE_BYTES as u64;

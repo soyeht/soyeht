@@ -307,12 +307,15 @@ impl Background {
         self.activate(key);
     }
 
-    fn activate(&mut self, key: &str) {
+    /// Marks `key` as running, so `spawn_background` and `accepts` leave it alone until
+    /// [`Background::deactivate`]: for a request whose work runs as an `Offload` and must not
+    /// run twice at once.
+    pub(crate) fn activate(&mut self, key: &str) {
         self.active.insert(key.to_owned());
         *self.turned.entry(key.to_owned()).or_default() += 1;
     }
 
-    fn deactivate(&mut self, key: &str) {
+    pub(crate) fn deactivate(&mut self, key: &str) {
         self.active.remove(key);
         *self.turned.entry(key.to_owned()).or_default() += 1;
     }

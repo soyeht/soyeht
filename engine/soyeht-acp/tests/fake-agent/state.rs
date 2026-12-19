@@ -144,7 +144,13 @@ impl Settings {
             .ok_or(Error::InvalidStateDirectory)?;
         if !matches!(
             load.as_str(),
-            "supported" | "unsupported" | "advertised-only" | "missing" | "no-rollout" | "timeout"
+            "supported"
+                | "unsupported"
+                | "advertised-only"
+                | "missing"
+                | "no-rollout"
+                | "timeout"
+                | "failing"
         ) {
             return Err(Error::UnknownLoadPolicy);
         }

@@ -315,6 +315,18 @@ is decided by the target's own adapter, not by the manifest.
 If the harness refuses at step 6, the engine does what contract 04 section 6 already does for a
 lost native session: it opens a new session with the package and says so in the pane
 ("native session lost; continuing with the latest messages"). The result says `package` and why.
+For a session that a move placed, "refuses" is any failure of `session/load` except one that asks
+the person to sign in (which is not about the session), and a load that has not answered within
+`harnessSwitchTimeoutSec`: the pane does not retry a session it was told is there, and the package
+is queued ahead of the prompt that says to continue, so the new session meets both in that order.
+When the load succeeds, the agent is told first that the conversation was moved and that its folder
+and branch are now the ones of the arrival.
+
+The version of the target's harness is the one reported by the last pane that started the same
+program here (the launch and the digest of its file, as `harness.list` tells builds apart). Until a
+pane of the harness has started on this machine the version is not known, and the move is `package`
+with `native_version`. The placing of two starts of one move never runs at once, and files placed
+for an agent that was not started (the start failed or ran out of time) are removed.
 
 **The adapter's declaration** (`Layout` in the engine) is the folder that holds one folder for each
 session of the harness, the files of a session folder by name (each `required` or not, and whether it

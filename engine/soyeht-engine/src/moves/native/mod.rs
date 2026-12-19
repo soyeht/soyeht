@@ -14,6 +14,19 @@ mod cursor;
 mod layout;
 pub(super) mod settle;
 
+/// What a move's row says when it continues from the package although the source sent the
+/// harness's own session (contract 26, section 6.2).
+pub(super) mod reason {
+    /// This machine has no declaration for the harness, or the source sent no session.
+    pub(in crate::moves) const UNSUPPORTED: &str = "native_unsupported";
+    /// The harness here has a version the declaration does not accept for the source's.
+    pub(in crate::moves) const VERSION: &str = "native_version";
+    /// The artifact or its placing was refused.
+    pub(in crate::moves) const REFUSED: &str = "native_refused";
+    /// The harness could not load the session that was placed.
+    pub(in crate::moves) const LOST: &str = "native_lost";
+}
+
 pub(crate) use archive::{likely, pack, place, remove};
 pub(crate) use layout::is_session_id;
 pub use layout::{Layout, SessionFile, same_version};

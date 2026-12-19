@@ -16,6 +16,11 @@ const NATIVE: Side<'static> = Side {
 /// The source commits and the target starts, which continues the conversation as `continue`
 /// says. The event `started` of the target.
 fn start(pair: &mut Pair, id: &str) -> Value {
+    start_as(pair, id, false)
+}
+
+/// [`start`], with the person's choice to continue the turn the move interrupted.
+fn start_as(pair: &mut Pair, id: &str, keep_going: bool) -> Value {
     pair.from.call(
         "move.commit",
         json!({"moveId":id,"idempotencyKey":format!("commit-{id}")}),
@@ -26,7 +31,7 @@ fn start(pair: &mut Pair, id: &str) -> Value {
         .to_owned();
     let started = pair.to.call(
         "move.start",
-        json!({"moveId":id,"commitSeq":seq,"continue":false,"idempotencyKey":format!("start-{id}")}),
+        json!({"moveId":id,"commitSeq":seq,"continue":keep_going,"idempotencyKey":format!("start-{id}")}),
     );
     assert_eq!(started["state"], "starting");
     updated(&mut pair.to, id, "started")
@@ -160,25 +165,109 @@ fn a_native_artifact_that_a_stranger_made_is_refused_and_places_nothing() {
 
 #[test]
 fn a_harness_that_cannot_load_what_was_placed_says_the_move_continued_from_the_package() {
-    let missing = Side {
-        arguments: &[
-            "--modes",
-            "config",
-            "--session-folders",
-            "--load",
-            "missing",
-        ],
-        ..NATIVE
-    };
-    let mut pair = pair_with("native-five", &NATIVE, &missing);
-    let pane = arrive(&mut pair, "native-e");
-    let session = source_session(&mut pair);
-    let started = start(&mut pair, "native-e");
+    let (mut pair, pane, session) = lost_with("native-five", LOAD_MISSING);
+    let started = start(&mut pair, "native-five");
     assert_eq!(started["continuation"], "native");
     wait_until("the move to say it was lost", || {
-        status(&mut pair.to, "native-e")["reason"] == "native_lost"
+        status(&mut pair.to, "native-five")["reason"] == "native_lost"
     });
-    let row = status(&mut pair.to, "native-e");
+    let row = status(&mut pair.to, "native-five");
     assert_eq!(row["continuation"], "package");
+    assert_ne!(arrival_session(&mut pair, &pane), session);
+}
+
+const LOAD_MISSING: &[&str] = &[
+    "--modes",
+    "config",
+    "--session-folders",
+    "--load",
+    "missing",
+];
+const LOAD_FAILING: &[&str] = &[
+    "--modes",
+    "config",
+    "--session-folders",
+    "--load",
+    "failing",
+];
+const LOAD_SILENT: &[&str] = &[
+    "--modes",
+    "config",
+    "--session-folders",
+    "--load",
+    "timeout",
+];
+
+/// What a target's harness that cannot load the session the move placed does, by what it says.
+fn lost_with(name: &str, arguments: &[&str]) -> (Pair, String, String) {
+    let refusing = Side {
+        arguments,
+        ..NATIVE
+    };
+    let mut pair = pair_with(name, &NATIVE, &refusing);
+    let pane = arrive(&mut pair, name);
+    let session = source_session(&mut pair);
+    (pair, pane, session)
+}
+
+/// The kinds and texts of the transcript of the arrival's pane, in order.
+fn transcript(pair: &mut Pair, pane: &str) -> Vec<(String, String)> {
+    pair.to
+        .call("pane.transcript", json!({"paneId":pane,"limit":50}))["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["kind"].as_str().unwrap_or_default().to_owned(),
+                item["text"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_session_that_cannot_be_loaded_gets_the_package_before_the_prompt_that_says_to_continue() {
+    let (mut pair, pane, session) = lost_with("native-six", LOAD_MISSING);
+    let started = start_as(&mut pair, "native-six", true);
+    assert_eq!(started["continuation"], "native");
+    wait_until("the move to say it was lost", || {
+        status(&mut pair.to, "native-six")["reason"] == "native_lost"
+    });
+    assert_ne!(arrival_session(&mut pair, &pane), session);
+    wait_until("the continue prompt to reach the agent", || {
+        transcript(&mut pair, &pane)
+            .iter()
+            .any(|(_, text)| text.contains("Continue where you stopped"))
+    });
+    let items = transcript(&mut pair, &pane);
+    let marker = items.iter().position(|(kind, _)| kind == "handover");
+    let go_on = items
+        .iter()
+        .position(|(_, text)| text.contains("Continue where you stopped"));
+    assert!(marker < go_on, "the package comes first: {items:?}");
+    assert!(marker.is_some(), "{items:?}");
+}
+
+#[test]
+fn any_failure_to_load_the_placed_session_continues_from_the_package() {
+    let (mut pair, pane, session) = lost_with("native-seven", LOAD_FAILING);
+    start(&mut pair, "native-seven");
+    wait_until("the move to say it was lost", || {
+        status(&mut pair.to, "native-seven")["reason"] == "native_lost"
+    });
+    assert_ne!(arrival_session(&mut pair, &pane), session);
+    let row = status(&mut pair.to, "native-seven");
+    assert_eq!(row["continuation"], "package");
+}
+
+#[test]
+fn a_harness_that_does_not_answer_the_load_in_time_continues_from_the_package() {
+    let (mut pair, pane, session) = lost_with("native-eight", LOAD_SILENT);
+    fs::write(pair.target.path.join("test-placed-session-load-ms"), "1500").unwrap();
+    start(&mut pair, "native-eight");
+    wait_until("the move to say it was lost", || {
+        status(&mut pair.to, "native-eight")["reason"] == "native_lost"
+    });
     assert_ne!(arrival_session(&mut pair, &pane), session);
 }
