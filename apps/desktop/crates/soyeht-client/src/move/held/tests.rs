@@ -337,20 +337,43 @@ fn the_banner_finds_a_move_again_before_its_commit_and_while_the_other_end_is_in
             "{state}"
         );
     }
-    assert!(!finds_again(&banner_state("source", "prepared", "e1"), &all, "other"));
+    assert!(!finds_again(
+        &banner_state("source", "prepared", "e1"),
+        &all,
+        "other"
+    ));
     // The record, a move this computer holds the target of, and an end the window does not reach
     // are not offered by the banner.
-    assert!(!finds_again(&banner_state("source", "committed", "e1"), &all, "m1"));
-    assert!(!finds_again(&banner_state("target", "arrived", "e1"), &all, "m1"));
-    assert!(!finds_again(&banner_state("source", "prepared", "e2"), &all, "m1"));
-    assert!(!finds_again(&banner_state("source", "prepared", "e1"), &Computers::default(), "m1"));
+    assert!(!finds_again(
+        &banner_state("source", "committed", "e1"),
+        &all,
+        "m1"
+    ));
+    assert!(!finds_again(
+        &banner_state("target", "arrived", "e1"),
+        &all,
+        "m1"
+    ));
+    assert!(!finds_again(
+        &banner_state("source", "prepared", "e2"),
+        &all,
+        "m1"
+    ));
+    assert!(!finds_again(
+        &banner_state("source", "prepared", "e1"),
+        &Computers::default(),
+        "m1"
+    ));
 }
 
 #[test]
 fn a_paused_sheet_refuses_close_and_cancel_unless_the_move_is_found_again() {
     let mut held = held();
     ready(&mut held);
-    assert!(!held.refuses(Act::Close, false), "before Move the sheet closes");
+    assert!(
+        !held.refuses(Act::Close, false),
+        "before Move the sheet closes"
+    );
     held.sheet.begin();
     held.sheet.apply(Update::Ended {
         index: 0,
