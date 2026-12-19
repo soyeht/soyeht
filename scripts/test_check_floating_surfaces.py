@@ -36,9 +36,10 @@ class FloatingSurfaceGateTests(unittest.TestCase):
                 "let i = raised(palette, radius::CARD, elevation::PANEL);",
                 "use crate::neo::{self, raised};",
                 "use crate::neo::{floating, well as inset};",
+                "let j = view.paneWell(radius: 3)",
             ]
         )
-        self.assertEqual(violations(source), [1, 2, 3, 4, 5, 6, 8, 9, 10, 11])
+        self.assertEqual(violations(source), [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12])
 
     def test_ignores_comments(self) -> None:
         source = "// Was neo::raised and field_well.\n/// raised_chip\nlet x = 1;\n"
@@ -89,6 +90,10 @@ class FloatingSurfaceGateTests(unittest.TestCase):
         allowed = {f"{VIEWS}/gone.rs": "was a resting surface"}
         with mock.patch.dict(check_floating_surfaces.ALLOWED, allowed, clear=True):
             self.assertIn("allowed file not found", scan(root)[0])
+
+    def test_every_listed_mac_file_exists(self) -> None:
+        for relative in check_floating_surfaces.MAC_FILES:
+            self.assertTrue((ROOT / relative).is_file(), relative)
 
     def test_the_repository_is_clean_and_every_allowed_file_has_a_reason(self) -> None:
         self.assertEqual(scan(ROOT), [])

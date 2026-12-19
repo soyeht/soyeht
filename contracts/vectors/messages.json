@@ -2729,6 +2729,43 @@
     }
   },
   {
+    "name": "request:power.status",
+    "type": "RequestEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "method": "power.status",
+      "params": {}
+    }
+  },
+  {
+    "name": "response:power.status",
+    "type": "SuccessEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "id": "request-1",
+      "result": {
+        "keepAwake": true,
+        "state": "held",
+        "lidCovered": true
+      }
+    }
+  },
+  {"name": "PowerStatusParams", "type": "PowerStatusParams", "value": {}},
+  {"name": "PowerState", "type": "PowerState", "value": "held"},
+  {"name": "PowerPauseReason", "type": "PowerPauseReason", "value": "battery_floor"},
+  {
+    "name": "PowerStatus:paused",
+    "type": "PowerStatus",
+    "value": {
+      "keepAwake": true,
+      "state": "paused",
+      "pausedReason": "battery_floor",
+      "lidCovered": false,
+      "batteryPercent": 20
+    }
+  },
+  {
     "name": "request:settings.get",
     "type": "RequestEnvelope",
     "value": {
@@ -3277,6 +3314,21 @@
         "at": "2026-09-11T00:00:00Z",
         "key": "record.default",
         "value": false
+      }
+    }
+  },
+  {
+    "name": "event:power.changed",
+    "type": "NotificationEnvelope",
+    "value": {
+      "jsonrpc": "2.0",
+      "method": "power.changed",
+      "params": {
+        "keepAwake": true,
+        "state": "paused",
+        "pausedReason": "battery_only",
+        "lidCovered": false,
+        "batteryPercent": 80
       }
     }
   },

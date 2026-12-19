@@ -1515,6 +1515,99 @@ public struct SettingsSetResult: Codable, Sendable {
     }
 }
 
+public struct PowerStatusParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `off`
+    case `held`
+    case `paused`
+    case `unsupported`
+    case `failed`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [PowerState] = [.`off`, .`held`, .`paused`, .`unsupported`, .`failed`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "off": self = .`off`
+        case "held": self = .`held`
+        case "paused": self = .`paused`
+        case "unsupported": self = .`unsupported`
+        case "failed": self = .`failed`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`off`: "off"
+        case .`held`: "held"
+        case .`paused`: "paused"
+        case .`unsupported`: "unsupported"
+        case .`failed`: "failed"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = PowerState(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public enum PowerPauseReason: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `battery_floor`
+    case `battery_only`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [PowerPauseReason] = [.`battery_floor`, .`battery_only`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "battery_floor": self = .`battery_floor`
+        case "battery_only": self = .`battery_only`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`battery_floor`: "battery_floor"
+        case .`battery_only`: "battery_only"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = PowerPauseReason(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct PowerStatus: Codable, Sendable {
+    public var `keepAwake`: Bool
+    public var `state`: PowerState
+    public var `pausedReason`: PowerPauseReason?
+    public var `lidCovered`: Bool
+    public var `batteryPercent`: UInt32?
+    public init(`keepAwake`: Bool, `state`: PowerState, `pausedReason`: PowerPauseReason? = nil, `lidCovered`: Bool, `batteryPercent`: UInt32? = nil) {
+        self.`keepAwake` = `keepAwake`
+        self.`state` = `state`
+        self.`pausedReason` = `pausedReason`
+        self.`lidCovered` = `lidCovered`
+        self.`batteryPercent` = `batteryPercent`
+    }
+}
+
 public struct AuthChallengeEvent: Codable, Sendable {
     public var `nonce`: ByteString
     public var `engineId`: Id
@@ -3587,7 +3680,9 @@ public struct PaneQueuedEvent: Codable, Sendable {
     public var `n`: UInt32
     public var `promptIds`: [Id]
     public var `draft`: Bool
-    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `n`: UInt32, `promptIds`: [Id], `draft`: Bool) {
+    public var `agentMessage`: AgentMessageSource?
+    public var `paneName`: String?
+    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `n`: UInt32, `promptIds`: [Id], `draft`: Bool, `agentMessage`: AgentMessageSource? = nil, `paneName`: String? = nil) {
         self.`eventId` = `eventId`
         self.`at` = `at`
         self.`actor` = `actor`
@@ -3595,6 +3690,8 @@ public struct PaneQueuedEvent: Codable, Sendable {
         self.`n` = `n`
         self.`promptIds` = `promptIds`
         self.`draft` = `draft`
+        self.`agentMessage` = `agentMessage`
+        self.`paneName` = `paneName`
     }
 }
 
@@ -9522,6 +9619,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case engineReadiness = "engine.readiness"
     case settingsGet = "settings.get"
     case settingsSet = "settings.set"
+    case powerStatus = "power.status"
     case panePrompt = "pane.prompt"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
@@ -9693,6 +9791,7 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case ptydLost = "ptyd.lost"
     case paneUpdated = "pane.updated"
     case settingsChanged = "settings.changed"
+    case powerChanged = "power.changed"
     case projectTrustChanged = "project.trust_changed"
     case paneSessionStarted = "pane.session_started"
     case paneTurnEnded = "pane.turn_ended"
@@ -9788,6 +9887,7 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .ptydLost: EventDescriptor(paramsType: "PtydLostEvent", durable: true),
     .paneUpdated: EventDescriptor(paramsType: "PaneUpdatedEvent", durable: true),
     .settingsChanged: EventDescriptor(paramsType: "SettingsChangedEvent", durable: true),
+    .powerChanged: EventDescriptor(paramsType: "PowerStatus", durable: false),
     .projectTrustChanged: EventDescriptor(paramsType: "ProjectTrustChangedEvent", durable: true),
     .paneSessionStarted: EventDescriptor(paramsType: "PaneSessionStartedEvent", durable: true),
     .paneTurnEnded: EventDescriptor(paramsType: "PaneTurnEndedEvent", durable: true),

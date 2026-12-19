@@ -43,6 +43,9 @@ impl State {
                 workspace_ids,
                 trust,
             } => self.trust.changed(workspace_ids, trust),
+            Event::ProjectTrustFailed {
+                refusal: Some(refusal),
+            } => self.report(problem::kind::PROJECT_TRUST_REFUSED, refusal),
             _ => self.report(
                 problem::kind::PROJECT_TRUST_NOT_SAVED,
                 soyeht_protocol::client_policy::PROJECT_TRUST_FAILED,

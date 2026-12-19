@@ -2089,6 +2089,58 @@
       ],
       "additionalProperties": true
     },
+    "PowerStatusParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "PowerState": {
+      "type": "string",
+      "enum": [
+        "off",
+        "held",
+        "paused",
+        "unsupported",
+        "failed"
+      ]
+    },
+    "PowerPauseReason": {
+      "type": "string",
+      "enum": [
+        "battery_floor",
+        "battery_only"
+      ]
+    },
+    "PowerStatus": {
+      "description": "Whether this computer is kept awake for the agents (contract 27). `keepAwake` is the setting `power.keepAwake`, what the person asked for, kept across an engine restart. `state` is what the engine did about it: `off` (not asked), `held` (the system will not go to sleep on its own for lack of activity; the screen may still turn off), `paused` (asked, and let go for the reason in `pausedReason`; the engine holds again by itself when the reason ends), `unsupported` (this system cannot be held, and nothing is kept) or `failed` (the system refused, and the engine tries again within a minute). `lidCovered` is true only while `held` and when closing the lid is covered too. `batteryPercent` is the charge when the computer runs on a battery, and is absent on mains power or when there is none.",
+      "type": "object",
+      "properties": {
+        "keepAwake": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/PowerState"
+        },
+        "pausedReason": {
+          "$ref": "#/$defs/PowerPauseReason"
+        },
+        "lidCovered": {
+          "type": "boolean"
+        },
+        "batteryPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "keepAwake",
+        "state",
+        "lidCovered"
+      ],
+      "additionalProperties": true
+    },
     "AuthChallengeEvent": {
       "type": "object",
       "properties": {
@@ -5273,6 +5325,14 @@
         },
         "draft": {
           "type": "boolean"
+        },
+        "agentMessage": {
+          "$ref": "#/$defs/AgentMessageSource",
+          "description": "Present when the prompt is a message another pane sent with `agent.message` (contract 04 R17, ADR 0188): the sender. A client shows the message flowing from that pane to this one for `messageFlowMs` of `x-clientPolicy`."
+        },
+        "paneName": {
+          "type": "string",
+          "description": "The name of the pane the prompt was queued in, reduced to one line like the sender's. Present with `agentMessage`, so the sender's header can say where its message went."
         }
       },
       "required": [
@@ -15400,6 +15460,8 @@
     "MoveWarningKind",
     "PermissionOptionKind",
     "PermissionRequestKind",
+    "PowerPauseReason",
+    "PowerState",
     "PromptStatus",
     "ReadinessSystem",
     "SnapshotSection",
@@ -15777,6 +15839,15 @@
         "$ref": "#/$defs/SettingsSetResult"
       },
       "mutation": true
+    },
+    "power.status": {
+      "params": {
+        "$ref": "#/$defs/PowerStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PowerStatus"
+      },
+      "mutation": false
     },
     "pane.prompt": {
       "params": {
@@ -17203,6 +17274,12 @@
       },
       "durable": true
     },
+    "power.changed": {
+      "params": {
+        "$ref": "#/$defs/PowerStatus"
+      },
+      "durable": false
+    },
     "project.trust_changed": {
       "params": {
         "$ref": "#/$defs/ProjectTrustChangedEvent"
@@ -17820,6 +17897,17 @@
       "type": "boolean",
       "default": true
     },
+    "power.keepAwake": {
+      "type": "boolean",
+      "default": false
+    },
+    "power.batteryFloorPercent": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 100,
+      "default": 20,
+      "choices": [10, 20, 30, 50, 100]
+    },
     "harness.preferredId": {
       "type": "string",
       "maxLength": 128,
@@ -17942,6 +18030,7 @@
       "applyBudgetMs": 4,
       "diagnosticsMs": 30000,
       "copiedFeedbackMs": 1500,
+      "messageFlowMs": 4000,
       "serviceCommandMs": 60000,
       "bridgeStartMs": 20000,
       "bridgeGreetingMs": 45000,
@@ -18162,6 +18251,16 @@
       "diagnosticsCopied": "Diagnostics copied. Paste them into your message.",
       "diagnosticsFailed": "Soyeht could not collect the diagnostics.",
       "diagnosticsUnavailable": "This copy of Soyeht has no diagnostics program.",
+      "keepAwakeTitle": "Keep awake",
+      "keepAwakeHelp": "Keep the computer awake for agents. The screen can still turn off.",
+      "keepAwakeLidNote": "Closing the lid may still put this computer to sleep.",
+      "keepAwakeBatteryNote": "On battery, a closed lid drains the charge and can heat up a bag.",
+      "keepAwakePausedFloor": "Paused: battery at {percent}%.",
+      "keepAwakePausedBatteryOnly": "Paused: running on battery.",
+      "keepAwakeBatteryFloorTitle": "On battery, keep awake down to",
+      "keepAwakeBatteryFloorOnly": "Never on battery",
+      "keepAwakeUnsupported": "This computer cannot be kept awake from Soyeht.",
+      "keepAwakeFailed": "Soyeht could not keep the computer awake. Try again.",
       "copyCode": "Copy code",
       "copiedCode": "Copied",
       "crashNoticeTitle": "Soyeht closed unexpectedly",
