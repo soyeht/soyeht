@@ -135,7 +135,7 @@ private func state(
 ) async -> (client: EngineClient, service: FakePowerHelperService) {
   let (client, service) = clientWithHelper(known, fails: fails)
   client.requestStub = { _, params in
-    before.forEach { client.power.apply($0) }
+    for status in before { client.power.apply(status) }
     return .object(["key": params["key"], "value": params["value"]])
   }
   _ = await client.power.setKeepAwake(true, through: client)
