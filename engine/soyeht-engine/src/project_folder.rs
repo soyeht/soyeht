@@ -182,7 +182,7 @@ pub(crate) fn create(core: &mut Core, connection: &str, params: &Value) -> Resul
     }
 }
 
-fn canonical_text(folder: &Path) -> Result<String> {
+pub(crate) fn canonical_text(folder: &Path) -> Result<String> {
     canonicalize(folder)
         .map_err(errors::io)?
         .to_str()
