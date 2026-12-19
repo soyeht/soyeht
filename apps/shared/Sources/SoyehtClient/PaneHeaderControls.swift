@@ -44,10 +44,25 @@ public enum PaneHeaderAction: String, CaseIterable, Sendable {
 
 /// The icon actions a pane header exposes, in order. An agent pane's harness switch lives in
 /// its composer ("Claude ▾"), not in the header.
+///
+/// The header draws three controls (the approved redesign): split, a "…" menu and close. The menu
+/// holds what is not split or close, so the header stays quiet and every action stays one click
+/// away. `actions` is all of them in one list, for the menu a narrow header folds everything into.
 public struct PaneHeaderControls: Equatable, Sendable {
   public let actions: [PaneHeaderAction]
 
   public init(mode: PaneMode) {
     actions = (mode == .agent ? [.loop] : []) + [.tasks, .splitColumns, .splitRows, .close]
+    overflow = (mode == .agent ? [.loop] : []) + [.splitRows, .tasks]
   }
+
+  /// The controls a wide header draws in the row: the split, the "…" menu and close.
+  public static let inlineControlCount = 3
+
+  /// The action drawn as an icon at the row's start: the split into columns.
+  public static let split: PaneHeaderAction = .splitColumns
+
+  /// The actions behind the "…" menu of a wide header, in the order it lists them: the loop
+  /// (agent panes), the other split ("arrange") and the workspace's tasks ("list").
+  public let overflow: [PaneHeaderAction]
 }

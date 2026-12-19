@@ -8,11 +8,8 @@ struct TaskField: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       DialogFieldLabel(title: title)
-      TextField("", text: $text).font(MacTheme.chrome(MacTheme.TypeScale.label, weight: .semibold))
-        .textFieldStyle(.plain).padding(.horizontal, MacTheme.Space.x14).frame(
-          height: DesignTokens.Layout.taskFieldHeight
-        )
-        .neoWell(radius: MacTheme.Radius.control)
+      TextField("", text: $text).font(MacTheme.ui(MacTheme.TypeScale.label, weight: .semibold))
+        .textFieldStyle(.plain).floatingField()
     }
   }
 }
@@ -27,13 +24,13 @@ struct TaskEditor: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       DialogFieldLabel(title: title)
       ZStack(alignment: .bottomLeading) {
-        TextEditor(text: $text).font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        TextEditor(text: $text).font(MacTheme.ui(MacTheme.TypeScale.caption))
           .scrollContentBackground(.hidden)
           .padding(
             EdgeInsets(
               top: 8, leading: 10, bottom: showsAccessories ? 28 : 8, trailing: 10))
         if showsAccessories { editorAccessories }
-      }.frame(height: DesignTokens.Layout.taskEditorHeight).neoWell(radius: MacTheme.Radius.control)
+      }.floatingField(textArea: true).frame(height: DesignTokens.Layout.taskEditorHeight)
     }
   }
 
@@ -61,8 +58,8 @@ struct DialogFieldLabel: View {
   let title: String
 
   var body: some View {
-    Text(title).font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold)).tracking(1)
-      .foregroundStyle(MacTheme.muted)
+    Text(title).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+      .foregroundStyle(MacTheme.secondary)
   }
 }
 
@@ -75,13 +72,8 @@ struct WorkspaceDefaultToggle: View {
     } label: {
       HStack(spacing: MacTheme.Space.x6) {
         Text("Use workspace default")
-          .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
-        ZStack {
-          Capsule().fill(MacTheme.well).frame(width: 36, height: 20)
-          Color.clear.frame(width: 16, height: 16)
-            .neoRaised(radius: MacTheme.Radius.pill, elevation: .toggle)
-            .offset(x: isOn ? 8 : -8)
-        }.frame(width: 36, height: 20)
+          .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
+        PreferenceToggle(isOn: isOn)
       }.foregroundStyle(MacTheme.secondary)
     }
     .buttonStyle(.plain).accessibilityValue(isOn ? "On" : "Off")
@@ -95,14 +87,13 @@ struct DialogOptionLabel: View {
   var body: some View {
     HStack(spacing: MacTheme.Space.x5) {
       Image(systemName: icon).font(.system(size: MacTheme.TypeScale.control, weight: .medium))
-      Text(title).font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+      Text(title).font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
       Image(systemName: "chevron.down").font(
         .system(size: MacTheme.TypeScale.small, weight: .medium)
       )
       .foregroundStyle(MacTheme.muted)
     }
     .foregroundStyle(MacTheme.secondary)
-    .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x6)
-    .neoRaised(radius: MacTheme.Radius.pill, elevation: .chip)
+    .floatingField()
   }
 }

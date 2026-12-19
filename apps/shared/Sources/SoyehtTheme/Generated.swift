@@ -424,6 +424,7 @@ public enum DesignTokens {
     public static let darkMenuOpacity: CGFloat = 0.5
     public static let darkSheetOpacity: CGFloat = 0.6
     public static let darkScrimOpacity: CGFloat = 0.5
+    public static let hairlineWidth: CGFloat = 1
   }
 
   public enum Menu {
@@ -437,12 +438,18 @@ public enum DesignTokens {
     public static let iconSize: CGFloat = 16
     public static let checkSize: CGFloat = 16
     public static let chevronSize: CGFloat = 14
+    public static let maxHeight: CGFloat = 340
+    public static let iconGlyphSize: CGFloat = 14
+    public static let checkGlyphSize: CGFloat = 12
   }
 
   public enum Control {
     public static let height: CGFloat = 32
     public static let radius: CGFloat = 8
     public static let focusWidth: CGFloat = 1.5
+    public static let toggleWidth: CGFloat = 40
+    public static let toggleHeight: CGFloat = 22
+    public static let toggleKnobSize: CGFloat = 16
   }
 
   public enum Sheet {

@@ -45,3 +45,16 @@ the rail, the theme swatch) with a reason; an entry whose file is flat fails the
 The desktop client moves first (menus, sheets, tooltips, fields, selects, switches, Preferences). The
 Mac and iPhone follow, reading the same tokens, and their view files join the check. A person-visible
 name is "agent", never "harness".
+
+### The Mac
+
+The Mac draws every floating surface through one modifier of `SoyehtClient`, `floatingSurface(_:casts:)`
+(`FloatingSurface.swift`), and its controls through `FloatingButtonStyle`, `floatingField` and
+`FloatingMenuRow` (`FloatingControls.swift`); no view builds its own variant. The shadow colour is
+`SoyehtThemeColors.cast`, the Swift side of the cast-colour rule. Preferences and the editor palette are
+in-window overlays that draw their own surface and a `floatingScrim()`. A system sheet or popover is framed
+and shadowed by the system, so inside it the surface draws only the `face` (`casts: false`, or
+`macSheetSurface`). The composer's model, effort and permission-mode choices are a floating popover of
+rows on the Mac (`FloatingMenuPopover`), because the system menu cannot draw a second line, a check and no
+fill; the phone keeps its system menus. The files of these surfaces are in `MAC_FILES` of
+`check_floating_surfaces.py`.

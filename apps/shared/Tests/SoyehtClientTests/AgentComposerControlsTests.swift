@@ -62,8 +62,6 @@ private enum Harness {
   #expect(try #require(controls.model).label == "Opus 5 (1M)")
   #expect(controls.effort == nil)
   #expect(try #require(controls.permission).currentMode?.name == "Accept edits")
-  #expect(controls.showsThinkingSeparator)
-  #expect(controls.showsPermissionSeparator)
   #expect(controls.placeholder == "Message Claude…")
 }
 
@@ -90,8 +88,6 @@ private enum Harness {
   #expect(controls.model == nil)
   #expect(controls.effort == nil)
   #expect(controls.permission == nil)
-  #expect(!controls.showsThinkingSeparator)
-  #expect(!controls.showsPermissionSeparator)
   #expect(controls.action == .send(enabled: false))
 }
 

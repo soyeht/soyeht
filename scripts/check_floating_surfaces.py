@@ -6,7 +6,8 @@ or inset. Only what rests on the window is neumorphic: the pane shell, the top b
 rail item.
 
 The gate reads every file of the desktop's `views/`, so a new popover file is covered the day it is
-added, and rejects the raised and inset helpers in it. `ALLOWED` lists the few files of a resting
+added, and rejects the raised and inset helpers in it. The Mac's files are not all floating, so
+`MAC_FILES` lists the ones that are (ADR 0191). `ALLOWED` lists the few files of a resting
 surface that use them, each with the reason; an entry whose file no longer needs it fails the gate,
 so the list cannot outlive its need.
 """
@@ -20,18 +21,56 @@ import sys
 from check_mac_view_colors import code_only
 
 VIEWS = "apps/desktop/crates/soyeht-desktop/src/views"
+# Mac and shared files of floating surfaces. `WorkspaceWindow.swift` and `MacStyle.swift` are left
+# out because they also draw what rests on the window (the tab bar and the rail), which stays raised.
+MAC = "apps/mac/Sources/"
+SHARED = "apps/shared/Sources/SoyehtClient/"
+MAC_FILES: tuple[str, ...] = (
+    f"{MAC}PreferencesPanel.swift",
+    f"{MAC}GeneralPreferencesPanel.swift",
+    f"{MAC}ThemePreferencesPanel.swift",
+    f"{MAC}PreferencesHarnesses.swift",
+    f"{MAC}PreferencesSwitchPanels.swift",
+    f"{MAC}SkillsPreferencesPanel.swift",
+    f"{MAC}ReadinessChecklistView.swift",
+    f"{MAC}UsageViews.swift",
+    f"{MAC}NewTaskSheet.swift",
+    f"{MAC}NewTaskFields.swift",
+    f"{MAC}TaskDetailSheet.swift",
+    f"{MAC}ProjectTrustSheet.swift",
+    f"{MAC}NeedsYouPicker.swift",
+    f"{MAC}EditorNavigationPalette.swift",
+    f"{MAC}PairApprovalView.swift",
+    f"{MAC}PaneAutomationControls.swift",
+    f"{MAC}CrashNoticeView.swift",
+    f"{MAC}MissingWorkspaceFolderBanner.swift",
+    f"{MAC}AgentHarnessPicker.swift",
+    f"{MAC}AgentHarnessSwitchPicker.swift",
+    f"{MAC}MacAvatarSettingsSheet.swift",
+    f"{MAC}PaneExperimentCapture.swift",
+    f"{SHARED}FloatingSurface.swift",
+    f"{SHARED}FloatingControls.swift",
+    f"{SHARED}FloatingMenu.swift",
+    f"{SHARED}FloatingMenuPopover.swift",
+    f"{SHARED}AgentComposerControlViews.swift",
+    f"{SHARED}AgentPermissionModeMenu.swift",
+)
 # A resting surface (or a picture of one) that draws something raised or inset, and why. The key is
 # a file, or `file::function` when only that function of the file may.
 ALLOWED: dict[str, str] = {
     f"{VIEWS}/rail.rs": "the active rail item rests on the window and is raised",
     f"{VIEWS}/theme_swatch.rs": "the Appearance swatch is a picture of a theme's own surfaces",
+    f"{MAC}EditorHistoryViews.swift": "the history sheet still draws two `paneWell` regions, "
+    "to move to the flat hairline field",
+    f"{MAC}HarnessLoadStateRow.swift": "its `pane` style is drawn inside a pane, whose wells "
+    "stay; the floating style is flat",
 }
 
 NEUMORPHIC = re.compile(
     r"\b(?:neo::)?(?:raised|raised_shadows|raised_chip)\s*\("
     r"|\bneo::(?:raised|raised_shadows|well)\b|\bneo::\{[^}]*\b(?:raised|raised_shadows|well)\b"
     r"|\braised_chip\b|\bfield_well\b"
-    r"|\.neoRaised\s*\(|\.neoWell\s*\(|\.neoAccent\s*\(|\bNeoPillButtonStyle\b"
+    r"|\.neoRaised\s*\(|\.neoWell\s*\(|\.neoAccent\s*\(|\.paneWell\s*\(|\bNeoPillButtonStyle\b"
 )
 
 
@@ -66,8 +105,13 @@ def scan(root: pathlib.Path = pathlib.Path(".")) -> list[str]:
         if "::" in key:
             file, function = key.split("::")
             allowed_functions.setdefault(file, []).append(function)
-    for path in sorted(views.rglob("*.rs")):
-        relative = path.relative_to(root).as_posix()
+    files = [path.relative_to(root).as_posix() for path in sorted(views.rglob("*.rs"))]
+    mac = MAC_FILES if (root / MAC).is_dir() else ()
+    for relative in (*files, *mac):
+        path = root / relative
+        if not path.is_file():
+            problems.append(f"{relative}: floating surface file not found")
+            continue
         if relative in allowed_files:
             continue
         source = path.read_text(encoding="utf-8")
