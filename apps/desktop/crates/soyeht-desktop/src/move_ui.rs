@@ -29,7 +29,12 @@ fn with_held(
 
 /// What a press on the sheet does to the window.
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
-    with_held(window, cx, |held| held.press(act));
+    let finds_again = window
+        .moving
+        .as_ref()
+        .and_then(Held::move_id)
+        .is_some_and(|id| soyeht_client::r#move::finds_again(&window.state, &window.computers, id));
+    with_held(window, cx, |held| held.press(act, finds_again));
 }
 
 /// The row "Move to..." of the pane's menu: whether it works, and why not.
