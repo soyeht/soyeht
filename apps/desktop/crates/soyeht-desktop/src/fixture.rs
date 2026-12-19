@@ -487,6 +487,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The state a window holds after the events of `fixture`.
+    fn state_of(fixture: &Value) -> soyeht_client::State {
+        let mut state = soyeht_client::State::default();
+        for event in events(fixture).unwrap() {
+            state.apply(event);
+        }
+        state
+    }
+
     #[test]
     fn a_fixture_with_an_undecided_folder_asks_whether_to_trust_it() {
         let fixture = json!({
@@ -494,10 +503,7 @@ mod tests {
             "panes": [],
             "trust": [{"workspaceId": "w", "trust": "undecided"}],
         });
-        let mut state = soyeht_client::State::default();
-        for event in events(&fixture).unwrap() {
-            state.apply(event);
-        }
+        let state = state_of(&fixture);
         assert_eq!(
             state
                 .trust_prompt()
@@ -572,10 +578,7 @@ mod tests {
     fn the_arrival_of_the_moves_fixture_is_drawn_from_its_started_event_and_not_from_the_pane() {
         let fixture: Value =
             serde_json::from_str(include_str!("../examples/design_audit_move.json")).unwrap();
-        let mut state = soyeht_client::State::default();
-        for event in events(&fixture).unwrap() {
-            state.apply(event);
-        }
+        let state = state_of(&fixture);
         // The engine clears `Pane.move` when the agent starts, so the card comes from the event.
         assert!(state.pane("aria").unwrap().r#move.is_none());
         assert!(state.move_arrival("aria", "This computer").is_some());
