@@ -509,6 +509,11 @@ in the `moves` section of the snapshot) and finishes it by this table.
 | The harness refuses the native resume | `committed` | `started` as `package` | none: the session continues from the package and the pane says so | the harness's own memory; the last messages come through the package |
 | Anyone sends `move.cancel` on the source of a `committed` move | `committed` | any | the engine refuses it unless it says `targetCancelled` (which the carrier sets only from the target's own `move.cancel` answer `cancelled`) or `force` (below) | nothing |
 
+A source that is still `committing` answers a `move.cancel` with `pane_busy` until the commit ends
+(section 8.1). The carrier asks again for `x-clientPolicy.move.commitWaitMs`, since the answer
+changes by itself, and then stays at the pause that says the cancel is not done ("Cancelling"),
+which the person can try again.
+
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
 lock. A target that answers `not_found` (its data was removed) leaves only the forced release.
@@ -674,8 +679,9 @@ words of `moveRefusalOther`, never as a failure to decode.
 `moveBringBack`, `moveArrived`, `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveNothingLost`,
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
 `moveDifferentOrigin` and `moveSameProject`), and `x-clientPolicy.move` holds the rules both carriers share:
-`partsInFlight` (2), `partRetries` (3), `progressMs` (250) and `forceReleaseAfterMs` (120000: the
-wait before the person may force a release), with the state of the carrier's steps in
+`partsInFlight` (2), `partRetries` (3), `progressMs` (250), `forceReleaseAfterMs` (120000: the
+wait before the person may force a release) and `commitWaitMs` (30000: how long a cancel waits for a
+source that is still `committing`), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
 filled by one shared function, tested by the vector, so the Mac, the Windows and Linux app and the
 phone say the same sentence.

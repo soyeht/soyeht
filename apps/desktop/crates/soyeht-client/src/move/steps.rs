@@ -273,9 +273,11 @@ impl Call<'_, '_> {
             Err(halt) => return Next::End(self.ended_by(End::Target, halt, Cause::Cancelled)),
         }
         let released = cancel_request(&run.move_id, End::Source, Cancel::TargetCancelled);
-        match self.ask::<MoveStateResult>(End::Source, &released, tries) {
+        // A source that is still `committing` waits for the commit before it takes the cancel
+        // (section 8.1): it answers `pane_busy` until then.
+        match self.ask_through_busy::<MoveStateResult>(End::Source, &released, tries) {
             Ok(_) => Next::End(outcome),
-            Err(Halt::Failed(error)) if is_lost(&error) => {
+            Err(Halt::Failed(error)) if is_lost(&error) || is_busy(&error) => {
                 Next::End(Outcome::Paused(Pause::Cancelling))
             }
             Err(halt) => Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
@@ -297,9 +299,10 @@ impl Call<'_, '_> {
     }
 
     /// Cancels what a failed step left, the target first, and ends with `outcome`. A target that
-    /// does not answer its cancel is given up on when the source is cancelled too, as it is when the
-    /// person cancels a move that has not committed (section 8.3): the source, which never started the move on the target, is
-    /// released alone, so it is not left fenced; what the target holds ends with its own cleanup.
+    /// does not answer its cancel is given up on when the source is cancelled too, as it is when
+    /// the person cancels a move that has not committed (section 8.3): the source, which never
+    /// started the move on the target, is released alone, so it is not left fenced; what the
+    /// target holds ends with its own cleanup.
     pub(super) fn release(&self, run: &Run, undo: Undo, outcome: Outcome) -> Next {
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         if undo != Undo::Source
@@ -398,6 +401,10 @@ enum Commit {
     Committed(Option<String>),
     Changed,
     Released(Outcome),
+}
+
+pub(super) fn is_busy(error: &crate::Error) -> bool {
+    matches!(error, crate::Error::Remote(remote) if remote.data.kind == ErrorKind::PaneBusy)
 }
 
 fn is_not_found(error: &crate::Error) -> bool {
