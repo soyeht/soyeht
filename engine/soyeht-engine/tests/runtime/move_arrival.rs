@@ -280,6 +280,11 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
     assert_eq!(started["state"], "starting");
     let done = updated(&mut pair.to, "arrive-one", "started");
     assert_eq!(done["continuation"], "package");
+    // The clients draw the arrival from this event: the pane carries no move once it has started
+    // (contract 26, section 9.3), so the event names the pane and the computer it came from.
+    assert_eq!(done["side"], "target");
+    assert_eq!(done["paneId"], pane);
+    assert!(done["peer"]["name"].is_string() && done["at"].is_string());
     let view = pair.to.pane(&pane);
     assert!(view.get("move").is_none_or(Value::is_null));
     wait_until("the agent of the arrival", || {

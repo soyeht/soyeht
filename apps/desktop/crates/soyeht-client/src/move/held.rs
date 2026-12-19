@@ -9,7 +9,7 @@ use super::{
     menu::{self, Entry, Facts},
 };
 use crate::{Connection, State, harness_picker, state::Unfinished};
-use soyeht_protocol::{MovePeer, MoveSide, Pane, PaneMode};
+use soyeht_protocol::{MovePeer, MoveSide, MoveState, Pane, PaneMode};
 use std::sync::Arc;
 
 /// Another computer, or this one: how it says it is to the other end, and its engine.
@@ -76,6 +76,20 @@ impl Computers {
             .iter()
             .position(|other| other.peer.engine_id == peer.engine_id)
     }
+}
+
+/// Whether the banner of section 10.5 offers `move_id` to be finished: the move waits before its
+/// commit and the other end is a computer this window reaches. A move that committed is a record,
+/// which the banner does not show.
+pub fn finds_again(state: &State, computers: &Computers, move_id: &str) -> bool {
+    state
+        .unfinished_moves(computers.this_name(), &[])
+        .iter()
+        .any(|open| {
+            open.move_id == move_id
+                && matches!(open.state, MoveState::Preparing | MoveState::Prepared)
+                && computers.holds_other_end(open).is_some()
+        })
 }
 
 /// What the person presses on the sheet.
@@ -216,9 +230,17 @@ impl Held {
     }
 
     /// What a press on the sheet does to it. `true` when the move is over with, and the window
-    /// forgets it.
-    pub fn press(&mut self, act: Act) -> bool {
+    /// forgets it. `finds_again` says whether the banner would offer this move to be finished
+    /// ([`finds_again`]): a sheet paused on a move the person could not find again is not closed,
+    /// because the session would run nowhere with no way back (section 10.5).
+    pub fn press(&mut self, act: Act, finds_again: bool) -> bool {
         let sheet = &mut self.sheet;
+        if matches!(act, Act::Close | Act::Cancel)
+            && matches!(sheet.stage, Stage::Ended(Ended::Paused { .. }))
+            && !finds_again
+        {
+            return false;
+        }
         match act {
             Act::Reopen => self.shown = true,
             // Before "Move" the sheet ends; after, the move goes on behind the chip.

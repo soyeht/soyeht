@@ -218,6 +218,15 @@ fn a_commit_the_carrier_waits_for_is_told_and_a_pause_says_this_computer_still_c
     };
     assert!(lines[0].starts_with("This computer is still finishing the move to Linux box"));
     assert_eq!(actions, &[Action::CancelMove]);
+    sheet.apply(Update::Ended {
+        index: 0,
+        outcome: Outcome::Paused(Pause::CancellingHere),
+    });
+    let Stage::Ended(Ended::Paused { lines, actions, .. }) = &sheet.stage else {
+        panic!("{:?}", sheet.stage);
+    };
+    assert!(lines[0].starts_with("This computer did not answer the cancel"));
+    assert_eq!(actions, &[Action::CancelMove]);
 }
 
 #[test]

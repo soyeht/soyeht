@@ -15073,7 +15073,7 @@
     },
     "PaneMove": {
       "type": "object",
-      "description": "The move a pane is part of while it is open or finished: how a client that was not there draws the fenced pane, the record and the arrival.",
+      "description": "The move a pane is part of while it is open: how a client that was not there draws the fenced pane, the record and the arrival that has not started. The engine clears it when the move ends, and the pane that started an arrival is an ordinary pane.",
       "properties": {
         "moveId": {
           "$ref": "#/$defs/Id"
@@ -18728,6 +18728,7 @@
       "movePausedNowhere": "The session left this computer, but {machine} did not start it.",
       "movePausedCannotFinish": "This move cannot be finished from here. You can cancel it.",
       "movePausedCancelling": "{machine} did not answer the cancel, so the move is not undone there yet.",
+      "movePausedCancellingHere": "This computer did not answer the cancel, so the move is not undone here yet.",
       "movePausedCommitting": "This computer is still finishing the move to {machine}. Cancel the move again in a moment.",
       "moveWaitingSource": "Waiting for this computer to finish the move.",
       "moveWaitingTarget": "Waiting for {machine} to finish.",
