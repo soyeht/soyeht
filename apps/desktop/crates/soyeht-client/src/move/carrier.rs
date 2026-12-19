@@ -9,8 +9,9 @@ use crate::{Error, Result, snapshot::offers};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use soyeht_protocol::{
-    EngineCapability, MoveCheckParams, MoveCheckResult, MoveFinding, MovePeer, MoveRefusal,
-    MoveSide, MoveSummary, MoveTargetCheckParams, MoveTargetCheckResult, MoveWarning, Request,
+    EngineCapability, MoveCheckParams, MoveCheckResult, MoveFinding, MovePeer, MovePushParams,
+    MovePushResult, MoveRefusal, MoveSide, MoveSummary, MoveTargetCheckParams,
+    MoveTargetCheckResult, MoveWarning, Request,
 };
 use std::sync::{
     Mutex, PoisonError,
@@ -49,9 +50,25 @@ pub struct Party<'a> {
 #[derive(Default)]
 pub struct Control {
     cancelled: AtomicBool,
+    /// Which call of its caller this is, when the caller numbers them: what a report says, so that
+    /// every thread of the call tells it as the call's own, whichever thread that is.
+    number: Option<u64>,
 }
 
 impl Control {
+    /// The hand on the call that the caller numbers `number`.
+    pub fn numbered(number: u64) -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            number: Some(number),
+        }
+    }
+
+    /// The number the caller gave the call, when it did.
+    pub fn number(&self) -> Option<u64> {
+        self.number
+    }
+
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }
@@ -68,6 +85,9 @@ pub struct Choice {
     pub pane_id: String,
     /// The workspace of the target that holds the project.
     pub workspace_id: String,
+    /// "Clone it there": the target has no project of the repository, so it clones the origin and
+    /// `workspace_id` is empty (contract 26, section 5.6).
+    pub clone_project: bool,
     /// "This is the same project", for a workspace over another origin.
     pub confirm_same_repository: bool,
     /// "This copy will be trusted on {machine}".
@@ -94,7 +114,8 @@ pub struct Carrier<'a> {
     pub(super) source: Party<'a>,
     pub(super) target: Party<'a>,
     pub(super) time: &'a dyn Time,
-    pub(super) report: &'a (dyn Fn(Report) + Sync),
+    /// What the person is told, with the control of the call that tells it.
+    pub(super) report: &'a (dyn Fn(&Control, Report) + Sync),
     /// When each engine last failed to answer, on the clock of `time`: the wait before the person
     /// may force a release counts from the target's.
     pub(super) failed_at: Mutex<[Option<u64>; 2]>,
@@ -113,6 +134,11 @@ impl<'c, 'a> Call<'c, 'a> {
     pub(super) fn new(carrier: &'c Carrier<'a>, control: &'c Control) -> Self {
         Self { carrier, control }
     }
+
+    /// Tells the person something of this call, whichever thread of it that is.
+    pub(super) fn tell(&self, report: Report) {
+        (self.carrier.report)(self.control, report);
+    }
 }
 
 impl<'a> std::ops::Deref for Call<'_, 'a> {
@@ -128,7 +154,7 @@ impl<'a> Carrier<'a> {
         source: Party<'a>,
         target: Party<'a>,
         time: &'a dyn Time,
-        report: &'a (dyn Fn(Report) + Sync),
+        report: &'a (dyn Fn(&Control, Report) + Sync),
     ) -> Self {
         Self {
             source,
@@ -232,7 +258,9 @@ impl<'a> Carrier<'a> {
                 source_engine_id: None,
             }),
         )?;
-        if !target.ready {
+        // A target with no project of the repository that can clone it is not the end: the sheet
+        // offers "Clone it there" (section 5.6). Any other refusal is.
+        if !target.ready && !clonable(&target) {
             return Err(Box::new(Outcome::Refused(Refused {
                 side: MoveSide::Target,
                 findings: target.refusals,
@@ -243,6 +271,19 @@ impl<'a> Carrier<'a> {
             warnings: source.warnings,
             target,
         })
+    }
+
+    /// "Push the branch" (section 8.4): the source pushes the pane's branch to its origin with the
+    /// person's own credentials, so that the bundle shrinks. It is a call of its own, not a step of
+    /// a move; a refusal ends it, and the person asks the check again.
+    pub fn push(&self, pane_id: &str) -> std::result::Result<MovePushResult, Box<Outcome>> {
+        self.ask_once(
+            End::Source,
+            Request::MovePush(MovePushParams {
+                pane_id: pane_id.to_owned(),
+                idempotency_key: self.time.new_id(),
+            }),
+        )
     }
 
     /// A question that is asked once: the sheet shows the failure and the person asks again.
@@ -273,6 +314,16 @@ impl<'a> Carrier<'a> {
             reason,
         ))
     }
+}
+
+/// The target can clone the project and that is the only thing it lacks.
+fn clonable(target: &MoveTargetCheckResult) -> bool {
+    target.cloneable == Some(true)
+        && !target.refusals.is_empty()
+        && target
+            .refusals
+            .iter()
+            .all(|finding| finding.reason == MoveRefusal::RepositoryNotFound)
 }
 
 pub(super) fn refused(side: MoveSide, reason: MoveRefusal) -> Outcome {

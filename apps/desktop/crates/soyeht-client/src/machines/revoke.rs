@@ -77,7 +77,7 @@ fn redial(credential: &Credential, request: &Request, deadline: Duration) -> Att
     };
     // The events of this connection are of no use to anyone.
     let (events, _unused) = async_channel::unbounded();
-    let Ok(session) = Session::open(link, events, None) else {
+    let Ok(session) = Session::open(link, events, None, Default::default()) else {
         return Attempt::Failed;
     };
     let attempt = match session.handshake_device(CLIENT_NAME, credential) {

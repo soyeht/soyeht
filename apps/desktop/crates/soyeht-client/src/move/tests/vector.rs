@@ -63,6 +63,7 @@ pub fn choice_of(scenario: &Value) -> Choice {
     Choice {
         pane_id: scenario["paneId"].as_str().unwrap().to_owned(),
         workspace_id: scenario["workspaceId"].as_str().unwrap().to_owned(),
+        clone_project: false,
         confirm_same_repository: false,
         trust_worktree: true,
         stop_turn: false,
@@ -101,8 +102,17 @@ pub fn act(carrier: &Carrier<'_>, rig: &Rig, scenario: &Value, action: &str) -> 
 /// learned of an engine that did not answer is what a forced release is judged by.
 pub fn with_carrier<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> T {
     let clock = Clock(Arc::clone(&rig.world));
-    let report = |_: crate::r#move::Report| {};
-    let carrier = Carrier::new(
+    let report = |_: &crate::r#move::Control, _: crate::r#move::Report| {};
+    test(&carrier_of(rig, &clock, &report))
+}
+
+/// A carrier over the two engines of a rig that tells `report` what it reports.
+pub fn carrier_of<'a>(
+    rig: &'a Rig,
+    clock: &'a Clock,
+    report: &'a (dyn Fn(&crate::r#move::Control, crate::r#move::Report) + Sync),
+) -> Carrier<'a> {
+    Carrier::new(
         Party {
             machine: &rig.source,
             peer: peer("laptop"),
@@ -111,10 +121,9 @@ pub fn with_carrier<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> T {
             machine: &rig.target,
             peer: peer("server"),
         },
-        &clock,
-        &report,
-    );
-    test(&carrier)
+        clock,
+        report,
+    )
 }
 
 /// The log as a case says it: parts are one entry, and their calls are told apart.

@@ -80,7 +80,7 @@ impl Call<'_, '_> {
             match attempt() {
                 Ok(value) => {
                     if lost {
-                        (self.report)(Report::Reached(end));
+                        self.tell(Report::Reached(end));
                     }
                     return Ok(value);
                 }
@@ -90,7 +90,7 @@ impl Call<'_, '_> {
                         _ => self.note_failure(end),
                     }
                     if !lost {
-                        (self.report)(Report::Unreachable(end));
+                        self.tell(Report::Unreachable(end));
                         lost = true;
                     }
                     match left.as_mut() {
