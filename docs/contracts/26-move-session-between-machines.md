@@ -593,9 +593,13 @@ in the `moves` section of the snapshot) and finishes it by this table.
 | Anyone sends `move.cancel` on the source of a `committed` move | `committed` | any | the engine refuses it unless it says `targetCancelled` (which the carrier sets only from the target's own `move.cancel` answer `cancelled`) or `force` (below) | nothing |
 
 A source that is still `committing` answers a `move.cancel` with `pane_busy` until the commit ends
-(section 8.1). The carrier asks again for `x-clientPolicy.move.commitWaitMs`, since the answer
-changes by itself, and then stays at the pause that says the cancel is not done ("Cancelling"),
-which the person can try again.
+(section 8.1), and a target that is still busy with the move can answer its cancel the same way. The
+carrier treats a `committing` source as a committed one for "Cancel the move": it asks the target to
+cancel first, and then asks the source again for `x-clientPolicy.move.commitWaitMs`, since the
+answer changes by itself. While it waits the sheet says so ("Waiting for this computer to finish
+the move"). When the source is still busy after that, the pause says this computer is still
+finishing the move, the target is already cancelled, and "Cancel the move" asks the source again;
+a target still busy after the wait leaves the pause that says the cancel is not done there yet.
 
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a

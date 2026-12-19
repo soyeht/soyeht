@@ -60,13 +60,22 @@ public enum MoveEnded: Sendable {
   case paused(moveId: String?, lines: [String], actions: [MoveAction])
 }
 
+/// What a running move waits for.
+public enum MoveNotice: Sendable, Equatable {
+  /// An engine does not answer; the carrier keeps asking.
+  case silent(MoveEnd)
+  /// An engine is finishing what the carrier asked of it (a source that is still committing).
+  case waiting(MoveEnd)
+}
+
 /// What the sheet is doing.
 public enum MoveStage: Sendable {
   case choosing
   /// "Push the branch" runs on the source: a visible step of its own, and not a move.
   case pushing
-  /// `sent` is the bytes sent of the bytes to send; `silent` is the end that does not answer.
-  case moving(phase: MovePhase?, sent: (done: UInt64, total: UInt64)?, silent: MoveEnd?)
+  /// `sent` is the bytes sent of the bytes to send; `notice` is what the person is told while an
+  /// engine does not answer or is finishing what the carrier waits for.
+  case moving(phase: MovePhase?, sent: (done: UInt64, total: UInt64)?, notice: MoveNotice?)
   case ended(MoveEnded)
 }
 
@@ -284,7 +293,7 @@ public struct MoveSheet: Sendable {
   }
 
   /// The sheet's page changes to the progress: the person pressed "Move".
-  public mutating func begin() { stage = .moving(phase: nil, sent: nil, silent: nil) }
+  public mutating func begin() { stage = .moving(phase: nil, sent: nil, notice: nil) }
 
   private func names(_ index: Int) -> MoveWords.Names {
     MoveWords.Names(machine: candidates[safe: index]?.name ?? "", harness: harness)
@@ -349,17 +358,18 @@ public struct MoveSheet: Sendable {
   }
 
   private mutating func reported(_ report: MoveReport) {
-    guard case .moving(var phase, var sent, var silent) = stage else { return }
+    guard case .moving(var phase, var sent, var notice) = stage else { return }
     switch report {
     case .move: break
     case .phase(let next):
       phase = next
-      silent = nil
+      notice = nil
     case .sent(let done, let total): sent = (done, total)
-    case .unreachable(let end): silent = end
-    case .reached: silent = nil
+    case .unreachable(let end): notice = .silent(end)
+    case .waiting(let end): notice = .waiting(end)
+    case .reached: notice = nil
     }
-    stage = .moving(phase: phase, sent: sent, silent: silent)
+    stage = .moving(phase: phase, sent: sent, notice: notice)
   }
 
   private func ended(_ index: Int, _ outcome: MoveOutcome) -> MoveEnded {
@@ -379,8 +389,17 @@ public struct MoveSheet: Sendable {
 
   /// The words that say which computer does not answer, while one does not.
   public var silent: String? {
-    guard case .moving(_, _, let end) = stage, end != nil else { return nil }
+    guard case .moving(_, _, .silent?) = stage else { return nil }
     return MoveWords.fill(ClientPolicy.moveUnreachable, [("machine", chosenName)])
+  }
+
+  /// The words that say what the carrier waits for while an engine finishes: this computer, which
+  /// is the source, or the computer the session goes to.
+  public var waiting: String? {
+    guard case .moving(_, _, .waiting(let end)?) = stage else { return nil }
+    return end == .source
+      ? ClientPolicy.moveWaitingSource
+      : MoveWords.fill(ClientPolicy.moveWaitingTarget, [("machine", chosenName)])
   }
 
   /// The line of the progress: "Packing the work", "Sending 12 of 40 MB", and so on. Nothing before
@@ -433,6 +452,7 @@ public struct MoveSheet: Sendable {
     case .cannotFinish: (text, actions) = (ClientPolicy.movePausedCannotFinish, [.cancelMove])
     case .tooSoon: (text, actions) = (ClientPolicy.moveRefusalLeaseRunning, [.force])
     case .cancelling: (text, actions) = (ClientPolicy.movePausedCancelling, [.cancelMove])
+    case .committing: (text, actions) = (ClientPolicy.movePausedCommitting, [.cancelMove])
     }
     return .paused(
       moveId: moveId, lines: [MoveWords.fill(text, [("machine", names.machine)])],

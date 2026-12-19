@@ -171,6 +171,27 @@ struct MoveSheetTests {
     #expect(began)
   }
 
+  @Test("a commit the carrier waits for is told, and a pause says this computer still commits")
+  func waitingForTheCommit() {
+    var sheet = newSheet()
+    ready(&sheet, 0, checked())
+    sheet.begin()
+    sheet.apply(.report(index: 0, .waiting(.source)))
+    #expect(sheet.waiting == "Waiting for this computer to finish the move." && sheet.silent == nil)
+    sheet.apply(.report(index: 0, .waiting(.target)))
+    #expect(sheet.waiting == "Waiting for Linux box to finish.")
+    sheet.apply(.report(index: 0, .reached(.target)))
+    #expect(sheet.waiting == nil)
+    sheet.apply(.ended(index: 0, .paused(.committing)))
+    guard case .ended(.paused(_, let lines, let actions)) = sheet.stage else {
+      Issue.record("\(sheet.stage)")
+      return
+    }
+    #expect(
+      lines.first?.hasPrefix("This computer is still finishing the move to Linux box") == true)
+    #expect(actions == [.cancelMove])
+  }
+
   @Test("the progress says the phase and the bytes, and which computer is silent")
   func progress() {
     var sheet = newSheet()
