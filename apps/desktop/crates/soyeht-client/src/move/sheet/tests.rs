@@ -441,14 +441,20 @@ fn a_move_over_the_limits_offers_to_push_the_branch_and_asks_again_after() {
     );
 }
 
-#[test]
-fn a_push_that_did_not_work_ends_on_its_words_and_may_be_tried_again() {
+/// A sheet whose only computer is over the limits, with "Push the branch" pressed.
+fn pushing_sheet() -> Sheet {
     let mut sheet = sheet();
     sheet.apply(Update::Checked {
         index: 0,
         answer: Err(too_large()),
     });
     sheet.begin_push();
+    sheet
+}
+
+#[test]
+fn a_push_that_did_not_work_ends_on_its_words_and_may_be_tried_again() {
+    let mut sheet = pushing_sheet();
     sheet.apply(Update::Pushed(Err(refusal("push_failed"))));
     let Stage::Ended(Ended::Stopped { lines, try_again }) = &sheet.stage else {
         panic!("{:?}", sheet.stage);
@@ -459,12 +465,7 @@ fn a_push_that_did_not_work_ends_on_its_words_and_may_be_tried_again() {
 
 #[test]
 fn a_push_still_running_is_not_a_failure_and_may_be_asked_again() {
-    let mut sheet = sheet();
-    sheet.apply(Update::Checked {
-        index: 0,
-        answer: Err(too_large()),
-    });
-    sheet.begin_push();
+    let mut sheet = pushing_sheet();
     sheet.apply(Update::Pushed(Err(Box::new(Outcome::Stopped {
         cause: Cause::Failed("pane_busy".to_owned()),
         try_again: true,
