@@ -19,10 +19,11 @@ struct AgentTranscriptGeometry: Equatable, Sendable {
 
   /// Whether the transcript must be taken to its bottom after `old` became `self`: it was at the
   /// bottom, the content or the room changed, and it no longer is. A change of the offset alone is
-  /// the person scrolling, which is theirs.
+  /// the person scrolling, which is theirs, and so is a change that also moved the offset up: they
+  /// scrolled in the same event, and an animated scroll to the bottom would race theirs.
   func mustFollow(from old: AgentTranscriptGeometry) -> Bool {
     let resized = old.contentHeight != contentHeight || old.containerHeight != containerHeight
-    return resized && old.isAtBottom && !isAtBottom
+    return resized && old.isAtBottom && !isAtBottom && offsetY >= old.offsetY
   }
 }
 

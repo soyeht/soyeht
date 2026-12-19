@@ -40,3 +40,9 @@ private func geometry(content: CGFloat, container: CGFloat = 400, offset: CGFloa
   #expect(geometry(content: 1000, offset: 590).isAtBottom)
   #expect(!geometry(content: 1000, offset: 570).isAtBottom)
 }
+
+@Test func aScrollUpInTheSameEventAsAGrowthIsNotFollowed() {
+  let before = geometry(content: 1000, offset: 600)
+  // The reply grew while the person scrolled up: the offset went up, so they left the bottom.
+  #expect(!geometry(content: 1060, offset: 500).mustFollow(from: before))
+}
