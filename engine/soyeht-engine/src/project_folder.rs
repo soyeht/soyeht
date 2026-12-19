@@ -107,6 +107,14 @@ fn make_folder(root: &Path, base: &str) -> Result<PathBuf> {
     Err(errors::invalid("There are too many projects of that name"))
 }
 
+/// Makes the empty, private folder of a project a move clones, named from the project's name under
+/// the data directory's `projects` folder, and returns it. The caller records it before it fills it.
+pub(crate) fn reserve(data: &Path, name: &str) -> Result<PathBuf> {
+    let root = data.join(PROJECTS_DIRECTORY);
+    ensure_private_dir(&root)?;
+    make_folder(&root, &folder_name(name))
+}
+
 /// Removes a folder this request made and nothing refers to: it is empty.
 fn remove_unused(folder: &Path) {
     if let Err(error) = std::fs::remove_dir(folder) {
@@ -125,9 +133,7 @@ pub(crate) fn create(core: &mut Core, connection: &str, params: &Value) -> Resul
             limits::PROJECT_NAME_CHARS
         )));
     }
-    let root = core.directory.join(PROJECTS_DIRECTORY);
-    ensure_private_dir(&root)?;
-    let folder = make_folder(&root, &folder_name(name))?;
+    let folder = reserve(&core.directory, name)?;
     let path = match canonical_text(&folder) {
         Ok(path) => path,
         Err(error) => {

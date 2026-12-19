@@ -280,15 +280,26 @@ trusts the worktree (`trustWorktree`, section 7.1): the folder is the person's t
 project would be trusted with it. The target clones with **its own credentials and its own
 configuration** through `soyeht_process::run` (a deadline, a bounded output, never under the Core
 lock): `git clone` with no hooks from a template, no tags, no submodules, and only the protocols of
-an address of a remote repository. The progress phase is `cloning`. The clone is made in a folder of
-the move's own under the engine's `projects` folder and renamed to the repository's name (a number
-is added when that is taken) as the last step, so a project is there whole or not at all; a clone an
-engine that stopped left is made again. The new project is then a workspace of the target, trusted
-as the person decided, and the arrival goes on exactly as in section 5.2.
+an address of a remote repository, and never a question to a person: no terminal prompt, no
+credential manager window, no ssh passphrase or host question, so a clone that needs one fails. The
+progress phase is `cloning`. The project's folder is made first, empty and private, by the same
+rules as `project.folder.create` (named from the repository's name, a number added when that is
+taken, the Windows device names and the length cap of `projectFolderNameChars`), and **recorded on the
+move's row** before git fills it. The clone is made in place and runs on a thread of its own, not one
+of the shared workers, because it may take as long as its deadline. A move that ends while it holds a
+folder no workspace owns (the move is `cancelled`, or the engine stopped in the middle of the clone
+and its next start cancelled it as interrupted) removes that folder, off the lock, so no stop leaves
+a half project behind. The folder becomes the target's workspace only when the clone is whole: the
+row names the workspace and the project is made, trusted as the person decided, in one change, and the
+arrival goes on exactly as in section 5.2.
 
-A clone that fails (no access, no network, the deadline, a name that cannot be made) ends the move as
-`cancelled` with the reason `clone_failed` ("{machine} couldn't clone the project. Check that it can
-reach the origin with its own access, then move."), and leaves no folder behind.
+`move.cancel` does not end a move that is cloning (it answers that the move is working): the clone
+ends by its own deadline, and a person who does not want it waits for that or stops the engine. The
+room check of `move.target.check` covers the bytes of the move and not the size of the clone.
+
+A clone that fails (no access, no network, the deadline, a folder that cannot be made) ends the move
+as `cancelled` with the reason `clone_failed` ("{machine} couldn't clone the project. Check that it
+can reach the origin with its own access, then move."), and leaves no folder behind.
 
 ## 6. The conversation
 
