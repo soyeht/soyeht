@@ -21,12 +21,7 @@ import SwiftUI
   }
 
   func pointer(_ provider: UsageProvider, inside: Bool) {
-    let step = inside ? state.entered(provider) : state.left(provider)
-    switch step {
-    case .none: break
-    case .openAfterDelay: later(UsageHover.openDelay, opening: provider)
-    case .closeAfterGrace: later(UsageHover.closeGrace, opening: nil)
-    }
+    apply(inside ? state.entered(provider) : state.left(provider))
     watch()
   }
 
@@ -48,9 +43,8 @@ import SwiftUI
     }
   }
 
-  private static let fade = 0.12
-
-  /// While a balloon is open, looks every moment at where the pointer is.
+  /// While a balloon is open, looks every moment at where the pointer is and corrects what the
+  /// reports missed, through the same steps as a report (`UsageHover.pointerSeen`).
   private func watch() {
     guard state.shown != nil else {
       watchdog?.cancel()
@@ -62,22 +56,34 @@ import SwiftUI
       while !Task.isCancelled {
         do { try await Task.sleep(for: Self.watchInterval) } catch { return }
         guard let self else { return }
-        if state.shown == nil { return }
-        if !pointerIsOverARing() {
-          withAnimation(.easeOut(duration: Self.fade)) { state.pointerGone() }
+        if state.shown == nil {
+          watchdog = nil
+          return
         }
+        apply(state.pointerSeen(over: ringUnderPointer()))
       }
     }
   }
 
   private static let watchInterval = Duration.milliseconds(100)
+  /// The fade of a balloon in and out.
+  static let fade = 0.12
 
-  private func pointerIsOverARing() -> Bool {
-    views.values.contains { entry in
+  private func apply(_ step: UsageHover.Step) {
+    switch step {
+    case .none: break
+    case .openAfterDelay:
+      if let provider = state.hovered { later(UsageHover.openDelay, opening: provider) }
+    case .closeAfterGrace: later(UsageHover.closeGrace, opening: nil)
+    }
+  }
+
+  private func ringUnderPointer() -> UsageProvider? {
+    views.first { _, entry in
       guard let view = entry.view, let window = view.window else { return false }
       let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
       return view.bounds.contains(point)
-    }
+    }?.key
   }
 }
 
@@ -139,7 +145,9 @@ struct UsageRing: View {
     .accessibilityIdentifier("usage-ring-\(reading.provider.rawValue)")
     .background(RingViewReader(controller: hover, provider: reading.provider))
     .onHover { value in
-      withAnimation(.easeOut(duration: 0.12)) { hover.pointer(reading.provider, inside: value) }
+      withAnimation(.easeOut(duration: UsageHoverController.fade)) {
+        hover.pointer(reading.provider, inside: value)
+      }
     }
     .overlay(alignment: .topLeading) {
       if hovering {

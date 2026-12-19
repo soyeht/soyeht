@@ -52,7 +52,18 @@ public struct UsageHover: Equatable, Sendable {
     if hovered == nil { shown = nil }
   }
 
-  /// The pointer is found outside every ring (or the ring was pressed): nothing is open.
+  /// The pointer was looked at directly and found over `provider`, or over no ring. It corrects a
+  /// report that never came, and it does so through the same steps as a report: a pointer found
+  /// outside every ring has left the ring it was believed to be on, so the balloon closes after
+  /// the grace, not at once (the pointer may be in the gap between two rings), and one found over
+  /// another ring has entered it.
+  public mutating func pointerSeen(over provider: UsageProvider?) -> Step {
+    if let provider { return provider == hovered ? .none : entered(provider) }
+    guard let hovered else { return .none }
+    return left(hovered)
+  }
+
+  /// The ring was pressed: nothing is open.
   public mutating func pointerGone() {
     hovered = nil
     shown = nil
