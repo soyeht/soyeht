@@ -252,23 +252,6 @@ fn a_force_made_while_the_run_is_starting_the_target_stops_the_run_and_the_targe
             wait.lock().unwrap().recv().unwrap();
         }
     };
-    let clock = Clock(Arc::clone(&rig.world));
-    let peer = |name: &str| MovePeer {
-        engine_id: name.into(),
-        name: name.into(),
-    };
-    let carrier = Carrier::new(
-        Party {
-            machine: &rig.source,
-            peer: peer("a"),
-        },
-        Party {
-            machine: &rig.target,
-            peer: peer("b"),
-        },
-        &clock,
-        &report,
-    );
     let choice = super::vector::choice_of(&scenario);
     let (run, forced) = carrying(&rig, &report, |carrier| {
         std::thread::scope(|scope| {
