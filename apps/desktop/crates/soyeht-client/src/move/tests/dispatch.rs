@@ -23,6 +23,14 @@ impl Engine {
             }
             (Request::MoveMaterialize(_), End::Target) => Ok(self.materialize()),
             (Request::MoveCommit(_), End::Source) => Ok(self.commit()),
+            (Request::MovePush(_), End::Source) => match self.config["pushFails"].as_bool() {
+                Some(true) => Err(remote(
+                    ErrorKind::MoveRefused,
+                    Some("push_failed"),
+                    self.end,
+                )),
+                _ => Ok(json!({"branch": "feat/x", "head": "abc"})),
+            },
             (Request::MoveStart(params), End::Target) => self.start(&params.commit_seq),
             (Request::MoveCancel(params), _) => self.cancel(
                 params.target_cancelled == Some(true),
@@ -33,23 +41,38 @@ impl Engine {
         }
     }
 
+    /// What a source that can move answers.
+    fn ready_source(&self) -> Value {
+        json!({
+            "movable": true, "refusals": [], "warnings": [],
+            "summary": {
+                "branch": "feat/x", "head": "abc", "repoKey": "host/a/b", "origin": "https://host/a/b",
+                "changedFiles": 1, "newFiles": 0, "estimatedBytes": "64", "harness": "claude",
+                "leftBehind": {"ignored": 0, "large": {"names": [], "count": 0}, "secret": {"names": [], "count": 0}},
+                "turnRunning": false, "nativeLikely": true,
+            },
+        })
+    }
+
     fn check(&self) -> Value {
         match self.config["refuse"].as_str() {
+            // A turn that runs is refused with the facts the sheet shows (it offers to stop it).
+            Some("turn_running") if self.end == End::Source => {
+                let mut answer = self.ready_source();
+                answer["movable"] = json!(false);
+                answer["refusals"] = json!([{"reason": "turn_running"}]);
+                answer["summary"]["turnRunning"] = json!(true);
+                answer
+            }
             Some(reason) if self.end == End::Source => {
                 json!({"movable": false, "refusals": [{"reason": reason}], "warnings": []})
             }
             Some(reason) => {
-                json!({"ready": false, "refusals": [{"reason": reason}], "workspaces": [], "otherOrigins": []})
+                let mut answer = json!({"ready": false, "refusals": [{"reason": reason}], "workspaces": [], "otherOrigins": []});
+                answer["cloneable"] = self.config["cloneable"].clone();
+                answer
             }
-            None if self.end == End::Source => json!({
-                "movable": true, "refusals": [], "warnings": [],
-                "summary": {
-                    "branch": "feat/x", "head": "abc", "repoKey": "host/a/b", "origin": "https://host/a/b",
-                    "changedFiles": 1, "newFiles": 0, "estimatedBytes": "64", "harness": "claude",
-                    "leftBehind": {"ignored": 0, "large": {"names": [], "count": 0}, "secret": {"names": [], "count": 0}},
-                    "turnRunning": false, "nativeLikely": true,
-                },
-            }),
+            None if self.end == End::Source => self.ready_source(),
             None => json!({"ready": true, "refusals": [], "workspaces": [], "otherOrigins": []}),
         }
     }

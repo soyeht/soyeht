@@ -216,6 +216,11 @@ pub const DEVICE_KIND_TABLET: &str = "tablet";
 pub const DEVICE_KIND_COMPUTER: &str = "computer";
 pub const PAIRING_FULL_CONTROL: &str =
     "This device will be able to do everything you can do at this computer.";
+pub const MOVE_MENU: &str = "Move to…";
+pub const MOVE_NO_COMPUTERS: &str = "Add another computer to move a session to it.";
+pub const MOVE_CHECKING: &str = "Checking…";
+pub const MOVE_READY: &str = "Ready";
+pub const MOVE_CHECK_FAILED: &str = "{machine} did not answer.";
 pub const MOVE_TITLE: &str = "Move this session";
 pub const MOVE_SHEET_MACHINE: &str = "Computer";
 pub const MOVE_SHEET_PROJECT: &str = "Project on {machine}";
@@ -224,6 +229,8 @@ pub const MOVE_CONTINUE_AFTER: &str = "After the move";
 pub const MOVE_CONTINUE: &str = "Continue the work";
 pub const MOVE_WAIT: &str = "Wait for me";
 pub const MOVE_STOP_TURN: &str = "Stop the turn and move";
+pub const MOVE_TRUST_NOTICE: &str =
+    "This copy will be trusted on {machine}, like the folder it comes from.";
 pub const MOVE_BUTTON: &str = "Move";
 pub const MOVE_PROGRESS_STOPPING: &str = "Stopping the agent";
 pub const MOVE_PROGRESS_PACKING: &str = "Packing the work";
@@ -236,15 +243,37 @@ pub const MOVE_RECORD: &str = "Moved to {machine}, {time}";
 pub const MOVE_OPEN_THERE: &str = "Open there";
 pub const MOVE_BRING_BACK: &str = "Bring it back";
 pub const MOVE_ARRIVED: &str = "Moved here from {machine}, {time}";
+pub const MOVE_ARRIVED_NO_TIME: &str = "Moved here from {machine}";
+pub const MOVE_AGO_NOW: &str = "just now";
+pub const MOVE_AGO: &str = "{duration} ago";
 pub const MOVE_UNFINISHED: &str = "A move to {machine} didn't finish.";
 pub const MOVE_FINISH: &str = "Finish";
 pub const MOVE_CANCEL_MOVE: &str = "Cancel the move";
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 pub const MOVE_NOTHING_LOST: &str = "Nothing was lost: the session is still here.";
+pub const MOVE_FORCED: &str =
+    "The session was released here. If {machine} had started it, it is still running there.";
 pub const MOVE_DIFFERENT_ORIGIN: &str = "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.";
 pub const MOVE_SAME_PROJECT: &str = "This is the same project";
 pub const MOVE_CLONE_IT: &str = "Clone it there";
 pub const MOVE_PUSH_IT: &str = "Push the branch";
+pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
+pub const MOVE_FACTS: &str = "{changed} changed files, {new} new files, {size}";
+pub const MOVE_MEMORY_NATIVE: &str = "The conversation continues with its own memory";
+pub const MOVE_MEMORY_PACKAGE: &str = "The last {count} messages are handed over";
+pub const MOVE_STAYS_IGNORED: &str = "{count} ignored files stay here";
+pub const MOVE_STAYS_LARGE: &str = "{name} is too large and stays here";
+pub const MOVE_STAYS_SECRET: &str = "{name} may hold a secret and stays here";
+pub const MOVE_TRY_AGAIN: &str = "Try again";
+pub const MOVE_FORCE: &str = "Release it here anyway";
+pub const MOVE_PAUSED_COPYING: &str = "The move to {machine} stopped part of the way.";
+pub const MOVE_PAUSED_NOWHERE: &str =
+    "The session left this computer, but {machine} did not start it.";
+pub const MOVE_PAUSED_CANNOT_FINISH: &str =
+    "This move cannot be finished from here. You can cancel it.";
+pub const MOVE_PAUSED_CANCELLING: &str =
+    "{machine} did not answer the cancel, so the move is not undone there yet.";
+pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";
 pub const MOVE_REFUSAL_ENGINE_TOO_OLD: &str =
     "{machine} runs a version of Soyeht that can't receive a session. Update it there.";
 pub const MOVE_REFUSAL_REPOSITORY_NOT_FOUND: &str =

@@ -794,10 +794,16 @@ words of `moveRefusalOther`, never as a failure to decode.
 
 ### 9.5 Texts, secret names and client policy
 
-`x-clientPolicy.texts` gains the keys named in this file (`moveTitle`, `moveSheetMachine`,
-`moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
+`x-clientPolicy.texts` gains the keys named in this file (`moveMenu` and `moveNoComputers` (the
+menu row, and why it is dimmed with no other computer), `moveChecking`, `moveReady` and
+`moveCheckFailed` (a computer the sheet is asking, one that can receive the session, and one that did
+not answer), `moveTrustNotice` (the line of section 7.1 the sheet says before "Move"), `moveTitle`,
+`moveSheetMachine`, `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
-`moveBringBack`, `moveArrived`, `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveNothingLost`,
+`moveBringBack`, `moveArrived` (and `moveArrivedNoTime`, for an arrival whose time is not known),
+`moveAgoNow` and `moveAgo` (how long before now a record or an arrival happened, `{duration}` being
+the usage detail's span: "5m", "1h 30m"), `moveUnfinished`, `moveFinish`, `moveCancelled`,
+`moveNothingLost`, `moveForced` (the release by force, which does not say that nothing was lost),
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
 `moveDifferentOrigin` and `moveSameProject`), and `x-clientPolicy.move` holds the rules both carriers share:
 `partsInFlight` (2), `partRetries` (3), `progressMs` (250) and `forceReleaseAfterMs` (120000: the
@@ -875,6 +881,9 @@ One piece of the shared client for each stack runs a move (`MoveCarrier` in `app
 that the vector fixes:
 
 1. `move.check` on the source and `move.target.check` on the target; stop on a refusal and show it.
+   The one exception is the source's `turn_running`: it is the refusal the sheet can lift (its
+   "Stop the turn and move" is `stopTurn` of `move.prepare`), so the carrier keeps the check going
+   and the sheet shows the facts with the choice.
 2. Wait for the person's **Move**.
 3. `move.prepare`, with the `peer` it knows for the target; wait for `prepared`; on a failure stop (the
    source released itself).
@@ -911,6 +920,15 @@ and can finish it from the engines' states alone.
   section 5.3 about the old copy; which branch the work will arrive on when the target already has it; the choice of section 6.4;
   and `moveDataNotice`. One primary button, **Move**; a secondary, **Cancel**. When the turn is
   running the sheet adds "Stop the turn and move".
+- **Clone it there, Push the branch.** A target that has no project of the repository and answers
+  `cloneable` is not a refusal: the project list there ends with **Clone it there** (`moveCloneIt`),
+  chosen by itself when nothing else is there, and the move is sent with `clone` and no project
+  (section 5.6); the trust notice is said as for any project. When a computer is refused for
+  `too_large`, the first page and the page of that refusal carry **Push the branch** (`movePushIt`):
+  it calls `move.push` on the source, the sheet says "Pushing the branch to its origin"
+  (`movePushing`) until the source answers, and then asks every computer again, because the bundle
+  is smaller. A push that did not work ends on `push_failed` with "Try again". The button is not
+  offered a second time in the same sheet: a second push would not make the move smaller.
 - **Progress.** The sheet becomes the progress, and the pane's header carries a chip with the phase
   so the person can close the sheet: "Stopping the agent", "Packing the work", "Sending 12 of 40
   MB", "Setting it up on {machine}", "Starting the agent". A failure says what happened, then
@@ -923,6 +941,10 @@ and can finish it from the engines' states alone.
   waiting. It never takes the focus of a window that did not start the move.
 - **Tokens.** The sheet's size, the chip and the card use the tokens of `contracts/design-tokens.json`
   (a sheet both clients draw is a token of a shared section); the interior of the pane is flat.
+- **Left for later.** The Windows and Linux app does not yet have the command palette's
+  "Move to..." entry, nor the action beside "Add another computer" (contract 22), and "Bring it back"
+  and "Open there" on the record are drawn dimmed with their reason until the window holds the other
+  computers' panes (contract 22, slice F4), which is also when the window can offer a move at all.
 
 ### 10.3 The phone
 
