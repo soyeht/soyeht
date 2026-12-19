@@ -94,6 +94,7 @@ public final class EngineClient {
   /// Whether paired devices can reach the engine; `nil` until the engine says.
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?
+  public internal(set) var machineName: String?
   public internal(set) var engineCapabilities: Set<String> = []
   @ObservationIgnored private let terminalSinks = TerminalOutputSinks()
   #if os(macOS)

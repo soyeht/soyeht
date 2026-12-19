@@ -1,0 +1,149 @@
+import Foundation
+import Observation
+import SoyehtProtocol
+
+/// Why a machine could not be added.
+public enum MachineError: Error, Equatable {
+  /// The text is not a target of contract 22, section 4.2.
+  case notATarget
+  /// This build holds nothing that starts `ssh` (the iPhone and iPad app).
+  case sshUnavailable
+}
+
+/// One saved machine and the one engine handle that is its own. A new handle's client reuses
+/// nothing of the one it replaces.
+@MainActor @Observable
+public final class MachineHandle: Identifiable {
+  public internal(set) var machine: SavedMachine
+  public internal(set) var client: EngineClient
+  public let id: String
+
+  init(machine: SavedMachine, client: EngineClient) {
+    id = machine.id
+    self.machine = machine
+    self.client = client
+  }
+}
+
+/// The engines of a window: the local one and one handle for each saved machine, each with its
+/// own connection, snapshot, replicas and reconnect (contract 22, rules 2 and 3). A client is
+/// reached through its handle, so an id of one machine is only ever sent on that machine's
+/// connection; `EngineIdentities` decides which engine a connection may be.
+@MainActor @Observable
+public final class MachineRegistry {
+  public let local: EngineClient
+  public private(set) var handles: [MachineHandle] = []
+  @ObservationIgnored private var identities = EngineIdentities()
+  @ObservationIgnored private let store: any MachineStore
+  @ObservationIgnored private let launcher: (any ProgramLauncher)?
+  /// Machines of a route this build cannot dial, kept in the file for the build that can.
+  @ObservationIgnored private var unreachable: [SavedMachine] = []
+  @ObservationIgnored private let makeId: () -> String
+
+  /// `launcher` starts the program of an `ssh` route; a build that holds none (the iPhone and iPad
+  /// app) passes `nil`, and takes no `ssh` machine.
+  public init(
+    local: EngineClient, store: any MachineStore, launcher: (any ProgramLauncher)?,
+    makeId: @escaping () -> String = { UUID().uuidString }
+  ) throws {
+    self.local = local
+    self.store = store
+    self.launcher = launcher
+    self.makeId = makeId
+    // The local engine's id is learned when it first answers. A machine that answers first with
+    // that id is admitted until then, and `admit` closes it when the local engine says the same id
+    // (`closes`), so the verdict does not depend on which of the two connects first.
+    identities.add(.local, route: .local, recorded: nil)
+    local.identityGate = { [weak self] id in self?.admit(id, holder: .local) ?? .admitted }
+    for machine in try store.load() {
+      if let handle = makeHandle(machine) {
+        handles.append(handle)
+      } else {
+        unreachable.append(machine)
+      }
+    }
+  }
+
+  /// Dials every saved machine. The local engine is the app's own.
+  public func start() { for handle in handles { handle.client.start() } }
+
+  public func stop() { for handle in handles { handle.client.stop() } }
+
+  /// Saves a machine reached by `ssh` and dials it.
+  @discardableResult
+  public func add(name: String, target text: String) throws -> MachineHandle {
+    guard launcher != nil else { throw MachineError.sshUnavailable }
+    guard let target = SSHTarget(parsing: text) else { throw MachineError.notATarget }
+    let machine = SavedMachine(
+      id: makeId(), name: name.isEmpty ? target.text : name, route: .ssh(target), engineId: nil)
+    guard let handle = makeHandle(machine) else { throw MachineError.sshUnavailable }
+    handles.append(handle)
+    do { try persist() } catch {
+      // Nothing is half added: a machine that was not saved is not shown and not dialled.
+      handles.removeAll { $0.id == machine.id }
+      identities.remove(.machine(machine.id))
+      throw error
+    }
+    handle.client.start()
+    return handle
+  }
+
+  /// Forgets a machine: its connection ends, and so does everything kept for it. The file is
+  /// written first, so a write that fails leaves the machine where it was.
+  public func remove(_ id: String) throws {
+    guard let index = handles.firstIndex(where: { $0.id == id }) else { return }
+    try persist(without: id)
+    handles[index].client.stop()
+    handles.remove(at: index)
+    identities.remove(.machine(id))
+  }
+
+  /// The person confirms that the engine which answered is the machine (`machineEngineChanged`):
+  /// the new id is recorded and a new handle's client starts with nothing of the old engine's.
+  public func confirmChange(of id: String) throws {
+    guard let handle = handles.first(where: { $0.id == id }),
+      case .engine(.changed(let engineId)) = handle.client.routeProblem
+    else { return }
+    handle.client.stop()
+    identities.replace(.machine(id), with: engineId)
+    handle.machine.engineId = engineId
+    guard let fresh = makeClient(handle.machine) else { return }
+    handle.client = fresh
+    // The new client runs even when the file cannot be written: the person has confirmed it.
+    fresh.start()
+    try persist()
+  }
+
+  private func makeHandle(_ machine: SavedMachine) -> MachineHandle? {
+    guard let client = makeClient(machine) else { return nil }
+    identities.add(.machine(machine.id), route: .ssh, recorded: machine.engineId)
+    return MachineHandle(machine: machine, client: client)
+  }
+
+  private func makeClient(_ machine: SavedMachine) -> EngineClient? {
+    guard case .ssh(let target) = machine.route, let launcher else { return nil }
+    let client = EngineClient(ssh: target, launcher: launcher)
+    let holder = EngineIdentities.Holder.machine(machine.id)
+    client.identityGate = { [weak self] id in self?.admit(id, holder: holder) ?? .admitted }
+    return client
+  }
+
+  private func admit(_ engineId: String, holder: EngineIdentities.Holder) -> EngineAdmission {
+    let verdict = identities.admit(engineId, holder: holder)
+    guard verdict.admission == .admitted else { return verdict.admission }
+    if case .machine(let id) = holder, let handle = handles.first(where: { $0.id == id }),
+      handle.machine.engineId == nil
+    {
+      handle.machine.engineId = engineId
+      do { try persist() } catch { clientLogger.error("machines_save_failed") }
+    }
+    for case .machine(let id) in verdict.closes {
+      handles.first { $0.id == id }?.client.endRoute(with: .engine(.sameEngine))
+    }
+    return .admitted
+  }
+
+  private func persist(without id: String? = nil) throws {
+    try store.save(handles.filter { $0.id != id }.map(\.machine) + unreachable)
+  }
+}

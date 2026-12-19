@@ -20,6 +20,24 @@ extension EngineClient {
   func recordWelcome(_ welcome: Welcome, client: String, deviceId: String?) {
     connectionActor = Actor(role: welcome.role, client: client, deviceId: deviceId)
     engineCapabilities = Set(welcome.capabilities)
+    machineName = welcome.machine.flatMap { Self.shown($0.name) }
+  }
+
+  /// A name the engine sent, as it may be shown: a remote engine is not the client's own, so
+  /// control characters and characters that hide text are dropped again here (contract 22,
+  /// section 6), and it is held to the bound the engine holds it to.
+  static func shown(_ text: String) -> String? {
+    var kept = String.UnicodeScalarView()
+    for scalar in text.unicodeScalars {
+      switch scalar.properties.generalCategory {
+      case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned:
+        continue
+      default: kept.append(scalar)
+      }
+    }
+    var name = String(kept).trimmingCharacters(in: .whitespaces)
+    while name.utf8.count > ProtocolLimits.deviceNameBytes { name.removeLast() }
+    return name.isEmpty ? nil : name
   }
 
   /// Whether the engine of the last `welcome` offers `capability`. A phone asks for notification permission
