@@ -40,13 +40,39 @@ public struct AvatarPaneControls: View {
   public var body: some View {
     HStack(spacing: PaneInteriorMetrics.compactSpacing) {
       if let line = AvatarPaneCaption.line(state: session.state, notice: session.notice) {
-        Text(line.text)
-          .font(style.captionFont)
-          .foregroundStyle(line.isNotice ? style.warning : style.secondary)
-          .lineLimit(2)
-          .accessibilityIdentifier("avatar-caption")
+        AvatarCaptionText(line: line, style: style)
       }
       Spacer(minLength: 0)
+      AvatarVoiceButtons(session: session, style: style, openSettings: openSettings)
+    }
+    .padding(.horizontal, inset)
+    .padding(.vertical, PaneInteriorMetrics.tightSpacing)
+    .background(style.face)
+  }
+}
+
+/// What the avatar is doing, or why its voice is not running.
+struct AvatarCaptionText: View {
+  let line: (text: String, isNotice: Bool)
+  let style: AgentConversationStyle
+
+  var body: some View {
+    Text(line.text)
+      .font(style.captionFont)
+      .foregroundStyle(line.isNotice ? style.warning : style.secondary)
+      .lineLimit(2)
+      .accessibilityIdentifier("avatar-caption")
+  }
+}
+
+/// The three buttons of an avatar pane: its settings, reading the replies aloud, and talking.
+struct AvatarVoiceButtons: View {
+  let session: AvatarPaneSession
+  let style: AgentConversationStyle
+  let openSettings: () -> Void
+
+  var body: some View {
+    HStack(spacing: PaneInteriorMetrics.compactSpacing) {
       AgentComposerIconButton(systemImage: "slider.horizontal.3", style: style) { openSettings() }
         .accessibilityLabel("Avatar settings")
         .accessibilityIdentifier("avatar-settings-open")
@@ -63,9 +89,27 @@ public struct AvatarPaneControls: View {
       .accessibilityLabel(session.voiceOn ? "End the voice conversation" : "Talk by voice")
       .accessibilityIdentifier("avatar-voice")
     }
-    .padding(.horizontal, inset)
-    .padding(.vertical, PaneInteriorMetrics.tightSpacing)
-    .background(style.face)
+  }
+}
+
+/// The line and the buttons of an avatar that is docked in a pane: under its square, or beside it
+/// when the pane has no room under it. The line keeps its height when it has nothing to say, so
+/// the conversation does not move when the avatar starts to listen.
+struct AvatarDockControls: View {
+  let session: AvatarPaneSession
+  let style: AgentConversationStyle
+  let openSettings: () -> Void
+
+  var body: some View {
+    VStack(spacing: PaneInteriorMetrics.compactSpacing) {
+      if let line = AvatarPaneCaption.line(state: session.state, notice: session.notice) {
+        AvatarCaptionText(line: line, style: style).multilineTextAlignment(.center)
+      } else {
+        Text(verbatim: " ").font(style.captionFont).hidden().accessibilityHidden(true)
+      }
+      AvatarVoiceButtons(session: session, style: style, openSettings: openSettings)
+    }
+    .frame(maxWidth: .infinity)
   }
 }
 
@@ -78,19 +122,19 @@ public struct AvatarPaneStage: View {
   let style: AgentConversationStyle
   let background: Color
   let visible: Bool
-  let shrinks: Bool
+  let docked: Bool
 
-  /// `shrinks` lets the host's column give the stage less than its full height, down to the
-  /// collapsed one, when the pane is short (`AgentPaneFit`); otherwise the stage is always full.
+  /// `docked` is a stage that fills the square its pane's column gives it, with the rounded
+  /// corners of a card (`AgentPaneColumn`); otherwise it is a band of the stage's own height.
   public init(
     session: AvatarPaneSession, style: AgentConversationStyle, background: Color,
-    visible: Bool = true, shrinks: Bool = false
+    visible: Bool = true, docked: Bool = false
   ) {
     self.session = session
     self.style = style
     self.background = background
     self.visible = visible
-    self.shrinks = shrinks
+    self.docked = docked
   }
 
   public var body: some View {
@@ -102,8 +146,7 @@ public struct AvatarPaneStage: View {
         caption(session.faceCaption)
       }
     }
-    .frame(maxWidth: .infinity)
-    .modifier(AvatarStageHeight(shrinks: shrinks))
+    .modifier(AvatarStageFrame(docked: docked))
     .background(background)
     .contentShape(Rectangle())
     .onTapGesture { session.interrupt() }
@@ -119,19 +162,18 @@ public struct AvatarPaneStage: View {
   }
 }
 
-/// The height of the avatar's stage: the full one, or any between the collapsed one and the full
-/// one when the pane's column may shrink it, which asks for the full one first.
-private struct AvatarStageHeight: ViewModifier {
-  let shrinks: Bool
+/// The frame of the avatar's stage: the full height of a band across the pane, or the whole of
+/// the square the pane's column gives it, cut to the card's rounded corners.
+private struct AvatarStageFrame: ViewModifier {
+  let docked: Bool
 
   func body(content: Content) -> some View {
-    if shrinks {
-      content.frame(
-        minHeight: DesignTokens.Layout.avatarStageCollapsedHeight,
-        idealHeight: DesignTokens.Layout.avatarStageHeight,
-        maxHeight: DesignTokens.Layout.avatarStageHeight)
+    if docked {
+      content
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.card))
     } else {
-      content.frame(height: DesignTokens.Layout.avatarStageHeight)
+      content.frame(maxWidth: .infinity).frame(height: DesignTokens.Layout.avatarStageHeight)
     }
   }
 }
