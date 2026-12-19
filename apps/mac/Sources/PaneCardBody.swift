@@ -32,8 +32,12 @@ struct PaneCardBody: View {
       },
       task: { taskRow },
       banner: {
-        // A dead agent says why, in the engine's words, as the phone does.
-        if let notice = AgentPaneStatusPresentation.endedNotice(
+        // A session that moved away says where it went; the agent that stopped is not news.
+        if let card = MoveSheetEntry.record(for: pane.paneId, in: client) {
+          MoveRecordCardView(card: card) {
+            NotificationCenter.default.post(name: .bringSoyehtPaneBack, object: pane.paneId)
+          }
+        } else if let notice = AgentPaneStatusPresentation.endedNotice(
           state: pane.state, phrase: pane.phrase)
         {
           stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")

@@ -3,6 +3,8 @@ import SwiftUI
 
 extension Notification.Name {
   static let moveSoyehtPane = Notification.Name("moveSoyehtPane")
+  /// "Bring it back" on the record of a pane; the object is the pane's id.
+  static let bringSoyehtPaneBack = Notification.Name("bringSoyehtPaneBack")
 }
 
 private struct MoveOfferedKey: FocusedValueKey {
@@ -60,6 +62,13 @@ struct MoveSheetHost: ViewModifier {
       .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPane)) { _ in
         guard agentsPlace, shown == nil, let paneId = client.selectedPaneId,
           let model = MoveSheetEntry.model(for: paneId, in: client)
+        else { return }
+        shown = (model, client.pane(paneId)?.name ?? "")
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .bringSoyehtPaneBack)) { note in
+        guard agentsPlace, shown == nil, let paneId = note.object as? String,
+          let card = MoveSheetEntry.record(for: paneId, in: client),
+          let model = MoveSheetEntry.bringingBack(card.record, in: client)
         else { return }
         shown = (model, client.pane(paneId)?.name ?? "")
       }

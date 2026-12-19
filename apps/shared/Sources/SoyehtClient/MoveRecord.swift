@@ -1,0 +1,44 @@
+import Foundation
+import SoyehtProtocol
+
+/// What a pane says of a move that happened (contract 26, sections 5.5 and 10.2): the record the
+/// source pane became once the move committed, with "Open there" and "Bring it back". The rules are
+/// the desktop client's `move_record`.
+public struct MoveRecord: Sendable {
+  public let moveId: String
+  public let paneId: String
+  /// The computer the session went to, as it said it was.
+  public let peer: MovePeer
+  /// "Moved to {machine}, {time}", or "Moved to {machine}." when no time is known.
+  public let text: String
+
+  /// Whether `pane` is a record: its session moved away, and the move it holds is `committed`.
+  public static func isOf(_ pane: Pane) -> Bool { pane.move?.state == .committed }
+}
+
+/// The record of a pane and what its two buttons can do in this window.
+public struct MoveRecordCard: Sendable {
+  public let record: MoveRecord
+  /// "Bring it back" asks the computer the session went to, so this window must reach it.
+  public let canBringBack: Bool
+  public var bringBackReason: String? {
+    canBringBack
+      ? nil : "Bring it back needs \(record.peer.name), which this window does not reach."
+  }
+  /// The other computer's panes are not in this window yet (contract 22).
+  public var openThereReason: String { "\(record.peer.name)'s panes are not in this window yet." }
+}
+
+extension MoveOpenMoves {
+  /// The record of `pane`, when its session moved away: the move the pane holds is `committed`. The
+  /// time is the one this window saw the engine write, else the one the pane carries, else none.
+  public func record(of pane: Pane, now: Date) -> MoveRecord? {
+    guard MoveRecord.isOf(pane), let held = pane.move else { return nil }
+    let at = times.first { $0.moveId == held.moveId }?.at ?? held.at
+    let seconds = at.flatMap(UsageTimestamp.date(from:))?.timeIntervalSince1970
+    let time = seconds.map { MoveWords.ago(at: $0, now: now.timeIntervalSince1970) }
+    return MoveRecord(
+      moveId: held.moveId, paneId: pane.paneId, peer: held.peer,
+      text: MoveWords.record(machine: held.peer.name, time: time))
+  }
+}
