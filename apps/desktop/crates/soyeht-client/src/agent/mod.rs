@@ -4,7 +4,7 @@
 //! Every update the engine pushes carries the whole message it changes, so folding an update in
 //! replaces the message with the same `localId`.
 
-use crate::{Error, Result, cards::CardState, switch::HarnessSwitchView};
+use crate::{Error, Result, cards::CardState, markdown::plain_line, switch::HarnessSwitchView};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use soyeht_protocol::{
     AgentMessageUpdateKind, AgentThoughtUpdateKind, ConfigOption, ConfigValue, Pane, PaneState,
@@ -194,7 +194,7 @@ impl AgentView {
                     "Step {}/{}: {}",
                     step + 1,
                     plan.len(),
-                    plan[step].content
+                    plain_line(&plan[step].content)
                 ));
             }
         }
@@ -210,8 +210,9 @@ impl AgentView {
                 .take(CAPS_TICKER_HISTORY)
                 .map(|tool| action::describe(tool)),
         );
-        let title = title.map(str::trim).filter(|title| !title.is_empty());
-        items.extend(title.map(str::to_owned));
+        // The title is the agent's own words, in Markdown like its replies.
+        let title = title.map(plain_line).filter(|title| !title.is_empty());
+        items.extend(title);
         let mut told: Vec<String> = Vec::new();
         for item in items {
             if !told.contains(&item) {
