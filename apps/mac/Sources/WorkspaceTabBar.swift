@@ -4,7 +4,7 @@ import SoyehtProtocol
 import SwiftUI
 
 /// Point sizes of the top bar's SF Symbols, kept with the bar that draws them.
-private enum WorkspaceTabBarGlyph {
+enum WorkspaceTabBarGlyph {
   static let toggle: CGFloat = DesignTokens.Glyph.topBarToggle
   static let newPane: CGFloat = DesignTokens.Glyph.topBarNewPane
   static let tabClose: CGFloat = DesignTokens.Glyph.tabClose
@@ -69,7 +69,9 @@ struct WorkspaceTopBar: View {
               width: MacPaneLayoutMetrics.topBarControlHeight,
               height: MacPaneLayoutMetrics.topBarControlHeight
             )
-            .neoRaised(radius: MacTheme.Radius.control, elevation: .flat)
+            .background(
+              MacTheme.face,
+              in: RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
         }
         .help("Toggle app bar")
         .accessibilityLabel("Toggle app bar")
@@ -85,7 +87,7 @@ struct WorkspaceTopBar: View {
               width: MacPaneLayoutMetrics.workspaceOverflowButtonWidth,
               height: MacPaneLayoutMetrics.topBarControlHeight
             )
-            .neoRaised(radius: MacTheme.Radius.pill, elevation: .flat)
+            .background(MacTheme.face, in: Capsule())
             .help("Show \(plan.hiddenCount) more workspaces")
             .accessibilityLabel("\(plan.hiddenCount) more workspaces")
             .accessibilityIdentifier("workspace-tabs-overflow")
@@ -152,7 +154,7 @@ struct WorkspaceTopBar: View {
         ForEach(client.workspaces, id: \.workspaceId) { workspace in
           WorkspaceTab(
             client: client, workspaceId: workspace.workspaceId, name: workspace.name,
-            selected: workspace.workspaceId == workspaceId,
+            path: workspace.path, selected: workspace.workspaceId == workspaceId,
             keyboardFocusable: plan.sticky?.workspaceId != workspace.workspaceId,
             focusedWorkspaceId: $focusedWorkspaceId,
             action: { onSelectWorkspace(workspace.workspaceId) },
@@ -212,7 +214,7 @@ struct WorkspaceTopBar: View {
             edge: sticky.edge, width: stickyOcclusionWidth(for: sticky, in: measurement))
           WorkspaceTab(
             client: client, workspaceId: workspace.workspaceId, name: workspace.name,
-            selected: true,
+            path: workspace.path, selected: true,
             keyboardFocusable: false, focusedWorkspaceId: nil,
             action: { reveal(workspace.workspaceId, edge: sticky.edge, using: proxy) },
             onClose: { onCloseWorkspace(workspace.workspaceId) },
@@ -425,102 +427,6 @@ private struct WorkspaceTabMeasurementPreferenceKey: PreferenceKey {
     nextValue: () -> WorkspaceTabStripMeasurement
   ) {
     value = nextValue()
-  }
-}
-
-private struct WorkspaceTab: View {
-  let client: EngineClient
-  let workspaceId: String
-  let name: String
-  let selected: Bool
-  let keyboardFocusable: Bool
-  let focusedWorkspaceId: FocusState<String?>.Binding?
-  let action: () -> Void
-  let onClose: () -> Void
-  var identifierPrefix = "workspace-tab"
-
-  /// What the tab shows of its agents. Read here, in the tab, so an agent that starts or stops in
-  /// another workspace does not run this body.
-  private var attention: WorkspaceAttention { client.agentAttention(in: workspaceId) }
-
-  var body: some View {
-    let waitingCount = attention.waiting
-    let isWorking = attention.working
-    return HStack(spacing: MacTheme.Space.x6) {
-      Button(action: action) {
-        HStack(spacing: MacTheme.Space.x8) {
-          Text(name).font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
-            .foregroundStyle(selected ? MacTheme.accent : MacTheme.ink).lineLimit(1)
-          if waitingCount > 0 {
-            AgentAttentionBadge(count: waitingCount)
-          } else if isWorking {
-            AgentWorkingDot()
-          }
-        }
-      }
-      .modifier(
-        WorkspaceTabKeyboardFocus(
-          workspaceId: workspaceId, enabled: keyboardFocusable,
-          focusedWorkspaceId: focusedWorkspaceId)
-      )
-      .onKeyPress(.return) {
-        guard keyboardFocusable else { return .ignored }
-        action()
-        return .handled
-      }
-      .help(name)
-      .accessibilityLabel(
-        waitingCount > 0
-          ? "\(name), \(AgentAttentionPolicy.waitingLabel(count: waitingCount))"
-          : isWorking ? "\(name), agents working" : name
-      )
-      .accessibilityAddTraits(selected ? .isSelected : [])
-      .accessibilityIdentifier("\(identifierPrefix)-\(workspaceId)")
-
-      Button(action: onClose) {
-        Image(systemName: "xmark")
-          .font(.system(size: WorkspaceTabBarGlyph.tabClose, weight: .semibold))
-          .foregroundStyle(MacTheme.muted)
-      }
-      .focusable(false)
-      .help("Close \(name)")
-      .accessibilityLabel("Close workspace \(name)")
-      .accessibilityIdentifier("\(identifierPrefix)-close-\(workspaceId)")
-    }
-    .padding(.horizontal, MacTheme.Space.x12)
-    .frame(height: MacPaneLayoutMetrics.workspaceTabHeight)
-    .frame(maxWidth: MacPaneLayoutMetrics.workspaceTabMaximumWidth)
-    .modifier(WorkspaceTabSurface(selected: selected))
-  }
-}
-
-private struct WorkspaceTabKeyboardFocus: ViewModifier {
-  let workspaceId: String
-  let enabled: Bool
-  let focusedWorkspaceId: FocusState<String?>.Binding?
-
-  @ViewBuilder func body(content: Content) -> some View {
-    if enabled, let focusedWorkspaceId {
-      content
-        .focusable(true)
-        .focused(focusedWorkspaceId, equals: workspaceId)
-    } else {
-      content.focusable(false)
-    }
-  }
-}
-
-private struct WorkspaceTabSurface: ViewModifier {
-  let selected: Bool
-
-  func body(content: Content) -> some View {
-    // Flat chrome (ADR 0189): the selected tab is a plate of the pane's colour on the window, the
-    // others sit on the window itself.
-    if selected {
-      content.neoRaised(radius: MacTheme.Radius.pill, elevation: .flat)
-    } else {
-      content
-    }
   }
 }
 
@@ -742,7 +648,8 @@ private struct NeedsYouButton: View {
   }
 }
 
-/// The round glyph of a top bar button: a flat plate on the window (ADR 0189).
+/// The flat glyph of a top bar button: the chrome is flat, only the pane shells and the active
+/// rail item are raised.
 private struct TopBarGlyph: View {
   let name: String
 
@@ -753,6 +660,7 @@ private struct TopBarGlyph: View {
         width: MacPaneLayoutMetrics.topBarControlHeight,
         height: MacPaneLayoutMetrics.topBarControlHeight
       )
-      .neoRaised(radius: MacTheme.Radius.pill, elevation: .flat)
+      .foregroundStyle(MacTheme.secondary)
+      .contentShape(Circle())
   }
 }
