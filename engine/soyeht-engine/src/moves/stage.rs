@@ -30,7 +30,7 @@ pub(super) struct Held {
     pub(super) missing: Vec<MoveMissing>,
 }
 
-fn part_path(folder: &Path, kind: &MoveArtifactKind, index: u32) -> PathBuf {
+pub(super) fn part_path(folder: &Path, kind: &MoveArtifactKind, index: u32) -> PathBuf {
     folder.join(format!("{}.{index}.part", errors::wire_name(kind)))
 }
 
@@ -136,23 +136,88 @@ pub(super) fn save_row(
     Ok(mutation.result)
 }
 
-/// Ends a target's move: `cancelled` with `reason`, its staging taken away. The worktree and the
-/// pane a later step made are the business of that step.
+/// What a step of a target's move finds when a request for it comes.
+pub(super) enum Opened {
+    /// The same request was answered before: the answer it got.
+    Repeated(serde_json::Value),
+    /// The row of the move this engine holds as the target.
+    Row(Box<MoveRow>),
+}
+
+/// Opens a request that mutates a target's move: the answer of a repeated request, else the row,
+/// or `not_found`.
+pub(super) fn open_target(
+    core: &mut Core,
+    connection: &str,
+    method: &str,
+    params: &serde_json::Value,
+    move_id: &str,
+) -> Result<Opened> {
+    if let Some(result) = core.repeated_mutation(connection, method, params)? {
+        return Ok(Opened::Repeated(result));
+    }
+    moves::get(&core.store, move_id)
+        .map_err(errors::storage)?
+        .filter(|row| row.side == MoveSide::Target)
+        .map(|row| Opened::Row(Box::new(row)))
+        .ok_or_else(|| errors::not_found("Move not found"))
+}
+
+/// Saves a row alone (a pane that is gone keeps only the row, and the engine's own changes have no
+/// pane to carry), with the `result` of the request that asked for it, and tells the clients.
+pub(super) fn save_engine_row(
+    core: &mut Core,
+    row: &MoveRow,
+    result: serde_json::Value,
+    events: Vec<(String, serde_json::Value)>,
+) -> Result<()> {
+    let saved = row.clone();
+    let mutation = crate::ports::StorePort::mutate(
+        &mut core.store,
+        "engine-move",
+        &uuid::Uuid::new_v4().to_string(),
+        "transition",
+        move |tx| {
+            moves::save(tx, &saved)?;
+            Ok((result, events))
+        },
+    )
+    .map_err(errors::storage)?;
+    core.publish(&mutation.events)
+}
+
+/// Ends a target's move: `cancelled` with `reason`, its staging taken away, and the pane and the
+/// worktree an arrival made removed (a worktree with changes is kept and said so).
 pub(super) fn cancel_row(
     core: &mut Core,
     mut row: MoveRow,
     reason: &str,
     user: Option<(&str, &str, &serde_json::Value)>,
 ) -> Result<serde_json::Value> {
+    let worktree = super::clean::of(&row);
+    let arrival = row.pane_id.clone().filter(|pane| {
+        core.panes
+            .get(pane)
+            .is_some_and(|running| !running.stored.closed)
+    });
     row.state = MoveState::Cancelled;
     row.reason = Some(reason.to_owned());
     row.updated_unix = core.now_unix();
     let result = model::to_value(&soyeht_protocol::MoveStateResult {
         state: MoveState::Cancelled,
     })?;
-    super::prepare::write(core, &row, false, user, result.clone())?;
+    match arrival {
+        Some(pane) => {
+            let event = status::updated(&row, false)?;
+            super::arrival::close(core, &pane, &row, event, user, result.clone())?;
+        }
+        None => super::prepare::write(core, &row, false, user, result.clone())?,
+    }
     status::forget(core, &row.move_id);
     super::commit::clean(core, &row.move_id, "cancelled")?;
+    if let Some(worktree) = worktree {
+        super::clean::after_cancel(core, &row, worktree)?;
+    }
     Ok(result)
 }
 
@@ -204,7 +269,10 @@ pub(super) fn expire(core: &mut Core) -> Result<()> {
             _ => continue,
         };
         if now.saturating_sub(row.updated_unix) >= i64::try_from(wait).unwrap_or(i64::MAX) {
-            cancel_row(core, row, "expired", None)?;
+            // One move that cannot end must not keep the others from ending.
+            if let Err(error) = cancel_row(core, row, "expired", None) {
+                soyeht_platform::log::failure("engine.move_expire_failed", &error);
+            }
         }
     }
     Ok(())

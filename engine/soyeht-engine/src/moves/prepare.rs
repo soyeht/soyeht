@@ -13,7 +13,7 @@ use super::{
     status::{self, pane_move},
 };
 use crate::{
-    agents::{Changes, failures::Fence, state::Phase},
+    agents::{failures::Fence, state::Phase},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -112,6 +112,8 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
         },
         reason: None,
         branch: None,
+        repository: None,
+        worktree: None,
         head: None,
         manifest: None,
         commit_seq: None,
@@ -175,11 +177,7 @@ fn stop_the_turn(
     let mut state = core.agent_state(&pane)?;
     let mut saved = core.pane(&pane)?.stored.clone();
     saved.pane.r#move = Some(pane_move(&row));
-    let mut changes = Changes {
-        moves: Some(row.clone()),
-        events: vec![status::updated(&row, false)?],
-        ..Changes::default()
-    };
+    let mut changes = status::row_changes(&row, status::updated(&row, false)?);
     let (now_ms, timestamp) = (core.now_ms(), core.timestamp());
     crate::agents::methods::cancel(
         &core.store,
@@ -401,28 +399,12 @@ pub(super) fn write(
             .is_some_and(|running| !running.stored.closed)
     });
     let Some(pane) = open_pane.map(str::to_owned) else {
-        let saved = row.clone();
-        let mutation = crate::ports::StorePort::mutate(
-            &mut core.store,
-            "engine-move",
-            &uuid::Uuid::new_v4().to_string(),
-            "transition",
-            |tx| {
-                soyeht_store::moves::save(tx, &saved)?;
-                Ok((result, vec![event]))
-            },
-        )
-        .map_err(errors::storage)?;
-        return core.publish(&mutation.events);
+        return super::stage::save_engine_row(core, row, result, vec![event]);
     };
     let state = core.agent_state(&pane)?;
     let mut saved = core.pane(&pane)?.stored.clone();
     saved.pane.r#move = (!row.is_final()).then(|| pane_move(row));
-    let changes = Changes {
-        moves: Some(row.clone()),
-        events: vec![event],
-        ..Changes::default()
-    };
+    let changes = status::row_changes(row, event);
     core.commit_agent(saved, state, changes, user, result)
         .map(drop)
 }
