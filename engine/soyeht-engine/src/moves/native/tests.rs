@@ -1,5 +1,6 @@
 use super::{
     archive::{Left, Refused, likely, pack, place},
+    cursor::FILES,
     layout::{Layout, SessionFile, is_session_id, same_version},
 };
 use std::path::PathBuf;
@@ -26,24 +27,6 @@ impl Drop for Scratch {
         std::fs::remove_dir_all(&self.0).unwrap_or_default();
     }
 }
-
-const FILES: &[SessionFile] = &[
-    SessionFile {
-        name: "meta.json",
-        required: true,
-        grants: false,
-    },
-    SessionFile {
-        name: "store.db",
-        required: true,
-        grants: false,
-    },
-    SessionFile {
-        name: "store.db-wal",
-        required: false,
-        grants: false,
-    },
-];
 
 fn fix_cwd(name: &str, bytes: &[u8], cwd: &str) -> Option<Vec<u8>> {
     (name != "meta.json")

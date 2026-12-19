@@ -11,13 +11,13 @@ use super::{
     native::{self, arrival::Plan},
     refused_by_target, stage, status, target,
 };
+use crate::offload::Offload;
 use crate::{
     agents::{handover, state::MovedSession},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
     model,
-    offload::Offload,
 };
 use serde_json::Value;
 use soyeht_protocol::{

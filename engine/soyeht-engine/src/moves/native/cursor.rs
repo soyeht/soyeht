@@ -13,7 +13,7 @@ use std::path::Path;
 /// The program the adapter is named after, as the catalogue lists it.
 pub(super) const HARNESS: &str = "registry.cursor";
 
-const FILES: &[SessionFile] = &[
+pub(super) const FILES: &[SessionFile] = &[
     SessionFile {
         name: "meta.json",
         required: true,
