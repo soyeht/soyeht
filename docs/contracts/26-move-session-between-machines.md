@@ -649,8 +649,9 @@ program or other program the configuration or the repository names. Nothing is s
 so a branch that `origin` has moved elsewhere is refused and not replaced. It runs off the Core
 lock, one at a time for a pane (a second is `pane_busy`). The reasons git has for refusing it before
 it pushes stay what they are (`detached_head`, `no_origin`, `git_busy`, `no_repository`, `conflicts`);
-any other failure, and the request's own deadline (longer than every deadline of the git commands it
-runs), is the refusal `push_failed` ("The branch could not be pushed. ..."), whose words say nothing
+any other failure, and the request's own deadline (`movePushTimeoutSec`, which a client waits too, with
+the engine deadline margin, so it never gives up on a push that still runs; the pane stays busy until
+the push ends), is the refusal `push_failed` ("The branch could not be pushed. ..."), whose words say nothing
 of what git printed, since that can hold the origin's address with its credentials. Once it worked
 the person asks again: the sheet reads the folder again and the bundle is smaller, because `origin`
 now has the commits.

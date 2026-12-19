@@ -10,22 +10,17 @@
 use super::{check, refused};
 use crate::{core::Core, dispatch::Outcome, errors, model, offload::Offload};
 use serde_json::Value;
-use soyeht_protocol::{MovePushParams, MovePushResult, MoveRefusal, method};
-use soyeht_vcs::carry::{self, Rules};
+use soyeht_protocol::{MovePushParams, MovePushResult, MoveRefusal, limits, method};
+use soyeht_vcs::carry;
 use std::{path::PathBuf, time::Duration};
 
-/// The git commands that run before the push itself (the repository, what it is in the middle
-/// of, the branch, the head, the origin), each with its own deadline: an upper bound, so the
-/// request outlives all of them and the push.
-const GIT_CALLS_BEFORE_THE_PUSH: u32 = 8;
-/// What the request waits for after git's own deadlines, for the answer to be made.
-const MARGIN: Duration = Duration::from_secs(10);
-
-/// How long the request waits for git: every deadline git has, and a margin. The commands end by
-/// their own deadlines first, and the push is then refused as `push_failed`; this one is the
-/// request's, and answers the same if it ever comes first (`typed`).
-fn deadline(rules: &Rules) -> Duration {
-    rules.limits.command.timeout * GIT_CALLS_BEFORE_THE_PUSH + rules.limits.fetch_timeout + MARGIN
+/// How long the request waits: the contract's `movePushTimeoutSec`, which a client waits too (and
+/// the margin), so none gives up on a push that still runs. Git's own deadlines end its commands
+/// sooner than this one, and each ends the push as `push_failed`; this one is the request's, and
+/// answers the same if it ever comes first (`typed`). The pane stays held for twice as long, so a
+/// push that git still runs after this answer is never raced by a new one (`pane_busy`).
+fn deadline() -> Duration {
+    Duration::from_secs(limits::MOVE_PUSH_TIMEOUT_SEC as u64)
 }
 
 fn push_key(pane: &str) -> String {
@@ -42,7 +37,7 @@ pub(super) fn push(core: &mut Core, connection: &str, params: &Value) -> errors:
         check::Known::Settled(reason) => return Err(refused(reason, "The pane cannot be pushed")),
     };
     let rules = super::rules();
-    let wait = deadline(&rules);
+    let wait = deadline();
     // One push of a pane at a time: a second would race the first for the same remote ref.
     let key = push_key(&request.pane_id);
     if core.background.is_held(&key) {
@@ -111,17 +106,22 @@ mod tests {
     }
 
     #[test]
-    fn the_request_outlives_every_deadline_git_has_and_expiry_is_push_failed() {
+    fn the_request_waits_the_contracts_deadline_which_outlives_the_push_itself() {
         let rules = super::super::rules();
-        assert!(
-            deadline(&rules)
-                > rules.limits.command.timeout * GIT_CALLS_BEFORE_THE_PUSH
-                    + rules.limits.fetch_timeout
+        assert_eq!(
+            deadline(),
+            Duration::from_secs(limits::MOVE_PUSH_TIMEOUT_SEC as u64)
         );
+        // The push to the network has its own deadline, and the request waits longer than it.
+        assert!(deadline() > rules.limits.fetch_timeout);
+    }
+
+    #[test]
+    fn a_refusal_git_has_stays_what_it_is_and_anything_else_is_push_failed() {
         let expired = typed(errors::internal("Pushing the branch timed out"));
         assert_eq!(reason(&expired), Some(MoveRefusal::PushFailed));
-        let busy = failed(carry::Refusal::DetachedHead.into());
-        assert_eq!(reason(&typed(busy)), Some(MoveRefusal::DetachedHead));
+        let detached = failed(carry::Refusal::DetachedHead.into());
+        assert_eq!(reason(&typed(detached)), Some(MoveRefusal::DetachedHead));
         let broken = failed(carry::Error::Command(soyeht_vcs::Error::CommandFailed));
         assert_eq!(reason(&broken), Some(MoveRefusal::PushFailed));
     }
