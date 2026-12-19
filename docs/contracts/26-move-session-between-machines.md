@@ -621,6 +621,7 @@ All are `x-limits` of `contracts/protocol.json` and are generated; nothing types
 | `moveIdleHours` | 24 | a `receiving` or `received` move with no request is cancelled |
 | `moveStageDays` | 7 | an `arrived` move nobody started is cancelled |
 | `moveLeaseSec` | 300 | the wait after a commit before the person may force a release |
+| `movePushTimeoutSec` | 300 | how long a push of the branch may run (`move.push`); a client waits this and the margin |
 | `moveKeepDays` | 30 | how long the references of a move stay |
 
 **Why the part is 1 MiB.** A part comes from the source as the attachment of a response, and
