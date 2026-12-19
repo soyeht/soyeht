@@ -569,6 +569,19 @@ mod tests {
     }
 
     #[test]
+    fn the_arrival_of_the_moves_fixture_is_drawn_from_its_started_event_and_not_from_the_pane() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../examples/design_audit_move.json")).unwrap();
+        let mut state = soyeht_client::State::default();
+        for event in events(&fixture).unwrap() {
+            state.apply(event);
+        }
+        // The engine clears `Pane.move` when the agent starts, so the card comes from the event.
+        assert!(state.pane("aria").unwrap().r#move.is_none());
+        assert!(state.move_arrival("aria", "This computer").is_some());
+    }
+
+    #[test]
     fn a_page_of_the_move_sheet_is_named_by_a_short_spec() {
         let named = |page: &str| {
             replay(
