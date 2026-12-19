@@ -51,5 +51,35 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.run_main(completed(PASSED.replace("FETCHED\n", "")))[0], 1)
 
 
+class EmptyHome(unittest.TestCase):
+    """A test that starts the engine programs gives them a home of their own.
+
+    With the person's home the engine reads their subscription usage as it starts (credentials,
+    keychain, browser cookies), and macOS privacy reports it as the engine asking for other apps'
+    data (`tcc_guard.py`), which fails the gate only when the run falls inside the guard's window.
+    """
+
+    def test_every_test_that_starts_the_programs_sets_their_home(self):
+        started_from = fetch.e2e.ROOT.joinpath
+        for path in (
+            "apps/desktop/crates/soyeht-client/tests/avatar_package_engine.rs",
+            "apps/shared/Tests/SoyehtClientTests/PhoneConnectionTests.swift",
+            "apps/shared/Tests/SoyehtClientTests/EngineFixture.swift",
+        ):
+            text = started_from(path).read_text()
+            self.assertTrue('"HOME"' in text or "fixtureProcessEnvironment" in text, path)
+        tracked = subprocess.run(
+            ["git", "ls-files", "apps", "engine"], cwd=fetch.e2e.ROOT, check=True,
+            capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(
+            sorted(name for name in tracked
+                   if name.endswith((".rs", ".swift"))
+                   and "SOYEHT_TEST_BIN_DIR" in fetch.e2e.ROOT.joinpath(name).read_text(errors="ignore")),
+            sorted(["apps/desktop/crates/soyeht-client/tests/avatar_package_engine.rs",
+                    "apps/shared/Tests/SoyehtClientTests/PhoneConnectionTests.swift",
+                    "apps/shared/Tests/SoyehtClientTests/EngineFixture.swift"]),
+            "a new test starts the engine programs: give it an empty home and list it here")
+
+
 if __name__ == "__main__":
     unittest.main()

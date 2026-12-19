@@ -22,6 +22,8 @@ public final class EngineClient {
   /// Each agent pane is observed on its own (`AgentPaneStore`): a chunk for one pane redraws that
   /// pane's views and no other.
   public let agentPanes = AgentPaneStore()
+  /// The message each pane sent or received a moment ago, for its header (`AgentMessageFlowStore`).
+  public let messageFlows = AgentMessageFlowStore()
   public internal(set) var agentWebDrafts: [String: AgentWebAttachmentDraft] = [:]
   public internal(set) var harnesses: [HarnessInfo] = []
   public internal(set) var harnessLoadCount = 0
@@ -93,11 +95,8 @@ public final class EngineClient {
   /// Whether paired devices can reach the engine; `nil` until the engine says.
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?
-  /// The name the engine's machine gave itself in `welcome`, as shown; `nil` when it sent none.
   public internal(set) var machineName: String?
-  /// What is known of the machine this client shows, when it is not this computer's own.
   public internal(set) var remote = RemoteMachineState()
-  /// The unsent prompts and staged files of this engine's panes (an id belongs to its machine).
   public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
   @ObservationIgnored private let terminalSinks = TerminalOutputSinks()
@@ -260,6 +259,7 @@ public final class EngineClient {
       workspaces = []
       paneLayouts.removeAll()
       agentPanes.removeAll()
+      messageFlows.removeAll()
       agentWebDrafts = [:]
       tasks = []
       taskDetails = [:]
