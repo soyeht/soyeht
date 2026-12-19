@@ -315,6 +315,49 @@ is decided by the target's own adapter, not by the manifest.
 If the harness refuses at step 6, the engine does what contract 04 section 6 already does for a
 lost native session: it opens a new session with the package and says so in the pane
 ("native session lost; continuing with the latest messages"). The result says `package` and why.
+For a session that a move placed, "refuses" is any failure of `session/load` except one that asks
+the person to sign in (which is not about the session), a load that has not answered within
+`harnessSwitchTimeoutSec`, and a harness that ends while it loads: the pane does not retry a session it was told is there, and the package
+is queued ahead of the prompt that says to continue, so the new session meets both in that order.
+When the load succeeds, the agent is told first that the conversation was moved and that its folder
+and branch are now the ones of the arrival.
+
+The version of the target's harness is the one reported by the last pane that started the same
+program here (the launch and the digest of its file, as `harness.list` tells builds apart). Until a
+pane of the harness has started on this machine the version is not known, and the move is `package`
+with `native_version`. The placing of two starts of one move never runs at once, and files placed
+for an agent that was not started (the start failed or ran out of time) are removed.
+
+**The adapter's declaration** (`Layout` in the engine) is the folder that holds one folder for each
+session of the harness, the files of a session folder by name (each `required` or not, and whether it
+`grants`: can hold permission grants), what to fix in a file for the folder the session runs in now,
+and the rule that says whether the target's version reads what the source's wrote. The only rule
+today is that the two versions are the same text: no knowledge of how a harness numbers its releases
+is needed, and a version that is not known on both sides is never accepted. The first harness is
+Cursor (`registry.cursor`): `~/.cursor/acp-sessions/<session id>/` with `meta.json` (whose `cwd` is
+rewritten), `store.db` and `store.db-wal`; its permission grants live in `cli-config.json`, outside
+the session's folder, so no listed file holds them. Each further harness is one more declaration.
+
+**The artifact** is the line `SOYEHT-NATIVE 1`, a line of JSON naming the adapter, the session id and
+each file with its size, and the bytes of the files one after the other. The source packs only the
+declared names of the session's own folder, opened without following a link, refusing a file with
+another name or hard link, and leaves the artifact out (the move is `package`, `move.check` says
+`nativeLikely` false) when a required file is missing or the files exceed `moveNativeBytes`. The
+target reads the header against its own declaration: an adapter, session id, name, count, size or
+duplicate that is not the declaration's refuses the artifact whole. It writes the files in a folder
+of the move's own beside the sessions (`.soyeht-move-<moveId>`, owner-only), fixes what depends on
+the folder, and renames the folder into place as the last step, so a session is there whole or not at
+all. A session of that id that the target has is never replaced, and a harness with no folder of
+sessions here is not given one. All of it runs off the Core lock.
+
+**What the result says.** `move.start` places the files and then starts the agent with the placed
+session's id, so the harness loads it as it does after any restart. The `started` event says
+`native` when it was placed, and `package` with `reason` otherwise: `native_unsupported` (no
+declaration for the harness here, or no native artifact), `native_version` (the version does not
+read it), or `native_refused` (the artifact or the placing was refused). A harness that then cannot
+load the session opens a new one, which the pane says; the move's row then carries the reason
+`native_lost` and its continuation reads `package`, so no one is told the conversation has its own
+memory when it has not.
 
 ### 6.3 Model, effort and permission mode
 
@@ -667,9 +710,10 @@ queued paused. Warnings are `branch_in_use` (the arrival is on a move branch) an
 (`trustWorktree` was not given, or the caller may not decide it). A pane never arrives in
 `full_access`, nor in a mode its harness announces no kind for. `move.start` is asked after the
 source committed, with its `commitSeq`; it answers `starting`, and the event `started` says the
-`continuation`, which is `package` for every harness (the engine's harnesses declare no native
-session files, so no native artifact travels; `reason` is `native_unsupported` only when one did
-arrive). The handover prompt is `prompts/move-session.en.md`, queued ahead of everything else, and
+`continuation`: `native` when the source sent the harness's session files and this machine placed
+them (section 6.2), `package` otherwise, with the `reason` of section 6.2. A move that continued
+native and whose harness could not load the session becomes `package` with the reason
+`native_lost` (a `move.updated` of the final row). The handover prompt is `prompts/move-session.en.md`, queued ahead of everything else, and
 the prompt "Continue where you stopped" follows it when the person's turn was interrupted
 (`continue`). Cancelling an arrival closes its pane and removes its worktree through
 `WorktreePort::clean`, which refuses one with changes: the worktree stays and the move's reason is
