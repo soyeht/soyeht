@@ -292,7 +292,7 @@ mod tests {
             let (result, calls) = removal(Path::new("/repo"), recorded, found);
             assert!(done(result).cleaned);
             let calls = calls.lock().unwrap();
-            assert_eq!(calls.cleaned, [one.clone()]);
+            assert_eq!(calls.cleaned, std::slice::from_ref(&one));
             assert_eq!(calls.prepared, 0);
         }
     }
