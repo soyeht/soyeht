@@ -276,6 +276,9 @@ pub const MOVE_PAUSED_CANCELLING: &str =
     "{machine} did not answer the cancel, so the move is not undone there yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
+pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
+    "Bring it back needs {machine}, which this window does not reach.";
+pub const MOVE_OPEN_THERE_NOT_YET: &str = "{machine}'s panes are not in this window yet.";
 pub const MOVE_WAITING_SOURCE: &str = "Waiting for this computer to finish the move.";
 pub const MOVE_WAITING_TARGET: &str = "Waiting for {machine} to finish.";
 pub const MOVE_UNREACHABLE: &str = "{machine} is not answering. Soyeht keeps trying.";

@@ -64,7 +64,8 @@ public struct AgentPaneColumn<TaskRow: View, Banner: View, Stage: View, Harness:
       slot(.conversation) {
         AgentConversationView(
           client: client, paneId: pane.paneId, isVisible: isVisible,
-          showsConfiguration: false, style: style, harnessControl: { harnessControl })
+          showsConfiguration: false, style: style, hidesComposerOfRecord: true,
+          harnessControl: { harnessControl })
       }
     }
     .padding(

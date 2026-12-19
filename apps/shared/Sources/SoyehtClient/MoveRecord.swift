@@ -23,10 +23,13 @@ public struct MoveRecordCard: Sendable {
   public let canBringBack: Bool
   public var bringBackReason: String? {
     canBringBack
-      ? nil : "Bring it back needs \(record.peer.name), which this window does not reach."
+      ? nil
+      : MoveWords.fill(ClientPolicy.moveBringBackNeedsComputer, [("machine", record.peer.name)])
   }
   /// The other computer's panes are not in this window yet (contract 22).
-  public var openThereReason: String { "\(record.peer.name)'s panes are not in this window yet." }
+  public var openThereReason: String {
+    MoveWords.fill(ClientPolicy.moveOpenThereNotYet, [("machine", record.peer.name)])
+  }
 }
 
 extension MoveOpenMoves {

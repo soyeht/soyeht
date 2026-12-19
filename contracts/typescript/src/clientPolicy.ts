@@ -399,6 +399,8 @@ export const clientPolicy = {
     "movePausedCannotFinish": "This move cannot be finished from here. You can cancel it.",
     "movePausedCancelling": "{machine} did not answer the cancel, so the move is not undone there yet.",
     "movePausedCommitting": "This computer is still finishing the move to {machine}. Cancel the move again in a moment.",
+    "moveBringBackNeedsComputer": "Bring it back needs {machine}, which this window does not reach.",
+    "moveOpenThereNotYet": "{machine}'s panes are not in this window yet.",
     "moveWaitingSource": "Waiting for this computer to finish the move.",
     "moveWaitingTarget": "Waiting for {machine} to finish.",
     "moveUnreachable": "{machine} is not answering. Soyeht keeps trying.",

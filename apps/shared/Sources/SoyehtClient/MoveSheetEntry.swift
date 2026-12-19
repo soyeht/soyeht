@@ -33,7 +33,7 @@ public enum MoveSheetEntry {
     let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     return MoveSheetModel(
       paneId: paneId, harness: harness, source: route.source, computers: route.targets,
-      findsAgain: finder(in: client))
+      findsAgain: finder(in: client, paneId: paneId))
   }
 
   /// The banner of section 10.5 for the selected pane. A move this window cannot finish (the other
@@ -51,11 +51,17 @@ public enum MoveSheetEntry {
     client.moveRoute?()?.targets.map(\.engineId) ?? []
   }
 
-  /// Whether the banner offers a move to be finished: what lets a paused sheet be closed.
+  /// Whether the person can find a move again after closing the sheet, which is what lets a paused
+  /// sheet be closed: the banner offers it to be finished, or the pane is the record of it, whose
+  /// card has "Bring it back".
   @MainActor
-  private static func finder(in client: EngineClient) -> @MainActor (String) -> Bool {
+  private static func finder(in client: EngineClient, paneId: String) -> @MainActor (String) -> Bool
+  {
     { [weak client] moveId in
       guard let client else { return false }
+      if let held = client.pane(paneId), MoveRecord.isOf(held), held.move?.moveId == moveId {
+        return true
+      }
       return client.connected
         && client.openMoves.finishable(moveId, reaching: engineIds(in: client))
     }
@@ -106,7 +112,7 @@ public enum MoveSheetEntry {
     let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     let model = MoveSheetModel(
       paneId: paneId, harness: harness, source: route.source, computers: route.targets,
-      open: (index, moveId), findsAgain: finder(in: client))
+      open: (index, moveId), findsAgain: finder(in: client, paneId: paneId))
     model.decide(action)
     return model
   }
