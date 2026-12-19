@@ -1,6 +1,6 @@
 use super::*;
 use crate::ports::testing::{FixedClock, MemoryStore};
-use soyeht_protocol::ErrorKind;
+use soyeht_protocol::{ErrorKind, Role};
 
 /// The signed app's rule, which every system can run.
 struct SignedAppRule;

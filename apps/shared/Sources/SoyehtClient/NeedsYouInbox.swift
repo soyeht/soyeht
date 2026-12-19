@@ -172,6 +172,15 @@ public enum NeedsYouPolicy {
     }
   }
 
+  /// The row the picker has chosen after `step` rows down (negative: up), stopping at both ends: the
+  /// current one when it is listed, else the first. The client clears `current` when the query or
+  /// the filter changes, so the first row is chosen then (section 4).
+  public static func choice(in ids: [String], from current: String?, step: Int) -> String? {
+    guard !ids.isEmpty else { return nil }
+    let at = current.flatMap { ids.firstIndex(of: $0) } ?? 0
+    return ids[min(max(at + step, 0), ids.count - 1)]
+  }
+
   public static func needsYouCount(_ rows: [NeedsYouRow]) -> Int {
     rows.count { $0.state == .needsYou }
   }

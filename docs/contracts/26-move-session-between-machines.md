@@ -39,7 +39,8 @@ contract, and back again.
 - The **source** is the machine the pane is on, and the **target** the machine it goes to. Both are
   engines; each is a **machine** of contract 22.
 - The **carrier** is the client that holds a connection to both and runs the move (section 3).
-- A **move** has an id, `moveId`, made by the carrier, and is seen by each engine as the same id.
+- A **move** has an id, `moveId`, made by the carrier (lower-case letters, digits, `-` and `_`, so that
+  it is one folder name on every system), and is seen by each engine as the same id.
 - The **fence** is the state of the source pane from the moment the move starts until it ends: the
   agent is stopped, nothing is sent to it, nothing resumes it.
 - The **arrival** is the pane the target makes: complete but not started.
@@ -379,8 +380,9 @@ agent will be run in them. This is the one place where an answer is carried to a
 (contract 18, section 1 points here), and it is **a parameter, not a side effect**:
 `move.materialize` takes `trustWorktree`, which the sheet sets only after it said "This copy will be
 trusted on {machine}, like the folder it comes from". The engine records the answer for the
-worktree as the person's decision, with `project.trust_changed` as for `project.trust.set`, only
-when `trustWorktree` is true, the repository folder is `trusted`, and the role of the request may
+worktree as the person's decision, with `project.trust_changed` as for `project.trust.set` (it names
+the workspaces that are open on the worktree's folder, which the arrival's own, on the repository,
+is not, and no event is sent when none is), only when `trustWorktree` is true, the repository folder is `trusted`, and the role of the request may
 decide trust (`human_device`, or `human_local` where the system can tell the person from another
 program, contract 18, section 2). Otherwise it ignores the parameter. On a Mac reached by `ssh` the
 carrier is not that role: the worktree is left `undecided` like any new folder, the arrival says
@@ -481,7 +483,7 @@ Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 | `received` | the artifacts are held | `move.materialize` → `arrived`; `cancelled` after `moveIdleHours` with no request |
 | `arrived` | the worktree, the carried state and the pane exist; the agent is not running. It is listed as "arriving" to other clients, not as a live pane | `move.start` → `started`; `move.cancel` → `cancelled`; `moveStageDays` with no start → `cancelled` |
 | `started` | the agent is running here. Final: no `move.cancel` | final |
-| `cancelled` | the staging, the worktree and the pane the move made are removed (a worktree with changes in it is kept and the person is told, section 9.2, `move.worktree.clean`). The references `refs/soyeht/move/<moveId>/` stay for `moveKeepDays`. Reason `expired` when the engine did it | final |
+| `cancelled` | the staging, the worktree and the pane the move made are removed (a worktree with changes in it is kept and the person is told, section 9.2, `move.worktree.clean`; the branch it made stays). The references `refs/soyeht/move/<moveId>/` stay for `moveKeepDays`. Reason `expired` when the engine did it | final |
 
 A failure of any step before `committed` is, for the source, `released` with the reason, and for
 the target `cancelled`. The carrier asks each engine for the other's end of it.
@@ -585,7 +587,7 @@ carrier may be wrong or lying, and nothing is decided by it. The name is cleaned
 | Method | On | Params | Result |
 |---|---|---|---|
 | `move.check` | source | `paneId` | `{movable, refusals, warnings, summary}`: the reasons of section 7.2, `folder_shared`, and the facts the sheet shows (branch, head, `repoKey`, the origin without credentials, counts of changed, new, ignored and left-behind files with their names, estimated bytes, harness, model, mode, whether the turn is running, whether a native move is likely) |
-| `move.target.check` | target | `repoKey`, `origin`, `harness`, `estimatedBytes` | `{ready, refusals, workspaces, otherOrigins}`: each candidate workspace with its display folder, its trust, and the harness's state there; and those over another origin, with the origin |
+| `move.target.check` | target | `repoKey`, `origin`, `harness`, `estimatedBytes` | `{ready, refusals, workspaces, otherOrigins, moveBack?}`: each candidate workspace with its display folder, its trust, and the harness's state there; and those over another origin, with the origin. With `branch` (and `head`, and `moveId` for the name of a move branch) in the request, each workspace over the project also has `arrivesOn`: the branch the session would arrive on, which is a move branch when the branch is checked out there (an estimate while the target does not have `head`; the `branch` of `arrived` holds). With `branch` and `sourceEngineId`, `moveBack` is true when this engine sent a session of this repository and branch to that engine before, so the sheet can say "on a move back" |
 | `move.prepare` | source | `paneId`, `moveId`, `peer`, `stopTurn?`, `idempotencyKey` | `{moveId, state: "preparing"}`. Ends with `move.updated` (`prepared`, with the **manifest**) |
 | `move.part.get` | source | `moveId`, `artifact`, `index` | `{index, bytes, sha256, data}`; `data` is a response attachment of one part |
 | `move.receive` | target | `moveId`, `manifest`, `peer`, `workspaceId`, `confirmSameRepository?`, `idempotencyKey` | `{state: "receiving", missing}`: the parts it lacks |
@@ -616,9 +618,69 @@ message travels as its description only (name, type, size and a thumbnail within
 `promptAttachmentThumbnailBytes`); its bytes stay on the source, and the imported message says
 "attachment not carried".
 
+The transcript artifact is one JSON document, `{"version": 1, "messages": [...], "queue": [...]}`,
+and the git artifact is the bundle file `soyeht-vcs` writes (section 5.1); the commit ids of the
+staged and the work-tree snapshots are in the bundle's refs, so the manifest does not repeat them.
+The draft the pane holds is only a flag on the pane (`pane.draft` carries no text), so the transcript
+has no draft text. Two answers the table above leaves implicit: a `committed` source no longer counts
+toward `moveActive`, which limits the moves that are still being made, and `move.status` with a
+`moveId` also answers for a move that is final, so a carrier that lost the answer to `move.cancel`
+can still read `released`.
+
 A part is read and written by index, so the carrier can resume: the target says what is `missing`.
 `move.part.put` is idempotent by `(moveId, artifact, index)` and refuses a part whose hash differs
 from the manifest's. An unknown `moveId`, or one the engine already finished, is `not_found`.
+
+What the target answers, where the table above leaves room. `move.receive` for a `moveId` it
+already holds, with the same manifest and any key, answers the state and the parts it lacks, so
+a carrier that came back resumes where the copy stopped, and counts as a request for the wait of
+`moveIdleHours`; a different manifest is `idempotency_conflict`, for ever, a cancelled move
+included. A part is held only when its size is the one the manifest fixes (`movePartBytes`, the last
+part shorter) and its hash is the manifest's; when the last part of an artifact arrives the
+artifact is read whole against its `sha256`, and one that does not match is dropped and listed in
+`missing` again. A harness whose `setupState` is anything but `ready` (`not_checked` included, for no
+session of it has opened on that machine) is `harness_needs_login`, or `harness_not_installed` for
+`not_installed`, so a move never commits to a machine that cannot start the agent. A manifest whose
+size or hash is not the one way of writing it, or whose `subfolder` is not a path under the project, is
+refused before anything is held (`invalid_params`, or `unsafe_path` for a path).
+
+`move.materialize` answers `materializing` at once and the work (the bundle read, the paths checked,
+the branch made, the worktree through `WorktreePort`, the work written into it) runs off the Core
+lock; the event `arrived` carries the `paneId`, the `workspaceId`, the `branch` and the `warnings`,
+or the move is `cancelled` with the reason the refusal gave (`unsafe_path`, `base_missing`,
+`too_large`, or `failed`), and what the work made is taken away: the worktree, unless it holds
+changes (it is then kept and the person is told), and the pane; the branch stays, as
+`WorktreePort::clean` leaves every branch. Each step records what it made on the move's row when
+it made it (the repository's folder, the branch the arrival is on, the worktree), and every removal
+reads the row and nothing else: the cancel of the person, the failure of a step, the failure to
+store the arrival and the recovery of a target that stopped all remove the same things whatever
+became of the pane or the workspace. A step that cannot record what it made ends the move the same
+way. One window is left: an engine that stops between the program making the worktree and the
+record of it leaves a worktree the row does not name, and the removal then finds it by the branch
+the first step recorded (it never removes the project's own folder). Closing the arrival's workspace or pane is the
+person's and is not refused, and the move can still be cancelled afterwards. A target that stopped
+while it was materializing cancels the move with the reason `interrupted`. The arrival is a pane that
+nothing runs in: its `Pane.move` is `arrived`, its prompts, input, configuration and agent messages
+are refused with "This session is arriving from {machine}", its conversation is the imported
+transcript followed by a note that it moved here, and the prompts that were queued on the source are
+queued paused. Warnings are `branch_in_use` (the arrival is on a move branch) and `worktree_untrusted`
+(`trustWorktree` was not given, or the caller may not decide it). A pane never arrives in
+`full_access`, nor in a mode its harness announces no kind for. `move.start` is asked after the
+source committed, with its `commitSeq`; it answers `starting`, and the event `started` says the
+`continuation`, which is `package` for every harness (the engine's harnesses declare no native
+session files, so no native artifact travels; `reason` is `native_unsupported` only when one did
+arrive). The handover prompt is `prompts/move-session.en.md`, queued ahead of everything else, and
+the prompt "Continue where you stopped" follows it when the person's turn was interrupted
+(`continue`). Cancelling an arrival closes its pane and removes its worktree through
+`WorktreePort::clean`, which refuses one with changes: the worktree stays and the move's reason is
+`worktree_kept`; `move.worktree.clean` removes it later, by name. The worktree is the one the move
+recorded, or, when the engine stopped before it recorded it, the one the move's own branch is
+checked out in, found by listing only (a worktree is never made to be removed) and removed only when
+it is not the project's own folder (compared as the system names both). A listing that fails, or a
+branch with no worktree, or one checked out in the project's own folder (which `move.worktree.clean` answers as refused), removes nothing and is never `worktree_kept`: that reason always means a
+worktree that stayed. Not in this slice, and not told
+by `arrived.warnings`: `model_not_offered`, `effort_not_offered`, `mode_not_carried` (the pane
+starts in the harness's own model and effort) and `lfs_pointers`.
 
 ### 9.3 Events
 
@@ -627,8 +689,8 @@ from the manifest's. An unknown `moveId`, or one the engine already finished, is
 | `move.updated` | yes | `moveId`, `side` (`source` or `target`), `state`, `paneId` (this engine's), `reason?`, `manifest?` (on `prepared`), `warnings?`, `continuation?` (`native` or `package`), and `peer`: the one the engine stored from the carrier (a claim), so the record and the arrival can say it |
 | `move.progress` | no | `moveId`, `phase` (`stopping`, `packing`, `sending`, `unpacking`, `starting`), `done` and `total` in bytes. Sent by the engine that does the work, at most every `x-clientPolicy.move.progressMs`. The carrier's own `sending` count is what it draws; the engine's is for the other clients watching |
 
-The pane carries the move into the snapshot: `Pane.move` is `{moveId, state, peer}` while a move is
-open or finished on this pane, which is how the record, a fenced pane and an arrival are drawn by a
+The pane carries the move into the snapshot: `Pane.move` is `{moveId, state, peer, at?}` while a move is
+open or finished on this pane (`at` is when it committed, on the source, or arrived, on the target, by that engine's clock, so a client that reconnects can still say "Moved to {machine} at {time}"), which is how the record, a fenced pane and an arrival are drawn by a
 client that was not there. The `moves` section of the snapshot lists the moves that are not final,
 so a client that connects after a crash finds them.
 
@@ -695,7 +757,11 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   that `move.check` or `move.target.check` found is a `MoveFinding`: the reason, and the `subject`,
   `size` and `limit` that fill `{operation}`, `{folder}`, `{name}`, `{size}` and `{limit}` in its
   words. `move.updated` and the `moves` section give `reason` as text: a `MoveRefusal`, or `forced`
-  or `expired`.
+  or `expired`, and from the source engine also `cancelled` (a `move.cancel` of a move that had not
+  committed, or of a committed one after the target cancelled), `failed` (the packing failed for
+  a reason of the engine's own) and `commit_failed` (the second read of a commit failed, so the move
+  is `prepared` again). A refusal found while packing carries only its value: the sizes of a
+  `too_large` are in the `move.check` finding.
 - **A warning** is a `MoveWarning`: a `MoveWarningKind` and the values that fill its words. The
   kinds are `folder_shared` (section 7.2), `model_not_offered` and `effort_not_offered` (6.3),
   `mode_not_carried` (6.3, `subject` is the mode that applies), `worktree_untrusted` (7.1),
@@ -710,7 +776,9 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   of the response and `move.part.put` takes the frames before the request, so `move.part.put` is a
   method that takes attachments (`method_family::ATTACHMENTS`).
 - **`MoveInfo`** is a move as `move.status` and the `moves` section list it, and `PaneMove` is
-  `Pane.move`. `SnapshotSection` is now an open enum, so a client that reads a snapshot keeps the
+  `Pane.move`. `move.status` also carries the `manifest` of a move that is open on the source, from
+  `prepared`, so a carrier that missed `move.updated` can read it and finish the copy; the `moves`
+  section leaves it out, to keep a snapshot small. `SnapshotSection` is now an open enum, so a client that reads a snapshot keeps the
   pages of a section it does not know instead of failing, which lets an engine add the `moves`
   section.
 - **The secret names** are `x-moveSecretNames`; `soyeht_protocol::move_rules::SECRET_NAMES` is the
@@ -805,7 +873,8 @@ sent to it by the person is refused with "This session is moving to {machine}."
 
 When a client connects (or a machine comes back) and finds a move that is not final, it shows, on
 the pane and in the list of the machine, `moveUnfinished`: "A move to {machine} didn't finish."
-with **Finish** (the carrier continues from the state, section 8.3) and **Cancel the move**. The
+with **Finish** (the carrier continues from the state, section 8.3, reading the manifest from
+`move.status`) and **Cancel the move**. The
 engines never finish a move on their own, except the target's `moveStageDays` cleanup.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
