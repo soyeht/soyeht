@@ -62,7 +62,6 @@ extension PowerReplica {
   public func setKeepAwake(_ wish: Bool, through client: EngineClient) async -> Bool {
     guard beginChange(keepAwake: wish) else { return false }
     defer { endChange() }
-    if wish { registerHelper() }
     let askedAt = eventsApplied
     do {
       let result = try await client.mutation(
@@ -74,6 +73,8 @@ extension PowerReplica {
       // A `power.changed` that arrived while the engine was answering carries the wish too, and
       // it is the newer word.
       if eventsApplied == askedAt { applyKeepAwake(result.value) }
+      // The engine took the wish at this computer's switch: only now the helper may be registered.
+      if result.value == .bool(true) { armHelper() }
       return true
     } catch is CancellationError {
       return false

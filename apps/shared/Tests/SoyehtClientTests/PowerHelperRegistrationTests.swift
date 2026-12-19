@@ -13,7 +13,7 @@ import Testing
     let registration = PowerHelperRegistration(service: service)
     #expect(registration.register() == .requiresApproval)
     #expect(service.registered == 1)
-    #expect(registration.needsApproval)
+    #expect(registration.status == .requiresApproval)
   }
 
   @Test func aHelperThatIsAlreadyKnownIsNotRegisteredAgain() {
@@ -30,9 +30,11 @@ import Testing
     #expect(service.registered == 1)
   }
 
-  @Test func approvedAndMissingHelpersAskNothingOfThePerson() {
+  @Test func theStatusIsReadWithoutChangingIt() {
     for status in [PowerHelperStatus.enabled, .notFound, .notRegistered] {
-      #expect(!PowerHelperRegistration(service: FakePowerHelperService(status)).needsApproval)
+      let service = FakePowerHelperService(status)
+      #expect(PowerHelperRegistration(service: service).status == status)
+      #expect(service.registered == 0)
     }
   }
 

@@ -66,15 +66,21 @@ person asked for (`keepAwake`), not what the engine did, so a paused or failed r
 turned off, and it is pending until the engine answers. The floor picker offers exactly the choices
 of the contract and names the largest one `keepAwakeBatteryFloorOnly`.
 
-On the Mac, while the lid waits for the helper of section 4 and the switch is on, the popover shows
-`keepAwakeNeedsApproval` with a button, `keepAwakeApprove`, that opens the place where it is
-approved. The state is the engine's `needs_approval`, or `held` while the Mac's own registration
-(`PowerReplica.helperNeedsApproval`) already says the helper waits, which is the faster word. Turning
-the switch on calls `PowerReplica.registerHelper`, which registers the helper with the system
-through `PowerHelperRegistration`, and so does the first `needs_approval` the engine reports after
-that, once; the system shows its own notice when it registers. Only a click on the button calls
-`PowerReplica.requestHelperApproval`, which opens System Settings at Login Items. Nothing registers
-at launch, and a client with no registration (the phone) never registers or opens anything.
+On the Mac, while the lid waits for the helper of section 4 and the switch is on, the popover
+shows `keepAwakeNeedsApproval` with a button, `keepAwakeApprove`, that opens the place where it is
+approved. The state is the engine's `needs_approval`, or `held` while the Mac's own reading of the
+system (`PowerReplica.helperNeedsApproval`) says the helper waits, which is the faster word. The
+engine knows whether the computer has a lid, so only its `needs_approval` brings the helper in: a
+Mac with no lid never registers it and never shows the note. The helper is registered with the
+system (`PowerHelperRegistration`, off the main actor; the system shows its own notice of a
+background item) by two actions of the person's on this computer and by nothing else: turning the
+switch on, once the engine took the wish, arms the registration, and the first `needs_approval`
+after that registers it, once, with no retry each minute; and a click on the button registers it
+when the system does not know it, then opens System Settings at Login Items
+(`PowerReplica.requestHelperApproval`). A wish that was already on when the app started (set from
+the phone or the command line) only reads the system's state, so the note shows with the button,
+and nothing registers until the person clicks. Nothing registers at launch, and a client with no
+registration (the phone) never registers or opens anything.
 
 ## 3. The battery
 

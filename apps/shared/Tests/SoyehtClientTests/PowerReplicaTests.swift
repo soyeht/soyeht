@@ -120,101 +120,196 @@ private func state(
 
 /// A client whose helper registration is a fake service that starts as `known`.
 @MainActor private func clientWithHelper(
-  _ known: PowerHelperStatus
+  _ known: PowerHelperStatus, fails: Bool = false
 ) -> (client: EngineClient, service: FakePowerHelperService) {
   let client = EngineClient(socket: "/tmp/power-replica.sock")
-  let service = FakePowerHelperService(known)
+  let service = FakePowerHelperService(known, fails: fails)
   client.power.helper = PowerHelperRegistration(service: service)
   return (client, service)
 }
 
-@MainActor @Test func theApprovalButtonOpensSettingsOnlyWhenPressed() {
-  let (client, service) = clientWithHelper(.requiresApproval)
-  client.power.registerHelper()
-  client.power.apply(state(.held))
+/// A client that answers `settings.set` as the engine does, and a helper that starts as `known`.
+@MainActor private func switchedOn(
+  _ known: PowerHelperStatus, fails: Bool = false
+) async -> (client: EngineClient, service: FakePowerHelperService) {
+  let (client, service) = clientWithHelper(known, fails: fails)
+  client.requestStub = { _, params in .object(["key": params["key"], "value": params["value"]]) }
+  _ = await client.power.setKeepAwake(true, through: client)
+  return (client, service)
+}
 
-  let shown = client.power.presentation(connected: true)
+/// Waits for the call to the system that the last status started.
+@MainActor private func settle(_ client: EngineClient) async {
+  await client.power.helperWork?.value
+}
 
-  #expect(shown.mode == .needsApproval)
+@MainActor @Test func theApprovalButtonRegistersWhatTheSystemDoesNotKnowAndOpensSettings() async {
+  let (client, service) = clientWithHelper(.notRegistered)
+  client.power.apply(state(.needs_approval))
+  await settle(client)
+  #expect(service.registered == 0, "reading the state registers nothing")
   #expect(service.opened == 0, "showing the note opens nothing")
+  #expect(client.power.presentation(connected: true).mode == .needsApproval)
+
   client.power.requestHelperApproval()
+  await settle(client)
+
+  #expect(service.registered == 1)
+  #expect(service.opened == 1)
+  #expect(client.power.helperNeedsApproval)
+}
+
+@MainActor @Test func theApprovalButtonOnlyOpensSettingsForAHelperTheSystemKnows() async {
+  let (client, service) = clientWithHelper(.requiresApproval)
+  client.power.apply(state(.needs_approval))
+
+  client.power.requestHelperApproval()
+  await settle(client)
+
+  #expect(service.registered == 0)
   #expect(service.opened == 1)
 }
 
-@MainActor @Test func theHelperIsRegisteredOnlyWhenTheSwitchIsTurnedOn() async {
-  let (client, service) = clientWithHelper(.notRegistered)
-  client.requestStub = { _, params in .object(["key": params["key"], "value": params["value"]]) }
+@MainActor @Test func turningTheSwitchOnRegistersNothingUntilTheEngineSaysTheLidNeedsIt() async {
+  let (client, service) = await switchedOn(.notRegistered)
+  #expect(service.registered == 0, "the eager registration is gone")
 
-  _ = await client.power.setKeepAwake(false, through: client)
-  #expect(service.registered == 0)
-  _ = await client.power.setKeepAwake(true, through: client)
+  client.power.apply(state(.needs_approval))
+  await settle(client)
+
   #expect(service.registered == 1)
   #expect(client.power.helperNeedsApproval)
-  _ = await client.power.setBatteryFloor(
-    Setting.powerBatteryFloorPercentChoices[0], through: client)
-  #expect(service.registered == 1)
+  #expect(client.power.presentation(connected: true).mode == .needsApproval)
   #expect(service.opened == 0, "registering never opens Settings")
 }
 
-@MainActor @Test func theEngineSayingTheLidNeedsApprovalRegistersTheHelperOnce() {
-  let (client, service) = clientWithHelper(.notRegistered)
+@MainActor @Test func theEnginesNeedsApprovalIsAskedOnceNotEveryMinute() async {
+  let (client, service) = await switchedOn(.notRegistered)
 
-  client.power.apply(state(.needs_approval))
+  for _ in 0..<3 {
+    client.power.apply(state(.needs_approval))
+    await settle(client)
+  }
+
   #expect(service.registered == 1)
-  #expect(client.power.helperNeedsApproval)
-  // Every minute the engine says it again: the system is not asked again.
-  client.power.apply(state(.needs_approval))
-  client.power.apply(state(.needs_approval))
-  #expect(service.registered == 1)
-  #expect(client.power.presentation(connected: true).mode == .needsApproval)
-  #expect(service.opened == 0)
 }
 
-@MainActor @Test func aHelperTheSystemAlreadyKnowsIsNotRegisteredAgainAndWaitsOnlyWhenItDoes() {
-  for known in [PowerHelperStatus.requiresApproval, .enabled, .notFound] {
-    let client = EngineClient(socket: "/tmp/power-replica.sock")
-    let service = FakePowerHelperService(known)
-    client.power.helper = PowerHelperRegistration(service: service)
+@MainActor @Test func aRefusedRegistrationIsNotRetriedEveryMinute() async {
+  let (client, service) = await switchedOn(.notRegistered, fails: true)
+
+  for _ in 0..<3 {
+    client.power.apply(state(.needs_approval))
+    await settle(client)
+  }
+
+  #expect(service.registered == 1)
+  #expect(!client.power.helperNeedsApproval)
+  #expect(client.power.presentation(connected: true).mode == .needsApproval, "the engine's word")
+}
+
+@MainActor @Test func aMacWithNoLidNeverRegistersTheHelperOrShowsTheNote() async {
+  let (client, service) = await switchedOn(.notRegistered)
+
+  // The engine holds the computer, and with no lid there is nothing to approve.
+  for _ in 0..<3 { client.power.apply(state(.held, lidCovered: false)) }
+  await settle(client)
+
+  #expect(service.registered == 0)
+  #expect(!client.power.helperNeedsApproval)
+  let shown = client.power.presentation(connected: true)
+  #expect(shown.mode == .on)
+  #expect(shown.approval == nil)
+}
+
+@MainActor @Test func aWishAlreadyOnWhenTheAppStartsOnlyReadsTheSystemAndNeverRegisters() async {
+  for known in [PowerHelperStatus.notRegistered, .requiresApproval, .enabled, .notFound] {
+    let (client, service) = clientWithHelper(known)
 
     client.power.apply(state(.needs_approval))
+    client.power.apply(state(.needs_approval))
+    await settle(client)
+
+    #expect(service.registered == 0, "\(known)")
+    #expect(service.opened == 0, "\(known)")
+    #expect(client.power.helperNeedsApproval == (known == .requiresApproval), "\(known)")
+    #expect(client.power.presentation(connected: true).mode == .needsApproval, "\(known)")
+  }
+}
+
+@MainActor @Test func aHelperTheSystemAlreadyKnowsIsNotRegisteredAgain() async {
+  for known in [PowerHelperStatus.requiresApproval, .enabled, .notFound] {
+    let (client, service) = await switchedOn(known)
+
+    client.power.apply(state(.needs_approval))
+    await settle(client)
 
     #expect(service.registered == 0, "\(known)")
     #expect(client.power.helperNeedsApproval == (known == .requiresApproval), "\(known)")
   }
 }
 
-@MainActor @Test func approvingTheHelperOrTurningTheSwitchOffLeavesNothingToApprove() {
-  let (client, service) = clientWithHelper(.notRegistered)
+@MainActor @Test func approvingTheHelperOrTurningTheSwitchOffLeavesNothingToApprove() async {
+  let (client, service) = await switchedOn(.notRegistered)
   client.power.apply(state(.needs_approval))
+  await settle(client)
   #expect(client.power.helperNeedsApproval)
 
   client.power.apply(state(.held, lidCovered: true))
   #expect(!client.power.helperNeedsApproval)
   #expect(client.power.presentation(connected: true).mode == .on)
 
-  // The lid is covered no more (the person removed the helper): the engine asks again, and so
-  // does the registration.
+  // The helper was removed later: the engine asks again, and the person's click is what registers.
   client.power.apply(state(.needs_approval))
-  #expect(service.registered == 1, "the helper was registered and the system remembers it")
+  await settle(client)
+  #expect(service.registered == 1, "the switch is not armed any more")
   client.power.apply(state(.off, asked: false))
   #expect(!client.power.helperNeedsApproval)
 }
 
-@MainActor @Test func aWishThatWentOffRegistersNothingEvenIfTheStateWasNeedsApproval() {
-  let (client, service) = clientWithHelper(.notRegistered)
+@MainActor @Test func aWishThatWentOffRegistersNothingEvenIfTheStateWasNeedsApproval() async {
+  let (client, service) = await switchedOn(.notRegistered)
 
   client.power.apply(state(.needs_approval, asked: false))
+  await settle(client)
 
   #expect(service.registered == 0)
   #expect(!client.power.helperNeedsApproval)
 }
 
-@MainActor @Test func withoutARegistrationNothingIsRegisteredOrOpened() {
+@MainActor @Test func aStatusOlderThanTheSwitchDoesNotDisarmTheRegistration() async {
+  let (client, service) = clientWithHelper(.notRegistered)
+  client.requestStub = { _, params in
+    // While the engine answers, a status from before the wish arrives.
+    client.power.apply(state(.off, asked: false))
+    return .object(["key": params["key"], "value": params["value"]])
+  }
+
+  _ = await client.power.setKeepAwake(true, through: client)
+  client.power.apply(state(.needs_approval))
+  await settle(client)
+
+  #expect(service.registered == 1)
+}
+
+@MainActor @Test func theHelperIsNotRegisteredBeforeTheEngineTakesTheWish() async {
+  let (client, service) = clientWithHelper(.notRegistered)
+  client.requestStub = { _, _ in
+    throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "no")
+  }
+
+  _ = await client.power.setKeepAwake(true, through: client)
+  client.power.apply(state(.needs_approval))
+  await settle(client)
+
+  #expect(service.registered == 0)
+}
+
+@MainActor @Test func withoutARegistrationNothingIsRegisteredOrOpened() async {
   let client = EngineClient(socket: "/tmp/power-replica.sock")
 
-  client.power.registerHelper()
   client.power.requestHelperApproval()
   client.power.apply(state(.needs_approval))
+  await settle(client)
 
   #expect(!client.power.helperNeedsApproval)
   #expect(client.power.presentation(connected: true).mode == .needsApproval)

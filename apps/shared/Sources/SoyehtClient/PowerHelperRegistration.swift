@@ -62,8 +62,9 @@ public protocol PowerHelperService: Sendable {
   }
 #endif
 
-/// Registers the power helper when the person turns keep-awake on, and opens the approval pane
-/// when they click for it. It never opens Settings by itself, and never asks for a password.
+/// Registers the power helper and opens the approval pane. It never opens Settings by itself, and
+/// never asks for a password. Every call can take a while (the system answers it), so a caller
+/// runs it off the main actor.
 public struct PowerHelperRegistration: Sendable {
   private let service: any PowerHelperService
 
@@ -71,10 +72,15 @@ public struct PowerHelperRegistration: Sendable {
     self.service = service
   }
 
+  /// Where the helper stands with the system, without changing it.
+  public var status: PowerHelperStatus {
+    service.status
+  }
+
   /// Makes sure the helper is registered, and says where it stands. Registering an app's
-  /// daemon makes macOS show its own "background item added" notice, which is why this is
-  /// called when keep-awake is turned on and not at launch. A registration the system refuses
-  /// leaves the status as the system reports it.
+  /// daemon makes macOS show its own "background item added" notice, which is why it is called
+  /// only for a Mac whose engine says it has a lid, after the person's own action, and never at
+  /// launch. A registration the system refuses leaves the status as the system reports it.
   @discardableResult
   public func register() -> PowerHelperStatus {
     switch service.status {
@@ -85,12 +91,6 @@ public struct PowerHelperRegistration: Sendable {
     case let status:
       return status
     }
-  }
-
-  /// What the person must do: approve the helper. False once it is approved, and when there is
-  /// nothing to approve.
-  public var needsApproval: Bool {
-    service.status == .requiresApproval
   }
 
   /// Opens System Settings at Login Items, from the person's click on the note that asks them

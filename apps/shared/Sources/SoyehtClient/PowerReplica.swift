@@ -17,15 +17,27 @@ public final class PowerReplica: ClientReplica {
   /// system took or let go of the lock, has not answered.
   public internal(set) var pendingKeepAwake: Bool?
   /// Whether this computer's helper for a closed lid waits for the person's approval, as the
-  /// system says it after the helper was registered. The engine's own word, the state
-  /// `needs_approval`, reads the same way for the views; this one is the faster of the two.
+  /// system says it. The engine's own word, the state `needs_approval`, reads the same way for the
+  /// views; this one is the faster of the two.
   public private(set) var helperNeedsApproval = false
   /// The Mac's registration of the helper: the Mac app gives it, and nothing registers or opens
   /// Settings without it (a test gives a fake, and iOS none).
   @ObservationIgnored public var helper: PowerHelperRegistration?
-  /// Whether the helper was registered since the switch was last turned on, so that the engine
-  /// saying `needs_approval` every minute does not ask the system again.
+  /// The person turned the switch on at this computer and the engine took the wish: the one
+  /// action of the person's that lets the engine's `needs_approval` register the helper. A wish
+  /// that was already on (set from the phone or the command line) does not arm it.
+  @ObservationIgnored private var helperArmed = false
+  /// Whether the registration was asked since the switch was armed, so that the engine saying
+  /// `needs_approval` every minute does not ask the system again, and a refusal is not retried.
   @ObservationIgnored private var helperAsked = false
+  /// Bumped when the wish goes off, the lid is covered or the replica resets: the answer of the
+  /// system for an older generation is dropped.
+  @ObservationIgnored private var helperGeneration = 0
+  /// Whether a call to the system for `needs_approval` is out.
+  @ObservationIgnored private var helperBusy = false
+  /// The latest call to the system, which a test awaits. The calls leave the main actor: the
+  /// system's service management can take a while to answer.
+  @ObservationIgnored private(set) var helperWork: Task<Void, Never>?
 
   /// The value the setting has until someone changes it, from the contract.
   nonisolated static let defaultBatteryFloorPercent: Int =
@@ -35,30 +47,62 @@ public final class PowerReplica: ClientReplica {
   /// before the latest of them is older than what the replica holds and is dropped.
   private(set) var eventsApplied: UInt64 = 0
 
-  /// Registers the helper with the system, when the person turns the switch on and when the engine
-  /// says the lid waits for the helper's approval and it was not asked since. Registering is the
-  /// system's own: it shows its notice of a background item, and the person approves in System
-  /// Settings, which only the person's click on the approval button opens (`requestHelperApproval`).
-  public func registerHelper() {
-    guard let helper else { return }
-    helperAsked = true
-    helperNeedsApproval = helper.register() == .requiresApproval
-  }
-
-  /// What the "approve" button does: opens the place where the person approves the helper.
+  /// What the "approve" button does, from the person's click: registers the helper when the
+  /// system does not know it yet (the system shows its notice of a background item), then opens
+  /// the place where the person approves it, System Settings at Login Items.
   public func requestHelperApproval() {
-    helper?.openApprovalSettings()
+    guard let helper else { return }
+    let generation = helperGeneration
+    helperWork = Task { [weak self] in
+      let known = await Task.detached(priority: .utility) { helper.register() }.value
+      self?.helperStands(known, generation: generation)
+      helper.openApprovalSettings()
+    }
   }
 
-  /// What the helper does with the engine's word: a wish that went off or a lid that is covered
-  /// leaves nothing to approve, and the state `needs_approval` registers the helper once.
+  /// The wish is on and the engine took it from this computer's switch: from now on the engine
+  /// saying the lid waits for the helper registers it, once.
+  func armHelper() {
+    helperArmed = true
+    if let status { helperFollows(status) }
+  }
+
+  private func helperStands(_ known: PowerHelperStatus, generation: Int) {
+    guard generation == helperGeneration, status?.keepAwake == true else { return }
+    helperNeedsApproval = known == .requiresApproval
+  }
+
+  private func forgetHelper() {
+    helperArmed = false
+    helperAsked = false
+    helperNeedsApproval = false
+    helperBusy = false
+    helperGeneration &+= 1
+  }
+
+  /// What the helper does with the engine's word. A wish that went off or a lid that is covered
+  /// leaves nothing to approve, except that a status older than the switch the person is turning
+  /// on does not say so. The engine knows whether there is a lid: only its `needs_approval` makes
+  /// the helper matter, and then the helper is registered when the person armed it with the
+  /// switch, and otherwise only read, so that nothing registers without a person's action here.
   private func helperFollows(_ status: PowerStatus) {
     guard status.keepAwake, !status.lidCovered else {
-      helperAsked = false
-      helperNeedsApproval = false
+      if pendingKeepAwake != true { forgetHelper() }
       return
     }
-    if status.state == .needs_approval, !helperAsked { registerHelper() }
+    guard status.state == .needs_approval, let helper, !helperBusy else { return }
+    let register = helperArmed && !helperAsked
+    if register { helperAsked = true }
+    helperBusy = true
+    let generation = helperGeneration
+    helperWork = Task { [weak self] in
+      let known = await Task.detached(priority: .utility) {
+        register ? helper.register() : helper.status
+      }.value
+      guard let self, generation == self.helperGeneration else { return }
+      self.helperBusy = false
+      self.helperStands(known, generation: generation)
+    }
   }
 
   /// The status an event brought: the engine's newest word.
@@ -111,8 +155,7 @@ public final class PowerReplica: ClientReplica {
 
   func reset() {
     status = nil
-    helperNeedsApproval = false
-    helperAsked = false
+    forgetHelper()
     batteryFloorPercent = Self.defaultBatteryFloorPercent
     pendingKeepAwake = nil
   }
