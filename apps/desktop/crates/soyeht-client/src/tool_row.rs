@@ -19,12 +19,16 @@ pub struct ToolRowText {
 /// workspace; a path inside it is shown relative to it, and a path outside it as it is. A
 /// location with no line that the title already names, or that is the workspace folder itself
 /// (where a command ran), is left out; one with a line keeps the line, which the title does not
-/// carry.
+/// carry. The rule is `contracts/vectors/tool-rows.json`, which the Mac passes as well: it reads
+/// slash and backslash as one on every system, so a path is compared as text, not as a `Path`.
 pub fn row_text(tool: &ToolCall, root: Option<&Path>) -> ToolRowText {
+    let root = root.map(|root| root.to_string_lossy());
+    let root = root.as_deref();
     let title = root.map_or_else(
         || tool.title.clone(),
         |root| shorten_title(&tool.title, root),
     );
+    let title_slashes = title.replace('\\', "/");
     let locations = tool
         .locations
         .iter()
@@ -32,29 +36,35 @@ pub fn row_text(tool: &ToolCall, root: Option<&Path>) -> ToolRowText {
             let path = relative(&location.path, root);
             match location.line {
                 Some(line) => Some(format!("{path}:{}", u64::from(line) + 1)),
-                None => (path != "." && !names(&title, &path)).then_some(path),
+                None => (path != "." && !names(&title_slashes, &path)).then_some(path),
             }
         })
         .collect();
     ToolRowText { title, locations }
 }
 
+/// The folder of the workspace written with slashes and no trailing one, or none when it has no
+/// name (the root of the disk).
+fn folder(root: &str) -> Option<String> {
+    let slashes = root.replace('\\', "/");
+    let name = slashes.trim_end_matches('/');
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// `path` relative to `root` when it is inside it (written with `/`), else as it is.
-fn relative(path: &str, root: Option<&Path>) -> String {
-    let Some(root) = root else {
+fn relative(path: &str, root: Option<&str>) -> String {
+    let Some(root) = root.and_then(folder) else {
         return path.to_owned();
     };
-    let Ok(inside) = Path::new(path).strip_prefix(root) else {
-        return path.to_owned();
-    };
-    if inside.as_os_str().is_empty() {
-        return ".".to_owned();
+    let slashes = path.replace('\\', "/");
+    match slashes.strip_prefix(root.as_str()) {
+        Some("") => ".".to_owned(),
+        Some(inside) if inside.starts_with('/') => match inside.trim_matches('/') {
+            "" => ".".to_owned(),
+            inside => inside.to_owned(),
+        },
+        _ => path.to_owned(),
     }
-    inside
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 /// Whether `title` holds `path` as a whole word: not a piece of a longer path or name.
@@ -76,21 +86,26 @@ fn is_break(c: char) -> bool {
 }
 
 /// `title` with the folder of the workspace taken off each path that starts with it. An adapter
-/// may write the folder without its leading separator, and a path that is the folder itself
-/// becomes `.`.
-fn shorten_title(title: &str, root: &Path) -> String {
-    let root = root.to_string_lossy();
+/// may write the folder without its leading separator, or with slashes where the folder has
+/// backslashes, and a path that is the folder itself becomes `.`.
+fn shorten_title(title: &str, root: &str) -> String {
     let whole = root.trim_end_matches(['/', '\\']);
-    if whole.is_empty() {
+    if folder(root).is_none() {
         return title.to_owned();
     }
     let bare = whole.trim_start_matches(['/', '\\']);
-    let mut shown = title.to_owned();
+    let mut forms: Vec<String> = Vec::new();
     // The longer form first: the bare form is a part of it.
     for form in [whole, bare] {
-        shown = strip_folder(&shown, form);
+        for written in [form.to_owned(), form.replace('\\', "/")] {
+            if !forms.contains(&written) {
+                forms.push(written);
+            }
+        }
     }
-    shown
+    forms
+        .iter()
+        .fold(title.to_owned(), |shown, form| strip_folder(&shown, form))
 }
 
 fn strip_folder(text: &str, folder: &str) -> String {
@@ -123,6 +138,7 @@ fn strip_folder(text: &str, folder: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{cases, text};
     use soyeht_protocol::{ToolLocation, ToolStatus};
 
     fn tool(title: &str, locations: &[(&str, Option<u32>)]) -> ToolCall {
@@ -144,80 +160,34 @@ mod tests {
         }
     }
 
-    const ROOT: &str = "/home/p/qa-sim/demo-project";
-
+    /// Every case of `contracts/vectors/tool-rows.json`, which the Mac client passes as well.
     #[test]
-    fn an_edit_shows_its_file_once_relative_to_the_project() {
-        let edit = tool(
-            "home/p/qa-sim/demo-project/calc.py",
-            &[("/home/p/qa-sim/demo-project/calc.py", None)],
-        );
-        let text = row_text(&edit, Some(Path::new(ROOT)));
-        assert_eq!(text.title, "calc.py");
-        assert!(text.locations.is_empty());
-    }
-
-    #[test]
-    fn a_title_that_keeps_its_separator_is_shortened_too() {
-        let read = tool(
-            "Read /home/p/qa-sim/demo-project/src/a.py",
-            &[("/home/p/qa-sim/demo-project/src/a.py", None)],
-        );
-        let text = row_text(&read, Some(Path::new(ROOT)));
-        assert_eq!(text.title, "Read src/a.py");
-        assert!(text.locations.is_empty());
-    }
-
-    #[test]
-    fn a_location_with_a_line_keeps_the_line_counted_from_one() {
-        let at = tool(
-            "calc.py",
-            &[("/home/p/qa-sim/demo-project/calc.py", Some(11))],
-        );
-        let text = row_text(&at, Some(Path::new(ROOT)));
-        assert_eq!(text.locations, ["calc.py:12"]);
-    }
-
-    #[test]
-    fn a_path_outside_the_project_is_shown_whole_and_a_location_the_title_lacks_is_kept() {
-        let outside = tool("Read file", &[("/etc/hosts", None)]);
-        let text = row_text(&outside, Some(Path::new(ROOT)));
-        assert_eq!(text.title, "Read file");
-        assert_eq!(text.locations, ["/etc/hosts"]);
-    }
-
-    #[test]
-    fn the_project_folder_itself_is_a_dot_in_a_title_and_not_a_location() {
-        let list = tool("home/p/qa-sim/demo-project", &[(ROOT, None)]);
-        let text = row_text(&list, Some(Path::new(ROOT)));
-        assert_eq!(text.title, ".");
-        assert!(text.locations.is_empty());
-        let ran = tool("ls", &[(ROOT, None)]);
-        assert!(row_text(&ran, Some(Path::new(ROOT))).locations.is_empty());
-    }
-
-    #[test]
-    fn a_folder_that_only_starts_the_same_is_not_the_project() {
-        let other = tool("home/p/qa-sim/demo-project-2/a.py", &[]);
-        let text = row_text(&other, Some(Path::new(ROOT)));
-        assert_eq!(text.title, "home/p/qa-sim/demo-project-2/a.py");
-    }
-
-    #[test]
-    fn with_no_workspace_the_row_says_what_the_agent_said() {
-        let edit = tool("calc.py", &[("/home/p/x/calc.py", None)]);
-        let text = row_text(&edit, None);
-        assert_eq!(text.title, "calc.py");
-        assert_eq!(text.locations, ["/home/p/x/calc.py"]);
-    }
-
-    #[test]
-    fn a_location_is_not_dropped_for_being_a_piece_of_a_longer_name() {
-        let near = tool(
-            "Edit calc.py.bak",
-            &[("/home/p/qa-sim/demo-project/calc.py", None)],
-        );
-        let text = row_text(&near, Some(Path::new(ROOT)));
-        assert_eq!(text.locations, ["calc.py"]);
+    fn every_shared_vector_draws_the_same_row() {
+        let cases = cases("tool-rows", "cases");
+        assert!(cases.len() > 20, "the vector file lost its cases");
+        for case in cases {
+            let name = text(&case["name"]);
+            let locations: Vec<(&str, Option<u32>)> = case["locations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|location| {
+                    let line = location["line"]
+                        .as_u64()
+                        .map(|line| u32::try_from(line).unwrap());
+                    (text(&location["path"]), line)
+                })
+                .collect();
+            let call = tool(text(&case["title"]), &locations);
+            let root = case["root"].as_str().map(Path::new);
+            let shown = row_text(&call, root);
+            let expected = &case["expected"];
+            assert_eq!(shown.title, text(&expected["title"]), "{name}");
+            assert_eq!(
+                shown.locations,
+                crate::testing::strings(&expected["locations"]),
+                "{name}"
+            );
+        }
     }
 }
