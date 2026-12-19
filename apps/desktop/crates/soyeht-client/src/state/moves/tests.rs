@@ -173,3 +173,36 @@ fn a_pane_that_is_in_no_move_has_nothing_to_say() {
     assert!(state.move_record("p").is_none());
     assert!(state.move_arrival("p", "Here").is_none());
 }
+
+#[test]
+fn the_notes_of_the_newest_moves_are_kept_and_the_oldest_is_let_go_of() {
+    let mut state = state_with(json!(null), json!([]));
+    let started = |id: &str, pane: &str| {
+        json!({
+            "moveId": id, "side": "target", "state": "started", "paneId": pane,
+            "peer": peer(), "continuation": "native",
+        })
+    };
+    updated(&mut state, started("first", "p-first"));
+    for number in 0..HELD_NOTES {
+        updated(
+            &mut state,
+            started(&format!("m{number}"), &format!("p{number}")),
+        );
+    }
+    assert!(
+        state.move_arrival("p-first", "Here").is_none(),
+        "past {HELD_NOTES} moves the oldest note is gone"
+    );
+    assert!(state.move_arrival("p0", "Here").is_some());
+    assert!(
+        state
+            .move_arrival(&format!("p{}", HELD_NOTES - 1), "Here")
+            .is_some()
+    );
+    // A move that changes again is the newest, and keeps what it said before.
+    updated(&mut state, started("m0", "p0"));
+    updated(&mut state, started("extra", "p-extra"));
+    assert!(state.move_arrival("p0", "Here").is_some());
+    assert!(state.move_arrival("p1", "Here").is_none());
+}
