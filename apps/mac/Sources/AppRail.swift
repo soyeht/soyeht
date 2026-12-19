@@ -60,6 +60,8 @@ struct AppRail: View {
         .onAppear { reveal(destination, listHeight: listHeight) }
         .onChange(of: destination) { _, now in reveal(now, listHeight: listHeight) }
         .onChange(of: listHeight) { reveal(destination, listHeight: listHeight) }
+        // An ssh machine hides the web and pairing items: the active one may move or vanish.
+        .onChange(of: items.count) { reveal(destination, listHeight: listHeight) }
       }
       if !client.usage.readings.isEmpty {
         Rectangle()
