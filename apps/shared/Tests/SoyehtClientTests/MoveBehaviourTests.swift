@@ -1,0 +1,252 @@
+import Foundation
+import SoyehtProtocol
+import Testing
+import os
+
+@testable import SoyehtClient
+
+/// What the vector cannot say: how many parts are in flight, what the person is told while it runs,
+/// what each request carries, how a force meets a run, and the inbox a connection feeds. They are
+/// the cases of `src/move/tests/behaviour.rs` of the Windows and Linux app.
+
+private func scenario() throws -> JsonValue {
+  try ContractVector.load("move")["carrier"]["scenario"]
+}
+
+private func makeRig(_ config: String = "{}") throws -> (MoveRig, JsonValue) {
+  let scenario = try scenario()
+  return (MoveRig(scenario: scenario, testCase: json(config)), scenario)
+}
+
+private func sent(_ rig: MoveRig, _ label: String) -> [JsonValue] {
+  rig.world.sent.withLock { $0 }.filter { $0.label == label }.map(\.params)
+}
+
+private func calls(_ rig: MoveRig, containing text: String) -> Int {
+  rig.world.log.withLock { $0 }.filter { $0.call.contains(text) }.count
+}
+
+/// What the person was told, in order.
+private final class Told: Sendable {
+  let reports = OSAllocatedUnfairLock(initialState: [MoveReport]())
+  var callback: @Sendable (MoveReport) -> Void {
+    { [reports] report in reports.withLock { $0.append(report) } }
+  }
+}
+
+@Suite("The carrier's behaviour the vector cannot say")
+struct MoveBehaviourTests {
+  @Test("no more parts are in flight than the policy allows, and that many are")
+  func partsInFlight() async throws {
+    let (rig, scenario) = try makeRig()
+    rig.world.readTakes.withLock { $0 = .milliseconds(40) }
+    let outcome = await act(moveCarrier(rig), rig, scenario, "run")
+    #expect(outcome["kind"].string == "moved")
+    #expect(rig.world.counters.withLock { $0.mostInFlight } == Int(ClientPolicy.movePartsInFlight))
+  }
+
+  @Test("a part is tried again as often as the policy allows and no more")
+  func retries() async throws {
+    let (rig, scenario) = try makeRig(
+      """
+      {"faults": [{"on": "target move.part.put transcript 0", "do": "disconnect", "times": 99}]}
+      """)
+    let outcome = await act(moveCarrier(rig), rig, scenario, "run")
+    #expect(outcome["at"].string == "copying")
+    let tries = calls(rig, containing: "target move.part.put transcript 0")
+    #expect(tries == Int(ClientPolicy.movePartRetries) + 1)
+  }
+
+  @Test("each end is told who the other is and what the person chose")
+  func parameters() async throws {
+    let (rig, scenario) = try makeRig()
+    _ = await act(moveCarrier(rig), rig, scenario, "run")
+    #expect(sent(rig, "source move.prepare")[0]["peer"]["name"].string == "server")
+    #expect(sent(rig, "target move.receive")[0]["peer"]["name"].string == "laptop")
+    #expect(sent(rig, "target move.materialize")[0]["trustWorktree"].bool == true)
+    let start = sent(rig, "target move.start")[0]
+    #expect(start["commitSeq"].string == "7")
+    #expect(start["continue"].bool == true)
+    let received = sent(rig, "target move.receive")[0]
+    #expect(received["manifest"]["moveId"].string == "move-1")
+    #expect(received["workspaceId"].string == "workspace-target")
+  }
+
+  @Test("a step that is sent again carries the same key")
+  func sameKey() async throws {
+    let (rig, scenario) = try makeRig(
+      """
+      {"faults": [{"on": "source move.commit", "do": "disconnect", "times": 2}]}
+      """)
+    _ = await act(moveCarrier(rig), rig, scenario, "run")
+    let keys = sent(rig, "source move.commit").map { $0["idempotencyKey"].string }
+    #expect(keys.count == 3)
+    #expect(keys.allSatisfy { $0 == "move-1.commit" }, "\(keys)")
+  }
+
+  @Test("the person is told each phase, the bytes and an engine that does not answer")
+  func reports() async throws {
+    let (rig, scenario) = try makeRig(
+      """
+      {"faults": [{"on": "source move.commit", "do": "disconnect", "times": 1}]}
+      """)
+    let told = Told()
+    _ = await act(moveCarrier(rig, report: told.callback), rig, scenario, "run")
+    let reports = told.reports.withLock { $0 }
+    let phases = reports.compactMap { report -> MovePhase? in
+      if case .phase(let phase) = report { phase } else { nil }
+    }
+    #expect(phases == [.stopping, .packing, .sending, .unpacking, .starting])
+    let last = reports.reversed().compactMap { report -> (UInt64, UInt64)? in
+      if case .sent(let done, let total) = report { (done, total) } else { nil }
+    }.first
+    #expect(last.map { $0.0 >= $0.1 } == true)
+    #expect(reports.contains(.unreachable(.source)))
+    #expect(reports.contains(.reached(.source)))
+  }
+
+  @Test("a move whose parts were all copied goes straight to the arrival")
+  func allCopied() async throws {
+    let (rig, scenario) = try makeRig(
+      """
+      {"start": {"source": "prepared", "target": "receiving",
+                 "held": ["git 0", "git 1", "git 2", "transcript 0"]}}
+      """)
+    let outcome = await act(moveCarrier(rig), rig, scenario, "finish")
+    #expect(outcome["kind"].string == "moved")
+    #expect(calls(rig, containing: "move.part") == 0)
+  }
+
+  @Test("a force made while the run starts the target stops the run, and the target never starts")
+  func forceDuringStart() async throws {
+    // The target does not answer the start, and says nothing of the move when asked.
+    let (rig, scenario) = try makeRig(
+      """
+      {"faults": [
+        {"on": "target move.start", "do": "disconnect", "times": 2},
+        {"on": "target move.status", "do": "gone", "times": 99}]}
+      """)
+    let carrier = moveCarrier(rig)
+    let choice = moveChoice(scenario)
+    // The run is held where it first asks the silent target where the move is, so the force comes
+    // while it loops.
+    let gate = MoveGate()
+    rig.world.holds.withLock { $0["target move.status"] = gate }
+    let run = Task { await carrier.run(MoveControl(), choice) }
+    await gate.untilHeld()
+    // The source's lease runs out, on its own clock.
+    rig.world.clock.withLock { $0 += 300_000 }
+    let forced = await carrier.finish(
+      MoveControl(), moveId: "move-1", choice: choice, decision: .force)
+    await gate.release()
+    let ended = await run.value
+    guard case .stopped(.forced, false) = forced else {
+      Issue.record("the force ended as \(forced)")
+      return
+    }
+    guard case .stopped(.forced, false) = ended else {
+      Issue.record("the run ended as \(ended)")
+      return
+    }
+    #expect(calls(rig, containing: "target move.start") == 1, "the run sent the start again")
+    #expect(rig.target.state.withLock { $0.state } != .started)
+    #expect(rig.source.state.withLock { $0.state } == .released)
+  }
+}
+
+private func update(_ moveId: String, _ state: String, _ id: Int = 1) -> JsonValue {
+  json(
+    """
+    {"eventId": "\(id)", "at": "t", "moveId": "\(moveId)", "side": "source", "state": "\(state)"}
+    """)
+}
+
+@Suite("The inbox of a connection's move updates")
+struct MoveInboxTests {
+  /// Waits, for at most ten seconds, until a call is parked on its continuation, so that an update
+  /// accepted next always finds it waiting.
+  private func parked(on inbox: MoveInbox) async throws {
+    var tries = 0
+    while inbox.waitingCount == 0 && tries < 2000 {
+      try await Task.sleep(for: .milliseconds(5))
+      tries += 1
+    }
+    #expect(inbox.waitingCount > 0)
+  }
+
+  @Test("it keeps the updates of each move in order and the manifest of a prepared one")
+  func order() async throws {
+    let inbox = MoveInbox()
+    inbox.accept(.moveUpdated, update("a", "preparing"))
+    inbox.accept(.moveUpdated, update("b", "preparing"))
+    inbox.accept(.moveUpdated, update("a", "prepared"))
+    // Another event, and one this build cannot read, are not kept.
+    inbox.accept(.moveProgress, update("a", "released"))
+    inbox.accept(.moveUpdated, json("{\"moveId\": \"a\"}"))
+    var states: [MoveState] = []
+    for _ in 0..<10 {
+      guard let next = await inbox.next(moveId: "a", within: .zero) else { break }
+      states.append(next.state)
+    }
+    #expect(states == [.preparing, .prepared])
+    #expect(await inbox.next(moveId: "b", within: .zero) != nil)
+    #expect(inbox.manifest(moveId: "a") == nil)
+  }
+
+  @Test("it drops the oldest updates past what it holds")
+  func bounded() async {
+    let inbox = MoveInbox()
+    for sequence in 0..<100 { inbox.accept(.moveUpdated, update("a", "preparing", sequence)) }
+    var held = 0
+    for _ in 0..<200 {
+      guard await inbox.next(moveId: "a", within: .zero) != nil else { break }
+      held += 1
+    }
+    #expect(held > 0 && held < 100)
+  }
+
+  @Test("an update that comes while a call waits for it wakes that call")
+  func wakeBeforeTheTimeout() async throws {
+    let inbox = MoveInbox()
+    let waiting = Task { await inbox.next(moveId: "a", within: .seconds(30)) }
+    try await parked(on: inbox)
+    inbox.accept(.moveUpdated, update("a", "prepared"))
+    let woken = await waiting.value
+    #expect(woken?.state == .prepared)
+    // Nothing is left unread, and the wake did not leave a second one to come.
+    #expect(await inbox.next(moveId: "a", within: .zero) == nil)
+  }
+
+  @Test("a call that nothing wakes gets nil at its timeout, and a later update is kept")
+  func timeout() async throws {
+    let inbox = MoveInbox()
+    let started = ContinuousClock.now
+    let none = await inbox.next(moveId: "a", within: .milliseconds(80))
+    #expect(none == nil)
+    #expect(ContinuousClock.now - started >= .milliseconds(80))
+    inbox.accept(.moveUpdated, update("a", "prepared"))
+    #expect(await inbox.next(moveId: "a", within: .zero)?.state == .prepared)
+  }
+
+  @Test("a wake and its timeout meet and the call is resumed once")
+  func noDoubleResume() async throws {
+    let inbox = MoveInbox()
+    let waiting = Task { await inbox.next(moveId: "a", within: .milliseconds(400)) }
+    try await parked(on: inbox)
+    inbox.accept(.moveUpdated, update("a", "prepared"))
+    #expect(await waiting.value?.state == .prepared)
+    // The timer of the call that was woken runs out now and finds nobody to resume.
+    try await Task.sleep(for: .milliseconds(600))
+    #expect(await inbox.next(moveId: "a", within: .zero) == nil)
+  }
+
+  @Test("an update for another move does not wake a call, which then times out")
+  func otherMove() async throws {
+    let inbox = MoveInbox()
+    let waiting = Task { await inbox.next(moveId: "a", within: .milliseconds(400)) }
+    try await parked(on: inbox)
+    inbox.accept(.moveUpdated, update("b", "prepared"))
+    #expect(await waiting.value == nil)
+    #expect(await inbox.next(moveId: "b", within: .zero) != nil)
+  }
+}

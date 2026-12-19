@@ -132,7 +132,8 @@ class MoveRulesTests(unittest.TestCase):
                     self.assertIn(state, states, name)
             for outcome in case["outcomes"]:
                 for reason in outcome.get("reasons", []):
-                    self.assertIn(reason, reasons, name)
+                    # `unknown` is how both carriers name a reason their build has never heard of.
+                    self.assertIn(reason, reasons | {"unknown"}, name)
             for fault in case.get("faults", []):
                 end, method, *_ = fault["on"].split(" ")
                 self.assertIn(end, ("source", "target"), name)
