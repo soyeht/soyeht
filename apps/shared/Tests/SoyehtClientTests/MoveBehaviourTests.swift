@@ -105,6 +105,21 @@ struct MoveBehaviourTests {
     #expect(reports.contains(.reached(.source)))
   }
 
+  @Test("the person is told what a cancel waits for, at each busy answer, and when it is over")
+  func waitingReports() async throws {
+    let (rig, scenario) = try makeRig(
+      """
+      {"start": {"source": "committing", "target": "arrived"},
+       "faults": [{"on": "source move.cancel", "do": "busy", "times": 2}]}
+      """)
+    let told = Told()
+    let outcome = await act(moveCarrier(rig, report: told.callback), rig, scenario, "cancel")
+    #expect(outcome["kind"].string == "stopped")
+    let reports = told.reports.withLock { $0 }
+    #expect(reports.filter { $0 == .waiting(.source) }.count == 2)
+    #expect(reports.last == .reached(.source))
+  }
+
   @Test("a move whose parts were all copied goes straight to the arrival")
   func allCopied() async throws {
     let (rig, scenario) = try makeRig(

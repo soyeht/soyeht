@@ -107,10 +107,9 @@ struct MoveCall: Sendable {
         if waiting { report(.reached(end)) }
         return answer
       }
-      if !waiting {
-        report(.waiting(end))
-        waiting = true
-      }
+      // At every busy answer, so a reconnect that cleared the line shows it again.
+      report(.waiting(end))
+      waiting = true
       await time.pause(moveRetryPause)
     }
   }

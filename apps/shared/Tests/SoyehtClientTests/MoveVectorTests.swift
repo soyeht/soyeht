@@ -47,6 +47,7 @@ private func describe(_ outcome: MoveOutcome) -> JsonValue {
     case .cannotFinish: name = "cannot_finish"
     case .tooSoon: name = "too_soon"
     case .cancelling: name = "cancelling"
+    case .cancellingHere: name = "cancelling_here"
     case .committing: name = "committing"
     }
     return json("{\"kind\": \"paused\"}").with("at", .string(name))
