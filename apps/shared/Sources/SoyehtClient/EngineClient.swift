@@ -95,6 +95,8 @@ public final class EngineClient {
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?
   public internal(set) var machineName: String?
+  public internal(set) var remote = RemoteMachineState()
+  public internal(set) var drafts: AgentPromptDrafts = .shared
   public internal(set) var engineCapabilities: Set<String> = []
   @ObservationIgnored private let terminalSinks = TerminalOutputSinks()
   #if os(macOS)
@@ -252,7 +254,8 @@ public final class EngineClient {
     terminalSubscriptionsInFlight.removeAll()
     terminalsWithDroppedOutput.removeAll()
     replayGate.reset()
-    if pairedDevice {
+    // A machine out of reach keeps its last-known workspaces; the phone's Mac does not (section 2).
+    if pairedDevice && !remote.isRemote {
       panes = []
       workspaces = []
       paneLayouts.removeAll()
@@ -283,23 +286,17 @@ public final class EngineClient {
     wakeRequested = false
     let wire = makeWire()
     channel.dial(wire)
-    // A wire that is not attached yet is still the connection's: it ends with this session, whatever
-    // stopped it, so no `ssh` is left running (contract 22, section 4.5).
-    defer {
-      wire.close()
-      channel.endDial(of: wire)
-    }
+    // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).
+    defer { channel.close(dialled: wire) }
     try Task.checkCancellation()
     try await wire.open()
     let challenge = try await wire.next()
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
     let first = try JSONDecoder().decode(JsonValue.self, from: challenge.payload)
     guard first["method"].eventName == .authChallenge else { throw ClientFailure.invalidFrame }
-    // What the engine says it is is a claim, and the owner of this client may refuse it before
-    // anything is sent (a paired engine proves it in `welcome`).
+    // What the engine says it is is a claim the owner may refuse before anything is sent.
     if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
-    // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
-    // only once it is attached here.
+    // Nothing a caller asks reaches the engine before that verdict: the wire is attached only now.
     try Task.checkCancellation()
     channel.attach(wire)
     channel.endDial(of: wire)
@@ -340,6 +337,7 @@ public final class EngineClient {
     avatarPackages.settle(in: self, listed: true)
     if route == .local { try await loadLocalServers() }
     try await settleConnection()
+    if remote.isRemote { await checkLogoutBehaviour() }
     await applier.value
   }
   func request(
@@ -354,11 +352,13 @@ public final class EngineClient {
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,
     lane requested: RequestLane = .normal, attachments: [WebHostAttachment] = []
   ) async throws -> EngineResponse {
-    if let stubbed = try await stubbedResponse(method, params) { return stubbed }
-    // A request given longer than the usual wait can hold its place for long: it is not counted.
-    let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
-    return try await channel.response(
-      method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
+    try await refusalsShown(of: method) {
+      if let stubbed = try await stubbedResponse(method, params) { return stubbed }
+      // A request given longer than the usual wait can hold its place for long: it is not counted.
+      let lane: RequestLane = timeoutSeconds > defaultRequestTimeout ? .priority : requested
+      return try await channel.response(
+        method, params, timeoutSeconds: timeoutSeconds, lane: lane, attachments: attachments)
+    }
   }
   func pendingResponse(
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double,
