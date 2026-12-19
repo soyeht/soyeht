@@ -87,4 +87,36 @@ struct MoveSheetModelTests {
     try await waitFor { model.sheet.chosen == 0 }
     #expect(model.sheet.canMove)
   }
+
+  @Test("Finish and then Cancel on a committed move whose target is offline leave it paused")
+  func cancelledFinishStaysPaused() async throws {
+    let rig = try scriptedRig(
+      """
+      {"target": {"withProject": true}, "source": {"statusCommitSeq": "9"},
+       "faults": [{"on": "target move.status", "do": "disconnect", "times": 99}]}
+      """)
+    let model = model(over: rig)
+    model.check()
+    try await waitFor { model.sheet.chosen == 0 }
+    model.move()
+    try await waitFor {
+      if case .ended(.paused) = model.sheet.stage { true } else { false }
+    }
+    let moveId = model.sheet.moveId
+    #expect(moveId != nil && !model.sheet.canDismiss)
+
+    model.decide(.finish)
+    // Finish reads the target, which does not answer; the person gives up waiting.
+    try await waitFor { sent(rig, "target move.status").count >= 2 }
+    model.cancel()
+    try await waitFor {
+      if case .ended = model.sheet.stage { true } else { false }
+    }
+    guard case .ended(.paused(let kept, _, let actions)) = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
+    #expect(kept == moveId, "the move the answers name is the one that was held")
+    #expect(actions.contains(.cancelMove) && !model.sheet.canDismiss)
+  }
 }

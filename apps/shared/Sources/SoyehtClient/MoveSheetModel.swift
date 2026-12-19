@@ -32,6 +32,17 @@ public struct MoveSystemTime: MoveTime {
   public func newId() -> String { UUID().uuidString.lowercased() }
 }
 
+/// What a carrier told the sheet; `round` is the check an answer belongs to, for an answer of a check.
+struct MoveTold: Sendable {
+  let update: MoveSheetUpdate
+  let round: Int?
+
+  init(_ update: MoveSheetUpdate, round: Int? = nil) {
+    self.update = update
+    self.round = round
+  }
+}
+
 /// The calls of the carriers, **one of them the person's at a time** (contract 26, section 10.5): a
 /// new call cancels the one before it, so a force can be asked while a run waits for the target,
 /// and the run ends rather than waiting for ever. A call that ended because a later one began says
@@ -77,7 +88,9 @@ public final class MoveSheetModel {
   @ObservationIgnored private let carriers: [MoveCarrier]
   @ObservationIgnored private let source: MoveParty
   @ObservationIgnored private let calls = MoveCalls()
-  @ObservationIgnored private let updates: AsyncStream<MoveSheetUpdate>.Continuation
+  /// The check of each computer that is the one the sheet waits for.
+  @ObservationIgnored private var checkRounds: [Int]
+  @ObservationIgnored private let updates: AsyncStream<MoveTold>.Continuation
   @ObservationIgnored private var consumer: Task<Void, Never>?
 
   /// A sheet over `source` and the computers the person could move the pane to.
@@ -89,18 +102,26 @@ public final class MoveSheetModel {
       paneId: paneId, harness: harness,
       computers: computers.map { ($0.engineId, $0.name) })
     self.source = source
-    let (stream, continuation) = AsyncStream.makeStream(of: MoveSheetUpdate.self)
+    checkRounds = Array(repeating: 0, count: computers.count)
+    let (stream, continuation) = AsyncStream.makeStream(of: MoveTold.self)
     updates = continuation
     let calls = self.calls
     carriers = computers.enumerated().map { index, computer in
       MoveCarrier(source: source, target: computer.party, time: time) { control, report in
         // A report of a call that a later one replaced is not the sheet's to show.
-        if calls.isCurrent(control) { continuation.yield(.report(index: index, report)) }
+        if calls.isCurrent(control) { continuation.yield(MoveTold(.report(index: index, report))) }
       }
     }
     consumer = Task { [weak self] in
-      for await update in stream {
+      for await told in stream {
         guard let self else { return }
+        // An answer of a check that a later one replaced (before a push, say) is not the sheet's.
+        if case .checked(let index, _) = told.update, let round = told.round,
+          self.checkRounds[index] != round
+        {
+          continue
+        }
+        let update = told.update
         self.sheet.apply(update)
         // A push made the bundle smaller: the first page asks every computer again.
         if case .pushed(.success) = update, self.sheet.isChoosing { self.check() }
@@ -120,8 +141,11 @@ public final class MoveSheetModel {
     for (index, carrier) in carriers.enumerated() {
       guard case .checking = sheet.candidates[index].readiness else { continue }
       let updates = updates
+      checkRounds[index] += 1
+      let round = checkRounds[index]
       Task.detached {
-        updates.yield(.checked(index: index, await carrier.check(paneId: paneId)))
+        let answer = await carrier.check(paneId: paneId)
+        updates.yield(MoveTold(.checked(index: index, answer), round: round))
       }
     }
   }
@@ -161,7 +185,7 @@ public final class MoveSheetModel {
     let (calls, updates) = (calls, updates)
     Task.detached {
       let outcome = await carrier.run(control, choice)
-      if calls.isCurrent(control) { updates.yield(.ended(index: index, outcome)) }
+      if calls.isCurrent(control) { updates.yield(MoveTold(.ended(index: index, outcome))) }
     }
   }
 
@@ -176,7 +200,7 @@ public final class MoveSheetModel {
     Task.detached {
       let outcome = await carrier.finish(
         control, moveId: made.moveId, choice: made.choice, decision: made.decision)
-      if calls.isCurrent(control) { updates.yield(.ended(index: made.index, outcome)) }
+      if calls.isCurrent(control) { updates.yield(MoveTold(.ended(index: made.index, outcome))) }
     }
   }
 
@@ -186,7 +210,7 @@ public final class MoveSheetModel {
     let paneId = sheet.paneId
     let updates = updates
     Task.detached {
-      updates.yield(.pushed(await carrier.push(paneId: paneId)))
+      updates.yield(MoveTold(.pushed(await carrier.push(paneId: paneId))))
     }
   }
 
