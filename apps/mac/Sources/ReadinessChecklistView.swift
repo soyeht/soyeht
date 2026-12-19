@@ -17,11 +17,11 @@ struct ReadinessChecklistView: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       HStack(spacing: MacTheme.Space.x10) {
         Text(checklist.headline)
-          .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
           .accessibilityIdentifier("readiness-headline")
         Spacer()
         Button("Check again") { client.refreshReadiness() }
-          .buttonStyle(.paneSecondary)
+          .buttonStyle(.floatingSecondary)
           .accessibilityIdentifier("readiness-refresh")
       }
       group(checklist.rows.filter { $0.kind != .harness })
@@ -36,14 +36,14 @@ struct ReadinessChecklistView: View {
       let agents = checklist.rows(of: .harness)
       if !agents.isEmpty {
         Text("Agents · one is enough")
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .foregroundStyle(MacTheme.secondary)
           .padding(.top, MacTheme.Space.x6)
         group(agents)
       }
       if let failure = client.loadFailure(.readiness) {
         Text(failure)
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
       }
     }
@@ -60,11 +60,11 @@ struct ReadinessChecklistView: View {
 }
 
 extension View {
-  /// The well every row of the setup list sits in.
+  /// A row of the setup list: flat, with a hairline under it.
   fileprivate func readinessRow(identifier: String) -> some View {
     padding(.horizontal, MacTheme.Space.x10)
       .frame(minHeight: DesignTokens.Layout.readinessRowHeight)
-      .paneWell(radius: MacTheme.Radius.compact)
+      .overlay(alignment: .bottom) { Rectangle().fill(MacTheme.well).frame(height: 1) }
       .accessibilityIdentifier(identifier)
   }
 }
@@ -79,17 +79,17 @@ private struct ReadinessRowView: View {
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
         Text(row.title)
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         if let note = row.note {
           Text(note)
-            .font(MacTheme.chrome(MacTheme.TypeScale.micro))
+            .font(MacTheme.ui(MacTheme.TypeScale.micro))
             .foregroundStyle(MacTheme.muted)
             .textSelection(.enabled)
         }
       }
       if !row.required && row.kind == .tool {
         Text("optional")
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro))
           .foregroundStyle(MacTheme.muted)
       }
       Spacer(minLength: MacTheme.Space.x10)
@@ -139,19 +139,19 @@ private struct EngineStartRow: View {
   var body: some View {
     HStack(spacing: MacTheme.Space.x10) {
       Text(message)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: MacTheme.Space.x10)
       if setup.phase == .moveFirst {
         if relocation.canMove {
           Button(ClientPolicy.appMoveAction) { Task { await relocation.move() } }
-            .buttonStyle(.paneSecondary)
+            .buttonStyle(.floatingSecondary)
             .accessibilityIdentifier("engine-service-move")
         }
       } else {
         Button(buttonTitle) { Task { await setup.enable() } }
-          .buttonStyle(.paneSecondary)
+          .buttonStyle(.floatingSecondary)
           .accessibilityIdentifier("engine-service-start")
       }
     }
@@ -183,7 +183,7 @@ struct DiagnosticsCopyAction: View {
   var body: some View {
     HStack(spacing: MacTheme.Space.x10) {
       Button(ClientPolicy.diagnosticsAction) { Task { await diagnostics.copy() } }
-        .buttonStyle(.paneSecondary)
+        .buttonStyle(.floatingSecondary)
         .disabled(diagnostics.phase == .working)
         .accessibilityIdentifier(identifier)
       DiagnosticsMessage(identifier: identifier)
@@ -199,7 +199,7 @@ struct DiagnosticsMessage: View {
   var body: some View {
     if let message = diagnostics.message {
       Text(message)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(diagnostics.isFailure ? MacTheme.warning : MacTheme.secondary)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("\(identifier)-message")
@@ -213,9 +213,9 @@ struct DiagnosticsSection: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
       Text(ClientPolicy.diagnosticsTitle)
         .padding(.top, MacTheme.Space.x10)
-        .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
       Text(ClientPolicy.diagnosticsSummary)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       DiagnosticsCopyAction(identifier: "diagnostics-copy")
     }
