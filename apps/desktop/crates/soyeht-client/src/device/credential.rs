@@ -84,6 +84,11 @@ impl Credential {
         &self.engine_id
     }
 
+    /// The id the engine gave this device when it paired.
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+
     pub fn to_json(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
     }
