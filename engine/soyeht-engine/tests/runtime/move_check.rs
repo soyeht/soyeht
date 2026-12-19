@@ -49,7 +49,7 @@ fn check(client: &mut Client, pane: &str) -> Value {
     client.call("move.check", json!({"paneId":pane}))
 }
 
-fn reasons(answer: &Value) -> Vec<String> {
+pub(super) fn reasons(answer: &Value) -> Vec<String> {
     answer["refusals"]
         .as_array()
         .unwrap()

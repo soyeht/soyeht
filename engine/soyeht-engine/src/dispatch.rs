@@ -602,6 +602,9 @@ impl Core {
                 params,
             });
         }
+        if method == method::MOVE_PART_PUT {
+            return moves::part_put(self, connection, &params, attachments.move_part);
+        }
         if crate::avatars::handles(method) {
             return crate::avatars::avatar_request(
                 self,
