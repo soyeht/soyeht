@@ -62,6 +62,9 @@ struct NewPaneSheet: View {
                   .font(MacTheme.ui(MacTheme.TypeScale.body))
                   .foregroundStyle(MacTheme.ink)
                   .focused($promptFocused)
+                  // Return creates the pane, as it sends in the agent's own composer; Shift-Return
+                  // adds a line to the vertical field.
+                  .onSubmit(create)
                   .padding(.trailing, PaneLayoutContentMetrics.newPanePromptTrailingInset)
                   .accessibilityLabel("Ask anything")
                   .accessibilityHint("Type the first message for the new agent")
