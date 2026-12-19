@@ -305,9 +305,11 @@ impl Call<'_, '_> {
         let target = match (reach, before_commit) {
             (Reach::Cancelling, true) => {
                 let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
+                // A bounded ask does not wait for the person, so its halt is never theirs.
                 match self.status(End::Target, move_id, tries) {
+                    Ok(info) => info,
                     Err(Halt::Failed(error)) if is_lost(&error) => None,
-                    answer => self.heard(End::Target, answer, held)?,
+                    Err(halt) => return Err(self.ended_by(End::Target, halt, Cause::Cancelled)),
                 }
             }
             _ => self.read(End::Target, move_id, Persist::Patient, held)?,
