@@ -13,26 +13,28 @@ public struct MoveArrivalMarker: Sendable {
   public let marker: String
   /// The memory line, then one line for each warning this build can say.
   public let lines: [String]
-
-  /// Whether `pane` is an arrival: the session it holds was started here by a move.
-  public static func isOf(_ pane: Pane) -> Bool { pane.move?.state == .started }
 }
 
 extension MoveOpenMoves {
-  /// The arrival of `pane`, when its move is `started`. `here` is the name the warnings give this
-  /// computer. A continuation this build does not know is told as a handover, as the desktop does.
-  public func arrival(of pane: Pane, here: String, now: Date) -> MoveArrivalMarker? {
-    guard MoveArrivalMarker.isOf(pane), let held = pane.move else { return nil }
-    let note = notes.first { $0.moveId == held.moveId }
+  /// The arrival of the pane `paneId`, when this window saw its move start there: the engine keeps
+  /// no move on a pane that started (contract 26, section 9.3), so the target's `started` event is
+  /// what says it. `here` is the name the warnings give this computer. A continuation this build
+  /// does not know is told as a handover, as the desktop does.
+  public func arrival(of paneId: String, here: String, now: Date) -> MoveArrivalMarker? {
+    guard let note = notes.first(where: { $0.arrival?.paneId == paneId }),
+      let peer = note.arrival?.peer
+    else { return nil }
     var lines: [String] = []
-    if let continuation = note?.continuation {
+    if let continuation = note.continuation {
       lines.append(MoveWords.memory(native: continuation == .native))
     }
     let names = MoveWords.Names(machine: here)
-    lines += (note?.warnings ?? []).map { MoveWords.warning($0, names) }.filter { !$0.isEmpty }
+    lines += note.warnings.map { MoveWords.warning($0, names) }.filter { !$0.isEmpty }
+    let ago = UsageTimestamp.date(from: note.at).map {
+      MoveWords.ago(at: $0.timeIntervalSince1970, now: now.timeIntervalSince1970)
+    }
     return MoveArrivalMarker(
-      moveId: held.moveId, paneId: pane.paneId, peer: held.peer,
-      marker: MoveWords.arrived(machine: held.peer.name, time: ago(held, now: now)),
-      lines: lines)
+      moveId: note.moveId, paneId: paneId, peer: peer,
+      marker: MoveWords.arrived(machine: peer.name, time: ago), lines: lines)
   }
 }

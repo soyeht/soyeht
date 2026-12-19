@@ -50,6 +50,10 @@ public struct MoveOpenMoves: Sendable {
     let at: String
     let continuation: MoveContinuation?
     let warnings: [MoveWarning]
+    /// The pane a session arrived in and where it came from. The target's `started` event says it
+    /// and is the only place that does: the engine clears `Pane.move` when the agent starts (contract
+    /// 26, section 9.3), and the transcript keeps its own line, "Moved here from {machine}".
+    let arrival: (paneId: String, peer: MovePeer)?
   }
 
   /// The newest note of each move this window saw change; the oldest is let go of past `heldNotes`.
@@ -81,11 +85,21 @@ public struct MoveOpenMoves: Sendable {
   }
 
   mutating func apply(_ event: MoveUpdatedEvent) {
+    // An event that says nothing of a field keeps what an earlier one said: the target's `arrived`
+    // carries the warnings and its `started` the continuation.
+    let before = notes.first { $0.moveId == event.moveId }
     notes.removeAll { $0.moveId == event.moveId }
+    var arrival = before?.arrival
+    if event.side == .target, event.state == .started, let paneId = event.paneId,
+      let peer = event.peer
+    {
+      arrival = (paneId, peer)
+    }
     notes.append(
       Note(
-        moveId: event.moveId, at: event.at, continuation: event.continuation,
-        warnings: event.warnings ?? []))
+        moveId: event.moveId, at: event.at,
+        continuation: event.continuation ?? before?.continuation,
+        warnings: event.warnings ?? before?.warnings ?? [], arrival: arrival))
     if notes.count > Self.heldNotes { notes.removeFirst() }
     open.removeAll { $0.moveId == event.moveId }
     guard !Self.isFinal(event.state) else { return }

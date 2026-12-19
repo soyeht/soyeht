@@ -256,54 +256,56 @@ struct MoveOpenMovesTests {
   func theArrival() throws {
     var moves = MoveOpenMoves()
     let now = try #require(UsageTimestamp.date(from: "2026-12-17T10:05:00Z"))
-    let pane = movedPane(.started)
-    #expect(
-      moves.arrival(of: pane, here: "Mac Studio", now: now)?.marker == "Moved here from Linux box",
-      "the window saw nothing of it, so it has no time and no lines")
+    // The engine clears the pane's move when the agent starts: the events are what the arrival is.
     moves.apply(
       updated(
-        "m1", .started, side: .target, continuation: .package,
-        warnings: [MoveWarning(kind: .model_not_offered), MoveWarning(kind: .unknown("later"))]))
-    let arrival = try #require(moves.arrival(of: pane, here: "Mac Studio", now: now))
+        "m1", .arrived, side: .target, warnings: [MoveWarning(kind: .model_not_offered)]))
+    #expect(
+      moves.arrival(of: "p", here: "Mac Studio", now: now) == nil, "it has not started yet")
+    moves.apply(updated("m1", .started, side: .target, continuation: .package))
+    let arrival = try #require(moves.arrival(of: "p", here: "Mac Studio", now: now))
     #expect(arrival.marker == "Moved here from Linux box, 5m ago")
     #expect(arrival.peer.engineId == "e2" && arrival.moveId == "m1" && arrival.paneId == "p")
     #expect(
       arrival.lines == [
         "The last 6 messages are handed over",
         "Mac Studio doesn't offer the model this session used, so the agent uses its own default.",
-      ])
+      ], "the warnings of `arrived` are kept by `started`")
     #expect(moves.unfinished().isEmpty, "a started arrival is final")
-    moves.apply(updated("m1", .started, side: .target, continuation: .native))
+    #expect(moves.arrival(of: "other", here: "Mac", now: now) == nil)
+    moves.apply(
+      updated(
+        "m1", .started, side: .target, continuation: .native,
+        warnings: [MoveWarning(kind: .unknown("later"))]))
     #expect(
-      moves.arrival(of: pane, here: "Mac Studio", now: now)?.lines == [
+      moves.arrival(of: "p", here: "Mac Studio", now: now)?.lines == [
         "The conversation continues with its own memory"
       ])
   }
 
-  @Test("a pane in any other move is no arrival, and a committed one is the record")
+  @Test("a move that did not start on this side is no arrival")
   func notAnArrival() {
-    let moves = MoveOpenMoves()
-    for state in [MoveState.preparing, .prepared, .committing, .committed, .released, .cancelled] {
-      #expect(moves.arrival(of: movedPane(state), here: "Mac", now: Date()) == nil, "\(state)")
+    var moves = MoveOpenMoves()
+    for state in [MoveState.preparing, .prepared, .committing, .committed, .released] {
+      moves.apply(updated("s", state, side: .source))
     }
-    #expect(
-      moves.arrival(
-        of: PaneLayoutFixture.pane("p", workspace: "w", mode: .agent), here: "Mac", now: Date())
-        == nil)
-    #expect(MoveArrivalMarker.isOf(movedPane(.started)) && !MoveRecord.isOf(movedPane(.started)))
+    moves.apply(updated("t", .started, side: .source, pane: "q"))
+    moves.apply(updated("u", .arrived, side: .target, pane: "r"))
+    for pane in ["p", "q", "r"] {
+      #expect(moves.arrival(of: pane, here: "Mac", now: Date()) == nil)
+    }
   }
 
   @Test("the entry offers the arrival of a pane, naming this computer as its route does")
   @MainActor func theArrivalEntry() throws {
     let rig = try scriptedRig("{\"start\": {\"source\": \"committed\", \"target\": \"arrived\"}}")
     let client = EngineClient(socket: "/tmp/move-arrival-entry.sock")
-    client.acceptPane(movedPane(.started))
+    client.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
     client.openMoves.accept(
       .moveUpdated,
       try JsonValue.encoded(
         updated(
-          "m1", .started, side: .target,
-          warnings: [MoveWarning(kind: .model_not_offered)])))
+          "m1", .started, side: .target, warnings: [MoveWarning(kind: .model_not_offered)])))
     #expect(
       MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("this computer") == true)
     client.moveRoute = route(rig)

@@ -96,9 +96,8 @@ public enum MoveSheetEntry {
   public static func arrival(for paneId: String, in client: EngineClient, now: Date = Date())
     -> MoveArrivalMarker?
   {
-    guard let pane = client.pane(paneId) else { return nil }
     let here = client.moveRoute?()?.source.peer.name ?? "this computer"
-    return client.openMoves.arrival(of: pane, here: here, now: now)
+    return client.openMoves.arrival(of: paneId, here: here, now: now)
   }
 
   /// "Bring it back": the sheet over the committed move, which asks the computer the session went
