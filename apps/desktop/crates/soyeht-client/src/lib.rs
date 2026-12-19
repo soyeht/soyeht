@@ -38,6 +38,7 @@ pub mod login_start;
 pub mod loops;
 pub mod machines;
 pub mod markdown;
+pub mod message_flow;
 pub mod r#move;
 pub mod needs_you;
 pub mod new_agent;

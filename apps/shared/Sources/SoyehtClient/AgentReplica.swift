@@ -339,6 +339,7 @@ extension EngineClient {
       }
     case .paneQueued:
       let event = try params.decoded(PaneQueuedEvent.self)
+      messageFlows.note(event)
       // The queue is drawn by the conversation, so a pane that is not shown reads it, with the
       // rest of the pane, when it is shown.
       if agentPanes.isShown(event.paneId) {
@@ -511,6 +512,7 @@ extension EngineClient {
     partials.flush()
     agentPanes[paneId] = nil
     agentPanes.forget(paneId)
+    messageFlows.forget(paneId)
     agentWebDrafts.removeValue(forKey: paneId)
   }
 

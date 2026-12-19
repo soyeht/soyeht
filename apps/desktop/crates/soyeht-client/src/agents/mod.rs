@@ -94,6 +94,17 @@ impl State {
             .is_some_and(|workspace| self.has_running_turn(Some(&workspace)))
     }
 
+    /// The message the pane sent or received a moment ago, for its header.
+    pub fn message_flow(&self, pane_id: &str) -> Option<&crate::message_flow::Flow> {
+        self.message_flows.get(pane_id, std::time::Instant::now())
+    }
+
+    /// Drops the messages that ended. True while one is on a header or one has just gone, which is
+    /// when the window repaints.
+    pub fn settle_message_flows(&mut self) -> bool {
+        self.message_flows.settle(std::time::Instant::now())
+    }
+
     fn agent_panes<'a>(&'a self, workspace: Option<&'a str>) -> impl Iterator<Item = &'a Pane> {
         self.panes.iter().filter(move |pane| {
             pane.mode == PaneMode::Agent && workspace.is_none_or(|id| pane.workspace_id == id)
