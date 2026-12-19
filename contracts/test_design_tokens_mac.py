@@ -78,10 +78,10 @@ ADDED_AFTER_GENERATION |= {
     for section, keys in {
         "floating": "ambientOffset ambientBlur ambientOpacity menuOffset menuBlur menuOpacity "
         "sheetOffset sheetBlur sheetOpacity scrimOpacity darkAmbientOpacity darkMenuOpacity "
-        "darkSheetOpacity darkScrimOpacity",
+        "darkSheetOpacity darkScrimOpacity hairlineWidth",
         "menu": "rowHeight rowHeightDetail rowHeightCommand padding rowRadius minWidth maxWidth "
-        "iconSize checkSize chevronSize",
-        "control": "height radius focusWidth",
+        "iconSize checkSize chevronSize maxHeight iconGlyphSize checkGlyphSize",
+        "control": "height radius focusWidth toggleWidth toggleHeight toggleKnobSize",
         "sheet": "width rowHeight closeSize",
         "preferences": "width height sidebarWidth",
     }.items()

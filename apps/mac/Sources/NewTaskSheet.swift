@@ -45,9 +45,9 @@ struct NewTaskSheet: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       HStack(alignment: .top, spacing: MacTheme.Space.x8) {
         VStack(alignment: .leading, spacing: 3) {
-          Text("New task").font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+          Text("New task").font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
           Text("It enters this workspace list. An agent can claim it, or you can dispatch it.")
-            .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+            .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
         }
         Spacer()
         Button {
@@ -57,20 +57,20 @@ struct NewTaskSheet: View {
             .foregroundStyle(MacTheme.muted)
         }.buttonStyle(.plain)
       }
-      TaskField(title: "TITLE · REQUIRED", text: $title)
+      TaskField(title: "Title · required", text: $title)
       TaskEditor(
-        title: "DESCRIPTION · REQUIRED", text: $description, showsAccessories: true,
+        title: "Description · required", text: $description, showsAccessories: true,
         accessoryAction: { showHowToVerify = true }
       )
       .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
-      TaskEditor(title: "MUST NOT CHANGE · REQUIRED", text: $mustNotChange, showsAccessories: true)
+      TaskEditor(title: "Must not change · required", text: $mustNotChange, showsAccessories: true)
       runnerOptions
       taskOptions
       actions
     }
     .padding(EdgeInsets(top: 18, leading: 22, bottom: 18, trailing: 22))
     .frame(width: DesignTokens.Layout.newTaskSheetWidth).foregroundStyle(MacTheme.ink)
-    .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+    .floatingSurface(.sheet)
     .onAppear { client.refreshHarnesses() }
     .onExitCommand { isPresented = false }
     .onChange(of: harness) { _, value in
@@ -83,7 +83,7 @@ struct NewTaskSheet: View {
 
   private var runnerOptions: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
-      DialogFieldLabel(title: "WHO WILL RUN")
+      DialogFieldLabel(title: "Who will run")
       HStack(spacing: MacTheme.Space.x10) {
         runnerMenu
         Spacer()
@@ -165,7 +165,7 @@ struct NewTaskSheet: View {
     } label: {
       HStack(spacing: MacTheme.Space.x6) {
         Image(systemName: "cpu").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
-        Text(runnerTitle).font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+        Text(runnerTitle).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .lineLimit(1)
         Image(systemName: "chevron.down").font(
           .system(size: MacTheme.TypeScale.control, weight: .medium)
@@ -173,8 +173,7 @@ struct NewTaskSheet: View {
         .foregroundStyle(MacTheme.muted)
       }
       .foregroundStyle(MacTheme.ink)
-      .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x6)
-      .neoRaised(radius: MacTheme.Radius.pill, elevation: .taskCard)
+      .floatingField()
     }.menuIndicator(.hidden).buttonStyle(.plain)
   }
 
@@ -192,23 +191,22 @@ struct NewTaskSheet: View {
 
   private var verificationEditor: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
-      Text("HOW TO VERIFY · OPTIONAL").font(
-        MacTheme.chrome(MacTheme.TypeScale.small, weight: .bold)
-      ).tracking(1).foregroundStyle(MacTheme.muted)
-      TextEditor(text: $howToVerify).font(MacTheme.chrome(MacTheme.TypeScale.caption))
-        .scrollContentBackground(.hidden).padding(MacTheme.Space.x10).frame(height: 112)
-        .neoWell(radius: MacTheme.Radius.control)
+      Text("How to verify · optional").font(
+        MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold)
+      ).foregroundStyle(MacTheme.secondary)
+      TextEditor(text: $howToVerify).font(MacTheme.ui(MacTheme.TypeScale.caption))
+        .scrollContentBackground(.hidden).floatingField(textArea: true).frame(height: 112)
     }.padding(MacTheme.Space.x18).frame(width: 360).background(MacTheme.face)
   }
 
   private var actions: some View {
     HStack(spacing: MacTheme.Space.x10) {
       Text(actionHint)
-        .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .medium))
+        .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
         .foregroundStyle(valid ? MacTheme.muted : MacTheme.warning)
       Spacer()
       Button("Create in list") { create(dispatch: false) }
-        .buttonStyle(NeoPillButtonStyle(elevation: .action)).disabled(!valid || submitting)
+        .buttonStyle(.floatingSecondary).disabled(!valid || submitting)
         .accessibilityHint(valid ? "Create this task" : actionHint)
         .keyboardShortcut(.return, modifiers: [.command])
       Button {
@@ -216,7 +214,7 @@ struct NewTaskSheet: View {
       } label: {
         Label("Create and dispatch", systemImage: "paperplane")
       }
-      .buttonStyle(NeoPillButtonStyle(accent: true)).disabled(!valid || submitting)
+      .buttonStyle(.floatingPrimary).disabled(!valid || submitting)
       .accessibilityHint(valid ? "Create and dispatch this task" : actionHint)
       .keyboardShortcut(.return, modifiers: [.command, .shift])
     }.padding(.top, MacTheme.Space.x6)

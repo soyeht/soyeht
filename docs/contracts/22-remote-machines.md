@@ -9,20 +9,21 @@ the wire fields (it names its machine, answers about the logout, and keeps the k
 the bridge of section 4.1, `soyeht connect`, and, in the Rust client, the `ssh` route of
 section 4 (`soyeht_client::machines`: the target, the arguments, the greeting, the reason of every
 end, and `Engine::start_ssh`), the `wake` rule (`Engine::wake`), the check of which engine answered
-before anything is said to it, and the set of engines of a session (`machines::Set`: the local engine,
-the saved machines kept in a file only the account reads, one handle each, `web_host` on the local
-one only) and the refusal of `web.command` on a connection that hosts no web view (section 7). The
-shared Swift client holds the rules of the `ssh` route (`SSHTarget`, `BridgeGreetingReader`,
-`RouteOutcome`, `ReconnectBackoff.wake`), each passing its vector, and `EngineClient` connects
-through it: `ssh` is started by `SSHProcessLauncher`, the one place the client starts a program,
-which exists on macOS only; the client sends `web_host` on the local route only, refuses a
-`web.command` of any other engine, sends nothing but the handshake to an engine id it may not use,
-and dials a waiting route at once when the system wakes. `MachineRegistry` holds the saved machines
-(`SavedMachine`, kept by a `MachineStore`) and one engine handle for each, beside the local engine:
-it records the first engine id of a machine, asks about a changed one (`confirmChange`), refuses a
-second route into one engine, and shows a name an engine sent without what hides text. The paired
-route and the Mac's own screens are not built yet. Nothing else of this contract is built yet; each
-section says which slice builds it, and section 9 lists the slices.
+before anything is said to it, and the set of engines of a session (`machines::Set`: the local
+engine, the saved machines kept in a file only the account reads, one handle each, `web_host` on
+the local one only; removing a paired machine first revokes this computer's device there) and the
+refusal of `web.command` on a connection that hosts no web view (section 7). The shared Swift client
+holds the rules of the `ssh` route (`SSHTarget`, `BridgeGreetingReader`, `RouteOutcome`,
+`ReconnectBackoff.wake`), each passing its vector, and `EngineClient` connects through it: `ssh` is
+started by `SSHProcessLauncher`, the one place the client starts a program, which exists on macOS
+only; the client sends `web_host` on the local route only, refuses a `web.command` of any other
+engine, sends nothing but the handshake to an engine id it may not use, and dials a waiting route at
+once when the system wakes. `MachineRegistry` holds the saved machines (`SavedMachine`, kept by a
+`MachineStore`) and one engine handle for each, beside the local engine: it records the first engine
+id of a machine, asks about a changed one (`confirmChange`), refuses a second route into one engine,
+and shows a name an engine sent without what hides text. The paired route and the Mac's own screens
+are not built yet. Nothing else of this contract is built yet; each section says which slice builds
+it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
 Linux server with the GPUs, another Mac. The terminals and agents of a remote workspace run on that
@@ -369,9 +370,13 @@ A pairing that is refused shows the reason the engine gave (`expired`, `consumed
 `denied`, `revoked`, or the refusal in words of an engine that asks for the person's code).
 
 **Removing a paired machine.** The client asks the engine to revoke its own device (`device.revoke`
-with its own id, which a device may do), then deletes the credential and the saved machine. When
-the machine cannot be reached, it deletes both all the same and says that this computer stays in
-that machine's list of devices until it is revoked there (`machineRemoveStillListed`).
+with its own id, which a device may do), then deletes the credential and the saved machine. The
+engine answers, and closes the device's connection after the answer. A client whose connection ended
+after it wrote the request dials once more: a refusal of its `hello` as `unauthorized` is the
+revocation done, and only a failure that leaves the device there (no engine to reach, or an error
+answer) counts as the machine staying listed. When the machine cannot be reached, it deletes both
+all the same and says that this computer stays in that machine's list of devices until it is revoked
+there (`machineRemoveStillListed`).
 
 **On an engine that asks for the person's code** (Linux, ADR 0164), two rules of that decision reach
 a computer, and the client says them where they bite:
