@@ -208,6 +208,9 @@ pub struct Background {
     outcomes: BTreeMap<String, &'static str>,
     /// How many times each key began or stopped being active: a job that starts and ends is two.
     turned: BTreeMap<String, u64>,
+    /// Keys a request holds while its work runs as an `Offload`, each until the time it gives: a
+    /// request whose connection ends is dropped without its last step, which would never let go.
+    held: BTreeMap<String, Instant>,
     /// Keys whose next job runs on a thread of its own (see `run_alone`).
     alone: BTreeSet<String>,
     /// The signal of each job running alone, so a request can wait for it off the lock.
@@ -307,17 +310,31 @@ impl Background {
         self.activate(key);
     }
 
-    /// Marks `key` as running, so `spawn_background` and `accepts` leave it alone until
-    /// [`Background::deactivate`]: for a request whose work runs as an `Offload` and must not
-    /// run twice at once.
-    pub(crate) fn activate(&mut self, key: &str) {
+    fn activate(&mut self, key: &str) {
         self.active.insert(key.to_owned());
         *self.turned.entry(key.to_owned()).or_default() += 1;
     }
 
-    pub(crate) fn deactivate(&mut self, key: &str) {
+    fn deactivate(&mut self, key: &str) {
         self.active.remove(key);
         *self.turned.entry(key.to_owned()).or_default() += 1;
+    }
+
+    /// Holds `key` for a request whose work runs as an `Offload` and must not run twice at once,
+    /// until [`Background::release`] or `for_at_most` has passed, whichever comes first.
+    pub(crate) fn hold(&mut self, key: &str, for_at_most: Duration) {
+        self.held
+            .insert(key.to_owned(), Instant::now() + for_at_most);
+    }
+
+    pub(crate) fn release(&mut self, key: &str) {
+        self.held.remove(key);
+    }
+
+    pub(crate) fn is_held(&self, key: &str) -> bool {
+        self.held
+            .get(key)
+            .is_some_and(|until| *until > Instant::now())
     }
 
     pub(crate) fn is_active(&self, key: &str) -> bool {

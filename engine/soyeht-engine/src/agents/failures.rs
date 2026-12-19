@@ -1,5 +1,5 @@
 use super::{
-    Changes,
+    Changes, handover,
     state::{Phase, RetiredAgentProcess, State},
     terminals::Terminal,
     transcript,
@@ -175,6 +175,19 @@ impl Core {
                 )?);
             }
             fail_work_in_flight(&mut state, &mut changes, pane, reason)?;
+            if !fenced && state.loads_placed_session() {
+                // The harness went away while it loaded the session a move placed: the next start
+                // opens a new session from the package instead of loading the same one again, as
+                // it does when the harness says the session is not there (contract 26, 6.2).
+                handover::carry_latest_messages(
+                    &self.store,
+                    &self.timestamp(),
+                    &mut state,
+                    &saved,
+                )?;
+                state.session_id = None;
+                state.has_finished_turn = false;
+            }
             state.client = Default::default();
             state.cancel_at_ms = None;
             state.cancelled_for_ceiling = false;

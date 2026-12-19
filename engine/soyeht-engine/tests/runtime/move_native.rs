@@ -190,6 +190,13 @@ const LOAD_FAILING: &[&str] = &[
     "--load",
     "failing",
 ];
+const LOAD_EXITING: &[&str] = &[
+    "--modes",
+    "config",
+    "--session-folders",
+    "--load",
+    "exiting",
+];
 const LOAD_SILENT: &[&str] = &[
     "--modes",
     "config",
@@ -238,15 +245,15 @@ fn a_session_that_cannot_be_loaded_gets_the_package_before_the_prompt_that_says_
     wait_until("the continue prompt to reach the agent", || {
         transcript(&mut pair, &pane)
             .iter()
-            .any(|(_, text)| text.contains("Continue where you stopped"))
+            .any(|(_, text)| text.starts_with("Echo: The move interrupted"))
     });
     let items = transcript(&mut pair, &pane);
-    let marker = items.iter().position(|(kind, _)| kind == "handover");
-    let go_on = items
-        .iter()
-        .position(|(_, text)| text.contains("Continue where you stopped"));
-    assert!(marker < go_on, "the package comes first: {items:?}");
-    assert!(marker.is_some(), "{items:?}");
+    // What the agent was told, in order: the echo of each prompt it ran.
+    let told = |start: &str| items.iter().position(|(_, text)| text.starts_with(start));
+    let package = told("Echo: The user was working with");
+    let go_on = told("Echo: The move interrupted your last turn");
+    assert!(package.is_some() && go_on.is_some(), "{items:?}");
+    assert!(package < go_on, "the package comes first: {items:?}");
 }
 
 #[test]
@@ -270,4 +277,21 @@ fn a_harness_that_does_not_answer_the_load_in_time_continues_from_the_package() 
         status(&mut pair.to, "native-eight")["reason"] == "native_lost"
     });
     assert_ne!(arrival_session(&mut pair, &pane), session);
+}
+
+#[test]
+fn a_harness_that_exits_while_it_loads_the_placed_session_is_not_asked_to_load_it_again() {
+    let (mut pair, pane, _) = lost_with("native-nine", LOAD_EXITING);
+    start(&mut pair, "native-nine");
+    wait_until("the agent to stop", || {
+        pair.to.pane(&pane)["state"] == "dead"
+    });
+    // Whatever starts this agent next must not meet the session again: it has none, and the
+    // package of the conversation waits in its place, ahead of nothing else.
+    let stopped = pair.to.pane(&pane);
+    assert!(stopped["agent"]["sessionId"].is_null(), "{stopped}");
+    let queue = stopped["agent"]["queue"].as_array().unwrap();
+    assert_eq!(queue.len(), 1, "{stopped}");
+    let id = queue[0]["promptId"].as_str().unwrap();
+    assert!(id.starts_with("continuation:") && !id.starts_with("continuation:move:"));
 }
