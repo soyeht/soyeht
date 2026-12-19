@@ -1152,6 +1152,49 @@ pub struct SettingsSetResult {
     pub value: JsonValue,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PowerStatusParams {}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum PowerState {
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "held")]
+    Held,
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "unsupported")]
+    Unsupported,
+    #[serde(rename = "failed")]
+    Failed,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum PowerPauseReason {
+    #[serde(rename = "battery_floor")]
+    BatteryFloor,
+    #[serde(rename = "battery_only")]
+    BatteryOnly,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PowerStatus {
+    #[serde(rename = "keepAwake")]
+    pub keep_awake: bool,
+    #[serde(rename = "state")]
+    pub state: PowerState,
+    #[serde(rename = "pausedReason", skip_serializing_if = "Option::is_none")]
+    pub paused_reason: Option<PowerPauseReason>,
+    #[serde(rename = "lidCovered")]
+    pub lid_covered: bool,
+    #[serde(rename = "batteryPercent", skip_serializing_if = "Option::is_none")]
+    pub battery_percent: Option<u32>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AuthChallengeEvent {
     #[serde(rename = "nonce")]
     pub nonce: ByteString,
@@ -7849,6 +7892,8 @@ pub enum Request {
     SettingsGet(SettingsGetParams),
     #[serde(rename = "settings.set")]
     SettingsSet(SettingsSetParams),
+    #[serde(rename = "power.status")]
+    PowerStatus(PowerStatusParams),
     #[serde(rename = "pane.prompt")]
     PanePrompt(PanePromptParams),
     #[serde(rename = "agent.list")]
@@ -8309,6 +8354,7 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "SettingsSetResult",
         true,
     ),
+    ("power.status", "PowerStatusParams", "PowerStatus", false),
     ("pane.prompt", "PanePromptParams", "PanePromptResult", true),
     ("agent.list", "AgentListParams", "AgentListResult", false),
     (
@@ -9032,6 +9078,8 @@ pub enum EventName {
     PaneUpdated,
     #[serde(rename = "settings.changed")]
     SettingsChanged,
+    #[serde(rename = "power.changed")]
+    PowerChanged,
     #[serde(rename = "project.trust_changed")]
     ProjectTrustChanged,
     #[serde(rename = "pane.session_started")]
@@ -9177,6 +9225,7 @@ impl EventName {
             Self::PtydLost => "ptyd.lost",
             Self::PaneUpdated => "pane.updated",
             Self::SettingsChanged => "settings.changed",
+            Self::PowerChanged => "power.changed",
             Self::ProjectTrustChanged => "project.trust_changed",
             Self::PaneSessionStarted => "pane.session_started",
             Self::PaneTurnEnded => "pane.turn_ended",
@@ -9369,6 +9418,11 @@ pub const EVENTS: &[EventDescriptor] = &[
         name: EventName::SettingsChanged,
         params_type: "SettingsChangedEvent",
         durable: true,
+    },
+    EventDescriptor {
+        name: EventName::PowerChanged,
+        params_type: "PowerStatus",
+        durable: false,
     },
     EventDescriptor {
         name: EventName::ProjectTrustChanged,
@@ -9853,6 +9907,9 @@ pub struct SettingsChangedDraft {
 }
 impl EventParams for SettingsChangedDraft {
     const NAME: EventName = EventName::SettingsChanged;
+}
+impl EventParams for PowerStatus {
+    const NAME: EventName = EventName::PowerChanged;
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ProjectTrustChangedDraft {
@@ -10556,6 +10613,7 @@ pub mod method {
     pub const ENGINE_READINESS: &str = "engine.readiness";
     pub const SETTINGS_GET: &str = "settings.get";
     pub const SETTINGS_SET: &str = "settings.set";
+    pub const POWER_STATUS: &str = "power.status";
     pub const PANE_PROMPT: &str = "pane.prompt";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
@@ -10782,6 +10840,7 @@ pub mod event {
     pub const PTYD_LOST: &str = "ptyd.lost";
     pub const PANE_UPDATED: &str = "pane.updated";
     pub const SETTINGS_CHANGED: &str = "settings.changed";
+    pub const POWER_CHANGED: &str = "power.changed";
     pub const PROJECT_TRUST_CHANGED: &str = "project.trust_changed";
     pub const PANE_SESSION_STARTED: &str = "pane.session_started";
     pub const PANE_TURN_ENDED: &str = "pane.turn_ended";

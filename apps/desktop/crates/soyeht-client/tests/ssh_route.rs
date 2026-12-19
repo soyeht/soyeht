@@ -110,3 +110,34 @@ fn a_route_that_could_not_be_reached_is_dialled_again_by_the_timer() {
     engine.stop();
     std::fs::remove_dir_all(&ssh.directory).unwrap();
 }
+
+#[test]
+fn stopping_the_engine_ends_an_ssh_that_is_still_dialling() {
+    // An `ssh` that never answers, and says who it is.
+    let ssh = counting(
+        "dialling",
+        "echo $$ > \"$(dirname \"$0\")/pid\"; exec sleep 60",
+    );
+    let (engine, _inbox) = Engine::start_ssh(ssh.program.clone(), target(), None);
+    let pid_file = ssh.directory.join("pid");
+    wait_until("ssh was not started", || {
+        std::fs::read_to_string(&pid_file).is_ok_and(|pid| !pid.trim().is_empty())
+    });
+    let pid = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .to_owned();
+    let running = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(running());
+    engine.stop();
+    wait_until("the ssh of a stopped engine went on dialling", || {
+        !running()
+    });
+    std::fs::remove_dir_all(&ssh.directory).unwrap();
+}
