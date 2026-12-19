@@ -82,14 +82,14 @@ impl Call<'_, '_> {
                             < client_policy::MOVE_COMMIT_WAIT_MS =>
                 {
                     if !waiting {
-                        (self.report)(Report::Waiting(end));
+                        self.tell(Report::Waiting(end));
                         waiting = true;
                     }
                     self.time.pause(RETRY_PAUSE);
                 }
                 answer => {
                     if waiting {
-                        (self.report)(Report::Reached(end));
+                        self.tell(Report::Reached(end));
                     }
                     return answer;
                 }

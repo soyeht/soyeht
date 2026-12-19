@@ -14,9 +14,10 @@ use soyeht_protocol::{
     ErrorKind, MoveFinding, MovePhase, MovePushResult, MoveRefusal, MoveWorkspace,
     client_policy::{
         MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
-        MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY,
-        MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED,
-        MOVE_TRUST_NOTICE, MOVE_UNREACHABLE,
+        MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COMMITTING, MOVE_PAUSED_COPYING,
+        MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY, MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER,
+        MOVE_REFUSAL_PUSH_FAILED, MOVE_TRUST_NOTICE, MOVE_UNREACHABLE, MOVE_WAITING_SOURCE,
+        MOVE_WAITING_TARGET,
     },
 };
 
@@ -98,6 +99,15 @@ pub enum Ended {
     },
 }
 
+/// What a running move waits for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Notice {
+    /// An engine does not answer; the carrier keeps asking.
+    Silent(End),
+    /// An engine is finishing what the carrier asked of it (a source that is still committing).
+    Waiting(End),
+}
+
 /// What the sheet is doing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stage {
@@ -108,8 +118,8 @@ pub enum Stage {
         phase: Option<MovePhase>,
         /// Bytes sent of the bytes to send.
         sent: Option<(u64, u64)>,
-        /// The computer that does not answer, whose name the sheet says.
-        silent: Option<End>,
+        /// What the person is told while an engine does not answer or is finishing.
+        notice: Option<Notice>,
     },
     Ended(Ended),
 }
@@ -385,7 +395,7 @@ impl Sheet {
         self.stage = Stage::Moving {
             phase: None,
             sent: None,
-            silent: None,
+            notice: None,
         };
     }
 
@@ -485,7 +495,7 @@ impl Sheet {
         let Stage::Moving {
             phase,
             sent,
-            silent,
+            notice,
         } = &mut self.stage
         else {
             return;
@@ -494,11 +504,12 @@ impl Sheet {
             Report::Move(_) => {}
             Report::Phase(next) => {
                 *phase = Some(next);
-                *silent = None;
+                *notice = None;
             }
             Report::Sent { done, total } => *sent = Some((done, total)),
-            Report::Unreachable(end) => *silent = Some(end),
-            Report::Reached(_) => *silent = None,
+            Report::Unreachable(end) => *notice = Some(Notice::Silent(end)),
+            Report::Waiting(end) => *notice = Some(Notice::Waiting(end)),
+            Report::Reached(_) => *notice = None,
         }
     }
 
@@ -527,10 +538,33 @@ impl Sheet {
 
     /// The words that say which computer does not answer, while one does not.
     pub fn silent(&self) -> Option<String> {
-        let Stage::Moving { silent, .. } = &self.stage else {
+        let Stage::Moving {
+            notice: Some(Notice::Silent(_)),
+            ..
+        } = &self.stage
+        else {
             return None;
         };
-        silent.map(|_| words::fill(MOVE_UNREACHABLE, &[("machine", self.names_of_chosen())]))
+        Some(words::fill(
+            MOVE_UNREACHABLE,
+            &[("machine", self.names_of_chosen())],
+        ))
+    }
+
+    /// The words that say what the carrier waits for while an engine finishes: this computer, which
+    /// is the source, or the computer the session goes to.
+    pub fn waiting(&self) -> Option<String> {
+        let Stage::Moving {
+            notice: Some(Notice::Waiting(end)),
+            ..
+        } = &self.stage
+        else {
+            return None;
+        };
+        Some(match end {
+            End::Source => MOVE_WAITING_SOURCE.to_owned(),
+            End::Target => words::fill(MOVE_WAITING_TARGET, &[("machine", self.names_of_chosen())]),
+        })
     }
 
     fn names_of_chosen(&self) -> &str {
@@ -605,6 +639,7 @@ fn paused(pause: &Pause, names: Names<'_>, move_id: Option<String>) -> Ended {
         Pause::CannotFinish => (MOVE_PAUSED_CANNOT_FINISH, vec![Action::CancelMove]),
         Pause::TooSoon => (MOVE_REFUSAL_LEASE_RUNNING, vec![Action::Force]),
         Pause::Cancelling => (MOVE_PAUSED_CANCELLING, vec![Action::CancelMove]),
+        Pause::Committing => (MOVE_PAUSED_COMMITTING, vec![Action::CancelMove]),
     };
     Ended::Paused {
         move_id,

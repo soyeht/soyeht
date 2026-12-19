@@ -36,6 +36,13 @@ pub struct Computers {
 }
 
 impl Computers {
+    /// What the warnings and the banner of a move call this computer.
+    pub fn this_name(&self) -> &str {
+        self.this
+            .as_ref()
+            .map_or("this computer", |this| this.peer.name.as_str())
+    }
+
     /// The others a session can move to: this computer must offer `session-move` too.
     pub fn targets(&self) -> Vec<&Computer> {
         match &self.this {
@@ -159,7 +166,7 @@ impl Held {
         deliver: impl Fn(Update) + Send + Sync + 'static,
     ) -> Option<Self> {
         let open = state
-            .unfinished_moves(&[])
+            .unfinished_moves(computers.this_name(), &[])
             .into_iter()
             .find(|open| open.move_id == move_id)?;
         let index = computers.holds_other_end(&open)?;

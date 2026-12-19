@@ -191,6 +191,36 @@ fn the_progress_says_the_phase_and_the_bytes_and_who_does_not_answer() {
 }
 
 #[test]
+fn a_commit_the_carrier_waits_for_is_told_and_a_pause_says_this_computer_still_commits() {
+    let mut sheet = sheet();
+    ready(&mut sheet, 0, false);
+    sheet.begin();
+    let say = |sheet: &mut Sheet, report| sheet.apply(Update::Report { index: 0, report });
+    say(&mut sheet, Report::Waiting(End::Source));
+    assert_eq!(
+        sheet.waiting().as_deref(),
+        Some("Waiting for this computer to finish the move.")
+    );
+    assert_eq!(sheet.silent(), None);
+    say(&mut sheet, Report::Waiting(End::Target));
+    assert_eq!(
+        sheet.waiting().as_deref(),
+        Some("Waiting for Linux box to finish.")
+    );
+    say(&mut sheet, Report::Reached(End::Target));
+    assert_eq!(sheet.waiting(), None);
+    sheet.apply(Update::Ended {
+        index: 0,
+        outcome: Outcome::Paused(Pause::Committing),
+    });
+    let Stage::Ended(Ended::Paused { lines, actions, .. }) = &sheet.stage else {
+        panic!("{:?}", sheet.stage);
+    };
+    assert!(lines[0].starts_with("This computer is still finishing the move to Linux box"));
+    assert_eq!(actions, &[Action::CancelMove]);
+}
+
+#[test]
 fn a_report_about_another_computer_is_not_this_moves() {
     let mut sheet = sheet();
     ready(&mut sheet, 0, false);
