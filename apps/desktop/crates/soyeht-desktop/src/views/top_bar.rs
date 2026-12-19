@@ -4,6 +4,7 @@
 
 use super::{
     harness_menu::{Pick, Picker},
+    machines::status_dot,
     menus,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
@@ -21,9 +22,9 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
-    point, prelude::FluentBuilder, px, rgb,
+    Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
+    Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
 use soyeht_client::{Connection, avatar_settings::initial};
 use soyeht_protocol::client_policy::PaneShortcut;
@@ -51,6 +52,7 @@ impl Workbench {
         } else {
             window_controls::visible(window)
         };
+        let machines = super::machines::machines_button(palette, self, cx);
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
         let connected = self.state.connection == Connection::Connected;
@@ -64,6 +66,7 @@ impl Workbench {
             .pl(px(leading))
             .pr(px(space::X12))
             .child(self.rail_toggle(palette, cx))
+            .children(machines)
             .child(strip.element)
             .child(window_controls::drag_area(
                 spacer().min_w(px(MINIMUM_DRAG)),
@@ -416,6 +419,7 @@ impl Workbench {
         with_list(
             palette,
             open,
+            Anchor::TopRight,
             (
                 layout::WORKSPACE_OVERFLOW_BUTTON_WIDTH,
                 layout::WORKSPACE_OVERFLOW_POPOVER_MAXIMUM_HEIGHT,
@@ -464,6 +468,7 @@ impl Workbench {
         with_list(
             palette,
             open,
+            Anchor::TopRight,
             (
                 layout::TOP_BAR_CONTROL_HEIGHT,
                 desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
@@ -571,16 +576,25 @@ impl Workbench {
 }
 
 /// A button of the top bar and, while `open`, the list of `rows` under its right edge, as tall as
-/// `max_height` at most. `width` is the button's width, which puts the list's corner under it.
-fn with_list(
+/// `max_height` at most. `width` is the button's width, which puts a right-anchored list's corner
+/// under it.
+pub(super) fn with_list(
     palette: &'static Palette,
     open: bool,
+    anchor: Anchor,
     size: (f32, f32),
     rows: Vec<AnyElement>,
     cx: &mut Context<Workbench>,
     button: impl IntoElement,
 ) -> AnyElement {
-    with_body(palette, open.then(|| menus::list(rows)), size, cx, button)
+    with_body(
+        palette,
+        open.then(|| menus::list(rows)),
+        anchor,
+        size,
+        cx,
+        button,
+    )
 }
 
 /// The strip of tabs and the workspaces whose tabs are not wholly in view.
@@ -706,12 +720,7 @@ fn reconnecting_note(palette: &Palette) -> AnyElement {
     row()
         .flex_none()
         .gap(px(space::X6))
-        .child(
-            div()
-                .size(px(desktop::STATUS_DOT))
-                .rounded_full()
-                .bg(rgb(palette.warning())),
-        )
+        .child(status_dot(palette))
         .child(
             div()
                 .mono()

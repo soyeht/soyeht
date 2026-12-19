@@ -33,6 +33,7 @@ pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
 mod avatar_voice_sections;
+mod machines;
 pub(crate) mod menus;
 mod option_row;
 pub(crate) mod overlay;
