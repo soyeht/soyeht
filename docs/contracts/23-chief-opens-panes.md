@@ -50,7 +50,9 @@ recorded and recovered like theirs.
 - The new agent pane is a worker with no standing of its own: it holds the methods of an agent (contract
   03) and the chief's other tools stay the chief's.
 - The chief reads the catalogue to choose a harness: `harness.list` is open to it, read only, with the
-  rest of the methods of its role (contract 08, section 2.4). It carries no path or credential.
+  rest of the methods of its role (contract 08, section 2.4). It carries no path or credential. `rescan: true`,
+  which reads the computer's environment again, is the person's: a chief that sends it is refused with
+  `forbidden_role` and reads the answer the engine already holds.
 
 ## 4. What bounds it
 
@@ -62,22 +64,28 @@ recorded and recovered like theirs.
    says it is signed in) is refused with `harness_unavailable`, before anything is counted or made.
    Setting a harness up and signing in is the person's: the chief cannot, and the call starts no
    download (item 3). Closing a pane, and a pane the ceiling of item 2 stops, leave the harness `ready`.
-2. **A mode never above the chief's own.** An agent pane's `permissionMode` follows the rule a task's
-   executor already has (contract 03, R24: `task.dispatch` and `task.create` with `dispatch`): it ranks at most the chief's mode,
-   a request with no mode and no default of the harness takes the chief's own when the harness is the
-   same, and a mode that approves everything is the person's to give. The pane keeps that ceiling for
-   the sessions it opens later. The refusal is `forbidden_role`. As there, a mode is ranked by what a
-   running agent of its harness announces, and that is where this differs from a task: where the chief's
-   harness or another that the engine knows has announced its modes, a mode above the ceiling, or a
-   harness with no mode within it, is refused at the request; where no agent of the harness is known (a
-   harness that is set up and runs nowhere), its modes cannot be ranked before a session opens, so the request
-   is not refused for that, and a request that names no mode on another harness is not either. The pane
-   is started with the chief's ceiling and held to it when its session opens (contract 03, R24, "When it is
-   checked"): it is asked for the most permissive mode of its harness that stays within the ceiling and
-   says so in its transcript, and when the harness has none the pane stops, says why and is dead. A
-   mode above the chief's never runs, either way. A rank groups modes that differ, so a chief in a
-   standard mode opens another harness in no mode at all, since a mode of the same rank is allowed
-   only as the very same mode of the very same harness: a person gives the chief a higher mode, or opens the pane. A terminal pane takes no `harness`: `pane.create` of that mode runs the person's own CLI in
+2. **A mode never above the chief's own.** An agent pane's `permissionMode` ranks at most the chief's
+   mode, as a task's executor does (contract 03, R24), with one difference that is a decision of
+   this contract: on another harness a mode at the chief's own rank counts as within it. A rank
+   groups modes that differ on one harness (`default` and `acceptEdits` of the chief's harness are both
+   `standard`), so on the chief's own harness an equal rank is still only the very same mode; on
+   another harness no mode of the chief's is being compared, and the same rank is the same level of
+   trust. A chief in its harness default therefore opens another harness in its standard modes, and in
+   any mode below them (a plan or read-only mode). Whatever the rank, a mode that approves everything
+   (full access) is the person's to give, and a mode with no announced kind stays as R24 says: only a
+   chief in full access can start one. A request with no mode and no default of the harness takes the
+   chief's own mode when the harness is the same, and the harness's own default otherwise. The pane
+   keeps that ceiling for the sessions it opens later. The refusal is `forbidden_role`, and says which
+   modes the chief may give. A mode is ranked by what a running agent of its harness announces (a
+   pane the person closed still counts), and that is where this differs from a task: where the
+   chief's harness or another that the engine knows has announced its modes, a mode above the ceiling,
+   or a harness with no mode within it, is refused at the request, before anything is counted; where no
+   agent of the harness is known (a harness that is set up and has no pane left), its modes cannot be
+   ranked before a session opens, so the request is not refused for that, and counts. The pane is
+   started with the chief's ceiling and held to it when its session opens (contract 03, R24, "When it
+   is checked"): it is asked for the most permissive mode of its harness that stays within the ceiling
+   and says so in its transcript, and when the harness has none the pane stops, says why and is dead.
+   A mode above the chief's never runs, either way. A terminal pane takes no `harness`: `pane.create` of that mode runs the person's own CLI in
    the mode its configuration gives, which no ceiling here bounds, so the request is refused with `forbidden_role` before anything is counted or made. A chief that wants a harness opens an agent pane.
 3. **No acknowledgement.** An agent that downloads an unchecked package starts only after a person
    acknowledged that exact package (ADR 0143). The request has no `acknowledgedPackage`.

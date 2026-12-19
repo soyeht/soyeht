@@ -1,7 +1,9 @@
 use super::{package_runner, registry, responses, state::Phase};
 use crate::{
     core::Core,
+    dispatch::Outcome,
     errors::{self, Result},
+    model,
     ports::StorePort,
     streak::KeyedStreaks,
 };
@@ -9,8 +11,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_platform::log::{self, Failure as _, Line};
 use soyeht_protocol::{
-    HarnessEnvironmentIssue, HarnessInfo, HarnessSetupReason, HarnessSetupState, HarnessSource,
-    ModelInfo, ModelListSource, ModelRefusal, limits, method,
+    HarnessEnvironmentIssue, HarnessInfo, HarnessListParams, HarnessSetupReason, HarnessSetupState,
+    HarnessSource, ModelInfo, ModelListSource, ModelRefusal, Role, limits, method,
 };
 use soyeht_store::agents::AgentModelRefusal;
 use soyeht_store::agents::HarnessReadiness;
@@ -438,6 +440,44 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
 }
 
 impl Core {
+    /// A `harness.list` or `model.list` request, answered from the catalogue off the Core lock. It
+    /// has no idempotency key, so there is no stored result to look up before it is refused.
+    pub(crate) fn catalog_request(
+        &self,
+        connection: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Outcome> {
+        if method == method::HARNESS_LIST {
+            self.refuse_chief_rescan(connection, &params)?;
+        }
+        Ok(Outcome::Catalog {
+            method: method.to_owned(),
+            params,
+        })
+    }
+
+    /// Refuses a `harness.list` that asks for a rescan when a chief asks: a rescan reads the
+    /// computer's environment again, which is the person's to ask; the chief reads the answer
+    /// the engine already holds.
+    pub(crate) fn refuse_chief_rescan(&self, connection: &str, params: &Value) -> Result<()> {
+        let chief = self
+            .clients
+            .get(connection)
+            .and_then(|client| client.actor.as_ref())
+            .is_some_and(|actor| actor.role == Role::Chief);
+        if !chief {
+            return Ok(());
+        }
+        let list: HarnessListParams = model::typed_params(params)?;
+        if list.rescan == Some(true) {
+            return Err(errors::forbidden_role(
+                "A chief does not rescan the computer; harness.list answers from the last scan",
+            ));
+        }
+        Ok(())
+    }
+
     /// Refuses a harness an agent pane should not be started on for lack of setup: one the
     /// catalogue does not list, whose program is not found, or whose setup is not `ready`
     /// (`setupState` of `harness.list`: it asks to sign in, its last start failed, or no session of it

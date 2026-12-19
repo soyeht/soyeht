@@ -81,7 +81,10 @@ impl Settings {
                     modes = args
                         .next()
                         .filter(|value| {
-                            matches!(value.as_str(), "config" | "restricted" | "legacy" | "none")
+                            matches!(
+                                value.as_str(),
+                                "config" | "restricted" | "ranked" | "legacy" | "none"
+                            )
                         })
                         .ok_or_else(|| Error::UnknownOption(arg.clone()))?;
                 }
@@ -151,15 +154,25 @@ impl Settings {
         })
     }
     pub fn announces_mode_option(&self) -> bool {
-        matches!(self.modes.as_str(), "config" | "restricted")
+        matches!(self.modes.as_str(), "config" | "restricted" | "ranked")
     }
     /// Whether this agent offers `mode`; it never agrees to enter `locked`.
     pub fn offers_mode(&self, mode: &str) -> bool {
         self.modes != "none" && (self.modes != "restricted" || mode != "allow_all")
     }
+    /// The modes this agent announces: `ranked` also announces a `plan` mode, as an adapter
+    /// whose lowest mode reads and never writes does.
+    pub fn announced_modes(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+        let mut modes = MODES.to_vec();
+        if self.modes == "ranked" {
+            modes.insert(0, ("read_only", "Read only", "plan"));
+        }
+        modes
+    }
     pub fn accepts_mode(&self, mode: &str) -> bool {
         self.offers_mode(mode)
-            && MODES
+            && self
+                .announced_modes()
                 .iter()
                 .any(|(value, _, _)| *value == mode && mode != "locked")
     }
@@ -227,7 +240,8 @@ impl Session {
             json!({"id":"fast","name":"Fast","type":"boolean","currentValue":self.values["fast"]}),
         ];
         if settings.announces_mode_option() {
-            let modes: Vec<_> = MODES
+            let modes: Vec<_> = settings
+                .announced_modes()
                 .iter()
                 .filter(|(value, _, _)| settings.offers_mode(value))
                 .map(|(value, name, kind)| json!({"value":value,"name":name,"_meta":{"kind":kind}}))
@@ -240,7 +254,8 @@ impl Session {
     pub fn response(&self, settings: &Settings) -> Value {
         let mut response = json!({"sessionId":self.id,"configOptions":self.options(settings)});
         if settings.modes == "legacy" {
-            let modes: Vec<_> = MODES
+            let modes: Vec<_> = settings
+                .announced_modes()
                 .iter()
                 .map(|(id, name, kind)| json!({"id":id,"name":name,"_meta":{"kind":kind}}))
                 .collect();
