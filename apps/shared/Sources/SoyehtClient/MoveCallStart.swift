@@ -266,6 +266,11 @@ extension MoveCall {
 
   /// Reads the move as the two engines say it (what the carrier holds of it, and each end's status)
   /// and goes on with it, or ends with the reason it could not be read.
+  ///
+  /// Reading changes nothing, so when the person cancels the call that waits for an answer, the
+  /// move is where it was and still waits for them: the pause is the answer, never `cancelled`
+  /// (section 10.5). The source is read first, and a move it holds only prepared is paused at its
+  /// copy; any other (committed, or not read at all) is paused at the target that does not answer.
   private func open(
     _ moveId: String, _ choice: MoveChoice,
     then next: (MoveRun, MoveInfo?, MoveInfo?) async -> MoveOutcome
@@ -274,11 +279,21 @@ extension MoveCall {
     for end in [MoveEnd.source, .target] {
       switch await status(end, moveId, .patient) {
       case .success(let info): infos.append(info)
+      case .failure(.person): return .paused(pauseWhileReading(infos.first ?? nil))
       case .failure(let halt): return endedBy(end, halt, .cancelled)
       }
     }
     return await next(
       MoveRun(moveId: moveId, nonce: time.newId(), choice: choice), infos[0], infos[1])
+  }
+
+  /// The pause a move waits at when the person cancels the reading of it: at its copy while the
+  /// source holds it before the commit, otherwise at the engine that does not answer.
+  private func pauseWhileReading(_ source: MoveInfo?) -> MovePause {
+    switch source?.state {
+    case .preparing, .prepared: .copying
+    default: .nowhere
+    }
   }
 }
 
