@@ -83,6 +83,7 @@ fn checked() -> Checked {
             refusals: Vec::new(),
             workspaces: vec![workspace],
             other_origins: Vec::new(),
+            move_back: None,
         },
     }
 }
