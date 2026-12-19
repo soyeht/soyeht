@@ -845,9 +845,12 @@ and can finish it from the engines' states alone.
 - **Tokens.** The sheet's size, the chip and the card use the tokens of `contracts/design-tokens.json`
   (a sheet both clients draw is a token of a shared section); the interior of the pane is flat.
 - **Left for later.** The Windows and Linux app does not yet have the command palette's
-  "Move to..." entry, nor the action beside "Add another computer" (contract 22), and "Bring it back"
-  and "Open there" on the record are drawn dimmed with their reason until the window holds the other
-  computers' panes (contract 22, slice F4), which is also when the window can offer a move at all.
+  "Move to..." entry, nor the action beside "Add another computer" (contract 22), and "Open there" on
+  the record is drawn dimmed with its reason until the window holds the other computers' panes
+  (contract 22, slice F4), which is also when the window can offer a move at all. "Bring it back"
+  works as soon as the window reaches the computer the session went to: it opens the sheet on the
+  record and cancels the move (section 8.3), and a pause over it can be closed, because the record
+  is where the person finds the move again.
 
 ### 10.3 The phone
 

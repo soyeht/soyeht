@@ -29,11 +29,16 @@ fn with_held(
 
 /// What a press on the sheet does to the window.
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
-    let finds_again = window
-        .moving
-        .as_ref()
-        .and_then(Held::move_id)
-        .is_some_and(|id| soyeht_client::r#move::finds_again(&window.state, &window.computers, id));
+    let finds_again = window.moving.as_ref().is_some_and(|held| {
+        held.move_id().is_some_and(|id| {
+            soyeht_client::r#move::finds_again(
+                &window.state,
+                &window.computers,
+                &held.sheet.pane_id,
+                id,
+            )
+        })
+    });
     with_held(window, cx, |held| held.press(act, finds_again));
 }
 
@@ -74,6 +79,14 @@ pub(crate) fn decide_unfinished(
 ) {
     begin_held(window, cx, |state, computers, deliver| {
         Held::over_unfinished(state, computers, (move_id, decision), deliver)
+    });
+}
+
+/// "Bring it back" on the record of a pane: the sheet opens on the move, over the computer the
+/// session went to, and cancels it. With a move already open, that move's sheet is shown instead.
+pub(crate) fn bring_back(window: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
+    begin_held(window, cx, |state, computers, deliver| {
+        Held::bringing_back(state, computers, pane_id, deliver)
     });
 }
 
