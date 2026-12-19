@@ -14902,7 +14902,7 @@
     },
     "PaneMove": {
       "type": "object",
-      "description": "The move a pane is part of while it is open or finished: how a client that was not there draws the fenced pane, the record and the arrival.",
+      "description": "The move a pane is part of while it is open: how a client that was not there draws the fenced pane, the record and the arrival that has not started. The engine clears it when the move ends, and the pane that started an arrival is an ordinary pane.",
       "properties": {
         "moveId": {
           "$ref": "#/$defs/Id"

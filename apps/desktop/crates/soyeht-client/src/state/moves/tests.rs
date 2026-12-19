@@ -127,16 +127,23 @@ fn the_chip_says_the_engines_phase_and_else_the_panes_phrase() {
 
 #[test]
 fn an_arrival_says_where_from_how_it_continued_and_what_the_target_warned_of() {
-    let mut state = state_with(
-        json!({"moveId": "m4", "state": "started", "peer": peer()}),
-        json!([]),
+    // The engine clears `Pane.move` when the agent starts: the pane carries no move, and the
+    // events the window saw are what the arrival is made of.
+    let mut state = state_with(json!(null), json!([]));
+    let arrived = json!({
+        "moveId": "m4", "side": "target", "state": "arrived", "paneId": "p", "peer": peer(),
+        "warnings": [{"kind": "model_not_offered"}],
+    });
+    updated(&mut state, arrived);
+    assert!(
+        state.move_arrival("p", "Mac Studio").is_none(),
+        "an arrival that has not started is not one yet"
     );
     updated(
         &mut state,
         json!({
             "moveId": "m4", "side": "target", "state": "started", "paneId": "p", "peer": peer(),
             "continuation": "package",
-            "warnings": [{"kind": "model_not_offered"}],
         }),
     );
     let arrival = state.move_arrival("p", "Mac Studio").unwrap();
@@ -156,6 +163,7 @@ fn an_arrival_says_where_from_how_it_continued_and_what_the_target_warned_of() {
         state.unfinished_moves(&[]).is_empty(),
         "a started arrival is final"
     );
+    assert!(state.move_arrival("other", "Mac Studio").is_none());
 }
 
 #[test]
