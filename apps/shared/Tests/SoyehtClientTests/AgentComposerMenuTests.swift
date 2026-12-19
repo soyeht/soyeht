@@ -127,7 +127,7 @@
     guard #available(macOS 15, *) else { return }
     let modes = try #require(MenuFixture.controls(MenuFixture.claude).permission)
     let menu = appKitMenu(PermissionModeChoices(modes: modes, selection: .constant(nil)))
-    #expect(menu.items.contains { $0.title == "Harness default" })
+    #expect(menu.items.contains { $0.title == "Agent default" })
     #expect(menu.items.allSatisfy { $0.subtitle == nil })
   }
 

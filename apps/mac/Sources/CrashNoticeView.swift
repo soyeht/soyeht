@@ -12,27 +12,27 @@ struct CrashNoticeView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
       Text(ClientPolicy.crashNoticeTitle)
-        .font(MacTheme.chrome(MacTheme.TypeScale.subheading, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
       Text(ClientPolicy.crashNoticeSummary)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
       DiagnosticsMessage(identifier: "crash-notice")
       HStack(spacing: MacTheme.Space.x10) {
         Spacer()
         Button(ClientPolicy.crashNoticeDismiss) { Task { await notice.dismiss() } }
-          .buttonStyle(.paneSecondary)
+          .buttonStyle(.floatingSecondary)
           .accessibilityIdentifier("crash-notice-dismiss")
         Button(ClientPolicy.crashNoticeCopy) {
           Task { await notice.copyReport(using: diagnostics) }
         }
-        .buttonStyle(.panePrimary)
+        .buttonStyle(.floatingPrimary)
         .disabled(diagnostics.phase == .working)
         .accessibilityIdentifier("crash-notice-copy")
       }
     }
     .padding(MacTheme.Space.x18)
     .frame(width: 380)
-    .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+    .floatingSurface(.menu)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("crash-notice")
   }

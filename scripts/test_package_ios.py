@@ -301,6 +301,16 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(profiles[package_ios.APP_ID], "Other profile")
         self.assertNotEqual(profiles[package_ios.WATCH_APP_ID], "Other profile")
 
+    def test_the_embedded_watch_app_keeps_one_file_name_whatever_the_product_is_called(self):
+        """The packager renames the app (`SOYEHT_PRODUCT_NAME`), and Xcode copies the watch app into the
+        phone app by the file name of its product reference, which is not renamed with it: a watch
+        product named by that setting made the archive fail ("Soyeht Dev.app couldn't be opened")."""
+        project = (package_ios.XCODE_PROJECT / "project.pbxproj").read_text()
+        self.assertIn('"path" = "SoyehtWatch.app";', project)
+        self.assertEqual(project.count('"PRODUCT_NAME" = "SoyehtWatch";'), 2)  # Debug and Release
+        info = plistlib.loads((package_ios.ROOT / "apps/ios/WatchInfo.plist").read_bytes())
+        self.assertEqual(info["CFBundleName"], "$(SOYEHT_PRODUCT_NAME)")  # what a person reads is still the app's name
+
     def test_the_watch_app_has_its_own_identifier_and_profile(self):
         self.assertEqual(package_ios.WATCH_APP_ID, package_ios.APP_ID + ".watchkitapp")
         signing = package_ios.resolve_signing({**FULL, package_ios.WATCH_PROFILE_VARIABLE: "Watch profile"})

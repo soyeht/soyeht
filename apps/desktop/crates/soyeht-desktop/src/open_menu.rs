@@ -12,6 +12,8 @@ pub enum Menu {
     NewPane,
     /// The machine button of the top bar: the machines and their workspaces.
     Machines,
+    /// The tray in the top bar: the needs-you picker (contract 24).
+    Inbox,
     /// "+N" in the top bar: the workspaces that did not fit.
     Overflow,
     /// The harness chip of an agent pane's composer.

@@ -19,24 +19,24 @@
       "duplicated_lines": 0
     },
     "desktop_views": {
-      "clones": 97,
-      "duplicated_lines": 444
+      "clones": 98,
+      "duplicated_lines": 447
     },
     "dictation": {
       "clones": 0,
       "duplicated_lines": 0
     },
     "engine": {
-      "clones": 262,
-      "duplicated_lines": 1966
+      "clones": 261,
+      "duplicated_lines": 1959
     },
     "ios": {
       "clones": 4,
       "duplicated_lines": 31
     },
     "mac": {
-      "clones": 22,
-      "duplicated_lines": 143
+      "clones": 20,
+      "duplicated_lines": 133
     },
     "python": {
       "clones": 14,
@@ -47,8 +47,8 @@
       "duplicated_lines": 437
     },
     "swift_all": {
-      "clones": 92,
-      "duplicated_lines": 647
+      "clones": 89,
+      "duplicated_lines": 631
     }
   },
   "engine_production_panics": 0,
@@ -73,9 +73,6 @@
       "corner_radius": 5,
       "padding": 7
     },
-    "apps/mac/Sources/AgentHarnessPicker.swift": {
-      "padding": 1
-    },
     "apps/mac/Sources/EditorHistoryViews.swift": {
       "corner_radius": 1,
       "system_font_size": 1
@@ -88,7 +85,6 @@
       "system_font_size": 1
     },
     "apps/mac/Sources/PaneAutomationControls.swift": {
-      "padding": 3,
       "system_font_size": 4
     },
     "apps/mac/Sources/UsageViews.swift": {

@@ -1,5 +1,5 @@
 {
-  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), and the words of each refusal (section 7). The steps of the carrier and its failures (sections 8.3 and 10.1) are added with the carriers.",
+  "description": "The rules of moving a live agent session that every implementation passes (contract 26): the repository key of an origin (section 2), the names that look like secrets and stay behind (section 5.4, `x-moveSecretNames`), and the words of each refusal (section 7). The steps of the carrier and its failures (sections 8.3 and 10.1) are `carrier`, which the Rust carrier passes (slice M7) and the Swift carrier will.",
   "repoKeys": [
     {
       "name": "https with a .git suffix",
@@ -419,5 +419,1891 @@
       },
       "text": "It is too soon to release this session by force: Linux box may still be starting it. Try again in a few minutes."
     }
-  ]
+  ],
+  "carrier": {
+    "description": "The order of the carrier's calls and what it does at each failure (contract 26, sections 8.3 and 10.1). A case is run on two scripted engines. `actions` are what the person and the application do, in order: `check` (the sheet's check), `run` (Move), `finish` (Finish, or Try again), `cancel` (Cancel the move, or Bring it back), `force` (force the release) and `wait:<ms>` (time passes); `outcomes` is what each one ends in. `calls` is every request the carrier sent, as `<end> <method>`, in order; the copy of the parts is the one entry `parts`, which `parts` then describes for each part (`get` and `put` in the order they happened, `!` after a call that failed). `start` seeds the engines with a move already begun (a `held` part is one the target holds); without it they hold nothing. `capabilities`, `source` and `target` change what an engine does (`refuse`, `releaseAtPrepare`, `stayPreparing`, `changedAtCommit`, `releasedBeforeGuard`, `cancelOnMaterialize`, `dropArtifact` {artifact: times}, `continuation`, `reason`, `lostEvents`: states whose event is not sent, `statusCommitSeq`: a `commitSeq` that its status gives and its event did not); `faults` fail a call (`refuse` with a `reason`, `disconnect` before the engine acts, `lose-answer` after it, `gone` for `not_found`, `fail` for an error that says nothing, `corrupt` for a part read), `times` times, after letting `after` calls of that name through; `person` cancels after the n-th call. `states` are the engines' own states at the end. In every case the target never starts before the source has committed. An engine keeps the answer to each `idempotencyKey` and, as contract 08 R09 says, answers the same key and request with the first answer and a key with another request with `idempotency_conflict`, so a case fails when the carrier reuses a key for a request that is not the same.",
+    "scenario": {
+      "moveId": "move-1",
+      "paneId": "pane-source",
+      "workspaceId": "workspace-target",
+      "commitSeq": "7",
+      "leaseMs": 300000,
+      "artifacts": {
+        "git": 3,
+        "transcript": 1
+      },
+      "arrival": {
+        "paneId": "pane-target",
+        "branch": "feat/x"
+      }
+    },
+    "cases": [
+      {
+        "name": "a clean move",
+        "section": "10.1",
+        "actions": [
+          "check",
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "checked"
+          },
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.check",
+          "target move.target.check",
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "an engine without the move cannot be a target",
+        "section": "7.1",
+        "capabilities": {
+          "target": false
+        },
+        "actions": [
+          "check"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "target",
+            "reasons": [
+              "engine_too_old"
+            ]
+          }
+        ],
+        "calls": []
+      },
+      {
+        "name": "the source refuses at the check, and nothing else is asked",
+        "section": "7.2",
+        "source": {
+          "refuse": "too_large"
+        },
+        "actions": [
+          "check"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "source",
+            "reasons": [
+              "too_large"
+            ]
+          }
+        ],
+        "calls": [
+          "source move.check"
+        ]
+      },
+      {
+        "name": "the target refuses at the check, and nothing is fenced",
+        "section": "7.1",
+        "target": {
+          "refuse": "repository_not_found"
+        },
+        "actions": [
+          "check"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "target",
+            "reasons": [
+              "repository_not_found"
+            ]
+          }
+        ],
+        "calls": [
+          "source move.check",
+          "target move.target.check"
+        ]
+      },
+      {
+        "name": "the source releases itself when the work is over a limit",
+        "section": "8.4",
+        "source": {
+          "releaseAtPrepare": "too_large"
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "source",
+            "reasons": [
+              "too_large"
+            ]
+          }
+        ],
+        "calls": [
+          "source move.prepare"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "the person cancels while the source is still packing: the source is released",
+        "section": "8.3",
+        "source": {
+          "stayPreparing": true
+        },
+        "person": {
+          "cancelAfter": {
+            "call": "source move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "source move.status",
+          "source move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "the target refuses the manifest, so only the source is released",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.receive",
+            "do": "refuse",
+            "times": 1,
+            "reason": "no_space"
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "target",
+            "reasons": [
+              "no_space"
+            ]
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "a part that fails is read and sent again",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.part.put git 1",
+            "do": "disconnect",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "check",
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "checked"
+          },
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.check",
+          "target move.target.check",
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put!",
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        }
+      },
+      {
+        "name": "a part that is not the part the manifest lists is read again",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "source move.part.get transcript 0",
+            "do": "corrupt",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "check",
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "checked"
+          },
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.check",
+          "target move.target.check",
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get!",
+            "get",
+            "put"
+          ]
+        }
+      },
+      {
+        "name": "a part that keeps failing asks the person, and both engines keep what they hold",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.part.put git 1",
+            "do": "disconnect",
+            "times": 4
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "copying"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts"
+        ],
+        "parts": {
+          "git 1": [
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!"
+          ]
+        },
+        "states": {
+          "source": "prepared",
+          "target": "receiving"
+        },
+        "onlyTheseParts": true
+      },
+      {
+        "name": "Try again takes the move up where it stopped",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.part.put git 1",
+            "do": "disconnect",
+            "times": 4
+          }
+        ],
+        "actions": [
+          "run",
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "copying"
+          },
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "source move.status",
+          "target move.status",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        }
+      },
+      {
+        "name": "an artifact the target found wrong is sent again once",
+        "section": "8.3",
+        "target": {
+          "dropArtifact": {
+            "git": 1
+          }
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put",
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put",
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put",
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        }
+      },
+      {
+        "name": "an artifact that is wrong twice cancels both engines",
+        "section": "8.3",
+        "target": {
+          "dropArtifact": {
+            "git": 2
+          }
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "artifact_hash",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put",
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put",
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put",
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "the target refuses to set the arrival up",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.materialize",
+            "do": "refuse",
+            "times": 1,
+            "reason": "base_missing"
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "target",
+            "reasons": [
+              "base_missing"
+            ]
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "the target cancels itself while it sets the arrival up",
+        "section": "8.3",
+        "target": {
+          "cancelOnMaterialize": "unsafe_path"
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "refused",
+            "side": "target",
+            "reasons": [
+              "unsafe_path"
+            ]
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "the folder changed since the capture: both are cancelled and the person may try again",
+        "section": "8.3",
+        "source": {
+          "changedAtCommit": true
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "changed_since_prepare",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "the source does not answer the commit, and the carrier keeps asking",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "source move.commit",
+            "do": "disconnect",
+            "times": 2
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.commit",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "the person cancels while the source does not answer the commit",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "source move.commit",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "source move.commit",
+            "count": 2
+          }
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.commit",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "the source is not committed when the carrier is about to start, so the target never starts",
+        "section": "10.1",
+        "source": {
+          "releasedBeforeGuard": true
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "not_committed",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "the target does not answer the start, and the carrier keeps asking",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.start",
+            "do": "disconnect",
+            "times": 2
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start",
+          "target move.status",
+          "target move.start",
+          "target move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "the target started and the answer was lost: its status is read and taken as done",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.start",
+            "do": "lose-answer",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start",
+          "target move.status"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "the person brings the session back when the target does not answer the start",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.start",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "target move.start",
+            "count": 2
+          }
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start",
+          "target move.status",
+          "target move.start",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "the harness cannot resume its own session, so the move continues from the package",
+        "section": "6.2",
+        "target": {
+          "continuation": "package",
+          "reason": "native_refused"
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "package",
+            "reason": "native_refused"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        }
+      },
+      {
+        "name": "an event that was lost is read from the status",
+        "section": "8.2",
+        "source": {
+          "lostEvents": [
+            "committed"
+          ]
+        },
+        "target": {
+          "lostEvents": [
+            "arrived",
+            "started"
+          ]
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "target move.status",
+          "source move.commit",
+          "source move.status",
+          "source move.status",
+          "target move.start",
+          "target move.status"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        }
+      },
+      {
+        "name": "a move taken up in the middle of the copy sends only what is lacking",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "receiving",
+          "held": [
+            "git 0",
+            "git 2"
+          ]
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        }
+      },
+      {
+        "name": "a move taken up when the arrival is made commits next",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ]
+      },
+      {
+        "name": "a move taken up after the commit starts the target",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "source move.status",
+          "target move.start"
+        ]
+      },
+      {
+        "name": "a move whose target already started is done",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "started"
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status"
+        ]
+      },
+      {
+        "name": "a move whose target is gone after the commit waits for the person",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "cancelled"
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status"
+        ]
+      },
+      {
+        "name": "a move whose source was released cancels the arrival",
+        "section": "8.3",
+        "start": {
+          "source": "released",
+          "target": "arrived"
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel"
+        ],
+        "states": {
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "a move taken up without its manifest can only be cancelled",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "manifestSeen": false
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cannot_finish"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status"
+        ]
+      },
+      {
+        "name": "the person cancels a move before the commit: the target first, then the source",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back after the commit asks the target first and releases the source on its answer",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back when the target started leaves the session there",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "started"
+        },
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "target move.status"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "a forced release waits for the carrier's delay and then for the source's lease",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.start",
+            "do": "disconnect",
+            "times": 99
+          },
+          {
+            "on": "target move.cancel",
+            "do": "disconnect",
+            "times": 99
+          },
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "after": 3,
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "target move.start",
+            "count": 2
+          }
+        },
+        "actions": [
+          "finish",
+          "force",
+          "wait:130000",
+          "force",
+          "wait:200000",
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          },
+          {
+            "kind": "paused",
+            "at": "too_soon"
+          },
+          {
+            "kind": "waited"
+          },
+          {
+            "kind": "paused",
+            "at": "too_soon"
+          },
+          {
+            "kind": "waited"
+          },
+          {
+            "kind": "stopped",
+            "cause": "forced",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "source move.status",
+          "target move.start",
+          "target move.status",
+          "target move.start",
+          "target move.status",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.status",
+          "target move.status",
+          "source move.cancel",
+          "target move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "a forced release for a target that no longer holds the move waits for nothing of the carrier's",
+        "section": "8.3",
+        "start": {
+          "source": "committed"
+        },
+        "actions": [
+          "finish",
+          "force",
+          "wait:300000",
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          },
+          {
+            "kind": "paused",
+            "at": "too_soon"
+          },
+          {
+            "kind": "waited"
+          },
+          {
+            "kind": "stopped",
+            "cause": "forced",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status",
+          "source move.cancel",
+          "target move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "a forced release by a carrier that never reached the target counts the wait from its first failure",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "force",
+          "wait:130000",
+          "force",
+          "wait:200000",
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "too_soon"
+          },
+          {
+            "kind": "waited"
+          },
+          {
+            "kind": "paused",
+            "at": "too_soon"
+          },
+          {
+            "kind": "waited"
+          },
+          {
+            "kind": "stopped",
+            "cause": "forced",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "target move.status",
+          "target move.status",
+          "source move.cancel",
+          "target move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "a target that runs the session is not forced against",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "started"
+        },
+        "actions": [
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "target move.status"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "started"
+        }
+      },
+      {
+        "name": "the source's answer to the commit is not heard and its status fails: the target is cancelled first, and then the source",
+        "section": "8.3",
+        "source": {
+          "lostEvents": [
+            "committed"
+          ]
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "fail",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "failed",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "Try again twice takes the move up each time with what the target lacks then",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.part.put git 1",
+            "do": "disconnect",
+            "times": 8
+          }
+        ],
+        "actions": [
+          "run",
+          "finish",
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "copying"
+          },
+          {
+            "kind": "paused",
+            "at": "copying"
+          },
+          {
+            "kind": "moved",
+            "continuation": "native"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "source move.status",
+          "target move.status",
+          "target move.receive",
+          "parts",
+          "source move.status",
+          "target move.status",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status",
+          "target move.start"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put!",
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        }
+      },
+      {
+        "name": "the source fails to prepare without a reason of the contract: it is asked to release the fence",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "source move.prepare",
+            "do": "fail",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "failed",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "source move.cancel"
+        ]
+      },
+      {
+        "name": "the source is committed under another commitSeq than the one the carrier heard, so the person decides",
+        "section": "8.3",
+        "source": {
+          "statusCommitSeq": "9"
+        },
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "nowhere"
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.receive",
+          "target move.materialize",
+          "source move.commit",
+          "source move.status"
+        ],
+        "parts": {
+          "git 0": [
+            "get",
+            "put"
+          ],
+          "git 1": [
+            "get",
+            "put"
+          ],
+          "git 2": [
+            "get",
+            "put"
+          ],
+          "transcript 0": [
+            "get",
+            "put"
+          ]
+        },
+        "states": {
+          "source": "committed",
+          "target": "arrived"
+        }
+      },
+      {
+        "name": "the target no longer holds the move in the middle of the copy: both engines are cancelled",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.part.put git 1",
+            "do": "gone",
+            "times": 1
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "failed",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 1": [
+            "get",
+            "put!"
+          ]
+        },
+        "onlyTheseParts": true,
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "a forced release against a target that answers and holds the move brings the session back instead",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "actions": [
+          "force"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      }
+    ]
+  }
 }

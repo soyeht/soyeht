@@ -11,7 +11,8 @@ use crate::{
     window_size::{self, opening_size},
     workbench::{
         ClosePane, CopySelection, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight,
-        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, Workbench, ZoomPane,
+        FocusUp, NewTerminal, OpenNewPane, Paste, Quit, SplitDown, SplitRight, ToggleInbox,
+        Workbench, ZoomPane,
     },
 };
 use gpui::{
@@ -159,6 +160,11 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
                 NewTerminal,
                 Some("Workbench"),
             ),
+            KeyBinding::new(
+                &shortcuts::NEEDS_YOU.binding(),
+                ToggleInbox,
+                Some("Workbench"),
+            ),
             KeyBinding::new(&shortcuts::PASTE.binding(), Paste, Some("Workbench")),
             KeyBinding::new(&shortcuts::COPY.binding(), CopySelection, Some("Workbench")),
             KeyBinding::new(
@@ -176,10 +182,10 @@ pub(crate) fn launch(notice: Notice, setup: impl FnOnce() -> Setup + 'static) {
         cx.set_menus([
             Menu::new("Soyeht").items([MenuItem::action("Quit Soyeht", Quit)]),
             Menu::new("File").items([MenuItem::action("Open Folder\u{2026}", OpenFolder)]),
-            Menu::new("View").items([MenuItem::action(
-                "Avatar of This Workspace\u{2026}",
-                OpenAvatarSettings,
-            )]),
+            Menu::new("View").items([
+                MenuItem::action("Needs You", ToggleInbox),
+                MenuItem::action("Avatar of This Workspace\u{2026}", OpenAvatarSettings),
+            ]),
             Menu::new("Pane").items([
                 MenuItem::action("New Pane", OpenNewPane),
                 MenuItem::separator(),

@@ -30,6 +30,7 @@ mod fonts;
 #[cfg(feature = "dev-tools")]
 mod gallery;
 mod graphics;
+mod inbox_flow;
 #[cfg(all(test, feature = "dev-tools"))]
 mod layout_audit;
 mod layout_edit;
