@@ -44,7 +44,8 @@ pub(crate) fn rules() -> Rules {
         name: "Soyeht".into(),
         email: "move@soyeht.invalid".into(),
     };
-    Rules::new(limits, author, SECRET_NAMES)
+    // The module asks the file system whether names fold case, in the folder it works in.
+    Rules::new(limits, author, SECRET_NAMES, None)
 }
 
 /// Routes a request of the `move` family.
