@@ -183,6 +183,12 @@ pub fn canonicalize(path: &Path) -> io::Result<std::path::PathBuf> {
     Ok(system::readable(canonical))
 }
 
+/// The bytes a person's program may still write under `path`, as the system says for the volume
+/// that holds it (the space available to this user, not the free space of the whole disk).
+pub fn available_space(path: &Path) -> io::Result<u64> {
+    system::available_space(path)
+}
+
 /// Why a process could not become the only one holding a lock.
 #[derive(Debug)]
 pub enum LockError {
@@ -423,6 +429,14 @@ mod tests {
     use super::*;
 
     use crate::testing::scratch_dir as scratch;
+
+    #[test]
+    fn a_folder_that_exists_has_room_and_one_that_does_not_is_an_error() {
+        let directory = scratch("available-space");
+        std::fs::create_dir_all(&directory).unwrap();
+        assert!(available_space(&directory).unwrap() > 0);
+        assert!(available_space(&directory.join("missing")).is_err());
+    }
 
     #[test]
     fn a_file_is_locked_once_a_second_handle_finds_it_held_and_a_file_system_with_no_locks_is_told_apart()
