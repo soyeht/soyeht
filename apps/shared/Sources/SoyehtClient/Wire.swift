@@ -14,6 +14,11 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
   case editorCommand(String)
   case webHost(ErrorKind, String)
   case remote(String, String, retryAfterSec: UInt32? = nil)
+  /// A route to a remote machine ended for this reason (contract 22, section 4.5); `kind` is the
+  /// one the bridge's own log line named, when it wrote one.
+  case route(RouteEndReason, kind: String? = nil)
+  /// The engine's id cannot be used (contract 22, section 3).
+  case engine(EngineProblem)
   var canRetry: Bool {
     switch self {
     case .disconnected, .timeout, .requestTimeout: true
@@ -51,6 +56,9 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     case .editorCommand(let message): message
     case .webHost(_, let message): message
     case .remote(_, let message, _): message
+    case .route(let reason, let kind): reason.text + (kind.map { " (\($0))" } ?? "")
+    case .engine(.changed): ClientPolicy.machineEngineChanged
+    case .engine(.sameEngine): ClientPolicy.machineSameEngine
     }
   }
 }
@@ -98,18 +106,29 @@ final class Wire: Sendable {
   private static let readBytes = 256 * 1024
 
   private let connection: NWConnection?
+  private let stream: (any ByteTransport)?
   private let webSocket: URLSessionWebSocketTask?
   private let session: URLSession?
   private let state = OSAllocatedUnfairLock(initialState: State())
 
+  /// A connection that another transport carries (the `ssh` route).
+  init(transport: any ByteTransport) {
+    connection = nil
+    stream = transport
+    webSocket = nil
+    session = nil
+  }
+
   init(socket: String) {
     connection = NWConnection(to: .unix(path: socket), using: .tcp)
+    stream = nil
     webSocket = nil
     session = nil
   }
 
   init(url: URL) {
     connection = nil
+    stream = nil
     let session = URLSession(configuration: .ephemeral)
     self.session = session
     let task = session.webSocketTask(with: url)
@@ -134,11 +153,22 @@ final class Wire: Sendable {
   }
 
   func open(greetingTimeout: Duration = greetingTimeout) async throws {
-    let deadline = Task { [weak self] in
-      do { try await Task.sleep(for: greetingTimeout) } catch { return }
-      self?.close(ClientFailure.timeout)
+    if let stream {
+      // The route has its own wait for what it must read first; the engine's greeting is timed
+      // from when the route is open.
+      do { try await stream.open() } catch {
+        if let reason = state.withLock({ $0.terminalFailure }),
+          case ClientFailure.disconnected = error
+        {
+          throw reason
+        }
+        throw error
+      }
+      state.withLock { $0.opened = true }
+      startGreetingDeadline(greetingTimeout)
+      return
     }
-    state.withLock { $0.greetingDeadline = deadline }
+    startGreetingDeadline(greetingTimeout)
     if let webSocket {
       webSocket.resume()
       return
@@ -157,6 +187,14 @@ final class Wire: Sendable {
       connection.stateUpdateHandler = { [weak self] state in self?.connectionChanged(state) }
       connection.start(queue: DispatchQueue(label: "com.soyeht.next.dev.client.socket"))
     }
+  }
+
+  private func startGreetingDeadline(_ timeout: Duration) {
+    let deadline = Task { [weak self] in
+      do { try await Task.sleep(for: timeout) } catch { return }
+      self?.close(ClientFailure.timeout)
+    }
+    state.withLock { $0.greetingDeadline = deadline }
   }
 
   private func connectionChanged(_ change: NWConnection.State) {
@@ -187,6 +225,7 @@ final class Wire: Sendable {
     fail(reason)
     queue?.fail(reason)
     connection?.cancel()
+    stream?.close()
     webSocket?.cancel(with: .goingAway, reason: nil)
     session?.invalidateAndCancel()
     deadline?.cancel()
@@ -241,9 +280,13 @@ final class Wire: Sendable {
       } catch { throw transportFailure(error) }
       return
     }
-    guard let connection else { throw ClientFailure.disconnected }
     var data = Data()
     for case .binary(let bytes) in unit { data.append(bytes) }
+    if let stream {
+      try await stream.write(data)
+      return
+    }
+    guard let connection else { throw ClientFailure.disconnected }
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       connection.send(
         content: data,
@@ -259,6 +302,17 @@ final class Wire: Sendable {
 
   /// The next chunk of the local socket, at least one byte.
   private func receiveChunk() async throws -> Data {
+    if let stream {
+      do { return try await stream.read() } catch {
+        // A transport closed with a reason ("no answer in time") ends the read with it.
+        if let reason = state.withLock({ $0.terminalFailure }),
+          case ClientFailure.disconnected = error
+        {
+          throw reason
+        }
+        throw error
+      }
+    }
     guard let connection else { throw ClientFailure.disconnected }
     return try await withCheckedThrowingContinuation { continuation in
       let id = state.withLock { state -> UInt64? in

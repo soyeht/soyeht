@@ -2880,6 +2880,10 @@ pub struct PaneQueuedEvent {
     pub prompt_ids: Vec<Id>,
     #[serde(rename = "draft")]
     pub draft: bool,
+    #[serde(rename = "agentMessage", skip_serializing_if = "Option::is_none")]
+    pub agent_message: Option<AgentMessageSource>,
+    #[serde(rename = "paneName", skip_serializing_if = "Option::is_none")]
+    pub pane_name: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PanePermissionRequestedEvent {
@@ -9965,6 +9969,10 @@ pub struct PaneQueuedDraft {
     pub prompt_ids: Vec<Id>,
     #[serde(rename = "draft")]
     pub draft: bool,
+    #[serde(rename = "agentMessage", skip_serializing_if = "Option::is_none")]
+    pub agent_message: Option<AgentMessageSource>,
+    #[serde(rename = "paneName", skip_serializing_if = "Option::is_none")]
+    pub pane_name: Option<String>,
 }
 impl EventParams for PaneQueuedDraft {
     const NAME: EventName = EventName::PaneQueued;

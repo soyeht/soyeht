@@ -656,7 +656,7 @@ impl Core {
         // The prompt left the queue when it became active; clients drop its queued row now.
         changes
             .events
-            .push(super::methods::queued(pane, &state, self.now_ms())?);
+            .push(super::methods::queued(pane, &state, self.now_ms(), None)?);
         sign_in::record_started(&mut state, saved.pane.generation, &prompt, &mut changes)?;
         let payload = prompt_payload(&state, &session, &prompt, &saved.pane.name)?;
         let payload = super::persona::ahead_of(

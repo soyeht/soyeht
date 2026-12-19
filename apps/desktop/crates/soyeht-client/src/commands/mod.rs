@@ -386,7 +386,17 @@ impl Command {
             Self::Editor(editor) => crate::editor::commands::refused(editor, error)
                 .or_else(|| crate::editor::commands::failure(editor, &error.to_string())),
             Self::Writing(writing) => writing.failure(),
-            Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed),
+            Self::SetProjectTrust { .. } => Some(Event::ProjectTrustFailed {
+                refusal: match error {
+                    crate::Error::Remote(refusal)
+                        if refusal.data.kind == soyeht_protocol::ErrorKind::ForbiddenRole
+                            && !refusal.message.is_empty() =>
+                    {
+                        Some(refusal.message.clone())
+                    }
+                    _ => None,
+                },
+            }),
             Self::Pairing(pairing) => Some(Event::Pairing(pairing.failure(error))),
             Self::Avatar(avatar) => Some(Event::Avatar(avatar.failure(error))),
             // Whatever the reason (a refusal, no answer in time, a connection that went, a queue
