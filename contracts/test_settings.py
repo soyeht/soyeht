@@ -50,6 +50,21 @@ class SettingsTests(unittest.TestCase):
                 )
             )
 
+    def test_the_choices_of_an_integer_are_the_only_values_and_hold_the_default(self):
+        outputs = render_settings(SCHEMA, HEADER)
+        self.assertIn("POWER_BATTERY_FLOOR_PERCENT_CHOICES: &[i64] = &[10, 20, 30, 50, 100]", outputs[RUST_OUTPUT])
+        self.assertIn("[10, 20, 30, 50, 100].contains(&n)", outputs[RUST_OUTPUT])
+        self.assertIn("powerBatteryFloorPercentChoices = [10, 20, 30, 50, 100]", outputs[SWIFT_OUTPUT])
+        for edit in (
+            lambda s: s["power.batteryFloorPercent"].update(choices=[10, 30, 50]),
+            lambda s: s["power.batteryFloorPercent"].update(choices=[20, 20, 100]),
+            lambda s: s["power.batteryFloorPercent"].update(choices=[20, 500]),
+            lambda s: s["power.batteryFloorPercent"].update(choices=[]),
+            lambda s: s["record.default"].update(choices=[True]),
+        ):
+            with self.assertRaises(ValueError):
+                validate(self.changed(edit))
+
     def test_an_undocumented_field_or_a_malformed_key_is_refused(self):
         with self.assertRaises(ValueError):
             validate(self.changed(lambda s: s["record.default"].update(maximum=3)))
@@ -67,6 +82,8 @@ class SettingsTests(unittest.TestCase):
             [
                 "harness.defaultMode.<harnessId>",
                 "harness.preferredId",
+                "power.batteryFloorPercent",
+                "power.keepAwake",
                 "record.default",
                 "terminal.defaultCols",
                 "terminal.defaultRows",

@@ -26,15 +26,17 @@ struct SkillsPreferencesPanel: View {
     ) {
       HStack(spacing: MacTheme.Space.x10) {
         Text(listing?.userDirectory ?? "")
-          .font(MacTheme.chrome(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
+          .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted)
           .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
         Spacer()
-        Button("Open Folder") { open(listing?.userDirectory) }.disabled(listing == nil)
-        Button("New Skill") { drafting = true }.disabled(drafting)
+        Button("Open Folder") { open(listing?.userDirectory) }
+          .buttonStyle(.floatingSecondary).disabled(listing == nil)
+        Button("New Skill") { drafting = true }
+          .buttonStyle(.floatingSecondary).disabled(drafting)
       }
       if drafting { draft }
       if let failure {
-        Text(failure).font(MacTheme.chrome(MacTheme.TypeScale.small))
+        Text(failure).font(MacTheme.ui(MacTheme.TypeScale.small))
           .foregroundStyle(MacTheme.danger)
       }
       ScrollView {
@@ -57,7 +59,7 @@ struct SkillsPreferencesPanel: View {
   private func row(_ skill: Skill) -> some View {
     HStack(alignment: .top, spacing: MacTheme.Space.x12) {
       VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-        Text(skill.name).font(MacTheme.chrome(MacTheme.TypeScale.body, weight: .bold))
+        Text(skill.name).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
         if let problem = skill.problem {
           Text(problem).foregroundStyle(MacTheme.danger)
         } else {
@@ -67,28 +69,29 @@ struct SkillsPreferencesPanel: View {
           Text("Pre-approves tools in Claude Code: \(tools)").foregroundStyle(MacTheme.warning)
         }
       }
-      .font(MacTheme.chrome(MacTheme.TypeScale.control))
+      .font(MacTheme.ui(MacTheme.TypeScale.control))
       Spacer()
       Button("Open") { open((skill.path as NSString).appendingPathComponent("SKILL.md")) }
-      Button("Delete") { pendingDelete = skill }
+        .buttonStyle(.floatingGhost)
+      Button("Delete") { pendingDelete = skill }.buttonStyle(.floatingDanger)
     }
-    .padding(MacTheme.Space.x12)
-    .neoRaised(radius: MacTheme.Radius.control, elevation: .taskCard)
+    .padding(.vertical, MacTheme.Space.x8)
+    .preferenceRowSurface()
     .accessibilityIdentifier("skill-\(skill.name)")
   }
 
   private var draft: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-      TextField("name (lowercase-with-hyphens)", text: $name)
+      TextField("name (lowercase-with-hyphens)", text: $name).floatingField()
       TextField("When to use it: what it does and when an agent should load it", text: $summary)
+        .floatingField()
       TextEditor(text: $instructions)
-        .font(MacTheme.chrome(MacTheme.TypeScale.control))
-        .frame(minHeight: PreferenceMetrics.rowHeight)
         .scrollContentBackground(.hidden)
-        .background(MacTheme.well, in: RoundedRectangle(cornerRadius: MacTheme.Radius.compact))
+        .floatingField(textArea: true)
+        .frame(minHeight: PreferenceMetrics.rowHeight)
       HStack {
         Spacer()
-        Button("Cancel") { reset() }.buttonStyle(.paneSecondary)
+        Button("Cancel") { reset() }.buttonStyle(.floatingSecondary)
         Button("Create") {
           Task {
             await run {
@@ -98,12 +101,12 @@ struct SkillsPreferencesPanel: View {
             }
           }
         }
-        .buttonStyle(.panePrimary)
+        .buttonStyle(.floatingPrimary)
         .keyboardShortcut(.defaultAction)
         .disabled(name.isEmpty || summary.isEmpty)
       }
     }
-    .textFieldStyle(.roundedBorder)
+    .textFieldStyle(.plain)
   }
 
   private func reset() {
