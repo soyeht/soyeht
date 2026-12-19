@@ -2071,6 +2071,107 @@
         }
       },
       {
+        "name": "bringing it back waits for a source that is still committing, which answers pane_busy",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy",
+            "times": 2
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back leaves the pause when the source is busy for longer than the wait",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "cancelled"
+        }
+      },
+      {
         "name": "bringing it back when the target started leaves the session there",
         "section": "8.3",
         "start": {

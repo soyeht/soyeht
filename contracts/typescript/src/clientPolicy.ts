@@ -206,7 +206,8 @@ export const clientPolicy = {
     "partsInFlight": 2,
     "partRetries": 3,
     "progressMs": 250,
-    "forceReleaseAfterMs": 120000
+    "forceReleaseAfterMs": 120000,
+    "commitWaitMs": 30000
   },
   "texts": {
     "harnessSwitchTitle": "Switch agent",

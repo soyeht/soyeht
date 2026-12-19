@@ -412,6 +412,8 @@ public enum ClientPolicy {
     public static let moveProgressSeconds: Double = 0.25
     public static let moveForceReleaseAfterMs = 120000
     public static let moveForceReleaseAfterSeconds: Double = 120.0
+    public static let moveCommitWaitMs = 30000
+    public static let moveCommitWaitSeconds: Double = 30.0
 
     /// Image types that claude-agent-acp and codex-acp forward as model input and that both
     /// providers accept; any other image is linked.
