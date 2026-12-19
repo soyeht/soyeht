@@ -49,6 +49,9 @@ pub(crate) const OPEN_FOLDER: Shortcut = Shortcut::application('o');
 pub(crate) const NEW_TERMINAL: Shortcut = Shortcut::application('t');
 pub(crate) const PASTE: Shortcut = Shortcut::application('v');
 pub(crate) const COPY: Shortcut = Shortcut::application('c');
+/// Opens and closes the needs-you picker (`soyeht_client::needs_you`, contract 24).
+pub(crate) const NEEDS_YOU: Shortcut =
+    Shortcut::application(soyeht_client::needs_you::SHORTCUT_KEY).with_shift();
 /// Hides and shows the project panel of an editor (`soyeht_client::editor::keys`).
 pub(crate) const PROJECT_PANEL: Shortcut = Shortcut::text(Key::Letter('e')).with_shift();
 /// Creates the task of the new-task form, and creates and dispatches it.
@@ -165,12 +168,13 @@ mod tests {
     use gpui::Keystroke;
     use soyeht_client::editor::keys::{Action, Chord, action};
 
-    const ALL: [Shortcut; 7] = [
+    const ALL: [Shortcut; 8] = [
         QUIT,
         OPEN_FOLDER,
         NEW_TERMINAL,
         PASTE,
         COPY,
+        NEEDS_YOU,
         PROJECT_PANEL,
         CREATE_TASK,
     ];
@@ -205,6 +209,7 @@ mod tests {
         let on_mac = [
             (OPEN_FOLDER, "\u{2318}O"),
             (COPY, "\u{2318}C"),
+            (NEEDS_YOU, "\u{21e7}\u{2318}I"),
             (PASTE, "\u{2318}V"),
             (PROJECT_PANEL, "\u{21e7}\u{2318}E"),
             (CREATE_TASK, "\u{2318}\u{21a9}"),
@@ -213,6 +218,7 @@ mod tests {
         let elsewhere = [
             (OPEN_FOLDER, "Ctrl+Shift+O"),
             (COPY, "Ctrl+Shift+C"),
+            (NEEDS_YOU, "Ctrl+Shift+I"),
             (PASTE, "Ctrl+Shift+V"),
             (PROJECT_PANEL, "Ctrl+Shift+E"),
             (CREATE_TASK, "Ctrl+Enter"),

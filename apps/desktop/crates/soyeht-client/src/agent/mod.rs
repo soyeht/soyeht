@@ -76,6 +76,8 @@ pub struct AgentView {
     refilled: bool,
     /// A turn ended while the pane was not shown.
     stale: bool,
+    /// What the person has not seen of the last turn that ended (`needs_you::Unseen`).
+    unseen: Option<crate::needs_you::Unseen>,
     /// The page that covers it was asked for.
     reading: bool,
     /// A number that changes each time the pane is read again for a reason of its own (a
