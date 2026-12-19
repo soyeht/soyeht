@@ -14648,6 +14648,11 @@
           "type": "string",
           "maxLength": 4096,
           "description": "The workspace's `origin` remote, for one over another origin."
+        },
+        "arrivesOn": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "The branch the session would arrive on in this workspace, when the request names its `branch` (contract 26, section 5.3): the branch itself, or a move branch when the branch is checked out there. An estimate when the request gives no `head`, or one this repository does not have yet; the branch of `arrived` is the one that holds."
         }
       },
       "required": [
@@ -14904,6 +14909,10 @@
         },
         "peer": {
           "$ref": "#/$defs/MovePeer"
+        },
+        "at": {
+          "type": "string",
+          "description": "When the move committed (on the source) or arrived (on the target), by this engine's clock, so that a client that was not there can say \"Moved to {machine} at {time}\"."
         }
       },
       "required": [
@@ -14970,6 +14979,24 @@
         },
         "estimatedBytes": {
           "$ref": "#/$defs/Decimal"
+        },
+        "branch": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "The branch the session is on. With it each workspace of the answer says the branch the session would arrive on."
+        },
+        "head": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "The commit the branch is at, to tell a branch that advances from one that has commits of its own."
+        },
+        "moveId": {
+          "$ref": "#/$defs/Id",
+          "description": "The id the move will have, which names a move branch."
+        },
+        "sourceEngineId": {
+          "$ref": "#/$defs/Id",
+          "description": "The engine the session is on now, to tell a move back."
         }
       },
       "required": [
@@ -15005,6 +15032,10 @@
             "$ref": "#/$defs/MoveWorkspace"
           },
           "description": "The other workspaces over a git repository, with their origins."
+        },
+        "moveBack": {
+          "type": "boolean",
+          "description": "True when this engine moved a session of this repository and branch to `sourceEngineId` before: the move is a move back. Left out when the request names no `sourceEngineId` and `branch`."
         }
       },
       "required": [
