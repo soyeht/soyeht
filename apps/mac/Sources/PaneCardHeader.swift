@@ -52,6 +52,11 @@ struct PaneCardHeader: View {
         .foregroundStyle(MacTheme.ink)
         .lineLimit(1).truncationMode(.tail).layoutPriority(3)
         .help(pane.name)
+      // No view while no message is on screen, so an idle header gains no gap. The chip gives way
+      // before the ticker does: it holds the lowest layout priority, so a narrow pane cuts it.
+      if let flow = client.messageFlows.flow(for: pane.paneId) {
+        AgentMessageFlowChip(flow: flow).layoutPriority(-1)
+      }
       if companionLinked {
         Image(systemName: "link")
           .help("Linked writing companion")

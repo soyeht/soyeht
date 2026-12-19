@@ -36,6 +36,7 @@ INTERIOR_FILES = (
     "apps/mac/Sources/AgentHarnessPicker.swift",
     "apps/mac/Sources/AgentHarnessSwitchPicker.swift",
     "apps/mac/Sources/PaneHarnessControl.swift",
+    "apps/mac/Sources/AgentMessageFlowViews.swift",
     "apps/mac/Sources/EditorFindBar.swift",
     "apps/mac/Sources/EditorHistoryViews.swift",
     "apps/mac/Sources/EditorMarkdownPreview.swift",

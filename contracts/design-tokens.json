@@ -289,7 +289,9 @@
   "paneShell": {
     "cornerRadius": 20,
     "shadowOffset": 5,
-    "shadowBlur": 10
+    "shadowBlur": 10,
+    "flowRimWidth": 2,
+    "flowRimFadeSeconds": 0.3
   },
   "paneLayout": {
     "paneGap": 18,

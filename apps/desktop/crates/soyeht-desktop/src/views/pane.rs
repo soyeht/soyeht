@@ -4,7 +4,9 @@
 use super::{
     cards::{Role, button},
     editor::strip,
-    menus, race_keep,
+    menus,
+    message_flow::{message_chip, message_rim},
+    race_keep,
     ui::{
         OwnPress, Typeface, column, grow, header_bar, hint, icon, id, pane_card_shell, pressable,
         row, rule,
@@ -27,6 +29,7 @@ use gpui::{
 };
 use soyeht_client::{
     agent::{TICKER_SEPARATOR, elapsed_text, status_word},
+    message_flow::Direction,
     pane_close::Closing,
     pane_header::cwd_label,
     terminal_state::{self, Severity},
@@ -157,8 +160,13 @@ impl Workbench {
             .and_then(|ui| ui.closing.clone())
             .map(|closing| self.close_question(&pane.pane_id, &closing, palette, cx));
         let keep_question = race_keep::question(self, &pane.pane_id, cx);
+        let received = self
+            .state
+            .message_flow(&pane.pane_id)
+            .is_some_and(|flow| flow.end.direction == Direction::Received);
         let card = pane_card_shell(palette)
             .id(id("pane", &pane.pane_id))
+            .relative()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| this.focus_pane(&pane_id, window, cx)),
@@ -167,7 +175,8 @@ impl Workbench {
             .child(rule(palette.well, desktop::HAIRLINE))
             .children(question)
             .children(keep_question)
-            .child(body);
+            .child(body)
+            .when(received, |card| card.child(message_rim(palette)));
         self.drop_target(card, &pane.pane_id, palette, cx)
             .into_any_element()
     }
@@ -257,6 +266,10 @@ impl Workbench {
                     .bg(rgb(state_color(&pane.state, palette))),
             )
             .child(self.pane_title(palette, cx, pane))
+            .children(message_chip(
+                self.state.message_flow(&pane.pane_id),
+                palette,
+            ))
             .child(doing)
             .when(is_agent, |header| {
                 header.child(
