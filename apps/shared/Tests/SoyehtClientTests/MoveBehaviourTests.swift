@@ -163,6 +163,17 @@ private func update(_ moveId: String, _ state: String, _ id: Int = 1) -> JsonVal
 
 @Suite("The inbox of a connection's move updates")
 struct MoveInboxTests {
+  /// Waits, for at most ten seconds, until a call is parked on its continuation, so that an update
+  /// accepted next always finds it waiting.
+  private func parked(on inbox: MoveInbox) async throws {
+    var tries = 0
+    while inbox.waitingCount == 0 && tries < 2000 {
+      try await Task.sleep(for: .milliseconds(5))
+      tries += 1
+    }
+    #expect(inbox.waitingCount > 0)
+  }
+
   @Test("it keeps the updates of each move in order and the manifest of a prepared one")
   func order() async throws {
     let inbox = MoveInbox()
@@ -173,7 +184,10 @@ struct MoveInboxTests {
     inbox.accept(.moveProgress, update("a", "released"))
     inbox.accept(.moveUpdated, json("{\"moveId\": \"a\"}"))
     var states: [MoveState] = []
-    while let next = await inbox.next(moveId: "a", within: .zero) { states.append(next.state) }
+    for _ in 0..<10 {
+      guard let next = await inbox.next(moveId: "a", within: .zero) else { break }
+      states.append(next.state)
+    }
     #expect(states == [.preparing, .prepared])
     #expect(await inbox.next(moveId: "b", within: .zero) != nil)
     #expect(inbox.manifest(moveId: "a") == nil)
@@ -184,7 +198,10 @@ struct MoveInboxTests {
     let inbox = MoveInbox()
     for sequence in 0..<100 { inbox.accept(.moveUpdated, update("a", "preparing", sequence)) }
     var held = 0
-    while await inbox.next(moveId: "a", within: .zero) != nil { held += 1 }
+    for _ in 0..<200 {
+      guard await inbox.next(moveId: "a", within: .zero) != nil else { break }
+      held += 1
+    }
     #expect(held > 0 && held < 100)
   }
 
@@ -192,8 +209,7 @@ struct MoveInboxTests {
   func wakeBeforeTheTimeout() async throws {
     let inbox = MoveInbox()
     let waiting = Task { await inbox.next(moveId: "a", within: .seconds(30)) }
-    // Wait until the call is parked on its continuation, so that the update always wakes it.
-    while inbox.waitingCount == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    try await parked(on: inbox)
     inbox.accept(.moveUpdated, update("a", "prepared"))
     let woken = await waiting.value
     #expect(woken?.state == .prepared)
@@ -215,20 +231,20 @@ struct MoveInboxTests {
   @Test("a wake and its timeout meet and the call is resumed once")
   func noDoubleResume() async throws {
     let inbox = MoveInbox()
-    let waiting = Task { await inbox.next(moveId: "a", within: .seconds(2)) }
-    try await Task.sleep(for: .milliseconds(30))
+    let waiting = Task { await inbox.next(moveId: "a", within: .milliseconds(400)) }
+    try await parked(on: inbox)
     inbox.accept(.moveUpdated, update("a", "prepared"))
     #expect(await waiting.value?.state == .prepared)
     // The timer of the call that was woken runs out now and finds nobody to resume.
-    try await Task.sleep(for: .milliseconds(2500))
+    try await Task.sleep(for: .milliseconds(600))
     #expect(await inbox.next(moveId: "a", within: .zero) == nil)
   }
 
   @Test("an update for another move does not wake a call, which then times out")
-  func otherMove() async {
+  func otherMove() async throws {
     let inbox = MoveInbox()
-    let waiting = Task { await inbox.next(moveId: "a", within: .milliseconds(150)) }
-    try? await Task.sleep(for: .milliseconds(30))  // a cancelled test only ends sooner
+    let waiting = Task { await inbox.next(moveId: "a", within: .milliseconds(400)) }
+    try await parked(on: inbox)
     inbox.accept(.moveUpdated, update("b", "prepared"))
     #expect(await waiting.value == nil)
     #expect(await inbox.next(moveId: "b", within: .zero) != nil)
