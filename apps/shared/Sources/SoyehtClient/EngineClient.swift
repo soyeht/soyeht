@@ -42,6 +42,11 @@ public final class EngineClient {
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
   /// The usage readings of the providers; the client asks the engine, the replica keeps them.
   public let usage = UsageReplica()
+  /// The `move.updated` events this connection received, for the carrier of a move to read.
+  public let moves = MoveInbox()
+  /// The computers a session of this one could move to, once the app knows the machines the
+  /// person has paired (contract 22); none until then, and "Move to…" is not offered.
+  @ObservationIgnored public var moveRoute: (@MainActor () -> MoveRoute?)?
   /// The trust of each open workspace's folder; the client asks the engine, the replica keeps it.
   public let projectTrust = ProjectTrustReplica()
   /// The avatars: the library and the avatar each workspace has (contract 19).
@@ -499,12 +504,13 @@ public final class EngineClient {
     case .avatarModelsProgress: try avatarFace.applyProgress(params)
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
-      // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
-      .moveUpdated, .moveProgress,
+      // The progress of a move is told by the phases of its updates (contract 26).
+      .moveProgress,
       // The switch that keeps the computer awake (contract 27) reads this once it exists.
       .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
+    case .moveUpdated: moves.accept(eventName, params)
     }
   }
   func applyWorkspaceClosed(_ params: JsonValue) {

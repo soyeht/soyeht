@@ -157,6 +157,7 @@ struct WorkspaceWindow: View {
       if showPreferences { showPreferences = false } else { zoom.escape(keyboardOwnsIt: false) }
     }
     .modifier(NeedsYouHost(client: client, onOpen: openNeedsYouRow))
+    .modifier(MoveSheetHost(client: client, agentsPlace: navigation.destination == .agents))
     .modifier(WritingSlideShowHostModifier(client: client, coordinator: slideShow))
   }
 

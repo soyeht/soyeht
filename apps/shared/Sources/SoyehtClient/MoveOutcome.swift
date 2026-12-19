@@ -71,6 +71,9 @@ public enum MoveOutcome: Sendable {
 
 /// What the carrier tells the person while it runs: the sheet draws it (section 10.2).
 public enum MoveReport: Sendable, Equatable {
+  /// The move a run began, named before anything is asked of an engine: what "Try again" and
+  /// "Finish" name when the run is paused.
+  case move(String)
   /// The phase of the move, in the words of `moveProgress<Phase>`.
   case phase(MovePhase)
   /// Bytes of parts sent of the bytes to send.
@@ -97,6 +100,9 @@ public struct MoveChoice: Sendable, Equatable {
   public var paneId = ""
   /// The workspace of the target that holds the project.
   public var workspaceId = ""
+  /// "Clone it there": the target has no project of the repository, so it clones the origin and
+  /// `workspaceId` is empty (contract 26, section 5.6).
+  public var cloneProject = false
   /// "This is the same project", for a workspace over another origin.
   public var confirmSameRepository = false
   /// "This copy will be trusted on {machine}".

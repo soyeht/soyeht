@@ -3,6 +3,15 @@ import SoyehtProtocol
 
 extension ClientFailure {
   /// The failure an answer or a connection-level error object stands for.
+  /// As `remote(error:)` for a request of the `move` family, which keeps what the refusal says of
+  /// the move; an error that does not read as one is a plain remote failure.
+  static func moveRemote(error message: JsonValue) -> ClientFailure {
+    guard let error = try? message["error"].decoded(RpcError.self) else {  // read plain instead
+      return .remote(error: message)
+    }
+    return .moveRemote(error)
+  }
+
   static func remote(error message: JsonValue) -> ClientFailure {
     .remote(
       message["error"]["data"]["kind"].string ?? ErrorKind.internal_error.rawValue,

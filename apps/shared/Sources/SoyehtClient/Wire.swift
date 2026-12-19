@@ -14,6 +14,9 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
   case editorCommand(String)
   case webHost(ErrorKind, String)
   case remote(String, String, retryAfterSec: UInt32? = nil)
+  /// An engine's refusal of a request of the `move` family, whole: the reason and the side of the
+  /// contract (26) are what the sheet says, and `remote` has only the kind.
+  case moveRemote(RpcError)
   /// A route to a remote machine ended for this reason (contract 22, section 4.5); `kind` is the
   /// one the bridge's own log line named, when it wrote one.
   case route(RouteEndReason, kind: String? = nil)
@@ -56,6 +59,7 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     case .editorCommand(let message): message
     case .webHost(_, let message): message
     case .remote(_, let message, _): message
+    case .moveRemote(let error): error.message
     case .route(let reason, let kind): reason.text + (kind.map { " (\($0))" } ?? "")
     case .engine(.changed): ClientPolicy.machineEngineChanged
     case .engine(.sameEngine): ClientPolicy.machineSameEngine

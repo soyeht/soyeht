@@ -29,6 +29,7 @@ extension FocusedValues {
 /// focused pane and the room.
 struct PaneCommands: Commands {
   @FocusedValue(\.paneKeysActive) private var active
+  @FocusedValue(\.moveOffered) private var moveOffered
 
   var body: some Commands {
     CommandMenu("Pane") {
@@ -48,6 +49,9 @@ struct PaneCommands: Commands {
       Divider()
       item("Zoom Pane", .zoomPane, post: .zoomSoyehtPane)
       item("Close Pane", .closePane, post: .closeSoyehtPane)
+      Divider()
+      Button("Move to…") { NotificationCenter.default.post(name: .moveSoyehtPane, object: nil) }
+        .disabled(active != true || moveOffered != true)
     }
     // Shift-Command-Z is Redo in a text and Zoom Pane elsewhere: the stock Redo item would take
     // the key before the Pane menu saw it (ADR 0184), so this one redoes when it can and zooms

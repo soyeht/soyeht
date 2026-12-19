@@ -35,7 +35,8 @@ public final class MoveCarrier: Sendable {
   let source: MoveParty
   let target: MoveParty
   let time: any MoveTime
-  let report: @Sendable (MoveReport) -> Void
+  /// What the person is told, with the control of the call that tells it.
+  let report: @Sendable (MoveControl, MoveReport) -> Void
 
   /// What the carrier learned of the engines, and what the person is doing to the source.
   private struct Learned {
@@ -50,12 +51,20 @@ public final class MoveCarrier: Sendable {
 
   public init(
     source: MoveParty, target: MoveParty, time: any MoveTime,
-    report: @escaping @Sendable (MoveReport) -> Void
+    report: @escaping @Sendable (MoveControl, MoveReport) -> Void
   ) {
     self.source = source
     self.target = target
     self.time = time
     self.report = report
+  }
+
+  /// A carrier whose reports do not say which call made them.
+  public convenience init(
+    source: MoveParty, target: MoveParty, time: any MoveTime,
+    report: @escaping @Sendable (MoveReport) -> Void
+  ) {
+    self.init(source: source, target: target, time: time) { _, told in report(told) }
   }
 
   func party(_ end: MoveEnd) -> MoveParty { end == .source ? source : target }
@@ -124,10 +133,30 @@ public final class MoveCarrier: Sendable {
     case .answer(let answer): target = answer
     case .stopped(let outcome): return .stopped(outcome)
     }
-    guard target.ready else {
+    // A target with no project of the repository that can clone it is not the end: the sheet
+    // offers "Clone it there" (section 5.6). Any other refusal is.
+    guard target.ready || Self.clonable(target) else {
       return .stopped(.refused(MoveRefused(side: .target, findings: target.refusals)))
     }
     return .checked(MoveChecked(summary: summary, warnings: source.warnings, target: target))
+  }
+
+  /// "Push the branch" (section 8.4): the source pushes the pane's branch to its origin with the
+  /// person's own credentials, so that the bundle shrinks. It is a call of its own, not a step of a
+  /// move; a refusal ends it, and the person asks the check again.
+  public func push(paneId: String) async -> Result<MovePushResult, MovePushFailure> {
+    let asked: MoveAsked<MovePushResult> = await askOnce(
+      .source, .movePush, MovePushParams(paneId: paneId, idempotencyKey: time.newId()))
+    switch asked {
+    case .answer(let pushed): return .success(pushed)
+    case .stopped(let outcome): return .failure(MovePushFailure(outcome))
+    }
+  }
+
+  /// The target can clone the project and that is the only thing it lacks.
+  private static func clonable(_ target: MoveTargetCheckResult) -> Bool {
+    target.cloneable == true && !target.refusals.isEmpty
+      && target.refusals.allSatisfy { $0.reason == .repository_not_found }
   }
 
   /// A question that is asked once: the sheet shows the failure and the person asks again.
@@ -157,6 +186,13 @@ public final class MoveCarrier: Sendable {
 private enum MoveAsked<T: Sendable>: Sendable {
   case answer(T)
   case stopped(MoveOutcome)
+}
+
+/// Why a call of its own (`push`) did not work: the outcome the sheet shows.
+public struct MovePushFailure: Error, Sendable {
+  public let outcome: MoveOutcome
+
+  init(_ outcome: MoveOutcome) { self.outcome = outcome }
 }
 
 /// What `MoveCarrier.check` found.

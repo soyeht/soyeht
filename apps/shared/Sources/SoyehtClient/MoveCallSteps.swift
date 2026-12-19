@@ -80,6 +80,7 @@ extension MoveCall {
   /// Steps 3 to 8 of section 10.1 for a new move.
   func begin(_ choice: MoveChoice) async -> MoveOutcome {
     let run = MoveRun(moveId: time.newId(), nonce: time.newId(), choice: choice)
+    report(.move(run.moveId))
     return await advance(run, .prepare)
   }
 
@@ -149,7 +150,8 @@ extension MoveCall {
     guard let manifest = run.manifest else { return .end(.paused(.cannotFinish)) }
     let params = MoveReceiveParams(
       moveId: run.moveId, manifest: manifest, peer: source.peer,
-      workspaceId: run.choice.workspaceId,
+      workspaceId: run.choice.cloneProject ? nil : run.choice.workspaceId,
+      clone: run.choice.cloneProject ? true : nil,
       confirmSameRepository: run.choice.confirmSameRepository ? true : nil,
       idempotencyKey: run.runKey("receive"))
     let asked: Result<MoveReceiveResult, MoveHalt> = await ask(

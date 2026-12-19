@@ -34,7 +34,8 @@ struct MoveCall: Sendable {
   var target: MoveParty { carrier.target }
   var time: any MoveTime { carrier.time }
 
-  func report(_ report: MoveReport) { carrier.report(report) }
+  /// Tells the person something of this call, whichever task of it that is.
+  func report(_ report: MoveReport) { carrier.report(control, report) }
 
   /// Sends `method` to `end` and decodes the answer, asking again while the engine is out of
   /// reach.

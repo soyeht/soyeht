@@ -87,8 +87,11 @@ public protocol MoveTime: Sendable {
 /// outlives them.
 public final class MoveControl: Sendable {
   private let flag = OSAllocatedUnfairLock(initialState: false)
+  /// Which call of its caller this is, when the caller numbers them: what a report says, so a
+  /// task the call starts tells it as the call's own.
+  public let number: UInt64?
 
-  public init() {}
+  public init(number: UInt64? = nil) { self.number = number }
 
   public func cancel() { flag.withLock { $0 = true } }
 

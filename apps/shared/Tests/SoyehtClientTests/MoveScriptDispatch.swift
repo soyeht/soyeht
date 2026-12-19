@@ -12,6 +12,7 @@ extension MoveEngine {
   func dispatch(_ method: RequestMethod, _ params: JsonValue) throws -> JsonValue {
     switch (method, end) {
     case (.moveCheck, .source), (.moveTargetCheck, .target): return check()
+    case (.movePush, .source): return try push()
     case (.movePrepare, .source): return prepare()
     case (.moveReceive, .target): return receive(params)
     case (.moveMaterialize, .target): return materialize()
@@ -53,15 +54,31 @@ extension MoveEngine {
       return json(
         "{\"movable\": false, \"refusals\": [{\"reason\": \"\(reason)\"}], \"warnings\": []}")
     case (.some(let reason), .target):
+      let cloneable = config["cloneable"].bool.map { ", \"cloneable\": \($0)" } ?? ""
       return json(
         """
         {"ready": false, "refusals": [{"reason": "\(reason)"}], "workspaces": [],
-         "otherOrigins": []}
+         "otherOrigins": []\(cloneable)}
         """)
     case (nil, .source): return readySource()
     case (nil, .target):
-      return json("{\"ready\": true, \"refusals\": [], \"workspaces\": [], \"otherOrigins\": []}")
+      // The project the sheet moves to, for a case that goes through it.
+      let project = """
+        {"workspaceId": "workspace-target", "name": "target", "folder": "/work/target",
+         "trust": "trusted", "harness": "ready"}
+        """
+      return json(
+        """
+        {"ready": true, "refusals": [], "workspaces": [\(config["withProject"].bool == true ? project : "")],
+         "otherOrigins": []}
+        """)
     }
+  }
+
+  /// "Push the branch": the source pushes, or the case says why it cannot.
+  private func push() throws -> JsonValue {
+    if let reason = config["pushRefuse"].string { throw refused(.move_refused, reason) }
+    return json("{\"branch\": \"feat/x\", \"head\": \"abc\"}")
   }
 
   private func prepare() -> JsonValue {

@@ -84,7 +84,8 @@ extension MoveCall {
   > {
     let params = MoveReceiveParams(
       moveId: run.moveId, manifest: manifest, peer: source.peer,
-      workspaceId: run.choice.workspaceId,
+      workspaceId: run.choice.cloneProject ? nil : run.choice.workspaceId,
+      clone: run.choice.cloneProject ? true : nil,
       confirmSameRepository: run.choice.confirmSameRepository ? true : nil,
       idempotencyKey: run.runKey("receive.\(round)"))
     let received: Result<MoveReceiveResult, MoveHalt> = await ask(
