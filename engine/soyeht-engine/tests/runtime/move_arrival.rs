@@ -16,7 +16,7 @@ pub(super) struct Pair {
     _source: Rig,
     pub(super) from: Client,
     pub(super) pane: String,
-    work: PathBuf,
+    pub(super) work: PathBuf,
     pub(super) target: Rig,
     pub(super) to: Client,
     pub(super) app: Client,

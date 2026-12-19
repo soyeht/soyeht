@@ -708,6 +708,8 @@ pub(super) fn roundtrip(name: &str, value: &Value) -> Result<Value, Mismatch> {
         "MoveCommitParams" => decode_encode::<MoveCommitParams>(name, value),
         "MoveStartParams" => decode_encode::<MoveStartParams>(name, value),
         "MoveCancelParams" => decode_encode::<MoveCancelParams>(name, value),
+        "MovePushParams" => decode_encode::<MovePushParams>(name, value),
+        "MovePushResult" => decode_encode::<MovePushResult>(name, value),
         "MoveWorktreeCleanParams" => decode_encode::<MoveWorktreeCleanParams>(name, value),
         "MoveWorktreeCleanResult" => decode_encode::<MoveWorktreeCleanResult>(name, value),
         "MoveStatusParams" => decode_encode::<MoveStatusParams>(name, value),

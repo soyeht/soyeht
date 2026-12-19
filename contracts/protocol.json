@@ -14384,7 +14384,8 @@
         "already_moving",
         "already_moved",
         "lease_running",
-        "clone_failed"
+        "clone_failed",
+        "push_failed"
       ]
     },
     "MoveWarningKind": {
@@ -15318,6 +15319,42 @@
       "required": [
         "moveId",
         "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MovePushParams": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MovePushResult": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "The branch that was pushed to `origin`, by the same name."
+        },
+        "head": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The commit the branch was at, and now is on `origin` too."
+        }
+      },
+      "required": [
+        "branch",
+        "head"
       ],
       "additionalProperties": true
     },
@@ -17136,6 +17173,15 @@
       },
       "mutation": true
     },
+    "move.push": {
+      "params": {
+        "$ref": "#/$defs/MovePushParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MovePushResult"
+      },
+      "mutation": true
+    },
     "move.worktree.clean": {
       "params": {
         "$ref": "#/$defs/MoveWorktreeCleanParams"
@@ -18432,6 +18478,7 @@
       "moveDifferentOrigin": "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.",
       "moveSameProject": "This is the same project",
       "moveCloneIt": "Clone it there",
+      "movePushIt": "Push the branch",
       "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
       "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
       "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
@@ -18458,6 +18505,7 @@
       "moveRefusalChangedSincePrepare": "Files changed while the session was moving, so it stayed here. Try again.",
       "moveRefusalAlreadyMoving": "This session is already being moved.",
       "moveRefusalAlreadyMoved": "This session already moved to {machine}.",
+      "moveRefusalPushFailed": "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.",
       "moveRefusalCloneFailed": "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move.",
       "moveRefusalLeaseRunning": "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.",
       "moveRefusalOther": "This session can't be moved right now.",

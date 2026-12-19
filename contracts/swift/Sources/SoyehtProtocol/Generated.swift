@@ -8861,9 +8861,10 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
     case `already_moved`
     case `lease_running`
     case `clone_failed`
+    case `push_failed`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`no_commits`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`, .`clone_failed`]
+    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`no_commits`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`, .`clone_failed`, .`push_failed`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -8895,6 +8896,7 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case "already_moved": self = .`already_moved`
         case "lease_running": self = .`lease_running`
         case "clone_failed": self = .`clone_failed`
+        case "push_failed": self = .`push_failed`
         default: self = .unknown(rawValue)
         }
     }
@@ -8928,6 +8930,7 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case .`already_moved`: "already_moved"
         case .`lease_running`: "lease_running"
         case .`clone_failed`: "clone_failed"
+        case .`push_failed`: "push_failed"
         case .unknown(let value): value
         }
     }
@@ -9525,6 +9528,24 @@ public struct MoveCancelParams: Codable, Sendable {
     }
 }
 
+public struct MovePushParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct MovePushResult: Codable, Sendable {
+    public var `branch`: String
+    public var `head`: String
+    public init(`branch`: String, `head`: String) {
+        self.`branch` = `branch`
+        self.`head` = `head`
+    }
+}
+
 public struct MoveWorktreeCleanParams: Codable, Sendable {
     public var `moveId`: Id
     public var `idempotencyKey`: Id
@@ -9784,6 +9805,7 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case moveCommit = "move.commit"
     case moveStart = "move.start"
     case moveCancel = "move.cancel"
+    case movePush = "move.push"
     case moveWorktreeClean = "move.worktree.clean"
     case moveStatus = "move.status"
     case avatarFramesGenerate = "avatar.frames.generate"

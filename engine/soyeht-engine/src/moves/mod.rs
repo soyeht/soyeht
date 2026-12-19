@@ -34,6 +34,7 @@ mod manifest;
 mod materialize;
 pub(crate) mod native;
 mod prepare;
+mod push;
 mod put;
 mod receive;
 mod repo_key;
@@ -117,6 +118,7 @@ pub(crate) fn handles(method: &str) -> bool {
             | method::MOVE_MATERIALIZE
             | method::MOVE_START
             | method::MOVE_WORKTREE_CLEAN
+            | method::MOVE_PUSH
             | method::MOVE_COMMIT
             | method::MOVE_CANCEL
             | method::MOVE_STATUS
@@ -146,6 +148,7 @@ pub(crate) fn request(
         method::MOVE_MATERIALIZE => materialize::materialize(core, connection, params),
         method::MOVE_START => start::start(core, connection, params),
         method::MOVE_WORKTREE_CLEAN => clean::worktree_clean(core, connection, params),
+        method::MOVE_PUSH => push::push(core, connection, params),
         method::MOVE_PREPARE => prepare::prepare(core, connection, params),
         method::MOVE_PART_GET => artifacts::part_get(core, params),
         method::MOVE_COMMIT => commit::commit(core, connection, params),

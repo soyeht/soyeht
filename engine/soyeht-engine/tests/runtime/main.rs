@@ -69,6 +69,7 @@ mod move_arrival;
 mod move_check;
 mod move_clone;
 mod move_native;
+mod move_push;
 mod move_source;
 mod move_source_states;
 mod move_target;
