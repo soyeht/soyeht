@@ -1,7 +1,7 @@
 # ADR 0193: The engine keeps the computer awake for the agents
 
-- Status: accepted (the engine, the Linux lock and the assertions of macOS and Windows; the lid of
-  macOS and of Windows land in the slices named in "Slices")
+- Status: accepted (the engine, the Linux lock, the assertions of macOS and Windows, and the macOS
+  helper; the lid of Windows lands in the slice named in "Slices")
 - Date: 2026-12-17
 
 ## Context
@@ -89,19 +89,101 @@ It keeps a marker file naming that it set the flag, written before it sets it: i
 at start only when the marker says it was the one that set it, and it never clears a flag that was
 already on when it was asked, which is the person's own `pmset` setting.
 
-*Threat model.* A local program of the same user that is not the engine must not be able to keep
-the machine awake or to clear a setting; the uid and signature checks are what stand in the way.
-A program that can write the folder of the socket is root. The helper takes no input beyond a few
-fixed messages, parsed with bounds, and a malformed one closes the connection. Removing the app
-unregisters the daemon, which clears the flag as it ends. The helper is security-sensitive code and
-its slice is reviewed as such.
+*The socket and the words.* The helper's label is the profile's `powerdLaunchdLabel`
+(`<prefix>.powerd`, so it contains "next"), its socket is `/var/run/<label>/power.sock` in a folder
+of root's (mode 0755; the socket is 0666, because who may use it is decided by the peer and not by
+the mode) and its marker is `/var/db/<label>/set-by-powerd` (0700, outliving a reboot as the flag
+does). The words are two requests, `hold <floor>` and `release`, and the answers `held`,
+`lifted battery`, `lifted thermal`, `released`, `busy` and `error`, in lines of at most 32 bytes
+(`soyeht_platform::power::helper`, which the helper and the engine both use). `hold` is said again every
+5 seconds: it is the heartbeat, it carries the floor, and the answer tells the engine whether the
+flag is on. The helper lets go after 20 seconds of silence. One connection holds at a time; another
+is told `busy` and closed. The helper looks at the battery and the heat every 10 seconds as well, so
+a hung engine does not keep a draining laptop awake, and it has a floor of its own (5%) under the
+engine's.
+
+*The flag.* It is the `SleepDisabled` key of the system power settings, read with
+`IOPMCopySystemPowerSettings` and set with `IOPMSetSystemPowerSetting`, which the system allows only
+to root; it is what `pmset disablesleep` writes. The helper sets it only while the flag is off and
+the marker is written (written and flushed first, so a crash between the two still leaves it), and
+clears it only when the marker exists. Heat is read from the system's thermal-pressure level
+(`com.apple.system.thermalpressurelevel`), and "serious" is level 2 or more, the level
+`NSProcessInfo` calls serious; a system that does not say is taken as not hot.
+
+*In the app.* `Contents/Library/LaunchDaemons/<label>.plist` is written into the bundle by
+`apps/mac/powerd-plist.sh`, a build phase of the project (the label comes from the build setting
+`SOYEHT_POWERD_LABEL`, which `scripts/package_mac.py` sets from the profile), and names the helper
+program in `Contents/MacOS` with `--label` and `--engine-identifier`. `scripts/package_mac.py`
+builds, signs (under the profile's identifier) and checks both. The app registers it with
+`SMAppService.daemon(plistName:)` (`PowerHelperRegistration` in `apps/shared`) when the person turns
+keep-awake on, never at launch, and opens System Settings at Login Items only when the person
+clicks (`SMAppService.openSystemSettingsLoginItems()`). The person approves once; neither the app
+nor the helper ever asks for a password.
+
+*In the engine.* `soyeht_platform::power::Hold::cover_lid` opens one connection to the helper and
+keeps it for as long as the hold lives; dropping the hold, or the process ending, closes it, which
+clears the flag. A helper that is not there is not an error of the hold: the idle assertion
+stands, `lidCovered` is false, and on a computer with an internal battery the state is
+`needs_approval`, the new, additive value of `PowerState` that makes clients show
+`keepAwakeNeedsApproval`.
+
+*Threat model.* What must not happen: a local program that is not the engine keeps the machine
+awake or clears a setting; a program makes the helper clear a flag the person set; a crash leaves
+the flag on for good.
+
+- A program of another user, and root's own, is not served: the peer's user is read from the
+  credentials the kernel took at `connect` (`LOCAL_PEERCRED`) and must be the console user, and
+  never root. Nothing the peer says counts. A refused peer gets no answer and no log line carries
+  a name or a path.
+- A program of the console user that is not the engine is not served once the helper is signed: the
+  peer's audit token (`LOCAL_PEERTOKEN`, which cannot be reused by another process the way a process id
+  can) is checked with the Security framework against `anchor apple generic and identifier
+  "<engine identifier>" and certificate leaf[subject.OU] = "<the helper's own team>"`. The
+  team is read from the helper's own signature, so no team is written in the repository, and the
+  helper and the engine, signed by one identity in one app, always agree. An unsigned
+  development build (the helper has no team) skips only this second check and logs
+  `powerd.unsigned_build`. A requirement is never built from text that is not plain letters,
+  digits, dots and dashes.
+- Not covered, on purpose: a program running as the console user with the engine's own signature
+  (it is the engine) and a program that can write to `/var/run` or `/var/db` (it is root). A program
+  that already runs as the person can run `pmset` only with a password, which is what the helper
+  stops it from avoiding.
+- Admission is checked once, when a connection is made. A person who switches users with Fast User
+  Switching while the engine holds keeps that hold until the engine's connection ends (the engine
+  of the first user is still running, and the heartbeat or the close is what lets go); the second
+  user at the console cannot connect unless it is that user's own engine, and the helper serves one
+  holder at a time, so it is told `busy` while the first holds.
+- The dev and prod apps have helpers of their own (their labels, sockets and markers differ) and an
+  engine speaks only to its own profile's helper. When both hold, the one that set the flag clears it
+  when it lets go, and the other's hold has a gap of up to one heartbeat (5 seconds) until it sets
+  the flag again; nothing hands a hold from one helper to the other.
+- A flood of connections is not a way to fill the disk or the process table: the user is checked
+  before a thread is spent, at most 8 connections are served at once (the others are closed
+  unanswered), a refused peer and a failed accept are logged once and then as a count each minute,
+  and the log is a rotating file (`soyeht_platform::log::to_file`, 5 files of 16 MiB at most) in a
+  folder of root's, not a file that grows.
+- A helper that is ending answers `error` to any `hold` that is still on its way, so the flag is
+  never set again just before the process exits.
+- Every message is a bounded line parsed exactly; anything else closes the connection and lets go.
+  The helper runs no command, reads no path a client names, and its folders are made from a label
+  that must be plain text containing "next".
+- The flag is never left on by a crash of the engine (the connection closes, or the heartbeat
+  stops), by a crash of the helper (the marker is found at the next start; launchd keeps the
+  helper alive), or by removing the app (unregistering stops the daemon with a signal, which clears
+  the flag). A flag the helper did not set, because the person set it, is left on in every case.
+- A residue: if the person turns the flag on by hand while the helper holds it, the helper's marker
+  is still there and the helper clears it when it lets go. Setting it back is one command, and the
+  alternative (reading who wrote the flag) does not exist.
+
+The helper is security-sensitive code and its slice is reviewed as such.
 
 ## Slices
 
 1. This ADR, contract 27, the settings, the status and the event, the platform seam, the engine and
    the Linux inhibitors: the lid is covered on Linux.
 2. The Windows lid action.
-3. `soyeht-powerd` and the Mac's registration.
+3. `soyeht-powerd` and the Mac's registration: the helper, its plist in the app, the registration
+   logic in `apps/shared`, and the engine's client with the state `needs_approval`.
 4. The switch and its popover on the Mac, in `apps/shared` and `apps/mac`.
 5. The switch and its popover in the Windows and Linux app.
 

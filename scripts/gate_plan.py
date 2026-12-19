@@ -271,7 +271,7 @@ def review_reasons(path: str) -> list[str]:
          or path in {"contracts/protocol.json", "contracts/profiles.json"}),
         ("editor", path.startswith(("apps/mac/Sources/Editor", "engine/soyeht-editor/", engine + "editor/"))
          or desktop_editor(path)),
-        ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/"))
+        ("security", path.startswith(("engine/soyeht-platform/src/", "engine/soyeht-ptyd/", "engine/soyeht-powerd/"))
          or name.startswith(SECURITY_ENGINE)
          or ("permissions" in path and "web" in path)),
         ("secret keeping", path.startswith(SECRET_KEEPING)),

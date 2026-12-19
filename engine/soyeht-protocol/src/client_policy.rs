@@ -88,6 +88,7 @@ pub const KEEP_AWAKE_BATTERY_FLOOR_TITLE: &str = "On battery, keep awake down to
 pub const KEEP_AWAKE_BATTERY_FLOOR_ONLY: &str = "Never on battery";
 pub const KEEP_AWAKE_UNSUPPORTED: &str = "This computer cannot be kept awake from Soyeht.";
 pub const KEEP_AWAKE_FAILED: &str = "Soyeht could not keep the computer awake. Try again.";
+pub const KEEP_AWAKE_NEEDS_APPROVAL: &str = "To keep running with the lid closed, approve Soyeht once in System Settings > General > Login Items.";
 pub const COPY_CODE: &str = "Copy code";
 pub const COPIED_CODE: &str = "Copied";
 pub const CRASH_NOTICE_TITLE: &str = "Soyeht closed unexpectedly";

@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_hold_is_made_and_released() {
         let hold = keep_awake("Soyeht platform test").unwrap();
-        assert!(!hold.lid_covered());
+        assert_eq!(hold.lid(), super::super::Lid::Uncovered);
         drop(hold);
         drop(keep_awake("again").unwrap());
     }

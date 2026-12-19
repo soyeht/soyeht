@@ -1,8 +1,10 @@
 import contextlib
 import io
 import json
+import os
 import plistlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -339,7 +341,7 @@ class SigningCallTests(unittest.TestCase):
             self.assertNotIn("default.metallib", names)
             self.assertLess(names.index("Inner"), names.index("Inner.framework"))
             self.assertEqual(
-                set(names), {"Inner", "Inner.framework", "soyeht", "soyeht-avatar-build", "soyeht-engine", "soyeht-mcp", "soyeht-ptyd"}
+                set(names), {"Inner", "Inner.framework", "soyeht", "soyeht-avatar-build", "soyeht-engine", "soyeht-mcp", "soyeht-powerd", "soyeht-ptyd"}
             )
 
     def test_a_universal_library_is_thinned_to_arm64_and_one_without_it_stops_the_run(self):
@@ -472,6 +474,42 @@ class CheckTests(unittest.TestCase):
         self.assertIn("Inner: hardened runtime is off", text)
         self.assertIn("Frameworks/Inner.framework", text.replace("Contents/", ""), "a bundle is checked too")
         self.assertIn("soyeht-engine: identifier is not com.soyeht.next.engine", text)
+
+    def test_the_power_helper_plist_must_name_the_profile_and_the_program_in_the_bundle(self):
+        from test_packaging_fixtures import write_daemon_plist
+
+        with tempfile.TemporaryDirectory() as temporary:
+            app = fake_app(Path(temporary))
+            self.assertEqual(package_mac.daemon_plist_problems(app), [])
+            plist = next((app / package_mac.DAEMONS_FOLDER).glob("*.plist"))
+            changed = plistlib.loads(plist.read_bytes())
+            changed["ProgramArguments"][-1] = "example.engine"
+            plist.write_bytes(plistlib.dumps(changed))
+            self.assertEqual(len(package_mac.daemon_plist_problems(app)), 1)
+            write_daemon_plist(app)
+            (app / "Contents/MacOS/soyeht-powerd").unlink()
+            self.assertEqual(len(package_mac.daemon_plist_problems(app)), 1)
+            (app / package_mac.DAEMONS_FOLDER / "extra.plist").write_bytes(b"")
+            self.assertEqual(len(package_mac.daemon_plist_problems(app)), 1, "one plist, and the profile's")
+
+    def test_the_project_script_writes_the_plist_the_check_accepts(self):
+        label = package_mac.PROFILE["powerdLabel"]
+        self.assertEqual(label, f"{package_mac.PROFILE['launchdPrefix']}.powerd")
+        self.assertEqual(package_mac.xcode_settings(package_mac.release.current())["SOYEHT_POWERD_LABEL"], label)
+        script = package_mac.ROOT / "apps/mac/powerd-plist.sh"
+        with tempfile.TemporaryDirectory() as temporary:
+            app = fake_app(Path(temporary))
+            for old in (app / package_mac.DAEMONS_FOLDER).iterdir():
+                old.unlink()
+            environment = {
+                **os.environ,
+                "SOYEHT_POWERD_LABEL": label,
+                "PRODUCT_BUNDLE_IDENTIFIER": package_mac.APP_ID,
+                "TARGET_BUILD_DIR": str(app.parent),
+                "CONTENTS_FOLDER_PATH": f"{app.name}/Contents",
+            }
+            subprocess.run(["/bin/sh", script], check=True, env=environment)
+            self.assertEqual(package_mac.daemon_plist_problems(app), [])
 
     def test_the_bundle_info_must_match_the_contract_and_the_production_identity(self):
         made = package_mac.release.current()

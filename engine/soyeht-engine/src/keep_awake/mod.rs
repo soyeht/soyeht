@@ -41,10 +41,15 @@ use policy::Want;
 use serde_json::{Value, json};
 use soyeht_platform::{
     log::{self, Failure as _},
-    power::{self, Source},
+    power::{self, Lid, Source, helper},
 };
-use soyeht_protocol::{PowerState, PowerStatus, event, setting};
+use soyeht_protocol::{
+    PowerState, PowerStatus, event,
+    profile::{self, Profile},
+    setting,
+};
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -54,7 +59,7 @@ use std::{
 use tokio::sync::Notify;
 
 pub(crate) use port::SystemAwake;
-pub use port::{Applied, AwakePort};
+pub use port::{Applied, AwakePort, Helper};
 
 /// How often the power source is read again.
 const POLL: Duration = Duration::from_secs(60);
@@ -70,6 +75,8 @@ pub(crate) struct State {
     newest: Arc<AtomicU64>,
     /// Wakes the watch before its minute is over.
     wake: Arc<Notify>,
+    /// Where the Mac's power helper of this engine's profile listens.
+    helper_socket: PathBuf,
 }
 
 impl State {
@@ -78,6 +85,7 @@ impl State {
             port: SharedPort::new(port),
             newest: Arc::new(AtomicU64::new(0)),
             wake: Arc::new(Notify::new()),
+            helper_socket: helper_socket(&profile::DEV),
             status: PowerStatus {
                 keep_awake: false,
                 state: PowerState::Off,
@@ -86,6 +94,18 @@ impl State {
                 battery_percent: None,
             },
         }
+    }
+}
+
+/// The socket of the power helper that goes with `profile`'s app.
+fn helper_socket(profile: &Profile) -> PathBuf {
+    helper::socket_path(profile.powerd_launchd_label)
+}
+
+impl State {
+    /// Looks for the power helper of `profile`, the one the app of that profile registers.
+    pub(crate) fn use_helper_of(&mut self, profile: &Profile) {
+        self.helper_socket = helper_socket(profile);
     }
 }
 
@@ -118,6 +138,7 @@ struct Turn {
     port: SharedPort<dyn AwakePort>,
     newest: Arc<AtomicU64>,
     number: u64,
+    socket: PathBuf,
 }
 
 impl Turn {
@@ -127,6 +148,7 @@ impl Turn {
             port: state.port.clone(),
             newest: Arc::clone(&state.newest),
             number: state.issue(),
+            socket: state.helper_socket.clone(),
         }
     }
 }
@@ -150,7 +172,11 @@ fn pass(turn: &Turn, wish: bool, floor: i64) -> Result<Option<Pass>> {
         }
         let source = if wish { port.source() } else { Source::MAINS };
         let want = policy::decide(wish, floor, source);
-        let applied = port.apply(want == Want::Hold);
+        let helper = Helper {
+            socket: &turn.socket,
+            floor_percent: u8::try_from(floor).unwrap_or(100),
+        };
+        let applied = port.apply(want == Want::Hold, helper);
         Ok(Some(Pass {
             number: turn.number,
             wish,
@@ -164,7 +190,11 @@ fn pass(turn: &Turn, wish: bool, floor: i64) -> Result<Option<Pass>> {
 /// What a pass leaves as the state, in the protocol's words.
 fn status_after(pass: &Pass) -> PowerStatus {
     let (state, paused_reason, lid_covered) = match (&pass.applied, pass.want.clone()) {
-        (Ok(applied), Want::Hold) if applied.held => (PowerState::Held, None, applied.lid_covered),
+        (Ok(applied), Want::Hold) if applied.held => match applied.lid {
+            Lid::Covered => (PowerState::Held, None, true),
+            Lid::Uncovered => (PowerState::Held, None, false),
+            Lid::NeedsApproval => (PowerState::NeedsApproval, None, false),
+        },
         (Ok(_), Want::Pause(reason)) => (PowerState::Paused, Some(reason), false),
         (Ok(_), _) => (PowerState::Off, None, false),
         (Err(power::Error::Unsupported), _) => (PowerState::Unsupported, None, false),

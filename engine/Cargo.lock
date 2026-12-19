@@ -1733,6 +1733,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "soyeht-powerd"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "soyeht-platform",
+]
+
+[[package]]
 name = "soyeht-process"
 version = "0.1.0"
 dependencies = [

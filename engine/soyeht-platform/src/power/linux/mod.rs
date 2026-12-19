@@ -9,7 +9,7 @@
 //!   Without this one there is no hold.
 //! - `handle-lid-switch`, mode `block`: closing the lid of a laptop does not suspend it. logind's
 //!   policy lets an ordinary user ask for it on a system with the default polkit rules; where it
-//!   says no, the hold is made without it and [`Hold::lid_covered`](super::Hold::lid_covered) is
+//!   says no, the hold is made without it and [`Hold::lid`](super::Hold::lid) is
 //!   false.
 //!
 //! The bus is spoken to directly ([`wire`]): one call needs a Unix socket, the `EXTERNAL`
@@ -391,7 +391,7 @@ mod tests {
             "{held}"
         );
         assert_eq!(
-            hold.lid_covered(),
+            hold.lid() == super::super::Lid::Covered,
             lines.iter().any(|line| line.contains("handle-lid-switch")),
             "{held}"
         );

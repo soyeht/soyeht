@@ -45,7 +45,10 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 - `keepAwake`: the setting;
 - `state`: `off` (not asked), `held`, `paused` (asked, and let go for the reason in
   `pausedReason`; the engine holds again by itself), `unsupported` (this system cannot be kept
-  awake; nothing is held) or `failed` (the system said no; the engine tries again within a minute);
+  awake; nothing is held), `failed` (the system said no; the engine tries again within a minute) or
+  `needs_approval` (a Mac laptop, kept awake as in `held`, whose lid is not covered until the person
+  approves the helper once, section 4; the engine looks again every minute, and the state becomes
+  `held` with `lidCovered` once it is approved);
 - `pausedReason`: `battery_floor` (the charge reached the floor) or `battery_only` (the floor is
   "never on battery" and the computer runs on its battery);
 - `lidCovered`: `true` only while `held`, and when closing the lid is covered too;
@@ -54,9 +57,11 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwakeHelp`,
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
-`keepAwakeUnsupported`, `keepAwakeFailed`). The switch reads on only while the state is `held`. A
-`paused` switch shows the reason ("Paused: battery at 20%."), a `failed` or `unsupported` one the
-matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
+`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`). The switch reads on while the
+state is `held` or `needs_approval`. A `paused` switch shows the reason ("Paused: battery at
+20%."), a `failed` or `unsupported` one the matching text, `needs_approval` shows
+`keepAwakeNeedsApproval` with a button that opens System Settings at Login Items (only when the
+person clicks it), and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
 of the switch and Preferences show the same two settings.
 
 ## 3. The battery
@@ -87,7 +92,16 @@ the same of closing the lid. What each system gives, without administrator right
 | --- | --- | --- |
 | Linux | logind inhibitor `sleep:idle` | logind inhibitor `handle-lid-switch`, asked for in the same connection; an ordinary user may ask for it with the default policy. When the system says no, `lidCovered` is `false`. Released by the system when the engine ends. |
 | Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` on a thread of its own, never `ES_DISPLAY_REQUIRED` | the lid action of the power plan, set to "do nothing" while the switch is on; what was there is saved and put back (ADR 0193). |
-| macOS | IOKit assertion `PreventUserIdleSystemSleep` | a helper the person approves once in System Settings sets the system's sleep-disabled flag while the switch is on and puts it back (ADR 0193). Without the approval, `lidCovered` is `false`. |
+| macOS | IOKit assertion `PreventUserIdleSystemSleep` | a helper (`soyeht-powerd`, a launchd daemon in the app) that the person approves once in System Settings sets the system's sleep-disabled flag while the switch is on and puts it back (ADR 0193). Without the approval the lid is not covered: a laptop says `needs_approval`, a Mac with no battery stays `held` with `lidCovered` `false`. |
+
+The helper checks who connects once, when the connection is made: the peer's user must be the
+console user and, in a signed app, its code the engine's. A connection that was admitted keeps its
+hold when another person takes the console with Fast User Switching, until the engine ends it or
+stops its heartbeat (the helper lets go after 20 seconds of silence); the new person at the console
+cannot connect unless it is that person's own engine, and while the first connection holds the
+helper tells it `busy`. A helper that is not found on one beat is not reported at once: the state is
+`needs_approval` only when it is missing on two beats in a row (the engine looks every minute, and the
+heartbeat is 5 seconds), so a helper that is restarting is not mistaken for one that was never approved.
 
 Closed-lid running on a battery drains it, and a laptop in a bag can heat up: `keepAwakeBatteryNote`
 says so, and the helper and the floor are what limit it. The engine never changes a system setting it
@@ -111,5 +125,9 @@ result under it.
 - The D-Bus call to logind is built and its reply read from bytes in the platform's tests, and on a
   machine with systemd-logind the test holds the lock and finds it in `systemd-inhibit --list`.
 - On macOS the test holds the assertion and finds it, then not, in `pmset -g assertions`.
+- The helper's words (`soyeht_platform::power::helper`), its marker and release rules, its socket,
+  heartbeat and refusal of a peer are tested without root against a fake flag; the engine's client
+  of it is tested against a fake helper on a socket. The flag itself, the console-user and code
+  checks and the engine's end-to-end run are measured on a Mac (ADR 0193).
 - The engine tests run the switch, the battery rule, the floor choices, the refusal and the restart
   against a fake port.

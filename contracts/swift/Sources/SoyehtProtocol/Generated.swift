@@ -1528,9 +1528,10 @@ public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseItera
     case `paused`
     case `unsupported`
     case `failed`
+    case `needs_approval`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [PowerState] = [.`off`, .`held`, .`paused`, .`unsupported`, .`failed`]
+    public static let allCases: [PowerState] = [.`off`, .`held`, .`paused`, .`unsupported`, .`failed`, .`needs_approval`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -1539,6 +1540,7 @@ public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseItera
         case "paused": self = .`paused`
         case "unsupported": self = .`unsupported`
         case "failed": self = .`failed`
+        case "needs_approval": self = .`needs_approval`
         default: self = .unknown(rawValue)
         }
     }
@@ -1549,6 +1551,7 @@ public enum PowerState: RawRepresentable, Codable, Hashable, Sendable, CaseItera
         case .`paused`: "paused"
         case .`unsupported`: "unsupported"
         case .`failed`: "failed"
+        case .`needs_approval`: "needs_approval"
         case .unknown(let value): value
         }
     }
