@@ -57,12 +57,21 @@ offers exactly `Setting.powerBatteryFloorPercentChoices` (Swift) or
 What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwakeHelp`,
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
-`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`). The switch reads on while the
-state is `held` or `needs_approval`. A `paused` switch shows the reason ("Paused: battery at
-20%."), a `failed` or `unsupported` one the matching text, `needs_approval` shows
-`keepAwakeNeedsApproval` with a button that opens System Settings at Login Items (only when the
-person clicks it), and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
-of the switch and Preferences show the same two settings.
+`keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`, `keepAwakeApprove`). The
+button in the window reads on only while the state is `held`. A `paused` one shows the reason
+("Paused: battery at 20%.", the floor the person chose), a `failed` or `unsupported` one the
+matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
+of the button and Preferences show the same two settings. The switch inside them shows what the
+person asked for (`keepAwake`), not what the engine did, so a paused or failed request can still be
+turned off, and it is pending until the engine answers. The floor picker offers exactly the choices
+of the contract and names the largest one `keepAwakeBatteryFloorOnly`.
+
+On the Mac, while the helper of section 4 waits for the person's approval and the switch is on,
+the popover shows `keepAwakeNeedsApproval` with a button, `keepAwakeApprove`, that opens the place
+where it is approved. Until the helper slice lands, that state is the Mac's own (the helper's
+registration, `PowerReplica.helperNeedsApproval`), not a field of `PowerStatus`; turning the switch
+on calls `PowerReplica.registerHelper`, and only a click on the button calls
+`PowerReplica.requestHelperApproval`.
 
 ## 3. The battery
 
