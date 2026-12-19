@@ -10,12 +10,18 @@ use soyeht_client::r#move::{
 };
 use soyeht_client::r#move::{Computer, Held};
 use soyeht_protocol::{
-    MoveFinding, MovePeer, MovePhase, MoveRefusal, MoveSide, MoveWarning, MoveWarningKind,
+    EngineCapability, MoveFinding, MovePeer, MovePhase, MoveRefusal, MoveSide, MoveWarning,
+    MoveWarningKind,
 };
 use std::sync::Arc;
 
 /// What a computer answered to the check of the sheet.
 type Answer = Result<Box<Checked>, Box<Outcome>>;
+
+/// What the engine of a computer lists for the move of a session, as the wire writes it.
+fn offered() -> Value {
+    serde_json::to_value(EngineCapability::SessionMove).unwrap_or_default()
+}
 
 fn computer(peer: &Value) -> Option<Computer> {
     Some(Computer {
@@ -23,7 +29,7 @@ fn computer(peer: &Value) -> Option<Computer> {
             engine_id: peer["engineId"].as_str()?.to_owned(),
             name: peer["name"].as_str()?.to_owned(),
         },
-        machine: Arc::new(Unreached(vec![json!("session-move")])),
+        machine: Arc::new(Unreached(vec![offered()])),
     })
 }
 
@@ -132,7 +138,8 @@ pub(crate) fn sheet(page: &str, pane_name: &str) -> Option<Held> {
     match page {
         "ready" => sheet.stop_turn = true,
         "moving" | "refused" | "stopped" | "paused" | "done" => {
-            sheet.stop_turn = true;
+            // The refusal is the answer to a move asked while the turn runs and was not stopped.
+            sheet.stop_turn = page != "refused";
             sheet.begin();
             sheet.apply(Update::Report {
                 index: 0,
