@@ -161,7 +161,7 @@ extension MoveCall {
   /// Takes up a move a client left (section 10.5, "Finish"): it asks both engines where the move is
   /// and goes on from there.
   private func takeUp(_ moveId: String, _ choice: MoveChoice) async -> MoveOutcome {
-    await open(moveId, choice) { opened, source, target in
+    await open(moveId, choice, reach: .wait) { opened, source, target in
       var run = opened
       run.manifest = self.source.machine.preparedManifest(moveId: moveId)
       switch moveResumeAt(source: source?.state, target: target?.state) {
@@ -181,7 +181,7 @@ extension MoveCall {
   /// "Cancel the move" for a move that is open: before the commit both engines are cancelled; after
   /// it, this is "Bring it back" (section 8.3).
   private func cancelMove(_ moveId: String, _ choice: MoveChoice) async -> MoveOutcome {
-    await open(moveId, choice) { run, source, target in
+    await open(moveId, choice, reach: .cancelling) { run, source, target in
       let next: MoveNext
       if source?.state == .committed {
         next = await bringBack(run, moveCancelled())
@@ -264,35 +264,64 @@ extension MoveCall {
     }
   }
 
+  /// How an open move is read: the target is waited for, or (when the person cancels a move that
+  /// has not committed) given up on after the carrier's tries.
+  enum MoveReach { case wait, cancelling }
+
   /// Reads the move as the two engines say it (what the carrier holds of it, and each end's status)
   /// and goes on with it, or ends with the reason it could not be read.
   ///
   /// Reading changes nothing, so when the person cancels the call that waits for an answer, the
-  /// move is where it was and still waits for them: the pause is the answer, never `cancelled`
-  /// (section 10.5). The source is read first, and a move it holds only prepared is paused at its
-  /// copy; any other (committed, or not read at all) is paused at the target that does not answer.
+  /// move is where it was and still waits for them: the pause is the answer (section 10.5).
+  ///
+  /// A person who cancels a move the source still holds only prepared does not need the target:
+  /// when it does not answer, it is taken for a target that holds nothing, and the source is
+  /// released alone (section 8.3). The source never starts an uncommitted move.
   private func open(
-    _ moveId: String, _ choice: MoveChoice,
+    _ moveId: String, _ choice: MoveChoice, reach: MoveReach,
     then next: (MoveRun, MoveInfo?, MoveInfo?) async -> MoveOutcome
   ) async -> MoveOutcome {
-    var infos: [MoveInfo?] = []
-    for end in [MoveEnd.source, .target] {
-      switch await status(end, moveId, .patient) {
-      case .success(let info): infos.append(info)
-      case .failure(.person): return .paused(pauseWhileReading(infos.first ?? nil))
-      case .failure(let halt): return endedBy(end, halt, .cancelled)
-      }
+    let source: MoveInfo?
+    switch await status(.source, moveId, .patient) {
+    case .success(let info): source = info
+    case .failure(.person): return pauseWhileReading(.unread)
+    case .failure(let halt): return endedBy(.source, halt, .cancelled)
+    }
+    let beforeCommit = source?.state == .preparing || source?.state == .prepared
+    let tries = MovePersist.times(UInt64(ClientPolicy.movePartRetries))
+    let target: MoveInfo?
+    switch await status(
+      .target, moveId, reach == .cancelling && beforeCommit ? tries : .patient)
+    {
+    case .success(let info): target = info
+    case .failure(.failed(let failure))
+    where reach == .cancelling && beforeCommit
+      && failure.isLost:
+      target = nil
+    case .failure(.person): return pauseWhileReading(.read(source))
+    case .failure(let halt): return endedBy(.target, halt, .cancelled)
     }
     return await next(
-      MoveRun(moveId: moveId, nonce: time.newId(), choice: choice), infos[0], infos[1])
+      MoveRun(moveId: moveId, nonce: time.newId(), choice: choice), source, target)
   }
 
-  /// The pause a move waits at when the person cancels the reading of it: at its copy while the
-  /// source holds it before the commit, otherwise at the engine that does not answer.
-  private func pauseWhileReading(_ source: MoveInfo?) -> MovePause {
+  /// What the source said when the person cancelled the reading of the move.
+  private enum MoveRead {
+    case unread
+    case read(MoveInfo?)
+  }
+
+  /// What the person's cancel of the reading of a move leaves, by what the source said: nothing was
+  /// read (the cancel came during the source's read) or a move held only prepared waits at its
+  /// copy; one the source committed waits at the target that does not answer; a source that holds
+  /// nothing more (released, or it knows no such move) has nothing left to wait for, and the move
+  /// is cancelled, as the engines say.
+  private func pauseWhileReading(_ read: MoveRead) -> MoveOutcome {
+    guard case .read(let source) = read else { return .paused(.copying) }
     switch source?.state {
-    case .preparing, .prepared: .copying
-    default: .nowhere
+    case .preparing, .prepared: return .paused(.copying)
+    case .committing, .committed: return .paused(.nowhere)
+    default: return moveCancelled()
     }
   }
 }
