@@ -155,6 +155,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   private let showsConfiguration: Bool
   private let style: AgentConversationStyle
   private let onExplicitRemoteAction: () -> Void
+  private let hidesComposerOfRecord: Bool
   private let harnessControl: HarnessControl
   @State private var viewer = AgentPaneViewer()
   @State private var follow = AgentConversationFollow()
@@ -168,6 +169,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     showsConfiguration: Bool = true,
     style: AgentConversationStyle = .standard,
     onExplicitRemoteAction: @escaping () -> Void = {},
+    hidesComposerOfRecord: Bool = false,
     @ViewBuilder harnessControl: () -> HarnessControl
   ) {
     self.client = client
@@ -176,6 +178,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     self.showsConfiguration = showsConfiguration
     self.style = style
     self.onExplicitRemoteAction = onExplicitRemoteAction
+    self.hidesComposerOfRecord = hidesComposerOfRecord
     self.harnessControl = harnessControl()
   }
 
@@ -489,11 +492,12 @@ extension AgentConversationView where HarnessControl == EmptyView {
     #endif
   }
 
-  /// The composer, which a record does not have: its session moved to another computer, and the
-  /// engine refuses what is typed (contract 26, section 5.5). The empty row keeps its place for the
-  /// layout, which counts its rows.
+  /// The composer, which a record does not have where the host says so: its session moved to
+  /// another computer, and the engine refuses what is typed (contract 26, section 5.5). The empty
+  /// row keeps its place for the layout, which counts its rows. A host that does not draw the
+  /// record keeps the composer.
   @ViewBuilder private var composer: some View {
-    if let pane, MoveRecord.isOf(pane) {
+    if hidesComposerOfRecord, let pane, MoveRecord.isOf(pane) {
       Color.clear.frame(height: 0)
     } else {
       AgentComposer(

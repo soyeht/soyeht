@@ -99,11 +99,19 @@ struct MoveCall: Sendable {
     _ end: MoveEnd, _ method: RequestMethod, _ params: P, _ persist: MovePersist
   ) async -> Result<T, MoveHalt> {
     let began = time.nowMs()
+    var waiting = false
     while true {
       let answer: Result<T, MoveHalt> = await ask(end, method, params, persist)
       guard case .failure(.failed(let failure)) = answer, failure.isBusy,
         moveElapsed(since: began, now: time.nowMs()) < UInt64(ClientPolicy.moveCommitWaitMs)
-      else { return answer }
+      else {
+        if waiting { report(.reached(end)) }
+        return answer
+      }
+      if !waiting {
+        report(.waiting(end))
+        waiting = true
+      }
       await time.pause(moveRetryPause)
     }
   }

@@ -201,6 +201,7 @@ struct MoveSheetView: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
       Text(verbatim: text).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
       if let silent = sheet.silent { caption(silent) }
+      if let waiting = sheet.waiting { caption(waiting) }
       if cancellable {
         HStack {
           Spacer()

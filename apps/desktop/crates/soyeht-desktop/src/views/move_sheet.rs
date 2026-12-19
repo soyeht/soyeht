@@ -445,6 +445,8 @@ fn moving_page(
     let mut page: Vec<AnyElement> = vec![progress_line(line)];
     page.extend(
         card.silent()
+            .into_iter()
+            .chain(card.waiting())
             .map(|text| said(palette, &text).into_any_element()),
     );
     page.push(footer(

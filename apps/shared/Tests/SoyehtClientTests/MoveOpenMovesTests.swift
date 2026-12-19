@@ -310,6 +310,29 @@ struct MoveOpenMovesTests {
     #expect(MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("Mac ") == true)
     #expect(MoveSheetEntry.arrival(for: "none", in: client) == nil)
     #expect(MoveSheetEntry.record(for: "p", in: client) == nil)
+
+  @Test("a paused Bring it back can be closed while the pane is still the record that offers it")
+  @MainActor func closingAPausedBringBack() async throws {
+    let rig = try scriptedRig(
+      """
+      {"start": {"source": "committed", "target": "arrived"},
+       "faults": [{"on": "target move.cancel", "do": "disconnect", "times": 99}]}
+      """)
+    let client = EngineClient(socket: "/tmp/move-record-close.sock")
+    client.connected = true
+    client.acceptPane(movedPane(id: "move-1"))
+    client.moveRoute = route(rig)
+    let record = try #require(client.openMoves.record(of: movedPane(id: "move-1"), now: Date()))
+    let model = try #require(MoveSheetEntry.bringingBack(record, in: client))
+    try await waitFor {
+      if case .ended(.paused) = model.sheet.stage { true } else { false }
+    }
+    #expect(model.canDismiss, "the record's card is the way back to it")
+    // A pane that is no longer the record has no card to come back by.
+    var pane = movedPane(.released, id: "move-1")
+    pane.move = nil
+    client.acceptPane(pane)
+    #expect(!model.canDismiss)
   }
 
   @Test("Bring it back asks the target first and releases the source after its answer")

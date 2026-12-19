@@ -36,6 +36,11 @@ struct MoveRecordCardView: View {
     MoveMarkerCard(text: card.record.text, identifier: "move-record") {
       HStack(spacing: MacTheme.Space.x8) {
         Spacer()
+        Button(ClientPolicy.moveBringBack, action: bringBack)
+          .buttonStyle(.panePrimary)
+          .disabled(!card.canBringBack)
+          .help(card.bringBackReason ?? "")
+          .accessibilityIdentifier("move-bring-back")
         // The other computer's panes are not in this window yet (contract 22): the button is there
         // and says why it does nothing.
         Button(ClientPolicy.moveOpenThere) {}
@@ -43,11 +48,6 @@ struct MoveRecordCardView: View {
           .disabled(true)
           .help(card.openThereReason)
           .accessibilityIdentifier("move-open-there")
-        Button(ClientPolicy.moveBringBack, action: bringBack)
-          .buttonStyle(.panePrimary)
-          .disabled(!card.canBringBack)
-          .help(card.bringBackReason ?? "")
-          .accessibilityIdentifier("move-bring-back")
       }
     }
   }

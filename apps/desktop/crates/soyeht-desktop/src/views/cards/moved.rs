@@ -40,12 +40,9 @@ pub(super) fn move_cards(
                 .into_any_element(),
         );
     }
-    let this = wb
-        .computers
-        .this
-        .as_ref()
-        .map_or("this computer", |this| this.peer.name.as_str());
-    let arrival = wb.state.move_arrival(&pane.pane_id, this)?;
+    let arrival = wb
+        .state
+        .move_arrival(&pane.pane_id, wb.computers.this_name())?;
     Some(
         card(pane_interior::COMPACT_SPACING, palette)
             .child(heading(Icon::ArrowRightCircle, palette.ink, arrival.marker))
