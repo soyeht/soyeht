@@ -7,7 +7,10 @@
 //! The assertion ends with the process, whatever ends it.
 
 use super::Error;
-use std::ffi::{CString, c_char, c_void};
+use std::{
+    ffi::{CString, c_char, c_void},
+    path::Path,
+};
 
 type CfString = *const c_void;
 
@@ -78,7 +81,7 @@ pub(super) struct Hold {
     id: u32,
 }
 
-pub(super) fn acquire(reason: &str) -> Result<(Hold, bool), Error> {
+pub(super) fn acquire(reason: &str, _home: &Path) -> Result<(Hold, bool), Error> {
     let kind = Text::new(ASSERTION_TYPE).ok_or(Error::Io)?;
     let name = Text::new(reason)
         .or_else(|| Text::new(FALLBACK_NAME))
@@ -136,6 +139,8 @@ pub(super) fn percent_of(current: i32, max: i32) -> Option<u8> {
             .map_or(100, |p| p.min(100))
     })
 }
+
+pub(super) fn recover(_home: &Path) {}
 
 /// What the internal battery says about itself, or none on a computer without one.
 fn internal_battery() -> Option<super::Source> {
@@ -209,7 +214,7 @@ mod tests {
     #[test]
     fn the_system_lists_the_assertion_while_it_is_held_and_not_after() {
         let reason = format!("Soyeht platform test {}", std::process::id());
-        let hold = keep_awake(&reason).unwrap();
+        let hold = keep_awake(&reason, std::path::Path::new(".")).unwrap();
         assert_eq!(hold.lid(), super::super::Lid::Uncovered);
         let held = assertions();
         let ours = held.lines().find(|line| line.contains(&reason)).unwrap();
@@ -236,6 +241,6 @@ mod tests {
 
     #[test]
     fn a_reason_with_a_nul_still_makes_an_assertion() {
-        assert!(keep_awake("a\0b").is_ok());
+        assert!(keep_awake("a\0b", std::path::Path::new(".")).is_ok());
     }
 }

@@ -1,7 +1,7 @@
 //! What the engine asks of the system for the wake lock: a port, so a test holds nothing.
 
 use soyeht_platform::power::{self, Error, Lid, Source};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What the system gave when the engine asked it to hold or let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,9 +30,23 @@ pub trait AwakePort: Send {
 const REASON: &str = "Soyeht is keeping this computer awake for its agents";
 
 /// The system's lock, which is let go when this is dropped.
-#[derive(Default)]
 pub(crate) struct SystemAwake {
+    /// The engine's data directory, where a system that changes a setting while it holds keeps what
+    /// it must put back.
+    home: PathBuf,
     hold: Option<power::Hold>,
+}
+
+impl SystemAwake {
+    /// The lock of the engine whose data is in `home`. A run of the engine that ended while it held
+    /// left something to put back on some systems, which is put back now.
+    pub(crate) fn new(home: &Path) -> Self {
+        power::recover(home);
+        Self {
+            home: home.to_owned(),
+            hold: None,
+        }
+    }
 }
 
 impl AwakePort for SystemAwake {
@@ -45,7 +59,7 @@ impl AwakePort for SystemAwake {
             });
         }
         if self.hold.is_none() {
-            self.hold = Some(power::keep_awake(REASON)?);
+            self.hold = Some(power::keep_awake(REASON, &self.home)?);
         }
         let hold = self.hold.as_mut().ok_or(Error::Io)?;
         hold.cover_lid(helper.socket, helper.floor_percent);

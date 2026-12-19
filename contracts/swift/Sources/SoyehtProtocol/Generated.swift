@@ -3683,7 +3683,9 @@ public struct PaneQueuedEvent: Codable, Sendable {
     public var `n`: UInt32
     public var `promptIds`: [Id]
     public var `draft`: Bool
-    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `n`: UInt32, `promptIds`: [Id], `draft`: Bool) {
+    public var `agentMessage`: AgentMessageSource?
+    public var `paneName`: String?
+    public init(`eventId`: Decimal, `at`: String, `actor`: Actor? = nil, `paneId`: Id, `n`: UInt32, `promptIds`: [Id], `draft`: Bool, `agentMessage`: AgentMessageSource? = nil, `paneName`: String? = nil) {
         self.`eventId` = `eventId`
         self.`at` = `at`
         self.`actor` = `actor`
@@ -3691,6 +3693,8 @@ public struct PaneQueuedEvent: Codable, Sendable {
         self.`n` = `n`
         self.`promptIds` = `promptIds`
         self.`draft` = `draft`
+        self.`agentMessage` = `agentMessage`
+        self.`paneName` = `paneName`
     }
 }
 
@@ -9183,13 +9187,15 @@ public struct MoveWorkspace: Codable, Sendable {
     public var `trust`: ProjectTrust
     public var `harness`: HarnessSetupState
     public var `origin`: String?
-    public init(`workspaceId`: Id, `name`: String, `folder`: String, `trust`: ProjectTrust, `harness`: HarnessSetupState, `origin`: String? = nil) {
+    public var `arrivesOn`: String?
+    public init(`workspaceId`: Id, `name`: String, `folder`: String, `trust`: ProjectTrust, `harness`: HarnessSetupState, `origin`: String? = nil, `arrivesOn`: String? = nil) {
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
         self.`folder` = `folder`
         self.`trust` = `trust`
         self.`harness` = `harness`
         self.`origin` = `origin`
+        self.`arrivesOn` = `arrivesOn`
     }
 }
 
@@ -9287,7 +9293,8 @@ public struct MoveInfo: Codable, Sendable {
     public var `commitSeq`: Decimal?
     public var `branch`: String?
     public var `continuation`: MoveContinuation?
-    public init(`moveId`: Id, `side`: MoveSide, `state`: MoveState, `paneId`: Id? = nil, `workspaceId`: Id? = nil, `peer`: MovePeer? = nil, `reason`: String? = nil, `commitSeq`: Decimal? = nil, `branch`: String? = nil, `continuation`: MoveContinuation? = nil) {
+    public var `manifest`: MoveManifest?
+    public init(`moveId`: Id, `side`: MoveSide, `state`: MoveState, `paneId`: Id? = nil, `workspaceId`: Id? = nil, `peer`: MovePeer? = nil, `reason`: String? = nil, `commitSeq`: Decimal? = nil, `branch`: String? = nil, `continuation`: MoveContinuation? = nil, `manifest`: MoveManifest? = nil) {
         self.`moveId` = `moveId`
         self.`side` = `side`
         self.`state` = `state`
@@ -9298,6 +9305,7 @@ public struct MoveInfo: Codable, Sendable {
         self.`commitSeq` = `commitSeq`
         self.`branch` = `branch`
         self.`continuation` = `continuation`
+        self.`manifest` = `manifest`
     }
 }
 
@@ -9305,10 +9313,12 @@ public struct PaneMove: Codable, Sendable {
     public var `moveId`: Id
     public var `state`: MoveState
     public var `peer`: MovePeer
-    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer) {
+    public var `at`: String?
+    public init(`moveId`: Id, `state`: MoveState, `peer`: MovePeer, `at`: String? = nil) {
         self.`moveId` = `moveId`
         self.`state` = `state`
         self.`peer` = `peer`
+        self.`at` = `at`
     }
 }
 
@@ -9337,11 +9347,19 @@ public struct MoveTargetCheckParams: Codable, Sendable {
     public var `origin`: String
     public var `harness`: Id
     public var `estimatedBytes`: Decimal
-    public init(`repoKey`: String, `origin`: String, `harness`: Id, `estimatedBytes`: Decimal) {
+    public var `branch`: String?
+    public var `head`: String?
+    public var `moveId`: Id?
+    public var `sourceEngineId`: Id?
+    public init(`repoKey`: String, `origin`: String, `harness`: Id, `estimatedBytes`: Decimal, `branch`: String? = nil, `head`: String? = nil, `moveId`: Id? = nil, `sourceEngineId`: Id? = nil) {
         self.`repoKey` = `repoKey`
         self.`origin` = `origin`
         self.`harness` = `harness`
         self.`estimatedBytes` = `estimatedBytes`
+        self.`branch` = `branch`
+        self.`head` = `head`
+        self.`moveId` = `moveId`
+        self.`sourceEngineId` = `sourceEngineId`
     }
 }
 
@@ -9350,11 +9368,13 @@ public struct MoveTargetCheckResult: Codable, Sendable {
     public var `refusals`: [MoveFinding]
     public var `workspaces`: [MoveWorkspace]
     public var `otherOrigins`: [MoveWorkspace]
-    public init(`ready`: Bool, `refusals`: [MoveFinding], `workspaces`: [MoveWorkspace], `otherOrigins`: [MoveWorkspace]) {
+    public var `moveBack`: Bool?
+    public init(`ready`: Bool, `refusals`: [MoveFinding], `workspaces`: [MoveWorkspace], `otherOrigins`: [MoveWorkspace], `moveBack`: Bool? = nil) {
         self.`ready` = `ready`
         self.`refusals` = `refusals`
         self.`workspaces` = `workspaces`
         self.`otherOrigins` = `otherOrigins`
+        self.`moveBack` = `moveBack`
     }
 }
 

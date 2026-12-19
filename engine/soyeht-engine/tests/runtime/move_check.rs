@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn git(directory: &Path, arguments: &[&str]) -> String {
+pub(crate) fn git(directory: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(directory)
         .args([
@@ -26,7 +26,7 @@ fn git(directory: &Path, arguments: &[&str]) -> String {
 }
 
 /// A bare origin and a clone of it with one commit pushed, in `base`; the clone's path.
-fn clone_of_origin(base: &Path) -> (PathBuf, PathBuf) {
+pub(crate) fn clone_of_origin(base: &Path) -> (PathBuf, PathBuf) {
     let origin = base.join("origin.git");
     let work = base.join("work");
     fs::create_dir_all(&origin).unwrap();
@@ -49,7 +49,7 @@ fn check(client: &mut Client, pane: &str) -> Value {
     client.call("move.check", json!({"paneId":pane}))
 }
 
-fn reasons(answer: &Value) -> Vec<String> {
+pub(super) fn reasons(answer: &Value) -> Vec<String> {
     answer["refusals"]
         .as_array()
         .unwrap()
@@ -59,7 +59,12 @@ fn reasons(answer: &Value) -> Vec<String> {
 }
 
 /// An agent pane in a new workspace over `folder`.
-fn agent_over(rig: &Rig, client: &mut Client, folder: &Path, key: &str) -> (String, String) {
+pub(crate) fn agent_over(
+    rig: &Rig,
+    client: &mut Client,
+    folder: &Path,
+    key: &str,
+) -> (String, String) {
     let workspace = client.add_workspace(folder, key);
     rig.install_fake_harness("config");
     let pane = create_agent_pane(client, &json!(workspace), "test-agent");

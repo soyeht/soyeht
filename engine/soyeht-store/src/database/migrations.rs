@@ -93,6 +93,9 @@ pub(super) fn apply_recent_migrations(tx: &Transaction<'_>, version: u32) -> Res
         }
         tx.execute_batch(include_str!("../../migrations/040-avatar-builds.sql"))?;
     }
+    if version < 41 {
+        tx.execute_batch(include_str!("../../migrations/041-moves.sql"))?;
+    }
     Ok(())
 }
 

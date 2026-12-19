@@ -20,6 +20,12 @@ impl Core {
         after: Option<&str>,
     ) -> Result<()> {
         let mut saved = self.pane(id)?.stored.clone();
+        if saved.pane.r#move.is_some() {
+            // The pane is fenced by a move (contract 26, section 8.1): nothing resumes it until
+            // the move releases it, which clears this first. A move still waiting for the turn to
+            // end has lost what it waited for, and fences the agent now.
+            return crate::moves::lost(self, id);
+        }
         let mut state = self.agent_state(id)?;
         if state.phase == Phase::RestartAfterProbe {
             return self.restart_after_probe(id);
@@ -133,7 +139,10 @@ impl Core {
         if instance.exit_code.is_some() {
             saved.pane.state = PaneState::Dead;
             saved.pane.phrase = "Agent process exited".into();
-        } else if state.initialized.is_none() && state.client.pending.is_empty() {
+        } else if state.initialized.is_none()
+            && state.client.pending.is_empty()
+            && saved.pane.r#move.is_none()
+        {
             changes.outgoing.push(
                 state
                     .client

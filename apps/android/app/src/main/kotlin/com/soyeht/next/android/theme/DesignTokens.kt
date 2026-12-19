@@ -386,6 +386,8 @@ object PaneShell {
     const val cornerRadius: Float = 20.0f
     const val shadowOffset: Float = 5.0f
     const val shadowBlur: Float = 10.0f
+    const val flowRimWidth: Float = 2.0f
+    const val flowRimFadeSeconds: Float = 0.3f
 }
 
 object PaneLayout {

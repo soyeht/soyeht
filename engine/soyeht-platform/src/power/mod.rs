@@ -24,11 +24,13 @@
 //! caller that holds a lock of its own makes it off that lock.
 
 use crate::log::Failure;
+use std::path::Path;
 
 pub mod helper;
 #[cfg(target_os = "macos")]
+mod helper_client;
+#[cfg(any(windows, test))]
 mod lid;
-
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -93,13 +95,13 @@ pub struct Hold {
     lid_covered: bool,
     /// The connection to the Mac's power helper, once [`Hold::cover_lid`] made it.
     #[cfg(target_os = "macos")]
-    helper: Option<lid::Helper>,
+    helper: Option<helper_client::Helper>,
 }
 
 impl Hold {
     /// Whether closing the lid of a laptop is covered too: on Linux when the system agreed to
-    /// ignore the lid, on a Mac while the helper holds its flag. On Windows, never here (the
-    /// power plan covers it).
+    /// ignore the lid, on Windows while the power plan's lid action does nothing, on a Mac while
+    /// the helper holds its flag.
     pub fn lid(&self) -> Lid {
         #[cfg(target_os = "macos")]
         if let Some(helper) = &self.helper {
@@ -128,7 +130,7 @@ impl Hold {
                 } else {
                     Lid::Uncovered
                 };
-                self.helper = Some(lid::Helper::start(
+                self.helper = Some(helper_client::Helper::start(
                     socket.to_path_buf(),
                     floor_percent,
                     missing,
@@ -163,10 +165,20 @@ pub fn source() -> Source {
     system::source()
 }
 
+/// Puts right what a run that ended while it held left changed, from the record in `home`. It is
+/// called when the engine starts, and does nothing on a system that changes nothing.
+pub fn recover(home: &Path) {
+    system::recover(home);
+}
+
 /// Asks the system not to sleep for lack of activity, naming `reason` where the system shows what
 /// keeps it awake. It may block for a moment.
-pub fn keep_awake(reason: &str) -> Result<Hold, Error> {
-    let (held, lid_covered) = system::acquire(reason)?;
+///
+/// `home` is the folder where a system that changes a setting of its own while it holds keeps what
+/// it must put back, which only Windows does (the lid action of the power plan); the engine's data
+/// directory.
+pub fn keep_awake(reason: &str, home: &Path) -> Result<Hold, Error> {
+    let (held, lid_covered) = system::acquire(reason, home)?;
     Ok(Hold {
         _system: held,
         lid_covered,

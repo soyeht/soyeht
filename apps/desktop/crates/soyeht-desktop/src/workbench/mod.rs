@@ -180,6 +180,10 @@ impl Workbench {
                     if this.state.shown_turn_running() {
                         cx.notify();
                     }
+                    // A message between agents leaves the headers at the beat after it ends.
+                    if this.state.settle_message_flows() {
+                        cx.notify();
+                    }
                 });
                 if repaint.is_err() {
                     break;

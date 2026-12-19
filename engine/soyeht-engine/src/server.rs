@@ -159,6 +159,7 @@ pub async fn run(config: Config) -> crate::errors::Result<()> {
         },
     };
     tasks.abort_all();
+    crate::keep_awake::release(&core).await;
     core_lock::with(&core, "shutdown", |state| {
         // The outcomes of inputs that wait for the next one are recorded before the engine ends.
         errors::log_if_failed(
