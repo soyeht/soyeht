@@ -108,8 +108,11 @@ fn the_parts_in_flight_tell_as_the_call_they_belong_to_and_are_not_heard_once_it
     *locked(&rig.world.read_takes) = Duration::from_millis(300);
     let current = AtomicU64::new(1);
     let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
+    // Every report with the number of the call that made it, whether the window hears it or not.
+    let made: Mutex<Vec<(Option<u64>, Report)>> = Mutex::new(Vec::new());
     // What the window hears: a report of a call that is not the person's now is dropped.
     let report = |control: &Control, report: Report| {
+        locked(&made).push((control.number(), report.clone()));
         if control.number() == Some(current.load(Ordering::SeqCst)) {
             locked(&told).push(report);
         }
@@ -130,6 +133,13 @@ fn the_parts_in_flight_tell_as_the_call_they_belong_to_and_are_not_heard_once_it
         .filter(|report| matches!(report, Report::Sent { .. }))
         .count();
     assert_eq!(sent, 0, "the bytes of a replaced call reached the window");
+    // The parts were told, and as the call that sent them: without that the check above is empty.
+    assert!(
+        locked(&made)
+            .iter()
+            .any(|(number, report)| *number == Some(1) && matches!(report, Report::Sent { .. })),
+        "no part was told as the first call"
+    );
 }
 
 #[test]
