@@ -85,6 +85,22 @@ fn folder_name(name: &str) -> String {
 /// the meantime moves on to the next number. `root` is private to the owner, so the folder is
 /// unreachable to others until it is made private itself.
 fn make_folder(root: &Path, base: &str) -> Result<PathBuf> {
+    let path = first_free(root, base, |path| std::fs::create_dir(path))?;
+    if let Err(error) = ensure_private_dir(&path) {
+        remove_unused(&path);
+        return Err(error.into());
+    }
+    Ok(path)
+}
+
+/// The first of `base`, `base-2`, `base-3`... under `root` that `take` takes: a call that fails
+/// with `AlreadyExists` when the name is another's, so one that appeared in the meantime moves on
+/// to the next number.
+fn first_free(
+    root: &Path,
+    base: &str,
+    mut take: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<PathBuf> {
     for number in 1..=SAME_NAME_FOLDERS {
         let name = if number == 1 {
             base.to_owned()
@@ -92,19 +108,38 @@ fn make_folder(root: &Path, base: &str) -> Result<PathBuf> {
             format!("{base}-{number}")
         };
         let path = root.join(name);
-        match std::fs::create_dir(&path) {
-            Ok(()) => {
-                if let Err(error) = ensure_private_dir(&path) {
-                    remove_unused(&path);
-                    return Err(error.into());
-                }
-                return Ok(path);
-            }
+        match take(&path) {
+            Ok(()) => return Ok(path),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(errors::io(error)),
         }
     }
     Err(errors::invalid("There are too many projects of that name"))
+}
+
+/// The data directory's `projects` folder, made private when it is not there yet.
+pub(crate) fn projects_root(data: &Path) -> Result<PathBuf> {
+    let root = data.join(PROJECTS_DIRECTORY);
+    ensure_private_dir(&root)?;
+    Ok(root)
+}
+
+/// Moves the folder `from` (a clone the move made, under `root`) to the first free folder named
+/// from the project's name, as `make_folder` would have made it, and returns the new folder. It is
+/// one rename of a folder beside its own, which a name another process took does not fail: the
+/// next number is tried.
+pub(crate) fn name_into(root: &Path, name: &str, from: &Path) -> Result<PathBuf> {
+    let path = first_free(root, &folder_name(name), |path| {
+        soyeht_platform::fs::rename_no_replace(from, path)
+    })?;
+    if let Err(error) = ensure_private_dir(&path) {
+        // The folder goes back to where the move's row names it.
+        if let Err(back) = soyeht_platform::fs::rename_no_replace(&path, from) {
+            soyeht_platform::log::failure("engine.project_folder_return_failed", &back);
+        }
+        return Err(error.into());
+    }
+    Ok(path)
 }
 
 /// Removes a folder this request made and nothing refers to: it is empty.
@@ -125,8 +160,7 @@ pub(crate) fn create(core: &mut Core, connection: &str, params: &Value) -> Resul
             limits::PROJECT_NAME_CHARS
         )));
     }
-    let root = core.directory.join(PROJECTS_DIRECTORY);
-    ensure_private_dir(&root)?;
+    let root = projects_root(&core.directory)?;
     let folder = make_folder(&root, &folder_name(name))?;
     let path = match canonical_text(&folder) {
         Ok(path) => path,

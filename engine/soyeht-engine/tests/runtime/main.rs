@@ -65,9 +65,14 @@ mod harness_switch;
 mod harness_switch_names_and_failures;
 mod ink_recognition;
 mod language_and_project_search;
+mod move_arrival;
 mod move_check;
+mod move_clone;
+mod move_native;
+mod move_push;
 mod move_source;
 mod move_source_states;
+mod move_target;
 // Its terminals run `awk` and `touch`, which a Windows shell does not have.
 #[cfg(unix)]
 mod many_terminals_subscribed_at_once;
