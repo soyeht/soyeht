@@ -230,6 +230,7 @@ pub(super) fn cancel_row(
     if let Some(worktree) = worktree {
         super::clean::after_cancel(core, &row, worktree)?;
     }
+    super::clone::after_cancel(core, &row)?;
     Ok(result)
 }
 

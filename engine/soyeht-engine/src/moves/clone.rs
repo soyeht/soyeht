@@ -12,12 +12,12 @@
 use super::{
     check,
     materialize::{self, materializing},
-    refused_by_target, status,
+    refused_by_target, stage, status,
 };
 use crate::{
     core::Core,
     errors::{self, Result},
-    model, project_trust, workspaces,
+    model, project_folder, project_trust, workspaces,
 };
 use serde_json::json;
 use soyeht_protocol::{
@@ -30,16 +30,12 @@ use std::{
 };
 use uuid::Uuid;
 
-/// The folder of the data directory that holds the projects a move cloned.
-const PROJECTS: &str = "projects";
 /// The longest a clone may take: a large project over a slow connection.
 const CLONE_DEADLINE: Duration = Duration::from_secs(1800);
 /// What git may print on a clone.
 const OUTPUT_BYTES: usize = 16 << 20;
 /// The protocols a clone may speak. A program-backed one (`ext::`) is not among them.
 const PROTOCOLS: &str = "https:ssh:git";
-/// The folders tried for a name that is taken, `name`, `name-2`, `name-3`...
-const NAME_TRIES: u32 = 99;
 
 /// Whether `origin` is the address of a remote repository that a clone may be asked for. `local`
 /// also takes a path or a `file` address, which only a test has.
@@ -80,7 +76,8 @@ fn scp_like(origin: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
-/// The name of the project's folder: the last part of the address, as the person would call it.
+/// The project's name: the last part of the address, as the person would call it. Its folder is
+/// named from it by `project_folder`.
 fn name_of(origin: &str) -> String {
     let last = origin
         .trim_end_matches('/')
@@ -88,39 +85,43 @@ fn name_of(origin: &str) -> String {
         .next()
         .unwrap_or_default();
     let last = last.strip_suffix(".git").unwrap_or(last);
-    let name: String = last
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let name = name.trim_matches('-');
-    if name.is_empty() {
-        "project".to_owned()
+    if last.chars().any(char::is_alphanumeric) {
+        last.to_owned()
     } else {
-        name.to_owned()
+        "project".to_owned()
     }
 }
 
 /// What `move.materialize` of a move with no project here does: the answer is `materializing`
-/// and the clone is the first of its steps.
+/// and the clone is the first of its steps. The project's folder is made, empty, and recorded on
+/// the move's row before git fills it, so a stop of the engine in the middle of the clone leaves a
+/// folder the move names and `cancelled` removes (`abandoned`).
 pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
     let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
+    let mut row = row.clone();
     let id = row.move_id.clone();
-    let projects = core.directory.join(PROJECTS);
+    let folder = match project_folder::reserve(&core.directory, &name_of(&manifest.origin)) {
+        Ok(folder) => folder,
+        Err(error) => return materialize::fail(core, row, &failed(&error)),
+    };
+    row.repository = Some(folder.to_string_lossy().into_owned());
+    row.updated_unix = core.now_unix();
+    if let Err(error) = stage::save_engine_row(core, &row, json!({}), Vec::new()) {
+        remove(core, folder)?;
+        return Err(error);
+    }
     let (origin, protocols) = (
         manifest.origin.clone(),
         protocols(core.hooks.clone_local_origins()),
     );
     status::progress(core, &id, MovePhase::Cloning, 0, 0, true);
-    let job = id.clone();
+    let key = materialize::work_key(&id, "clone");
+    // A clone may take as long as its deadline: a thread of its own, not one of the four workers
+    // the terminal's flushes also need.
+    core.background.run_alone(&key);
     core.spawn_background(
-        materialize::work_key(&id, "clone"),
-        move || place(&origin, &projects, &job, protocols),
+        key,
+        move || place(&origin, &folder, protocols),
         move |core, cloned| {
             let Some(mut row) = materializing(core, &id)? else {
                 // The move was ended while it cloned: what it made is of no one.
@@ -135,10 +136,7 @@ pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
             };
             match adopt(core, &mut row, &folder) {
                 Ok(()) => materialize::begin(core, &row, folder, trust),
-                Err(error) => {
-                    remove(core, folder)?;
-                    materialize::fail(core, row, &error)
-                }
+                Err(error) => materialize::fail(core, row, &error),
             }
         },
     )
@@ -152,46 +150,26 @@ fn protocols(local: bool) -> String {
     }
 }
 
-/// Clones `origin` into a folder of the move's own under `projects` and renames it to the project's
-/// name, the first one that is free.
-fn place(origin: &str, projects: &Path, move_id: &str, protocols: String) -> Result<PathBuf> {
-    std::fs::create_dir_all(projects).map_err(errors::io)?;
-    let staging = format!(".soyeht-clone-{move_id}");
-    // A clone that an engine that stopped left is the move's own, and is begun again.
-    let left = projects.join(&staging);
-    if left.exists() {
-        std::fs::remove_dir_all(&left).map_err(errors::io)?;
-    }
+/// Clones `origin` into `folder`, which the move reserved, and returns the folder as the engine
+/// names it from now on. A clone that fails leaves nothing: the folder goes with it.
+fn place(origin: &str, folder: &Path, protocols: String) -> Result<PathBuf> {
+    let (parent, name) = folder
+        .parent()
+        .zip(folder.file_name().and_then(|name| name.to_str()))
+        .ok_or_else(|| failed(&errors::invalid("The project's folder has no name")))?;
     let limits = soyeht_process::Limits::new(CLONE_DEADLINE, OUTPUT_BYTES);
-    let staged = soyeht_vcs::carry::clone(origin, projects, &staging, &protocols, limits)
+    let cloned = soyeht_vcs::carry::clone(origin, parent, name, &protocols, limits)
         .map_err(|error| failed(&check::failure(error)))?;
-    let name = name_of(origin);
-    for number in 1..=NAME_TRIES {
-        let taken = if number == 1 {
-            name.clone()
-        } else {
-            format!("{name}-{number}")
-        };
-        let into = projects.join(taken);
-        match soyeht_platform::fs::rename_no_replace(&staged, &into) {
-            Ok(()) => return soyeht_platform::fs::canonicalize(&into).map_err(errors::io),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                remove_folder(&staged);
-                return Err(errors::io(error));
-            }
-        }
-    }
-    remove_folder(&staged);
-    Err(failed(&errors::io(
-        std::io::ErrorKind::AlreadyExists.into(),
-    )))
+    soyeht_platform::fs::canonicalize(&cloned).map_err(|error| {
+        remove_folder(&cloned);
+        failed(&errors::io(error))
+    })
 }
 
 /// A folder this engine made and no one owns now.
 fn remove_folder(folder: &Path) {
-    // ignored: a folder that stays is a clone no move owns, which the next one of the same move
-    // removes; the failure that led here is what the move reports
+    // ignored: a folder that stays is a clone no move owns; the failure that led here is what the
+    // move reports, and a folder that is already gone is the usual case
     std::fs::remove_dir_all(folder).unwrap_or_default();
 }
 
@@ -204,6 +182,23 @@ fn remove(core: &mut Core, folder: PathBuf) -> Result<()> {
         },
         |_, removed| removed,
     )
+}
+
+/// The folder a move that ended made for a clone no project owns: the row names it and no
+/// workspace does yet, which `adopt` does in the same change that makes the project.
+pub(super) fn abandoned(row: &MoveRow) -> Option<PathBuf> {
+    match (&row.workspace_id, &row.repository) {
+        (None, Some(folder)) => Some(PathBuf::from(folder)),
+        _ => None,
+    }
+}
+
+/// After a move ended: removes the folder of a clone no project owns, off the lock.
+pub(super) fn after_cancel(core: &mut Core, row: &MoveRow) -> Result<()> {
+    match abandoned(row) {
+        Some(folder) => remove(core, folder),
+        None => Ok(()),
+    }
 }
 
 fn failed(error: &errors::Error) -> errors::Error {
@@ -226,15 +221,16 @@ fn adopt(core: &mut Core, row: &mut MoveRow, folder: &Path) -> Result<()> {
         path: path.clone(),
         layout: json!({"panes":[]}),
     };
-    row.workspace_id = Some(workspace.workspace_id.clone());
-    row.repository = Some(path.clone());
-    row.updated_unix = core.now_unix();
+    let mut saved = row.clone();
+    saved.workspace_id = Some(workspace.workspace_id.clone());
+    saved.repository = Some(path.clone());
+    saved.updated_unix = core.now_unix();
     let trusted = model::pending(&ProjectTrustChangedDraft {
         workspace_ids: vec![workspace.workspace_id.clone()],
         trust: ProjectTrust::Trusted,
     })?;
     let root = project_trust::root_of(&path);
-    let saved = row.clone();
+    let adopted = saved.clone();
     let mutation = crate::ports::StorePort::mutate(
         &mut core.store,
         "engine-move",
@@ -243,11 +239,13 @@ fn adopt(core: &mut Core, row: &mut MoveRow, folder: &Path) -> Result<()> {
         move |tx| {
             soyeht_store::project_trust::decide(tx, &root, &ProjectTrustChoice::Trusted)?;
             let result = workspaces::insert(tx, &workspace, vec![trusted])?;
-            moves::save(tx, &saved)?;
+            moves::save(tx, &adopted)?;
             Ok(result)
         },
     )
     .map_err(errors::storage)?;
+    // The row names the project only once the change that made it is kept.
+    *row = saved;
     core.publish(&mutation.events)
 }
 
@@ -308,9 +306,46 @@ mod tests {
     #[test]
     fn the_folder_is_named_as_the_person_would_call_the_project() {
         assert_eq!(name_of("https://github.com/soyeht/soyeht.git"), "soyeht");
-        assert_eq!(name_of("git@github.com:soyeht/My Repo.git"), "My-Repo");
+        assert_eq!(name_of("git@github.com:soyeht/My_Repo.git"), "My_Repo");
         assert_eq!(name_of("https://host/a/b/"), "b");
         assert_eq!(name_of("https://host/..git"), "project");
         assert_eq!(name_of("host:../.."), "project");
+    }
+
+    #[test]
+    fn a_folder_no_workspace_owns_is_the_one_the_row_names_before_the_project_exists() {
+        let mut row = MoveRow {
+            move_id: "m".into(),
+            side: soyeht_protocol::MoveSide::Target,
+            state: soyeht_protocol::MoveState::Materializing,
+            pane_id: None,
+            workspace_id: None,
+            peer: soyeht_protocol::MovePeer {
+                engine_id: "e".into(),
+                name: "n".into(),
+            },
+            reason: None,
+            branch: None,
+            repository: None,
+            worktree: None,
+            head: None,
+            manifest: None,
+            commit_seq: None,
+            committed_unix: None,
+            created_unix: 0,
+            updated_unix: 0,
+        };
+        assert_eq!(abandoned(&row), None, "nothing is made before the folder");
+        row.repository = Some("/data/projects/origin".into());
+        assert_eq!(
+            abandoned(&row),
+            Some(PathBuf::from("/data/projects/origin"))
+        );
+        row.workspace_id = Some("w".into());
+        assert_eq!(
+            abandoned(&row),
+            None,
+            "a project of the engine is never removed"
+        );
     }
 }

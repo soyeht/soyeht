@@ -39,16 +39,8 @@ fn a_target_with_no_project_of_the_repository_clones_it_and_the_move_arrives_the
     let folders = clones(&pair);
     assert_eq!(folders.len(), 1, "{folders:?}");
     assert!(folders[0].join(".git").exists());
-    assert!(
-        !fs::read_dir(pair.target.path.join("projects"))
-            .unwrap()
-            .any(|entry| entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".soyeht-clone-")),
-        "the staging folder is renamed away"
-    );
+    // The folder was reserved first and filled in place: nothing else is left beside it.
+    assert_eq!(folders[0].file_name().unwrap(), "origin", "{folders:?}");
     // The arrival is on a move branch of the new project, with the work that travelled.
     let pane = arrived["paneId"].as_str().unwrap();
     let view = pair.to.pane(pane);
