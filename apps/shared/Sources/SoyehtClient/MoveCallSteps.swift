@@ -55,6 +55,18 @@ struct MoveRun: Sendable {
   /// The key of a request that a later run asks again and wants a new answer to: the engine
   /// answers a repeated key with its first answer (contract 08, R09).
   func runKey(_ step: String) -> String { "\(moveId).\(step).\(nonce)" }
+
+  /// What `move.receive` is asked: the project the person chose, or the order to clone it.
+  func receiveParams(_ manifest: MoveManifest, from peer: MovePeer, key: String)
+    -> MoveReceiveParams
+  {
+    MoveReceiveParams(
+      moveId: moveId, manifest: manifest, peer: peer,
+      workspaceId: choice.cloneProject ? nil : choice.workspaceId,
+      clone: choice.cloneProject ? true : nil,
+      confirmSameRepository: choice.confirmSameRepository ? true : nil,
+      idempotencyKey: runKey(key))
+  }
 }
 
 /// What the source says when the wait for `prepared` ends.
@@ -148,12 +160,7 @@ extension MoveCall {
   private func receive(_ run: inout MoveRun) async -> MoveNext {
     if run.manifest == nil { run.manifest = source.machine.preparedManifest(moveId: run.moveId) }
     guard let manifest = run.manifest else { return .end(.paused(.cannotFinish)) }
-    let params = MoveReceiveParams(
-      moveId: run.moveId, manifest: manifest, peer: source.peer,
-      workspaceId: run.choice.cloneProject ? nil : run.choice.workspaceId,
-      clone: run.choice.cloneProject ? true : nil,
-      confirmSameRepository: run.choice.confirmSameRepository ? true : nil,
-      idempotencyKey: run.runKey("receive"))
+    let params = run.receiveParams(manifest, from: source.peer, key: "receive")
     let asked: Result<MoveReceiveResult, MoveHalt> = await ask(
       .target, .moveReceive, params, .patient)
     switch asked {

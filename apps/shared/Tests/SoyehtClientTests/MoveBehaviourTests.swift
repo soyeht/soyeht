@@ -18,7 +18,7 @@ private func makeRig(_ config: String = "{}") throws -> (MoveRig, JsonValue) {
   return (MoveRig(scenario: scenario, testCase: json(config)), scenario)
 }
 
-private func sent(_ rig: MoveRig, _ label: String) -> [JsonValue] {
+func sent(_ rig: MoveRig, _ label: String) -> [JsonValue] {
   rig.world.sent.withLock { $0 }.filter { $0.label == label }.map(\.params)
 }
 

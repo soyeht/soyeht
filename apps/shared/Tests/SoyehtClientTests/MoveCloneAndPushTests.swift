@@ -13,10 +13,6 @@ private func rig(_ config: String) throws -> MoveRig {
     scenario: try ContractVector.load("move")["carrier"]["scenario"], testCase: json(config))
 }
 
-private func sent(_ rig: MoveRig, _ label: String) -> [JsonValue] {
-  rig.world.sent.withLock { $0 }.filter { $0.label == label }.map(\.params)
-}
-
 private func carrier(_ rig: MoveRig) -> MoveCarrier {
   MoveCarrier(
     source: MoveParty(

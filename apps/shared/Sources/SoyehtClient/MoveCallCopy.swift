@@ -82,12 +82,7 @@ extension MoveCall {
   private func lacks(_ run: MoveRun, _ manifest: MoveManifest, _ round: Int) async -> Result<
     [MoveMissing], MoveHalt
   > {
-    let params = MoveReceiveParams(
-      moveId: run.moveId, manifest: manifest, peer: source.peer,
-      workspaceId: run.choice.cloneProject ? nil : run.choice.workspaceId,
-      clone: run.choice.cloneProject ? true : nil,
-      confirmSameRepository: run.choice.confirmSameRepository ? true : nil,
-      idempotencyKey: run.runKey("receive.\(round)"))
+    let params = run.receiveParams(manifest, from: source.peer, key: "receive.\(round)")
     let received: Result<MoveReceiveResult, MoveHalt> = await ask(
       .target, .moveReceive, params, .patient)
     return received.map(\.missing)

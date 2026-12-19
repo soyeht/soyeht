@@ -43,6 +43,15 @@ private func ready(_ sheet: inout MoveSheet, _ index: Int, _ found: MoveChecked)
   sheet.apply(.checked(index: index, .checked(found)))
 }
 
+/// The page of a move that stopped: its lines and whether "Try again" is offered.
+private func stoppedPage(_ sheet: MoveSheet) -> (lines: [String], tryAgain: Bool)? {
+  guard case .ended(.stopped(let lines, let tryAgain)) = sheet.stage else {
+    Issue.record("\(sheet.stage)")
+    return nil
+  }
+  return (lines, tryAgain)
+}
+
 @Suite("The sheet of Move to…")
 struct MoveSheetTests {
   @Test("the first computer that is ready is the choice, with its first project")
@@ -131,11 +140,8 @@ struct MoveSheetTests {
     sheet.apply(.checked(index: 0, .stopped(refused(.too_large))))
     _ = sheet.beginPush()
     sheet.apply(.pushed(.failure(MovePushFailure(refused(.push_failed)))))
-    guard case .ended(.stopped(let lines, let tryAgain)) = sheet.stage else {
-      Issue.record("\(sheet.stage)")
-      return
-    }
-    #expect(tryAgain && lines == [ClientPolicy.moveRefusalPushFailed])
+    guard let page = stoppedPage(sheet) else { return }
+    #expect(page.tryAgain && page.lines == [ClientPolicy.moveRefusalPushFailed])
     #expect(!sheet.pushed)
   }
 
@@ -146,11 +152,8 @@ struct MoveSheetTests {
     _ = sheet.beginPush()
     let busy = MoveOutcome.stopped(cause: .failed(ErrorKind.pane_busy.rawValue), tryAgain: true)
     sheet.apply(.pushed(.failure(MovePushFailure(busy))))
-    guard case .ended(.stopped(let lines, let tryAgain)) = sheet.stage else {
-      Issue.record("\(sheet.stage)")
-      return
-    }
-    #expect(tryAgain && lines == [ClientPolicy.movePushBusy])
+    guard let page = stoppedPage(sheet) else { return }
+    #expect(page.tryAgain && page.lines == [ClientPolicy.movePushBusy])
   }
 
   @Test("a refusal for size after pressing Move offers the push on its page")
@@ -193,11 +196,9 @@ struct MoveSheetTests {
     ready(&sheet, 0, checked())
     sheet.begin()
     sheet.apply(.ended(index: 0, .stopped(cause: .cancelled, tryAgain: true)))
-    guard case .ended(.stopped(let lines, let tryAgain)) = sheet.stage else {
-      Issue.record("\(sheet.stage)")
-      return
-    }
-    #expect(lines == [ClientPolicy.moveCancelled, ClientPolicy.moveNothingLost] && tryAgain)
+    guard let page = stoppedPage(sheet) else { return }
+    #expect(
+      page.lines == [ClientPolicy.moveCancelled, ClientPolicy.moveNothingLost] && page.tryAgain)
   }
 
   @Test("a release by force says the target may still run it")
@@ -206,11 +207,8 @@ struct MoveSheetTests {
     ready(&sheet, 0, checked())
     sheet.begin()
     sheet.apply(.ended(index: 0, .stopped(cause: .forced, tryAgain: false)))
-    guard case .ended(.stopped(let lines, _)) = sheet.stage else {
-      Issue.record("\(sheet.stage)")
-      return
-    }
-    #expect(lines.count == 1 && lines[0].contains("Linux box"))
+    guard let page = stoppedPage(sheet) else { return }
+    #expect(page.lines.count == 1 && page.lines[0].contains("Linux box"))
   }
 
   @Test("a pause says what the person can do about it")

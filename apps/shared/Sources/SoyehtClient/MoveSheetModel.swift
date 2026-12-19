@@ -25,7 +25,7 @@ public struct MoveSystemTime: MoveTime {
   }
 
   public func pause(_ duration: Duration) async {
-    // A cancelled wait only ends sooner; the carrier reads the person's cancel from its control.
+    // ignored: a cancelled wait only ends sooner, the carrier reads the cancel from its control
     try? await Task.sleep(for: duration)
   }
 

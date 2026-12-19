@@ -107,6 +107,35 @@ extension EngineClient {
       throw error
     }
   }
+
+  func applyPaneEvent(_ eventName: EventName, _ params: JsonValue) throws {
+    switch eventName {
+    case .paneCreated:
+      try applyPaneCreated(params.decoded(PaneCreatedEvent.self))
+    case .paneUpdated, .paneRenamed:
+      let pane = try params["pane"].decoded(Pane.self)
+      acceptPane(pane)
+    case .paneClosed: removePane(params["paneId"].string)
+    case .paneStateChanged:
+      let event = try params.decoded(PaneStateChangedEvent.self)
+      if let pane = pane(event.paneId) {
+        // The engine sends the pane and then its state: a state the pane holds already is not a
+        // change for any view.
+        if pane.state != event.state || pane.source != event.source
+          || pane.confidence != event.confidence || pane.phrase != event.phrase
+        {
+          paneStore.update(event.paneId) {
+            $0.state = event.state
+            $0.source = event.source
+            $0.confidence = event.confidence
+            $0.phrase = event.phrase
+          }
+        }
+        if pane.mode == .agent && event.state == .dead { refreshHarnesses() }
+      }
+    default: break
+    }
+  }
 }
 
 // The route the connection takes, how it ends, and what wakes it (contract 22).
