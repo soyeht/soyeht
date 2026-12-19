@@ -158,10 +158,9 @@ fn place(origin: &str, projects: &Path, move_id: &str, protocols: String) -> Res
     std::fs::create_dir_all(projects).map_err(errors::io)?;
     let staging = format!(".soyeht-clone-{move_id}");
     // A clone that an engine that stopped left is the move's own, and is begun again.
-    match std::fs::remove_dir_all(projects.join(&staging)) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(errors::io(error)),
+    let left = projects.join(&staging);
+    if left.exists() {
+        std::fs::remove_dir_all(&left).map_err(errors::io)?;
     }
     let limits = soyeht_process::Limits::new(CLONE_DEADLINE, OUTPUT_BYTES);
     let staged = soyeht_vcs::carry::clone(origin, projects, &staging, &protocols, limits)

@@ -11,8 +11,7 @@ use crate::{Error, attachments::Upload};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{
     AttachmentRef, ErrorKind, MoveArtifactKind, MoveManifest, MoveMissing, MovePart,
-    MovePartGetParams, MovePartPutParams, MovePhase, MoveReceiveParams, MoveReceiveResult, Request,
-    client_policy,
+    MovePartGetParams, MovePartPutParams, MovePhase, MoveReceiveResult, Request, client_policy,
 };
 use std::{
     collections::VecDeque,
@@ -91,15 +90,11 @@ impl Call<'_, '_> {
         manifest: &MoveManifest,
         round: u32,
     ) -> Result<Vec<MoveMissing>, Halt> {
-        let request = Request::MoveReceive(MoveReceiveParams {
-            move_id: run.move_id.clone(),
-            manifest: manifest.clone(),
-            peer: self.source.peer.clone(),
-            workspace_id: Some(run.choice.workspace_id.clone()),
-            clone: None,
-            confirm_same_repository: run.choice.confirm_same_repository.then_some(true),
-            idempotency_key: run.run_key(&format!("receive.{round}")),
-        });
+        let request = self.receive_request(
+            run,
+            manifest.clone(),
+            run.run_key(&format!("receive.{round}")),
+        );
         let received: MoveReceiveResult = self.ask(End::Target, &request, Persist::Patient)?;
         Ok(received.missing)
     }
