@@ -27,8 +27,9 @@ public final class PowerReplica: ClientReplica {
   /// action of the person's that lets the engine's `needs_approval` register the helper. A wish
   /// that was already on (set from the phone or the command line) does not arm it.
   @ObservationIgnored private var helperArmed = false
-  /// Whether the registration was asked since the switch was armed, so that the engine saying
-  /// `needs_approval` every minute does not ask the system again, and a refusal is not retried.
+  /// Whether the registration was asked since the switch was armed, so that a `needs_approval`
+  /// that comes again (a reply to `power.status`, or the state back after a change) does not ask
+  /// the system again, and a refusal is not retried.
   @ObservationIgnored private var helperAsked = false
   /// Bumped when the wish goes off, the lid is covered or the replica resets: the answer of the
   /// system for an older generation is dropped.
@@ -55,7 +56,11 @@ public final class PowerReplica: ClientReplica {
     let generation = helperGeneration
     helperWork = Task { [weak self] in
       let known = await Task.detached(priority: .utility) { helper.register() }.value
-      self?.helperStands(known, generation: generation)
+      // The wish went off, or the lid was covered, while the system registered: nothing to open.
+      guard let self, generation == self.helperGeneration, self.status?.keepAwake == true else {
+        return
+      }
+      self.helperStands(known, generation: generation)
       helper.openApprovalSettings()
     }
   }
@@ -87,7 +92,10 @@ public final class PowerReplica: ClientReplica {
   /// switch, and otherwise only read, so that nothing registers without a person's action here.
   private func helperFollows(_ status: PowerStatus) {
     guard status.keepAwake, !status.lidCovered else {
-      if pendingKeepAwake != true { forgetHelper() }
+      // A status that says the wish is off may be older than the switch the person is turning
+      // on. One that says the lid is covered is newer than any wish (the engine's `power.changed`
+      // comes before the reply to `settings.set`): nothing is left to approve.
+      if status.keepAwake || pendingKeepAwake != true { forgetHelper() }
       return
     }
     guard status.state == .needs_approval, let helper, !helperBusy else { return }
@@ -102,6 +110,11 @@ public final class PowerReplica: ClientReplica {
       guard let self, generation == self.helperGeneration else { return }
       self.helperBusy = false
       self.helperStands(known, generation: generation)
+      // The switch was armed while the system was read (`needs_approval` came before the engine's
+      // reply to the wish), and the engine says nothing again until it changes: look again now.
+      if self.helperArmed, !self.helperAsked, let status = self.status {
+        self.helperFollows(status)
+      }
     }
   }
 

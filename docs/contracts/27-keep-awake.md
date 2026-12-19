@@ -75,8 +75,9 @@ Mac with no lid never registers it and never shows the note. The helper is regis
 system (`PowerHelperRegistration`, off the main actor; the system shows its own notice of a
 background item) by two actions of the person's on this computer and by nothing else: turning the
 switch on, once the engine took the wish, arms the registration, and the first `needs_approval`
-after that registers it, once, with no retry each minute; and a click on the button registers it
-when the system does not know it, then opens System Settings at Login Items
+after that (or one that came before the engine's reply) registers it, once, with no retry when
+`needs_approval` comes again; and a click on the button registers it when the system does not know
+it, then opens System Settings at Login Items, unless the wish went off meanwhile
 (`PowerReplica.requestHelperApproval`). A wish that was already on when the app started (set from
 the phone or the command line) only reads the system's state, so the note shows with the button,
 and nothing registers until the person clicks. Nothing registers at launch, and a client with no
