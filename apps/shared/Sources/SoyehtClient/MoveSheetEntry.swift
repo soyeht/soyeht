@@ -84,6 +84,17 @@ public enum MoveSheetEntry {
     return MoveRecordCard(record: record, canBringBack: reaches)
   }
 
+  /// The arrival of a pane whose session came from another computer. The warnings call this
+  /// computer by the name its route gives it.
+  @MainActor
+  public static func arrival(for paneId: String, in client: EngineClient, now: Date = Date())
+    -> MoveArrivalMarker?
+  {
+    guard let pane = client.pane(paneId) else { return nil }
+    let here = client.moveRoute?()?.source.peer.name ?? "this computer"
+    return client.openMoves.arrival(of: pane, here: here, now: now)
+  }
+
   /// "Bring it back": the sheet over the committed move, which asks the computer the session went
   /// to to cancel and releases this computer's copy after its own answer (section 8.3).
   @MainActor

@@ -34,11 +34,17 @@ extension MoveOpenMoves {
   /// time is the one this window saw the engine write, else the one the pane carries, else none.
   public func record(of pane: Pane, now: Date) -> MoveRecord? {
     guard MoveRecord.isOf(pane), let held = pane.move else { return nil }
-    let at = times.first { $0.moveId == held.moveId }?.at ?? held.at
-    let seconds = at.flatMap(UsageTimestamp.date(from:))?.timeIntervalSince1970
-    let time = seconds.map { MoveWords.ago(at: $0, now: now.timeIntervalSince1970) }
     return MoveRecord(
       moveId: held.moveId, paneId: pane.paneId, peer: held.peer,
-      text: MoveWords.record(machine: held.peer.name, time: time))
+      text: MoveWords.record(machine: held.peer.name, time: ago(held, now: now)))
+  }
+
+  /// How long before `now` this window saw the engine write the pane's move, else the time the pane
+  /// carries for it.
+  func ago(_ held: PaneMove, now: Date) -> String? {
+    let at = notes.first { $0.moveId == held.moveId }?.at ?? held.at
+    return at.flatMap(UsageTimestamp.date(from:)).map {
+      MoveWords.ago(at: $0.timeIntervalSince1970, now: now.timeIntervalSince1970)
+    }
   }
 }

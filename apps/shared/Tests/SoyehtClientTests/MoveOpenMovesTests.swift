@@ -18,11 +18,12 @@ private func info(
 }
 
 private func updated(
-  _ id: String, _ state: MoveState, side: MoveSide = .source, pane: String? = "p"
+  _ id: String, _ state: MoveState, side: MoveSide = .source, pane: String? = "p",
+  continuation: MoveContinuation? = nil, warnings: [MoveWarning]? = nil
 ) -> MoveUpdatedEvent {
   MoveUpdatedEvent(
     eventId: "9", at: "2026-12-17T10:00:00Z", moveId: id, side: side, state: state, paneId: pane,
-    peer: linuxBox)
+    peer: linuxBox, warnings: warnings, continuation: continuation)
 }
 
 private func held(_ infos: [MoveInfo]) -> MoveOpenMoves {
@@ -220,14 +221,14 @@ struct MoveOpenMovesTests {
     #expect(MoveRecord.isOf(movedPane()))
   }
 
-  @Test("the events keep a bounded list of times, the newest of each move")
+  @Test("the events keep a bounded list of notes, the newest of each move")
   func timesAreBounded() {
     var moves = MoveOpenMoves()
-    for index in 0..<(MoveOpenMoves.heldTimes + 5) { moves.apply(updated("m\(index)", .prepared)) }
-    #expect(moves.times.count == MoveOpenMoves.heldTimes)
+    for index in 0..<(MoveOpenMoves.heldNotes + 5) { moves.apply(updated("m\(index)", .prepared)) }
+    #expect(moves.notes.count == MoveOpenMoves.heldNotes)
     moves.apply(updated("m40", .committed))
-    #expect(moves.times.filter { $0.moveId == "m40" }.count == 1)
-    #expect(moves.times.last?.moveId == "m40")
+    #expect(moves.notes.filter { $0.moveId == "m40" }.count == 1)
+    #expect(moves.notes.last?.moveId == "m40")
   }
 
   @Test("the card of a record offers Bring it back only for a computer the window reaches")
@@ -249,6 +250,66 @@ struct MoveOpenMovesTests {
     let model = try #require(MoveSheetEntry.bringingBack(reachable.record, in: client))
     #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
     expectMoving(model)
+  }
+
+  @Test("an arrival says where from, how it continued and what the target warned of")
+  func theArrival() throws {
+    var moves = MoveOpenMoves()
+    let now = try #require(UsageTimestamp.date(from: "2026-12-17T10:05:00Z"))
+    let pane = movedPane(.started)
+    #expect(
+      moves.arrival(of: pane, here: "Mac Studio", now: now)?.marker == "Moved here from Linux box",
+      "the window saw nothing of it, so it has no time and no lines")
+    moves.apply(
+      updated(
+        "m1", .started, side: .target, continuation: .package,
+        warnings: [MoveWarning(kind: .model_not_offered), MoveWarning(kind: .unknown("later"))]))
+    let arrival = try #require(moves.arrival(of: pane, here: "Mac Studio", now: now))
+    #expect(arrival.marker == "Moved here from Linux box, 5m ago")
+    #expect(arrival.peer.engineId == "e2" && arrival.moveId == "m1" && arrival.paneId == "p")
+    #expect(
+      arrival.lines == [
+        "The last 6 messages are handed over",
+        "Mac Studio doesn't offer the model this session used, so the agent uses its own default.",
+      ])
+    #expect(moves.unfinished().isEmpty, "a started arrival is final")
+    moves.apply(updated("m1", .started, side: .target, continuation: .native))
+    #expect(
+      moves.arrival(of: pane, here: "Mac Studio", now: now)?.lines == [
+        "The conversation continues with its own memory"
+      ])
+  }
+
+  @Test("a pane in any other move is no arrival, and a committed one is the record")
+  func notAnArrival() {
+    let moves = MoveOpenMoves()
+    for state in [MoveState.preparing, .prepared, .committing, .committed, .released, .cancelled] {
+      #expect(moves.arrival(of: movedPane(state), here: "Mac", now: Date()) == nil, "\(state)")
+    }
+    #expect(
+      moves.arrival(
+        of: PaneLayoutFixture.pane("p", workspace: "w", mode: .agent), here: "Mac", now: Date())
+        == nil)
+    #expect(MoveArrivalMarker.isOf(movedPane(.started)) && !MoveRecord.isOf(movedPane(.started)))
+  }
+
+  @Test("the entry offers the arrival of a pane, naming this computer as its route does")
+  @MainActor func theArrivalEntry() throws {
+    let rig = try scriptedRig("{\"start\": {\"source\": \"committed\", \"target\": \"arrived\"}}")
+    let client = EngineClient(socket: "/tmp/move-arrival-entry.sock")
+    client.acceptPane(movedPane(.started))
+    client.openMoves.accept(
+      .moveUpdated,
+      try JsonValue.encoded(
+        updated(
+          "m1", .started, side: .target,
+          warnings: [MoveWarning(kind: .model_not_offered)])))
+    #expect(
+      MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("this computer") == true)
+    client.moveRoute = route(rig)
+    #expect(MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("Mac ") == true)
+    #expect(MoveSheetEntry.arrival(for: "none", in: client) == nil)
+    #expect(MoveSheetEntry.record(for: "p", in: client) == nil)
   }
 
   @Test("Bring it back asks the target first and releases the source after its answer")

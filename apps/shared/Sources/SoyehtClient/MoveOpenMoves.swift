@@ -42,10 +42,19 @@ public struct MoveOpenMoves: Sendable {
   }
 
   private var open: [Open] = []
-  /// When the engine last wrote each move this window saw change, as the engine spells a time (the
-  /// record says "Moved to {machine}, 5m ago" by it). The oldest is let go of past `heldTimes`.
-  private(set) var times: [(moveId: String, at: String)] = []
-  static let heldTimes = 32
+  /// What the last event of a move said besides its state: when the engine wrote it, as the engine
+  /// spells a time (the record says "Moved to {machine}, 5m ago" by it), and, from the target, how
+  /// the conversation continued and what it warned of (the arrival says them).
+  struct Note: Sendable {
+    let moveId: String
+    let at: String
+    let continuation: MoveContinuation?
+    let warnings: [MoveWarning]
+  }
+
+  /// The newest note of each move this window saw change; the oldest is let go of past `heldNotes`.
+  private(set) var notes: [Note] = []
+  static let heldNotes = 32
 
   public init() {}
 
@@ -72,9 +81,12 @@ public struct MoveOpenMoves: Sendable {
   }
 
   mutating func apply(_ event: MoveUpdatedEvent) {
-    times.removeAll { $0.moveId == event.moveId }
-    times.append((event.moveId, event.at))
-    if times.count > Self.heldTimes { times.removeFirst() }
+    notes.removeAll { $0.moveId == event.moveId }
+    notes.append(
+      Note(
+        moveId: event.moveId, at: event.at, continuation: event.continuation,
+        warnings: event.warnings ?? []))
+    if notes.count > Self.heldNotes { notes.removeFirst() }
     open.removeAll { $0.moveId == event.moveId }
     guard !Self.isFinal(event.state) else { return }
     open.append(

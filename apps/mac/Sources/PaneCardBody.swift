@@ -32,11 +32,13 @@ struct PaneCardBody: View {
       },
       task: { taskRow },
       banner: {
-        // A session that moved away says where it went; the agent that stopped is not news.
+        // A moved session says where it went or came from; the agent that stopped is not news.
         if let card = MoveSheetEntry.record(for: pane.paneId, in: client) {
           MoveRecordCardView(card: card) {
             NotificationCenter.default.post(name: .bringSoyehtPaneBack, object: pane.paneId)
           }
+        } else if let arrival = MoveSheetEntry.arrival(for: pane.paneId, in: client) {
+          MoveArrivalCardView(arrival: arrival)
         } else if let notice = AgentPaneStatusPresentation.endedNotice(
           state: pane.state, phrase: pane.phrase)
         {
