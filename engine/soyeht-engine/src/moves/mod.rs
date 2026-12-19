@@ -9,6 +9,7 @@
 //! - `check`: `move.check`, the read-only question of the sheet;
 //! - `prepare`: `move.prepare`, the fence, the packing and the tick that carries them on;
 //! - `artifacts`: what is packed, split into parts and hashed, and read back by `move.part.get`;
+//! - `native`: the harness's own session files, which travel when its adapter says where they are;
 //! - `commit`: `move.commit`, `move.cancel` and the release that lifts the fence;
 //! - `status`: `move.status`, the `moves` section of the snapshot, and the events;
 //! - `guard`: the answers of a fenced pane (contract 26, section 8.1).
@@ -30,6 +31,7 @@ mod commit;
 mod guard;
 mod manifest;
 mod materialize;
+pub(crate) mod native;
 mod prepare;
 mod put;
 mod receive;
@@ -124,6 +126,7 @@ pub(crate) fn handles(method: &str) -> bool {
 /// the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     prepare::advance(core)?;
+    native::settle::settle(core)?;
     stage::expire(core)
 }
 

@@ -179,6 +179,12 @@ pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+/// Whether another name leads to the file `file` is open on.
+pub(super) fn has_other_links(file: &File) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    Ok(file.metadata()?.nlink() > 1)
+}
+
 /// Opens `path` for reading without following a link, and without waiting for a writer when it is
 /// a pipe (the caller then sees that it is not a regular file).
 pub(super) fn open_regular(path: &Path) -> io::Result<File> {
