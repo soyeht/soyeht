@@ -52,6 +52,25 @@ impl State {
         crate::attention::count(&self.panes, |pane_id| self.agents.get(pane_id), workspace)
     }
 
+    /// How many agent panes need the person, as the badge of the needs-you inbox counts them (a
+    /// request or a reply nobody has read). Nothing needs them while the engine is out of reach.
+    pub fn needs_you_count(&self) -> usize {
+        if self.connection != Connection::Connected {
+            return 0;
+        }
+        crate::needs_you::count(&self.panes, |pane_id| self.agents.get(pane_id))
+    }
+
+    /// The rows of the needs-you inbox, in the order of the workspaces and their panes.
+    pub fn needs_you_rows(&self) -> Vec<crate::needs_you::Row> {
+        if self.connection != Connection::Connected {
+            return Vec::new();
+        }
+        crate::needs_you::rows(&self.workspaces, &self.panes, |pane_id| {
+            self.agents.get(pane_id)
+        })
+    }
+
     /// Whether an agent of `workspace`, or of any, is working: the dot beside the badges.
     pub fn has_working_agent(&self, workspace: Option<&str>) -> bool {
         self.connection == Connection::Connected
@@ -451,7 +470,21 @@ impl State {
                 Vec::new()
             }
             // A pane that is not shown is read again when it is shown.
-            EventName::PaneTurnEnded => self.reload_shown_transcript(&params),
+            EventName::PaneTurnEnded => {
+                // A reason this build cannot read is still a turn that ended: it leaves a reply.
+                let reason = params
+                    .get("stopReason")
+                    .and_then(|reason| serde_json::from_value(reason.clone()).ok())
+                    .unwrap_or(soyeht_protocol::TurnStopReason::EndTurn);
+                if let Some(view) = params
+                    .get("paneId")
+                    .and_then(Value::as_str)
+                    .and_then(|id| self.agents.get_mut(id))
+                {
+                    view.note_turn_ended(&reason);
+                }
+                self.reload_shown_transcript(&params)
+            }
             EventName::PaneHarnessSwitchDone => {
                 let event = serde_json::from_value::<PaneHarnessSwitchDoneEvent>(params.clone())?;
                 self.record_switch(
@@ -679,6 +712,9 @@ pub(crate) fn observe_turn(view: &mut AgentView, pane: &Pane) {
         .as_ref()
         .and_then(|agent| agent.active_prompt_id.as_deref());
     view.turn.observe(prompt, std::time::Instant::now());
+    if pane.state.is_turn_running() {
+        view.note_turn_running();
+    }
 }
 
 #[cfg(test)]

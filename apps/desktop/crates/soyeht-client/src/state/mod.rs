@@ -419,7 +419,7 @@ impl State {
                 Vec::new()
             }
             Event::Avatar(event) => self.avatar_event(event),
-            event @ (Event::ProjectTrust { .. } | Event::ProjectTrustFailed) => {
+            event @ (Event::ProjectTrust { .. } | Event::ProjectTrustFailed { .. }) => {
                 self.trust_event(event)
             }
         }
