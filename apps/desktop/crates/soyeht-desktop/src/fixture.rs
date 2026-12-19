@@ -493,6 +493,7 @@ mod tests {
         assert_eq!(panel("settings:agents"), Some(Section::Harnesses));
         assert_eq!(panel("settings:harnesses"), None);
         assert_eq!(panel("settings:Skills"), Some(Section::Skills));
+        assert_eq!(panel("settings:privacy"), Some(Section::Privacy));
         assert_eq!(panel("settings:shortcuts"), None);
         assert_eq!(panel("usage"), None);
     }

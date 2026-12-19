@@ -7,8 +7,8 @@ use super::{
     menus,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
-        ChromeBold, HoverFill, OwnPress, Typeface, edge_fades, hidden_ends, hint, icon, id, row,
-        spacer, text_width, top_bar_button, waiting_badge, working_dot,
+        ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, hidden_ends, hint,
+        icon, id, row, spacer, text_width, top_bar_button, waiting_badge, working_dot,
     },
     window_controls,
 };
@@ -25,7 +25,7 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
     point, prelude::FluentBuilder, px, rgb,
 };
-use soyeht_client::{Connection, avatar_settings::initial};
+use soyeht_client::{Connection, avatar_settings::initial, safe_defaults::TrustChip};
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
@@ -72,8 +72,8 @@ impl Workbench {
             .children((!hidden.is_empty()).then(|| self.overflow(&hidden, palette, cx)))
             .children(
                 self.state
-                    .trust_marker()
-                    .map(|note| self.trust_shield(note, palette, cx)),
+                    .trust_chip()
+                    .map(|chip| self.trust_shield(&chip, palette, cx)),
             )
             .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
@@ -224,21 +224,38 @@ impl Workbench {
         self.stage.revealed_tab = selected;
     }
 
-    /// While the selected workspace's folder is restricted or undecided: a shield that says what
-    /// that means and asks the question again. The rule is the client state's (`trust_marker`).
+    /// Whether the selected workspace's folder is trusted or restricted, in words, with what that
+    /// means in the tooltip; a click asks the question again. The rule is the client state's
+    /// (`trust_chip`), the Mac's chip says the same.
     fn trust_shield(
         &self,
-        note: &'static str,
+        chip: &TrustChip,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
             .id("trust-marker")
+            .w_auto()
+            .px(px(space::X10))
+            .gap(px(space::X6))
             .cursor_pointer()
             .hover_fill(palette)
-            .tooltip(hint(note, palette))
+            .tooltip(hint(chip.help.clone(), palette))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_trust_prompt(cx)))
-            .child(icon(Icon::Shield, glyph::TOP_BAR_NEW_PANE, palette.ink))
+            .child(icon(
+                if chip.restricted {
+                    Icon::Shield
+                } else {
+                    Icon::ShieldCheck
+                },
+                glyph::TOP_BAR_NEW_PANE,
+                palette.ink,
+            ))
+            .child(
+                chrome_text(FontWeight::SEMIBOLD, type_scale::SMALL)
+                    .text_color(rgb(palette.ink))
+                    .child(chip.label),
+            )
             .into_any_element()
     }
 
