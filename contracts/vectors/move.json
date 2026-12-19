@@ -2569,6 +2569,52 @@
         }
       },
       {
+        "name": "a step fails before the commit and the target's cancel is lost: the source is released alone",
+        "section": "8.3",
+        "faults": [
+          {
+            "on": "target move.part.put git 1",
+            "do": "gone",
+            "times": 1
+          },
+          {
+            "on": "target move.cancel",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "run"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "failed",
+            "tryAgain": true
+          }
+        ],
+        "calls": [
+          "source move.prepare",
+          "target move.receive",
+          "parts",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "parts": {
+          "git 1": [
+            "get",
+            "put!"
+          ]
+        },
+        "onlyTheseParts": true,
+        "states": {
+          "source": "released"
+        }
+      },
+      {
         "name": "a forced release against a target that answers and holds the move brings the session back instead",
         "section": "8.3",
         "start": {
