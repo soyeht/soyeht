@@ -1,0 +1,361 @@
+{
+  "description": "What the row of a tool call says about the files it touches, the rule of the Mac's ToolRowText and of the desktop client's tool_row. A path shows once, relative to the workspace: the folder of the workspace is taken off each path in the title that starts with it (an adapter may write the folder without its leading separator, and a path that is the folder itself becomes a dot), and each location is shown relative to the workspace when it is inside it (written with slashes) and as it is when it is outside. A location with a line keeps the line, which the title does not carry, and the expected line counts from 1 where the wire counts from 0. A location with no line is left out when it is the workspace folder itself (where a command ran) or when the title already names it as a whole word, not as a piece of a longer name. Both separators, slash and backslash, are read as one for the folder and for the whole-word test, whatever system the client runs on; case is never folded. A workspace whose folder has no name (the root of the disk) is no workspace. The fields of a case: root (the folder of the workspace, or null), title, locations (path and the wire line, or null), and the expected title and locations as the row draws them. Both clients pass every case.",
+  "cases": [
+    {
+      "name": "an edit shows its file once, relative to the workspace, when the title leaves the leading separator off",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "home/p/qa-sim/demo-project/calc.py",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project/calc.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "calc.py",
+        "locations": []
+      }
+    },
+    {
+      "name": "a title that keeps its leading separator is shortened too",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Read /home/p/qa-sim/demo-project/src/a.py",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project/src/a.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Read src/a.py",
+        "locations": []
+      }
+    },
+    {
+      "name": "a location with a line keeps the line, counted from 1",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "calc.py",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project/calc.py",
+          "line": 11
+        }
+      ],
+      "expected": {
+        "title": "calc.py",
+        "locations": [
+          "calc.py:12"
+        ]
+      }
+    },
+    {
+      "name": "a location with line 0 shows line 1",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Edit calc.py",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project/calc.py",
+          "line": 0
+        }
+      ],
+      "expected": {
+        "title": "Edit calc.py",
+        "locations": [
+          "calc.py:1"
+        ]
+      }
+    },
+    {
+      "name": "a path outside the workspace is shown whole, and a location the title lacks is kept",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Read file",
+      "locations": [
+        {
+          "path": "/etc/hosts",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Read file",
+        "locations": [
+          "/etc/hosts"
+        ]
+      }
+    },
+    {
+      "name": "a path outside the workspace that the title names is shown once",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Read /etc/hosts",
+      "locations": [
+        {
+          "path": "/etc/hosts",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Read /etc/hosts",
+        "locations": []
+      }
+    },
+    {
+      "name": "the workspace folder itself is a dot in a title and not a location",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "home/p/qa-sim/demo-project",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": ".",
+        "locations": []
+      }
+    },
+    {
+      "name": "a search over the workspace folder reads as a dot",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Search /home/p/qa-sim/demo-project",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Search .",
+        "locations": []
+      }
+    },
+    {
+      "name": "a command that ran in the workspace folder adds no location",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Execute ls",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Execute ls",
+        "locations": []
+      }
+    },
+    {
+      "name": "a folder with a trailing separator is the same workspace",
+      "root": "/home/p/qa-sim/demo-project/",
+      "title": "Edit /home/p/qa-sim/demo-project/calc.py",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project/calc.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Edit calc.py",
+        "locations": []
+      }
+    },
+    {
+      "name": "a folder that only starts the same is not the workspace",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "home/p/qa-sim/demo-project-2/a.py",
+      "locations": [],
+      "expected": {
+        "title": "home/p/qa-sim/demo-project-2/a.py",
+        "locations": []
+      }
+    },
+    {
+      "name": "a location in a folder that only starts the same is kept whole",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Edit a.py",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project-2/a.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Edit a.py",
+        "locations": [
+          "/home/p/qa-sim/demo-project-2/a.py"
+        ]
+      }
+    },
+    {
+      "name": "a folder name inside a longer path is not the workspace",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Read backup/home/p/qa-sim/demo-project/a.py",
+      "locations": [],
+      "expected": {
+        "title": "Read backup/home/p/qa-sim/demo-project/a.py",
+        "locations": []
+      }
+    },
+    {
+      "name": "a title with no path and no location is left as it is",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Think about the plan",
+      "locations": [],
+      "expected": {
+        "title": "Think about the plan",
+        "locations": []
+      }
+    },
+    {
+      "name": "with no workspace the row says what the agent said",
+      "root": null,
+      "title": "calc.py",
+      "locations": [
+        {
+          "path": "/home/p/x/calc.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "calc.py",
+        "locations": [
+          "/home/p/x/calc.py"
+        ]
+      }
+    },
+    {
+      "name": "a workspace folder that is the root of the disk is no workspace",
+      "root": "/",
+      "title": "Read /etc/hosts",
+      "locations": [
+        {
+          "path": "/etc/hosts",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Read /etc/hosts",
+        "locations": []
+      }
+    },
+    {
+      "name": "a location is not dropped for being a piece of a longer name",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Edit calc.py.bak",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project/calc.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Edit calc.py.bak",
+        "locations": [
+          "calc.py"
+        ]
+      }
+    },
+    {
+      "name": "a path in the title is found next to quotes and brackets",
+      "root": "/home/p/qa-sim/demo-project",
+      "title": "Edit (\"calc.py\")",
+      "locations": [
+        {
+          "path": "/home/p/qa-sim/demo-project/calc.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Edit (\"calc.py\")",
+        "locations": []
+      }
+    },
+    {
+      "name": "a Windows path in the title is shortened and shown once",
+      "root": "C:\\Users\\p\\proj",
+      "title": "Edit C:\\Users\\p\\proj\\src\\a.py",
+      "locations": [
+        {
+          "path": "C:\\Users\\p\\proj\\src\\a.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Edit src\\a.py",
+        "locations": []
+      }
+    },
+    {
+      "name": "a Windows title written with slashes is shortened too",
+      "root": "C:\\Users\\p\\proj",
+      "title": "Edit C:/Users/p/proj/a.py",
+      "locations": [
+        {
+          "path": "C:\\Users\\p\\proj\\a.py",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Edit a.py",
+        "locations": []
+      }
+    },
+    {
+      "name": "a Windows location with a line is relative and written with slashes",
+      "root": "C:\\Users\\p\\proj",
+      "title": "Edit",
+      "locations": [
+        {
+          "path": "C:\\Users\\p\\proj\\src\\a.py",
+          "line": 3
+        }
+      ],
+      "expected": {
+        "title": "Edit",
+        "locations": [
+          "src/a.py:4"
+        ]
+      }
+    },
+    {
+      "name": "a Windows path outside the workspace is shown whole",
+      "root": "C:\\Users\\p\\proj",
+      "title": "Read file",
+      "locations": [
+        {
+          "path": "D:\\other\\x.txt",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": "Read file",
+        "locations": [
+          "D:\\other\\x.txt"
+        ]
+      }
+    },
+    {
+      "name": "the Windows workspace folder itself is a dot",
+      "root": "C:\\Users\\p\\proj",
+      "title": "C:\\Users\\p\\proj",
+      "locations": [
+        {
+          "path": "C:\\Users\\p\\proj",
+          "line": null
+        }
+      ],
+      "expected": {
+        "title": ".",
+        "locations": []
+      }
+    },
+    {
+      "name": "a Windows folder that only starts the same is not the workspace",
+      "root": "C:\\Users\\p\\proj",
+      "title": "Edit C:\\Users\\p\\proj2\\a.py",
+      "locations": [],
+      "expected": {
+        "title": "Edit C:\\Users\\p\\proj2\\a.py",
+        "locations": []
+      }
+    }
+  ]
+}

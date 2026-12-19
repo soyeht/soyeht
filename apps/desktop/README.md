@@ -376,7 +376,7 @@ cargo run --release --features dev-tools --example design_audit -- crates/soyeht
 The replay and the gallery are behind the `dev-tools` feature, so the shipping binary does not
 carry them.
 
-`--open` takes `new-pane`, `overflow`, `settings` or `settings:<panel>` (`appearance`, `harnesses`,
+`--open` takes `new-pane`, `overflow`, `inbox`, `settings` or `settings:<panel>` (`appearance`, `harnesses`,
 `usage`, `skills`), `harness:<pane>`, `config:<pane>:<option>`, `loop:<pane>`, `tasks`, `tasks:list`,
 `task:<id>` or `new-task`.
 `examples/design_audit_features.json` is the second recorded state, with the workspaces that show

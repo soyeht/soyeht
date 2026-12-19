@@ -593,6 +593,22 @@ export interface SettingsSetResult {
   "value": JsonValue;
 }
 
+export interface PowerStatusParams {
+
+}
+
+export type PowerState = "off" | "held" | "paused" | "unsupported" | "failed" | (string & {});
+
+export type PowerPauseReason = "battery_floor" | "battery_only" | (string & {});
+
+export interface PowerStatus {
+  "keepAwake": boolean;
+  "state": PowerState;
+  "pausedReason"?: PowerPauseReason;
+  "lidCovered": boolean;
+  "batteryPercent"?: number;
+}
+
 export interface AuthChallengeEvent {
   "nonce": ByteString;
   "engineId": Id;
@@ -1548,6 +1564,8 @@ export interface PaneQueuedEvent {
   "n": number;
   "promptIds": Array<Id>;
   "draft": boolean;
+  "agentMessage"?: AgentMessageSource;
+  "paneName"?: string;
 }
 
 export interface PanePermissionRequestedEvent {
@@ -4271,6 +4289,7 @@ export interface Methods {
   "engine.readiness": { params: EngineReadinessParams; result: EngineReadinessResult };
   "settings.get": { params: SettingsGetParams; result: SettingsGetResult };
   "settings.set": { params: SettingsSetParams; result: SettingsSetResult };
+  "power.status": { params: PowerStatusParams; result: PowerStatus };
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
@@ -4442,6 +4461,7 @@ export interface Events {
   "ptyd.lost": PtydLostEvent;
   "pane.updated": PaneUpdatedEvent;
   "settings.changed": SettingsChangedEvent;
+  "power.changed": PowerStatus;
   "project.trust_changed": ProjectTrustChangedEvent;
   "pane.session_started": PaneSessionStartedEvent;
   "pane.turn_ended": PaneTurnEndedEvent;
@@ -4532,6 +4552,7 @@ export const eventRegistry = {
   "ptyd.lost": { paramsType: "PtydLostEvent", durable: true },
   "pane.updated": { paramsType: "PaneUpdatedEvent", durable: true },
   "settings.changed": { paramsType: "SettingsChangedEvent", durable: true },
+  "power.changed": { paramsType: "PowerStatus", durable: false },
   "project.trust_changed": { paramsType: "ProjectTrustChangedEvent", durable: true },
   "pane.session_started": { paramsType: "PaneSessionStartedEvent", durable: true },
   "pane.turn_ended": { paramsType: "PaneTurnEndedEvent", durable: true },
