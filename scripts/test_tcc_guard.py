@@ -53,6 +53,35 @@ class TccGuardTests(unittest.TestCase):
         self.assertEqual(guard.requests_in_log(lines, PREFIX),
                          [f"kTCCServiceSystemPolicyAppBundles for {PREFIX}soyeht-ptyd"])
 
+    def test_names_the_accessing_executable_of_a_request_charged_to_terminal(self):
+        # A program started from Terminal is charged to Terminal: only the attribution names it.
+        terminal = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"
+        lines = [
+            log_line(640, "AUTHREQ_CTX: msgID=414.5, function=TCCAccessRequest,"
+                          " service=kTCCServiceSystemPolicyAppData, preflight=no"),
+            log_line(640, f"AUTHREQ_SUBJECT: msgID=414.5, subject={terminal},"),
+            log_line(640, "AUTHREQ_ATTRIBUTION: msgID=414.5, attribution={accessing={TCCDProcess:"
+                          f" identifier=soyeht-engine, pid=912, auid=501, euid=501,"
+                          f" binary_path={PREFIX}soyeht-engine}}, requesting={{TCCDProcess:"
+                          f" identifier=com.apple.Terminal, pid=640, auid=501, euid=501,"
+                          f" binary_path={terminal}}}, }},"),
+        ]
+        self.assertEqual(guard.requests_in_log(lines, PREFIX),
+                         [f"kTCCServiceSystemPolicyAppData for {PREFIX}soyeht-engine"])
+
+    def test_an_attribution_of_another_program_is_not_a_request_of_ours(self):
+        lines = [
+            log_line(89, "AUTHREQ_CTX: msgID=86.1, function=TCCAccessRequest,"
+                         " service=kTCCServiceListenEvent, preflight=yes"),
+            log_line(89, "AUTHREQ_ATTRIBUTION: msgID=86.1, attribution={accessing={TCCDProcess:"
+                         " identifier=com.apple.powerd, pid=54, auid=0, euid=0,"
+                         " binary_path=/System/Library/CoreServices/powerd.bundle/powerd},"
+                         " requesting={TCCDProcess: identifier=com.apple.WindowServer, pid=86,"
+                         " auid=88, euid=88, binary_path=/System/Library/PrivateFrameworks/"
+                         "SkyLight.framework/Versions/A/Resources/WindowServer}, },"),
+        ]
+        self.assertEqual(guard.requests_in_log(lines, PREFIX), [])
+
     def test_an_unreadable_database_skips_the_record_check(self):
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / "missing.db"

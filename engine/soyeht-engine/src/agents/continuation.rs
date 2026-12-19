@@ -12,6 +12,15 @@ pub(crate) fn is_package(prompt_id: &str) -> bool {
     prompt_id.starts_with(PROMPT_PREFIX)
 }
 
+/// What the ids of the prompts a move starts its arrival with begin with (contract 26, section
+/// 6.4). They are packages too, and they run although the queue the source sent is paused: the
+/// pause holds what another computer queued, not what the move itself says.
+pub(crate) const MOVE_PROMPT_PREFIX: &str = "continuation:move:";
+
+pub(crate) fn is_move_prompt(prompt_id: &str) -> bool {
+    prompt_id.starts_with(MOVE_PROMPT_PREFIX)
+}
+
 /// Marks a session the engine started through a harness switch. The handover
 /// marker takes the new agent's name from `State::launch`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

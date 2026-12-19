@@ -12,15 +12,16 @@
 use crate::{
     core::Core,
     errors::{self, Result},
-    model, ui_attestation,
+    model, pairing, ui_attestation,
 };
 use serde_json::Value;
+use soyeht_platform::log;
 use soyeht_protocol::{
     ProjectTrust, ProjectTrustChangedDraft, ProjectTrustChoice, ProjectTrustEntry,
     ProjectTrustSetParams, ProjectTrustSetResult, Role, method,
 };
 use soyeht_store::database::Store;
-use std::path::Path;
+use std::{path::Path, sync::Once};
 
 /// The folder that names `path` in the store: its canonical path, so a link to the folder, or the
 /// folder written another way, has the same answer, and a folder replaced by a link to another
@@ -50,6 +51,29 @@ pub(crate) fn project_trust(store: &Store, path: &str) -> Result<ProjectTrust> {
 /// Whether the files of the folder `path` may run code: only a folder the person trusted.
 pub(crate) fn project_trusted(store: &Store, path: &str) -> Result<bool> {
     Ok(project_trust(store, path)? == ProjectTrust::Trusted)
+}
+
+/// The refusal of a local human the engine could not attest as the signed app. The person sees
+/// why their answer was not kept, instead of being asked again at every launch: this engine does
+/// not carry our signature, or it does and this app is not signed with the same certificate. Each
+/// cause is logged once for the process, by its kind only.
+fn unattested_app() -> errors::Error {
+    static LOGGED: Once = Once::new();
+    if ui_attestation::engine_cannot_attest() {
+        pairing::log_engine_not_signed();
+        return errors::forbidden_role(
+            "This engine does not carry the Soyeht signature, so it cannot tell the Soyeht app from other programs and takes no trust answer; install the signed engine (docs/dev-local.md)",
+        );
+    }
+    LOGGED.call_once(|| {
+        log::event(
+            "engine.attestation_unavailable",
+            &[("reason", "app_not_attested")],
+        );
+    });
+    errors::forbidden_role(
+        "This copy of the app is not signed with the same certificate as its engine, so the engine cannot tell it is the Soyeht app and takes no trust answer; install the app and the engine from one signed build (docs/dev-local.md)",
+    )
 }
 
 impl Core {
@@ -92,7 +116,7 @@ impl Core {
 
     /// Whether the connection may decide: the signed Mac app where the system can tell it from a
     /// shell or script, a paired device, and the local human elsewhere (as for pairing).
-    fn authorize_project_trust(&self, connection: &str) -> Result<()> {
+    pub(crate) fn authorize_project_trust(&self, connection: &str) -> Result<()> {
         let client = self.clients.get(connection);
         let role = client
             .and_then(|client| client.actor.as_ref())
@@ -101,6 +125,7 @@ impl Core {
         match role {
             Some(Role::HumanDevice) => Ok(()),
             Some(Role::HumanLocal) if app => Ok(()),
+            Some(Role::HumanLocal) => Err(unattested_app()),
             _ => Err(errors::forbidden_role(
                 "A project folder is trusted in the Soyeht app, by the person",
             )),

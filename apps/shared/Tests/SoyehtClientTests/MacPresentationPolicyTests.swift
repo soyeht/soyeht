@@ -1,3 +1,4 @@
+import SoyehtTheme
 import Testing
 
 @testable import SoyehtClient
@@ -45,6 +46,12 @@ private let sheetPolicy = MacSheetLayoutPolicy()
     sheetPolicy.plan(
       for: .preferences, available: PaneLayoutSize(width: 1200, height: 800)
     ).navigation == .sidebar)
+}
+
+@Test func preferencesAreTheSizeOfTheFloatingSurfaceToken() {
+  let size = sheetPolicy.preferredSize(for: .preferences)
+  #expect(size.width == Double(DesignTokens.Preferences.width))
+  #expect(size.height == Double(DesignTokens.Preferences.height))
 }
 
 @Test func compactPreferencesNavigationHasAFullHeightHitTarget() {

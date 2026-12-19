@@ -17,7 +17,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_platform::{log, session::Lingering};
 use soyeht_protocol::{EngineMachine, EngineReachability, MachineSystem};
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 /// How long the engine waits for the user database before it accepts connections without the
 /// account's name and the answer about the logout. It may be a directory service that does not
@@ -32,15 +32,24 @@ pub(crate) struct Host {
     reachability: EngineReachability,
     machine: Option<EngineMachine>,
     keeps_running_after_logout: Option<bool>,
+    /// The wake lock the engine holds for the agents (`keep_awake`).
+    pub(crate) power: crate::keep_awake::State,
 }
 
 impl Host {
-    /// An engine that listens on loopback only and has asked its system nothing yet.
-    pub(crate) fn new() -> Self {
+    /// An engine that listens on loopback only and has asked its system nothing yet. `power` is
+    /// the port to the system's wake lock, which is the system's own when a test gives none.
+    pub(crate) fn new(
+        power: Option<Box<dyn crate::keep_awake::AwakePort>>,
+        directory: &Path,
+    ) -> Self {
         Self {
             reachability: crate::network::loopback_only(),
             machine: None,
             keeps_running_after_logout: None,
+            power: crate::keep_awake::State::new(
+                power.unwrap_or_else(|| Box::new(crate::keep_awake::SystemAwake::new(directory))),
+            ),
         }
     }
 

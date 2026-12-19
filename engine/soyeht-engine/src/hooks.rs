@@ -63,6 +63,56 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// How long the second read of a move's commit waits before it reads the folder, so a test can
+    /// change the folder in between (contract 26, section 5.1) or restart the engine while the
+    /// commit is reading. `Duration::ZERO` is the shipped engine's.
+    fn move_commit_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// How long the packing of a move waits before it reads the folder, so a test can act while a
+    /// move is `preparing` (contract 26, section 8.2). `Duration::ZERO` is the shipped engine's.
+    fn move_pack_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// How long the last step of a move's arrival waits before it writes the work in the worktree,
+    /// so a test can stop the engine while the arrival is materializing (contract 26, section
+    /// 8.2). `Duration::ZERO` is the shipped engine's.
+    fn move_files_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// Whether storing the arrival fails, after its pane was made, so a test can see what the
+    /// failure removes. `false` is the shipped engine's.
+    fn fail_move_arrival(&self) -> bool {
+        false
+    }
+
+    /// Whether recording what the arrival's `step` made (`branch` or `worktree`) fails, so a test
+    /// can see what the failure removes. `false` is the shipped engine's.
+    fn fail_move_record(&self, _step: &str) -> bool {
+        false
+    }
+
+    /// The seconds a committed move's lease runs before the person may release it by force
+    /// (contract 26, section 8.3). A test shortens it so the forced release does not wait five
+    /// minutes.
+    fn move_lease_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_LEASE_SEC as u64
+    }
+
+    /// The seconds a target's `receiving` or `received` move waits for a request before it is
+    /// cancelled (contract 26, section 8.2). A test shortens it.
+    fn move_idle_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_IDLE_HOURS as u64 * 3600
+    }
+
+    /// The seconds a target's `arrived` move waits to be started before it is cancelled.
+    fn move_stage_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
+    }
+
     /// Whether the editor holds its autosaves.
     fn pause_editor_autosave(&self) -> bool {
         false
@@ -129,6 +179,12 @@ pub trait Hooks: Send + Sync {
     /// The link to the supervisor, which a test may wrap to see the requests the engine makes.
     fn supervisor_port(&self, port: Box<dyn SupervisorPort>) -> Box<dyn SupervisorPort> {
         port
+    }
+
+    /// A wake lock and a power source that replace the system's: a test holds nothing and says
+    /// where the computer gets its power.
+    fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        None
     }
 
     /// A host that replaces the machine's files, commands and network for the usage sources.

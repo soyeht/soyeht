@@ -299,3 +299,30 @@ pub(super) fn queue(human: &mut Client, pane: &str) -> Vec<Value> {
         .unwrap()
         .clone()
 }
+
+#[test]
+fn a_queued_message_event_names_the_sender_and_the_recipient_for_every_client() {
+    let rig = Rig::new();
+    let (mut human, [sender, target, _]) = held_trio(&rig);
+    rename(&mut human, &sender, "Planner");
+    rename(&mut human, &target, "Builder");
+    let mut agent = agent_client(&rig, &sender);
+    let cursor = human.snapshot().0["cursor"].clone();
+    human.call("events.subscribe", json!({"since":cursor}));
+
+    let sent = send(
+        &mut agent,
+        json!({"targetName":"Builder"}),
+        "build it",
+        "flow",
+    );
+    assert_eq!(sent["result"]["queued"], true, "{sent}");
+
+    // The event the person's clients read to draw the message going from one pane to the other.
+    let event = human.wait_for_notification("pane.queued", |params| {
+        params["paneId"] == target && params.get("agentMessage").is_some()
+    });
+    assert_eq!(event["agentMessage"]["paneId"], sender, "{event}");
+    assert_eq!(event["agentMessage"]["name"], "Planner", "{event}");
+    assert_eq!(event["paneName"], "Builder", "{event}");
+}

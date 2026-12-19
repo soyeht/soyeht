@@ -63,6 +63,7 @@ impl Core {
             .ok_or_else(|| errors::not_found("Pane not found"))?
             .stored
             .clone();
+        crate::moves::refuse_busy(&saved.pane)?;
         if saved.pane.mode != soyeht_protocol::PaneMode::Terminal {
             return Err(errors::invalid("Raw input requires a terminal pane"));
         }

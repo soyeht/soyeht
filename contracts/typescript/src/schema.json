@@ -2089,6 +2089,58 @@
       ],
       "additionalProperties": true
     },
+    "PowerStatusParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": true
+    },
+    "PowerState": {
+      "type": "string",
+      "enum": [
+        "off",
+        "held",
+        "paused",
+        "unsupported",
+        "failed"
+      ]
+    },
+    "PowerPauseReason": {
+      "type": "string",
+      "enum": [
+        "battery_floor",
+        "battery_only"
+      ]
+    },
+    "PowerStatus": {
+      "description": "Whether this computer is kept awake for the agents (contract 27). `keepAwake` is the setting `power.keepAwake`, what the person asked for, kept across an engine restart. `state` is what the engine did about it: `off` (not asked), `held` (the system will not go to sleep on its own for lack of activity; the screen may still turn off), `paused` (asked, and let go for the reason in `pausedReason`; the engine holds again by itself when the reason ends), `unsupported` (this system cannot be held, and nothing is kept) or `failed` (the system refused, and the engine tries again within a minute). `lidCovered` is true only while `held` and when closing the lid is covered too. `batteryPercent` is the charge when the computer runs on a battery, and is absent on mains power or when there is none.",
+      "type": "object",
+      "properties": {
+        "keepAwake": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/PowerState"
+        },
+        "pausedReason": {
+          "$ref": "#/$defs/PowerPauseReason"
+        },
+        "lidCovered": {
+          "type": "boolean"
+        },
+        "batteryPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "keepAwake",
+        "state",
+        "lidCovered"
+      ],
+      "additionalProperties": true
+    },
     "AuthChallengeEvent": {
       "type": "object",
       "properties": {
@@ -5444,6 +5496,14 @@
         },
         "draft": {
           "type": "boolean"
+        },
+        "agentMessage": {
+          "$ref": "#/$defs/AgentMessageSource",
+          "description": "Present when the prompt is a message another pane sent with `agent.message` (contract 04 R17, ADR 0188): the sender. A client shows the message flowing from that pane to this one for `messageFlowMs` of `x-clientPolicy`."
+        },
+        "paneName": {
+          "type": "string",
+          "description": "The name of the pane the prompt was queued in, reduced to one line like the sender's. Present with `agentMessage`, so the sender's header can say where its message went."
         }
       },
       "required": [
@@ -14759,6 +14819,11 @@
           "type": "string",
           "maxLength": 4096,
           "description": "The workspace's `origin` remote, for one over another origin."
+        },
+        "arrivesOn": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "The branch the session would arrive on in this workspace, when the request names its `branch` (contract 26, section 5.3): the branch itself, or a move branch when the branch is checked out there. An estimate when the request gives no `head`, or one this repository does not have yet; the branch of `arrived` is the one that holds."
         }
       },
       "required": [
@@ -14979,7 +15044,7 @@
         "reason": {
           "type": "string",
           "maxLength": 256,
-          "description": "A value of `MoveRefusal`, or `forced` or `expired`."
+          "description": "A value of `MoveRefusal`, or `forced`, `expired`, `cancelled`, `failed` or `commit_failed`."
         },
         "commitSeq": {
           "$ref": "#/$defs/Decimal"
@@ -14990,6 +15055,10 @@
         },
         "continuation": {
           "$ref": "#/$defs/MoveContinuation"
+        },
+        "manifest": {
+          "$ref": "#/$defs/MoveManifest",
+          "description": "In `move.status`, while the move is open on the source and the manifest exists (from `prepared`): a carrier that missed the `prepared` event reads it here. The `moves` section of the snapshot leaves it out."
         }
       },
       "required": [
@@ -15011,6 +15080,10 @@
         },
         "peer": {
           "$ref": "#/$defs/MovePeer"
+        },
+        "at": {
+          "type": "string",
+          "description": "When the move committed (on the source) or arrived (on the target), by this engine's clock, so that a client that was not there can say \"Moved to {machine} at {time}\"."
         }
       },
       "required": [
@@ -15077,6 +15150,24 @@
         },
         "estimatedBytes": {
           "$ref": "#/$defs/Decimal"
+        },
+        "branch": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "The branch the session is on. With it each workspace of the answer says the branch the session would arrive on."
+        },
+        "head": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "The commit the branch is at, to tell a branch that advances from one that has commits of its own."
+        },
+        "moveId": {
+          "$ref": "#/$defs/Id",
+          "description": "The id the move will have, which names a move branch."
+        },
+        "sourceEngineId": {
+          "$ref": "#/$defs/Id",
+          "description": "The engine the session is on now, to tell a move back."
         }
       },
       "required": [
@@ -15112,6 +15203,10 @@
             "$ref": "#/$defs/MoveWorkspace"
           },
           "description": "The other workspaces over a git repository, with their origins."
+        },
+        "moveBack": {
+          "type": "boolean",
+          "description": "True when this engine moved a session of this repository and branch to `sourceEngineId` before: the move is a move back. Left out when the request names no `sourceEngineId` and `branch`."
         }
       },
       "required": [
@@ -15479,7 +15574,7 @@
         "reason": {
           "type": "string",
           "maxLength": 256,
-          "description": "A value of `MoveRefusal`, or `forced` or `expired`."
+          "description": "A value of `MoveRefusal`, or `forced`, `expired`, `cancelled`, `failed` or `commit_failed`."
         },
         "manifest": {
           "$ref": "#/$defs/MoveManifest",
@@ -15567,6 +15662,8 @@
     "MoveWarningKind",
     "PermissionOptionKind",
     "PermissionRequestKind",
+    "PowerPauseReason",
+    "PowerState",
     "PromptStatus",
     "ReadinessSystem",
     "SnapshotSection",
@@ -15944,6 +16041,15 @@
         "$ref": "#/$defs/SettingsSetResult"
       },
       "mutation": true
+    },
+    "power.status": {
+      "params": {
+        "$ref": "#/$defs/PowerStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PowerStatus"
+      },
+      "mutation": false
     },
     "pane.prompt": {
       "params": {
@@ -17386,6 +17492,12 @@
       },
       "durable": true
     },
+    "power.changed": {
+      "params": {
+        "$ref": "#/$defs/PowerStatus"
+      },
+      "durable": false
+    },
     "project.trust_changed": {
       "params": {
         "$ref": "#/$defs/ProjectTrustChangedEvent"
@@ -18002,6 +18114,23 @@
       "type": "boolean",
       "default": true
     },
+    "power.keepAwake": {
+      "type": "boolean",
+      "default": false
+    },
+    "power.batteryFloorPercent": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 100,
+      "default": 20,
+      "choices": [
+        10,
+        20,
+        30,
+        50,
+        100
+      ]
+    },
     "harness.preferredId": {
       "type": "string",
       "maxLength": 128,
@@ -18154,6 +18283,7 @@
       "applyBudgetMs": 4,
       "diagnosticsMs": 30000,
       "copiedFeedbackMs": 1500,
+      "messageFlowMs": 4000,
       "serviceCommandMs": 60000,
       "bridgeStartMs": 20000,
       "bridgeGreetingMs": 45000,
@@ -18374,6 +18504,16 @@
       "diagnosticsCopied": "Diagnostics copied. Paste them into your message.",
       "diagnosticsFailed": "Soyeht could not collect the diagnostics.",
       "diagnosticsUnavailable": "This copy of Soyeht has no diagnostics program.",
+      "keepAwakeTitle": "Keep awake",
+      "keepAwakeHelp": "Keep the computer awake for agents. The screen can still turn off.",
+      "keepAwakeLidNote": "Closing the lid may still put this computer to sleep.",
+      "keepAwakeBatteryNote": "On battery, a closed lid drains the charge and can heat up a bag.",
+      "keepAwakePausedFloor": "Paused: battery at {percent}%.",
+      "keepAwakePausedBatteryOnly": "Paused: running on battery.",
+      "keepAwakeBatteryFloorTitle": "On battery, keep awake down to",
+      "keepAwakeBatteryFloorOnly": "Never on battery",
+      "keepAwakeUnsupported": "This computer cannot be kept awake from Soyeht.",
+      "keepAwakeFailed": "Soyeht could not keep the computer awake. Try again.",
       "copyCode": "Copy code",
       "copiedCode": "Copied",
       "crashNoticeTitle": "Soyeht closed unexpectedly",

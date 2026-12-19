@@ -289,13 +289,14 @@ fn describe(section: &str) -> impl Fn(serde_json::Error) -> String + '_ {
     move |error| format!("the fixture's {section} are not the wire's shapes: {error}")
 }
 
-/// The menu a spec names: `new-pane`, `overflow`, `settings` or `settings:<panel>`,
+/// The menu a spec names: `new-pane`, `overflow`, `inbox`, `settings` or `settings:<panel>`,
 /// `harness:<pane>`, `loop:<pane>` or `config:<pane>:<option>`.
 pub fn menu(spec: &str) -> Option<Menu> {
     let mut parts = spec.splitn(3, ':');
     match (parts.next()?, parts.next(), parts.next()) {
         ("new-pane", None, None) => Some(Menu::NewPane),
         ("overflow", None, None) => Some(Menu::Overflow),
+        ("inbox", None, None) => Some(Menu::Inbox),
         ("settings", None, None) => Some(Menu::Settings),
         ("settings", Some(panel), None) => section(panel).map(|_| Menu::Settings),
         ("harness", Some(pane), None) => Some(Menu::Harness(pane.to_owned())),
@@ -591,6 +592,7 @@ mod tests {
     #[test]
     fn menus_are_named_by_a_short_spec() {
         assert_eq!(menu("new-pane"), Some(Menu::NewPane));
+        assert_eq!(menu("inbox"), Some(Menu::Inbox));
         assert_eq!(menu("harness:p1"), Some(Menu::Harness("p1".into())));
         assert_eq!(
             menu("config:p1:model"),
