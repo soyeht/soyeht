@@ -282,25 +282,19 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_worktree_is_removed_without_asking_where_it_is() {
-        let (result, calls) = removal(Path::new("/repo"), Some("/repo/.wt/one"), Some(None));
-        assert!(done(result).cleaned);
-        let calls = calls.lock().unwrap();
-        assert_eq!(calls.cleaned, [PathBuf::from("/repo/.wt/one")]);
-        assert_eq!(calls.prepared, 0);
-    }
-
-    #[test]
-    fn a_worktree_that_was_never_recorded_is_found_by_listing_and_never_made() {
-        let (result, calls) = removal(
-            Path::new("/repo"),
-            None,
-            Some(Some(PathBuf::from("/repo/.wt/one"))),
-        );
-        assert!(done(result).cleaned);
-        let calls = calls.lock().unwrap();
-        assert_eq!(calls.cleaned, [PathBuf::from("/repo/.wt/one")]);
-        assert_eq!(calls.prepared, 0);
+    fn a_worktree_is_removed_as_recorded_or_found_by_listing_and_never_made() {
+        let one = PathBuf::from("/repo/.wt/one");
+        // Recorded, so it is not even asked where it is; not recorded, so it is found by listing.
+        for (recorded, found) in [
+            (Some("/repo/.wt/one"), Some(None)),
+            (None, Some(Some(one.clone()))),
+        ] {
+            let (result, calls) = removal(Path::new("/repo"), recorded, found);
+            assert!(done(result).cleaned);
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.cleaned, [one.clone()]);
+            assert_eq!(calls.prepared, 0);
+        }
     }
 
     #[test]
