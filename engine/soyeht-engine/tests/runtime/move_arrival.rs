@@ -19,9 +19,11 @@ pub(super) struct Pair {
     work: PathBuf,
     pub(super) target: Rig,
     pub(super) to: Client,
-    app: Client,
-    workspace: String,
+    pub(super) app: Client,
+    pub(super) workspace: String,
     clone: PathBuf,
+    /// The origin of the repository, a bare repository of the source's rig.
+    pub(super) origin: PathBuf,
 }
 
 /// How one engine of a pair runs its test agent.
@@ -38,7 +40,7 @@ const PLAIN: Side<'static> = Side {
     layout: None,
 };
 
-fn pair(name: &str) -> Pair {
+pub(super) fn pair(name: &str) -> Pair {
     pair_with(name, &PLAIN, &PLAIN)
 }
 
@@ -110,6 +112,7 @@ pub(super) fn pair_with(name: &str, from_side: &Side<'_>, to_side: &Side<'_>) ->
         app,
         workspace,
         clone,
+        origin,
     }
 }
 
@@ -127,6 +130,17 @@ impl Pair {
 
     /// The same, with the artifact of `kind` replaced by `bytes`.
     pub(super) fn carry_stranger(&mut self, id: &str, stranger: Option<(&str, &[u8])>) -> Value {
+        self.carry_as(id, stranger, json!({"workspaceId":self.workspace}))
+    }
+
+    /// The same, as a move to a computer that has no project of the repository: it is asked to
+    /// clone it.
+    pub(super) fn carry_to_clone(&mut self, id: &str) -> Value {
+        self.carry_as(id, None, json!({"clone":true}))
+    }
+
+    /// The same, with `target` (the project or the clone) as `move.receive` gets it.
+    fn carry_as(&mut self, id: &str, stranger: Option<(&str, &[u8])>, target: Value) -> Value {
         prepare(&mut self.from, &self.pane, id);
         let mut manifest = updated(&mut self.from, id, "prepared")["manifest"].clone();
         if let Some((kind, bytes)) = stranger {
@@ -138,9 +152,12 @@ impl Pair {
                 }
             }
         }
-        let params = json!({"moveId":id,"manifest":manifest,
-            "peer":{"engineId":"engine-a","name":"Studio"},
-            "workspaceId":self.workspace,"idempotencyKey":format!("receive-{id}")});
+        let mut params = json!({"moveId":id,"manifest":manifest,
+            "peer":{"engineId":"engine-a","name":"Studio"},"idempotencyKey":format!("receive-{id}")});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(target.as_object().unwrap().clone());
         self.to.call("move.receive", params);
         for artifact in manifest["artifacts"].as_array().unwrap() {
             let kind = artifact["kind"].as_str().unwrap();
