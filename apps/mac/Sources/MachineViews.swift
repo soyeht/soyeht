@@ -1,0 +1,307 @@
+import AppKit
+import SoyehtClient
+import SoyehtProtocol
+import SwiftUI
+
+/// The colour of a machine's state dot, from the palette's roles.
+@MainActor private func dot(_ state: MachineStatus.State) -> Color {
+  switch state {
+  case .connected: MacTheme.success
+  case .connecting, .notReachable: MacTheme.warning
+  case .needsPerson, .changed, .sameEngine: MacTheme.danger
+  }
+}
+
+/// The machine this window shows, and the list to change it: this computer's own engine, then
+/// each saved machine with its state (contract 22). Choosing one swaps the whole window to that
+/// engine's workspaces; a machine that cannot be reached stays in the list as last known.
+struct MachineSwitcher: View {
+  @Bindable var machines: MachineRegistry
+  let onAdd: () -> Void
+  @State private var presented = false
+
+  var body: some View {
+    Button {
+      presented.toggle()
+    } label: {
+      HStack(spacing: MacTheme.Space.x6) {
+        Circle().fill(activeDot).frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
+        Text(activeName).lineLimit(1)
+        Image(systemName: "chevron.down").accessibilityHidden(true)
+      }
+      .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+      .foregroundStyle(MacTheme.ink)
+      .padding(.horizontal, MacTheme.Space.x12)
+      .frame(height: MacPaneLayoutMetrics.topBarControlHeight)
+      .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
+    }
+    .help("Machines")
+    .accessibilityLabel("Machine: \(activeName)")
+    .accessibilityIdentifier("machine-switcher")
+    .popover(isPresented: $presented, arrowEdge: .bottom) { list }
+  }
+
+  private var activeHandle: MachineHandle? {
+    guard case .machine(let id) = machines.selection else { return nil }
+    return machines.handles.first { $0.id == id }
+  }
+  private var activeName: String { activeHandle?.displayName ?? "This Mac" }
+  private var activeDot: Color {
+    activeHandle.map { dot($0.status.state) }
+      ?? (machines.local.connected && !machines.loadFailed ? MacTheme.success : MacTheme.warning)
+  }
+
+  private var list: some View {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
+      row(
+        name: "This Mac", detail: nil,
+        color: machines.local.connected ? MacTheme.success : MacTheme.warning,
+        selected: machines.selection == .local, id: "local"
+      ) { choose(.local) }
+      if machines.loadFailed {
+        Text(ClientPolicy.machineListUnreadable)
+          .font(MacTheme.chrome(MacTheme.TypeScale.small))
+          .foregroundStyle(MacTheme.warning).multilineTextAlignment(.leading)
+          .padding(.horizontal, MacTheme.Space.x10)
+          .accessibilityIdentifier("machine-list-unreadable")
+      }
+      ForEach(machines.handles) { handle in
+        let status = handle.status
+        row(
+          name: handle.displayName, detail: status.state == .connected ? nil : status.text,
+          color: dot(status.state), selected: machines.selection == .machine(handle.id),
+          id: handle.id
+        ) { choose(.machine(handle.id)) }
+      }
+      Divider()
+      Button {
+        presented = false
+        onAdd()
+      } label: {
+        Label("Add machine…", systemImage: "plus")
+          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+          .foregroundStyle(MacTheme.accent)
+          .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x6)
+      }
+      .accessibilityIdentifier("machine-add")
+    }
+    .padding(MacTheme.Space.x10)
+    .frame(minWidth: DesignTokens.Layout.machineListMinWidth)
+    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+  }
+
+  private func row(
+    name: String, detail: String?, color: Color, selected: Bool, id: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(alignment: .firstTextBaseline, spacing: MacTheme.Space.x8) {
+        Circle().fill(color).frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
+        VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
+          Text(name).font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .semibold))
+          if let detail {
+            Text(detail).font(MacTheme.chrome(MacTheme.TypeScale.small))
+              .foregroundStyle(MacTheme.secondary).lineLimit(2).multilineTextAlignment(.leading)
+          }
+        }
+        Spacer(minLength: MacTheme.Space.x8)
+        if selected { Image(systemName: "checkmark").foregroundStyle(MacTheme.accent) }
+      }
+      .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x6)
+      .contentShape(Rectangle())
+    }
+    .accessibilityIdentifier("machine-row-\(id)")
+  }
+
+  private func choose(_ selection: MachineSelection) {
+    machines.select(selection)
+    presented = false
+  }
+}
+
+/// The strip of the machine in view, when there is something to say about it: it is not
+/// connected, or the machine would stop its engine when the person logs out.
+struct MachineStripOverlay: View {
+  let machines: MachineRegistry
+
+  var body: some View {
+    if case .machine(let id) = machines.selection,
+      let handle = machines.handles.first(where: { $0.id == id }),
+      handle.status.state != .connected || handle.client.remote.lingerWarning != nil
+    {
+      MachineStrip(machines: machines, handle: handle)
+        .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
+        .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
+        .zIndex(20)
+    }
+  }
+}
+
+/// Over the workspaces of a saved machine: which machine this is, its state in words, and what the
+/// person can do about it. Every question about a machine names it (contract 22, section 7).
+struct MachineStrip: View {
+  @Bindable var machines: MachineRegistry
+  let handle: MachineHandle
+  @State private var confirmsRemoval = false
+
+  var body: some View {
+    let status = handle.status
+    VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
+      HStack(spacing: MacTheme.Space.x10) {
+        Circle().fill(dot(status.state)).frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
+        Text(handle.displayName)
+          .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .bold))
+        Text(status.state == .connected ? "connected" : status.text)
+          .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+          .lineLimit(3).textSelection(.enabled)
+          .accessibilityIdentifier("machine-status")
+        Spacer(minLength: MacTheme.Space.x8)
+        actions(status)
+      }
+      if let command = status.command { commandLine(command) }
+      if let warning = handle.client.remote.lingerWarning {
+        Text(warning.text).font(MacTheme.chrome(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.warning).accessibilityIdentifier("machine-linger")
+        HStack {
+          commandLine(warning.command)
+          Button("Check again") { handle.client.recheckLogoutBehaviour() }
+            .buttonStyle(.paneSecondary).accessibilityIdentifier("machine-linger-recheck")
+        }
+      }
+    }
+    .padding(MacTheme.Space.x12)
+    .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("machine-strip")
+    .confirmationDialog(
+      "Remove \(handle.displayName)?", isPresented: $confirmsRemoval
+    ) {
+      Button("Remove", role: .destructive) { remove() }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Its workspaces keep running on that machine. This window forgets it.")
+    }
+  }
+
+  @ViewBuilder private func actions(_ status: MachineStatus) -> some View {
+    HStack(spacing: MacTheme.Space.x8) {
+      if let title = status.confirmTitle {
+        Button(title) { confirm() }.buttonStyle(.panePrimary)
+          .accessibilityIdentifier("machine-confirm")
+      }
+      if status.canTryAgain {
+        Button("Try again") { handle.client.retry() }.buttonStyle(.panePrimary)
+          .accessibilityIdentifier("machine-try-again")
+      } else if status.state == .notReachable {
+        Button("Try again") { handle.client.systemWoke() }.buttonStyle(.paneSecondary)
+          .accessibilityIdentifier("machine-try-again")
+      }
+      Button("Remove") { confirmsRemoval = true }.buttonStyle(.paneSecondary)
+        .accessibilityIdentifier("machine-remove")
+    }
+  }
+
+  private func commandLine(_ command: String) -> some View {
+    HStack(spacing: MacTheme.Space.x8) {
+      Text(verbatim: command).font(MacTheme.mono(MacTheme.TypeScale.caption))
+        .textSelection(.enabled).lineLimit(2)
+        .accessibilityIdentifier("machine-command")
+      Button("Copy") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+      }
+      .buttonStyle(.paneSecondary)
+    }
+  }
+
+  private func confirm() {
+    do { try machines.confirmChange(of: handle.id) } catch {
+      handle.client.problem = error.localizedDescription
+    }
+  }
+
+  private func remove() {
+    do { try machines.remove(handle.id) } catch {
+      handle.client.problem = error.localizedDescription
+    }
+  }
+}
+
+/// The text a person types to add a machine reached by `ssh` (`[user@]host[:port]`).
+struct AddMachineSheet: View {
+  @Bindable var machines: MachineRegistry
+  let close: () -> Void
+  @State private var target = ""
+  @State private var name = ""
+  @State private var failure: String?
+  @FocusState private var focused: Bool
+
+  private var valid: Bool { SSHTarget(parsing: target) != nil }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
+      Text("Add machine").font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
+      Text(
+        "A computer you sign in to with SSH. Soyeht runs there and keeps its terminals and agents going when this window closes."
+      )
+      .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+      field("user@host or a Host of your SSH configuration", text: $target, id: "machine-target")
+        .focused($focused)
+      field("Name (optional)", text: $name, id: "machine-name")
+      if !target.isEmpty && !valid {
+        Text("That is not a host the SSH route can use. Write user@host, host:port or a name.")
+          .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.danger)
+          .accessibilityIdentifier("machine-target-invalid")
+      }
+      if let failure {
+        Text(failure).font(MacTheme.chrome(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.danger)
+      }
+      HStack {
+        Spacer()
+        Button("Cancel", action: close).buttonStyle(.paneSecondary)
+          .keyboardShortcut(.cancelAction).accessibilityIdentifier("machine-cancel")
+        Button("Add", action: add).buttonStyle(.panePrimary).disabled(!valid)
+          .keyboardShortcut(.defaultAction).accessibilityIdentifier("machine-save")
+      }
+    }
+    .padding(MacTheme.Space.x18)
+    .macSheetSurface(.addMachine).background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .onAppear { focused = true }
+  }
+
+  private func field(_ prompt: String, text: Binding<String>, id: String) -> some View {
+    TextField(prompt, text: text)
+      .textFieldStyle(.plain)
+      .font(MacTheme.ui(MacTheme.TypeScale.body))
+      .padding(MacTheme.Space.x10)
+      .background(MacTheme.well, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
+      .autocorrectionDisabled()
+      .accessibilityIdentifier(id)
+  }
+
+  private func add() {
+    do {
+      let handle = try machines.add(
+        name: name.trimmingCharacters(in: .whitespaces), target: target)
+      machines.select(.machine(handle.id))
+      close()
+    } catch MachineError.notATarget {
+      failure = "That is not a host the SSH route can use."
+    } catch {
+      failure = error.localizedDescription
+    }
+  }
+}
+
+/// The window of the engine the person chose. Another engine is another window's worth of state:
+/// it is built again, so nothing of one engine's views is carried to another's.
+struct MachineWindow: View {
+  let machines: MachineRegistry
+  let webHost: MacWebHost
+
+  var body: some View {
+    WorkspaceWindow(client: machines.active, machines: machines, webHost: webHost)
+      .id(ObjectIdentifier(machines.active))
+  }
+}

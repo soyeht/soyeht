@@ -60,6 +60,8 @@ struct AppRail: View {
         .onAppear { reveal(destination, listHeight: listHeight) }
         .onChange(of: destination) { _, now in reveal(now, listHeight: listHeight) }
         .onChange(of: listHeight) { reveal(destination, listHeight: listHeight) }
+        // An ssh machine hides the web and pairing items: the active one may move or vanish.
+        .onChange(of: items.count) { reveal(destination, listHeight: listHeight) }
       }
       if !client.usage.readings.isEmpty {
         Rectangle()
@@ -125,7 +127,19 @@ struct AppRail: View {
     }
   }
 
+  /// A machine reached by `ssh` has no pairing and draws no web page here (contract 22, section 3
+  /// and 7).
   private var items: [AppRailItem] {
+    allItems.filter { item in
+      switch item.destination {
+      case .phone: client.canOpenPairing
+      case .web: !client.remote.isRemote
+      default: true
+      }
+    }
+  }
+
+  private var allItems: [AppRailItem] {
     [
       AppRailItem(destination: .agents, glyph: .system("cpu"), label: "Agents"),
       AppRailItem(destination: .editor, glyph: .system("doc.text"), label: "Editor"),

@@ -14,7 +14,7 @@ extension EngineClient {
   /// time the engine answers, so a message the engine does not accept comes back in the new
   /// pane's composer (see `AgentPromptDrafts.submit`) and the failure is shown.
   public func sendFirstPrompt(_ paneId: String, text: String) {
-    AgentPromptDrafts.shared.sendFirst(text, to: paneId, client: self)
+    drafts.sendFirst(text, to: paneId, client: self)
   }
 
   func sendPromptNow(

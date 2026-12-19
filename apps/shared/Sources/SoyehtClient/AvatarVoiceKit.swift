@@ -107,6 +107,16 @@ public struct AvatarFaces: Sendable {
     self.root = root
   }
 
+  /// The faces of one remote machine: a folder of its own beside this one, never inside it, which
+  /// the local engine's list prunes. An avatar id belongs to the engine that made it.
+  func scoped(to machineId: String?) -> AvatarFaces {
+    guard let machineId else { return self }
+    let beside = root.deletingLastPathComponent()
+    return AvatarFaces(
+      root: beside.appending(path: "avatar-faces-machines", directoryHint: .isDirectory)
+        .appending(path: machineId, directoryHint: .isDirectory))
+  }
+
   /// The folder of the package to draw for `avatarId`, or nil when the device has none.
   func folder(for avatarId: String) -> URL? {
     [avatarId, Self.fixtureName].lazy

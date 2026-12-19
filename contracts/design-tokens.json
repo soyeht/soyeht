@@ -361,6 +361,8 @@
     "workspaceTabMaximumWidth": 216,
     "workspaceOverflowButtonWidth": 44,
     "workspaceOverflowPopoverWidth": 340,
+    "machineListMinWidth": 280,
+    "machineStripMaxWidth": 640,
     "workspaceOverflowPopoverMaximumHeight": 420,
     "readinessWidth": 480,
     "readinessRowHeight": 30,

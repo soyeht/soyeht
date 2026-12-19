@@ -10,7 +10,9 @@ struct WorkspaceWindow: View {
   @Environment(WebLinkPreferences.self) private var webLinkPreferences
   @Environment(CrashNotice.self) private var crashNotice
   @Bindable var client: EngineClient
+  let machines: MachineRegistry
   let webHost: MacWebHost
+  @State private var addingMachine = false
   @State private var navigation = WorkspaceNavigation()
   @State private var zoom = PaneZoom()
   @State private var paneToClose: String?
@@ -36,6 +38,9 @@ struct WorkspaceWindow: View {
     )
     .environment(\.askToClosePane, askToClosePane)
     .sheet(isPresented: $showPairing, onDismiss: { client.clearPairCode() }) { pairing }
+    .sheet(isPresented: $addingMachine) {
+      AddMachineSheet(machines: machines, close: { addingMachine = false })
+    }
     .projectTrustSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .avatarSettingsSheet(client: client, selectedWorkspaceId: selectedTaskWorkspaceId)
     .modifier(
@@ -53,6 +58,7 @@ struct WorkspaceWindow: View {
     } message: {
       Text(client.problem ?? "")
     }
+    .overlay(alignment: .top) { MachineStripOverlay(machines: machines) }
     .overlay(alignment: .top) {
       if let workspaceId = selectedTaskWorkspaceId,
         let missing = client.missingWorkspaceFolder(in: workspaceId)
@@ -133,23 +139,15 @@ struct WorkspaceWindow: View {
     }
     .onAppear {
       reconcileWebSessions()
-      attentionNotifications.observe(
-        client.agentAttentionRequests, workspaces: client.workspaces,
-        connected: client.connected)
+      observeAttention()
       openPendingAgentAttention()
     }
     .onChange(of: webPaneKeys) { _, _ in reconcileWebSessions() }
-    .onChange(of: client.connectionRevision) { _, _ in webHost.resynchronize() }
-    .onChange(of: client.agentAttentionRequests) { _, requests in
-      attentionNotifications.observe(
-        requests, workspaces: client.workspaces, connected: client.connected)
-    }
-    .onChange(of: client.connected) { _, _ in
-      attentionNotifications.observe(
-        client.agentAttentionRequests, workspaces: client.workspaces,
-        connected: client.connected)
-      openPendingAgentAttention()
-    }
+    // The web host is this computer's: it follows the local engine, whichever engine is in view.
+    .onChange(of: machines.local.connectionRevision) { _, _ in webHost.resynchronize() }
+    .onChange(of: machines.local.agentAttentionRequests) { _, _ in observeAttention() }
+    .onChange(of: machines.local.connected) { _, _ in observeAttention() }
+    .onChange(of: client.connected) { _, _ in openPendingAgentAttention() }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
     .onExitCommand {
       // Escape closes Preferences, else ends the zoom; a terminal and a text field that take
@@ -178,8 +176,9 @@ struct WorkspaceWindow: View {
 
     return VStack(spacing: CGFloat(policy.paneVerticalInset)) {
       WorkspaceTopBar(
-        client: client, workspaceId: selectedTaskWorkspaceId,
-        onSelectWorkspace: selectWorkspace, onCloseWorkspace: askToCloseWorkspace,
+        client: client, machines: machines, workspaceId: selectedTaskWorkspaceId,
+        onAddMachine: { addingMachine = true }, onSelectWorkspace: selectWorkspace,
+        onCloseWorkspace: askToCloseWorkspace,
         onNewPane: presentNewPane,
         onTasks: showTasks, onToggleAppBar: { navigation.toggleAppBar() },
         leadingSpace: policy.topBarLeading(
@@ -474,7 +473,12 @@ struct WorkspaceWindow: View {
       destination: navigation.destination)
   }
 
+  /// Another machine's questions say which machine they are about, which is a later slice.
+  private func observeAttention() { attentionNotifications.observe(machines.local) }
+
   private func reconcileWebSessions() {
+    // A remote engine is shown, never obeyed: no web view is drawn on its word.
+    guard client.drawsWebPanes else { return }
     webHost.reconcile(
       client.panes(mode: .web), shownWorkspaceId: selectedTaskWorkspaceId,
       destination: navigation.destination)
@@ -504,6 +508,8 @@ struct WorkspaceWindow: View {
 
   private func openPendingAgentAttention() {
     guard let route = attentionNotifications.pendingRoute else { return }
+    // The question is the local engine's: its window is shown first.
+    if client.remote.isRemote { return machines.select(.local) }
     guard client.connected else { return }
     guard
       client.agentAttentionContains(
@@ -546,11 +552,14 @@ struct WorkspaceWindow: View {
           navigation.select(.web)
         } catch { client.problem = error.localizedDescription }
       }
-    case .system(let target): NSWorkspace.shared.open(target)
+    case .system(let target):
+      client.openSystemLink(target) { NSWorkspace.shared.open($0) }
     case nil: client.problem = "Only HTTP and HTTPS links can be opened."
     }
   }
   private func selectDestination(_ destination: WorkspaceDestination) {
+    if destination == .phone && !client.canOpenPairing { return }
+    if destination == .web && client.remote.isRemote { return }
     navigation.select(destination)
     if destination != .agents { newPaneDraft = nil }
   }
@@ -649,59 +658,6 @@ struct WorkspaceWindow: View {
       let cg = CIContext().createCGImage(image, from: image.extent)
     else { return nil }
     return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-  }
-}
-
-private struct PairedPhoneRow: View {
-  let device: Device
-  @State private var showingFingerprint = false
-
-  var body: some View {
-    HStack(spacing: MacTheme.Space.x12) {
-      Image(systemName: "iphone")
-        .font(.system(size: 18, weight: .medium))
-        .foregroundStyle(MacTheme.accent)
-      VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
-        Text(device.name)
-          .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
-        Button {
-          showingFingerprint = true
-        } label: {
-          HStack(spacing: MacTheme.Space.x4) {
-            Text(compactFingerprint)
-              .font(MacTheme.mono(MacTheme.TypeScale.small))
-            Image(systemName: "ellipsis.circle")
-              .font(.system(size: MacTheme.TypeScale.small, weight: .medium))
-          }
-          .foregroundStyle(MacTheme.secondary)
-        }
-        .buttonStyle(.plain)
-        .help("Show full device fingerprint")
-        .accessibilityLabel("Show full fingerprint for \(device.name)")
-        .popover(isPresented: $showingFingerprint, arrowEdge: .bottom) {
-          VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-            Text("Device fingerprint")
-              .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
-            Text(device.fingerprint)
-              .font(MacTheme.mono(MacTheme.TypeScale.small))
-              .textSelection(.enabled)
-          }
-          .padding(MacTheme.Space.x16)
-          .frame(width: 520, alignment: .leading)
-        }
-      }
-      Spacer()
-      Text(device.revoked ? "Revoked" : "Paired")
-        .font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(device.revoked ? MacTheme.danger : MacTheme.success)
-    }
-    .padding(MacTheme.Space.x14)
-    .neoRaised(radius: MacTheme.Radius.control, elevation: .chip)
-  }
-
-  private var compactFingerprint: String {
-    guard device.fingerprint.count > 17 else { return device.fingerprint }
-    return "\(device.fingerprint.prefix(8))…\(device.fingerprint.suffix(8))"
   }
 }
 

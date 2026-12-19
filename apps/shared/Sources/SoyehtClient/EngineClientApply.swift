@@ -236,6 +236,63 @@ extension EngineClient {
   }
 }
 
+extension EngineClient {
+  /// Whether this window draws the web panes of its engine: this computer's own engine's only.
+  public var drawsWebPanes: Bool { !remote.isRemote }
+
+  /// A web pane is drawn by the app on the machine of the engine, and this client asks a remote
+  /// engine for none in this version (contract 22, section 7).
+  func refuseOnRemote() throws {
+    guard remote.isRemote else { return }
+    throw ClientFailure.remote(
+      ErrorKind.web_host_unavailable.rawValue, ClientPolicy.machineNoWebPane)
+  }
+
+  /// Asks `engine.status` once after a connection to a remote engine, for what it says of the
+  /// logout. An engine that does not answer in time says nothing: the warning is not shown.
+  func checkLogoutBehaviour() async {
+    do {
+      let status = try await request(
+        .engineStatus, .object([:]), timeoutSeconds: 3, lane: .priority
+      )
+      .decoded(EngineStatusResult.self)
+      remote.keepsRunningAfterLogout = status.keepsRunningAfterLogout
+    } catch {
+      // The status is a courtesy of the machine's details; a failure of it is not the route's.
+    }
+  }
+
+  /// Why a link of this engine's text is not opened on this computer, when it is not: an address
+  /// of the machine itself (`localhost`, a loopback address) points at that machine, not here
+  /// (contract 22, section 7). A phone's engine is another computer too.
+  func systemLinkRefusal(for url: URL) -> String? {
+    guard remote.isRemote || pairedDevice, RemoteMachineState.isMachineLocal(url) else {
+      return nil
+    }
+    return ClientPolicy.machineLocalAddress
+  }
+
+  /// Runs a request and shows a refusal of a remote engine in the client's words when it is the
+  /// signed app's decision (`shownRefusal`).
+  func refusalsShown<T>(of method: RequestMethod, _ body: () async throws -> T) async throws -> T {
+    do { return try await body() } catch  where remote.isRemote {
+      throw remote.shownRefusal(error, of: method, over: route)
+    }
+  }
+
+  /// Opens a link on this computer through `open`, or says why it is not (`systemLinkRefusal`).
+  public func openSystemLink(_ url: URL, using open: (URL) -> Void) {
+    if let refusal = systemLinkRefusal(for: url) { problem = refusal } else { open(url) }
+  }
+
+  /// The person asked again ("Check again"): one more `engine.status`, never a poll.
+  public func recheckLogoutBehaviour() { perform { await self.checkLogoutBehaviour() } }
+
+  /// The pairing sheet opens a window for another device at the engine's own computer; on a
+  /// machine reached by `ssh` the code is meant to be typed at that machine (contract 22, section 3).
+  public var canOpenPairing: Bool { route != .ssh }
+}
+
 extension Duration {
   fileprivate var seconds: Double {
     Double(components.seconds) + Double(components.attoseconds) / 1e18

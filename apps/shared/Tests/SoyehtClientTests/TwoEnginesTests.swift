@@ -12,7 +12,7 @@
       guard let local = EngineFixture(), let remote = EngineFixture() else { return }
       let program = try remote.bridgeProgram()
       let localClient = EngineClient(socket: local.socketPath)
-      let registry = try MachineRegistry(
+      let registry = MachineRegistry(
         local: localClient, store: MemoryStore(),
         launcher: SSHProcessLauncher(executable: program.ssh))
       defer { registry.stop() }

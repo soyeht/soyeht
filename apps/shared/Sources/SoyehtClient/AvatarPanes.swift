@@ -21,7 +21,9 @@ import SoyehtProtocol
     let made = AvatarPaneSession(
       paneId: pane.paneId, workspaceId: pane.workspaceId, avatarId: binding.avatarId,
       host: AvatarClientHost(client),
-      stage: kit.faces.folder(for: binding.avatarId).map { AvatarStageModel(folder: $0) },
+      stage: client.avatarPackages.scopedFaces.folder(for: binding.avatarId).map {
+        AvatarStageModel(folder: $0)
+      },
       makeLoop: { [weak client] in
         let current = client?.avatars.binding(for: pane.workspaceId) ?? binding
         let voice = current.voice ?? client?.avatars.avatar(current.avatarId)?.voice
@@ -33,8 +35,8 @@ import SoyehtProtocol
 
   /// A package was kept for `avatarId`: the panes that draw it draw this one. A face that was
   /// drawn is not drawn again from the package it had.
-  func packageKept(for avatarId: String) {
-    let faces = AvatarVoiceKit.installed.faces
+  func packageKept(for avatarId: String, in client: EngineClient) {
+    let faces = client.avatarPackages.scopedFaces
     for session in sessions.values where session.avatarId == avatarId {
       session.replaceStage(faces.folder(for: avatarId).map { AvatarStageModel(folder: $0) })
     }
