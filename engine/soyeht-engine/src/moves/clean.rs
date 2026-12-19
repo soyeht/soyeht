@@ -50,6 +50,9 @@ pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
 pub(super) enum Removal {
     /// The worktree program answered, or there was nothing of the move's to remove.
     Done(CleanOutcome),
+    /// The branch is checked out in the project's own folder, which is never removed and is not a
+    /// worktree the move made: nothing stayed, so the move does not say `worktree_kept`.
+    Foreign,
     /// The worktree could not be looked for, so nothing is known of it: no removal was tried, and
     /// the move does not say that a worktree was kept.
     Unknown(Error),
@@ -81,12 +84,7 @@ pub(super) fn remove(
                     reason: None,
                 }));
             }
-            Ok(Target::Foreign) => {
-                return Ok(Removal::Done(CleanOutcome {
-                    cleaned: false,
-                    reason: Some("The branch is checked out in the project's own folder".into()),
-                }));
-            }
+            Ok(Target::Foreign) => return Ok(Removal::Foreign),
             Err(error) => return Ok(Removal::Unknown(error)),
         };
         port.clean(&worktree.repository, &root, &worktree.branch)
@@ -148,6 +146,10 @@ pub(super) fn worktree_clean(core: &mut Core, connection: &str, params: &Value) 
         move |core, removal| {
             let outcome = match removal? {
                 Removal::Done(outcome) => outcome,
+                Removal::Foreign => CleanOutcome {
+                    cleaned: false,
+                    reason: Some("The branch is checked out in the project's own folder".into()),
+                },
                 Removal::Unknown(error) => return Err(error),
             };
             answer(core, &connection, &params, outcome).map(Outcome::Reply)
@@ -189,6 +191,7 @@ pub(super) fn after_cancel(core: &mut Core, row: &MoveRow, worktree: Worktree) -
 fn kept(removal: &Result<Removal>) -> bool {
     match removal {
         Ok(Removal::Done(outcome)) => !outcome.cleaned,
+        Ok(Removal::Foreign) => false,
         Ok(Removal::Unknown(error)) => {
             soyeht_platform::log::failure("engine.move_worktree_lookup_failed", error);
             false
@@ -277,7 +280,7 @@ mod tests {
     fn done(removal: Result<Removal>) -> CleanOutcome {
         match removal.unwrap() {
             Removal::Done(outcome) => outcome,
-            Removal::Unknown(error) => panic!("unknown: {error}"),
+            Removal::Foreign | Removal::Unknown(_) => panic!("not a removal"),
         }
     }
 
@@ -336,9 +339,9 @@ mod tests {
         ];
         for found in spellings {
             let (result, calls) = removal(&folder, None, Some(Some(found)));
-            let outcome = done(result);
-            assert!(!outcome.cleaned);
-            assert!(outcome.reason.unwrap().contains("own folder"));
+            // Refused, and not a worktree that stayed: the move says nothing was kept.
+            assert!(matches!(result, Ok(Removal::Foreign)));
+            assert!(!kept(&result));
             assert!(calls.lock().unwrap().cleaned.is_empty());
         }
         std::fs::remove_dir_all(&folder).unwrap();
