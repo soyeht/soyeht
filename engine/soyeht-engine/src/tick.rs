@@ -74,6 +74,7 @@ fn wait_after(core: &Core, changes: u64) -> Duration {
 /// end (the test host drives refreshes itself) without ending the engine.
 pub(crate) async fn run(core: Shared) -> crate::errors::Result<()> {
     tokio::spawn(crate::usage::schedule(std::sync::Arc::clone(&core)));
+    tokio::spawn(crate::keep_awake::watch(std::sync::Arc::clone(&core)));
     let mut streak = Streak::once();
     let (woken, kick) = core_lock::with(&core, "tick_wake", |core| {
         Ok((core.background.woken(), core.background.kicker()))
