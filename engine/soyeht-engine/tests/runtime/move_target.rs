@@ -139,7 +139,11 @@ fn error_of(response: &Value) -> &Value {
 }
 
 fn staged(target: &Target, id: &str) -> Vec<String> {
-    let folder = target.rig.path.join("moves").join(id);
+    names_in(&target.rig.path.join("moves").join(id))
+}
+
+/// The names in a folder, sorted; none when it is not there.
+pub(crate) fn names_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
         .map(|entries| {
             entries

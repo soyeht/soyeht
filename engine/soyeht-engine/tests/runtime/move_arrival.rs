@@ -6,7 +6,7 @@
 use super::language_and_project_search::decide_folder;
 use super::move_check::{agent_over, git};
 use super::move_source::{dirty_clone, part_bytes, prepare, updated};
-use super::move_target::{put_params, send_part};
+use super::move_target::{names_in, put_params, send_part};
 use super::*;
 
 /// A source with unpushed and uncommitted work and a conversation, and a target that has a clone
@@ -350,13 +350,7 @@ fn start_is_asked_again_after_it_started_and_answers_the_same_and_a_move_that_ha
 /// The worktrees the moves made in the target's clone (their branches stay: the worktree program
 /// removes a worktree and not its branch).
 fn worktrees_of_moves(pair: &Pair) -> Vec<String> {
-    fs::read_dir(pair.clone.join(".test-worktrees"))
-        .map(|entries| {
-            entries
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    names_in(&pair.clone.join(".test-worktrees"))
 }
 
 fn the_move(pair: &mut Pair, id: &str) -> Value {
@@ -435,17 +429,7 @@ fn an_arrival_that_cannot_be_stored_ends_the_move_and_leaves_no_pane_or_session(
     let mut pair = pair("unstorable-arrival");
     pair.carry("arrive-eight");
     fs::write(pair.target.path.join("test-fail-move-arrival"), "").unwrap();
-    let sessions = || -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(pair.target.path.join("sessions"))
-            .map(|entries| {
-                entries
-                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        names.sort();
-        names
-    };
+    let sessions = || names_in(&pair.target.path.join("sessions"));
     let before = sessions();
     pair.app.call(
         "move.materialize",
