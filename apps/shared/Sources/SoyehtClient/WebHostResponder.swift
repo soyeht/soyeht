@@ -26,6 +26,11 @@ import SoyehtProtocol
         message: refusal(id: id, kind: .internal_error, message: "The web command failed."))
     }
   }
+  /// The answer to a `web.command` of an engine that is not the local one (contract 22, section 7).
+  static func refusalOnRemote(id: String) -> WebHostResponse {
+    WebHostResponse(
+      message: refusal(id: id, kind: .internal_error, message: ClientPolicy.machineNoWebPane))
+  }
   private static func refusal(id: String, kind: ErrorKind, message: String) -> JsonValue {
     let safe: (ErrorKind, Int64) =
       switch kind {

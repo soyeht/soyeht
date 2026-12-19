@@ -133,6 +133,12 @@ impl Core {
                 })?
                 .result);
         }
+        // A pane a move holds is not closed by the way of its workspace either.
+        for running in self.panes.values() {
+            if running.stored.pane.workspace_id == id && !running.stored.closed {
+                crate::moves::refuse_close(&running.stored.pane)?;
+            }
+        }
         // Forgotten before the close commits and is published, whatever becomes of it.
         self.workspace_roots.remove(id);
         let closed: Vec<_> = self

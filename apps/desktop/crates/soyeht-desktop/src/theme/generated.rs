@@ -380,6 +380,8 @@ pub mod pane_shell {
     pub const CORNER_RADIUS: f32 = 20.0;
     pub const SHADOW_OFFSET: f32 = 5.0;
     pub const SHADOW_BLUR: f32 = 10.0;
+    pub const FLOW_RIM_WIDTH: f32 = 2.0;
+    pub const FLOW_RIM_FADE_SECONDS: f32 = 0.3;
 }
 pub mod pane_layout {
     pub const PANE_GAP: f32 = 18.0;
