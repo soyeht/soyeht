@@ -52,7 +52,7 @@ fn a_committed_source_is_a_record_with_its_words_and_not_an_unfinished_move() {
     assert_eq!(record.peer.name, "Linux box");
     // The window did not see the commit, so it has no time to say.
     assert_eq!(record.text, "Moved to Linux box.");
-    assert!(state.unfinished_moves(&[]).is_empty());
+    assert!(state.unfinished_moves("Mac Studio", &[]).is_empty());
     assert!(state.move_chip("p").is_none());
 }
 
@@ -76,7 +76,7 @@ fn a_move_that_waits_is_unfinished_until_it_is_final() {
         json!({"moveId": "m2", "state": "prepared", "peer": peer()}),
         json!([{"moveId": "m2", "side": "source", "state": "prepared", "paneId": "p", "peer": peer()}]),
     );
-    let unfinished = state.unfinished_moves(&[]);
+    let unfinished = state.unfinished_moves("Mac Studio", &[]);
     assert_eq!(unfinished.len(), 1);
     assert_eq!(unfinished[0].text, "A move to Linux box didn't finish.");
     assert_eq!(unfinished[0].pane_id.as_deref(), Some("p"));
@@ -84,7 +84,17 @@ fn a_move_that_waits_is_unfinished_until_it_is_final() {
         &mut state,
         json!({"moveId": "m2", "state": "released", "reason": "cancelled"}),
     );
-    assert!(state.unfinished_moves(&[]).is_empty());
+    assert!(state.unfinished_moves("Mac Studio", &[]).is_empty());
+}
+
+#[test]
+fn an_arrival_that_waits_names_this_computer_and_not_the_one_it_comes_from() {
+    let state = state_with(
+        json!({"moveId": "m3", "state": "arrived", "peer": peer()}),
+        json!([{"moveId": "m3", "side": "target", "state": "arrived", "paneId": "p", "peer": peer()}]),
+    );
+    let unfinished = state.unfinished_moves("Mac Studio", &[]);
+    assert_eq!(unfinished[0].text, "A move to Mac Studio didn't finish.");
 }
 
 #[test]
@@ -93,8 +103,8 @@ fn the_move_this_window_runs_is_in_progress_and_not_unfinished() {
         json!({"moveId": "m2", "state": "prepared", "peer": peer()}),
         json!([{"moveId": "m2", "side": "source", "state": "prepared", "paneId": "p", "peer": peer()}]),
     );
-    assert!(state.unfinished_moves(&["m2"]).is_empty());
-    assert_eq!(state.unfinished_moves(&["m9"]).len(), 1);
+    assert!(state.unfinished_moves("Mac Studio", &["m2"]).is_empty());
+    assert_eq!(state.unfinished_moves("Mac Studio", &["m9"]).len(), 1);
 }
 
 #[test]
@@ -103,7 +113,7 @@ fn a_target_that_holds_an_arrival_waits_for_its_start() {
         json!(null),
         json!([{"moveId": "m3", "side": "target", "state": "arrived", "paneId": "p", "peer": peer()}]),
     );
-    assert_eq!(state.unfinished_moves(&[]).len(), 1);
+    assert_eq!(state.unfinished_moves("Mac Studio", &[]).len(), 1);
 }
 
 #[test]
@@ -153,7 +163,7 @@ fn an_arrival_says_where_from_how_it_continued_and_what_the_target_warned_of() {
         ]
     );
     assert!(
-        state.unfinished_moves(&[]).is_empty(),
+        state.unfinished_moves("Mac Studio", &[]).is_empty(),
         "a started arrival is final"
     );
 }

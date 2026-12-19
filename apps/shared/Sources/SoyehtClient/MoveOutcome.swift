@@ -55,6 +55,9 @@ public enum MovePause: Sendable, Equatable {
   case tooSoon
   /// An engine did not answer the cancel: the move is not undone there yet.
   case cancelling
+  /// The cancel of a source that was still committing waited as long as `commitWaitMs` and the
+  /// commit did not end. The target is cancelled; "Cancel the move" asks the source again.
+  case committing
 }
 
 /// How a run, a resume or a cancel ended.
@@ -82,6 +85,9 @@ public enum MoveReport: Sendable, Equatable {
   case unreachable(MoveEnd)
   /// The engine answers again.
   case reached(MoveEnd)
+  /// An engine is finishing something the carrier waits for (a source that is still committing
+  /// holds a cancel until the commit ends); the carrier keeps asking.
+  case waiting(MoveEnd)
 }
 
 /// What the person chooses for a move that is open.
