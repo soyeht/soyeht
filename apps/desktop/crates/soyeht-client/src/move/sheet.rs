@@ -15,9 +15,8 @@ use soyeht_protocol::{
     client_policy::{
         MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
         MOVE_PAUSED_CANCELLING_HERE, MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COMMITTING,
-        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY,
-        MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED,
-        MOVE_TRUST_NOTICE, MOVE_UNREACHABLE,
+        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY, MOVE_REFUSAL_LEASE_RUNNING,
+        MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED, MOVE_TRUST_NOTICE, MOVE_UNREACHABLE,
     },
 };
 
@@ -500,6 +499,8 @@ impl Sheet {
             Report::Sent { done, total } => *sent = Some((done, total)),
             Report::Unreachable(end) => *silent = Some(end),
             Report::Reached(_) => *silent = None,
+            // This sheet says nothing of a wait yet.
+            Report::Waiting(_) => {}
         }
     }
 
