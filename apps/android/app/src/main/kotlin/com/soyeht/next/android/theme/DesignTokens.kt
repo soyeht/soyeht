@@ -600,6 +600,7 @@ object Floating {
     const val darkMenuOpacity: Float = 0.5f
     const val darkSheetOpacity: Float = 0.6f
     const val darkScrimOpacity: Float = 0.5f
+    const val hairlineWidth: Float = 1.0f
 }
 
 object Menu {
@@ -613,12 +614,18 @@ object Menu {
     const val iconSize: Float = 16.0f
     const val checkSize: Float = 16.0f
     const val chevronSize: Float = 14.0f
+    const val maxHeight: Float = 340.0f
+    const val iconGlyphSize: Float = 14.0f
+    const val checkGlyphSize: Float = 12.0f
 }
 
 object Control {
     const val height: Float = 32.0f
     const val radius: Float = 8.0f
     const val focusWidth: Float = 1.5f
+    const val toggleWidth: Float = 40.0f
+    const val toggleHeight: Float = 22.0f
+    const val toggleKnobSize: Float = 16.0f
 }
 
 object Sheet {

@@ -71,15 +71,27 @@ struct AvatarSettingsBar: View {
           .accessibilityIdentifier("avatar-settings-status")
       }
       Spacer(minLength: 0)
-      Button("Cancel", action: close)
-        .buttonStyle(PanePillButtonStyle(.secondary, style: style))
-        .accessibilityIdentifier("avatar-settings-cancel")
-      Button("Save") {
-        Task { if await model.save() { close() } }
-      }
-      .buttonStyle(PanePillButtonStyle(.primary, style: style))
-      .disabled(!model.canSave)
-      .accessibilityIdentifier("avatar-settings-save")
+      #if os(macOS)
+        Button("Cancel", action: close)
+          .buttonStyle(.floatingSecondary)
+          .accessibilityIdentifier("avatar-settings-cancel")
+        Button("Save") {
+          Task { if await model.save() { close() } }
+        }
+        .buttonStyle(.floatingPrimary)
+        .disabled(!model.canSave)
+        .accessibilityIdentifier("avatar-settings-save")
+      #else
+        Button("Cancel", action: close)
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+          .accessibilityIdentifier("avatar-settings-cancel")
+        Button("Save") {
+          Task { if await model.save() { close() } }
+        }
+        .buttonStyle(PanePillButtonStyle(.primary, style: style))
+        .disabled(!model.canSave)
+        .accessibilityIdentifier("avatar-settings-save")
+      #endif
     }
     .padding(PaneInteriorMetrics.cardPadding)
     .background(style.canvas)
@@ -95,7 +107,7 @@ struct AvatarSettingsGroup<Content: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
       Text(title)
-        .font(style.controlFont.weight(.bold)).foregroundStyle(style.secondary)
+        .font(style.controlFont.weight(.semibold)).foregroundStyle(style.secondary)
         .accessibilityAddTraits(.isHeader)
       content
     }
@@ -115,7 +127,7 @@ struct AvatarMenuRow<Items: View>: View {
     LabeledMenuRow(title: title, value: value, style: style, identifier: identifier) { items }
       .padding(.horizontal, PaneInteriorMetrics.cardPadding)
       .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
-      .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+      .settingsWell(style: style)
   }
 }
 
@@ -125,6 +137,18 @@ extension View {
   func settingsCard(style: AgentConversationStyle) -> some View {
     padding(PaneInteriorMetrics.cardPadding)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+      .settingsWell(style: style)
+  }
+
+  /// The canvas a settings row sits on. On the Mac it is a field of the floating surface: a
+  /// hairline and no inset (ADR 0191); the phone keeps its filled well.
+  fileprivate func settingsWell(style: AgentConversationStyle) -> some View {
+    background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius))
+      #if os(macOS)
+        .overlay {
+          RoundedRectangle(cornerRadius: PaneInteriorMetrics.cardRadius)
+          .strokeBorder(style.border, lineWidth: 1)
+        }
+      #endif
   }
 }
