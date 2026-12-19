@@ -247,11 +247,14 @@ extension MoveCall {
     case .failure(let halt): return .end(endedBy(.target, halt, .cancelled))
     }
     let (releaseMethod, releaseParams) = moveCancelRequest(run.moveId, .source, .targetCancelled)
-    let released: Result<MoveStateResult, MoveHalt> = await ask(
+    // A source that is still `committing` waits for the commit before it takes the cancel
+    // (section 8.1): it answers `pane_busy` until then.
+    let released: Result<MoveStateResult, MoveHalt> = await askThroughBusy(
       .source, releaseMethod, releaseParams, tries)
     switch released {
     case .success: return .end(outcome)
-    case .failure(.failed(let failure)) where failure.isLost: return .end(.paused(.cancelling))
+    case .failure(.failed(let failure)) where failure.isLost || failure.isBusy:
+      return .end(.paused(.cancelling))
     case .failure(let halt): return .end(endedBy(.source, halt, .cancelled))
     }
   }

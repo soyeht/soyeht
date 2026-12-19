@@ -42,6 +42,13 @@ public enum MoveMachineFailure: Error, Sendable {
     return false
   }
 
+  /// Whether the engine answers that the pane is busy: a source that is still `committing` does,
+  /// to a cancel, until the commit ends.
+  var isBusy: Bool {
+    if case .remote(let error) = self { return error.data.kind == .pane_busy }
+    return false
+  }
+
   /// Whether the engine says it holds no such move.
   var isNotFound: Bool {
     if case .remote(let error) = self { return error.data.kind == .not_found }

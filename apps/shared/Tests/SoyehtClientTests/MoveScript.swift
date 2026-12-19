@@ -336,6 +336,7 @@ final class MoveEngine: MoveMachine {
     case "refuse": throw remote(.move_refused, fault.reason, end)
     case "fail": throw remote(.internal_error, nil, end)
     case "gone": throw remote(.not_found, nil, end)
+    case "busy": throw remote(.pane_busy, nil, end)
     default: return fault.action
     }
   }
