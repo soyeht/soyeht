@@ -283,18 +283,36 @@ impl Call<'_, '_> {
     }
 
     /// The move as the two engines say it: what the carrier holds of it, and each end's status.
+    ///
+    /// Reading changes nothing, so when the person cancels the call that waits for an answer, the
+    /// move is where it was and still waits for them: the pause is the answer, never `cancelled`
+    /// (section 10.5). The source is read first, and a move it holds only prepared is paused at its
+    /// copy; any other (committed, or not read at all) is paused at the target that does not answer.
     fn open(
         &self,
         move_id: &str,
         choice: &Choice,
     ) -> Result<(Run, Option<MoveInfo>, Option<MoveInfo>), Outcome> {
-        let read = |end| {
+        let read = |end, held: Option<&MoveInfo>| {
             self.status(end, move_id, Persist::Patient)
-                .map_err(|halt| self.ended_by(end, halt, Cause::Cancelled))
+                .map_err(|halt| match halt {
+                    Halt::Person => Outcome::Paused(pause_while_reading(held)),
+                    halt => self.ended_by(end, halt, Cause::Cancelled),
+                })
         };
-        let (source, target) = (read(End::Source)?, read(End::Target)?);
+        let source = read(End::Source, None)?;
+        let target = read(End::Target, source.as_ref())?;
         let run = Run::new(move_id.to_owned(), self.time.new_id(), choice);
         Ok((run, source, target))
+    }
+}
+
+/// The pause a move waits at when the person cancels the reading of it: at its copy while the
+/// source holds it before the commit, otherwise at the engine that does not answer.
+fn pause_while_reading(source: Option<&MoveInfo>) -> Pause {
+    match source.map(|info| &info.state) {
+        Some(MoveState::Preparing | MoveState::Prepared) => Pause::Copying,
+        _ => Pause::Nowhere,
     }
 }
 
