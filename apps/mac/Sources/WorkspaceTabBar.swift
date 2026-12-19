@@ -116,6 +116,7 @@ struct WorkspaceTopBar: View {
               .foregroundStyle(MacTheme.secondary)
           }
         }
+        KeepAwakeButton(client: client)
       }
       .frame(height: MacPaneLayoutMetrics.topBarHeight)
       .onChange(of: workspaceId) { _, selectedId in
@@ -650,7 +651,7 @@ private struct NeedsYouButton: View {
 
 /// The flat glyph of a top bar button: the chrome is flat, only the pane shells and the active
 /// rail item are raised.
-private struct TopBarGlyph: View {
+struct TopBarGlyph: View {
   let name: String
 
   var body: some View {

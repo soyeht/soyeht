@@ -33,6 +33,8 @@ struct GeneralPreferencesPanel: View {
       )
       .font(MacTheme.ui(MacTheme.TypeScale.caption))
       .foregroundStyle(MacTheme.secondary)
+      KeepAwakePanel(client: client)
+        .padding(.top, MacTheme.Space.x10)
       UpdatesSection()
       DiagnosticsSection()
     }
