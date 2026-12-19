@@ -209,24 +209,26 @@ fn a_commit_the_carrier_waits_for_is_told_and_a_pause_says_this_computer_still_c
     );
     say(&mut sheet, Report::Reached(End::Target));
     assert_eq!(sheet.waiting(), None);
-    sheet.apply(Update::Ended {
-        index: 0,
-        outcome: Outcome::Paused(Pause::Committing),
-    });
-    let Stage::Ended(Ended::Paused { lines, actions, .. }) = &sheet.stage else {
-        panic!("{:?}", sheet.stage);
-    };
-    assert!(lines[0].starts_with("This computer is still finishing the move to Linux box"));
-    assert_eq!(actions, &[Action::CancelMove]);
-    sheet.apply(Update::Ended {
-        index: 0,
-        outcome: Outcome::Paused(Pause::CancellingHere),
-    });
-    let Stage::Ended(Ended::Paused { lines, actions, .. }) = &sheet.stage else {
-        panic!("{:?}", sheet.stage);
-    };
-    assert!(lines[0].starts_with("This computer did not answer the cancel"));
-    assert_eq!(actions, &[Action::CancelMove]);
+    for (pause, text) in [
+        (
+            Pause::Committing,
+            "This computer is still finishing the move to Linux box",
+        ),
+        (
+            Pause::CancellingHere,
+            "This computer did not answer the cancel",
+        ),
+    ] {
+        sheet.apply(Update::Ended {
+            index: 0,
+            outcome: Outcome::Paused(pause),
+        });
+        let Stage::Ended(Ended::Paused { lines, actions, .. }) = &sheet.stage else {
+            panic!("{:?}", sheet.stage);
+        };
+        assert!(lines[0].starts_with(text), "{}", lines[0]);
+        assert_eq!(actions, &[Action::CancelMove]);
+    }
 }
 
 #[test]
