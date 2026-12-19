@@ -4,7 +4,7 @@
 //! record carries it after `committed`; the answers read it, so they hold after a restart too.
 
 use crate::errors::{self, Result};
-use soyeht_protocol::{MoveState, Pane, PaneMove};
+use soyeht_protocol::{MoveState, Pane, PaneMove, method};
 
 /// A move that fences its pane. An arrival (`arrived`) is not one: the person may close its pane or
 /// its workspace, and the move can still be cancelled, because everything it made is recorded on
@@ -34,6 +34,22 @@ pub(crate) fn refuse_busy(pane: &Pane) -> Result<()> {
         ))),
         _ => Ok(()),
     }
+}
+
+/// The agent methods that change a pane's work, on a pane a move holds: `refuse_busy` for them,
+/// nothing for the others.
+pub(crate) fn refuse_busy_for(method: &str, pane: &Pane) -> Result<()> {
+    if matches!(
+        method,
+        method::PANE_PROMPT
+            | method::PANE_CONFIG_SET
+            | method::PANE_DRAFT
+            | method::PANE_QUEUE_REMOVE
+            | method::PANE_QUEUE_RESUME
+    ) {
+        return refuse_busy(pane);
+    }
+    Ok(())
 }
 
 /// `pane.close` while the move is open. On a record it is an ordinary close of the record.
