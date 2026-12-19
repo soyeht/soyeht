@@ -91,6 +91,23 @@ struct MoveCall: Sendable {
     }
   }
 
+  /// As `ask`, and asks again while the engine answers `pane_busy`: the call waits for something the
+  /// engine is finishing, as the cancel of a source that is still committing does. The wait is
+  /// `x-clientPolicy.move.commitWaitMs`, and then the `pane_busy` is the answer. The person's cancel
+  /// does not end it: the call is what the cancel asked for.
+  func askThroughBusy<T: Decodable, P: Encodable>(
+    _ end: MoveEnd, _ method: RequestMethod, _ params: P, _ persist: MovePersist
+  ) async -> Result<T, MoveHalt> {
+    let began = time.nowMs()
+    while true {
+      let answer: Result<T, MoveHalt> = await ask(end, method, params, persist)
+      guard case .failure(.failed(let failure)) = answer, failure.isBusy,
+        moveElapsed(since: began, now: time.nowMs()) < UInt64(ClientPolicy.moveCommitWaitMs)
+      else { return answer }
+      await time.pause(moveRetryPause)
+    }
+  }
+
   /// What `end` says of the move, or nothing when it holds no such move.
   func status(
     _ end: MoveEnd, _ moveId: String, _ persist: MovePersist
