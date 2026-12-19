@@ -281,17 +281,20 @@ project would be trusted with it. The target clones with **its own credentials a
 configuration** through `soyeht_process::run` (a deadline, a bounded output, never under the Core
 lock): `git clone` with no hooks from a template, no tags, no submodules, and only the protocols of
 an address of a remote repository, and never a question to a person: no terminal prompt, no
-credential manager window, no ssh passphrase or host question, so a clone that needs one fails. The
-progress phase is `cloning`. The project's folder is made first, empty and private, by the same
-rules as `project.folder.create` (named from the repository's name, a number added when that is
-taken, the Windows device names and the length cap of `projectFolderNameChars`), and **recorded on the
-move's row** before git fills it. The clone is made in place and runs on a thread of its own, not one
-of the shared workers, because it may take as long as its deadline. A move that ends while it holds a
-folder no workspace owns (the move is `cancelled`, or the engine stopped in the middle of the clone
-and its next start cancelled it as interrupted) removes that folder, off the lock, so no stop leaves
-a half project behind. The folder becomes the target's workspace only when the clone is whole: the
-row names the workspace and the project is made, trusted as the person decided, in one change, and the
-arrival goes on exactly as in section 5.2.
+credential manager window (`GCM_INTERACTIVE=never`), no ssh passphrase or host question (ssh runs in
+batch mode), so a clone that needs one fails. Setting `GIT_SSH_COMMAND` replaces the person's
+`core.sshCommand` for this command; ssh keeps its own configuration and agent. The progress phase is
+`cloning`. The clone is made in a folder of the move's own beside the projects
+(`projects/.soyeht-clone-<moveId>`), which is **recorded on the move's row** before git starts, and
+it runs on a thread of its own, not one of the shared workers, because it may take as long as its
+deadline. The folder takes the project's name (named from the repository's name by the rules of
+`project.folder.create`: a number added when taken, the Windows device names, the length cap of
+`projectFolderNameChars`) only when the clone is whole, by one rename in the same change that makes
+the project, so a name is never free while a git that outlived an engine may still write under it.
+A move that ends while its row names a folder no workspace owns (the move is `cancelled`, or the
+engine stopped in the middle of the clone and its next start cancelled it as interrupted) removes
+that folder, off the lock, so no stop leaves a half project behind. The new project is a workspace
+of the target, trusted as the person decided, and the arrival goes on exactly as in section 5.2.
 
 `move.cancel` does not end a move that is cloning (it answers that the move is working): the clone
 ends by its own deadline, and a person who does not want it waits for that or stops the engine. The
@@ -638,13 +641,19 @@ refuse the move. The owner decided yes to decision
 D3 (section 12): the sheet offers "Push the branch" next to a `too_large` refusal, and the push is
 `move.push`, a request of its own (section 9.2). It is a step the person chose, visible while it
 runs and never part of a move: the engine pushes the branch the pane has checked out to the branch
-of the same name on `origin`, with the credentials the person's own git has on that computer and
-no prompt, never forced, so a branch that `origin` has moved elsewhere is refused and not replaced.
-It runs off the Core lock, one at a time for a pane, with no hook, filter program or other program
-the configuration or the repository names. A push that did not work is the refusal `push_failed`
-("The branch could not be pushed. ..."), whose words say nothing of what git printed, since that can
-hold the origin's address with its credentials. Once it worked the person asks again: the sheet reads
-the folder again and the bundle is smaller, because `origin` now has the commits.
+of the same name on `origin`, with the credentials the person's own git has on that computer. It
+has the same access as a clone's (section 5.6): no terminal prompt, no credential manager window,
+no ssh question, only the protocols of an address of a remote repository, and no hook, filter
+program or other program the configuration or the repository names. Nothing is signed
+(`push.gpgSign=false`), no tag follows the branch (`--no-follow-tags`) and the push is never forced,
+so a branch that `origin` has moved elsewhere is refused and not replaced. It runs off the Core
+lock, one at a time for a pane (a second is `pane_busy`). The reasons git has for refusing it before
+it pushes stay what they are (`detached_head`, `no_origin`, `git_busy`, `no_repository`, `conflicts`);
+any other failure, and the request's own deadline (longer than every deadline of the git commands it
+runs), is the refusal `push_failed` ("The branch could not be pushed. ..."), whose words say nothing
+of what git printed, since that can hold the origin's address with its credentials. Once it worked
+the person asks again: the sheet reads the folder again and the bundle is smaller, because `origin`
+now has the commits.
 
 ## 9. The wire
 
@@ -682,7 +691,7 @@ carrier may be wrong or lying, and nothing is decided by it. The name is cleaned
 | `move.commit` | source | `moveId`, `idempotencyKey` | `{state: "committing"}`. The folder is read again off the Core lock; ends with `move.updated` (`committed`, with `commitSeq`) or, when the folder changed, `prepared` with `changed_since_prepare` |
 | `move.start` | target | `moveId`, `commitSeq`, `continue`, `idempotencyKey` | `{state: "starting"}`. Ends with `move.updated` (`started`, with `continuation`, `reason?`) |
 | `move.cancel` | either | `moveId`, `targetCancelled?`, `force?`, `idempotencyKey` | `{state}`. `force` is for a `committed` source only (section 8.3); `move_refused` with `lease_running` before `moveLeaseSec` |
-| `move.push` | source | `paneId`, `idempotencyKey` | `{branch, head}`: pushes the pane's branch to `origin` by the same name, with the person's own credentials, never forced (section 8.4). `move_refused` with `push_failed`, or with the reason that says the pane cannot move (`not_an_agent_pane`, `already_moving`, `already_moved`) |
+| `move.push` | source | `paneId`, `idempotencyKey` | `{branch, head}`: pushes the pane's branch to `origin` by the same name, with the person's own credentials, never forced (section 8.4). `move_refused` with `push_failed`, with the reason git has before it pushes (`detached_head`, `no_origin`, `git_busy`, ...), or with the reason that says the pane cannot move (`not_an_agent_pane`, `already_moving`, `already_moved`); `pane_busy` while another push of the pane runs |
 | `move.worktree.clean` | target | `moveId`, `idempotencyKey` | `{cleaned, reason?}`: removes the worktree the move made, through `WorktreePort::clean` and its refusals (a worktree with changes, one a process uses). It is needed because `task.worktree.clean` takes a `workspaceId` and a `taskId`, and a move's worktree has no task |
 | `move.status` | either | `moveId?` | `{moves}`: every move this engine holds that is not final, or the named one |
 

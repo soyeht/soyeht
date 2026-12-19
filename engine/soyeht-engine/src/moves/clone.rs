@@ -5,8 +5,9 @@
 //! The clone is the person's decision, as the trust of the worktree is: it needs `trustWorktree`
 //! from a connection that may decide, and the new folder is then trusted (the person chose to bring
 //! the project here). It runs off the Core lock through `soyeht_vcs::carry::clone`, in a folder of
-//! the move's own that is renamed into place when it is whole, so a clone that fails or is cut by a
-//! stop of the engine leaves no project behind. The origin is the sender's text: only the address
+//! the move's own that the move's row names and that takes the project's name only when it is
+//! whole, so a clone that fails or is cut by a stop of the engine leaves no project behind, and a
+//! name is never free while git may still write under it. The origin is the sender's text: only the address
 //! of a remote repository is cloned, never a path or a program (`remote`).
 
 use super::{
@@ -92,28 +93,35 @@ fn name_of(origin: &str) -> String {
     }
 }
 
+/// The folder the clone of a move is made in, beside the projects: the move's own, so no other
+/// folder, and no other move, ever has its name.
+fn staging_of(projects: &Path, move_id: &str) -> PathBuf {
+    projects.join(format!(".soyeht-clone-{move_id}"))
+}
+
 /// What `move.materialize` of a move with no project here does: the answer is `materializing`
-/// and the clone is the first of its steps. The project's folder is made, empty, and recorded on
-/// the move's row before git fills it, so a stop of the engine in the middle of the clone leaves a
-/// folder the move names and `cancelled` removes (`abandoned`).
+/// and the clone is the first of its steps. The clone is made in the folder of the move's own and
+/// that folder is recorded on the move's row before git starts, so a stop of the engine in the
+/// middle of the clone leaves a folder the move names and `cancelled` removes (`abandoned`). It
+/// takes the project's name only when it is whole, in the same change that makes the project
+/// (`adopt`): a name is never free while git may still write under it.
 pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
     let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
     let mut row = row.clone();
     let id = row.move_id.clone();
-    let folder = match project_folder::reserve(&core.directory, &name_of(&manifest.origin)) {
-        Ok(folder) => folder,
+    let root = match project_folder::projects_root(&core.directory) {
+        Ok(root) => root,
         Err(error) => return materialize::fail(core, row, &failed(&error)),
     };
-    row.repository = Some(folder.to_string_lossy().into_owned());
+    let staging = staging_of(&root, &id);
+    row.repository = Some(staging.to_string_lossy().into_owned());
     row.updated_unix = core.now_unix();
-    if let Err(error) = stage::save_engine_row(core, &row, json!({}), Vec::new()) {
-        remove(core, folder)?;
-        return Err(error);
-    }
+    stage::save_engine_row(core, &row, json!({}), Vec::new())?;
     let (origin, protocols) = (
         manifest.origin.clone(),
         protocols(core.hooks.clone_local_origins()),
     );
+    let delay = core.hooks.move_clone_delay();
     status::progress(core, &id, MovePhase::Cloning, 0, 0, true);
     let key = materialize::work_key(&id, "clone");
     // A clone may take as long as its deadline: a thread of its own, not one of the four workers
@@ -121,28 +129,27 @@ pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
     core.background.run_alone(&key);
     core.spawn_background(
         key,
-        move || place(&origin, &folder, protocols),
+        move || place(&origin, &staging, protocols, delay),
         move |core, cloned| {
             let Some(mut row) = materializing(core, &id)? else {
-                // The move was ended while it cloned: what it made is of no one.
-                if let Ok(folder) = cloned {
-                    remove(core, folder)?;
-                }
+                // The move was ended while it cloned, and ending it removed the folder it named.
                 return Ok(());
             };
-            let folder = match cloned {
-                Ok(folder) => folder,
+            let staged = match cloned {
+                Ok(staged) => staged,
                 Err(error) => return materialize::fail(core, row, &error),
             };
-            match adopt(core, &mut row, &folder) {
-                Ok(()) => materialize::begin(core, &row, folder, trust),
+            match adopt(core, &mut row, &staged) {
+                Ok(folder) => materialize::begin(core, &row, folder, trust),
                 Err(error) => materialize::fail(core, row, &error),
             }
         },
     )
 }
 
-fn protocols(local: bool) -> String {
+/// What git's `GIT_ALLOW_PROTOCOL` takes for a command that reaches the origin of a move: the
+/// clone of a target and the push of a source.
+pub(super) fn protocols(local: bool) -> String {
     if local {
         format!("{PROTOCOLS}:file")
     } else {
@@ -150,26 +157,26 @@ fn protocols(local: bool) -> String {
     }
 }
 
-/// Clones `origin` into `folder`, which the move reserved, and returns the folder as the engine
-/// names it from now on. A clone that fails leaves nothing: the folder goes with it.
-fn place(origin: &str, folder: &Path, protocols: String) -> Result<PathBuf> {
-    let (parent, name) = folder
+/// Clones `origin` into `staging`, the folder the move's row names, which git makes, and returns
+/// it as the engine names it. A clone that fails leaves nothing of its own; the folder is the
+/// move's, and the move's row removes it.
+fn place(origin: &str, staging: &Path, protocols: String, delay: Duration) -> Result<PathBuf> {
+    let (parent, name) = staging
         .parent()
-        .zip(folder.file_name().and_then(|name| name.to_str()))
+        .zip(staging.file_name().and_then(|name| name.to_str()))
         .ok_or_else(|| failed(&errors::invalid("The project's folder has no name")))?;
     let limits = soyeht_process::Limits::new(CLONE_DEADLINE, OUTPUT_BYTES);
     let cloned = soyeht_vcs::carry::clone(origin, parent, name, &protocols, limits)
         .map_err(|error| failed(&check::failure(error)))?;
-    soyeht_platform::fs::canonicalize(&cloned).map_err(|error| {
-        remove_folder(&cloned);
-        failed(&errors::io(error))
-    })
+    // Only a test waits here: the clone is whole and has no name yet.
+    std::thread::sleep(delay);
+    soyeht_platform::fs::canonicalize(&cloned).map_err(|error| failed(&errors::io(error)))
 }
 
-/// A folder this engine made and no one owns now.
+/// A folder this engine made for a move that ended, and no one owns now.
 fn remove_folder(folder: &Path) {
-    // ignored: a folder that stays is a clone no move owns; the failure that led here is what the
-    // move reports, and a folder that is already gone is the usual case
+    // ignored: a folder that stays is a clone no move owns, under a name only this move had; the
+    // failure that led here is what the move reports, and a folder already gone is the usual case
     std::fs::remove_dir_all(folder).unwrap_or_default();
 }
 
@@ -206,18 +213,23 @@ fn failed(error: &errors::Error) -> errors::Error {
     refused_by_target(MoveRefusal::CloneFailed, "The project could not be cloned")
 }
 
-/// Under the lock: the cloned folder becomes a project of this engine, trusted, and the move's row
-/// names it, in one change.
-fn adopt(core: &mut Core, row: &mut MoveRow, folder: &Path) -> Result<()> {
+/// Under the lock: the cloned folder takes the project's name (one rename beside its own place,
+/// as `project.folder.create` makes one folder there) and becomes a project of this engine,
+/// trusted, and the move's row names it, in one change. The row names the project only once that
+/// change is kept; a change that fails gives the folder back to the name the row has.
+fn adopt(core: &mut Core, row: &mut MoveRow, staged: &Path) -> Result<PathBuf> {
+    let origin = row
+        .manifest
+        .as_ref()
+        .map(|manifest| manifest.origin.clone())
+        .unwrap_or_default();
+    let root = project_folder::projects_root(&core.directory).map_err(|error| failed(&error))?;
+    let folder = project_folder::name_into(&root, &name_of(&origin), staged)
+        .map_err(|error| failed(&error))?;
     let path = folder.to_string_lossy().into_owned();
     let workspace = Workspace {
         workspace_id: Uuid::new_v4().to_string(),
-        name: name_of(
-            &row.manifest
-                .as_ref()
-                .map(|m| m.origin.clone())
-                .unwrap_or_default(),
-        ),
+        name: name_of(&origin),
         path: path.clone(),
         layout: json!({"panes":[]}),
     };
@@ -225,12 +237,25 @@ fn adopt(core: &mut Core, row: &mut MoveRow, folder: &Path) -> Result<()> {
     saved.workspace_id = Some(workspace.workspace_id.clone());
     saved.repository = Some(path.clone());
     saved.updated_unix = core.now_unix();
+    let made = adopted(core, &workspace, &saved);
+    if let Err(error) = made {
+        if let Err(back) = soyeht_platform::fs::rename_no_replace(&folder, staged) {
+            soyeht_platform::log::failure("engine.move_clone_return_failed", &back);
+        }
+        return Err(error);
+    }
+    *row = saved;
+    Ok(folder)
+}
+
+/// The change that makes the project: its trust, the workspace and the row that names it.
+fn adopted(core: &mut Core, workspace: &Workspace, row: &MoveRow) -> Result<()> {
     let trusted = model::pending(&ProjectTrustChangedDraft {
         workspace_ids: vec![workspace.workspace_id.clone()],
         trust: ProjectTrust::Trusted,
     })?;
-    let root = project_trust::root_of(&path);
-    let adopted = saved.clone();
+    let root = project_trust::root_of(&workspace.path);
+    let (workspace, saved) = (workspace.clone(), row.clone());
     let mutation = crate::ports::StorePort::mutate(
         &mut core.store,
         "engine-move",
@@ -239,13 +264,11 @@ fn adopt(core: &mut Core, row: &mut MoveRow, folder: &Path) -> Result<()> {
         move |tx| {
             soyeht_store::project_trust::decide(tx, &root, &ProjectTrustChoice::Trusted)?;
             let result = workspaces::insert(tx, &workspace, vec![trusted])?;
-            moves::save(tx, &adopted)?;
+            moves::save(tx, &saved)?;
             Ok(result)
         },
     )
     .map_err(errors::storage)?;
-    // The row names the project only once the change that made it is kept.
-    *row = saved;
     core.publish(&mutation.events)
 }
 

@@ -15,18 +15,23 @@ pub struct Pushed {
     pub head: String,
 }
 
-/// Pushes the branch `folder` has checked out to `origin`.
-pub fn push(folder: &Path, rules: &Rules) -> Result<Pushed> {
+/// Pushes the branch `folder` has checked out to `origin`, with what a clone has (`remote_access`):
+/// the credentials the person's own git has, the protocols `protocols` names and no question to a
+/// person. Nothing is signed, no tag goes with it and no hook runs.
+pub fn push(folder: &Path, rules: &Rules, protocols: &str) -> Result<Pushed> {
     let (git, branch, head) = open_branch(folder, rules)?;
     let reference = format!("refs/heads/{branch}");
     git.call([
         "push",
         "--no-verify",
         "--no-recurse-submodules",
+        "--no-follow-tags",
         "--quiet",
         "origin",
         &format!("{reference}:{reference}"),
     ])
+    .setting("push.gpgSign=false")
+    .remote_access(protocols)
     .within(soyeht_process::Limits::new(
         rules.limits.fetch_timeout,
         rules.limits.command.stdout_bytes,

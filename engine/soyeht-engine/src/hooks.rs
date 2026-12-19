@@ -103,6 +103,19 @@ pub trait Hooks: Send + Sync {
         false
     }
 
+    /// How long the push of a branch waits before it asks git, so a test can ask for a second push
+    /// while one runs (contract 26, section 8.4). `Duration::ZERO` is the shipped engine's.
+    fn move_push_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// How long a clone waits, once it is whole and before it takes the project's name, so a test
+    /// can stop the engine in the middle of it (contract 26, section 5.6). `Duration::ZERO` is the
+    /// shipped engine's.
+    fn move_clone_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
     /// Where a harness the test names keeps the files of a session, in place of the declaration
     /// the engine holds for the harnesses it knows (contract 26, section 6.2). `None` is the
     /// shipped engine's.
