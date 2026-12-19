@@ -134,49 +134,91 @@ fn package_of(
 }
 
 /// Queues what the arrival of a moved session starts with: the package of the conversation that
-/// was imported, and, when the person chose to continue, the prompt that says so. Both run before
-/// anything else and although the queue the source sent is paused (contract 26, sections 6.1
-/// and 6.4). `from` is the computer the session came from and `branch` the branch it is on.
+/// was imported (unless the harness loads its own session, which has the conversation), and, when
+/// the person chose to continue, the prompt that says so. Both run before anything else and
+/// although the queue the source sent is paused (contract 26, sections 6.1 and 6.4). `from` is the
+/// computer the session came from and `branch` the branch it is on.
 pub(crate) fn queue_move_start(
     store: &(impl StorePort + TaskStorePort),
     saved: &StoredPane,
     state: &mut State,
     (from, branch): (&str, &str),
-    keep_going: bool,
+    (keep_going, native): (bool, bool),
     timestamp: &str,
-) -> Result<Carried> {
+) -> Result<()> {
     let name = state.launch.name.clone();
     let previous = format!("{name} on {from}");
-    let Some((package, _)) = package_of(
-        store,
-        &saved.pane.pane_id,
-        (MOVE_TEMPLATE, &previous, Some(branch)),
-        &saved.pane.cwd,
-        state,
-        &name,
-        false,
-    )?
-    else {
-        return Ok(Carried::Nothing);
+    let carried = if native {
+        let note = native_note(from, (&saved.pane.cwd, branch));
+        queue_note(state, note, timestamp)
+    } else {
+        match package_of(
+            store,
+            &saved.pane.pane_id,
+            (MOVE_TEMPLATE, &previous, Some(branch)),
+            &saved.pane.cwd,
+            state,
+            &name,
+            false,
+        )? {
+            Some((package, _)) => queue_identified(state, move_prompt_id(""), package, timestamp),
+            None => Carried::Nothing,
+        }
     };
-    let id = |kind: &str| {
-        format!(
-            "{}{kind}{}",
-            engine_continuation::MOVE_PROMPT_PREFIX,
-            Uuid::new_v4()
-        )
-    };
-    let carried = queue_identified(state, id(""), package, timestamp);
     if carried == Carried::Package && keep_going {
         // The prompt follows the package, and both come before the queue the source sent.
         state.enqueue_identified(
-            id("continue:"),
+            move_prompt_id(engine_continuation::MOVE_CONTINUE_KIND),
             CONTINUE_PROMPT.to_owned(),
             PromptOrigin::Automatic,
             timestamp.to_owned(),
         )?;
     }
-    Ok(carried)
+    Ok(())
+}
+
+/// What a harness that resumed its own session is told: it remembers another folder and branch.
+fn native_note(from: &str, (cwd, branch): (&str, &str)) -> String {
+    format!(
+        "This conversation was moved from {from}. The files here are the \
+         ones that were there, including changes that were not committed, but the working folder \
+         is now {cwd}, on the branch {branch}: use this folder in place of any earlier one."
+    )
+}
+
+/// Queues the note of a native resume. It is not a package of messages: the replay of the session
+/// the harness loads shows it as the person's turn it was, not as a handover.
+fn queue_note(state: &mut State, note: String, timestamp: &str) -> Carried {
+    let id = move_prompt_id(engine_continuation::MOVE_NOTE_KIND);
+    match state.enqueue_identified(id, note, PromptOrigin::Automatic, timestamp.to_owned()) {
+        Ok(_) => Carried::Package,
+        Err(error) => {
+            soyeht_platform::log::failure("engine.continuation_not_queued", &error);
+            Carried::Failed
+        }
+    }
+}
+
+/// Takes the note of a native resume out of the queue: the session it speaks of is gone.
+fn drop_notes(state: &mut State) -> Result<()> {
+    let notes: Vec<String> = state
+        .queue
+        .iter()
+        .filter(|prompt| engine_continuation::is_move_note(&prompt.prompt_id))
+        .map(|prompt| prompt.prompt_id.clone())
+        .collect();
+    for note in notes {
+        state.remove(&note)?;
+    }
+    Ok(())
+}
+
+fn move_prompt_id(kind: &str) -> String {
+    format!(
+        "{}{kind}{}",
+        engine_continuation::MOVE_PROMPT_PREFIX,
+        Uuid::new_v4()
+    )
 }
 
 /// What became of the continuation package of a lost session.
@@ -202,10 +244,12 @@ pub(super) fn carry_latest_messages(
     if state
         .queue
         .iter()
-        .any(|prompt| engine_continuation::is_package(&prompt.prompt_id))
+        .any(|prompt| engine_continuation::is_waiting_package(&prompt.prompt_id))
     {
         return Ok(Carried::Package);
     }
+    // The note of a move says the session it resumed is the one that runs; this one is new.
+    drop_notes(state)?;
     let name = state.launch.name.clone();
     let Some((package, _)) = package(
         store,
@@ -296,6 +340,34 @@ mod tests {
             CONTINUE_PROMPT,
             "The move interrupted your last turn. Continue where you stopped, if it is clear."
         );
+    }
+
+    #[test]
+    fn a_lost_native_session_gets_its_package_ahead_of_the_prompt_that_says_to_continue() {
+        let mut state = state();
+        queue_note(&mut state, "note".into(), "now");
+        state
+            .enqueue_identified(
+                move_prompt_id(engine_continuation::MOVE_CONTINUE_KIND),
+                CONTINUE_PROMPT.to_owned(),
+                PromptOrigin::Automatic,
+                "now".into(),
+            )
+            .unwrap();
+        // Neither of them carries messages, so neither is a package that waits.
+        assert!(
+            !state
+                .queue
+                .iter()
+                .any(|prompt| engine_continuation::is_waiting_package(&prompt.prompt_id))
+        );
+        drop_notes(&mut state).unwrap();
+        assert_eq!(
+            queue_package(&mut state, "package".into(), "now"),
+            Carried::Package
+        );
+        let texts: Vec<&str> = state.queue.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts, ["package", CONTINUE_PROMPT]);
     }
 
     #[test]

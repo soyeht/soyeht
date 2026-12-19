@@ -37,6 +37,7 @@ mod machine;
 mod measuring;
 pub mod model;
 mod moves;
+pub use moves::native::{Layout, SessionFile, same_version};
 pub mod network;
 pub mod offload;
 mod operation_log;
