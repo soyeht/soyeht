@@ -274,6 +274,8 @@ pub const MOVE_PAUSED_CANNOT_FINISH: &str =
     "This move cannot be finished from here. You can cancel it.";
 pub const MOVE_PAUSED_CANCELLING: &str =
     "{machine} did not answer the cancel, so the move is not undone there yet.";
+pub const MOVE_PAUSED_CANCELLING_HERE: &str =
+    "This computer did not answer the cancel, so the move is not undone here yet.";
 pub const MOVE_PAUSED_COMMITTING: &str =
     "This computer is still finishing the move to {machine}. Cancel the move again in a moment.";
 pub const MOVE_BRING_BACK_NEEDS_COMPUTER: &str =
