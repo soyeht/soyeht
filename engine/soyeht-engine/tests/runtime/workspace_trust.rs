@@ -274,6 +274,14 @@ fn an_agent_and_an_unattested_program_cannot_trust_a_folder() {
         // A shell on the local socket is not the signed app.
         let shell = human.request("project.trust.set", params("shell-trust"));
         assert_eq!(shell["error"]["data"]["kind"], "forbidden_role");
+        // The engine of this test is built with `cargo build`, so it carries no signature of ours and
+        // says so: the person is told why the answer was not kept, not only that it was not.
+        assert!(
+            shell["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("does not carry the Soyeht signature")
+        );
     }
     assert_eq!(trust_of(&mut human, &workspace), "undecided");
     assert_eq!(trust_events(&rig, "trusted"), 0);
