@@ -165,14 +165,38 @@ fn a_second_move_is_not_begun_while_one_is_open_and_shows_the_one_that_is() {
 fn closing_ends_the_sheet_before_move_and_hides_it_behind_the_chip_after() {
     let mut held = held();
     ready(&mut held);
-    assert!(held.press(Act::Close));
+    assert!(held.press(Act::Close, true));
     let mut running = self::held();
     ready(&mut running);
     running.sheet.begin();
-    assert!(!running.press(Act::Close));
+    assert!(!running.press(Act::Close, true));
     assert!(!running.shown);
-    assert!(!running.press(Act::Reopen));
+    assert!(!running.press(Act::Reopen, true));
     assert!(running.shown);
+}
+
+#[test]
+fn a_paused_sheet_is_not_closed_when_the_banner_would_not_find_the_move_again() {
+    let mut paused = held();
+    ready(&mut paused);
+    paused.sheet.apply(Update::Report {
+        index: 0,
+        report: crate::r#move::Report::Move("m1".into()),
+    });
+    paused.sheet.apply(Update::Ended {
+        index: 0,
+        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
+    });
+    assert!(
+        !paused.press(Act::Close, false),
+        "a committed move has no banner"
+    );
+    assert!(!paused.press(Act::Cancel, false));
+    assert!(matches!(
+        paused.sheet.stage,
+        Stage::Ended(Ended::Paused { .. })
+    ));
+    assert!(paused.press(Act::Close, true), "the banner finds it again");
 }
 
 #[test]
@@ -243,7 +267,7 @@ fn try_again_asks_the_computers_afresh_instead_of_returning_with_what_they_said(
         cause: Cause::ChangedSinceCapture,
         try_again: true,
     });
-    assert!(!held.press(Act::Back));
+    assert!(!held.press(Act::Back, true));
     assert_eq!(held.sheet.stage, Stage::Choosing);
     assert_eq!(held.sheet.candidates[0].readiness, Readiness::Checking);
     assert_eq!(held.sheet.chosen, None);
