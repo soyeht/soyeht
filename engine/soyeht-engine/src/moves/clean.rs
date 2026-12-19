@@ -39,6 +39,8 @@ pub(super) struct Worktree {
 /// depend on the pane or the workspace, which the person may have closed since: the move can
 /// always be cancelled, and the worktree it made always cleaned.
 pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
+    // A clone that was not adopted names a folder of its own and no project: nothing of a worktree.
+    row.workspace_id.as_ref()?;
     Some(Worktree {
         repository: PathBuf::from(row.repository.as_deref()?),
         root: row.worktree.as_deref().map(PathBuf::from),

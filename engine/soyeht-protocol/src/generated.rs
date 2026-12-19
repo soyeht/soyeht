@@ -7329,6 +7329,8 @@ pub enum MoveRefusal {
     AlreadyMoved,
     #[serde(rename = "lease_running")]
     LeaseRunning,
+    #[serde(rename = "clone_failed")]
+    CloneFailed,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -7376,6 +7378,8 @@ pub enum MovePhase {
     Packing,
     #[serde(rename = "sending")]
     Sending,
+    #[serde(rename = "cloning")]
+    Cloning,
     #[serde(rename = "unpacking")]
     Unpacking,
     #[serde(rename = "starting")]
@@ -7645,6 +7649,8 @@ pub struct MoveTargetCheckResult {
     pub other_origins: Vec<MoveWorkspace>,
     #[serde(rename = "moveBack", skip_serializing_if = "Option::is_none")]
     pub move_back: Option<bool>,
+    #[serde(rename = "cloneable", skip_serializing_if = "Option::is_none")]
+    pub cloneable: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MovePrepareParams {
@@ -7683,8 +7689,10 @@ pub struct MoveReceiveParams {
     pub manifest: MoveManifest,
     #[serde(rename = "peer")]
     pub peer: MovePeer,
-    #[serde(rename = "workspaceId")]
-    pub workspace_id: Id,
+    #[serde(rename = "workspaceId", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Id>,
+    #[serde(rename = "clone", skip_serializing_if = "Option::is_none")]
+    pub clone: Option<bool>,
     #[serde(
         rename = "confirmSameRepository",
         skip_serializing_if = "Option::is_none"

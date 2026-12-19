@@ -14383,7 +14383,8 @@
         "changed_since_prepare",
         "already_moving",
         "already_moved",
-        "lease_running"
+        "lease_running",
+        "clone_failed"
       ]
     },
     "MoveWarningKind": {
@@ -14415,6 +14416,7 @@
         "stopping",
         "packing",
         "sending",
+        "cloning",
         "unpacking",
         "starting"
       ]
@@ -15036,6 +15038,10 @@
         "moveBack": {
           "type": "boolean",
           "description": "True when this engine moved a session of this repository and branch to `sourceEngineId` before: the move is a move back. Left out when the request names no `sourceEngineId` and `branch`."
+        },
+        "cloneable": {
+          "type": "boolean",
+          "description": "True when this engine can clone the request's `origin` for the move, with its own credentials, so that a project it does not have open is not the end of the move (`move.receive` with `clone`). Only an address of a remote repository is cloneable, never a path on this machine. Left out when it cannot."
         }
       },
       "required": [
@@ -15124,7 +15130,12 @@
           "$ref": "#/$defs/MovePeer"
         },
         "workspaceId": {
-          "$ref": "#/$defs/Id"
+          "$ref": "#/$defs/Id",
+          "description": "The project the session arrives in. Left out when `clone` is true."
+        },
+        "clone": {
+          "type": "boolean",
+          "description": "Clone the manifest's origin into a project of this engine's own, in place of using one it has open: the clone is made at `move.materialize`, which then needs the person's `trustWorktree`. Sent without `workspaceId`, and never with it."
         },
         "confirmSameRepository": {
           "type": "boolean"
@@ -15137,7 +15148,6 @@
         "moveId",
         "manifest",
         "peer",
-        "workspaceId",
         "idempotencyKey"
       ],
       "additionalProperties": true
@@ -18406,6 +18416,7 @@
       "moveProgressStopping": "Stopping the agent",
       "moveProgressPacking": "Packing the work",
       "moveProgressSending": "Sending {done} of {total}",
+      "moveProgressCloning": "Cloning the project on {machine}",
       "moveProgressUnpacking": "Setting it up on {machine}",
       "moveProgressStarting": "Starting the agent",
       "moveDone": "Moved to {machine}.",
@@ -18420,6 +18431,7 @@
       "moveNothingLost": "Nothing was lost: the session is still here.",
       "moveDifferentOrigin": "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.",
       "moveSameProject": "This is the same project",
+      "moveCloneIt": "Clone it there",
       "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
       "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
       "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
@@ -18446,6 +18458,7 @@
       "moveRefusalChangedSincePrepare": "Files changed while the session was moving, so it stayed here. Try again.",
       "moveRefusalAlreadyMoving": "This session is already being moved.",
       "moveRefusalAlreadyMoved": "This session already moved to {machine}.",
+      "moveRefusalCloneFailed": "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move.",
       "moveRefusalLeaseRunning": "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.",
       "moveRefusalOther": "This session can't be moved right now.",
       "moveWarningFolderShared": "Another pane works in this folder. Its changes after the move starts do not travel.",

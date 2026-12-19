@@ -147,6 +147,25 @@ impl Call<'_, '_> {
         }
     }
 
+    /// `move.receive` of the run's manifest into the project the person chose. The desktop does not
+    /// yet offer to clone the repository on the target, so it never sends `clone`.
+    pub(super) fn receive_request(
+        &self,
+        run: &Run,
+        manifest: MoveManifest,
+        idempotency_key: String,
+    ) -> Request {
+        Request::MoveReceive(MoveReceiveParams {
+            move_id: run.move_id.clone(),
+            manifest,
+            peer: self.source.peer.clone(),
+            workspace_id: Some(run.choice.workspace_id.clone()),
+            clone: None,
+            confirm_same_repository: run.choice.confirm_same_repository.then_some(true),
+            idempotency_key,
+        })
+    }
+
     fn receive(&self, run: &mut Run) -> Next {
         if run.manifest.is_none() {
             run.manifest = self.source.machine.prepared_manifest(&run.move_id);
@@ -154,14 +173,7 @@ impl Call<'_, '_> {
         let Some(manifest) = run.manifest.clone() else {
             return Next::End(Outcome::Paused(Pause::CannotFinish));
         };
-        let request = Request::MoveReceive(MoveReceiveParams {
-            move_id: run.move_id.clone(),
-            manifest,
-            peer: self.source.peer.clone(),
-            workspace_id: run.choice.workspace_id.clone(),
-            confirm_same_repository: run.choice.confirm_same_repository.then_some(true),
-            idempotency_key: run.run_key("receive"),
-        });
+        let request = self.receive_request(run, manifest, run.run_key("receive"));
         match self.ask::<MoveReceiveResult>(End::Target, &request, Persist::Patient) {
             Ok(received) => {
                 run.missing = received.missing;

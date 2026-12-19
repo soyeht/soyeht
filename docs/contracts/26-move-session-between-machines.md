@@ -180,7 +180,8 @@ At `move.materialize`, the target:
    never trusts the manifest's, and the bundle is verified against the target's repository, which
    requires every commit it builds on to be there already (step 2). A bundle that builds on nothing
    (a full history) is not accepted for a repository the target already has; a repository the
-   engine does not have open is `repository_not_found` (cloning is a later slice, section 13).
+   engine does not have open is `repository_not_found`, unless the person chose "Clone it there": a
+   `move.receive` with `clone: true` and no `workspaceId` (section 5.6).
 2. Makes sure it has the commits the bundle builds on, from the bundle or, for commits the bundle
    left out, from its own `origin` with its own credentials. The head must be reachable from a
    commit the target's repository already held or fetched itself. If it cannot be, the move is
@@ -264,6 +265,44 @@ The old copy is yours to remove."
    can say "these changes moved" without comparing files. The branch and the target are in the move's
    row in the store. The reference is a note for the person's sheets (section 5.3), not a rule that
    resets anything. A move with nothing uncommitted has no commit of the work and writes no note.
+
+### 5.6 Cloning on the target
+
+A target that has no workspace of the repository can be asked to clone it. `move.target.check` says
+`cloneable` when the manifest's origin is the address of a remote repository (`https://`, `ssh://`,
+`git://` or the `user@host:path` form) and never a path on the target, a `file:` address or a
+transport that runs a program. The client then offers "Clone it there" in place of "Open it there
+first", and sends `move.receive` with `clone: true` and no `workspaceId`; a `clone` with a
+`workspaceId`, or neither, is `invalid_params`.
+
+Nothing is cloned by `move.receive`. `move.materialize` does it, first, and only when the person
+trusts the worktree (`trustWorktree`, section 7.1): the folder is the person's to trust, and the
+project would be trusted with it. The target clones with **its own credentials and its own
+configuration** through `soyeht_process::run` (a deadline, a bounded output, never under the Core
+lock): `git clone` with no hooks from a template, no tags, no submodules, and only the protocols of
+an address of a remote repository, and never a question to a person: no terminal prompt, no
+credential manager window (`GCM_INTERACTIVE=never`), no ssh passphrase or host question (ssh runs in
+batch mode), so a clone that needs one fails. Setting `GIT_SSH_COMMAND` replaces the person's
+`core.sshCommand` for this command; ssh keeps its own configuration and agent. The progress phase is
+`cloning`. The clone is made in a folder of the move's own beside the projects
+(`projects/.soyeht-clone-<moveId>`), which is **recorded on the move's row** before git starts, and
+it runs on a thread of its own, not one of the shared workers, because it may take as long as its
+deadline. The folder takes the project's name (named from the repository's name by the rules of
+`project.folder.create`: a number added when taken, the Windows device names, the length cap of
+`projectFolderNameChars`) only when the clone is whole, by one rename in the same change that makes
+the project, so a name is never free while a git that outlived an engine may still write under it.
+A move that ends while its row names a folder no workspace owns (the move is `cancelled`, or the
+engine stopped in the middle of the clone and its next start cancelled it as interrupted) removes
+that folder, off the lock, so no stop leaves a half project behind. The new project is a workspace
+of the target, trusted as the person decided, and the arrival goes on exactly as in section 5.2.
+
+`move.cancel` does not end a move that is cloning (it answers that the move is working): the clone
+ends by its own deadline, and a person who does not want it waits for that or stops the engine. The
+room check of `move.target.check` covers the bytes of the move and not the size of the clone.
+
+A clone that fails (no access, no network, the deadline, a folder that cannot be made) ends the move
+as `cancelled` with the reason `clone_failed` ("{machine} couldn't clone the project. Check that it
+can reach the origin with its own access, then move."), and leaves no folder behind.
 
 ## 6. The conversation
 
@@ -406,7 +445,7 @@ and `{harness}` are filled by the client from the saved machine's name and the h
 |---|---|---|---|---|
 | The target is reachable. Both machines are paired or reachable over `ssh` (contract 22), and the carrier holds a live connection to each | the client's own state of each saved machine | none: the machine is listed but cannot be chosen | "{machine} can't be reached right now. Soyeht keeps trying." (`machineUnreachable`) | the machine's own state words of contract 22 |
 | The target's engine offers this contract | `welcome`, the `capabilities` of the engine (`session-move`) | `engine_too_old` | "{machine} runs a version of Soyeht that can't receive a session. Update it there." | none |
-| The same repository is there | `move.target.check`: the open workspaces of the target whose folder has this `repoKey`, and apart those over another origin | `repository_not_found` | "{machine} doesn't have this project open. Open it there first, then move." When a workspace there has another origin: "{machine} has a project with a different origin: {origin}. If it is the same project, choose it." | list the target's workspaces; for a different origin, "This is the same project" (`confirmSameRepository`; git still proves it, section 5.2); "Open on {machine}" |
+| The same repository is there | `move.target.check`: the open workspaces of the target whose folder has this `repoKey`, and apart those over another origin | `repository_not_found` | "{machine} doesn't have this project open. Open it there first, then move." When a workspace there has another origin: "{machine} has a project with a different origin: {origin}. If it is the same project, choose it." | list the target's workspaces; for a different origin, "This is the same project" (`confirmSameRepository`; git still proves it, section 5.2); "Open on {machine}"; when `cloneable`, "Clone it there" (section 5.6) |
 | The source has an `origin` remote to compare | `move.check` | `no_origin` | "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one." | none |
 | The commits the branch builds on can be had there | `move.materialize` (the target tries its own origin) | `base_missing` | "{machine} can't get the commits this branch is built on. Push the branch from this computer, then move." | "Try again" |
 | The harness is installed there | `move.target.check`, from the target's `harness.list` (`setupState`) | `harness_not_installed` | "{harness} isn't installed on {machine}. Set it up there, then move." | "Open {machine}" |
@@ -633,7 +672,7 @@ carrier may be wrong or lying, and nothing is decided by it. The name is cleaned
 | `move.target.check` | target | `repoKey`, `origin`, `harness`, `estimatedBytes` | `{ready, refusals, workspaces, otherOrigins, moveBack?}`: each candidate workspace with its display folder, its trust, and the harness's state there; and those over another origin, with the origin. With `branch` (and `head`, and `moveId` for the name of a move branch) in the request, each workspace over the project also has `arrivesOn`: the branch the session would arrive on, which is a move branch when the branch is checked out there (an estimate while the target does not have `head`; the `branch` of `arrived` holds). With `branch` and `sourceEngineId`, `moveBack` is true when this engine sent a session of this repository and branch to that engine before, so the sheet can say "on a move back" |
 | `move.prepare` | source | `paneId`, `moveId`, `peer`, `stopTurn?`, `idempotencyKey` | `{moveId, state: "preparing"}`. Ends with `move.updated` (`prepared`, with the **manifest**) |
 | `move.part.get` | source | `moveId`, `artifact`, `index` | `{index, bytes, sha256, data}`; `data` is a response attachment of one part |
-| `move.receive` | target | `moveId`, `manifest`, `peer`, `workspaceId`, `confirmSameRepository?`, `idempotencyKey` | `{state: "receiving", missing}`: the parts it lacks |
+| `move.receive` | target | `moveId`, `manifest`, `peer`, `workspaceId` or `clone: true`, `confirmSameRepository?`, `idempotencyKey` | `{state: "receiving", missing}`: the parts it lacks |
 | `move.part.put` | target | `moveId`, `artifact`, `index`, `sha256`, `data`, `idempotencyKey` | `{received, missing}` |
 | `move.materialize` | target | `moveId`, `trustWorktree?`, `idempotencyKey` | `{state: "materializing"}`. Ends with `move.updated` (`arrived`, with `paneId`, `workspaceId`, the branch it is on and `warnings`) |
 | `move.commit` | source | `moveId`, `idempotencyKey` | `{state: "committing"}`. The folder is read again off the Core lock; ends with `move.updated` (`committed`, with `commitSeq`) or, when the folder changed, `prepared` with `changed_since_prepare` |
@@ -731,7 +770,7 @@ starts in the harness's own model and effort) and `lfs_pointers`.
 | Event | Durable | Carries |
 |---|---|---|
 | `move.updated` | yes | `moveId`, `side` (`source` or `target`), `state`, `paneId` (this engine's), `reason?`, `manifest?` (on `prepared`), `warnings?`, `continuation?` (`native` or `package`), and `peer`: the one the engine stored from the carrier (a claim), so the record and the arrival can say it |
-| `move.progress` | no | `moveId`, `phase` (`stopping`, `packing`, `sending`, `unpacking`, `starting`), `done` and `total` in bytes. Sent by the engine that does the work, at most every `x-clientPolicy.move.progressMs`. The carrier's own `sending` count is what it draws; the engine's is for the other clients watching |
+| `move.progress` | no | `moveId`, `phase` (`stopping`, `packing`, `sending`, `cloning`, `unpacking`, `starting`), `done` and `total` in bytes. Sent by the engine that does the work, at most every `x-clientPolicy.move.progressMs`. The carrier's own `sending` count is what it draws; the engine's is for the other clients watching |
 
 The pane carries the move into the snapshot: `Pane.move` is `{moveId, state, peer, at?}` while a move is
 open or finished on this pane (`at` is when it committed, on the source, or arrived, on the target, by that engine's clock, so a client that reconnects can still say "Moved to {machine} at {time}"), which is how the record, a fenced pane and an arrival are drawn by a
@@ -790,7 +829,7 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   `MoveSide`, `MoveRefusal`, `MoveWarningKind`, `MoveArtifactKind`, `MovePhase` and
   `MoveContinuation` are the other enums; every one but `MoveSide` is open, so a client keeps a
   value a later engine adds and shows `moveRefusalOther` for a reason it does not know.
-- **`MoveRefusal`** holds the reasons of sections 7.1 and 7.2 and `lease_running` (section 8.3).
+- **`MoveRefusal`** holds the reasons of sections 7.1 and 7.2, `clone_failed` (section 5.6) and `lease_running` (section 8.3).
   `ErrorData` gains `moveReason` (a `MoveRefusal`; the name says which refusal it is, so a later kind of error can have its own) and `side`, which `move_refused` fills. A refusal
   that `move.check` or `move.target.check` found is a `MoveFinding`: the reason, and the `subject`,
   `size` and `limit` that fill `{operation}`, `{folder}`, `{name}`, `{size}` and `{limit}` in its
@@ -964,7 +1003,7 @@ disposable pair of services:
 ## 12. Outside this version, and open decisions
 
 Moving a pane that owns a task or has helpers; moving a whole workspace in one gesture; a terminal
-pane; moving several panes at once; cloning the repository on the target (section 13); a move
+pane; moving several panes at once; cloning more than the one repository of the move; a move
 without the carrier, engine to engine, or through a relay; resuming the harness's native session for
 every harness (the first adapters are in section 13, the rest are slices of their own); moving more
 than `moveBytes`; carrying credentials, logins or the permission mode `full_access`; keeping the old

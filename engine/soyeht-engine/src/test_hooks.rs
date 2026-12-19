@@ -63,6 +63,9 @@ const MOVE_FILES_REACHED: &str = "test-move-files-reached";
 const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
 /// Milliseconds a harness may take to load a session a move placed.
 const PLACED_SESSION_LOAD: &str = "test-placed-session-load-ms";
+/// A move may clone an origin that is a path while this file exists.
+const CLONE_LOCAL_ORIGINS: &str = "test-clone-local-origins";
+const MOVE_CLONE_DELAY: &str = "test-move-clone-delay-ms";
 /// Where the test agent keeps its sessions: the declaration `session_layout::of` reads.
 const SESSION_LAYOUT: &str = "test-session-layout";
 /// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
@@ -309,6 +312,15 @@ impl Hooks for FileHooks {
     fn placed_session_load_ms(&self) -> u64 {
         self.number(PLACED_SESSION_LOAD)
             .unwrap_or(soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000)
+    }
+
+    fn move_clone_delay(&self) -> std::time::Duration {
+        self.number(MOVE_CLONE_DELAY)
+            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn clone_local_origins(&self) -> bool {
+        self.marker(CLONE_LOCAL_ORIGINS).is_file()
     }
 
     fn fail_move_record(&self, step: &str) -> bool {
