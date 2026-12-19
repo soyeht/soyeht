@@ -76,6 +76,18 @@ pub const DIAGNOSTICS_WORKING: &str = "Collecting diagnostics";
 pub const DIAGNOSTICS_COPIED: &str = "Diagnostics copied. Paste them into your message.";
 pub const DIAGNOSTICS_FAILED: &str = "Soyeht could not collect the diagnostics.";
 pub const DIAGNOSTICS_UNAVAILABLE: &str = "This copy of Soyeht has no diagnostics program.";
+pub const KEEP_AWAKE_TITLE: &str = "Keep awake";
+pub const KEEP_AWAKE_HELP: &str =
+    "Keep the computer awake for agents. The screen can still turn off.";
+pub const KEEP_AWAKE_LID_NOTE: &str = "Closing the lid may still put this computer to sleep.";
+pub const KEEP_AWAKE_BATTERY_NOTE: &str =
+    "On battery, a closed lid drains the charge and can heat up a bag.";
+pub const KEEP_AWAKE_PAUSED_FLOOR: &str = "Paused: battery at {percent}%.";
+pub const KEEP_AWAKE_PAUSED_BATTERY_ONLY: &str = "Paused: running on battery.";
+pub const KEEP_AWAKE_BATTERY_FLOOR_TITLE: &str = "On battery, keep awake down to";
+pub const KEEP_AWAKE_BATTERY_FLOOR_ONLY: &str = "Never on battery";
+pub const KEEP_AWAKE_UNSUPPORTED: &str = "This computer cannot be kept awake from Soyeht.";
+pub const KEEP_AWAKE_FAILED: &str = "Soyeht could not keep the computer awake. Try again.";
 pub const COPY_CODE: &str = "Copy code";
 pub const COPIED_CODE: &str = "Copied";
 pub const CRASH_NOTICE_TITLE: &str = "Soyeht closed unexpectedly";

@@ -24,6 +24,18 @@ pub use end::end_child;
 #[cfg(unix)]
 pub use unix::{GroupSignal, kill_tree, kill_trees, signal_group};
 
+/// Keeps a window from opening for `command` on Windows, where a program started by one with no
+/// console of its own would show one. Nothing on any other system.
+pub fn without_window(command: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// The program called `name` that is built and installed next to this one; Windows adds `.exe`. It
 /// fails when this program's own path is not known, so no caller falls back to a search of `PATH`.
 pub fn sibling_executable(name: &str) -> io::Result<PathBuf> {
