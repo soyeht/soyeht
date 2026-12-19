@@ -26,6 +26,11 @@ mod locked_adapter;
 mod processes;
 mod search_path;
 mod ticker;
+mod waiting;
+
+// Each test program reads a part of what the rig offers.
+#[allow(unused_imports)]
+pub use waiting::{create_agent_pane, transcript_items, wait_for_user_message, wait_until};
 #[allow(unused_imports)] // each test crate uses the part it needs
 pub use {
     processes::*,
@@ -51,7 +56,7 @@ pub fn runtime_rig_slot() -> MutexGuard<'static, ()> {
 }
 
 pub struct Rig {
-    pub _runtime_slot: MutexGuard<'static, ()>,
+    pub _runtime_slot: Option<MutexGuard<'static, ()>>,
     pub path: PathBuf,
     pub engine: Option<Child>,
     pub ptyd: Child,
@@ -68,7 +73,16 @@ impl Rig {
 
     /// A rig whose engine starts with `environment` set.
     pub fn with_environment(environment: &[(&str, &str)]) -> Self {
-        let runtime_slot = runtime_rig_slot();
+        Self::build(environment, Some(runtime_rig_slot()))
+    }
+
+    /// A second engine for a test that already holds a rig (a move has two): it shares the slot
+    /// of the first, which a test could not take twice.
+    pub fn alongside(&self) -> Self {
+        Self::build(&[], None)
+    }
+
+    fn build(environment: &[(&str, &str)], runtime_slot: Option<MutexGuard<'static, ()>>) -> Self {
         warm_up_binaries();
         let path = rig_root().join(format!("sn-{}", Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
@@ -491,47 +505,6 @@ pub struct Client {
     pub socket: Stream,
     pub next: u64,
     pub messages: Vec<Frame>,
-}
-
-pub fn transcript_items(client: &mut Client, pane: &str) -> Vec<Value> {
-    client.call("pane.transcript", json!({"paneId":pane}))["items"]
-        .as_array()
-        .unwrap()
-        .clone()
-}
-
-pub fn create_agent_pane(client: &mut Client, workspace: &Value, harness: &str) -> String {
-    client.call(
-        "pane.create",
-        json!({"workspaceId":workspace,"mode":"agent",
-        "harness":harness,"idempotencyKey":Uuid::new_v4().to_string()}),
-    )["paneId"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
-    while !ready() {
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-pub fn wait_for_user_message(client: &mut Client, pane: &str, text: &str) -> Vec<Value> {
-    let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
-    loop {
-        let items = transcript_items(client, pane);
-        if items
-            .iter()
-            .any(|message| message["role"] == "user" && message["text"] == text)
-        {
-            return items;
-        }
-        assert!(Instant::now() < deadline, "{text} was not recorded");
-        thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// Restarts the engine and its agents, then waits until the native replay has

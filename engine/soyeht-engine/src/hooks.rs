@@ -76,6 +76,25 @@ pub trait Hooks: Send + Sync {
         std::time::Duration::ZERO
     }
 
+    /// How long the last step of a move's arrival waits before it writes the work in the worktree,
+    /// so a test can stop the engine while the arrival is materializing (contract 26, section
+    /// 8.2). `Duration::ZERO` is the shipped engine's.
+    fn move_files_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// Whether storing the arrival fails, after its pane was made, so a test can see what the
+    /// failure removes. `false` is the shipped engine's.
+    fn fail_move_arrival(&self) -> bool {
+        false
+    }
+
+    /// Whether recording what the arrival's `step` made (`branch` or `worktree`) fails, so a test
+    /// can see what the failure removes. `false` is the shipped engine's.
+    fn fail_move_record(&self, _step: &str) -> bool {
+        false
+    }
+
     /// The seconds a committed move's lease runs before the person may release it by force
     /// (contract 26, section 8.3). A test shortens it so the forced release does not wait five
     /// minutes.

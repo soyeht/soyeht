@@ -20,7 +20,7 @@ pub mod environment;
 pub mod failures;
 pub mod filesystem;
 pub mod forms;
-mod handover;
+pub(crate) mod handover;
 pub(crate) mod harness_name;
 mod harness_sign_in;
 mod held_updates;

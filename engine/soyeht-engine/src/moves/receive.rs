@@ -112,6 +112,8 @@ fn begin(
         },
         reason: None,
         branch: Some(request.manifest.branch.clone()),
+        repository: None,
+        worktree: None,
         head: Some(request.manifest.head.clone()),
         manifest: Some(request.manifest.clone()),
         commit_seq: None,

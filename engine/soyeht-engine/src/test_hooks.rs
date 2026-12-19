@@ -54,6 +54,15 @@ const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
 const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
 /// Milliseconds the packing of a move waits before it reads the folder.
 const MOVE_PACK_DELAY: &str = "test-move-pack-delay-ms";
+/// Milliseconds the last step of an arrival waits before it writes the work in the worktree.
+const MOVE_FILES_DELAY: &str = "test-move-files-delay-ms";
+/// Written when the last step of an arrival starts to wait, so a test knows what was recorded.
+const MOVE_FILES_REACHED: &str = "test-move-files-reached";
+/// Storing a move's arrival fails while this file exists.
+const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
+/// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
+/// `worktree`).
+const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
 /// Seconds a committed move's lease runs before a forced release is allowed.
 const MOVE_LEASE: &str = "test-move-lease-sec";
 /// Seconds a target's `receiving` or `received` move waits for a request before it expires.
@@ -273,6 +282,23 @@ impl Hooks for FileHooks {
     fn move_pack_delay(&self) -> std::time::Duration {
         self.number(MOVE_PACK_DELAY)
             .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn move_files_delay(&self) -> std::time::Duration {
+        let Some(millis) = self.number(MOVE_FILES_DELAY) else {
+            return std::time::Duration::ZERO;
+        };
+        // A marker that cannot be written leaves the test waiting for it, which it reports.
+        std::fs::write(self.marker(MOVE_FILES_REACHED), "").unwrap_or_default();
+        std::time::Duration::from_millis(millis)
+    }
+
+    fn fail_move_arrival(&self) -> bool {
+        self.marker(FAIL_MOVE_ARRIVAL).is_file()
+    }
+
+    fn fail_move_record(&self, step: &str) -> bool {
+        std::fs::read_to_string(self.marker(FAIL_MOVE_RECORD)).is_ok_and(|text| text.trim() == step)
     }
 
     fn move_lease_sec(&self) -> u64 {

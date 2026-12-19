@@ -36,7 +36,12 @@ pub(crate) fn status(client: &mut Client, id: &str) -> Value {
 }
 
 /// The bytes of a part, from the attachment frames the engine sent before its answer.
-fn part_bytes(client: &mut Client, id: &str, kind: &str, index: u64) -> (Value, Vec<u8>) {
+pub(super) fn part_bytes(
+    client: &mut Client,
+    id: &str,
+    kind: &str,
+    index: u64,
+) -> (Value, Vec<u8>) {
     client.messages.clear();
     let part = client.call(
         "move.part.get",
