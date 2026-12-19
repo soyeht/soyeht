@@ -35,7 +35,8 @@ pub(super) fn move_sheet(
     let card = &ui.sheet;
     let close = close_button("move-close", palette).on_click(pressed(Act::Close, cx));
     let subtitle = match &card.stage {
-        Stage::Choosing => SharedString::from(ui.pane_name.clone()),
+        // The branch is pushed from the pane's computer: its pane is what the page names.
+        Stage::Choosing | Stage::Pushing => SharedString::from(ui.pane_name.clone()),
         _ => SharedString::from(card.candidate().map(|c| c.name.clone()).unwrap_or_default()),
     };
     let body = match &card.stage {

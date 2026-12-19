@@ -226,6 +226,18 @@ fn refused(reason: &str) -> Outcome {
 }
 
 #[test]
+fn a_sheet_with_no_mover_does_not_go_to_pushing_with_nothing_to_push_with() {
+    let mut held = ended_with(refused("too_large"));
+    assert!(held.mover.is_none());
+    held.press(Act::Push);
+    assert!(
+        matches!(held.sheet.stage, Stage::Ended(_)),
+        "{:?}",
+        held.sheet.stage
+    );
+}
+
+#[test]
 fn try_again_asks_the_computers_afresh_instead_of_returning_with_what_they_said() {
     let mut held = ended_with(Outcome::Stopped {
         cause: Cause::ChangedSinceCapture,

@@ -18714,6 +18714,7 @@
       "moveCloneIt": "Clone it there",
       "movePushIt": "Push the branch",
       "movePushing": "Pushing the branch to its origin",
+      "movePushBusy": "The branch is still being pushed. Try again in a moment.",
       "moveFacts": "{changed} changed files, {new} new files, {size}",
       "moveMemoryNative": "The conversation continues with its own memory",
       "moveMemoryPackage": "The last {count} messages are handed over",

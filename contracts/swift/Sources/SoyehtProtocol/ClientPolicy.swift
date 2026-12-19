@@ -244,6 +244,7 @@ public enum ClientPolicy {
     public static let moveCloneIt = "Clone it there"
     public static let movePushIt = "Push the branch"
     public static let movePushing = "Pushing the branch to its origin"
+    public static let movePushBusy = "The branch is still being pushed. Try again in a moment."
     public static let moveFacts = "{changed} changed files, {new} new files, {size}"
     public static let moveMemoryNative = "The conversation continues with its own memory"
     public static let moveMemoryPackage = "The last {count} messages are handed over"

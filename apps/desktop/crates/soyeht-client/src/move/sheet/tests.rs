@@ -458,6 +458,25 @@ fn a_push_that_did_not_work_ends_on_its_words_and_may_be_tried_again() {
 }
 
 #[test]
+fn a_push_still_running_is_not_a_failure_and_may_be_asked_again() {
+    let mut sheet = sheet();
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Err(too_large()),
+    });
+    sheet.begin_push();
+    sheet.apply(Update::Pushed(Err(Box::new(Outcome::Stopped {
+        cause: Cause::Failed("pane_busy".to_owned()),
+        try_again: true,
+    }))));
+    let Stage::Ended(Ended::Stopped { lines, try_again }) = &sheet.stage else {
+        panic!("{:?}", sheet.stage);
+    };
+    assert!(*try_again);
+    assert_eq!(lines, &[MOVE_PUSH_BUSY.to_owned()]);
+}
+
+#[test]
 fn a_refusal_for_size_after_pressing_move_offers_the_push_on_its_page() {
     let mut sheet = sheet();
     ready(&mut sheet, 0, false);

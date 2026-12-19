@@ -258,6 +258,7 @@ pub const MOVE_SAME_PROJECT: &str = "This is the same project";
 pub const MOVE_CLONE_IT: &str = "Clone it there";
 pub const MOVE_PUSH_IT: &str = "Push the branch";
 pub const MOVE_PUSHING: &str = "Pushing the branch to its origin";
+pub const MOVE_PUSH_BUSY: &str = "The branch is still being pushed. Try again in a moment.";
 pub const MOVE_FACTS: &str = "{changed} changed files, {new} new files, {size}";
 pub const MOVE_MEMORY_NATIVE: &str = "The conversation continues with its own memory";
 pub const MOVE_MEMORY_PACKAGE: &str = "The last {count} messages are handed over";

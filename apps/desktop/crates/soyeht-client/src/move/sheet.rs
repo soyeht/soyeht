@@ -11,10 +11,10 @@ use super::{
     words::{self, Names},
 };
 use soyeht_protocol::{
-    MoveFinding, MovePhase, MovePushResult, MoveRefusal, MoveWorkspace,
+    ErrorKind, MoveFinding, MovePhase, MovePushResult, MoveRefusal, MoveWorkspace,
     client_policy::{
         MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
-        MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE,
+        MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY,
         MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED,
         MOVE_TRUST_NOTICE, MOVE_UNREACHABLE,
     },
@@ -356,8 +356,6 @@ impl Sheet {
     pub fn try_again(&mut self) {
         for candidate in &mut self.candidates {
             candidate.readiness = Readiness::Checking;
-        }
-        for candidate in &mut self.candidates {
             candidate.too_large = false;
         }
         self.chosen = None;
@@ -442,6 +440,12 @@ impl Sheet {
             Err(outcome) => {
                 let lines = match *outcome {
                     Outcome::Refused(Refused { findings, .. }) => self.lines(0, &findings),
+                    // A push of this pane is still running (the one whose answer the client did
+                    // not wait for): it is not a failure, and asking again soon is the way on.
+                    Outcome::Stopped {
+                        cause: Cause::Failed(kind),
+                        ..
+                    } if is_busy(&kind) => vec![MOVE_PUSH_BUSY.to_owned()],
                     _ => vec![MOVE_REFUSAL_PUSH_FAILED.to_owned()],
                 };
                 self.stage = Stage::Ended(Ended::Stopped {
@@ -548,6 +552,12 @@ impl Sheet {
             (None, _) => None,
         }
     }
+}
+
+/// Whether the kind of a failure (as the carrier logs it) is the engine's `pane_busy`.
+fn is_busy(kind: &str) -> bool {
+    serde_json::from_value::<ErrorKind>(serde_json::Value::String(kind.to_owned()))
+        .is_ok_and(|kind| kind == ErrorKind::PaneBusy)
 }
 
 /// What happened when the session stayed where it was, and that nothing was lost. A release by
