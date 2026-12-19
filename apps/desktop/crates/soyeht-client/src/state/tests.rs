@@ -578,10 +578,23 @@ fn a_disconnect_forgets_the_trust_and_a_reconnect_brings_the_engines_back() {
 #[test]
 fn a_trust_the_engine_could_not_save_is_told_in_the_policy_words() {
     let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Undecided)]));
-    state.apply(Event::ProjectTrustFailed);
+    state.apply(Event::ProjectTrustFailed { refusal: None });
     assert_eq!(
         state.problem(),
         Some(soyeht_protocol::client_policy::PROJECT_TRUST_FAILED)
+    );
+    assert_eq!(prompt_for(&state), Some("w1"), "the question stays");
+}
+
+#[test]
+fn a_trust_the_engine_refused_for_the_role_is_told_in_the_engines_words() {
+    let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Undecided)]));
+    state.apply(Event::ProjectTrustFailed {
+        refusal: Some("This engine does not carry the Soyeht signature".into()),
+    });
+    assert_eq!(
+        state.problem(),
+        Some("This engine does not carry the Soyeht signature")
     );
     assert_eq!(prompt_for(&state), Some("w1"), "the question stays");
 }
