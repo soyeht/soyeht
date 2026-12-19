@@ -134,49 +134,54 @@ fn package_of(
 }
 
 /// Queues what the arrival of a moved session starts with: the package of the conversation that
-/// was imported, and, when the person chose to continue, the prompt that says so. Both run before
-/// anything else and although the queue the source sent is paused (contract 26, sections 6.1
-/// and 6.4). `from` is the computer the session came from and `branch` the branch it is on.
+/// was imported (unless the harness loads its own session, which has the conversation), and, when
+/// the person chose to continue, the prompt that says so. Both run before anything else and
+/// although the queue the source sent is paused (contract 26, sections 6.1 and 6.4). `from` is the
+/// computer the session came from and `branch` the branch it is on.
 pub(crate) fn queue_move_start(
     store: &(impl StorePort + TaskStorePort),
     saved: &StoredPane,
     state: &mut State,
     (from, branch): (&str, &str),
-    keep_going: bool,
+    (keep_going, native): (bool, bool),
     timestamp: &str,
-) -> Result<Carried> {
+) -> Result<()> {
     let name = state.launch.name.clone();
     let previous = format!("{name} on {from}");
-    let Some((package, _)) = package_of(
-        store,
-        &saved.pane.pane_id,
-        (MOVE_TEMPLATE, &previous, Some(branch)),
-        &saved.pane.cwd,
-        state,
-        &name,
-        false,
-    )?
-    else {
-        return Ok(Carried::Nothing);
+    let carried = if native {
+        Carried::Package
+    } else {
+        match package_of(
+            store,
+            &saved.pane.pane_id,
+            (MOVE_TEMPLATE, &previous, Some(branch)),
+            &saved.pane.cwd,
+            state,
+            &name,
+            false,
+        )? {
+            Some((package, _)) => queue_identified(state, move_prompt_id(""), package, timestamp),
+            None => Carried::Nothing,
+        }
     };
-    let id = |kind: &str| {
-        format!(
-            "{}{kind}{}",
-            engine_continuation::MOVE_PROMPT_PREFIX,
-            Uuid::new_v4()
-        )
-    };
-    let carried = queue_identified(state, id(""), package, timestamp);
     if carried == Carried::Package && keep_going {
         // The prompt follows the package, and both come before the queue the source sent.
         state.enqueue_identified(
-            id("continue:"),
+            move_prompt_id("continue:"),
             CONTINUE_PROMPT.to_owned(),
             PromptOrigin::Automatic,
             timestamp.to_owned(),
         )?;
     }
-    Ok(carried)
+    Ok(())
+}
+
+fn move_prompt_id(kind: &str) -> String {
+    format!(
+        "{}{kind}{}",
+        engine_continuation::MOVE_PROMPT_PREFIX,
+        Uuid::new_v4()
+    )
 }
 
 /// What became of the continuation package of a lost session.

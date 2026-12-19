@@ -127,6 +127,12 @@ pub(super) fn readable(canonical: std::path::PathBuf) -> std::path::PathBuf {
     }
 }
 
+/// The standard library has no stable way to count the names of a file on Windows, so a hard link
+/// there is not seen: a caller that needs the guarantee has another check of its own.
+pub(super) fn has_other_links(_file: &File) -> io::Result<bool> {
+    Ok(false)
+}
+
 pub(super) fn symlink(target: &Path, link: &Path) -> io::Result<()> {
     let resolved = match link.parent() {
         Some(parent) if !target.is_absolute() => parent.join(target),

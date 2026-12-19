@@ -9,7 +9,7 @@
 use super::{
     artifacts,
     check::{self, Known},
-    commit, refused, rules,
+    commit, native, refused, rules,
     status::{self, pane_move},
 };
 use crate::{
@@ -45,6 +45,8 @@ struct Job {
     pane: MovePaneSpec,
     harness_version: String,
     harness_fingerprint: String,
+    /// Where the harness keeps the session, and the session's id, when its adapter declares it.
+    native: Option<(native::Layout, String)>,
     source_name: String,
     at: String,
     /// What a test asks the packing to wait before it reads the folder.
@@ -282,6 +284,7 @@ fn start_packing(core: &mut Core, row: &MoveRow) -> Result<()> {
         },
         harness_version: public.version,
         harness_fingerprint: public.fingerprint,
+        native: native::source_of(&core.hooks, &state.launch.id, state.session_id.as_deref()),
         source_name: text_reduction::name(
             &soyeht_platform::hostname::get().unwrap_or_else(|| "this computer".into()),
         ),
@@ -325,6 +328,16 @@ fn pack(job: Job) -> Result<Packed> {
         described.push(artifacts::describe(&folder, MoveArtifactKind::Git)?);
     }
     described.push(artifacts::describe(&folder, MoveArtifactKind::Transcript)?);
+    if let Some((layout, session)) = &job.native {
+        match native::pack(layout, session, &folder.join(artifacts::NATIVE_FILE)) {
+            Ok(()) => described.push(artifacts::describe(&folder, MoveArtifactKind::Native)?),
+            // The move goes on from the package, and the log says why, by kind.
+            Err(left) => soyeht_platform::log::event(
+                "engine.move_native_left_out",
+                &[("kind", left.kind())],
+            ),
+        }
+    }
     let total: u64 = described.iter().fold(0u64, |sum, artifact| {
         sum.saturating_add(artifact.bytes.parse::<u64>().unwrap_or(u64::MAX))
     });

@@ -354,12 +354,7 @@ fn document(folder: &Path, manifest: &MoveManifest) -> Result<Document> {
         .iter()
         .find(|artifact| artifact.kind == MoveArtifactKind::Transcript)
         .ok_or_else(|| errors::invalid("The move has no transcript"))?;
-    let mut bytes = Vec::new();
-    for index in 0..artifact.parts {
-        let part = stage::part_path(folder, &artifact.kind, index);
-        let mut file = File::open(part).map_err(errors::io)?;
-        file.read_to_end(&mut bytes).map_err(errors::io)?;
-    }
+    let bytes = stage::read_whole(folder, artifact)?;
     Document::parse(&bytes)
 }
 

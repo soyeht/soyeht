@@ -11,6 +11,13 @@ use uuid::Uuid;
 
 pub(crate) use super::continuation::InternalContinuation;
 
+/// The native session a move placed for a pane, and the move.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct MovedSession {
+    pub(crate) move_id: String,
+    pub(crate) session_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct HarnessSwitchCheckpoint {
     pub(crate) user: super::pending::UserOperation,
@@ -225,6 +232,10 @@ pub struct State {
     pub(crate) replay_continuation_turn: bool,
     #[serde(default)]
     pub(crate) retired_processes: Vec<RetiredAgentProcess>,
+    /// The session a move placed for the harness to load, until it is known whether the harness
+    /// did (contract 26, section 6.2): the tick of the moves reads it.
+    #[serde(default)]
+    pub(crate) moved_session: Option<MovedSession>,
     #[serde(skip)]
     pub(crate) _clone_probe: super::idle::CloneProbe,
 }
@@ -307,6 +318,7 @@ impl State {
             replay_user: None,
             replay_continuation_turn: false,
             retired_processes: Vec::new(),
+            moved_session: None,
             _clone_probe: Default::default(),
         })
     }

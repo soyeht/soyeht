@@ -89,6 +89,13 @@ pub trait Hooks: Send + Sync {
         false
     }
 
+    /// Where a harness the test names keeps the files of a session, in place of the declaration
+    /// the engine holds for the harnesses it knows (contract 26, section 6.2). `None` is the
+    /// shipped engine's.
+    fn session_layout(&self, _harness: &str) -> Option<crate::moves::native::Layout> {
+        None
+    }
+
     /// The seconds a committed move's lease runs before the person may release it by force
     /// (contract 26, section 8.3). A test shortens it so the forced release does not wait five
     /// minutes.
