@@ -119,4 +119,39 @@ struct MoveOpenMovesTests {
     try client.applyMoveSnapshot([:])
     #expect(client.openMoves.unfinished().isEmpty)
   }
+
+  @Test("the entry offers the banner of the focused pane and reopens the sheet on that move")
+  @MainActor func theEntry() throws {
+    let rig = try scriptedRig("{\"start\": {\"source\": \"prepared\", \"target\": \"arrived\"}}")
+    let client = EngineClient(socket: "/tmp/move-banner-entry.sock")
+    client.connected = true
+    client.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
+    client.moveRoute = {
+      MoveRoute(
+        source: MoveParty(
+          machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+        targets: [
+          MoveComputer(
+            engineId: "e2", name: "Linux box",
+            party: MoveParty(machine: rig.target, peer: linuxBox))
+        ])
+    }
+    try client.applyMoveSnapshot([
+      SnapshotSection.moves.rawValue: [try JsonValue.encoded(info("m1", .source, .prepared))]
+    ])
+    let banner = try #require(MoveSheetEntry.banner(for: "p", in: client, driving: nil))
+    #expect(banner.moveId == "m1")
+    #expect(MoveSheetEntry.banner(for: "p", in: client, driving: "m1") == nil)
+    #expect(MoveSheetEntry.banner(for: "other", in: client, driving: nil) == nil)
+    client.connected = false
+    #expect(MoveSheetEntry.banner(for: "p", in: client, driving: nil) == nil)
+    let model = try #require(MoveSheetEntry.reopening(banner, doing: .cancelMove, in: client))
+    #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
+    guard case .moving = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
+    client.moveRoute = { nil }
+    #expect(MoveSheetEntry.reopening(banner, doing: .finish, in: client) == nil)
+  }
 }

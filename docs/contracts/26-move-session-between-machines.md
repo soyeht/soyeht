@@ -991,6 +991,11 @@ and the client shows the pause that says so: a move the source holds only `prepa
 (or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
 the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
 
+A client that holds a move paused before the commit may be closed: the sheet hands the move over to
+the banner, which finds it again from the engines' states and reopens the sheet on that move's page
+with Finish and Cancel the move. A paused move the source committed (the session runs nowhere) stays
+on the sheet until the person answers.
+
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
 receive the source's `move.updated` event `prepared` (it connected after it, and the event cursor
 did not replay it) holds no manifest, and the carrier of the Windows and Linux app says so
