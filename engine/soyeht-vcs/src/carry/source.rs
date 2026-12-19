@@ -3,7 +3,7 @@
 
 use super::{
     Operation, Refusal, Result,
-    git::{Git, text_of},
+    git::{Git, origin_of, text_of},
     rules::Rules,
 };
 use std::{
@@ -73,11 +73,7 @@ impl Source {
         if !unmerged.stdout.is_empty() {
             return Err(Refusal::Conflicts.into());
         }
-        let origin = git.call(["remote", "get-url", "origin"]).run_any()?;
-        if !origin.status.success() {
-            return Err(Refusal::NoOrigin.into());
-        }
-        let origin = text_of(origin)?.trim().to_owned();
+        let origin = origin_of(&git)?;
         Ok(Self {
             git,
             subfolder,

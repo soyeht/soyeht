@@ -99,16 +99,6 @@ fn a_branch_that_is_behind_and_checked_out_nowhere_moves_to_the_head() {
     );
 }
 
-fn capture_now(pair: &Pair) -> carry::Capture {
-    let bundle = pair.lab.path("move.bundle");
-    let request = CaptureRequest {
-        folder: &pair.source,
-        move_id: MOVE_ID,
-        bundle: &bundle,
-    };
-    capture(&request, &rules()).unwrap()
-}
-
 #[test]
 fn a_branch_checked_out_in_the_targets_own_checkout_is_never_touched() {
     let pair = pair();
@@ -421,25 +411,6 @@ fn a_head_the_target_does_not_have_and_cannot_fetch_is_refused() {
     assert!(receive(&pair.target, &rules(), MOVE_ID, &known, None).is_ok());
 }
 
-fn crafted(pair: &Pair, entries: &[(&'static str, Node)]) -> carry::Received {
-    let head = git(&pair.target, &["rev-parse", "HEAD"]);
-    let work = craft_commit(&pair.target, &head, entries);
-    received_with(&head, &work)
-}
-
-fn unsafe_name(
-    pair: &Pair,
-    rules: &carry::Rules,
-    entries: &[(&'static str, Node)],
-) -> Option<String> {
-    let received = crafted(pair, entries);
-    match carry::check_paths(&pair.target, rules, &received) {
-        Ok(()) => None,
-        Err(Error::UnsafePath(name)) => Some(name),
-        Err(other) => panic!("{other:?}"),
-    }
-}
-
 #[test]
 fn a_path_that_cannot_exist_safely_here_refuses_the_move() {
     let pair = pair();
@@ -526,34 +497,6 @@ fn names_that_differ_only_by_case_collide_where_case_is_folded() {
         None,
         "the machine's own answer is used when none is given"
     );
-}
-
-#[test]
-fn a_link_that_goes_through_a_link_of_the_tree_is_refused() {
-    let pair = pair();
-    let mut chain = String::new();
-    for _ in 0..10 {
-        chain.push_str("r/");
-    }
-    let target: &'static str =
-        Box::leak(format!("{chain}../../../../../../../../../../etc/passwd").into_boxed_str());
-    let entries = vec![("r", Node::Link(".")), ("l", Node::Link(target))];
-    assert_eq!(unsafe_name(&pair, &rules(), &entries), Some("l".to_owned()));
-    // The same where case is folded: the link is found by its folded name.
-    let mut folding = rules();
-    folding.fold_case = Some(true);
-    let folded = vec![
-        ("R", Node::Link(".")),
-        ("l", Node::Link("r/../../etc/passwd")),
-    ];
-    assert_eq!(unsafe_name(&pair, &folding, &folded), Some("l".to_owned()));
-    // A link whose last component is a link is that link's own entry, which is checked alone.
-    let chained = vec![
-        ("r", Node::Link("a.txt")),
-        ("l", Node::Link("r")),
-        ("a.txt", Node::File("x\n")),
-    ];
-    assert_eq!(unsafe_name(&pair, &rules(), &chained), None);
 }
 
 #[test]

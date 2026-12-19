@@ -64,7 +64,7 @@ public final class AgentPromptDrafts {
     beforeSend()
     let sent = (
       prompt: expanding(text),
-      files: attachments(for: paneId, linkHostFiles: !client.pairedDevice).take()
+      files: attachments(for: paneId, linkHostFiles: client.sharesHostFiles).take()
     )
     Task {
       do {
@@ -99,7 +99,7 @@ public final class AgentPromptDrafts {
     let since = text(for: paneId)
     let blank = since.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     set(blank ? typed : typed + "\n\n" + since, for: paneId)
-    attachments(for: paneId, linkHostFiles: !client.pairedDevice).restore(files)
+    attachments(for: paneId, linkHostFiles: client.sharesHostFiles).restore(files)
   }
 
   func discard(_ paneId: String) {

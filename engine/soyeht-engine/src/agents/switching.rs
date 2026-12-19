@@ -135,6 +135,7 @@ impl Core {
         }
         let pane = params.pane_id.as_str();
         let mut state = self.agent_state(pane)?;
+        crate::moves::refuse_busy(&self.pane(pane)?.stored.pane)?;
         if self.agents.switch(pane).is_some()
             || state.harness_switch.is_some()
             || !state.retired_processes.is_empty()

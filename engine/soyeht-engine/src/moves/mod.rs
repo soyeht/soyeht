@@ -4,9 +4,22 @@
 //! and calls each side with the methods of the `move` family. Every step that reads a folder
 //! runs git off the Core lock (ADR 0079), through `soyeht_vcs::carry`, which takes every limit
 //! and name from the generated `soyeht_protocol` code.
+//!
+//! The pieces are free functions over the Core, not another `impl Core`:
+//! - `check`: `move.check`, the read-only question of the sheet;
+//! - `prepare`: `move.prepare`, the fence, the packing and the tick that carries them on;
+//! - `artifacts`: what is packed, split into parts and hashed, and read back by `move.part.get`;
+//! - `commit`: `move.commit`, `move.cancel` and the release that lifts the fence;
+//! - `status`: `move.status`, the `moves` section of the snapshot, and the events;
+//! - `guard`: the answers of a fenced pane (contract 26, section 8.1).
 
+mod artifacts;
 mod check;
+mod commit;
+mod guard;
+mod prepare;
 mod repo_key;
+mod status;
 
 use crate::{
     core::Core,
@@ -14,9 +27,16 @@ use crate::{
     errors::{self, Result},
 };
 use serde_json::Value;
-use soyeht_protocol::{limits, method, move_rules::SECRET_NAMES};
+use soyeht_protocol::{
+    ErrorData, ErrorKind, MoveRefusal, MoveSide, RpcError, error_code, limits, method,
+    move_rules::SECRET_NAMES,
+};
 use soyeht_vcs::carry::{Author, Limits, Rules};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
+
+pub(crate) use guard::{refuse_busy, refuse_busy_for, refuse_close, refuse_message};
+pub(crate) use prepare::{advance, lost};
+pub(crate) use status::snapshot;
 
 /// The longest one git command of a move may run.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
@@ -24,9 +44,68 @@ const GIT_DEADLINE: Duration = Duration::from_secs(60);
 const GIT_OUTPUT_BYTES: usize = 16 << 20;
 /// The longest a fetch from the target's own origin may take; the source never fetches.
 const FETCH_DEADLINE: Duration = Duration::from_secs(120);
+/// How long a request that reads a move's files may take before it answers.
+const READ_DEADLINE: Duration = Duration::from_secs(10);
+
+/// When each move last published its progress, so the clients hear at most one report every
+/// `x-clientPolicy.move.progressMs` (contract 26, section 9.3).
+#[derive(Default)]
+pub(crate) struct Progress {
+    last_ms: BTreeMap<String, i64>,
+}
+
+impl Progress {
+    /// Whether a report of `move_id` is due at `now_ms`, and if so, that it was made.
+    fn due(&mut self, move_id: &str, now_ms: i64) -> bool {
+        let wait = soyeht_protocol::client_policy::MOVE_PROGRESS_MS as i64;
+        match self.last_ms.get(move_id) {
+            Some(last) if now_ms - last < wait => false,
+            _ => {
+                self.last_ms.insert(move_id.to_owned(), now_ms);
+                true
+            }
+        }
+    }
+
+    fn forget(&mut self, move_id: &str) {
+        self.last_ms.remove(move_id);
+    }
+}
 
 pub(crate) fn handles(method: &str) -> bool {
-    method == method::MOVE_CHECK
+    matches!(
+        method,
+        method::MOVE_CHECK
+            | method::MOVE_PREPARE
+            | method::MOVE_PART_GET
+            | method::MOVE_COMMIT
+            | method::MOVE_CANCEL
+            | method::MOVE_STATUS
+    )
+}
+
+/// Routes a request of the `move` family.
+pub(crate) fn request(
+    core: &mut Core,
+    connection: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Outcome> {
+    match method {
+        method::MOVE_CHECK => check::check(core, params),
+        method::MOVE_PREPARE => prepare::prepare(core, connection, params),
+        method::MOVE_PART_GET => artifacts::part_get(core, params),
+        method::MOVE_COMMIT => commit::commit(core, connection, params),
+        method::MOVE_CANCEL => commit::cancel(core, connection, params),
+        method::MOVE_STATUS => status::status(core, params),
+        _ => Err(errors::invalid("Method unavailable")),
+    }
+}
+
+/// Asks again for the work a stop of the engine cut short (contract 26, section 8.2): a commit
+/// that was reading the folder is `prepared` again, which it was until the read ended.
+pub(crate) fn reconcile(core: &mut Core) {
+    errors::log_if_failed("engine.move_reconcile_failed", commit::reconcile(core));
 }
 
 /// The rules every git call of a move obeys: the generated limits and secret names, and the
@@ -44,13 +123,22 @@ pub(crate) fn rules() -> Rules {
         name: "Soyeht".into(),
         email: "move@soyeht.invalid".into(),
     };
-    Rules::new(limits, author, SECRET_NAMES)
+    // The module asks the file system whether names fold case, in the folder it works in.
+    Rules::new(limits, author, SECRET_NAMES, None)
 }
 
-/// Routes a request of the `move` family.
-pub(crate) fn request(core: &mut Core, method: &str, params: &Value) -> Result<Outcome> {
-    match method {
-        method::MOVE_CHECK => check::check(core, params),
-        _ => Err(errors::invalid("Method unavailable")),
-    }
+/// A refusal of a step of a move, which a client reads as `move_refused` with the reason and the
+/// side that refused. `message` is for a log; the client chooses its own words from the reason.
+pub(crate) fn refused(reason: MoveRefusal, message: &str) -> errors::Error {
+    errors::Error::RecordedRpc(RpcError {
+        code: error_code(&ErrorKind::MoveRefused),
+        message: message.into(),
+        data: ErrorData {
+            kind: ErrorKind::MoveRefused,
+            detail: None,
+            retry_after_sec: None,
+            move_reason: Some(reason),
+            side: Some(MoveSide::Source),
+        },
+    })
 }
