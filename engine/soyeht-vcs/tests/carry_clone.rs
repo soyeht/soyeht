@@ -47,6 +47,14 @@ fn the_project_is_cloned_with_its_files_its_origin_and_no_hook_from_any_template
 }
 
 #[test]
+fn only_the_protocols_the_caller_names_are_spoken() {
+    let pair = pair();
+    // The origin is a path, which git speaks as `file`: with only `https` allowed it is refused.
+    assert!(clone_of(&pair, "refused", "https:ssh").is_err());
+    assert!(!pair.lab.path("refused").exists());
+}
+
+#[test]
 fn a_clone_that_fails_leaves_no_folder_and_an_address_or_name_that_is_not_plain_never_starts() {
     let pair = pair();
     assert!(failing_clone(&pair, "gone").is_err());

@@ -175,9 +175,13 @@ fn place(origin: &str, staging: &Path, protocols: String, delay: Duration) -> Re
 
 /// A folder this engine made for a move that ended, and no one owns now.
 fn remove_folder(folder: &Path) {
-    // ignored: a folder that stays is a clone no move owns, under a name only this move had; the
-    // failure that led here is what the move reports, and a folder already gone is the usual case
-    std::fs::remove_dir_all(folder).unwrap_or_default();
+    match std::fs::remove_dir_all(folder) {
+        Ok(()) => {}
+        // The usual case: the folder was never made, or is already gone.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        // A folder that stays is a clone no move owns, under a name only this move had.
+        Err(error) => soyeht_platform::log::failure("engine.move_clone_remove_failed", &error),
+    }
 }
 
 fn remove(core: &mut Core, folder: PathBuf) -> Result<()> {
@@ -226,7 +230,14 @@ fn adopt(core: &mut Core, row: &mut MoveRow, staged: &Path) -> Result<PathBuf> {
     let root = project_folder::projects_root(&core.directory).map_err(|error| failed(&error))?;
     let folder = project_folder::name_into(&root, &name_of(&origin), staged)
         .map_err(|error| failed(&error))?;
-    let path = folder.to_string_lossy().into_owned();
+    // The path the engine knows the folder by, as `project.folder.create` gives it.
+    let path = match project_folder::canonical_text(&folder) {
+        Ok(path) => path,
+        Err(error) => {
+            give_back(&folder, staged);
+            return Err(failed(&error));
+        }
+    };
     let workspace = Workspace {
         workspace_id: Uuid::new_v4().to_string(),
         name: name_of(&origin),
@@ -237,19 +248,33 @@ fn adopt(core: &mut Core, row: &mut MoveRow, staged: &Path) -> Result<PathBuf> {
     saved.workspace_id = Some(workspace.workspace_id.clone());
     saved.repository = Some(path.clone());
     saved.updated_unix = core.now_unix();
-    let made = adopted(core, &workspace, &saved);
-    if let Err(error) = made {
-        if let Err(back) = soyeht_platform::fs::rename_no_replace(&folder, staged) {
-            soyeht_platform::log::failure("engine.move_clone_return_failed", &back);
+    // Only a change that was not kept gives the folder back: once it is, the folder is the
+    // project's, and a failure to tell the clients of it is the request's failure alone.
+    let mutation = match adopted(core, &workspace, &saved) {
+        Ok(mutation) => mutation,
+        Err(error) => {
+            give_back(&folder, staged);
+            return Err(error);
         }
-        return Err(error);
-    }
+    };
     *row = saved;
+    core.publish(&mutation.events)?;
     Ok(folder)
 }
 
+/// The folder goes back to the name the move's row has.
+fn give_back(folder: &Path, staged: &Path) {
+    if let Err(back) = soyeht_platform::fs::rename_no_replace(folder, staged) {
+        soyeht_platform::log::failure("engine.move_clone_return_failed", &back);
+    }
+}
+
 /// The change that makes the project: its trust, the workspace and the row that names it.
-fn adopted(core: &mut Core, workspace: &Workspace, row: &MoveRow) -> Result<()> {
+fn adopted(
+    core: &mut Core,
+    workspace: &Workspace,
+    row: &MoveRow,
+) -> Result<soyeht_store::database::Mutation> {
     let trusted = model::pending(&ProjectTrustChangedDraft {
         workspace_ids: vec![workspace.workspace_id.clone()],
         trust: ProjectTrust::Trusted,
@@ -269,7 +294,7 @@ fn adopted(core: &mut Core, workspace: &Workspace, row: &MoveRow) -> Result<()> 
         },
     )
     .map_err(errors::storage)?;
-    core.publish(&mutation.events)
+    Ok(mutation)
 }
 
 /// The refusal that a clone needs the person's `trustWorktree`.
