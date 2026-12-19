@@ -40,7 +40,9 @@ public enum MoveSheetEntry {
   @MainActor
   public static func banner(for paneId: String?, in client: EngineClient) -> MoveBanner? {
     guard let paneId, client.connected else { return nil }
-    return client.openMoves.banner(of: paneId, reaching: engineIds(in: client))
+    return client.openMoves.banner(
+      of: paneId, reaching: engineIds(in: client),
+      here: client.moveRoute?()?.source.peer.name ?? "")
   }
 
   @MainActor

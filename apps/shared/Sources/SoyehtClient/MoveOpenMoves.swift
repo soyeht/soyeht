@@ -96,27 +96,36 @@ public struct MoveOpenMoves: Sendable {
   }
 
   /// The moves that wait for the person. The banner is not drawn while this window's own sheet is
-  /// open, so a move the sheet runs is never shown as unfinished.
-  public func unfinished() -> [UnfinishedMove] {
+  /// open, so a move the sheet runs is never shown as unfinished. A move to `here`, this computer,
+  /// is the target's side: its peer is the computer the session comes from, so the text names this
+  /// one, the computer the move is to.
+  public func unfinished(here: String = "") -> [UnfinishedMove] {
     open.filter { Self.waits($0) }.map {
       UnfinishedMove(
         moveId: $0.moveId, paneId: $0.paneId, side: $0.side, state: $0.state, peer: $0.peer,
-        text: MoveWords.unfinished(machine: $0.peer?.name ?? ""))
+        text: MoveWords.unfinished(machine: $0.side == .target ? here : $0.peer?.name ?? ""))
     }
   }
 
   /// The banner of `paneId`: its unfinished move, preferring one this window can finish (the other
   /// end is among `engineIds`). Any other is told without buttons, as the desktop client tells it.
-  public func banner(of paneId: String, reaching engineIds: [String]) -> MoveBanner? {
-    let here = unfinished().filter { $0.paneId == paneId }
+  public func banner(of paneId: String, reaching engineIds: [String], here: String = "")
+    -> MoveBanner?
+  {
+    let moves = unfinished(here: here).filter { $0.paneId == paneId }
     guard
-      let move = here.first(where: { $0.otherEnd(among: engineIds) != nil }) ?? here.first
+      let move = moves.first(where: { $0.otherEnd(among: engineIds) != nil }) ?? moves.first
     else { return nil }
     return MoveBanner(move: move, canFinish: move.otherEnd(among: engineIds) != nil)
   }
 
-  /// Whether the banner of `paneId` offers `moveId` to be finished.
+  /// Whether the banner offers `moveId` to be finished later, which is what lets a paused sheet be
+  /// closed. A source that is `committing` is not: it resolves on its own to `committed`, which no
+  /// banner shows, so closing then would leave the session running nowhere with no way back.
   public func finishable(_ moveId: String, reaching engineIds: [String]) -> Bool {
-    unfinished().contains { $0.moveId == moveId && $0.otherEnd(among: engineIds) != nil }
+    unfinished().contains {
+      $0.moveId == moveId && $0.otherEnd(among: engineIds) != nil
+        && ($0.state == .preparing || $0.state == .prepared)
+    }
   }
 }
