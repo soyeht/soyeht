@@ -104,7 +104,7 @@ public struct PowerHelperRegistration: Sendable {
   extension PowerHelperRegistration {
     /// The registration of the helper of this build's profile, which the Mac app gives its
     /// replica: it is the only registration that touches the system.
-    public static func system(profile: ProfileValues = ActiveProfile.values)
+    public static func forTheApp(profile: ProfileValues = ActiveProfile.values)
       -> PowerHelperRegistration
     {
       PowerHelperRegistration(service: SystemPowerHelperService(label: profile.powerdLaunchdLabel))

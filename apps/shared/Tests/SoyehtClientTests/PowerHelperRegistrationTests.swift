@@ -1,11 +1,11 @@
 import Foundation
 import Testing
 
+@testable import SoyehtClient
+
 #if os(macOS)
   import ServiceManagement
 #endif
-
-@testable import SoyehtClient
 
 @Suite struct PowerHelperRegistrationTests {
   @Test func aHelperThatIsNotRegisteredIsRegisteredAndWaitsForApproval() {
