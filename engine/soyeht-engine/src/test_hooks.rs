@@ -21,6 +21,7 @@ use crate::{
 };
 mod avatar_packages;
 mod peers;
+mod session_layout;
 pub use peers::{
     FIXTURE_COMPUTER_NODE, FIXTURE_NODE_KEY, FIXTURE_PHONE_ADDRESS, FIXTURE_PHONE_NODE,
     FIXTURE_TAILNET, FixturePeers, fixture_identity, fixture_node_name,
@@ -288,6 +289,10 @@ impl Hooks for FileHooks {
         // A marker that cannot be written leaves the test waiting for it, which it reports.
         std::fs::write(self.marker(MOVE_FILES_REACHED), "").unwrap_or_default();
         std::time::Duration::from_millis(millis)
+    }
+
+    fn session_layout(&self, harness: &str) -> Option<crate::Layout> {
+        session_layout::of(&self.directory, harness)
     }
 
     fn fail_move_arrival(&self) -> bool {

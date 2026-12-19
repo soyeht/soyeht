@@ -177,8 +177,7 @@ pub fn read_regular_range_under(
 }
 
 /// Whether another name leads to the file that `file` is open on (a hard link, which a path
-/// check does not see). On Windows it is always `false`: the system's calls for it are not in the
-/// standard library.
+/// check does not see).
 pub fn has_other_links(file: &File) -> io::Result<bool> {
     system::has_other_links(file)
 }

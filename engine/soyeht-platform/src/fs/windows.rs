@@ -17,8 +17,9 @@ use windows_sys::Win32::{
         SetFileSecurityW,
     },
     Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, MoveFileExW, READ_CONTROL,
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ, GetFileInformationByHandle, LOCKFILE_EXCLUSIVE_LOCK,
+        LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, MoveFileExW, READ_CONTROL,
     },
     System::{
         IO::{DeviceIoControl, OVERLAPPED},
@@ -127,10 +128,18 @@ pub(super) fn readable(canonical: std::path::PathBuf) -> std::path::PathBuf {
     }
 }
 
-/// The standard library has no stable way to count the names of a file on Windows, so a hard link
-/// there is not seen: a caller that needs the guarantee has another check of its own.
-pub(super) fn has_other_links(_file: &File) -> io::Result<bool> {
-    Ok(false)
+/// Whether another name leads to the file `file` is open on, by the count of names the file system
+/// keeps for it.
+pub(super) fn has_other_links(file: &File) -> io::Result<bool> {
+    // SAFETY: an all-zero value is a valid `BY_HANDLE_FILE_INFORMATION`, and the call only writes it.
+    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open for as long as `file` is borrowed.
+    let found =
+        unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) };
+    if found == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(information.nNumberOfLinks > 1)
 }
 
 pub(super) fn symlink(target: &Path, link: &Path) -> io::Result<()> {

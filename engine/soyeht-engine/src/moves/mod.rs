@@ -126,6 +126,7 @@ pub(crate) fn handles(method: &str) -> bool {
 /// the moves nobody carries on.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     prepare::advance(core)?;
+    native::settle::settle(core)?;
     stage::expire(core)
 }
 

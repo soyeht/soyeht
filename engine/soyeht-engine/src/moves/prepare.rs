@@ -332,10 +332,9 @@ fn pack(job: Job) -> Result<Packed> {
         match native::pack(layout, session, &folder.join(artifacts::NATIVE_FILE)) {
             Ok(()) => described.push(artifacts::describe(&folder, MoveArtifactKind::Native)?),
             // The move goes on from the package, and the log says why, by kind.
-            Err(left) => soyeht_platform::log::event(
-                "engine.move_native_left_out",
-                &[("kind", left.kind())],
-            ),
+            Err(left) => {
+                soyeht_platform::log::event("engine.move_native_left_out", &[("kind", left.kind())])
+            }
         }
     }
     let total: u64 = described.iter().fold(0u64, |sum, artifact| {

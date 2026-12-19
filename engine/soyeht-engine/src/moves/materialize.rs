@@ -34,7 +34,7 @@ use soyeht_store::moves::{self, MoveRow};
 use soyeht_vcs::carry::{self, BranchPlan};
 use std::{
     fs::File,
-    io::{self, Read as _},
+    io,
     path::{Path, PathBuf},
     sync::Arc,
 };

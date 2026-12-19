@@ -46,7 +46,6 @@ fn file_name(kind: &MoveArtifactKind) -> Option<&'static str> {
         MoveArtifactKind::Git => Some(GIT_FILE),
         MoveArtifactKind::Transcript => Some(TRANSCRIPT_FILE),
         MoveArtifactKind::Native => Some(NATIVE_FILE),
-        _ => None,
     }
 }
 

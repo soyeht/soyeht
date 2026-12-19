@@ -173,11 +173,14 @@ pub(crate) fn likely(layout: &Layout, session: &str) -> bool {
 /// What the artifact says, read against the target's declaration.
 struct Parsed<'a> {
     session: String,
-    files: Vec<(&'a str, &'a [u8])>,
+    files: Vec<(String, &'a [u8])>,
 }
 
 fn line<'a>(whole: &mut &'a [u8], limit: usize) -> Option<&'a [u8]> {
-    let end = whole.iter().take(limit + 1).position(|byte| *byte == b'\n')?;
+    let end = whole
+        .iter()
+        .take(limit + 1)
+        .position(|byte| *byte == b'\n')?;
     let (found, rest) = whole.split_at(end);
     *whole = &rest[1..];
     Some(found)
@@ -202,7 +205,10 @@ fn parse<'a>(layout: &Layout, whole: &'a [u8]) -> Result<Parsed<'a>, Refused> {
             None => return Err(Refused::Malformed),
             Some(_) => {}
         }
-        if files.iter().any(|(held, _): &(&str, &[u8])| *held == entry.name) {
+        if files
+            .iter()
+            .any(|(held, _): &(String, &[u8])| *held == entry.name)
+        {
             return Err(Refused::Malformed);
         }
         let size = usize::try_from(entry.bytes).map_err(|_| Refused::Malformed)?;
@@ -211,12 +217,12 @@ fn parse<'a>(layout: &Layout, whole: &'a [u8]) -> Result<Parsed<'a>, Refused> {
         }
         let (bytes, after) = rest.split_at(size);
         rest = after;
-        files.push((entry.name.as_str(), bytes));
+        files.push((entry.name.clone(), bytes));
     }
     let lacks = layout
         .files
         .iter()
-        .any(|file| file.required && !files.iter().any(|(held, _)| *held == file.name));
+        .any(|file| file.required && !files.iter().any(|(held, _)| held == file.name));
     if !rest.is_empty() || lacks {
         return Err(Refused::Malformed);
     }
@@ -265,10 +271,15 @@ pub(crate) fn place(
     }
 }
 
-fn write_files(layout: &Layout, parsed: &Parsed<'_>, staging: &Path, cwd: &str) -> Result<(), Refused> {
+fn write_files(
+    layout: &Layout,
+    parsed: &Parsed<'_>,
+    staging: &Path,
+    cwd: &str,
+) -> Result<(), Refused> {
     for (name, bytes) in &parsed.files {
         let fixed = match layout.rewrite {
-            Some(rewrite) => rewrite(name, bytes, cwd).ok_or(Refused::Rewrite)?,
+            Some(rewrite) => rewrite(name.as_str(), bytes, cwd).ok_or(Refused::Rewrite)?,
             None => bytes.to_vec(),
         };
         publish_new(&staging.join(name), &fixed, WriteMode::OwnerOnly)

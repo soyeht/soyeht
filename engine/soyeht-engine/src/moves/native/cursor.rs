@@ -48,7 +48,8 @@ fn rewrite(name: &str, bytes: &[u8], cwd: &str) -> Option<Vec<u8>> {
     if name != "meta.json" {
         return Some(bytes.to_vec());
     }
-    let mut meta: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+    let mut meta: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(bytes).ok()?;
     meta.insert("cwd".into(), cwd.into());
     serde_json::to_vec(&meta).ok()
 }
@@ -75,8 +76,14 @@ mod tests {
         let fixed = rewrite("meta.json", meta, "/new/place").unwrap();
         let fixed: serde_json::Value = serde_json::from_slice(&fixed).unwrap();
         assert_eq!(fixed["cwd"], "/new/place");
-        assert_eq!((&fixed["title"], &fixed["schemaVersion"]), (&"T".into(), &1.into()));
-        assert_eq!(rewrite("store.db", b"\x00sqlite", "/x").unwrap(), b"\x00sqlite");
+        assert_eq!(
+            (&fixed["title"], &fixed["schemaVersion"]),
+            (&"T".into(), &1.into())
+        );
+        assert_eq!(
+            rewrite("store.db", b"\x00sqlite", "/x").unwrap(),
+            b"\x00sqlite"
+        );
         assert!(rewrite("meta.json", b"not json", "/x").is_none());
     }
 }

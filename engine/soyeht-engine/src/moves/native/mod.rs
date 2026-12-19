@@ -9,11 +9,14 @@
 //! already has: each makes the move `package`, never a refusal.
 
 mod archive;
+pub(super) mod arrival;
 mod cursor;
 mod layout;
+pub(super) mod settle;
 
-pub(crate) use archive::{Left, Refused, likely, pack, place, remove};
-pub(crate) use layout::{Layout, SessionFile, is_session_id, same_version};
+pub(crate) use archive::{likely, pack, place, remove};
+pub(crate) use layout::is_session_id;
+pub use layout::{Layout, SessionFile, same_version};
 
 use crate::hooks::Hooks;
 

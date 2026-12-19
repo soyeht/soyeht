@@ -92,7 +92,7 @@ pub trait Hooks: Send + Sync {
     /// Where a harness the test names keeps the files of a session, in place of the declaration
     /// the engine holds for the harnesses it knows (contract 26, section 6.2). `None` is the
     /// shipped engine's.
-    fn session_layout(&self, _harness: &str) -> Option<crate::moves::native::Layout> {
+    fn session_layout(&self, _harness: &str) -> Option<crate::Layout> {
         None
     }
 

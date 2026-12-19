@@ -139,7 +139,8 @@ fn read(
 ) -> carry::Result<Read> {
     let inspection = carry::inspect(folder, &super::rules())?;
     Ok(Read {
-        native_likely: native.is_some_and(|(layout, session)| super::native::likely(layout, session)),
+        native_likely: native
+            .is_some_and(|(layout, session)| super::native::likely(layout, session)),
         repo_key: repo_key::of(&inspection.origin),
         origin: repo_key::without_credentials(&inspection.origin),
         inspection,
