@@ -34,7 +34,7 @@ use soyeht_protocol::{
 use soyeht_vcs::carry::{Author, Limits, Rules};
 use std::{collections::BTreeMap, time::Duration};
 
-pub(crate) use guard::{refuse_busy, refuse_close, refuse_message};
+pub(crate) use guard::{refuse_busy, refuse_busy_for, refuse_close, refuse_message};
 pub(crate) use prepare::{advance, lost};
 pub(crate) use status::snapshot;
 
