@@ -599,15 +599,7 @@
         "activePromptId": "p-aria",
         "role": "worker"
       },
-      "title": "ACP adapter: session, prompt, permissions",
-      "move": {
-        "moveId": "mv-arrival",
-        "state": "started",
-        "peer": {
-          "engineId": "e-server",
-          "name": "Server"
-        }
-      }
+      "title": "ACP adapter: session, prompt, permissions"
     },
     {
       "paneId": "t1",

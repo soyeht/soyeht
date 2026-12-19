@@ -33,7 +33,14 @@ pub(super) fn move_sheet(
     let ui = wb.moving.as_ref().filter(|ui| ui.shown)?;
     let (width, height) = super::trust_prompt::sheet_extent((wb.window.width, wb.window.height));
     let card = &ui.sheet;
-    let close = close_button("move-close", palette).on_click(pressed(Act::Close, cx));
+    let close = close_button("move-close", palette);
+    // The X is dimmed and does nothing while the sheet refuses it: a pause the person could not
+    // find again stays open.
+    let close = if crate::move_ui::refuses(wb, Act::Close) {
+        close.opacity(pane_interior::DISABLED_OPACITY)
+    } else {
+        close.on_click(pressed(Act::Close, cx))
+    };
     let subtitle = match &card.stage {
         Stage::Choosing => SharedString::from(ui.pane_name.clone()),
         _ => SharedString::from(card.candidate().map(|c| c.name.clone()).unwrap_or_default()),

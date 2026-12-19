@@ -29,7 +29,13 @@ fn with_held(
 
 /// What a press on the sheet does to the window.
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
-    let finds_again = window.moving.as_ref().is_some_and(|held| {
+    let finds_again = finds_again(window);
+    with_held(window, cx, |held| held.press(act, finds_again));
+}
+
+/// Whether the person can find the window's move again once its sheet is closed.
+fn finds_again(window: &Workbench) -> bool {
+    window.moving.as_ref().is_some_and(|held| {
         held.move_id().is_some_and(|id| {
             soyeht_client::r#move::finds_again(
                 &window.state,
@@ -38,8 +44,15 @@ pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>)
                 id,
             )
         })
-    });
-    with_held(window, cx, |held| held.press(act, finds_again));
+    })
+}
+
+/// Whether the sheet refuses `act` now, for its X to be drawn dimmed as the press ignores it.
+pub(crate) fn refuses(window: &Workbench, act: Act) -> bool {
+    window
+        .moving
+        .as_ref()
+        .is_some_and(|held| held.refuses(act, finds_again(window)))
 }
 
 /// The row "Move to..." of the pane's menu: whether it works, and why not.

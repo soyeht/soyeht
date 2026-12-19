@@ -268,18 +268,24 @@ impl Held {
         self.sheet.pane_id == pane_id
     }
 
+    /// Whether the sheet refuses `act` now: a paused sheet is not closed or cancelled unless
+    /// `finds_again`, because closing it would lose a move the person could not find again. The
+    /// view dims the X by this and the press obeys it: one rule.
+    pub fn refuses(&self, act: Act, finds_again: bool) -> bool {
+        matches!(act, Act::Close | Act::Cancel)
+            && matches!(self.sheet.stage, Stage::Ended(Ended::Paused { .. }))
+            && !finds_again
+    }
+
     /// What a press on the sheet does to it. `true` when the move is over with, and the window
     /// forgets it. `finds_again` says whether the banner would offer this move to be finished
     /// ([`finds_again`]): a sheet paused on a move the person could not find again is not closed,
     /// because the session would run nowhere with no way back (section 10.5).
     pub fn press(&mut self, act: Act, finds_again: bool) -> bool {
-        let sheet = &mut self.sheet;
-        if matches!(act, Act::Close | Act::Cancel)
-            && matches!(sheet.stage, Stage::Ended(Ended::Paused { .. }))
-            && !finds_again
-        {
+        if self.refuses(act, finds_again) {
             return false;
         }
+        let sheet = &mut self.sheet;
         match act {
             Act::Reopen => self.shown = true,
             // Before "Move" the sheet ends; after, the move goes on behind the chip.

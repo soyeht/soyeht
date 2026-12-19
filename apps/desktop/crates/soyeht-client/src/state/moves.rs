@@ -53,10 +53,32 @@ impl From<MoveInfo> for Open {
     }
 }
 
+/// How many moves' notes a window keeps: the oldest is let go of past it, as the Mac's
+/// `MoveOpenMoves.heldNotes` does.
+const HELD_NOTES: usize = 32;
+
+impl Moves {
+    fn note(&self, move_id: &str) -> Option<&Note> {
+        self.notes
+            .iter()
+            .find_map(|(id, note)| (id == move_id).then_some(note))
+    }
+
+    /// The note of `move_id`, taken out to be written again as the newest.
+    fn take_note(&mut self, move_id: &str) -> Note {
+        self.notes
+            .iter()
+            .position(|(id, _)| id == move_id)
+            .map(|index| self.notes.remove(index).1)
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Moves {
     open: Vec<Open>,
-    notes: HashMap<String, Note>,
+    /// The newest note of each move this window saw change, oldest first, up to [`HELD_NOTES`].
+    notes: Vec<(String, Note)>,
     progress: HashMap<String, MoveProgressEvent>,
 }
 
@@ -120,14 +142,14 @@ impl State {
     pub(super) fn move_updated(&mut self, params: Value) -> serde_json::Result<()> {
         let event: MoveUpdatedEvent = serde_json::from_value(params)?;
         let held = &mut self.moves;
-        let before = held.notes.remove(&event.move_id).unwrap_or_default();
+        let before = held.take_note(&event.move_id);
         let arrival = match (&event.side, &event.state, &event.pane_id, &event.peer) {
             (MoveSide::Target, MoveState::Started, Some(pane), Some(peer)) => {
                 Some((pane.clone(), peer.clone()))
             }
             _ => before.arrival,
         };
-        held.notes.insert(
+        held.notes.push((
             event.move_id.clone(),
             Note {
                 at: Some(event.at.clone()),
@@ -135,7 +157,10 @@ impl State {
                 warnings: event.warnings.clone().unwrap_or(before.warnings),
                 arrival,
             },
-        );
+        ));
+        if held.notes.len() > HELD_NOTES {
+            held.notes.remove(0);
+        }
         held.open.retain(|info| info.move_id != event.move_id);
         if event.state != MoveState::Preparing {
             held.progress.remove(&event.move_id);
@@ -250,7 +275,7 @@ impl State {
 
     /// How long ago the engine last wrote this move, when this window saw it.
     fn when(&self, move_id: &str) -> Option<String> {
-        let at = self.moves.notes.get(move_id)?.at.as_deref()?;
+        let at = self.moves.note(move_id)?.at.as_deref()?;
         Some(words::ago(
             timestamp::seconds_since_epoch(at)?,
             timestamp::now(),
