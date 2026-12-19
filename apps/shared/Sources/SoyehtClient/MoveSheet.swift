@@ -255,6 +255,24 @@ public struct MoveSheet: Sendable {
     stage = .choosing
   }
 
+  /// "Try again" on a computer that did not answer: it is asked again, and the others keep what
+  /// they said.
+  public mutating func checkAgain() {
+    for index in candidates.indices {
+      if case .failed = candidates[index].readiness { candidates[index].readiness = .checking }
+    }
+  }
+
+  /// Whether the sheet may be closed now. A move that runs, or that stopped half way and waits for
+  /// the person's answer, is held by this sheet's model: closing would lose it (contract 26,
+  /// section 10.5), so the sheet closes after "Cancel" or after the answer.
+  public var canDismiss: Bool {
+    switch stage {
+    case .moving, .ended(.paused): false
+    default: true
+    }
+  }
+
   /// "Stop the turn and move" on the page of a refusal because the turn runs: the sheet is the first
   /// page again with the switch on, and the choice it makes is what "Move" would run.
   public mutating func stopAndMove() -> (index: Int, choice: MoveChoice)? {

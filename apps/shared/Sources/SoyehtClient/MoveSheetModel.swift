@@ -102,6 +102,8 @@ public final class MoveSheetModel {
       for await update in stream {
         guard let self else { return }
         self.sheet.apply(update)
+        // A push made the bundle smaller: the first page asks every computer again.
+        if case .pushed(.success) = update, self.sheet.isChoosing { self.check() }
       }
     }
   }
@@ -111,15 +113,23 @@ public final class MoveSheetModel {
     updates.finish()
   }
 
-  /// Asks every computer whether the pane can move to it (step 1 of section 10.1).
+  /// Asks the computers that are not known yet whether the pane can move to them (step 1 of
+  /// section 10.1).
   public func check() {
     let paneId = sheet.paneId
     for (index, carrier) in carriers.enumerated() {
+      guard case .checking = sheet.candidates[index].readiness else { continue }
       let updates = updates
       Task.detached {
         updates.yield(.checked(index: index, await carrier.check(paneId: paneId)))
       }
     }
+  }
+
+  /// "Try again" on a computer that did not answer.
+  public func checkAgain() {
+    sheet.checkAgain()
+    check()
   }
 
   public func choose(_ index: Int) { sheet.choose(index) }

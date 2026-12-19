@@ -81,3 +81,12 @@ public final class EngineMoveMachine: MoveMachine {
     }
   }
 }
+
+extension RequestMethod {
+  /// The requests of the `move` family: an engine's refusal of one keeps the reason it gave.
+  static let moveFamily: Set<RequestMethod> = [
+    .moveCheck, .moveTargetCheck, .movePrepare, .movePartGet, .moveReceive, .movePartPut,
+    .moveMaterialize, .moveCommit, .moveStart, .moveCancel, .movePush, .moveWorktreeClean,
+    .moveStatus,
+  ]
+}

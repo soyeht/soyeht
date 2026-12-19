@@ -20,6 +20,7 @@ struct MoveSheetView: View {
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.moveSession)
     .onExitCommand(perform: close)
+    .interactiveDismissDisabled(!sheet.canDismiss)
     .task { model.check() }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("move-sheet")
@@ -36,6 +37,7 @@ struct MoveSheetView: View {
       Spacer()
       Button(action: close) { Image(systemName: "xmark") }
         .buttonStyle(.plain)
+        .disabled(!sheet.canDismiss)
         .foregroundStyle(MacTheme.secondary)
         .help("Close")
         .accessibilityLabel("Close")
@@ -79,7 +81,7 @@ struct MoveSheetView: View {
     footer
   }
 
-  private func computerRow(_ index: Int, _ candidate: MoveCandidate) -> some View {
+  private func computerRow(_ index: Int, _ candidate: MoveCandidate) -> AnyView {
     let ready: Bool
     let lines: [String]
     switch candidate.readiness {
@@ -91,10 +93,19 @@ struct MoveSheetView: View {
         false, [MoveWords.fill(ClientPolicy.moveCheckFailed, [("machine", candidate.name)])]
       )
     }
-    return choiceRow(
+    let row = choiceRow(
       title: candidate.name, lines: lines, chosen: sheet.chosen == index, enabled: ready,
       id: "move-computer-\(index)"
     ) { model.choose(index) }
+    guard case .failed = candidate.readiness else { return AnyView(row) }
+    // A computer that did not answer can be asked again.
+    return AnyView(
+      HStack(spacing: MacTheme.Space.x8) {
+        row
+        button(
+          ClientPolicy.moveTryAgain, id: "move-check-again-\(index)", primary: false,
+          action: model.checkAgain)
+      })
   }
 
   @ViewBuilder private func projects(on machine: String) -> some View {
@@ -178,7 +189,7 @@ struct MoveSheetView: View {
       if sheet.canPush {
         button(ClientPolicy.movePushIt, id: "move-push", primary: false, action: model.push)
       }
-      button("Cancel", id: "move-cancel", primary: false, action: close)
+      button(ClientPolicy.cancel, id: "move-cancel", primary: false, action: close)
       button(ClientPolicy.moveButton, id: "move-go", primary: true, action: model.move)
         .disabled(!sheet.canMove)
     }
@@ -193,7 +204,7 @@ struct MoveSheetView: View {
       if cancellable {
         HStack {
           Spacer()
-          button("Cancel", id: "move-cancel", primary: false, action: model.cancel)
+          button(ClientPolicy.cancel, id: "move-cancel", primary: false, action: model.cancel)
         }
       }
     }
@@ -274,8 +285,9 @@ struct MoveSheetView: View {
   }
 
   private func close() {
-    // A move that runs goes on without the sheet: only the person's Cancel stops it.
-    onClose()
+    // A move that runs, or that waits for the person's answer, is held by this sheet: it closes
+    // after "Cancel" or after the answer, and never while it would lose the move.
+    if sheet.canDismiss { onClose() }
   }
 
   // MARK: Parts

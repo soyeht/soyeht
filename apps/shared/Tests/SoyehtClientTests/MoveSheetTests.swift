@@ -285,4 +285,37 @@ struct MoveSheetTests {
     #expect(!offered(mode: .terminal))
     #expect(!offered(computers: 0))
   }
+
+  @Test("a move that runs or waits for an answer is not closed with the sheet")
+  func dismissing() {
+    var sheet = newSheet()
+    #expect(sheet.canDismiss)
+    ready(&sheet, 0, checked())
+    sheet.begin()
+    #expect(!sheet.canDismiss)
+    sheet.apply(.ended(index: 0, .paused(.nowhere)))
+    #expect(!sheet.canDismiss, "the pause holds the move id the person's answer names")
+    sheet.apply(.ended(index: 0, .stopped(cause: .cancelled, tryAgain: true)))
+    #expect(sheet.canDismiss)
+  }
+
+  @Test("a computer that did not answer is the only one asked again")
+  func checkAgain() {
+    var sheet = newSheet()
+    sheet.apply(.checked(index: 0, .stopped(.stopped(cause: .failed("x"), tryAgain: true))))
+    ready(&sheet, 1, checked())
+    sheet.checkAgain()
+    guard case .checking = sheet.candidates[0].readiness,
+      case .ready = sheet.candidates[1].readiness
+    else {
+      Issue.record("\(sheet.candidates.map(\.readiness))")
+      return
+    }
+  }
+
+  @Test("every request of the move family is known to the client as one")
+  func family() {
+    let named = Set(RequestMethod.allCases.filter { $0.rawValue.hasPrefix("move.") })
+    #expect(RequestMethod.moveFamily == named)
+  }
 }

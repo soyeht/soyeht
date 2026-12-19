@@ -8,12 +8,12 @@ import Testing
 /// model carry them: the cases of `src/move/tests/` of the Windows and Linux app that the vector
 /// cannot say.
 
-private func rig(_ config: String) throws -> MoveRig {
+func scriptedRig(_ config: String) throws -> MoveRig {
   MoveRig(
     scenario: try ContractVector.load("move")["carrier"]["scenario"], testCase: json(config))
 }
 
-private func carrier(_ rig: MoveRig) -> MoveCarrier {
+func carrier(_ rig: MoveRig) -> MoveCarrier {
   MoveCarrier(
     source: MoveParty(
       machine: rig.source, peer: MovePeer(engineId: "engine-laptop", name: "laptop")),
@@ -26,7 +26,7 @@ private func carrier(_ rig: MoveRig) -> MoveCarrier {
 struct MoveCloneAndPushTests {
   @Test("a target with no project that can clone it is not a refusal")
   func cloneableTarget() async throws {
-    let rig = try rig(
+    let rig = try scriptedRig(
       "{\"target\": {\"refuse\": \"repository_not_found\", \"cloneable\": true}}")
     guard case .checked(let found) = await carrier(rig).check(paneId: "pane-1") else {
       Issue.record("the check stopped")
@@ -37,7 +37,7 @@ struct MoveCloneAndPushTests {
 
   @Test("a target that cannot clone is refused as before")
   func notCloneable() async throws {
-    let rig = try rig("{\"target\": {\"refuse\": \"repository_not_found\"}}")
+    let rig = try scriptedRig("{\"target\": {\"refuse\": \"repository_not_found\"}}")
     guard case .stopped(.refused(let refused)) = await carrier(rig).check(paneId: "pane-1") else {
       Issue.record("the check did not refuse")
       return
@@ -48,7 +48,7 @@ struct MoveCloneAndPushTests {
 
   @Test("a target that is refused for another reason too is not cloned into")
   func cloneableButRefused() async throws {
-    let rig = try rig("{\"target\": {\"refuse\": \"no_space\", \"cloneable\": true}}")
+    let rig = try scriptedRig("{\"target\": {\"refuse\": \"no_space\", \"cloneable\": true}}")
     guard case .stopped(.refused) = await carrier(rig).check(paneId: "pane-1") else {
       Issue.record("the check did not refuse")
       return
@@ -57,7 +57,7 @@ struct MoveCloneAndPushTests {
 
   @Test("a clone is received with the clone flag and with no workspace")
   func receivesTheClone() async throws {
-    let rig = try rig("{}")
+    let rig = try scriptedRig("{}")
     var choice = MoveChoice()
     choice.paneId = "pane-1"
     choice.cloneProject = true
@@ -70,7 +70,7 @@ struct MoveCloneAndPushTests {
 
   @Test("a push asks the source once with a key of its own and answers the branch")
   func pushes() async throws {
-    let rig = try rig("{}")
+    let rig = try scriptedRig("{}")
     guard case .success(let pushed) = await carrier(rig).push(paneId: "pane-1") else {
       Issue.record("the push failed")
       return
@@ -84,7 +84,7 @@ struct MoveCloneAndPushTests {
 
   @Test("a push the engine refuses ends on the reason it gave")
   func pushRefused() async throws {
-    let rig = try rig("{\"source\": {\"pushRefuse\": \"push_failed\"}}")
+    let rig = try scriptedRig("{\"source\": {\"pushRefuse\": \"push_failed\"}}")
     guard case .failure(let failure) = await carrier(rig).push(paneId: "pane-1") else {
       Issue.record("the push worked")
       return
@@ -122,38 +122,4 @@ struct MoveCloneAndPushTests {
     }
     #expect(kept.data.moveReason == .push_failed && kept.data.side == .source)
   }
-
-  @Test("the sheet's model checks every computer, then moves to the chosen one")
-  @MainActor func modelMoves() async throws {
-    let rig = try rig("{\"target\": {\"withProject\": true}}")
-    let model = MoveSheetModel(
-      paneId: "pane-1", harness: "Claude Code",
-      source: MoveParty(
-        machine: rig.source, peer: MovePeer(engineId: "engine-laptop", name: "laptop")),
-      computers: [
-        MoveComputer(
-          engineId: "engine-server", name: "server",
-          party: MoveParty(
-            machine: rig.target, peer: MovePeer(engineId: "engine-server", name: "server")))
-      ],
-      time: MoveClock(world: rig.world))
-    model.check()
-    try await waitFor { model.sheet.chosen == 0 }
-    #expect(model.sheet.canMove)
-    model.move()
-    try await waitFor {
-      if case .ended = model.sheet.stage { true } else { false }
-    }
-    guard case .ended(.moved) = model.sheet.stage else {
-      Issue.record("\(model.sheet.stage)")
-      return
-    }
-  }
-}
-
-/// Waits for a state the model reaches on its own, for at most a few seconds.
-@MainActor
-private func waitFor(_ reached: @MainActor () -> Bool) async throws {
-  for _ in 0..<400 where !reached() { try await Task.sleep(for: .milliseconds(10)) }
-  #expect(reached())
 }

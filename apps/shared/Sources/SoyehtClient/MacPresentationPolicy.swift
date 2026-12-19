@@ -94,7 +94,7 @@ public struct MacSheetLayoutPolicy: Equatable, Sendable {
     case .reviewComment: (480, nil)
     case .captureDeletion: (420, nil)
     case .projectTrust: (420, nil)
-    case .moveSession: (460, nil)
+    case .moveSession: (DesignTokens.Layout.taskSheetWidth, nil)
     case .harnessEditor: (560, nil)
     case .avatarSettings: (560, 720)
     case .preferences:

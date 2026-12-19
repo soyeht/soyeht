@@ -44,7 +44,9 @@ struct MoveSheetHost: ViewModifier {
         shown = (model, client.pane(paneId)?.name ?? "")
       }
       .sheet(
-        isPresented: Binding(get: { shown != nil }, set: { if !$0 { shown = nil } })
+        isPresented: Binding(
+          get: { shown != nil },
+          set: { if !$0, shown?.model.sheet.canDismiss != false { shown = nil } })
       ) {
         if let shown {
           MoveSheetView(model: shown.model, paneName: shown.paneName) { self.shown = nil }

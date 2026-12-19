@@ -71,7 +71,7 @@ extension EngineClient {
   private func complete(_ request: PendingRequests.Entry, with message: JsonValue) throws {
     if message["error"] != .null {
       request.continuation.resume(
-        throwing: request.method.rawValue.hasPrefix("move.")
+        throwing: RequestMethod.moveFamily.contains(request.method)
           ? ClientFailure.moveRemote(error: message) : ClientFailure.remote(error: message))
       return
     }
