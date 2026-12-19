@@ -2057,7 +2057,7 @@
         }
       },
       {
-        "name": "bringing it back leaves the pause when the source is busy for longer than the wait",
+        "name": "bringing it back leaves the pause that says this computer is still committing when the source is busy for longer than the wait",
         "section": "8.3",
         "start": {
           "source": "committed",
@@ -2076,7 +2076,7 @@
         "outcomes": [
           {
             "kind": "paused",
-            "at": "cancelling"
+            "at": "committing"
           }
         ],
         "calls": [
@@ -2118,6 +2118,143 @@
         "states": {
           "source": "committed",
           "target": "cancelled"
+        }
+      },
+      {
+        "name": "cancelling a move whose source is still committing brings it back and waits for the commit",
+        "section": "8.3",
+        "start": {
+          "source": "committing",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "busy",
+            "times": 2
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back waits for a target that answers pane_busy to the cancel",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.cancel",
+            "do": "busy",
+            "times": 2
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released",
+          "target": "cancelled"
+        }
+      },
+      {
+        "name": "bringing it back leaves the cancelling pause when the target is busy for longer than the wait",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.cancel",
+            "do": "busy",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel",
+          "target move.cancel"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "arrived"
         }
       },
       {

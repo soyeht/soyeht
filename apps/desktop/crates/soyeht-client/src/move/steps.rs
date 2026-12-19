@@ -257,7 +257,9 @@ impl Call<'_, '_> {
     pub(super) fn bring_back(&self, run: &Run, outcome: Outcome) -> Next {
         let request = cancel_request(&run.move_id, End::Target, Cancel::Plain);
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
-        let answer = self.ask::<MoveStateResult>(End::Target, &request, tries);
+        // A target that is still busy with the move (it answers `pane_busy` to a cancel) is waited
+        // for like a source that is still committing.
+        let answer = self.ask_through_busy::<MoveStateResult>(End::Target, &request, tries);
         match answer.map(|answer| answer.state) {
             Ok(MoveState::Cancelled) => {}
             Ok(MoveState::Started) => return Next::End(self.arrived_started(run)),
@@ -270,6 +272,10 @@ impl Call<'_, '_> {
             Err(Halt::Failed(error)) if is_lost(&error) => {
                 return Next::End(Outcome::Paused(Pause::Nowhere));
             }
+            // Still busy after the wait: the target has not undone the move yet.
+            Err(Halt::Failed(error)) if is_busy(&error) => {
+                return Next::End(Outcome::Paused(Pause::Cancelling));
+            }
             Err(halt) => return Next::End(self.ended_by(End::Target, halt, Cause::Cancelled)),
         }
         let released = cancel_request(&run.move_id, End::Source, Cancel::TargetCancelled);
@@ -277,7 +283,10 @@ impl Call<'_, '_> {
         // (section 8.1): it answers `pane_busy` until then.
         match self.ask_through_busy::<MoveStateResult>(End::Source, &released, tries) {
             Ok(_) => Next::End(outcome),
-            Err(Halt::Failed(error)) if is_lost(&error) || is_busy(&error) => {
+            Err(Halt::Failed(error)) if is_busy(&error) => {
+                Next::End(Outcome::Paused(Pause::Committing))
+            }
+            Err(Halt::Failed(error)) if is_lost(&error) => {
                 Next::End(Outcome::Paused(Pause::Cancelling))
             }
             Err(halt) => Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),

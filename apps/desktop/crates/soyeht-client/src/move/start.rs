@@ -167,15 +167,18 @@ impl Call<'_, '_> {
         }
     }
 
-    /// "Cancel the move" for a move that is open: before the commit both engines are cancelled; after
-    /// it, this is "Bring it back" (section 8.3).
+    /// "Cancel the move" for a move that is open: before the commit both engines are cancelled; once
+    /// the commit has begun, this is "Bring it back" (section 8.3), and a commit that is still
+    /// running is waited for by the source's own cancel.
     fn cancel_move(&self, move_id: &str, choice: &Choice) -> Outcome {
         let (run, source, target) = match self.open(move_id, choice, Reach::Cancelling) {
             Ok(open) => open,
             Err(outcome) => return outcome,
         };
         let next = match (state_of(&source), state_of(&target)) {
-            (Some(MoveState::Committed), _) => self.bring_back(&run, cancelled()),
+            (Some(MoveState::Committed | MoveState::Committing), _) => {
+                self.bring_back(&run, cancelled())
+            }
             (Some(state), target) if !is_final(&state) => {
                 let undo = if target.is_some() {
                     Undo::Both
