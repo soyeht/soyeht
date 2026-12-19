@@ -24,19 +24,21 @@ const CLEAN_TIMEOUT: Duration = Duration::from_secs(300);
 /// What removing a move's worktree needs, copied under the lock.
 pub(super) struct Worktree {
     repository: PathBuf,
-    /// The worktree itself, as the worktree program names it.
-    root: PathBuf,
+    /// The worktree itself, as the worktree program names it. A stop of the engine between the
+    /// making of the worktree and the recording of it leaves none here: the branch is the name,
+    /// and the program says where it is.
+    root: Option<PathBuf>,
     branch: String,
 }
 
 /// The worktree of a move that has made one, from what the move recorded when it made it: the
-/// repository it belongs to, the worktree and the branch. It does not depend on the pane or the
-/// workspace, which the person may have closed since: the move can always be cancelled, and the
-/// worktree it made always cleaned.
+/// repository it belongs to, the branch and, when it was recorded, the worktree. It does not
+/// depend on the pane or the workspace, which the person may have closed since: the move can
+/// always be cancelled, and the worktree it made always cleaned.
 pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
     Some(Worktree {
         repository: PathBuf::from(row.repository.as_deref()?),
-        root: PathBuf::from(row.worktree.as_deref()?),
+        root: row.worktree.as_deref().map(PathBuf::from),
         branch: row.branch.clone()?,
     })
 }
@@ -46,7 +48,28 @@ pub(super) fn remove(
     worktrees: &SharedPort<dyn WorktreePort>,
     worktree: &Worktree,
 ) -> Result<CleanOutcome> {
-    worktrees.with(|port| port.clean(&worktree.repository, &worktree.root, &worktree.branch))
+    worktrees.with(|port| {
+        let root = match &worktree.root {
+            Some(root) => root.clone(),
+            None => {
+                // The worktree was made and the engine stopped before it was recorded: the
+                // program finds it by the branch the move made (and makes it when it never was,
+                // which the removal then undoes). The project's own folder is never removed.
+                let found =
+                    PathBuf::from(port.prepare(&worktree.repository, &worktree.branch)?.path);
+                if found == worktree.repository {
+                    return Ok(CleanOutcome {
+                        cleaned: false,
+                        reason: Some(
+                            "The branch is checked out in the project's own folder".into(),
+                        ),
+                    });
+                }
+                found
+            }
+        };
+        port.clean(&worktree.repository, &root, &worktree.branch)
+    })
 }
 
 /// `move.worktree.clean`.
