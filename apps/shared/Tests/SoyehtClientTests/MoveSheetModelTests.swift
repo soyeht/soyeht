@@ -71,6 +71,17 @@ struct MoveSheetModelTests {
     }
   }
 
+  @Test("Try again does not ask a computer whose answer is still on its way")
+  func checkAgainLeavesASlowComputerAlone() async throws {
+    let rig = try scriptedRig("{\"target\": {\"withProject\": true}}")
+    let model = model(over: rig)
+    model.check()
+    // Nothing has answered yet: the one computer is asked and waited for, not asked a second time.
+    model.checkAgain()
+    try await waitFor { model.sheet.chosen == 0 }
+    #expect(asked(rig) == 1)
+  }
+
   @Test("a computer that did not answer is asked again on its own button")
   func checksAgain() async throws {
     let rig = try scriptedRig(
@@ -117,6 +128,6 @@ struct MoveSheetModelTests {
       return
     }
     #expect(kept == moveId, "the move the answers name is the one that was held")
-    #expect(actions.contains(.cancelMove) && !model.sheet.canDismiss)
+    #expect(actions.contains(.cancelMove) && actions.contains(.force) && !model.sheet.canDismiss)
   }
 }
