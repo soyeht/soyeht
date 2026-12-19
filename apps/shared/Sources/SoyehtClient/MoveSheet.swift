@@ -451,6 +451,8 @@ public struct MoveSheet: Sendable {
     case .cannotFinish: (text, actions) = (ClientPolicy.movePausedCannotFinish, [.cancelMove])
     case .tooSoon: (text, actions) = (ClientPolicy.moveRefusalLeaseRunning, [.force])
     case .cancelling: (text, actions) = (ClientPolicy.movePausedCancelling, [.cancelMove])
+    case .cancellingHere:
+      (text, actions) = (ClientPolicy.movePausedCancellingHere, [.cancelMove])
     case .committing: (text, actions) = (ClientPolicy.movePausedCommitting, [.cancelMove])
     }
     return .paused(
