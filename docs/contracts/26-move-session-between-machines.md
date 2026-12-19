@@ -482,7 +482,7 @@ Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 | `received` | the artifacts are held | `move.materialize` → `arrived`; `cancelled` after `moveIdleHours` with no request |
 | `arrived` | the worktree, the carried state and the pane exist; the agent is not running. It is listed as "arriving" to other clients, not as a live pane | `move.start` → `started`; `move.cancel` → `cancelled`; `moveStageDays` with no start → `cancelled` |
 | `started` | the agent is running here. Final: no `move.cancel` | final |
-| `cancelled` | the staging, the worktree and the pane the move made are removed (a worktree with changes in it is kept and the person is told, section 9.2, `move.worktree.clean`). The references `refs/soyeht/move/<moveId>/` stay for `moveKeepDays`. Reason `expired` when the engine did it | final |
+| `cancelled` | the staging, the worktree and the pane the move made are removed (a worktree with changes in it is kept and the person is told, section 9.2, `move.worktree.clean`; the branch it made stays). The references `refs/soyeht/move/<moveId>/` stay for `moveKeepDays`. Reason `expired` when the engine did it | final |
 
 A failure of any step before `committed` is, for the source, `released` with the reason, and for
 the target `cancelled`. The carrier asks each engine for the other's end of it.
@@ -647,11 +647,16 @@ refused before anything is held (`invalid_params`, or `unsafe_path` for a path).
 the branch made, the worktree through `WorktreePort`, the work written into it) runs off the Core
 lock; the event `arrived` carries the `paneId`, the `workspaceId`, the `branch` and the `warnings`,
 or the move is `cancelled` with the reason the refusal gave (`unsafe_path`, `base_missing`,
-`too_large`, or `failed`), and what the work made is removed. Each step records what it made on the
-move's row when it made it (the repository's folder, the branch the arrival is on, the worktree), and
-every removal reads the row and nothing else: the cancel of the person, the failure of a step, the
-failure to store the arrival and the recovery of a target that stopped all remove the same things
-whatever became of the pane or the workspace. Closing the arrival's workspace or pane is the
+`too_large`, or `failed`), and what the work made is taken away: the worktree, unless it holds
+changes (it is then kept and the person is told), and the pane; the branch stays, as
+`WorktreePort::clean` leaves every branch. Each step records what it made on the move's row when
+it made it (the repository's folder, the branch the arrival is on, the worktree), and every removal
+reads the row and nothing else: the cancel of the person, the failure of a step, the failure to
+store the arrival and the recovery of a target that stopped all remove the same things whatever
+became of the pane or the workspace. A step that cannot record what it made ends the move the same
+way. One window is left: an engine that stops between the program making the worktree and the
+record of it leaves a worktree the row does not name, and the removal then finds it by the branch
+the first step recorded (it never removes the project's own folder). Closing the arrival's workspace or pane is the
 person's and is not refused, and the move can still be cancelled afterwards. A target that stopped
 while it was materializing cancels the move with the reason `interrupted`. The arrival is a pane that
 nothing runs in: its `Pane.move` is `arrived`, its prompts, input, configuration and agent messages

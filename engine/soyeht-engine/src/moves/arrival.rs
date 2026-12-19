@@ -154,11 +154,21 @@ pub(super) fn store(core: &mut Core, row: MoveRow, landing: Landing, trust: bool
     if stored.is_err() {
         // The pane was not stored, so nothing will ever close it: the folder its screen opened
         // goes with the failure (the screen is closed by now, it was dropped with the error).
-        match std::fs::remove_dir_all(&session) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => soyeht_platform::log::failure("engine.move_session_not_removed", &error),
-        }
+        // The removal walks a folder, so it runs off the Core lock.
+        let key = format!("move-session-remove:{}", session.display());
+        let queued = core.spawn_background(
+            key,
+            move || match std::fs::remove_dir_all(&session) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(errors::io(error)),
+            },
+            |_, removed| {
+                errors::log_if_failed("engine.move_session_not_removed", removed);
+                Ok(())
+            },
+        );
+        errors::log_if_failed("engine.move_session_not_queued", queued);
     }
     stored
 }

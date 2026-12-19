@@ -25,7 +25,7 @@ use crate::{
     tasks::worktree::{PreparedWorktree, WorktreePort},
 };
 use serde_json::Value;
-use soyeht_platform::fs::set_private_file;
+use soyeht_platform::fs::OpenOptionsPrivateExt as _;
 use soyeht_protocol::{
     MoveArtifactKind, MoveManifest, MoveMaterializeParams, MoveRefusal, MoveState, MoveStateResult,
     ProjectTrust, method,
@@ -147,7 +147,9 @@ fn begin(core: &mut Core, row: &MoveRow, repository: PathBuf, trust: bool) -> Re
             // The branch the arrival is on is the plan's from here on, and is what a cancel
             // removes together with the worktree.
             row.branch = Some(planned.plan.name.clone());
-            record(core, &mut row)?;
+            if let Err(error) = record(core, &mut row) {
+                return fail(core, row, &error);
+            }
             prepare(core, job, row, planned, trust)
         },
     )
@@ -177,8 +179,13 @@ fn prepare(
                 Ok(prepared) => prepared,
                 Err(error) => return fail(core, row, &error),
             };
+            // A stop of the engine between the program making the worktree and this record leaves
+            // a worktree the row does not name: the recovery and the cleanup find it by the
+            // branch the first step recorded (`clean`).
             row.worktree = Some(prepared.path.clone());
-            record(core, &mut row)?;
+            if let Err(error) = record(core, &mut row) {
+                return fail(core, row, &error);
+            }
             write(core, job, planned, prepared, trust)
         },
     )
@@ -276,8 +283,14 @@ fn refusal(error: carry::Error) -> errors::Error {
 
 /// Puts the parts of `kind` together, in order, into the file `into`, one part at a time.
 fn join(folder: &Path, kind: &MoveArtifactKind, parts: u32, into: &Path) -> Result<()> {
-    let mut whole = File::create(into).map_err(errors::io)?;
-    set_private_file(into).map_err(errors::io)?;
+    // Owner-only from the moment it exists, not after.
+    let mut whole = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .owner_only()
+        .open(into)
+        .map_err(errors::io)?;
     for index in 0..parts {
         let mut part = File::open(stage::part_path(folder, kind, index)).map_err(errors::io)?;
         io::copy(&mut part, &mut whole).map_err(errors::io)?;
