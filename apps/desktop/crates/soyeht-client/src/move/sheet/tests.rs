@@ -29,6 +29,7 @@ fn checked(turn_running: bool) -> Checked {
             refusals: Vec::new(),
             workspaces: vec![workspace("one"), workspace("two")],
             other_origins: vec![workspace("elsewhere")],
+            move_back: None,
         },
     }
 }
