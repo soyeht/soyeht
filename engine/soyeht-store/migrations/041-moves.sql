@@ -4,10 +4,7 @@
 -- of an agent never resumes it (section 8.1). `manifest` is the JSON the source made at
 -- `prepared`, kept as it was sent; `commit_seq` is the engine's own counter, written in the
 -- transaction that commits the move, and `committed_unix` the engine's clock then, which the
--- forced release of section 8.3 judges by. A target's row also records where its arrival's work
--- is (`repository`, the folder of the workspace, and `worktree`, the folder the move made), as
--- soon as each is known, so that cancelling the move, or the recovery of one the engine stopped
--- in, removes what was made whatever became of the pane and of the workspace (section 8.2).
+-- forced release of section 8.3 judges by.
 CREATE TABLE IF NOT EXISTS moves (
   move_id TEXT PRIMARY KEY CHECK(length(move_id) BETWEEN 1 AND 128),
   side TEXT NOT NULL CHECK(side IN ('source','target')),
@@ -18,8 +15,6 @@ CREATE TABLE IF NOT EXISTS moves (
   peer_name TEXT NOT NULL,
   reason TEXT,
   branch TEXT,
-  repository TEXT,
-  worktree TEXT,
   head TEXT,
   manifest TEXT,
   commit_seq INTEGER CHECK(commit_seq IS NULL OR commit_seq > 0),

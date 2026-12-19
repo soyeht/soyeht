@@ -125,3 +125,61 @@ fn the_moves_sent_to_an_engine_are_the_committed_ones_of_the_branch() {
             .is_empty()
     );
 }
+
+/// The `moves` table as `041-moves.sql` made it on main, before it had the columns that record
+/// where an arrival's work is.
+fn downgrade_to_the_first_moves_table(profile: &Profile) {
+    let connection = profile.connection();
+    connection.execute_batch("DROP TABLE moves;").unwrap();
+    connection
+        .execute_batch(include_str!("../migrations/041-moves.sql"))
+        .unwrap();
+    let columns: Vec<String> = connection
+        .prepare("SELECT name FROM pragma_table_info('moves')")
+        .unwrap()
+        .query_map([], |column| column.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!columns.contains(&"repository".to_string()));
+    assert!(!columns.contains(&"worktree".to_string()));
+}
+
+#[test]
+fn a_database_that_ran_the_first_moves_migration_gains_the_columns_of_the_arrivals_work() {
+    let profile = Profile::new();
+    drop(profile.store());
+    downgrade_to_the_first_moves_table(&profile);
+    // A move the engine wrote before the columns existed.
+    profile
+        .connection()
+        .execute(
+            "INSERT INTO moves (move_id, side, state, pane_id, workspace_id, peer_engine_id, \
+             peer_name, branch, head, created_unix, updated_unix) \
+             VALUES ('old', 'target', 'receiving', 'pane-a', 'workspace', 'engine-b', 'Studio', \
+             'main', 'abc', 100, 100)",
+            [],
+        )
+        .unwrap();
+
+    let mut store = profile.store();
+    let version: u32 = store
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, soyeht_store::database::SCHEMA_VERSION);
+    let old = moves::get(&store, "old").unwrap().unwrap();
+    assert_eq!((old.repository, old.worktree), (None, None));
+
+    let mut arrival = row("new", "pane-b", MoveState::Receiving);
+    arrival.side = MoveSide::Target;
+    arrival.repository = Some("/work/project".into());
+    arrival.worktree = Some("/work/project-worktrees/main".into());
+    save(&mut store, "k-new", &arrival);
+    let kept = moves::get(&store, "new").unwrap().unwrap();
+    assert_eq!(kept.repository.as_deref(), Some("/work/project"));
+    assert_eq!(
+        kept.worktree.as_deref(),
+        Some("/work/project-worktrees/main")
+    );
+}
