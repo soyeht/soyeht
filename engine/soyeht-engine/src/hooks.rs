@@ -151,6 +151,12 @@ pub trait Hooks: Send + Sync {
         port
     }
 
+    /// A wake lock and a power source that replace the system's: a test holds nothing and says
+    /// where the computer gets its power.
+    fn keep_awake_port(&self) -> Option<Box<dyn crate::keep_awake::AwakePort>> {
+        None
+    }
+
     /// A host that replaces the machine's files, commands and network for the usage sources.
     /// The background usage schedule does not run over it: the test drives refreshes itself.
     fn usage_host(&self) -> Option<Arc<dyn Host>> {
