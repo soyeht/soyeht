@@ -12,8 +12,8 @@ use super::*;
 /// A source with unpushed and uncommitted work and a conversation, and a target that has a clone
 /// of the same origin open and trusted.
 pub(super) struct Pair {
-    /// Kept so its engine runs as long as the test does.
-    _source: Rig,
+    /// Its engine runs as long as the test does.
+    pub(super) source: Rig,
     pub(super) from: Client,
     pub(super) pane: String,
     pub(super) work: PathBuf,
@@ -58,7 +58,7 @@ fn declare_sessions(rig: &Rig, accepts: &str) {
 impl Pair {
     /// Where the source keeps the sessions of the test agent.
     pub(super) fn source_sessions(&self) -> PathBuf {
-        self._source.path.join("native")
+        self.source.path.join("native")
     }
 }
 
@@ -103,7 +103,7 @@ pub(super) fn pair_with(name: &str, from_side: &Side<'_>, to_side: &Side<'_>) ->
     decide_folder(&target, &workspace, "trusted");
     let app = target.client();
     Pair {
-        _source: source,
+        source,
         from,
         pane,
         work,

@@ -641,13 +641,19 @@ refuse the move. The owner decided yes to decision
 D3 (section 12): the sheet offers "Push the branch" next to a `too_large` refusal, and the push is
 `move.push`, a request of its own (section 9.2). It is a step the person chose, visible while it
 runs and never part of a move: the engine pushes the branch the pane has checked out to the branch
-of the same name on `origin`, with the credentials the person's own git has on that computer and
-no prompt, never forced, so a branch that `origin` has moved elsewhere is refused and not replaced.
-It runs off the Core lock, one at a time for a pane, with no hook, filter program or other program
-the configuration or the repository names. A push that did not work is the refusal `push_failed`
-("The branch could not be pushed. ..."), whose words say nothing of what git printed, since that can
-hold the origin's address with its credentials. Once it worked the person asks again: the sheet reads
-the folder again and the bundle is smaller, because `origin` now has the commits.
+of the same name on `origin`, with the credentials the person's own git has on that computer. It
+has the same access as a clone's (section 5.6): no terminal prompt, no credential manager window,
+no ssh question, only the protocols of an address of a remote repository, and no hook, filter
+program or other program the configuration or the repository names. Nothing is signed
+(`push.gpgSign=false`), no tag follows the branch (`--no-follow-tags`) and the push is never forced,
+so a branch that `origin` has moved elsewhere is refused and not replaced. It runs off the Core
+lock, one at a time for a pane (a second is `pane_busy`). The reasons git has for refusing it before
+it pushes stay what they are (`detached_head`, `no_origin`, `git_busy`, `no_repository`, `conflicts`);
+any other failure, and the request's own deadline (longer than every deadline of the git commands it
+runs), is the refusal `push_failed` ("The branch could not be pushed. ..."), whose words say nothing
+of what git printed, since that can hold the origin's address with its credentials. Once it worked
+the person asks again: the sheet reads the folder again and the bundle is smaller, because `origin`
+now has the commits.
 
 ## 9. The wire
 
@@ -685,7 +691,7 @@ carrier may be wrong or lying, and nothing is decided by it. The name is cleaned
 | `move.commit` | source | `moveId`, `idempotencyKey` | `{state: "committing"}`. The folder is read again off the Core lock; ends with `move.updated` (`committed`, with `commitSeq`) or, when the folder changed, `prepared` with `changed_since_prepare` |
 | `move.start` | target | `moveId`, `commitSeq`, `continue`, `idempotencyKey` | `{state: "starting"}`. Ends with `move.updated` (`started`, with `continuation`, `reason?`) |
 | `move.cancel` | either | `moveId`, `targetCancelled?`, `force?`, `idempotencyKey` | `{state}`. `force` is for a `committed` source only (section 8.3); `move_refused` with `lease_running` before `moveLeaseSec` |
-| `move.push` | source | `paneId`, `idempotencyKey` | `{branch, head}`: pushes the pane's branch to `origin` by the same name, with the person's own credentials, never forced (section 8.4). `move_refused` with `push_failed`, or with the reason that says the pane cannot move (`not_an_agent_pane`, `already_moving`, `already_moved`) |
+| `move.push` | source | `paneId`, `idempotencyKey` | `{branch, head}`: pushes the pane's branch to `origin` by the same name, with the person's own credentials, never forced (section 8.4). `move_refused` with `push_failed`, with the reason git has before it pushes (`detached_head`, `no_origin`, `git_busy`, ...), or with the reason that says the pane cannot move (`not_an_agent_pane`, `already_moving`, `already_moved`); `pane_busy` while another push of the pane runs |
 | `move.worktree.clean` | target | `moveId`, `idempotencyKey` | `{cleaned, reason?}`: removes the worktree the move made, through `WorktreePort::clean` and its refusals (a worktree with changes, one a process uses). It is needed because `task.worktree.clean` takes a `workspaceId` and a `taskId`, and a move's worktree has no task |
 | `move.status` | either | `moveId?` | `{moves}`: every move this engine holds that is not final, or the named one |
 
