@@ -320,6 +320,14 @@ fn an_arrival_that_has_not_started_is_moving_but_has_no_chip() {
     assert!(state.move_chip("p").is_none());
 }
 
+/// The sheet of `held` ends paused, the session left nowhere.
+fn paused(held: &mut Held) {
+    held.sheet.apply(Update::Ended {
+        index: 0,
+        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
+    });
+}
+
 fn banner_state(side: &str, state: &str, moved_to: &str) -> State {
     state_with(
         "agent",
@@ -360,10 +368,7 @@ fn a_paused_sheet_refuses_close_and_cancel_unless_the_move_is_found_again() {
         "before Move the sheet closes"
     );
     held.sheet.begin();
-    held.sheet.apply(Update::Ended {
-        index: 0,
-        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
-    });
+    paused(&mut held);
     for act in [Act::Close, Act::Cancel] {
         assert!(held.refuses(act, false));
         assert!(!held.refuses(act, true));
@@ -436,10 +441,7 @@ fn a_pause_closes_while_the_pane_is_the_record_of_that_move_and_not_otherwise() 
     );
     // The record closes a paused sheet at "Close" and at "Cancel".
     let mut held = Held::bringing_back(&record, &all, "p", |_| {}).unwrap();
-    held.sheet.apply(Update::Ended {
-        index: 0,
-        outcome: crate::r#move::Outcome::Paused(crate::r#move::Pause::Nowhere),
-    });
+    paused(&mut held);
     let finds = finds_again(&record, &all, "p", "m1");
     assert!(held.press(Act::Close, finds));
 }
