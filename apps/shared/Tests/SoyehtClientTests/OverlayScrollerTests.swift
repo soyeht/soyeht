@@ -40,6 +40,44 @@
     for scrollView in descendants(of: host) { #expect(scrollView.scrollerStyle == .overlay) }
   }
 
+  /// A compact list that names the axis it hides has no scroller on it, also with the legacy
+  /// style and the always-visible setting (a mouse attached), and still scrolls.
+  @MainActor @Test func aListThatHidesItsVerticalScrollerHasNoneAndStillScrolls() throws {
+    let host = NSHostingView(
+      rootView: ScrollView(.vertical) {
+        VStack(spacing: 0) {
+          ForEach(0..<20, id: \.self) { Text("\($0)").frame(width: 40, height: 40) }
+        }
+      }
+      .scrollIndicators(.visible)
+      .overlayScrollersWithin(hiding: .vertical)
+      .frame(width: 80, height: 200))
+    host.frame = CGRect(x: 0, y: 0, width: 80, height: 200)
+    let window = NSWindow(
+      contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    defer { withExtendedLifetime(window) {} }
+    window.contentView = host
+    settle(host) { descendants(of: host).allSatisfy { !$0.hasVerticalScroller } }
+    let scrollViews = descendants(of: host)
+    #expect(!scrollViews.isEmpty)
+    for scrollView in scrollViews {
+      #expect(!scrollView.hasVerticalScroller)
+      #expect(scrollView.scrollerStyle == .overlay)
+      let content = try #require(scrollView.documentView)
+      #expect(content.frame.height > scrollView.contentSize.height)
+    }
+    // What a mouse and the "Always" setting do: the legacy scroller comes back; it goes again.
+    for scrollView in scrollViews {
+      scrollView.scrollerStyle = .legacy
+      scrollView.hasVerticalScroller = true
+    }
+    settle(host) { descendants(of: host).allSatisfy { !$0.hasVerticalScroller } }
+    for scrollView in descendants(of: host) {
+      #expect(!scrollView.hasVerticalScroller)
+      #expect(scrollView.scrollerStyle == .overlay)
+    }
+  }
+
   /// The conversation in a window, once its scroll views have the overlay style: the host, the
   /// window that must stay alive with it, and the scroll views.
   @MainActor private func settledOverlayHost() -> (

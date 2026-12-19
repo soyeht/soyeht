@@ -213,7 +213,9 @@ private func counting(to count: Int) -> String {
     SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette))
   let message = reply("text")
   func row(_ revision: UInt64, _ workspace: String = "w") -> AgentTranscriptRow {
-    AgentTranscriptRow(message: message, revision: revision, workspaceId: workspace, style: style)
+    AgentTranscriptRow(
+      message: message, revision: revision, workspaceId: workspace, workspaceRoot: nil, style: style
+    )
   }
   #expect(row(1) == row(1))
   #expect(row(1) != row(2))

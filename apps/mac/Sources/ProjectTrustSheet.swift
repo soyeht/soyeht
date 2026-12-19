@@ -28,12 +28,12 @@ struct ProjectTrustSheet: View {
         ForEach(ProjectTrustPresentation.choices, id: \.choice) { choice in
           if choice.isDefault {
             Button(choice.label) { answer(choice.choice) }
-              .buttonStyle(.panePrimary)
+              .buttonStyle(.floatingPrimary)
               .keyboardShortcut(.defaultAction)
               .disabled(answering)
           } else {
             Button(choice.label) { answer(choice.choice) }
-              .buttonStyle(.paneSecondary)
+              .buttonStyle(.floatingSecondary)
               .disabled(answering)
           }
         }
