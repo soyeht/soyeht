@@ -143,6 +143,13 @@ private func state(
   await client.power.helperWork?.value
 }
 
+/// The person turns the switch on, and the engine then says the lid needs the helper.
+@MainActor private func switchOnThenNeedsApproval(_ client: EngineClient) async {
+  _ = await client.power.setKeepAwake(true, through: client)
+  client.power.apply(state(.needs_approval))
+  await settle(client)
+}
+
 @MainActor @Test func theApprovalButtonRegistersWhatTheSystemDoesNotKnowAndOpensSettings() async {
   let (client, service) = clientWithHelper(.notRegistered)
   client.power.apply(state(.needs_approval))
@@ -284,9 +291,7 @@ private func state(
     return .object(["key": params["key"], "value": params["value"]])
   }
 
-  _ = await client.power.setKeepAwake(true, through: client)
-  client.power.apply(state(.needs_approval))
-  await settle(client)
+  await switchOnThenNeedsApproval(client)
 
   #expect(service.registered == 1)
 }
@@ -297,9 +302,7 @@ private func state(
     throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "no")
   }
 
-  _ = await client.power.setKeepAwake(true, through: client)
-  client.power.apply(state(.needs_approval))
-  await settle(client)
+  await switchOnThenNeedsApproval(client)
 
   #expect(service.registered == 0)
 }
