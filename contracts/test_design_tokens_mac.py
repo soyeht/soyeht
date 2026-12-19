@@ -22,6 +22,9 @@ ADDED_ELEVATIONS = {"rail", "flat"}
 # Tokens added after the tokens were generated: no pre-generation Mac literal exists to prove
 # them against, so the contract is their only source. Add one only for a rule that is new.
 ADDED_AFTER_GENERATION = {
+    # The rim of `accent` round the pane that received a message from another agent (ADR 0188).
+    ("paneShell", "flowRimWidth"),
+    ("paneShell", "flowRimFadeSeconds"),
     ("paneLayout", "headerTickerMinimumWidth"),
     # The least width of the list of machines a window can show (contract 22), on the Mac, and the
     # widest the strip that names the machine on show grows.
