@@ -266,11 +266,17 @@ extension MoveCall {
     return .moved(run.arrival)
   }
 
-  /// Cancels what a failed step left, the target first, and ends with `outcome`.
+  /// Cancels what a failed step left, the target first, and ends with `outcome`. A target that does
+  /// not answer its cancel is given up on when the source is cancelled too, as it is when the person
+  /// cancels a move that has not committed (section 8.3): the source, which never started the move
+  /// on the target, is released alone, so it is not left fenced; what the target holds ends with its
+  /// own cleanup.
   func release(_ run: MoveRun, _ undo: MoveUndo, _ outcome: MoveOutcome) async -> MoveNext {
     let tries = MovePersist.times(UInt64(ClientPolicy.movePartRetries))
     if undo != .source, case .failure(let halt) = await cancel(.target, run, tries) {
-      return .end(endedBy(.target, halt, .cancelled))
+      let lost: Bool
+      if case .failed(let failure) = halt { lost = failure.isLost } else { lost = false }
+      if !(undo == .both && lost) { return .end(endedBy(.target, halt, .cancelled)) }
     }
     if undo == .target { return .end(outcome) }
     switch await cancel(.source, run, tries) {
