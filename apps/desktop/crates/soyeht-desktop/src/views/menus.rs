@@ -201,7 +201,7 @@ fn card(
 /// The frame of a row of a menu: `height` tall, rounded, filled with the hover color under the
 /// pointer and with nothing else; the chosen row is told apart by its weight and a check, never by
 /// a fill. `enabled` false draws it dimmed and without hover or a pointer.
-fn row_frame(
+pub(super) fn row_frame(
     palette: &Palette,
     key: &str,
     (height, checked, enabled): (f32, bool, bool),
@@ -224,9 +224,25 @@ fn row_frame(
         .when(!enabled, |row| row.opacity(pane_interior::DISABLED_OPACITY))
 }
 
+/// [`row_frame`] for a row of several lines: as tall as they make it, and at least a row, with
+/// its parts at the top. A row that cannot be picked is not dimmed: its lines say why, and they
+/// are to be read.
+pub(super) fn tall_row_frame(
+    palette: &Palette,
+    key: &str,
+    (checked, enabled): (bool, bool),
+) -> Stateful<Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, checked, enabled))
+        .h_auto()
+        .min_h(px(menu::ROW_HEIGHT))
+        .items_start()
+        .py(px(space::X6))
+        .when(!enabled, |row| row.opacity(1.0).cursor_default())
+}
+
 /// The slot at the trailing edge of a row of a list that has a check: the check in the accent
 /// on the chosen row, empty on the others, so that the values line up.
-fn check_slot(palette: &Palette, checked: bool) -> Div {
+pub(super) fn check_slot(palette: &Palette, checked: bool) -> Div {
     let slot = div().flex_none().size(px(menu::CHECK_SIZE));
     if checked {
         slot.child(icon(Icon::Check, menu::CHECK_SIZE, palette.accent))

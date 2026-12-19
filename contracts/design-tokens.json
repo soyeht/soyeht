@@ -558,6 +558,8 @@
     "emptyStateGlyph": 42,
     "inlineGlyph": 12,
     "checkGlyph": 8,
+    "checkBoxGlyph": 14,
+    "checkBoxRadius": 4,
     "disclosureGlyph": 10,
     "statusDot": 7,
     "chipMaxWidth": 180,

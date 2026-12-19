@@ -300,6 +300,7 @@ pub fn menu(spec: &str) -> Option<Menu> {
         ("settings", Some(panel), None) => section(panel).map(|_| Menu::Settings),
         ("harness", Some(pane), None) => Some(Menu::Harness(pane.to_owned())),
         ("loop", Some(pane), None) => Some(Menu::Loop(pane.to_owned())),
+        ("more", Some(pane), None) => Some(Menu::More(pane.to_owned())),
         ("config", Some(pane), Some(config)) => Some(Menu::Config {
             pane_id: pane.to_owned(),
             config_id: config.to_owned(),
@@ -364,6 +365,8 @@ pub(crate) struct Replay {
     panel: Option<Section>,
     destination: Option<Destination>,
     avatar_sheet: Option<String>,
+    move_sheet: Option<soyeht_client::r#move::Held>,
+    computers: crate::move_ui::Computers,
     menu: Option<Menu>,
     theme: ThemeName,
     size: Option<(f32, f32)>,
@@ -393,8 +396,17 @@ pub(crate) fn replay(
             .unwrap_or_default()
             .to_owned()
     });
+    // The sheet of "Move to..." at a page of it (`--open move:ready`).
+    let move_sheet = match open.and_then(|spec| spec.strip_prefix("move:")) {
+        Some(page) => Some(
+            crate::move_fixture::sheet(page, "Claude")
+                .ok_or_else(|| format!("no page of the move sheet is named {page}"))?,
+        ),
+        None => None,
+    };
     let menu = match (open, &tasks, destination) {
         (Some("avatar"), None, None) => None,
+        (Some(spec), None, None) if spec.starts_with("move:") => None,
         (Some(spec), None, None) => {
             Some(menu(spec).ok_or_else(|| format!("no menu is named {spec}"))?)
         }
@@ -408,6 +420,8 @@ pub(crate) fn replay(
         panel,
         destination,
         avatar_sheet,
+        move_sheet,
+        computers: crate::move_fixture::computers(fixture),
         menu,
         theme,
         size,
@@ -442,6 +456,8 @@ impl Replay {
             tasks: self.tasks,
             destination: self.destination,
             avatar_sheet: self.avatar_sheet,
+            move_sheet: self.move_sheet,
+            computers: self.computers,
             web: None,
             login_start: false,
             update_checks: false,
@@ -542,6 +558,37 @@ mod tests {
     }
 
     #[test]
+    fn the_moves_fixture_is_made_of_the_wires_shapes_and_names_its_computers() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../examples/design_audit_move.json")).unwrap();
+        assert!(events(&fixture).unwrap().len() > 5);
+        let computers = crate::move_fixture::computers(&fixture);
+        assert_eq!(computers.targets().len(), 1);
+        assert!(computers.this.is_some());
+    }
+
+    #[test]
+    fn a_page_of_the_move_sheet_is_named_by_a_short_spec() {
+        let named = |page: &str| {
+            replay(
+                &json!({"panes": [], "workspaces": []}),
+                ThemeName::DEFAULT,
+                None,
+                Some(&format!("move:{page}")),
+            )
+        };
+        for page in [
+            "checking", "ready", "moving", "refused", "stopped", "paused", "done",
+        ] {
+            assert!(
+                named(page).unwrap().into_setup().move_sheet.is_some(),
+                "{page}"
+            );
+        }
+        assert!(named("nonsense").is_err());
+    }
+
+    #[test]
     fn a_time_written_as_so_long_ago_becomes_a_timestamp() {
         let fixture = json!({"panes": [], "workspaces": [], "queues": {"p": {"items": [{
             "promptId": "q", "text": "t", "origin": "human", "status": "queued", "queuedAt": "now-60"
@@ -599,6 +646,7 @@ mod tests {
                 config_id: "model".into()
             })
         );
+        assert_eq!(menu("more:p1"), Some(Menu::More("p1".into())));
         assert_eq!(menu("settings:usage"), Some(Menu::Settings));
         assert_eq!(panel("settings:usage"), Some(Section::Usage));
         assert_eq!(menu("settings:shortcuts"), None);

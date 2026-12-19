@@ -1,0 +1,296 @@
+use super::*;
+use crate::{
+    Event,
+    testing::{pane_json, workspace_json},
+};
+use serde_json::{Value, json};
+use soyeht_protocol::MoveState;
+
+use super::super::{
+    Unreached,
+    carrier::Checked,
+    outcome::{Arrival, Cause, Outcome, Refused},
+};
+
+fn computer(id: &str, offers: bool) -> Computer {
+    let capabilities = if offers {
+        vec![json!("session-move")]
+    } else {
+        Vec::new()
+    };
+    Computer {
+        peer: MovePeer {
+            engine_id: id.to_owned(),
+            name: format!("Computer {id}"),
+        },
+        machine: Arc::new(Unreached(capabilities)),
+    }
+}
+
+fn computers() -> Computers {
+    Computers {
+        this: Some(computer("e0", true)),
+        others: vec![
+            computer("e1", true),
+            computer("e2", false),
+            computer("e3", true),
+        ],
+    }
+}
+
+fn state_with(mode: &str, move_of_pane: Value, open: Value) -> State {
+    let mut pane = pane_json("p", "w", mode);
+    pane["move"] = move_of_pane;
+    let mut state = State::default();
+    state.apply(Event::Connected(crate::Snapshot {
+        workspaces: vec![serde_json::from_value(workspace_json("w")).unwrap()],
+        panes: vec![serde_json::from_value(pane).unwrap()],
+        moves: serde_json::from_value(open).unwrap(),
+        cursor: 1,
+        ..crate::Snapshot::default()
+    }));
+    state
+}
+
+fn peer(id: &str) -> Value {
+    json!({"engineId": id, "name": format!("Computer {id}")})
+}
+
+fn held() -> Held {
+    let names = [("e1".to_owned(), "Computer e1".to_owned())];
+    Held::shown(Sheet::new("p", "Claude Code", &names), "Agent")
+}
+
+fn checked() -> Checked {
+    let workspace: soyeht_protocol::MoveWorkspace = serde_json::from_value(json!({
+        "workspaceId": "one", "name": "one", "folder": "/work/one",
+        "trust": "trusted", "harness": "ready",
+    }))
+    .unwrap();
+    let summary = serde_json::from_value(json!({
+        "branch": "feat/x", "head": "abc", "repoKey": "host/a/b", "origin": "https://host/a/b",
+        "changedFiles": 3, "newFiles": 1, "estimatedBytes": "2048", "harness": "claude",
+        "leftBehind": {"ignored": 0, "large": {"names": [], "count": 0},
+                       "secret": {"names": [], "count": 0}},
+        "turnRunning": false, "nativeLikely": true,
+    }))
+    .unwrap();
+    Checked {
+        summary,
+        warnings: Vec::new(),
+        target: soyeht_protocol::MoveTargetCheckResult {
+            ready: true,
+            refusals: Vec::new(),
+            workspaces: vec![workspace],
+            other_origins: Vec::new(),
+        },
+    }
+}
+
+fn ready(held: &mut Held) {
+    held.sheet.apply(Update::Checked {
+        index: 0,
+        answer: Ok(Box::new(checked())),
+    });
+}
+
+#[test]
+fn only_the_engines_that_offer_session_move_are_targets_and_only_from_a_computer_that_does() {
+    let all = computers();
+    let names: Vec<&str> = all
+        .targets()
+        .iter()
+        .map(|c| c.peer.engine_id.as_str())
+        .collect();
+    assert_eq!(names, ["e1", "e3"]);
+    let without = Computers {
+        this: Some(computer("e0", false)),
+        ..computers()
+    };
+    assert!(without.targets().is_empty());
+    assert!(Computers::default().targets().is_empty());
+}
+
+fn unfinished(side: MoveSide, peer_id: &str) -> Unfinished {
+    Unfinished {
+        move_id: "m".to_owned(),
+        pane_id: Some("p".to_owned()),
+        side,
+        state: MoveState::Committing,
+        peer: Some(MovePeer {
+            engine_id: peer_id.to_owned(),
+            name: "x".to_owned(),
+        }),
+        text: String::new(),
+    }
+}
+
+#[test]
+fn a_move_can_be_finished_from_here_only_when_the_window_holds_its_other_end() {
+    let all = computers();
+    // e3 is the second target (e2 does not offer the move).
+    assert_eq!(
+        all.holds_other_end(&unfinished(MoveSide::Source, "e3")),
+        Some(1)
+    );
+    assert_eq!(
+        all.holds_other_end(&unfinished(MoveSide::Source, "e2")),
+        None
+    );
+    assert_eq!(
+        all.holds_other_end(&unfinished(MoveSide::Source, "e9")),
+        None
+    );
+    assert_eq!(
+        all.holds_other_end(&unfinished(MoveSide::Target, "e1")),
+        None
+    );
+}
+
+#[test]
+fn a_second_move_is_not_begun_while_one_is_open_and_shows_the_one_that_is() {
+    let mut slot = Some(held());
+    slot.as_mut().unwrap().shown = false;
+    let began = begin(&mut slot, || panic!("the open move would be replaced"));
+    assert!(!began);
+    assert!(slot.as_ref().unwrap().shown);
+    let mut free = None;
+    assert!(begin(&mut free, || Some(held())));
+    assert!(free.is_some());
+}
+
+#[test]
+fn closing_ends_the_sheet_before_move_and_hides_it_behind_the_chip_after() {
+    let mut held = held();
+    ready(&mut held);
+    assert!(held.press(Act::Close));
+    let mut running = self::held();
+    ready(&mut running);
+    running.sheet.begin();
+    assert!(!running.press(Act::Close));
+    assert!(!running.shown);
+    assert!(!running.press(Act::Reopen));
+    assert!(running.shown);
+}
+
+#[test]
+fn a_move_that_ends_behind_a_closed_sheet_says_so_unless_it_moved() {
+    let mut running = held();
+    ready(&mut running);
+    running.sheet.begin();
+    running.shown = false;
+    let stopped = Outcome::Stopped {
+        cause: Cause::ChangedSinceCapture,
+        try_again: true,
+    };
+    assert!(!running.told(Update::Ended {
+        index: 0,
+        outcome: stopped
+    }));
+    assert!(running.shown, "the person has to read what happened");
+
+    let mut moved = self::held();
+    ready(&mut moved);
+    moved.sheet.begin();
+    moved.shown = false;
+    let arrival = Arrival {
+        pane_id: None,
+        workspace_id: None,
+        branch: None,
+        warnings: Vec::new(),
+        continuation: None,
+        reason: None,
+    };
+    assert!(moved.told(Update::Ended {
+        index: 0,
+        outcome: Outcome::Moved(Box::new(arrival))
+    }));
+}
+
+/// The sheet of a running move, which ended with `outcome`.
+fn ended_with(outcome: Outcome) -> Held {
+    let mut held = held();
+    ready(&mut held);
+    held.sheet.begin();
+    held.sheet.apply(Update::Ended { index: 0, outcome });
+    held
+}
+
+fn refused(reason: &str) -> Outcome {
+    Outcome::Refused(Refused {
+        side: MoveSide::Source,
+        findings: vec![serde_json::from_value(json!({ "reason": reason })).unwrap()],
+    })
+}
+
+#[test]
+fn try_again_asks_the_computers_afresh_instead_of_returning_with_what_they_said() {
+    let mut held = ended_with(Outcome::Stopped {
+        cause: Cause::ChangedSinceCapture,
+        try_again: true,
+    });
+    assert!(!held.press(Act::Back));
+    assert_eq!(held.sheet.stage, Stage::Choosing);
+    assert_eq!(held.sheet.candidates[0].readiness, Readiness::Checking);
+    assert_eq!(held.sheet.chosen, None);
+    assert!(!held.sheet.can_move());
+}
+
+#[test]
+fn a_refusal_because_the_turn_runs_offers_to_stop_it_and_the_choice_carries_the_stop() {
+    let mut held = ended_with(refused("turn_running"));
+    let Stage::Ended(Ended::Refused { turn_running, .. }) = &held.sheet.stage else {
+        panic!("not refused")
+    };
+    assert!(*turn_running);
+    let (index, choice) = held.sheet.stop_and_move().unwrap();
+    assert_eq!(index, 0);
+    assert!(choice.stop_turn);
+    assert_eq!(held.sheet.stage, Stage::Choosing);
+}
+
+#[test]
+fn any_other_refusal_has_no_stop_the_turn_path() {
+    let mut held = ended_with(refused("no_space"));
+    assert!(held.sheet.stop_and_move().is_none());
+}
+
+/// The row of the pane `p` of `state`, with `open` as the window's open move.
+fn row_of(state: &State, open: Option<&Held>) -> menu::Entry {
+    pane_entry(state, &computers(), open, state.pane("p").unwrap())
+}
+
+fn dimmed_with_a_reason(entry: menu::Entry) -> bool {
+    matches!(entry, menu::Entry::Disabled(Some(_)))
+}
+
+#[test]
+fn a_terminal_shows_the_row_dimmed_with_its_reason() {
+    let state = state_with("terminal", Value::Null, json!([]));
+    assert!(dimmed_with_a_reason(row_of(&state, None)));
+}
+
+#[test]
+fn a_pane_whose_source_copies_or_whose_sheet_is_open_is_moving_for_both_the_chip_and_the_row() {
+    let copying = state_with(
+        "agent",
+        json!({"moveId": "m", "state": "preparing", "peer": peer("e1")}),
+        json!([]),
+    );
+    assert!(copying.moving("p") && copying.move_chip("p").is_some());
+    assert!(dimmed_with_a_reason(row_of(&copying, None)));
+    let free = state_with("agent", Value::Null, json!([]));
+    assert_eq!(row_of(&free, None), menu::Entry::Enabled);
+    assert!(dimmed_with_a_reason(row_of(&free, Some(&held()))));
+}
+
+#[test]
+fn an_arrival_that_has_not_started_is_moving_but_has_no_chip() {
+    let state = state_with(
+        "agent",
+        json!({"moveId": "m", "state": "arrived", "peer": peer("e1")}),
+        json!([{"moveId": "m", "side": "target", "state": "arrived", "paneId": "p", "peer": peer("e1")}]),
+    );
+    assert!(state.moving("p"));
+    assert!(state.move_chip("p").is_none());
+}
