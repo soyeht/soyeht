@@ -1870,6 +1870,82 @@
         }
       },
       {
+        "name": "the person cancels the wait for the target of a move whose source released: the move is cancelled",
+        "section": "10.5",
+        "start": {
+          "source": "released",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "target move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status"
+        ],
+        "states": {
+          "source": "released"
+        }
+      },
+      {
+        "name": "the person cancels the wait for the source: the move waits at its copy",
+        "section": "10.5",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "person": {
+          "cancelAfter": {
+            "call": "source move.status",
+            "count": 2
+          }
+        },
+        "actions": [
+          "finish"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "copying"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "source move.status"
+        ],
+        "states": {
+          "source": "prepared"
+        }
+      },
+      {
         "name": "a move whose source was released cancels the arrival",
         "section": "8.3",
         "start": {
@@ -1942,6 +2018,42 @@
         "states": {
           "source": "released",
           "target": "cancelled"
+        }
+      },
+      {
+        "name": "the person cancels a move before the commit while the target does not answer: the source is released alone",
+        "section": "8.3",
+        "start": {
+          "source": "prepared",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "target move.status",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "stopped",
+            "cause": "cancelled",
+            "tryAgain": false
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.status",
+          "target move.status",
+          "target move.status",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "released"
         }
       },
       {

@@ -142,12 +142,17 @@ public final class MoveSheetModel {
 
   /// Asks the computers that are not known yet whether the pane can move to them (step 1 of
   /// section 10.1).
-  public func check() {
+  public func check() { check(rows: carriers.indices) }
+
+  /// Asks `rows` that are not known yet. A row that is not asked again keeps the answer it waits
+  /// for: only a row that is asked starts a new round, and so drops what an earlier ask would say.
+  private func check<Rows: Sequence<Int>>(rows: Rows) {
     // A sheet over a move that is open has nothing to ask the computers.
     guard sheet.isChoosing else { return }
     let paneId = sheet.paneId
-    for (index, carrier) in carriers.enumerated() {
+    for index in rows {
       guard case .checking = sheet.candidates[index].readiness else { continue }
+      let carrier = carriers[index]
       let updates = updates
       checkRounds[index] += 1
       let round = checkRounds[index]
@@ -158,10 +163,14 @@ public final class MoveSheetModel {
     }
   }
 
-  /// "Try again" on a computer that did not answer.
+  /// "Try again" on a computer that did not answer: only those that did not answer are asked again;
+  /// a slow one keeps the ask in flight.
   public func checkAgain() {
+    let failed = sheet.candidates.indices.filter {
+      if case .failed = sheet.candidates[$0].readiness { true } else { false }
+    }
     sheet.checkAgain()
-    check()
+    check(rows: failed)
   }
 
   public func choose(_ index: Int) { sheet.choose(index) }
