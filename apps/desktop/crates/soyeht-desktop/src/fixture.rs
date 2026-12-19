@@ -569,22 +569,21 @@ mod tests {
 
     #[test]
     fn a_page_of_the_move_sheet_is_named_by_a_short_spec() {
-        for page in ["checking", "ready", "moving", "stopped", "paused", "done"] {
-            let replay = replay(
+        let named = |page: &str| {
+            replay(
                 &json!({"panes": [], "workspaces": []}),
                 ThemeName::DEFAULT,
                 None,
                 Some(&format!("move:{page}")),
+            )
+        };
+        for page in ["checking", "ready", "moving", "stopped", "paused", "done"] {
+            assert!(
+                named(page).unwrap().into_setup().move_sheet.is_some(),
+                "{page}"
             );
-            assert!(replay.unwrap().into_setup().move_sheet.is_some(), "{page}");
         }
-        let error = replay(
-            &json!({"panes": [], "workspaces": []}),
-            ThemeName::DEFAULT,
-            None,
-            Some("move:nonsense"),
-        );
-        assert!(error.is_err());
+        assert!(named("nonsense").is_err());
     }
 
     #[test]

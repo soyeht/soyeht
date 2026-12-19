@@ -129,7 +129,7 @@ fn the_move_sheet_opens_asks_and_closes() -> Result<(), String> {
     let mut window = scenes::moves_window((1280.0, 800.0))?;
     let mut opened = false;
     window.settled()?;
-    window.update(|wb, _, cx| wb.open_move_sheet("aria", cx))?;
+    window.update(|wb, _, cx| crate::move_ui::open(wb, "aria", cx))?;
     window.update(|wb, _, _| opened = wb.moving.is_some())?;
     if !opened {
         return Err("the pane's menu did not open the sheet".into());
@@ -151,7 +151,7 @@ fn the_move_sheet_opens_asks_and_closes() -> Result<(), String> {
     if !failed {
         return Err("the computer that does not answer was never marked as such".into());
     }
-    window.update(|wb, _, cx| wb.close_move_sheet(cx))?;
+    window.update(|wb, _, cx| crate::move_ui::act(wb, crate::move_ui::Act::Close, cx))?;
     let mut closed = false;
     window.update(|wb, _, _| closed = wb.moving.is_none())?;
     if closed {

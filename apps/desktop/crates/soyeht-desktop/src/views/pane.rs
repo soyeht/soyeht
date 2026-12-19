@@ -253,7 +253,7 @@ impl Workbench {
             )
             .child(self.pane_title(palette, cx, pane))
             .child(doing)
-            .children(self.move_chip(pane, palette, cx))
+            .children(super::move_cards::move_chip(pane, cx, self, palette))
             .when(is_agent, |header| {
                 header.child(
                     div()
@@ -420,7 +420,8 @@ impl Workbench {
     fn more_list(&mut self, pane: &Pane, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let pane_id = pane.pane_id.clone();
         let connected = self.state.connection == soyeht_client::Connection::Connected;
-        let mut move_row = (pane.mode == PaneMode::Agent).then(|| self.move_row(pane, palette, cx));
+        let move_row = (pane.mode == PaneMode::Agent)
+            .then(|| super::move_cards::move_row(self, cx, palette, pane));
         let mut row = |(action, key, shortcut): (Action, &str, Option<PaneShortcut>),
                        enabled: bool,
                        act: MoreAct| {
@@ -441,7 +442,7 @@ impl Workbench {
         };
         let mut rows = Vec::new();
         if pane.mode == PaneMode::Agent {
-            rows.extend(move_row.take());
+            rows.extend(move_row);
             let loop_menu = Menu::Loop(pane.pane_id.clone());
             rows.push(row(
                 (Action::Loop, "loop", None),

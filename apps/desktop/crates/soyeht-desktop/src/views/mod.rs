@@ -164,7 +164,7 @@ impl Render for Workbench {
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
             .children(self.trust_prompt_sheet(cx, palette))
-            .children(self.move_sheet(cx, palette))
+            .children(move_sheet::move_sheet(self, cx, palette))
             .children(pairing::pairing_sheet(self, cx, palette))
             .children(avatar_settings::sheet(self, palette, cx))
             .children(resize_handles::handles(window))
@@ -188,7 +188,7 @@ impl Workbench {
     ) -> Option<AnyElement> {
         self.workspace_close_question(cx)
             .or_else(|| self.problem_line(cx, palette))
-            .or_else(|| self.unfinished_banner(palette, cx))
+            .or_else(|| move_cards::unfinished_banner(palette, self, cx))
             .or_else(|| {
                 self.crash_notice_row(palette, cx)
                     .map(IntoElement::into_any_element)

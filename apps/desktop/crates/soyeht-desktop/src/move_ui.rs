@@ -10,10 +10,10 @@
 use crate::workbench::Workbench;
 use gpui::{Context, Task};
 use soyeht_client::r#move::{
-    Action, Mover, Readiness, Sheet, Side, Stage, Update,
+    Action, Ended, Mover, Readiness, Sheet, Side, Stage, Update,
     menu::{self, Entry, Facts},
 };
-use soyeht_protocol::{MovePeer, MoveSide, Pane, PaneMode};
+use soyeht_protocol::{MovePeer, MoveSide, MoveState, Pane, PaneMode};
 use std::sync::Arc;
 
 /// Another computer, or this one: how it says it is to the other end, and its engine.
@@ -24,7 +24,7 @@ pub(crate) struct Computer {
 }
 
 impl Computer {
-    fn side(&self) -> Side {
+    pub(crate) fn side(&self) -> Side {
         Side {
             machine: Arc::clone(&self.machine),
             peer: self.peer.clone(),
@@ -85,302 +85,266 @@ impl MoveUi {
             _updates: None,
         }
     }
-}
 
-impl Workbench {
-    /// The row "Move to..." of the pane's menu: whether it works, and why not.
-    pub(crate) fn move_entry(&self, pane: &Pane) -> Entry {
-        let record = self.state.move_record(&pane.pane_id);
-        menu::entry(Facts {
-            agent: pane.mode == PaneMode::Agent,
-            moved_to: record.as_ref().map(|record| record.peer.name.as_str()),
-            moving: self
-                .moving
-                .as_ref()
-                .is_some_and(|ui| ui.sheet.pane_id == pane.pane_id)
-                || pane.r#move.as_ref().is_some_and(|held| {
-                    !matches!(
-                        held.state,
-                        soyeht_protocol::MoveState::Committed | soyeht_protocol::MoveState::Started
-                    )
-                }),
-            computers: self.computers.targets().len(),
-            connected: self.state.connection == soyeht_client::Connection::Connected,
-        })
-    }
-
-    /// "Move to...": the sheet opens over the pane, and every other computer is asked whether the
-    /// session can move to it.
-    pub(crate) fn open_move_sheet(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        if self.moving.is_some() {
-            self.show_move_sheet(true, cx);
-            return;
-        }
-        let (Some(pane), Some(this)) = (self.state.pane(pane_id), self.computers.this.clone())
-        else {
-            return;
-        };
-        let targets: Vec<Computer> = self.computers.targets().into_iter().cloned().collect();
-        let harness = self.harness_name(pane);
-        let names: Vec<(String, String)> = targets
-            .iter()
-            .map(|other| (other.peer.engine_id.clone(), other.peer.name.clone()))
-            .collect();
-        let pane_name = pane.name.clone();
-        let mut ui = MoveUi::shown(Sheet::new(pane_id, &harness, &names), &pane_name);
-        let (sender, updates) = async_channel::unbounded();
-        let mover = Mover::open(
-            this.side(),
-            targets.iter().map(Computer::side).collect(),
-            move |update| {
-                // ignored: the window closed, and nobody is left to hear the move.
-                sender.try_send(update).unwrap_or_default();
+    /// What a press on the sheet does to it. `true` when the move is over with, and the window
+    /// forgets it.
+    fn apply(&mut self, act: Act) -> bool {
+        let sheet = &mut self.sheet;
+        match act {
+            Act::Show(shown) => self.shown = shown,
+            // Before "Move" the sheet ends; after, the move goes on behind the chip.
+            Act::Close if matches!(sheet.stage, Stage::Moving { .. }) => self.shown = false,
+            Act::Close => return true,
+            // Before "Move" it closes the sheet; while the move runs it cancels it.
+            Act::Cancel => match (&sheet.stage, &self.mover) {
+                (Stage::Moving { .. }, Some(mover)) => mover.cancel(),
+                _ => return true,
             },
-        );
-        mover.check(pane_id);
-        ui._updates = Some(self.listen_to_mover(updates, cx));
-        ui.mover = Some(mover);
-        self.moving = Some(ui);
-        self.menus.close();
-        cx.notify();
-    }
-
-    /// The banner of a move that did not finish asked to finish it, or to cancel it: the sheet
-    /// opens on the move over the computer that holds its other end.
-    pub(crate) fn decide_unfinished(
-        &mut self,
-        move_id: &str,
-        action: Action,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(open) = self
-            .state
-            .unfinished_moves(&[])
-            .into_iter()
-            .find(|open| open.move_id == move_id && open.side == MoveSide::Source)
-        else {
-            return;
-        };
-        let (Some(pane_id), Some(peer), Some(this)) =
-            (open.pane_id, open.peer, self.computers.this.clone())
-        else {
-            return;
-        };
-        let targets: Vec<Computer> = self.computers.targets().into_iter().cloned().collect();
-        let Some(index) = targets
-            .iter()
-            .position(|other| other.peer.engine_id == peer.engine_id)
-        else {
-            return;
-        };
-        let Some(pane) = self.state.pane(&pane_id) else {
-            return;
-        };
-        let harness = self.harness_name(pane);
-        let names: Vec<(String, String)> = targets
-            .iter()
-            .map(|other| (other.peer.engine_id.clone(), other.peer.name.clone()))
-            .collect();
-        let sheet = Sheet::over_open_move(&pane_id, &harness, &names, index, move_id);
-        let mut ui = MoveUi::shown(sheet, &pane.name.clone());
-        let (sender, updates) = async_channel::unbounded();
-        let mover = Mover::open(
-            this.side(),
-            targets.iter().map(Computer::side).collect(),
-            move |update| {
-                // ignored: the window closed, and nobody is left to hear the move.
-                sender.try_send(update).unwrap_or_default();
-            },
-        );
-        if let Some((index, move_id, choice, decision)) = ui.sheet.deciding(action) {
-            mover.finish(index, &move_id, choice, decision);
-        }
-        ui._updates = Some(self.listen_to_mover(updates, cx));
-        ui.mover = Some(mover);
-        self.moving = Some(ui);
-        cx.notify();
-    }
-
-    fn listen_to_mover(
-        &self,
-        updates: async_channel::Receiver<Update>,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            while let Ok(update) = updates.recv().await {
-                if this
-                    .update(cx, |this, cx| this.apply_move_update(update, cx))
-                    .is_err()
-                {
-                    break;
+            Act::Computer(index) => sheet.choose(index),
+            Act::Project(index) => sheet.choose_project(index),
+            Act::CheckAgain => {
+                for candidate in &mut sheet.candidates {
+                    if candidate.readiness == Readiness::Failed {
+                        candidate.readiness = Readiness::Checking;
+                    }
+                }
+                if let Some(mover) = &self.mover {
+                    mover.check(&sheet.pane_id);
                 }
             }
-        })
-    }
-
-    /// What the carrier tells. A move whose sheet is closed that ends otherwise than moved opens
-    /// it again: the person has to read what happened.
-    fn apply_move_update(&mut self, update: Update, cx: &mut Context<Self>) {
-        let Some(ui) = self.moving.as_mut() else {
-            return;
-        };
-        ui.sheet.apply(update);
-        if let Stage::Ended(ended) = &ui.sheet.stage {
-            let moved = matches!(ended, soyeht_client::r#move::Ended::Moved(_));
-            if !ui.shown && moved {
-                self.moving = None;
-            } else {
-                ui.shown = true;
+            Act::SameRepository => sheet.confirm_same_repository = !sheet.confirm_same_repository,
+            Act::StopTurn => sheet.stop_turn = !sheet.stop_turn,
+            Act::Continue(continue_work) => sheet.continue_work = continue_work,
+            Act::Start => {
+                if let Some((index, choice)) = sheet.choice() {
+                    sheet.begin();
+                    if let Some(mover) = &self.mover {
+                        mover.run(index, choice);
+                    }
+                }
+            }
+            // "Try again" and "Choose another computer": the first page again.
+            Act::Back => sheet.stage = Stage::Choosing,
+            Act::Decide(action) => {
+                if let Some((index, move_id, choice, decision)) = sheet.deciding(action) {
+                    sheet.begin();
+                    if let Some(mover) = &self.mover {
+                        mover.finish(index, &move_id, choice, decision);
+                    }
+                }
             }
         }
-        cx.notify();
-    }
-
-    pub(crate) fn show_move_sheet(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if let Some(ui) = self.moving.as_mut() {
-            ui.shown = shown;
-            cx.notify();
-        }
-    }
-
-    /// The move this window drives, for the banner not to call it unfinished.
-    pub(crate) fn driven_moves(&self) -> Vec<&str> {
-        self.moving
-            .iter()
-            .filter_map(|ui| ui.sheet.move_id.as_deref())
-            .collect()
-    }
-
-    /// The person closed the sheet. Before "Move" that ends it; after, the move goes on behind
-    /// the chip, and once it ended the sheet is done with.
-    pub(crate) fn close_move_sheet(&mut self, cx: &mut Context<Self>) {
-        let Some(ui) = self.moving.as_mut() else {
-            return;
-        };
-        match ui.sheet.stage {
-            Stage::Moving { .. } => ui.shown = false,
-            _ => self.moving = None,
-        }
-        cx.notify();
-    }
-
-    /// "Cancel": before "Move" it closes the sheet; while the move runs it cancels it.
-    pub(crate) fn cancel_move(&mut self, cx: &mut Context<Self>) {
-        let Some(ui) = self.moving.as_ref() else {
-            return;
-        };
-        match (&ui.sheet.stage, &ui.mover) {
-            (Stage::Moving { .. }, Some(mover)) => mover.cancel(),
-            _ => self.moving = None,
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn choose_move_computer(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(ui) = self.moving.as_mut() {
-            ui.sheet.choose(index);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn choose_move_project(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(ui) = self.moving.as_mut() {
-            ui.sheet.choose_project(index);
-            cx.notify();
-        }
-    }
-
-    /// A computer that did not answer is asked again.
-    pub(crate) fn check_move_again(&mut self, cx: &mut Context<Self>) {
-        let Some(ui) = self.moving.as_mut() else {
-            return;
-        };
-        for candidate in &mut ui.sheet.candidates {
-            if candidate.readiness == Readiness::Failed {
-                candidate.readiness = Readiness::Checking;
-            }
-        }
-        if let Some(mover) = &ui.mover {
-            mover.check(&ui.sheet.pane_id);
-        }
-        cx.notify();
-    }
-
-    /// The choices of the sheet that are switches.
-    pub(crate) fn toggle_move(&mut self, toggle: Toggle, cx: &mut Context<Self>) {
-        let Some(ui) = self.moving.as_mut() else {
-            return;
-        };
-        let sheet = &mut ui.sheet;
-        match toggle {
-            Toggle::SameRepository => {
-                sheet.confirm_same_repository = !sheet.confirm_same_repository
-            }
-            Toggle::StopTurn => sheet.stop_turn = !sheet.stop_turn,
-            Toggle::Continue(continue_work) => sheet.continue_work = continue_work,
-        }
-        cx.notify();
-    }
-
-    /// "Move".
-    pub(crate) fn start_move(&mut self, cx: &mut Context<Self>) {
-        let Some(ui) = self.moving.as_mut() else {
-            return;
-        };
-        let Some((index, choice)) = ui.sheet.choice() else {
-            return;
-        };
-        ui.sheet.begin();
-        if let Some(mover) = &ui.mover {
-            mover.run(index, choice);
-        }
-        cx.notify();
-    }
-
-    /// "Try again" and "Choose another computer": the sheet goes back to its first page.
-    pub(crate) fn back_to_choosing(&mut self, cx: &mut Context<Self>) {
-        if let Some(ui) = self.moving.as_mut() {
-            ui.sheet.stage = Stage::Choosing;
-            cx.notify();
-        }
-    }
-
-    /// A button of the last page: Try again, Finish, Cancel the move, Release it here anyway.
-    pub(crate) fn decide_move(&mut self, action: Action, cx: &mut Context<Self>) {
-        let Some(ui) = self.moving.as_mut() else {
-            return;
-        };
-        let Some((index, move_id, choice, decision)) = ui.sheet.deciding(action) else {
-            return;
-        };
-        ui.sheet.begin();
-        if let Some(mover) = &ui.mover {
-            mover.finish(index, &move_id, choice, decision);
-        }
-        cx.notify();
-    }
-
-    /// The harness of a pane as the person knows it.
-    fn harness_name(&self, pane: &Pane) -> String {
-        let current = pane
-            .agent
-            .as_ref()
-            .map_or("", |agent| agent.harness.as_str());
-        soyeht_client::harness_picker::chip_title(
-            self.state.harnesses(),
-            current,
-            None,
-            Some(&pane.name),
-        )
-        .0
+        false
     }
 }
 
-/// A switch of the sheet.
+/// What the person presses on the sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Toggle {
+pub(crate) enum Act {
+    /// The chip of the pane shows the sheet again, or the sheet is put away behind it.
+    Show(bool),
+    Close,
+    Cancel,
+    Computer(usize),
+    Project(usize),
+    /// A computer that did not answer is asked again.
+    CheckAgain,
     SameRepository,
     StopTurn,
     /// "After the move": continue the work (true) or wait (false).
     Continue(bool),
+    Start,
+    Back,
+    /// A button of the last page: Finish, Cancel the move, Release it here anyway.
+    Decide(Action),
+}
+
+/// Changes the sheet of the window, if it has one; `ended` says the move is over with, and the
+/// window forgets it.
+fn with_ui(
+    window: &mut Workbench,
+    cx: &mut Context<Workbench>,
+    change: impl FnOnce(&mut MoveUi) -> bool,
+) {
+    if let Some(ui) = window.moving.as_mut() {
+        if change(ui) {
+            window.moving = None;
+        }
+        cx.notify();
+    }
+}
+
+/// What a press on the sheet does to the window.
+pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
+    with_ui(window, cx, |ui| ui.apply(act));
+}
+
+/// The row "Move to..." of the pane's menu: whether it works, and why not.
+pub(crate) fn entry(window: &Workbench, pane: &Pane) -> Entry {
+    let record = window.state.move_record(&pane.pane_id);
+    let sheet_open = window
+        .moving
+        .as_ref()
+        .is_some_and(|ui| ui.sheet.pane_id == pane.pane_id);
+    let running = pane
+        .r#move
+        .as_ref()
+        .is_some_and(|held| !matches!(held.state, MoveState::Committed | MoveState::Started));
+    menu::entry(Facts {
+        agent: pane.mode == PaneMode::Agent,
+        moved_to: record.as_ref().map(|record| record.peer.name.as_str()),
+        moving: sheet_open || running,
+        computers: window.computers.targets().len(),
+        connected: window.state.connection == soyeht_client::Connection::Connected,
+    })
+}
+
+/// The move this window drives, for the banner not to call it unfinished.
+pub(crate) fn driven(window: &Workbench) -> Vec<&str> {
+    window
+        .moving
+        .iter()
+        .filter_map(|ui| ui.sheet.move_id.as_deref())
+        .collect()
+}
+
+/// "Move to...": the sheet opens over the pane, and every other computer is asked whether the
+/// session can move to it.
+pub(crate) fn open(window: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
+    if window.moving.is_some() {
+        act(window, Act::Show(true), cx);
+        return;
+    }
+    let targets: Vec<Computer> = window.computers.targets().into_iter().cloned().collect();
+    let Some(pane) = window.state.pane(pane_id) else {
+        return;
+    };
+    let sheet = Sheet::new(pane_id, &harness_name(window, pane), &names(&targets));
+    begin(
+        window,
+        sheet,
+        &pane.name.clone(),
+        &targets,
+        cx,
+        |mover, sheet| mover.check(&sheet.pane_id),
+    );
+    window.menus.close();
+}
+
+/// The banner of a move that did not finish asked to finish it, or to cancel it: the sheet
+/// opens on the move over the computer that holds its other end.
+pub(crate) fn decide_unfinished(
+    window: &mut Workbench,
+    move_id: &str,
+    decision: Action,
+    cx: &mut Context<Workbench>,
+) {
+    let targets: Vec<Computer> = window.computers.targets().into_iter().cloned().collect();
+    let found = window
+        .state
+        .unfinished_moves(&[])
+        .into_iter()
+        .find(|open| open.move_id == move_id && open.side == MoveSide::Source);
+    let Some((pane_id, peer)) = found.and_then(|open| Some((open.pane_id?, open.peer?))) else {
+        return;
+    };
+    let Some(index) = targets
+        .iter()
+        .position(|other| other.peer.engine_id == peer.engine_id)
+    else {
+        return;
+    };
+    let Some(pane) = window.state.pane(&pane_id) else {
+        return;
+    };
+    let harness = harness_name(window, pane);
+    let sheet = Sheet::over_open_move(&pane_id, &harness, &names(&targets), index, move_id);
+    begin(
+        window,
+        sheet,
+        &pane.name.clone(),
+        &targets,
+        cx,
+        |mover, sheet| {
+            if let Some((index, move_id, choice, decision)) = sheet.deciding(decision) {
+                mover.finish(index, &move_id, choice, decision);
+            }
+        },
+    );
+}
+
+/// The engine ids and names of the computers, as the sheet lists them.
+fn names(targets: &[Computer]) -> Vec<(String, String)> {
+    targets
+        .iter()
+        .map(|other| (other.peer.engine_id.clone(), other.peer.name.clone()))
+        .collect()
+}
+
+/// Starts the carrier for `sheet` over `targets`, tells it what to do first, and keeps the sheet.
+fn begin(
+    window: &mut Workbench,
+    sheet: Sheet,
+    pane_name: &str,
+    targets: &[Computer],
+    cx: &mut Context<Workbench>,
+    first: impl FnOnce(&Mover, &Sheet),
+) {
+    let Some(this) = window.computers.this.clone() else {
+        return;
+    };
+    let (sender, updates) = async_channel::unbounded();
+    let mover = Mover::open(
+        this.side(),
+        targets.iter().map(Computer::side).collect(),
+        move |update| {
+            // ignored: the window closed, and nobody is left to hear the move.
+            sender.try_send(update).unwrap_or_default();
+        },
+    );
+    first(&mover, &sheet);
+    let mut ui = MoveUi::shown(sheet, pane_name);
+    ui._updates = Some(cx.spawn(async move |window, cx| {
+        while let Ok(update) = updates.recv().await {
+            if window
+                .update(cx, |window, cx| told(window, update, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    }));
+    ui.mover = Some(mover);
+    window.moving = Some(ui);
+    cx.notify();
+}
+
+/// What the carrier tells. A move whose sheet is closed that ends otherwise than moved opens it
+/// again: the person has to read what happened.
+fn told(window: &mut Workbench, update: Update, cx: &mut Context<Workbench>) {
+    with_ui(window, cx, |ui| {
+        ui.sheet.apply(update);
+        let Stage::Ended(ended) = &ui.sheet.stage else {
+            return false;
+        };
+        let gone = !ui.shown && matches!(ended, Ended::Moved(_));
+        ui.shown = ui.shown || !gone;
+        gone
+    });
+}
+
+/// The harness of a pane as the person knows it.
+fn harness_name(window: &Workbench, pane: &Pane) -> String {
+    let current = pane
+        .agent
+        .as_ref()
+        .map(|agent| agent.harness.as_str())
+        .unwrap_or_default();
+    soyeht_client::harness_picker::chip_title(
+        window.state.harnesses(),
+        current,
+        None,
+        Some(&pane.name),
+    )
+    .0
 }

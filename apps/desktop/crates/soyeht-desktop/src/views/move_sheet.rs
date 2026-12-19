@@ -4,12 +4,13 @@
 //! what goes and what stays; the next ones are the progress and how the move ended.
 
 use super::{
+    menus,
     prelude::*,
     sheet,
-    ui::{Typeface, UiSemibold, caption},
+    ui::{UiSemibold, caption},
 };
 use crate::{
-    move_ui::Toggle,
+    move_ui::{self, Act},
     theme::{Palette, control, menu, pane_interior, space, type_scale},
 };
 use soyeht_client::r#move::{
@@ -23,124 +24,113 @@ use soyeht_protocol::client_policy::{
     MOVE_STOP_TURN, MOVE_TITLE, MOVE_TRY_AGAIN, MOVE_WAIT,
 };
 
-impl Workbench {
-    /// The sheet over the whole window while the person has it open.
-    pub(super) fn move_sheet(
-        &self,
-        cx: &mut Context<Self>,
-        palette: &'static Palette,
-    ) -> Option<AnyElement> {
-        let ui = self.moving.as_ref().filter(|ui| ui.shown)?;
-        let (width, height) =
-            super::trust_prompt::sheet_extent((self.window.width, self.window.height));
-        let card = &ui.sheet;
-        let close = close_button("move-close", palette)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_move_sheet(cx)));
-        let subtitle = match &card.stage {
-            Stage::Choosing => SharedString::from(ui.pane_name.clone()),
-            _ => SharedString::from(card.candidate().map(|c| c.name.clone()).unwrap_or_default()),
-        };
-        let body = match &card.stage {
-            Stage::Choosing => self.choosing_page(card, palette, cx),
-            Stage::Moving { .. } => moving_page(card, palette, cx),
-            Stage::Ended(ended) => ended_page(ended, card, palette, cx),
-        };
-        let panel = sheet::panel(palette, "move-sheet", (width, height))
-            .child(sheet::header(palette, MOVE_TITLE, subtitle, close))
-            .children(body);
-        Some(
-            sheet::centered_layer(palette)
-                .id("move-sheet-overlay")
-                .occlude()
-                .child(panel)
-                .into_any_element(),
-        )
-    }
+/// The sheet over the whole window while the person has it open.
+pub(super) fn move_sheet(
+    wb: &Workbench,
+    cx: &mut Context<Workbench>,
+    palette: &'static Palette,
+) -> Option<AnyElement> {
+    let ui = wb.moving.as_ref().filter(|ui| ui.shown)?;
+    let (width, height) = super::trust_prompt::sheet_extent((wb.window.width, wb.window.height));
+    let card = &ui.sheet;
+    let close = close_button("move-close", palette).on_click(pressed(Act::Close, cx));
+    let subtitle = match &card.stage {
+        Stage::Choosing => SharedString::from(ui.pane_name.clone()),
+        _ => SharedString::from(card.candidate().map(|c| c.name.clone()).unwrap_or_default()),
+    };
+    let body = match &card.stage {
+        Stage::Choosing => choosing_page(cx, palette, card),
+        Stage::Moving { .. } => moving_page(card, cx, palette),
+        Stage::Ended(ended) => ended_page(ended, card, palette, cx),
+    };
+    let panel = sheet::panel(palette, "move-sheet", (width, height))
+        .child(sheet::header(palette, MOVE_TITLE, subtitle, close))
+        .children(body);
+    Some(
+        sheet::centered_layer(palette)
+            .id("move-sheet-overlay")
+            .occlude()
+            .child(panel)
+            .into_any_element(),
+    )
+}
 
-    /// The first page: where to, what goes, and "Move".
-    fn choosing_page(
-        &self,
-        card: &Sheet,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut page: Vec<AnyElement> = Vec::new();
-        page.push(label(palette, MOVE_SHEET_MACHINE).into_any_element());
-        let computers =
-            column()
-                .gap(px(space::X2))
-                .children(
-                    card.candidates
-                        .iter()
-                        .enumerate()
-                        .map(|(index, candidate)| {
-                            computer_row(palette, index, candidate, card.chosen == Some(index), cx)
-                        }),
-                );
-        page.push(computers.into_any_element());
-        if let Some(chosen) = card.candidate() {
-            let projects = card.projects();
-            if !projects.is_empty() {
-                page.push(
-                    label(
-                        palette,
-                        &fill(MOVE_SHEET_PROJECT, &[("machine", &chosen.name)]),
-                    )
-                    .into_any_element(),
-                );
-                page.push(
-                    column()
-                        .gap(px(space::X2))
-                        .children(projects.iter().enumerate().map(|(index, project)| {
-                            project_row(palette, index, project, card.project == Some(index), cx)
-                        }))
-                        .into_any_element(),
-                );
-            }
-            if card.needs_confirmation() {
-                page.extend(same_project_rows(
-                    card,
-                    &projects,
-                    &chosen.name,
+/// The first page: where to, what goes, and "Move".
+fn choosing_page(
+    cx: &mut Context<Workbench>,
+    palette: &'static Palette,
+    card: &Sheet,
+) -> Vec<AnyElement> {
+    let mut page: Vec<AnyElement> = Vec::new();
+    page.push(label(palette, MOVE_SHEET_MACHINE).into_any_element());
+    let computers = column()
+        .gap(px(space::X2))
+        .children(
+            card.candidates
+                .iter()
+                .enumerate()
+                .map(|(index, candidate)| {
+                    computer_row(palette, index, candidate, card.chosen == Some(index), cx)
+                }),
+        );
+    page.push(computers.into_any_element());
+    if let Some(chosen) = card.candidate() {
+        let projects = card.projects();
+        if !projects.is_empty() {
+            page.push(
+                label(
                     palette,
-                    cx,
-                ));
-            }
+                    &fill(MOVE_SHEET_PROJECT, &[("machine", &chosen.name)]),
+                )
+                .into_any_element(),
+            );
+            page.push(
+                column()
+                    .gap(px(space::X2))
+                    .children(projects.iter().enumerate().map(|(index, project)| {
+                        project_row(palette, index, project, card.project == Some(index), cx)
+                    }))
+                    .into_any_element(),
+            );
         }
-        if let Some(checked) = card.checked() {
-            page.push(facts(card, checked, palette).into_any_element());
-            page.extend(choices(card, palette, cx));
+        if card.needs_confirmation() {
+            page.extend(same_project_rows(
+                card,
+                &projects,
+                &chosen.name,
+                palette,
+                cx,
+            ));
         }
-        page.push(self.choosing_footer(card, palette, cx));
-        page
     }
+    if let Some(checked) = card.checked() {
+        page.push(facts(checked, palette).into_any_element());
+        page.extend(choices(palette, card, cx));
+    }
+    page.push(choosing_footer(card, palette, cx));
+    page
+}
 
-    fn choosing_footer(
-        &self,
-        card: &Sheet,
-        palette: &'static Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let can_move = card.can_move();
-        let notice = card.candidate().map_or_else(String::new, |chosen| {
-            fill(MOVE_DATA_NOTICE, &[("machine", &chosen.name)])
-        });
-        let go = sheet::button(palette, "move-go".into(), true)
-            .when(!can_move, |button| {
-                button.opacity(pane_interior::DISABLED_OPACITY)
-            })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if can_move {
-                    this.start_move(cx);
-                }
-            }))
-            .child(MOVE_BUTTON);
-        footer(
-            palette,
-            notice,
-            vec![cancel_button(palette, cx), go.into_any_element()],
-        )
-    }
+fn choosing_footer(
+    card: &Sheet,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    let can_move = card.can_move();
+    let notice = card.candidate().map_or_else(String::new, |chosen| {
+        fill(MOVE_DATA_NOTICE, &[("machine", &chosen.name)])
+    });
+    let go = sheet::button(palette, "move-go".into(), true)
+        .when(!can_move, |button| {
+            button.opacity(pane_interior::DISABLED_OPACITY)
+        })
+        .on_click(pressed(Act::Start, cx))
+        .child(MOVE_BUTTON);
+    footer(
+        palette,
+        notice,
+        vec![cancel_button(palette, cx), go.into_any_element()],
+    )
 }
 
 /// The small heading of a block of the first page.
@@ -159,35 +149,16 @@ fn choice_frame(
     chosen: bool,
     enabled: bool,
 ) -> gpui::Stateful<Div> {
-    row()
-        .id(key)
-        .items_start()
-        .gap(px(space::X10))
-        .px(px(space::X10))
-        .py(px(space::X6))
-        .min_h(px(menu::ROW_HEIGHT))
-        .rounded(px(menu::ROW_RADIUS))
-        .ui()
-        .text_size(px(type_scale::CAPTION))
-        .chosen_weight(chosen)
-        .text_color(rgb(palette.ink))
-        .when(enabled, |row| {
-            row.cursor_pointer()
-                .hover(|style| style.bg(rgb(palette.hover)))
-        })
-        .when(!enabled, |row| row.cursor_default())
+    menus::tall_row_frame(palette, &key, (chosen, enabled))
+}
+
+/// The lines of a row of a choice, one under the other.
+fn texts() -> Div {
+    column().flex_1().min_w_0().gap(px(space::X2))
 }
 
 fn check_mark(palette: &Palette, shown: bool) -> Div {
-    let slot = div()
-        .flex_none()
-        .size(px(menu::CHECK_SIZE))
-        .mt(px(space::X2));
-    if shown {
-        slot.child(icon(Icon::Check, menu::CHECK_SIZE, palette.accent))
-    } else {
-        slot
-    }
+    menus::check_slot(palette, shown).mt(px(space::X2))
 }
 
 /// A computer of the list: its name, what it said, and the check when it is the chosen one.
@@ -222,23 +193,18 @@ fn computer_row(
         ready,
     )
     .child(
-        column()
-            .flex_1()
-            .min_w_0()
-            .gap(px(space::X2))
+        texts()
             .child(div().child(SharedString::from(candidate.name.clone())))
             .children(state),
     )
     .children(again.then(|| {
         sheet::button(palette, format!("move-check-again-{index}").into(), false)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check_move_again(cx)))
+            .on_click(pressed(Act::CheckAgain, cx))
             .child(MOVE_TRY_AGAIN)
     }))
     .child(check_mark(palette, chosen))
     .when(ready, |row| {
-        row.own_press().on_click(
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_move_computer(index, cx)),
-        )
+        row.own_press().on_click(pressed(Act::Computer(index), cx))
     })
     .into_any_element()
 }
@@ -267,10 +233,7 @@ fn project_row(
         true,
     )
     .child(
-        column()
-            .flex_1()
-            .min_w_0()
-            .gap(px(space::X2))
+        texts()
             .child(
                 div()
                     .truncate()
@@ -284,7 +247,7 @@ fn project_row(
     )
     .child(check_mark(palette, chosen))
     .own_press()
-    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_move_project(index, cx)))
+    .on_click(pressed(Act::Project(index), cx))
     .into_any_element()
 }
 
@@ -311,20 +274,18 @@ fn same_project_rows(
             ),
         )
         .into_any_element(),
-        switch_row(
+        pick_row(
             palette,
-            "move-same-project",
-            MOVE_SAME_PROJECT,
-            card.confirm_same_repository,
-            Toggle::SameRepository,
+            ("move-same-project", MOVE_SAME_PROJECT),
+            (card.confirm_same_repository, true),
+            Act::SameRepository,
             cx,
         ),
     ]
 }
 
 /// What goes, and what stays: the branch, the files and how the conversation continues.
-fn facts(card: &Sheet, checked: &soyeht_client::r#move::Checked, palette: &Palette) -> Div {
-    let _ = card;
+fn facts(checked: &soyeht_client::r#move::Checked, palette: &Palette) -> Div {
     let mut lines = column().gap(px(space::X4));
     lines = lines.child(
         row()
@@ -356,18 +317,17 @@ fn facts(card: &Sheet, checked: &soyeht_client::r#move::Checked, palette: &Palet
 
 /// The switches: stopping a running turn, and what the agent does after the move.
 fn choices(
-    card: &Sheet,
     palette: &'static Palette,
+    card: &Sheet,
     cx: &mut Context<Workbench>,
 ) -> Vec<AnyElement> {
     let mut rows = Vec::new();
     if card.turn_running() {
-        rows.push(switch_row(
+        rows.push(pick_row(
             palette,
-            "move-stop-turn",
-            MOVE_STOP_TURN,
-            card.stop_turn,
-            Toggle::StopTurn,
+            ("move-stop-turn", MOVE_STOP_TURN),
+            (card.stop_turn, true),
+            Act::StopTurn,
             cx,
         ));
     }
@@ -375,20 +335,18 @@ fn choices(
     rows.push(
         column()
             .gap(px(space::X2))
-            .child(after_row(
+            .child(pick_row(
                 palette,
-                "move-continue",
-                MOVE_CONTINUE,
-                card.continue_work,
-                true,
+                ("move-continue", MOVE_CONTINUE),
+                (card.continue_work, false),
+                Act::Continue(true),
                 cx,
             ))
-            .child(after_row(
+            .child(pick_row(
                 palette,
-                "move-wait",
-                MOVE_WAIT,
-                !card.continue_work,
-                false,
+                ("move-wait", MOVE_WAIT),
+                (!card.continue_work, false),
+                Act::Continue(false),
                 cx,
             ))
             .into_any_element(),
@@ -396,57 +354,41 @@ fn choices(
     rows
 }
 
-/// A choice that is on or off: its words and a check in a box.
-fn switch_row(
+/// A choice of the sheet: its words and, on the right, a check in a box when it is one of several
+/// that are on or off (`boxed`), or the bare check of the chosen one when the choices exclude each
+/// other.
+fn pick_row(
     palette: &'static Palette,
-    key: &'static str,
-    text: &'static str,
-    on: bool,
-    toggle: Toggle,
+    (key, text): (&'static str, &'static str),
+    (on, boxed): (bool, bool),
+    act: Act,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
+    let mark = if boxed {
+        div()
+            .flex_none()
+            .size(px(menu::CHECK_SIZE))
+            .rounded(px(space::X4))
+            .border_1()
+            .border_color(rgb(palette.well))
+            .children(on.then(|| icon(Icon::Check, menu::CHECK_SIZE - 2.0, palette.accent)))
+    } else {
+        menus::check_slot(palette, on)
+    };
     choice_frame(palette, key.into(), on, true)
         .items_center()
         .child(div().flex_1().min_w_0().child(text))
-        .child(
-            div()
-                .flex_none()
-                .size(px(menu::CHECK_SIZE))
-                .rounded(px(space::X4))
-                .border_1()
-                .border_color(rgb(palette.well))
-                .children(on.then(|| icon(Icon::Check, menu::CHECK_SIZE - 2.0, palette.accent))),
-        )
+        .child(mark)
         .own_press()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_move(toggle, cx)))
-        .into_any_element()
-}
-
-/// One of the two answers to "After the move"; the chosen one has the check.
-fn after_row(
-    palette: &'static Palette,
-    key: &'static str,
-    text: &'static str,
-    chosen: bool,
-    continue_work: bool,
-    cx: &mut Context<Workbench>,
-) -> AnyElement {
-    choice_frame(palette, key.into(), chosen, true)
-        .items_center()
-        .child(div().flex_1().min_w_0().child(text))
-        .child(check_mark(palette, chosen).mt_0())
-        .own_press()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.toggle_move(Toggle::Continue(continue_work), cx);
-        }))
+        .on_click(pressed(act, cx))
         .into_any_element()
 }
 
 /// The page while the move runs: the phase and the bytes, and an engine that does not answer.
 fn moving_page(
     card: &Sheet,
-    palette: &'static Palette,
     cx: &mut Context<Workbench>,
+    palette: &'static Palette,
 ) -> Vec<AnyElement> {
     let line = card.progress().unwrap_or_default();
     let mut page: Vec<AnyElement> = vec![
@@ -490,24 +432,24 @@ fn ended_page(
                 }))
                 .filter(|line| !line.is_empty())
                 .collect::<Vec<_>>(),
-            vec![close_button_labelled(palette, true, cx)],
+            vec![done_button(palette, true, cx, false)],
         ),
         Ended::Refused(lines) => (
             lines.clone(),
             vec![
-                again_button(palette, false, cx),
-                close_button_labelled(palette, true, cx),
+                done_button(palette, false, cx, true),
+                done_button(palette, true, cx, false),
             ],
         ),
         Ended::Stopped { lines, try_again } => (
             lines.clone(),
             if *try_again {
                 vec![
-                    close_button_labelled(palette, false, cx),
-                    again_button(palette, true, cx),
+                    done_button(palette, false, cx, false),
+                    done_button(palette, true, cx, true),
                 ]
             } else {
-                vec![close_button_labelled(palette, true, cx)]
+                vec![done_button(palette, true, cx, false)]
             },
         ),
         Ended::Paused { lines, actions, .. } => (
@@ -536,6 +478,46 @@ fn ended_page(
     page
 }
 
+/// A button of the sheet: its words, and what pressing it does.
+fn button(
+    palette: &'static Palette,
+    (key, text): (String, &'static str),
+    primary: bool,
+    act: Act,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    sheet::button(palette, key.into(), primary)
+        .on_click(pressed(act, cx))
+        .child(text)
+        .into_any_element()
+}
+
+/// "Close" the sheet, or "Try again", which takes the person back to the first page.
+fn done_button(
+    palette: &'static Palette,
+    primary: bool,
+    cx: &mut Context<Workbench>,
+    again: bool,
+) -> AnyElement {
+    let (key, text, act) = if again {
+        ("move-again", MOVE_TRY_AGAIN, Act::Back)
+    } else {
+        ("move-done", "Close", Act::Close)
+    };
+    button(palette, (key.into(), text), primary, act, cx)
+}
+
+fn cancel_button(palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyElement {
+    button(
+        palette,
+        ("move-cancel".into(), "Cancel"),
+        false,
+        Act::Cancel,
+        cx,
+    )
+}
+
+/// One of the three answers about a move that stopped half way.
 fn action_button(
     palette: &'static Palette,
     action: Action,
@@ -547,39 +529,13 @@ fn action_button(
         Action::CancelMove => MOVE_CANCEL_MOVE,
         Action::Force => MOVE_FORCE,
     };
-    sheet::button(palette, format!("move-{action:?}").into(), primary)
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.decide_move(action, cx)))
-        .child(text)
-        .into_any_element()
-}
-
-fn again_button(
-    palette: &'static Palette,
-    primary: bool,
-    cx: &mut Context<Workbench>,
-) -> AnyElement {
-    sheet::button(palette, "move-again".into(), primary)
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back_to_choosing(cx)))
-        .child(MOVE_TRY_AGAIN)
-        .into_any_element()
-}
-
-fn close_button_labelled(
-    palette: &'static Palette,
-    primary: bool,
-    cx: &mut Context<Workbench>,
-) -> AnyElement {
-    sheet::button(palette, "move-done".into(), primary)
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_move_sheet(cx)))
-        .child("Close")
-        .into_any_element()
-}
-
-fn cancel_button(palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyElement {
-    sheet::button(palette, "move-cancel".into(), false)
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_move(cx)))
-        .child("Cancel")
-        .into_any_element()
+    button(
+        palette,
+        (format!("move-{action:?}"), text),
+        primary,
+        Act::Decide(action),
+        cx,
+    )
 }
 
 /// The foot of the sheet: a sentence on the left, and the buttons on the right.
@@ -595,4 +551,12 @@ fn footer(palette: &Palette, notice: String, buttons: Vec<AnyElement>) -> AnyEle
         )
         .child(row().flex_none().gap(px(space::X8)).children(buttons))
         .into_any_element()
+}
+
+/// A press that does what `act` says to the sheet.
+fn pressed(
+    act: Act,
+    cx: &mut Context<Workbench>,
+) -> impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    cx.listener(move |this, _: &ClickEvent, _, cx| move_ui::act(this, act, cx))
 }
