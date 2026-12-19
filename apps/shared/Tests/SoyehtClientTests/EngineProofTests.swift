@@ -65,7 +65,7 @@ private func welcome(proof: String?) throws -> Welcome {
   #expect(refusal(forged) == EngineVerification.notYourMac)
   #expect(refusal(proofs.text("enginePairProof")) == EngineVerification.notYourMac)
   #expect(refusal("not base64 !") == EngineVerification.notYourMac)
-  #expect(refusal(nil) == ErrorKind.protocol_version_unsupported.rawValue)
+  #expect(refusal(nil) == EngineVerification.noProof)
 }
 
 @Test func aServerThatCannotProveItselfDoesNotDisableTheSavedAccess() {
@@ -73,7 +73,9 @@ private func welcome(proof: String?) throws -> Welcome {
   #expect(!ClientFailure.refusesCredential(kind: EngineVerification.notYourMac))
   #expect(!ClientFailure.refusesCredential(kind: ErrorKind.protocol_version_unsupported.rawValue))
   #expect(ClientFailure.refusesCredential(kind: ErrorKind.unauthorized.rawValue))
-  #expect(ClientFailure.refusesCredential(kind: ErrorKind.engine_identity_changed.rawValue))
+  #expect(ClientFailure.refusesCredential(kind: ClientFailure.pairAgain))
+  // Another engine's id in the greeting is another engine answering: it is tried again.
+  #expect(!ClientFailure.refusesCredential(kind: ErrorKind.engine_identity_changed.rawValue))
   #expect(EngineVerification.notYourMacText.hasPrefix("This is not your Mac"))
 }
 
@@ -123,7 +125,7 @@ private func welcome(proof: String?) throws -> Welcome {
     _ = try credential.hello(challenge: challenge)
     Issue.record("a credential with no engine key must not connect")
   } catch ClientFailure.remote(let kind, let message, _) {
-    #expect(kind == ErrorKind.engine_identity_changed.rawValue)
+    #expect(kind == ClientFailure.pairAgain)
     #expect(message.contains("Pair again"))
   }
 }

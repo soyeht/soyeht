@@ -86,12 +86,16 @@ extension BridgeGreetingReader.Reading {
       status: entry["status"].int.map(Int32.init), standardError: entry["stderr"].string ?? "")
     #expect(outcome.reason.vectorName == entry["reason"].string, "\(entry)")
   }
+  // The reasons of this route and those the paired route adds (`paired-route.json`).
+  let paired = try ContractVector.load("paired-route")
   #expect(
     Set(RouteEndReason.allCases.map(\.vectorName))
-      == Set(try ContractVector.strings(vector["reasons"], "reasons")))
+      == Set(try ContractVector.strings(vector["reasons"], "reasons"))
+      .union(try ContractVector.strings(paired["states"], "states")))
   #expect(
     RouteEndReason.allCases.filter(\.retriedByTimer).map(\.vectorName).sorted()
-      == (try ContractVector.strings(vector["retried"], "retried")).sorted())
+      == Set(try ContractVector.strings(vector["retried"], "retried"))
+      .union(try ContractVector.strings(paired["retried"], "retried")).sorted())
 }
 
 @Test func aFailedBridgeSaysItsKindAndEachWaitingReasonHasItsCommand() throws {
@@ -137,7 +141,7 @@ extension BridgeGreetingReader.Reading {
 
 extension RouteEndReason {
   /// The name the vector gives the reason.
-  fileprivate var vectorName: String {
+  var vectorName: String {
     switch self {
     case .needsLogin: "needs_login"
     case .hostKey: "host_key"
@@ -146,6 +150,8 @@ extension RouteEndReason {
     case .notRegistered: "not_registered"
     case .notStarted: "not_started"
     case .notSoyeht: "not_soyeht"
+    case .noTailnet: "no_tailnet"
+    case .notPairedEngine: "not_paired_engine"
     default: "\(self)"
     }
   }

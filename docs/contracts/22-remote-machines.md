@@ -23,7 +23,8 @@ once when the system wakes. `MachineRegistry` holds the saved machines (`SavedMa
 id of a machine, asks about a changed one (`confirmChange`), refuses a second route into one engine,
 and shows a name an engine sent without what hides text. The Mac shows one engine at a time: a
 switcher beside the workspace tabs lists this Mac and each saved machine with its state, and
-choosing one swaps the window to that engine, with its own drafts and its own avatar faces. A
+choosing one swaps the window to that engine, with its own drafts and its own avatars, of which
+this computer keeps no small face (that is kept for the local engine only). A
 machine that is not reachable, needs the person, or answered as another engine says so in a strip
 over the window with the command to run, `Try again` and `Remove`; a machine reached by `ssh` has no
 pairing and draws no web page, and a link to `localhost` on a remote machine is never opened on this
@@ -34,7 +35,12 @@ on the phones), the credential of each paired machine is kept under the machine'
 engine to revoke this computer's own device (`device.revoke`) and treats a disconnect after the
 request as a reply when a new dial is refused as `unauthorized`; only a real failure says
 `machineRemoveStillListed`. The approval and the list of devices on the Mac say the kind of the
-device and that it will control everything. Nothing else of this
+device and that it will control everything. The states of a paired machine are the cases of
+`paired-route.json` (`PairedRouteEnd`: the reason of every way a connection ends, and `no_tailnet`
+for a failed dial to a tailnet address when this computer's way to it starts from none); a saved
+access that names no address is `revoked`. An address of the machine's own is `own-address.json`.
+The avatar packages kept on this computer are the local engine's only, and a remote engine's
+avatars neither prune nor fetch. A removal dials again twice at most. Nothing else of this
 contract is built yet; each section says which slice builds it, and section 9 lists the slices.
 
 One window shows the workspaces of the engine on this computer and of engines on other machines: a
@@ -374,7 +380,7 @@ person's code on Linux, ADR 0164).
 | connected | `welcome`, with the engine's proof | the machine and its workspaces | |
 | not reachable | no answer at the address the pairing named | `machineUnreachable` | by the timer |
 | no tailnet | this computer has no tailnet address | `machineNoTailnet` | when the address comes back |
-| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
+| another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone), or the greeting names another engine than the paired one (`engine_identity_changed`) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
 | revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
 | version | `protocol_version_unsupported` | `machineVersion` | no |
 

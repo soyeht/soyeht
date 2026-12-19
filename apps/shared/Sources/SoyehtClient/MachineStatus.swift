@@ -33,6 +33,8 @@ public struct MachineStatus: Sendable, Equatable {
 extension MachineHandle {
   public var status: MachineStatus {
     switch client.routeProblem {
+    case .route(.revoked, _)?:
+      return MachineStatus(state: .revoked, text: ClientPolicy.machineRevoked, command: nil)
     case .route(let reason, let kind)?:
       var text = reason.text
       if let kind { text += " (\(kind))" }
@@ -45,9 +47,6 @@ extension MachineHandle {
       return MachineStatus(state: .sameEngine, text: ClientPolicy.machineSameEngine, command: nil)
     default: break
     }
-    if client.credentialRejected {
-      return MachineStatus(state: .revoked, text: ClientPolicy.machineRevoked, command: nil)
-    }
     if client.connected {
       return MachineStatus(state: .connected, text: displayName, command: nil)
     }
@@ -55,10 +54,8 @@ extension MachineHandle {
       return MachineStatus(
         state: .connecting, text: ActiveProfile.values.connectingText, command: nil)
     }
-    // Another engine at the address is not the paired one; the client keeps trying.
-    let text =
-      client.connectionText == EngineVerification.notYourMacText
-      ? ClientPolicy.machineNotPairedEngine : ClientPolicy.machineUnreachable
+    // What the last end of the route said: not reachable, no tailnet, or another engine answered.
+    let text = client.remote.lastEnd?.text ?? ClientPolicy.machineUnreachable
     return MachineStatus(state: .notReachable, text: text, command: nil)
   }
 

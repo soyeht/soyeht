@@ -95,15 +95,8 @@ public struct PairingLink: Sendable {
     })
   static func permittedHost(_ source: String) -> Bool {
     let host = source.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-    if let ip = IPv4Address(host) {
-      let bytes = Array(ip.rawValue)
-      return bytes[0] == 127 || (bytes[0] == 100 && (64...127).contains(bytes[1]))
-    }
-    if let ip = IPv6Address(host) {
-      let bytes = Array(ip.rawValue)
-      return ip == IPv6Address("::1") || bytes.prefix(6) == [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]
-    }
-    return false
+    if let ip = IPv4Address(host), Array(ip.rawValue)[0] == 127 { return true }
+    return IPv6Address(host) == IPv6Address("::1") || PairedRouteEnd.isTailnet(host)
   }
 }
 
@@ -143,7 +136,7 @@ public struct DeviceCredential: Codable, Sendable {
     }
     guard let engineKey else {
       throw ClientFailure.remote(
-        ErrorKind.engine_identity_changed.rawValue,
+        ClientFailure.pairAgain,
         "This device cannot check that it is talking to your Mac. Pair again.")
     }
     var clientNonce = Data(count: 32)
@@ -184,7 +177,7 @@ struct EngineVerification: Sendable {
   /// Fails with an explanation when `proof` is absent, or not the engine's signature of `signed`.
   static func verify(_ proof: String?, signed: Data, engineKey: Data, missing: String) throws {
     guard let proof else {
-      throw ClientFailure.remote(ErrorKind.protocol_version_unsupported.rawValue, missing)
+      throw ClientFailure.remote(Self.noProof, missing)
     }
     let verified: Bool
     do {
@@ -202,6 +195,8 @@ struct EngineVerification: Sendable {
   /// The kind of a proof that does not verify. Unlike `engine_identity_changed` it does not stop
   /// the reconnecting: a server at a stale or borrowed address must not disable a real phone.
   static let notYourMac = "not_your_mac"
+  /// The kind of an engine that sends no proof at all: too old to be checked.
+  static let noProof = "engine_sent_no_proof"
   static let notYourMacText =
     "This is not your Mac: the server at this address could not prove it holds the key this device "
     + "trusts. Trying again."
@@ -210,9 +205,16 @@ struct EngineVerification: Sendable {
 extension ClientFailure {
   /// Whether a refusal of `hello` means the saved access is no good, so reconnecting is pointless
   /// until the person pairs again. A server that fails to prove itself is not such a refusal.
+  /// A greeting that names another engine is another engine answering, which the timer dials
+  /// again; only the paired engine's own refusal, or an access that cannot check the engine,
+  /// stops the route (contract 22, section 5).
   static func refusesCredential(kind: String) -> Bool {
-    [ErrorKind.unauthorized.rawValue, ErrorKind.engine_identity_changed.rawValue].contains(kind)
+    [ErrorKind.unauthorized.rawValue, pairAgain].contains(kind)
   }
+
+  /// The kind of an access that has no key to check the engine with: the device cannot be sure
+  /// of anything it is told, so the person pairs again.
+  static let pairAgain = "pair_again"
 }
 
 struct PairingIdentity {

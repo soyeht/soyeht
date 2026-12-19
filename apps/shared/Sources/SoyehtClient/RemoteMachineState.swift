@@ -8,6 +8,8 @@ public struct RemoteMachineState: Sendable, Equatable {
   /// The id of the saved machine, the key of everything kept for it (never an id the engine
   /// claimed). `nil` for the client's own engine.
   public internal(set) var scope: String?
+  /// How the last connection to this machine ended, when it was a paired route's end.
+  public internal(set) var lastEnd: RouteEndReason?
   /// The account the engine runs under, as the engine named it in `welcome`.
   public internal(set) var user: String?
   /// The system the engine said it runs on in `welcome`; `nil` while it has not said.
@@ -51,11 +53,6 @@ public struct RemoteMachineState: Sendable, Equatable {
   /// Whether an address is the machine's own (a loopback address or `localhost`): a link to it,
   /// in the text of a remote machine, points at that machine and not at this computer.
   public static func isMachineLocal(_ url: URL) -> Bool {
-    guard let host = url.host(percentEncoded: false)?.lowercased() else { return false }
-    if host == "localhost" || host.hasSuffix(".localhost") || host == "::1" || host == "0.0.0.0" {
-      return true
-    }
-    let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-    return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
+    MachineAddress.isOwn(url.absoluteString)
   }
 }

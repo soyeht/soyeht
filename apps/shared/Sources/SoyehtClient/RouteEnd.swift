@@ -16,11 +16,20 @@ public enum RouteEndReason: Sendable, CaseIterable {
   case failed
   case version
   case notSoyeht
+  /// A paired machine's address is on the tailnet and this computer has no tailnet address.
+  case noTailnet
+  /// What answered at a paired machine's address could not prove it is the engine paired with.
+  case notPairedEngine
+  /// The paired machine no longer accepts this computer: the person pairs again.
+  case revoked
 
-  /// Only a lost line is dialled again by a timer; every other reason waits for the person, who
-  /// has a "Try again" action. So a machine whose services are not registered is asked to start
-  /// them once, not at every wait.
-  public var retriedByTimer: Bool { self == .ended || self == .unreachable }
+  /// Only a lost line, a missing tailnet and an engine that is not the paired one are dialled
+  /// again by a timer; every other reason waits for the person, who has a "Try again" action (a
+  /// revoked access is paired again). So a machine whose services are not registered is asked to
+  /// start them once, not at every wait.
+  public var retriedByTimer: Bool {
+    [.ended, .unreachable, .noTailnet, .notPairedEngine].contains(self)
+  }
 
   /// The words the person sees; `ended` has none of its own, the machine is shown as not reachable.
   public var text: String {
@@ -36,6 +45,9 @@ public enum RouteEndReason: Sendable, CaseIterable {
     case .failed: ClientPolicy.machineFailed
     case .version: ClientPolicy.machineVersion
     case .notSoyeht: ClientPolicy.machineNotSoyeht
+    case .noTailnet: ClientPolicy.machineNoTailnet
+    case .notPairedEngine: ClientPolicy.machineNotPairedEngine
+    case .revoked: ClientPolicy.machineRevoked
     }
   }
 

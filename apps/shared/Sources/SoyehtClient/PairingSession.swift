@@ -12,9 +12,14 @@ public final class PairingSession {
   @ObservationIgnored private var earlyResult: PairResultEvent?
   /// What this device says it is in `pair.begin`: the engine keeps it with the device and repeats
   /// it on the approval and in the list of devices (contract 22, section 5).
-  private let deviceKind: DeviceKind
+  private let deviceKind: DeviceKind?
 
-  public init(deviceKind: DeviceKind = .thisDevice) { self.deviceKind = deviceKind }
+  var sentKind: String? { deviceKind?.rawValue }
+
+  /// A device sends the kind it is, and no field when it says none or one no engine knows.
+  public init(deviceKind: DeviceKind? = .thisDevice) {
+    self.deviceKind = deviceKind.flatMap(PairingCopy.kindWord) == nil ? nil : deviceKind
+  }
   public func cancel() {
     wire?.close()
     wire = nil
@@ -30,7 +35,7 @@ public final class PairingSession {
     let begin = PairBeginParams(
       code: link.code, deviceName: deviceName,
       devicePublicKey: identity.publicKey, idempotencyKey: UUID().uuidString,
-      deviceKind: deviceKind.rawValue)
+      deviceKind: sentKind)
     var prove: PairProveParams?
     let deadline = Date().addingTimeInterval(TimeInterval(ProtocolLimits.pairingWindowSeconds))
     let watchdog = Task { [weak self] in
