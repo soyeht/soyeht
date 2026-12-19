@@ -684,6 +684,7 @@ pub mod desktop {
     pub const DROP_BORDER: f32 = 2.0;
     pub const DROP_ZONE_OPACITY: f32 = 0.24;
     pub const DRAG_GHOST_OPACITY: f32 = 0.92;
+    pub const SHEET_SCRIM_OPACITY: f32 = 0.55;
     pub const LOOP_PANEL_CONTENT_WIDTH: f32 = 372.0;
     pub const LOOP_PANEL_TITLE_SIZE: f32 = 14.0;
     pub const LOOP_TOGGLE_WIDTH: f32 = 40.0;

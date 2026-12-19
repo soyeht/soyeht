@@ -77,7 +77,8 @@ Which route a machine takes:
   `soyeht connect` is not the signed app.
 - **A Mac reached by `ssh`** works, as the unsigned local program it is there: the engine refuses it
   what only the signed app may do (trusting a folder, `project.trust.set` of contract 18; opening or
-  deciding a pairing; `pane.experiment.*`). The client shows such a refusal with `machineSignedAppOnly`
+  deciding a pairing, `device.pair.start` and `device.pair.decide`; revoking a device,
+  `device.revoke`; `pane.experiment.*`). The client shows such a refusal with `machineSignedAppOnly`
   and does not ask again.
 - **A Linux computer with a screen** takes either: `ssh`, or `paired` when the person approves at that
   computer with the code (ADR 0164).
@@ -189,9 +190,8 @@ a character that hides text, or anything else outside the grammar is not a targe
 The client starts the `ssh` program of its system, never a library, so the person's SSH
 configuration, keys, agent, jump hosts and host keys are the ones they already use.
 
-- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `OpenSSH\ssh.exe` in the system directory the
-  system reports (slice F4 starts it there: until then the client finds none on Windows, and the
-  route ends as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
+- **Which `ssh`.** On macOS `/usr/bin/ssh`. On Windows `System32\OpenSSH\ssh.exe` in the system directory (`SystemRoot`, an absolute path; a
+  machine without that program ends the route as `ssh_unusable`). On Linux the first `ssh` that is an executable file in a directory of the search
   path, taking only directories with an absolute path, so never the current directory. The program
   is started directly, with an argument list, and no shell on the client reads the target.
 - **The arguments**, in this order, with nothing else:
@@ -234,8 +234,8 @@ configuration, keys, agent, jump hosts and host keys are the ones they already u
   `ProxyJump` and `ProxyCommand`, `HostKeyAlias`, `StrictHostKeyChecking` and the known hosts files,
   `Compression`: they are how the person reaches and trusts the machine, which is the reason to use
   their `ssh`. The route needs OpenSSH 7.6 or later on the client, for `RemoteCommand`. The
-  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked by the
-  slice that starts it there (F4).
+  arguments are checked on the `ssh` of macOS and of Linux; the `ssh` of Windows is checked on a Windows machine
+  by hand until the client has a test there.
 - **The remote command** is the one text `bridgeCommand`:
 
   ```
@@ -324,7 +324,13 @@ Built in slices F3 to F5. The engine already keeps the kind a device sends. The 
 it (`device::pair`), and its approval and list of devices say it, in the words `deviceKindPhone`,
 `deviceKindTablet` and `deviceKindComputer` of `x-clientPolicy.texts`, with `pairingFullControl`
 (the line of the last rule below) on the question: "Allow access for the computer ..." when the
-device says a kind, "Allow ..." as before when it says none.
+device says a kind, "Allow ..." as before when it says none. A computer pairs through `Set::pair`,
+which sends `computer`; the credential it returns is kept with `Set::keep_paired`. `Set::add` says
+whether the machine was written to the file (`Unsaved` when it was not). A machine a pairing made
+that cannot be written is of no use and leaves a device in the other machine's list that the person
+cannot see, so `keep_paired` removes it again, which revokes the device, and tells the person
+(`machineNotSaved`, with `machineRemoveStillListed` when the device could not be revoked). A request
+that has a kind and no comparison code shows the kind alone.
 
 A computer pairs with a remote engine as a phone does (contract 08, section 2.2): the remote
 computer opens the pairing window and shows the link, the computer takes the link as text, both show
@@ -357,6 +363,15 @@ person's code on Linux, ADR 0164).
 | another engine answered | the proof is absent or does not verify (`not_your_mac` on a phone) | `machineNotPairedEngine` | by the timer: only the paired engine's own refusal stops the route |
 | revoked | the paired engine refuses the signed `hello` (`unauthorized`) | `machineRevoked` | no: the person pairs again |
 | version | `protocol_version_unsupported` | `machineVersion` | no |
+
+The client reports each of these as the end of the route, with the reasons of `ssh-route.json` and
+these: `no_tailnet`, `not_paired_engine` and `revoked`. What ends a connection, and the reason it
+gets, are the cases of `contracts/vectors/paired-route.json`; the no-tailnet case is a failed dial
+to a tailnet address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) when the way to it from this computer
+starts from none (a datagram socket connected to the address says which address that is, and sends
+nothing). A saved access that cannot check the engine is `revoked`: the person pairs again. An engine
+that greets as another engine than the paired one (an address handed to another engine), or says
+`engine_identity_changed`, is `not_paired_engine` like one whose proof fails: the timer dials again.
 
 A pairing that is refused shows the reason the engine gave (`expired`, `consumed`, `bad_proof`,
 `denied`, `revoked`, or the refusal in words of an engine that asks for the person's code).
@@ -458,6 +473,12 @@ Built in slice F6, with a refusal in words wherever a feature cannot work.
 5. **An address of the machine's own is not the client's.** A link to `localhost` or a loopback
    address in a remote terminal or a remote agent's reply points at that machine. The client does
    not open it on its own computer; it says where the address is (`machineLocalAddress`).
+   The rule is `machines::remote_own_address`, and its cases are `contracts/vectors/own-address.json`,
+   which every client passes. The address is read the way a browser reads it (the WHATWG rules: short,
+   decimal, hexadecimal and octal IPv4, percent-encoding, IDNA, `\` as `/`, the host after the last
+   `@`), and these hosts are the machine's own: `localhost` and `*.localhost`, `127.0.0.0/8`,
+   `0.0.0.0/8`, `169.254.0.0/16`, `::`, `::1`, `fe80::/10` and an IPv4 address of those carried in
+   IPv6. A tailnet address and any other address are another machine's.
 6. **Voice, the avatar's drawing and dictation run in the client** (contract 20). Only text crosses.
 7. **Usage, readiness, settings and skills are per engine.** A client shows them for the machine in
    view and does not add them across machines.
@@ -481,6 +502,18 @@ word alone the client does none of these:
 5. **Start, change or update the client.** The update of the app is the app's own (contract 15).
 6. **Choose a credential.** Which token or key the client presents is decided by the saved machine
    (section 3), never by an id or a name the other side sends.
+
+Where each is proved in the Rust client (`apps/desktop/crates/soyeht-client/tests/`): 1 by
+`ssh_route.rs` (and the paired route's own hello carries no `web_host`); a web pane command that the
+person gives a remote machine is refused with `machineNoWebPane` before it is sent, and a refusal for
+the role (`forbidden_role`) of a decision that is the signed app's (trusting a folder, pairing or
+revoking a device) is shown as `machineSignedAppOnly` only when the engine is a Mac reached by `ssh`
+(its welcome names `macos`); a paired machine, a Linux or Windows machine and an engine that names
+no machine keep the engine's words, and so does any other role refusal, all in `remote_refusals.rs`; the
+avatar packages of this computer are kept for the local engine only (`remote_refusals.rs`: a remote
+engine's list of avatars cannot prune them); 2 for an address of the machine's own by
+`own-address.json`; 6 by `paired_machines.rs` (an engine that greets as another saved machine gets no
+`hello` and no credential). 3, 4 and 5 hold because no message of an engine reaches those calls.
 
 **A known limit.** A client on the `ssh` route is the local human of that account, so the engine
 keeps what it keeps per local client (the focused workspace and pane) in the scope it gives every

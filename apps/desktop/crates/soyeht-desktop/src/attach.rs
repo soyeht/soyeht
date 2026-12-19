@@ -2,7 +2,7 @@
 //! the pane and pasted. Staging a file (reading it, preparing an image for the agent) happens off
 //! the interface's thread; the chips appear when it is done.
 
-use crate::workbench::Workbench;
+use crate::workbench::{Workbench, machines};
 use gpui::{AppContext, ClipboardEntry, ClipboardItem, Context, PathPromptOptions, Task};
 use soyeht_client::attachments::{
     Draft, IMAGE_FALLBACK_NAME, PasteOffer, Rejection, Staged, stage_image, stage_path,
@@ -11,6 +11,10 @@ use soyeht_client::state::problem::kind;
 use std::path::PathBuf;
 
 type Staging = Vec<Result<Draft, Rejection>>;
+
+/// What a refused attachment says on a remote machine.
+const NOT_ATTACHED_ON_REMOTE: &str =
+    "Files of this computer cannot be attached to an agent on another machine yet.";
 
 impl Workbench {
     pub(crate) fn staged(&self, pane_id: &str) -> Option<&Staged> {
@@ -73,6 +77,11 @@ impl Workbench {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        // A path or a picture of this computer means nothing to another machine's engine
+        // (contract 22, section 7): none is linked, and none is sent yet.
+        if machines::limits::refused_on_remote(self, NOT_ATTACHED_ON_REMOTE, cx) {
+            return;
+        }
         let work = cx.background_spawn(async move {
             paths.iter().map(|path| stage_path(path, true)).collect()
         });
@@ -124,6 +133,9 @@ impl Workbench {
         match (files.is_empty(), image) {
             (false, _) => self.attach_paths(pane_id, files, cx),
             (true, Some(image)) => {
+                if machines::limits::refused_on_remote(self, NOT_ATTACHED_ON_REMOTE, cx) {
+                    return true;
+                }
                 let work = cx.background_spawn(async move {
                     vec![
                         stage_image(&image.bytes, image.format.mime_type(), None).ok_or(

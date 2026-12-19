@@ -10,7 +10,7 @@ use crate::{
     theme::{Palette, desktop, layout, radius, space, type_scale},
     web_surface::new_surface,
 };
-use soyeht_protocol::WebNavigationAction;
+use soyeht_protocol::{WebNavigationAction, client_policy::MACHINE_NO_WEB_PANE};
 use soyeht_webview::Error;
 
 /// What the pane says when there is no web view to draw it.
@@ -41,6 +41,9 @@ impl Workbench {
         context: &mut Context<Self>,
     ) -> AnyElement {
         let (palette, cx) = (colors, context);
+        if !self.machines.in_view_is_local() {
+            return super::pane::notice_body(palette, MACHINE_NO_WEB_PANE);
+        }
         let Some(registry) = self.web.clone() else {
             return super::pane::notice_body(palette, &super::ui::not_available("Web panes"));
         };

@@ -118,9 +118,10 @@ impl Registry {
     }
 
     /// Keeps a machine the person adds.
-    pub fn add(&mut self, record: Saved) {
+    /// Whether the machine is kept: written to the file, so that it is there at the next start.
+    pub fn add(&mut self, record: Saved) -> bool {
         self.push(record);
-        self.persist();
+        self.persist()
     }
 
     /// Forgets a machine, and the engine id it held.
@@ -137,6 +138,21 @@ impl Registry {
             return Verdict::hold(Held::SameEngine);
         };
         let member = &self.members[position];
+        if member.standing == Standing::Paired
+            && member
+                .claim
+                .as_ref()
+                .is_none_or(|c| c.engine_id != answered)
+        {
+            // The engine the link named is the only one a paired machine holds, and it is never
+            // changed by what an address says before the proof: another engine at the address
+            // (it was handed to one) fails the proof, is told "not the paired engine" and is
+            // dialled again by the timer. Nothing is recorded and nothing is displaced.
+            return Verdict {
+                admission: Admission::Admit,
+                displaced: Vec::new(),
+            };
+        }
         if let Some(claim) = member.saved.as_ref().and(member.claim.as_ref())
             && claim.engine_id != answered
         {
@@ -194,17 +210,20 @@ impl Registry {
         old.map(|claim| claim.engine_id)
     }
 
-    fn persist(&self) {
+    /// Writes the machines, and says whether they are written.
+    fn persist(&self) -> bool {
         if !self.intact {
             // The file held something this version could not read at all; the machines of this
             // session are not written over it.
             soyeht_platform::log::event("desktop.machines_not_saved", &[]);
-            return;
+            return false;
         }
         let saved: Vec<Saved> = self.saved().cloned().collect();
         if let Err(error) = Saved::store(&self.directory, &saved, &self.foreign) {
             soyeht_platform::log::failure("desktop.machines_unsaved", &error);
+            return false;
         }
+        true
     }
 }
 

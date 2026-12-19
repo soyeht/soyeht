@@ -527,11 +527,13 @@ impl Workbench {
             cx,
             Workbench::open_start,
         );
+        let machine = super::machines::add_row(cx, palette);
         let mut rows = vec![
             menus::heading(palette, "Start").into_any_element(),
             start,
             menus::heading(palette, "Open a workspace").into_any_element(),
             folder,
+            machine,
         ];
         let recent = menus::folder_rows(
             ("recent-folder", ""),

@@ -140,9 +140,10 @@ impl Workbench {
             ))
             // A newer Soyeht is published (ADR 0122): the dot of a working agent, in the same
             // corner. Preferences, under Setup, say which and offer the download.
-            .when(self.updates.offer().is_some(), |button| {
-                button.child(corner_dot(palette))
-            })
+            .when(
+                self.updates.offer().is_some() && self.machines.in_view_is_local(),
+                |button| button.child(corner_dot(palette)),
+            )
             .into_any_element()
     }
 }

@@ -27,6 +27,7 @@ pub mod kind {
     pub const LAYOUT_NOT_SAVED: &str = "layout_not_saved";
     pub const LAYOUT_UNREADABLE: &str = "layout_unreadable";
     pub const LOOP_UNREADABLE: &str = "loop_unreadable";
+    pub const MACHINE_LIMIT: &str = "machine_limit";
     pub const NEW_AGENT_REFUSED: &str = "new_agent_refused";
     pub const PERMISSION_UNREADABLE: &str = "permission_unreadable";
     pub const PROJECT_TRUST_NOT_SAVED: &str = "project_trust_not_saved";

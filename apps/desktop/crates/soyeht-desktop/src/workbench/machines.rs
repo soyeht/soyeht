@@ -5,6 +5,9 @@
 //! such an id changes with it, as one piece, and a request is sent on the connection of the
 //! machine in view and on no other.
 
+pub(crate) mod form;
+pub(crate) mod limits;
+
 use super::Workbench;
 use crate::{
     destination::Destination,
@@ -20,7 +23,7 @@ use gpui::{Context, Task};
 use soyeht_client::{
     Command, Effect, Engine, Error, Event, State,
     attention::Cursor,
-    machines::{Clock, MachineId, Presence, Set, Target},
+    machines::{Clock, MachineId, Presence, Route, Set, Target, Unsaved},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -96,6 +99,9 @@ impl Parked {
         );
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
         window.alerts.exchange_seen(&mut self.seen);
+        // The sheet of the avatar is drawn by `avatar_ui`, which is closed with it: the replica that
+        // leaves the view must not keep a sheet open that nothing draws.
+        self.state.close_avatar_settings();
         // What is open about a machine's ids (a harness whose status is explained, a skill being
         // made, an avatar sheet, text being composed, a field waiting for the keyboard) is of the
         // machine that was in view: it is closed, not carried over to one it does not belong to.
@@ -119,15 +125,26 @@ pub(crate) struct Roster {
     clock: Clock,
     /// What reads the events of each machine into the window.
     listeners: HashMap<MachineId, Task<()>>,
+    /// The sheet that adds a machine, while it is open.
+    adding: Option<form::AddForm>,
+    /// The machines that run for this session only, because the file that keeps them could not be
+    /// written (`Set::add` answered `Unsaved`): the list says so.
+    unsaved: HashSet<MachineId>,
 }
 
 /// One machine as the list of machines shows it.
 pub(crate) struct Row<'a> {
     pub id: MachineId,
     pub name: String,
+    /// This computer's own engine.
+    pub local: bool,
+    /// How many requests agents of this machine wait on, as its own replica counts them.
+    pub waiting: usize,
     pub in_view: bool,
     pub presence: &'a Presence,
     pub target: Option<Target>,
+    /// The machine runs for this session only: the file that keeps machines could not be written.
+    pub unsaved: bool,
 }
 
 impl Roster {
@@ -147,7 +164,36 @@ impl Roster {
             parked,
             clock: Clock::starting(SystemTime::now()),
             listeners: HashMap::new(),
+            adding: None,
+            unsaved: HashSet::new(),
         }
+    }
+
+    /// Keeps a machine the person adds. One that could not be written to the file still runs for
+    /// this session, and the list says it will not be there at the next start.
+    pub(crate) fn keep(&mut self, name: &str, route: Route) -> MachineId {
+        let answer = self.set.add(name, route);
+        self.noted(answer)
+    }
+
+    /// Records what `Set::add` answered. A write that worked keeps every machine, so an earlier
+    /// one that could not be saved is saved now.
+    fn noted(&mut self, answer: Result<MachineId, Unsaved>) -> MachineId {
+        match answer {
+            Ok(id) => {
+                self.unsaved.clear();
+                id
+            }
+            Err(Unsaved(id)) => {
+                self.unsaved.insert(id.clone());
+                id
+            }
+        }
+    }
+
+    /// Whether the machine runs for this session only (`MACHINE_NOT_SAVED`).
+    pub(crate) fn is_unsaved(&self, id: &MachineId) -> bool {
+        self.unsaved.contains(id)
     }
 
     /// The engine of the machine in view.
@@ -176,21 +222,30 @@ impl Roster {
     }
 
     /// Every machine, the local one first, as the list shows them.
-    pub(crate) fn rows(&self) -> Vec<Row<'_>> {
+    pub(crate) fn rows<'a>(&'a self, window_state: Option<&'a State>) -> Vec<Row<'a>> {
         self.set
             .machines()
             .iter()
             .filter_map(|machine| {
+                let in_view = machine.id == self.current;
+                let replica = if in_view {
+                    window_state
+                } else {
+                    self.parked.get(&machine.id).map(|parked| &parked.state)
+                };
                 Some(Row {
+                    local: machine.id == MachineId::local(),
+                    waiting: replica.map_or(0, |state| state.waiting_requests(None)),
                     id: machine.id.clone(),
                     name: if machine.id == MachineId::local() {
                         "This computer".to_owned()
                     } else {
                         machine.name.clone()
                     },
-                    in_view: machine.id == self.current,
+                    in_view,
                     presence: self.presences.get(&machine.id)?,
                     target: self.set.target(&machine.id),
+                    unsaved: self.unsaved.contains(&machine.id),
                 })
             })
             .collect()
@@ -198,7 +253,7 @@ impl Roster {
 
     /// What the machine in view is called.
     pub(crate) fn in_view_name(&self) -> String {
-        self.rows()
+        self.rows(None)
             .into_iter()
             .find(|row| row.in_view)
             .map(|row| row.name)
@@ -223,17 +278,38 @@ impl Roster {
 
 /// Starts reading the events of every machine of the roster into the window.
 pub(super) fn listen(window: &mut Workbench, cx: &mut Context<Workbench>) {
-    let machines: Vec<_> = window
+    let ids: Vec<_> = window
         .machines
         .set
         .machines()
         .iter()
-        .map(|machine| (machine.id.clone(), machine.events.clone()))
+        .map(|machine| machine.id.clone())
         .collect();
-    for (id, inbox) in machines {
-        let task = machine_task(id.clone(), inbox, cx);
-        window.machines.listeners.insert(id, task);
+    for id in ids {
+        attach(window, &id, cx);
     }
+}
+
+/// Starts reading the events of the machine `id`, which the set holds, into the window.
+fn attach(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    let Some(inbox) = window
+        .machines
+        .set
+        .machine(id)
+        .map(|machine| machine.events.clone())
+    else {
+        return;
+    };
+    window.machines.presences.entry(id.clone()).or_default();
+    if id != &MachineId::local() {
+        window
+            .machines
+            .parked
+            .entry(id.clone())
+            .or_insert_with(Parked::new);
+    }
+    let task = machine_task(id.clone(), inbox, cx);
+    window.machines.listeners.insert(id.clone(), task);
 }
 
 /// What the machine `id` told the window.
@@ -284,6 +360,7 @@ pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     window.machines.parked.insert(left, incoming);
     window.menus.close();
     window.sync_web();
+    window.refresh_web_addresses(cx);
     window.forget_closed_panes();
     window.restore_returned_prompts(cx);
     window.restore_failed_start(cx);
@@ -308,6 +385,17 @@ pub(crate) fn try_again(window: &mut Workbench, id: &MachineId, cx: &mut Context
     }
     if let Some(presence) = window.machines.presences.get_mut(id) {
         presence.trying_again();
+    }
+    cx.notify();
+}
+
+/// "Check again" beside the notice that the machine's programs stop at logout: asks the machine's
+/// engine how it runs now, and its answer updates what the list says.
+pub(crate) fn check_again(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    if let Some(machine) = window.machines.set.machine(id)
+        && let Err(failure) = machine.engine.send(Command::LoadSupervisor)
+    {
+        soyeht_platform::log::failure("desktop.machine_check_failed", &failure);
     }
     cx.notify();
 }
@@ -422,7 +510,7 @@ mod tests {
         assert!(!roster.has_remote());
         assert!(roster.in_view_is_local());
         assert_eq!(roster.in_view_name(), "This computer");
-        let rows = roster.rows();
+        let rows = roster.rows(None);
         assert_eq!(rows.len(), 1);
         assert!(rows[0].in_view && rows[0].target.is_none());
         assert_eq!(rows[0].presence.status(), &Status::Connecting);
@@ -433,12 +521,41 @@ mod tests {
     fn what_belongs_to_this_computer_goes_to_its_engine_whichever_machine_is_in_view() {
         let mut roster = alone();
         let target = Target::parse("ana@box").unwrap();
-        let id = roster
-            .set
-            .add("box", soyeht_client::machines::Route::Ssh { target });
+        let id = roster.keep("box", Route::Ssh { target });
         roster.current = id;
         let (in_view, local) = (roster.engine().unwrap(), roster.local_engine().unwrap());
         assert!(!std::ptr::eq(in_view, local));
         assert!(!roster.in_view_is_local());
+    }
+
+    #[test]
+    fn a_machine_that_could_not_be_saved_runs_and_is_marked_until_it_is_forgotten() {
+        // A replayed set writes nothing, so `Set::add` answers `Unsaved` for every machine.
+        let mut roster = alone();
+        let target = Target::parse("ana@box").unwrap();
+        let id = roster.keep("box", Route::Ssh { target });
+        assert!(
+            roster.set.machine(&id).is_some(),
+            "it runs for this session"
+        );
+        assert!(roster.is_unsaved(&id));
+        // The window gives the machine its presence when it attaches it.
+        roster.presences.insert(id.clone(), Presence::default());
+        let row = roster.rows(None).into_iter().find(|row| row.id == id);
+        assert!(row.is_some_and(|row| row.unsaved));
+        assert!(!roster.rows(None)[0].unsaved, "this computer is not marked");
+        roster.unsaved.remove(&id);
+        assert!(!roster.is_unsaved(&id));
+    }
+
+    #[test]
+    fn a_write_that_worked_saved_the_machines_that_could_not_be_saved_before() {
+        let mut roster = alone();
+        let first = roster.noted(Err(Unsaved(MachineId::new())));
+        let second = roster.noted(Err(Unsaved(MachineId::new())));
+        assert!(roster.is_unsaved(&first) && roster.is_unsaved(&second));
+        let third = roster.noted(Ok(MachineId::new()));
+        assert!(!roster.is_unsaved(&first) && !roster.is_unsaved(&second));
+        assert!(!roster.is_unsaved(&third));
     }
 }
