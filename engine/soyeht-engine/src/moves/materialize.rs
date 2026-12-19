@@ -147,7 +147,7 @@ fn begin(core: &mut Core, row: &MoveRow, repository: PathBuf, trust: bool) -> Re
             // The branch the arrival is on is the plan's from here on, and is what a cancel
             // removes together with the worktree.
             row.branch = Some(planned.plan.name.clone());
-            if let Err(error) = record(core, &mut row) {
+            if let Err(error) = record(core, &mut row, "branch") {
                 return fail(core, row, &error);
             }
             prepare(core, job, row, planned, trust)
@@ -183,7 +183,7 @@ fn prepare(
             // a worktree the row does not name: the recovery and the cleanup find it by the
             // branch the first step recorded (`clean`).
             row.worktree = Some(prepared.path.clone());
-            if let Err(error) = record(core, &mut row) {
+            if let Err(error) = record(core, &mut row, "worktree") {
                 return fail(core, row, &error);
             }
             write(core, job, planned, prepared, trust)
@@ -236,8 +236,11 @@ fn materializing(core: &Core, move_id: &str) -> Result<Option<MoveRow>> {
         .filter(|row| row.state == MoveState::Materializing))
 }
 
-/// Keeps what a step recorded on the row.
-fn record(core: &mut Core, row: &mut MoveRow) -> Result<()> {
+/// Keeps what `step` recorded on the row.
+fn record(core: &mut Core, row: &mut MoveRow, step: &str) -> Result<()> {
+    if core.hooks.fail_move_record(step) {
+        return Err(errors::invalid("The move could not be recorded"));
+    }
     row.updated_unix = core.now_unix();
     stage::save_engine_row(core, row, serde_json::json!({}), Vec::new())
 }

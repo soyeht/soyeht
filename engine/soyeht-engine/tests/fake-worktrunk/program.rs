@@ -6,8 +6,11 @@
 use serde_json::json;
 use std::{
     env, fs,
+    io::Write as _,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
+    thread,
+    time::Duration,
 };
 
 const BRANCH_FILE: &str = ".soyeht-test-branch";
@@ -86,12 +89,31 @@ fn list(repository: &Path) {
     println!("{}", json!({"schema": 2, "items": items}));
 }
 
+/// A file of the test's, in the repository's own git folder so that it never shows as a change.
+fn marker(repository: &Path, name: &str) -> PathBuf {
+    repository.join(".git").join(name)
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let (Some(repository), Some(command)) = (arguments.get(1), arguments.get(2)) else {
         return ExitCode::from(2);
     };
     let repository = Path::new(repository);
+    // Every command is written down, so a test sees what the engine asked.
+    if let Ok(mut calls) = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(marker(repository, "test-wt-calls"))
+    {
+        writeln!(calls, "{command}").unwrap();
+    }
+    // The commands the test made to fail, named in a file.
+    let failing = fs::read_to_string(marker(repository, "test-wt-fail")).unwrap_or_default();
+    if failing.lines().any(|name| name == command) {
+        eprintln!("wt {command}: failed on purpose");
+        return ExitCode::from(1);
+    }
     if command == "list" {
         list(repository);
         return ExitCode::SUCCESS;
@@ -113,6 +135,13 @@ fn main() -> ExitCode {
             } else {
                 fs::create_dir_all(&path).unwrap();
                 fs::write(path.join(BRANCH_FILE), &branch).unwrap();
+            }
+            // The worktree is made; the answer takes as long as the test says.
+            if let Some(millis) = fs::read_to_string(marker(repository, "test-wt-delay-ms"))
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                thread::sleep(Duration::from_millis(millis));
             }
             println!("{}", json!({"path": shown(&path), "branch": branch}));
         }

@@ -60,6 +60,9 @@ const MOVE_FILES_DELAY: &str = "test-move-files-delay-ms";
 const MOVE_FILES_REACHED: &str = "test-move-files-reached";
 /// Storing a move's arrival fails while this file exists.
 const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
+/// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
+/// `worktree`).
+const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
 /// Seconds a committed move's lease runs before a forced release is allowed.
 const MOVE_LEASE: &str = "test-move-lease-sec";
 /// Seconds a target's `receiving` or `received` move waits for a request before it expires.
@@ -292,6 +295,10 @@ impl Hooks for FileHooks {
 
     fn fail_move_arrival(&self) -> bool {
         self.marker(FAIL_MOVE_ARRIVAL).is_file()
+    }
+
+    fn fail_move_record(&self, step: &str) -> bool {
+        std::fs::read_to_string(self.marker(FAIL_MOVE_RECORD)).is_ok_and(|text| text.trim() == step)
     }
 
     fn move_lease_sec(&self) -> u64 {

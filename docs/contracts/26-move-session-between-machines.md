@@ -673,7 +673,12 @@ arrive). The handover prompt is `prompts/move-session.en.md`, queued ahead of ev
 the prompt "Continue where you stopped" follows it when the person's turn was interrupted
 (`continue`). Cancelling an arrival closes its pane and removes its worktree through
 `WorktreePort::clean`, which refuses one with changes: the worktree stays and the move's reason is
-`worktree_kept`; `move.worktree.clean` removes it later, by name. Not in this slice, and not told
+`worktree_kept`; `move.worktree.clean` removes it later, by name. The worktree is the one the move
+recorded, or, when the engine stopped before it recorded it, the one the move's own branch is
+checked out in, found by listing only (a worktree is never made to be removed) and removed only when
+it is not the project's own folder (compared as the system names both). A listing that fails, or a
+branch with no worktree, removes nothing and is never `worktree_kept`: that reason always means a
+worktree that stayed. Not in this slice, and not told
 by `arrived.warnings`: `model_not_offered`, `effort_not_offered`, `mode_not_carried` (the pane
 starts in the harness's own model and effort) and `lfs_pointers`.
 
