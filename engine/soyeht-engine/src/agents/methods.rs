@@ -618,16 +618,7 @@ impl Core {
         let mut changes = Changes::default();
         let now_ms = self.now_ms();
         let timestamp = self.timestamp();
-        if matches!(
-            method,
-            method::PANE_PROMPT
-                | method::PANE_CONFIG_SET
-                | method::PANE_DRAFT
-                | method::PANE_QUEUE_REMOVE
-                | method::PANE_QUEUE_RESUME
-        ) {
-            crate::moves::refuse_busy(&saved.pane)?;
-        }
+        crate::moves::refuse_busy_for(method, &saved.pane)?;
         if let Some(result) = read_agent_state(&self.store, method, params, pane, &state, now_ms)? {
             return Ok(result);
         }
