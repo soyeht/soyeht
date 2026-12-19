@@ -190,6 +190,13 @@ struct MoveSheetTests {
     #expect(
       lines.first?.hasPrefix("This computer is still finishing the move to Linux box") == true)
     #expect(actions == [.cancelMove])
+    sheet.apply(.ended(index: 0, .paused(.cancellingHere)))
+    guard case .ended(.paused(_, let here, let hereActions)) = sheet.stage else {
+      Issue.record("\(sheet.stage)")
+      return
+    }
+    #expect(here.first?.hasPrefix("This computer did not answer the cancel") == true)
+    #expect(hereActions == [.cancelMove])
   }
 
   @Test("the progress says the phase and the bytes, and which computer is silent")

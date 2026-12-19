@@ -257,6 +257,7 @@ public enum ClientPolicy {
     public static let movePausedNowhere = "The session left this computer, but {machine} did not start it."
     public static let movePausedCannotFinish = "This move cannot be finished from here. You can cancel it."
     public static let movePausedCancelling = "{machine} did not answer the cancel, so the move is not undone there yet."
+    public static let movePausedCancellingHere = "This computer did not answer the cancel, so the move is not undone here yet."
     public static let movePausedCommitting = "This computer is still finishing the move to {machine}. Cancel the move again in a moment."
     public static let moveBringBackNeedsComputer = "Bring it back needs {machine}, which this window does not reach."
     public static let moveOpenThereNotYet = "{machine}'s panes are not in this window yet."

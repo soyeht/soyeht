@@ -14,10 +14,10 @@ use soyeht_protocol::{
     ErrorKind, MoveFinding, MovePhase, MovePushResult, MoveRefusal, MoveWorkspace,
     client_policy::{
         MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
-        MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COMMITTING, MOVE_PAUSED_COPYING,
-        MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY, MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER,
-        MOVE_REFUSAL_PUSH_FAILED, MOVE_TRUST_NOTICE, MOVE_UNREACHABLE, MOVE_WAITING_SOURCE,
-        MOVE_WAITING_TARGET,
+        MOVE_PAUSED_CANCELLING_HERE, MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COMMITTING,
+        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY, MOVE_REFUSAL_LEASE_RUNNING,
+        MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED, MOVE_TRUST_NOTICE, MOVE_UNREACHABLE,
+        MOVE_WAITING_SOURCE, MOVE_WAITING_TARGET,
     },
 };
 
@@ -639,6 +639,7 @@ fn paused(pause: &Pause, names: Names<'_>, move_id: Option<String>) -> Ended {
         Pause::CannotFinish => (MOVE_PAUSED_CANNOT_FINISH, vec![Action::CancelMove]),
         Pause::TooSoon => (MOVE_REFUSAL_LEASE_RUNNING, vec![Action::Force]),
         Pause::Cancelling => (MOVE_PAUSED_CANCELLING, vec![Action::CancelMove]),
+        Pause::CancellingHere => (MOVE_PAUSED_CANCELLING_HERE, vec![Action::CancelMove]),
         Pause::Committing => (MOVE_PAUSED_COMMITTING, vec![Action::CancelMove]),
     };
     Ended::Paused {

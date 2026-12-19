@@ -398,6 +398,7 @@ export const clientPolicy = {
     "movePausedNowhere": "The session left this computer, but {machine} did not start it.",
     "movePausedCannotFinish": "This move cannot be finished from here. You can cancel it.",
     "movePausedCancelling": "{machine} did not answer the cancel, so the move is not undone there yet.",
+    "movePausedCancellingHere": "This computer did not answer the cancel, so the move is not undone here yet.",
     "movePausedCommitting": "This computer is still finishing the move to {machine}. Cancel the move again in a moment.",
     "moveBringBackNeedsComputer": "Bring it back needs {machine}, which this window does not reach.",
     "moveOpenThereNotYet": "{machine}'s panes are not in this window yet.",
