@@ -259,26 +259,64 @@ impl Workbench {
             Action::Send { enabled } => (false, enabled),
             Action::Stop { enabled } => (true, enabled),
         };
-        ink_button(id("composer-send", &pane_id), enabled, palette)
-            .own_press()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if enabled {
-                    if stopping {
-                        this.cancel_turn(&pane_id);
+        // The secondary button races the prompt on several harnesses, as the Mac's menu of this
+        // button does (contract 27).
+        let race = Menu::Race(pane_id.clone());
+        let racing = (!stopping && enabled).then(|| race.clone());
+        let can_race = racing.is_some();
+        let popup = self
+            .menus
+            .is_open(&race)
+            .then(|| super::race_popover::popover(self, &pane_id, palette, cx));
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                ink_button(id("composer-send", &pane_id), enabled, palette)
+                    .own_press()
+                    .on_click(cx.listener({
+                        let pane_id = pane_id.clone();
+                        move |this, _: &ClickEvent, _, cx| {
+                            if enabled {
+                                if stopping {
+                                    this.cancel_turn(&pane_id);
+                                } else {
+                                    this.submit_prompt(&pane_id, cx);
+                                }
+                            }
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(menu) = racing.clone() {
+                                this.toggle_menu(menu, cx);
+                            }
+                        }),
+                    )
+                    .when(can_race, |button| {
+                        button.tooltip(hint("Right-click to race this prompt", palette))
+                    })
+                    .child(if stopping {
+                        div()
+                            .size(px(composer::STOP_SIZE))
+                            .rounded(px(composer::STOP_RADIUS))
+                            .bg(rgb(palette.face))
+                            .into_any_element()
                     } else {
-                        this.submit_prompt(&pane_id, cx);
-                    }
-                }
+                        icon(Icon::ArrowUp, desktop::COMPOSER_GLYPH, palette.face)
+                            .into_any_element()
+                    }),
+            )
+            .children(popup.map(|body| {
+                menus::popup(
+                    palette,
+                    Anchor::BottomRight,
+                    (composer::SEND_WIDTH, -desktop::POPUP_GAP),
+                    body,
+                    cx,
+                )
             }))
-            .child(if stopping {
-                div()
-                    .size(px(composer::STOP_SIZE))
-                    .rounded(px(composer::STOP_RADIUS))
-                    .bg(rgb(palette.face))
-                    .into_any_element()
-            } else {
-                icon(Icon::ArrowUp, desktop::COMPOSER_GLYPH, palette.face).into_any_element()
-            })
             .into_any_element()
     }
 

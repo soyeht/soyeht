@@ -51,6 +51,8 @@ mod prefs_voice_cloud;
 mod prefs_voice_runtime;
 mod prelude;
 mod presentation;
+mod race_keep;
+mod race_popover;
 mod rail;
 mod readiness;
 mod resize_handles;

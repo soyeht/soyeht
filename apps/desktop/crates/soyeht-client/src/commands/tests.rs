@@ -622,6 +622,21 @@ fn a_trust_request_that_fails_says_so_in_place_and_adds_no_second_banner() {
 }
 
 #[test]
+fn a_move_that_fails_tells_the_replica_to_forget_its_pane_to_close() {
+    let command = Command::MoveTask {
+        workspace_id: "w1".into(),
+        task_id: "WS-2".into(),
+        state: soyeht_protocol::TaskState::Cancelled,
+        reason: "x".into(),
+    };
+    assert!(matches!(
+        command.failure(&crate::Error::Disconnected),
+        Some(Event::TaskMoveFailed { workspace_id, task_id })
+            if workspace_id == "w1" && task_id == "WS-2"
+    ));
+}
+
+#[test]
 fn a_trust_request_refused_for_the_role_carries_the_engines_sentence() {
     let command = Command::SetProjectTrust {
         workspace_id: "w1".into(),
