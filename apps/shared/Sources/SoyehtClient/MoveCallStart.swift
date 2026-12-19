@@ -288,17 +288,14 @@ extension MoveCall {
     case .failure(let halt): return endedBy(.source, halt, .cancelled)
     }
     let beforeCommit = source?.state == .preparing || source?.state == .prepared
+    let bounded = reach == .cancelling && beforeCommit
     let tries = MovePersist.times(UInt64(ClientPolicy.movePartRetries))
     let target: MoveInfo?
-    switch await status(
-      .target, moveId, reach == .cancelling && beforeCommit ? tries : .patient)
-    {
+    switch await status(.target, moveId, bounded ? tries : .patient) {
     case .success(let info): target = info
-    case .failure(.failed(let failure))
-    where reach == .cancelling && beforeCommit
-      && failure.isLost:
-      target = nil
-    case .failure(.person): return pauseWhileReading(.read(source))
+    case .failure(.failed(let failure)) where bounded && failure.isLost: target = nil
+    // A bounded ask does not wait for the person, so its halt is never theirs.
+    case .failure(.person) where !bounded: return pauseWhileReading(.read(source))
     case .failure(let halt): return endedBy(.target, halt, .cancelled)
     }
     return await next(
