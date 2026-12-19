@@ -310,6 +310,7 @@ struct MoveOpenMovesTests {
     #expect(MoveSheetEntry.arrival(for: "p", in: client)?.lines.first?.hasPrefix("Mac ") == true)
     #expect(MoveSheetEntry.arrival(for: "none", in: client) == nil)
     #expect(MoveSheetEntry.record(for: "p", in: client) == nil)
+  }
 
   @Test("a paused Bring it back can be closed while the pane is still the record that offers it")
   @MainActor func closingAPausedBringBack() async throws {
