@@ -592,12 +592,27 @@ pub(super) fn session_lost(
     changes: &mut Changes,
     reason: String,
 ) -> Result<()> {
+    record_lost(store, runtime.timestamp, state, saved, changes, reason)?;
+    open(store, runtime, state, saved, changes)
+}
+
+/// What the loss of a session is, before a new one is opened: the package queued, the event and
+/// the line of the transcript, and the pane with no session. A harness that stops while it loads
+/// the session a move placed ends here too, and opens its new session at its next start.
+pub(super) fn record_lost(
+    store: &(impl StorePort + TaskStorePort),
+    timestamp: &str,
+    state: &mut State,
+    saved: &StoredPane,
+    changes: &mut Changes,
+    reason: String,
+) -> Result<()> {
     changes.clear_replay = true;
     state.open_messages.clear();
     // The discarded replay may have reported subagents; none of them exist.
     super::subagents::forget_all(state);
     state.replay_role = None;
-    let text = match handover::carry_latest_messages(store, runtime.timestamp, state, saved)? {
+    let text = match handover::carry_latest_messages(store, timestamp, state, saved)? {
         Carried::Package => LOST_CONTINUING,
         Carried::Nothing => LOST_NEW_SESSION,
         Carried::Failed => LOST_NOT_CARRIED,
@@ -616,7 +631,7 @@ pub(super) fn session_lost(
     )?);
     state.session_id = None;
     state.has_finished_turn = false;
-    open(store, runtime, state, saved, changes)
+    Ok(())
 }
 
 /// How a turn ended, as the agent said; a reason this engine does not know is refused.
