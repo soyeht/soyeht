@@ -281,17 +281,20 @@ project would be trusted with it. The target clones with **its own credentials a
 configuration** through `soyeht_process::run` (a deadline, a bounded output, never under the Core
 lock): `git clone` with no hooks from a template, no tags, no submodules, and only the protocols of
 an address of a remote repository, and never a question to a person: no terminal prompt, no
-credential manager window, no ssh passphrase or host question, so a clone that needs one fails. The
-progress phase is `cloning`. The project's folder is made first, empty and private, by the same
-rules as `project.folder.create` (named from the repository's name, a number added when that is
-taken, the Windows device names and the length cap of `projectFolderNameChars`), and **recorded on the
-move's row** before git fills it. The clone is made in place and runs on a thread of its own, not one
-of the shared workers, because it may take as long as its deadline. A move that ends while it holds a
-folder no workspace owns (the move is `cancelled`, or the engine stopped in the middle of the clone
-and its next start cancelled it as interrupted) removes that folder, off the lock, so no stop leaves
-a half project behind. The folder becomes the target's workspace only when the clone is whole: the
-row names the workspace and the project is made, trusted as the person decided, in one change, and the
-arrival goes on exactly as in section 5.2.
+credential manager window (`GCM_INTERACTIVE=never`), no ssh passphrase or host question (ssh runs in
+batch mode), so a clone that needs one fails. Setting `GIT_SSH_COMMAND` replaces the person's
+`core.sshCommand` for this command; ssh keeps its own configuration and agent. The progress phase is
+`cloning`. The clone is made in a folder of the move's own beside the projects
+(`projects/.soyeht-clone-<moveId>`), which is **recorded on the move's row** before git starts, and
+it runs on a thread of its own, not one of the shared workers, because it may take as long as its
+deadline. The folder takes the project's name (named from the repository's name by the rules of
+`project.folder.create`: a number added when taken, the Windows device names, the length cap of
+`projectFolderNameChars`) only when the clone is whole, by one rename in the same change that makes
+the project, so a name is never free while a git that outlived an engine may still write under it.
+A move that ends while its row names a folder no workspace owns (the move is `cancelled`, or the
+engine stopped in the middle of the clone and its next start cancelled it as interrupted) removes
+that folder, off the lock, so no stop leaves a half project behind. The new project is a workspace
+of the target, trusted as the person decided, and the arrival goes on exactly as in section 5.2.
 
 `move.cancel` does not end a move that is cloning (it answers that the move is working): the clone
 ends by its own deadline, and a person who does not want it waits for that or stops the engine. The

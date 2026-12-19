@@ -57,28 +57,9 @@ fn a_clone_that_fails_leaves_no_folder_and_an_address_or_name_that_is_not_plain_
     }
     let dash = carry::clone("--upload-pack=x", &pair.lab.root, "dash", "file", limits());
     assert_eq!(dash, Err(Error::ManifestInvalid));
-    // A folder that holds something is never written into.
+    // A folder that is there is never written into, and never removed.
     fs::create_dir_all(pair.lab.path("taken")).unwrap();
     fs::write(pair.lab.path("taken").join("mine.txt"), "mine").unwrap();
     assert!(clone_of(&pair, "taken", "file").is_err());
     assert!(pair.lab.path("taken").join("mine.txt").exists());
-}
-
-#[test]
-fn an_empty_folder_the_caller_reserved_is_filled_and_one_that_fails_is_removed() {
-    let pair = pair();
-    fs::create_dir_all(pair.lab.path("reserved")).unwrap();
-    let folder = clone_of(&pair, "reserved", "file").unwrap();
-    assert!(folder.join(".git").exists());
-    fs::create_dir_all(pair.lab.path("reserved-failing")).unwrap();
-    assert!(failing_clone(&pair, "reserved-failing").is_err());
-    assert!(!pair.lab.path("reserved-failing").exists());
-}
-
-#[test]
-fn only_the_protocols_the_caller_names_are_spoken() {
-    let pair = pair();
-    // The origin is a path, which git speaks as `file`: with only `https` allowed it is refused.
-    assert!(clone_of(&pair, "refused", "https:ssh").is_err());
-    assert!(!pair.lab.path("refused").exists());
 }

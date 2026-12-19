@@ -107,12 +107,42 @@ fn make_folder(root: &Path, base: &str) -> Result<PathBuf> {
     Err(errors::invalid("There are too many projects of that name"))
 }
 
-/// Makes the empty, private folder of a project a move clones, named from the project's name under
-/// the data directory's `projects` folder, and returns it. The caller records it before it fills it.
-pub(crate) fn reserve(data: &Path, name: &str) -> Result<PathBuf> {
+/// The data directory's `projects` folder, made private when it is not there yet.
+pub(crate) fn projects_root(data: &Path) -> Result<PathBuf> {
     let root = data.join(PROJECTS_DIRECTORY);
     ensure_private_dir(&root)?;
-    make_folder(&root, &folder_name(name))
+    Ok(root)
+}
+
+/// Moves the folder `from` (a clone the move made, under `root`) to the first free folder named
+/// from the project's name, as `make_folder` would have made it, and returns the new folder. It is
+/// one rename of a folder beside its own, which a name another process took does not fail: the
+/// next number is tried.
+pub(crate) fn name_into(root: &Path, name: &str, from: &Path) -> Result<PathBuf> {
+    let base = folder_name(name);
+    for number in 1..=SAME_NAME_FOLDERS {
+        let named = if number == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{number}")
+        };
+        let path = root.join(named);
+        match soyeht_platform::fs::rename_no_replace(from, &path) {
+            Ok(()) => {
+                if let Err(error) = ensure_private_dir(&path) {
+                    // The folder goes back to where the move's row names it.
+                    if let Err(back) = soyeht_platform::fs::rename_no_replace(&path, from) {
+                        soyeht_platform::log::failure("engine.project_folder_return_failed", &back);
+                    }
+                    return Err(error.into());
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(errors::io(error)),
+        }
+    }
+    Err(errors::invalid("There are too many projects of that name"))
 }
 
 /// Removes a folder this request made and nothing refers to: it is empty.
@@ -133,7 +163,8 @@ pub(crate) fn create(core: &mut Core, connection: &str, params: &Value) -> Resul
             limits::PROJECT_NAME_CHARS
         )));
     }
-    let folder = reserve(&core.directory, name)?;
+    let root = projects_root(&core.directory)?;
+    let folder = make_folder(&root, &folder_name(name))?;
     let path = match canonical_text(&folder) {
         Ok(path) => path,
         Err(error) => {

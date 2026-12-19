@@ -128,3 +128,36 @@ fn the_target_check_says_cloneable_only_for_the_address_of_a_remote_repository()
         assert!(ask(local)["cloneable"].is_null(), "{local}");
     }
 }
+
+#[test]
+fn a_clone_cut_short_by_a_stop_leaves_no_folder_and_frees_no_name_that_git_may_still_write() {
+    let mut pair = pair_to_clone("clone-stopped", "clone-stop");
+    fs::write(pair.target.path.join("test-move-clone-delay-ms"), "600000").unwrap();
+    pair.app.call(
+        "move.materialize",
+        json!({"moveId":"clone-stop","trustWorktree":true,"idempotencyKey":"materialize-stop"}),
+    );
+    // The clone is whole and waits for its name: it sits in the folder of the move's own, which the
+    // move's row names, and no project of the origin's name exists.
+    let staging = pair.target.path.join("projects/.soyeht-clone-clone-stop");
+    wait_until("the clone is whole in the folder of its own", || {
+        staging.join(".git").exists()
+    });
+    assert!(!pair.target.path.join("projects/origin").exists());
+    fs::remove_file(pair.target.path.join("test-move-clone-delay-ms")).unwrap();
+    pair.target.kill_engine();
+    pair.target.start();
+    let mut client = pair.target.subscribed_client();
+    wait_until("the next start ends the move that was cloning", || {
+        status(&mut client, "clone-stop")["state"] == "cancelled"
+    });
+    assert_eq!(status(&mut client, "clone-stop")["reason"], "interrupted");
+    wait_until("the folder of the move is removed", || !staging.exists());
+    assert!(
+        fs::read_dir(pair.target.path.join("projects"))
+            .unwrap()
+            .next()
+            .is_none(),
+        "nothing is left in the projects folder"
+    );
+}
