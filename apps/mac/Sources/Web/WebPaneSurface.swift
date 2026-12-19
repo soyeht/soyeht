@@ -152,35 +152,104 @@ private struct WebNavigationBar: View {
   @State private var findMatched: Bool?
 
   var body: some View {
-    HStack(spacing: MacTheme.Space.x8) {
-      navigationButton("chevron.left", "Back", enabled: session.canGoBack) {
-        navigate(nil, .back)
+    // The address keeps the room to be read; what does not fit leaves the bar for the "…" menu
+    // (`WebToolbarPolicy`).
+    GeometryReader { geometry in
+      let plan = WebToolbarPolicy.plan(width: geometry.size.width)
+      HStack(spacing: MacTheme.Space.x8) {
+        navigationButton("chevron.left", "Back", enabled: session.canGoBack) {
+          navigate(nil, .back)
+        }
+        navigationButton("chevron.right", "Forward", enabled: session.canGoForward) {
+          navigate(nil, .forward)
+        }
+        navigationButton("arrow.clockwise", "Reload") {
+          navigate(nil, NSEvent.modifierFlags.contains(.shift) ? .reload_ignoring_cache : .reload)
+        }
+        addressField(showsServerLabel: plan.showsServerLabel)
+          .frame(minWidth: WebToolbarPolicy.addressMinimum)
+        ForEach(plan.onBar, id: \.self) { control in
+          barControl(control, pickShowsLabel: plan.pickShowsLabel)
+        }
+        if !plan.inMenu.isEmpty { overflowMenu(plan.inMenu) }
       }
-      navigationButton("chevron.right", "Forward", enabled: session.canGoForward) {
-        navigate(nil, .forward)
-      }
-      navigationButton("arrow.clockwise", "Reload") {
-        navigate(nil, NSEvent.modifierFlags.contains(.shift) ? .reload_ignoring_cache : .reload)
-      }
-      addressField
-      viewportMenu
-      zoomMenu
-      findButton
-      pickButton
-      inspectorButton
-      screenshotMenu
-      navigationButton("arrow.up.right.square", "Open in system browser") { openExternally() }
+      .padding(.horizontal, MacTheme.Space.x10)
+      .frame(width: geometry.size.width, height: geometry.size.height)
     }
-    .padding(.horizontal, MacTheme.Space.x10)
     .frame(height: PaneLayoutContentMetrics.webNavigationHeight)
     .paneCard(radius: MacTheme.Radius.pill)
   }
 
+  @ViewBuilder private func barControl(_ control: WebToolbarControl, pickShowsLabel: Bool)
+    -> some View
+  {
+    switch control {
+    case .viewport: viewportMenu
+    case .zoom: zoomMenu
+    case .find: findButton
+    case .pick: pickButton(showsLabel: pickShowsLabel)
+    case .inspector: inspectorButton
+    case .screenshot: screenshotMenu
+    case .openExternally:
+      navigationButton("arrow.up.right.square", "Open in system browser") { openExternally() }
+    }
+  }
+
+  /// The controls that did not fit the bar, in a menu. Find and the inspector open their popover
+  /// from it, as they do from their own buttons.
+  private func overflowMenu(_ controls: [WebToolbarControl]) -> some View {
+    Menu {
+      ForEach(controls, id: \.self) { control in
+        switch control {
+        case .viewport: Menu("Viewport") { viewportItems }
+        case .zoom: Menu("Zoom (\(session.zoomPercent)%)") { zoomItems }
+        case .find: Button("Find in page") { findPresented = true }
+        case .pick:
+          Button(session.elementPicker.isActive ? "Stop picking" : "Pick element") {
+            session.noteHumanInput()
+            togglePicker()
+          }
+        case .inspector:
+          Button("Web Inspector") {
+            session.webView.isInspectable = true
+            inspectorPresented = true
+          }
+        case .screenshot: Menu("Screenshot") { screenshotItems }
+        case .openExternally: Button("Open in system browser") { openExternally() }
+        }
+      }
+    } label: {
+      Image(systemName: "ellipsis").frame(width: 12, height: 12).foregroundStyle(MacTheme.ink)
+    }
+    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+    .help("More").accessibilityLabel("More")
+    .popover(isPresented: popoverBinding($findPresented, hostedBy: .find, in: controls)) {
+      findPopover
+    }
+    .popover(isPresented: popoverBinding($inspectorPresented, hostedBy: .inspector, in: controls)) {
+      inspectorPopover
+    }
+  }
+
+  /// A popover is shown from the menu only while the control that opens it is in the menu.
+  private func popoverBinding(
+    _ presented: Binding<Bool>, hostedBy control: WebToolbarControl,
+    in controls: [WebToolbarControl]
+  ) -> Binding<Bool> {
+    Binding(
+      get: { presented.wrappedValue && controls.contains(control) },
+      set: { presented.wrappedValue = $0 })
+  }
+
+  @ViewBuilder private var zoomItems: some View {
+    Button("Zoom out") { setZoom(session.zoomPercent.saturatingSubtract(10)) }
+    Button("Actual size") { setZoom(100) }
+    Button("Zoom in") { setZoom(min(200, session.zoomPercent + 10)) }
+  }
+
   private var zoomMenu: some View {
     Menu {
-      Button("Zoom out") { setZoom(session.zoomPercent.saturatingSubtract(10)) }
-      Button("Actual size") { setZoom(100) }
-      Button("Zoom in") { setZoom(min(200, session.zoomPercent + 10)) }
+      zoomItems
     } label: {
       Text("\(session.zoomPercent)%")
         .font(MacTheme.mono(MacTheme.TypeScale.micro))
@@ -191,27 +260,29 @@ private struct WebNavigationBar: View {
 
   private var findButton: some View {
     navigationButton("magnifyingglass", "Find in page") { findPresented.toggle() }
-      .popover(isPresented: $findPresented) {
-        VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-          Text("Find in page")
-            .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-          TextField("Text", text: $findText)
-            .font(MacTheme.ui(MacTheme.TypeScale.caption))
-            .textFieldStyle(.plain).padding(.horizontal, MacTheme.Space.x8)
-            .frame(width: 220, height: 26).paneWell(radius: MacTheme.Radius.compact)
-            .onSubmit { find(backwards: false) }
-          HStack {
-            Button("Previous") { find(backwards: true) }
-            Button("Next") { find(backwards: false) }
-            Spacer()
-            if let findMatched {
-              Text(findMatched ? "Match found" : "No match")
-                .font(MacTheme.ui(MacTheme.TypeScale.micro))
-                .foregroundStyle(findMatched ? MacTheme.success : MacTheme.muted)
-            }
-          }.buttonStyle(.plain)
-        }.padding(MacTheme.Space.x12)
-      }
+      .popover(isPresented: $findPresented) { findPopover }
+  }
+
+  private var findPopover: some View {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
+      Text("Find in page")
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
+      TextField("Text", text: $findText)
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
+        .textFieldStyle(.plain).padding(.horizontal, MacTheme.Space.x8)
+        .frame(width: 220, height: 26).paneWell(radius: MacTheme.Radius.compact)
+        .onSubmit { find(backwards: false) }
+      HStack {
+        Button("Previous") { find(backwards: true) }
+        Button("Next") { find(backwards: false) }
+        Spacer()
+        if let findMatched {
+          Text(findMatched ? "Match found" : "No match")
+            .font(MacTheme.ui(MacTheme.TypeScale.micro))
+            .foregroundStyle(findMatched ? MacTheme.success : MacTheme.muted)
+        }
+      }.buttonStyle(.plain)
+    }.padding(MacTheme.Space.x12)
   }
 
   private var inspectorButton: some View {
@@ -219,27 +290,33 @@ private struct WebNavigationBar: View {
       session.webView.isInspectable = true
       inspectorPresented.toggle()
     }
-    .popover(isPresented: $inspectorPresented) {
-      VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-        Text("Web Inspector")
-          .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-        Text("This pane is inspectable. Choose it from Safari’s Develop menu.")
-          .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.secondary)
-          .frame(width: 240, alignment: .leading)
-        Button("Open Safari") { openSafari() }
-          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-          .buttonStyle(.plain).foregroundStyle(MacTheme.accent)
-      }.padding(MacTheme.Space.x12)
-    }
+    .popover(isPresented: $inspectorPresented) { inspectorPopover }
+  }
+
+  private var inspectorPopover: some View {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
+      Text("Web Inspector")
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
+      Text("This pane is inspectable. Choose it from Safari’s Develop menu.")
+        .font(MacTheme.ui(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.secondary)
+        .frame(width: 240, alignment: .leading)
+      Button("Open Safari") { openSafari() }
+        .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+        .buttonStyle(.plain).foregroundStyle(MacTheme.accent)
+    }.padding(MacTheme.Space.x12)
+  }
+
+  @ViewBuilder private var screenshotItems: some View {
+    Button("Copy viewport") { screenshot(fullPage: false, destination: .clipboard) }
+    Button("Copy full page") { screenshot(fullPage: true, destination: .clipboard) }
+    Divider()
+    Button("Save viewport…") { screenshot(fullPage: false, destination: .file) }
+    Button("Save full page…") { screenshot(fullPage: true, destination: .file) }
   }
 
   private var screenshotMenu: some View {
     Menu {
-      Button("Copy viewport") { screenshot(fullPage: false, destination: .clipboard) }
-      Button("Copy full page") { screenshot(fullPage: true, destination: .clipboard) }
-      Divider()
-      Button("Save viewport…") { screenshot(fullPage: false, destination: .file) }
-      Button("Save full page…") { screenshot(fullPage: true, destination: .file) }
+      screenshotItems
     } label: {
       Image(systemName: "camera").frame(width: 12, height: 12).foregroundStyle(MacTheme.ink)
     }
@@ -293,14 +370,17 @@ private struct WebNavigationBar: View {
     }
   }
 
-  private var pickButton: some View {
+  private func pickButton(showsLabel: Bool) -> some View {
     Button {
       session.noteHumanInput()
       togglePicker()
     } label: {
       HStack(spacing: MacTheme.Space.x6) {
         Image(systemName: "cursorarrow.click.2").frame(width: 11, height: 11)
-        Text("Pick element").font(MacTheme.ui(MacTheme.TypeScale.micro))
+        if showsLabel {
+          Text("Pick element").font(MacTheme.ui(MacTheme.TypeScale.micro)).lineLimit(1)
+            .fixedSize()
+        }
       }
       .foregroundStyle(session.elementPicker.isActive ? MacTheme.accent : MacTheme.ink)
       .padding(.horizontal, MacTheme.Space.x8).frame(height: 20)
@@ -309,16 +389,21 @@ private struct WebNavigationBar: View {
         in: Capsule())
     }
     .buttonStyle(.plain).help("Pick an element for an agent request")
+    .accessibilityLabel("Pick element")
+  }
+
+  @ViewBuilder private var viewportItems: some View {
+    viewportButton("Responsive", .responsive)
+    viewportButton("iPhone SE", .iphone_se)
+    viewportButton("iPhone 15 Pro", .iphone15_pro)
+    viewportButton("iPad", .ipad)
+    Divider()
+    Button("Rotate") { resize(session.viewport?.preset ?? .responsive, true) }
   }
 
   private var viewportMenu: some View {
     Menu {
-      viewportButton("Responsive", .responsive)
-      viewportButton("iPhone SE", .iphone_se)
-      viewportButton("iPhone 15 Pro", .iphone15_pro)
-      viewportButton("iPad", .ipad)
-      Divider()
-      Button("Rotate") { resize(session.viewport?.preset ?? .responsive, true) }
+      viewportItems
     } label: {
       Image(systemName: "rectangle.on.rectangle")
         .frame(width: 12, height: 12)
@@ -335,7 +420,7 @@ private struct WebNavigationBar: View {
     Button(label) { resize(preset, false) }
   }
 
-  private var addressField: some View {
+  private func addressField(showsServerLabel: Bool) -> some View {
     HStack(spacing: MacTheme.Space.x6) {
       Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
         .foregroundStyle(secure ? MacTheme.muted : MacTheme.warning)
@@ -344,7 +429,7 @@ private struct WebNavigationBar: View {
         .font(MacTheme.mono(MacTheme.TypeScale.small))
         .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
         .onSubmit { navigate(address, nil) }
-      if let label = serverLabel {
+      if showsServerLabel, let label = serverLabel {
         Text(label)
           .font(MacTheme.ui(MacTheme.TypeScale.micro))
           .foregroundStyle(MacTheme.muted)
@@ -462,38 +547,61 @@ private struct WebStatusBar: View {
   @State private var observationsPresented = false
 
   var body: some View {
-    HStack(spacing: MacTheme.Space.x14) {
-      if let server {
-        Text("Local server · port \(identifier: server.port) · pid \(identifier: server.pid)")
-          .font(MacTheme.mono(MacTheme.TypeScale.micro))
-      }
-      if let viewport {
-        Text("\(identifier: viewport.width) × \(identifier: viewport.height)")
-          .font(MacTheme.mono(MacTheme.TypeScale.micro))
-      }
-      Spacer(minLength: 0)
-      Button {
-        observationsPresented.toggle()
-      } label: {
-        HStack(spacing: MacTheme.Space.x6) {
-          Image(systemName: "terminal").foregroundStyle(MacTheme.warning)
-          Text("console: \(view?.warnings ?? 0) warnings · \(view?.errors ?? 0) errors")
-            .font(MacTheme.ui(MacTheme.TypeScale.micro))
+    // One line: what does not fit the pane's width is dropped, the least useful first
+    // (`WebStatusPolicy`), and no text wraps.
+    GeometryReader { geometry in
+      let shown = WebStatusPolicy.shown(
+        width: geometry.size.width,
+        characters: [
+          .localServer: serverText?.count ?? 0, .viewport: viewportText?.count ?? 0,
+          .console: consoleText.count, .session: sessionLabel.count,
+        ])
+      HStack(spacing: MacTheme.Space.x14) {
+        if shown.contains(.localServer), let serverText {
+          Text(serverText).font(MacTheme.mono(MacTheme.TypeScale.micro)).fixedSize()
+        }
+        if shown.contains(.viewport), let viewportText {
+          Text(viewportText).font(MacTheme.mono(MacTheme.TypeScale.micro)).fixedSize()
+        }
+        Spacer(minLength: 0)
+        Button {
+          observationsPresented.toggle()
+        } label: {
+          HStack(spacing: MacTheme.Space.x6) {
+            Image(systemName: "terminal").foregroundStyle(MacTheme.warning)
+            Text(consoleText).font(MacTheme.ui(MacTheme.TypeScale.micro)).fixedSize()
+          }
+        }
+        .buttonStyle(.plain)
+        .help("Console and network activity")
+        .popover(isPresented: $observationsPresented) {
+          WebObservationPanel(session: session).overlayScrollersWithin()
+        }
+        if shown.contains(.session) {
+          Text(sessionLabel).font(MacTheme.ui(MacTheme.TypeScale.micro)).fixedSize()
         }
       }
-      .buttonStyle(.plain)
-      .help("Console and network activity")
-      .popover(isPresented: $observationsPresented) {
-        WebObservationPanel(session: session).overlayScrollersWithin()
-      }
-      Text(sessionLabel)
-        .font(MacTheme.ui(MacTheme.TypeScale.micro))
+      .lineLimit(1)
+      .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+      .clipped()
     }
     .foregroundStyle(MacTheme.muted)
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: PaneLayoutContentMetrics.webStatusHeight)
     .background(MacTheme.canvas)
     .clipShape(RoundedRectangle(cornerRadius: MacTheme.Space.x8, style: .continuous))
+  }
+
+  private var serverText: String? {
+    server.map { "Local server · port \(String($0.port)) · pid \(String($0.pid))" }
+  }
+
+  private var viewportText: String? {
+    viewport.map { "\(String($0.width)) × \(String($0.height))" }
+  }
+
+  private var consoleText: String {
+    "console: \(view?.warnings ?? 0) warnings · \(view?.errors ?? 0) errors"
   }
 
   private var server: LocalServer? {
