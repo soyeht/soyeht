@@ -26,6 +26,17 @@ enum AgentPaneFit {
   /// rows under it and the room for the buttons of a request that waits.
   static let giveUpOrder: [AgentPaneSlot] = [.stage, .task, .banner]
 
+  /// What the rows need at their minimum, with the gaps between them.
+  private static func needed(_ rows: [AgentPaneRow], spacing: CGFloat) -> CGFloat {
+    let shown = rows.filter { $0.slot == .conversation || $0.ideal > 0 }
+    return shown.reduce(0) { $0 + $1.minimum } + spacing * CGFloat(max(0, shown.count - 1))
+  }
+
+  /// Whether every row fits at its minimum: none is given up.
+  static func fits(rows: [AgentPaneRow], available: CGFloat, spacing: CGFloat) -> Bool {
+    needed(rows, spacing: spacing) <= available
+  }
+
   /// The height of each row that is shown. A row that is given up is not in the result.
   ///
   /// `available` is the body's height and `spacing` the gap between shown rows. The conversation
@@ -34,10 +45,7 @@ enum AgentPaneFit {
     rows: [AgentPaneRow], available: CGFloat, spacing: CGFloat
   ) -> [AgentPaneSlot: CGFloat] {
     var kept = rows.filter { $0.slot == .conversation || $0.ideal > 0 }
-    func needed(_ rows: [AgentPaneRow]) -> CGFloat {
-      rows.reduce(0) { $0 + $1.minimum } + spacing * CGFloat(max(0, rows.count - 1))
-    }
-    for slot in giveUpOrder where needed(kept) > available {
+    for slot in giveUpOrder where needed(kept, spacing: spacing) > available {
       kept.removeAll { $0.slot == slot }
     }
     var heights: [AgentPaneSlot: CGFloat] = [:]
@@ -84,7 +92,7 @@ struct AgentPaneLayout: Layout {
       view(.controls, in: subviews)?
       .sizeThatFits(ProposedViewSize(width: largest, height: nil)).height ?? 0
     return AvatarPlaceNeeds(
-      conversationWidth: conversationMinimumWidth,
+      conversationWidth: conversationMinimumWidth + PaneLayoutContentMetrics.agentBodySpacing,
       conversationHeight: PaneLayoutContentMetrics.agentTranscriptFixtureHeight
         + PaneLayoutContentMetrics.agentComposerFixtureHeight,
       under: controls + PaneInteriorMetrics.compactSpacing,
@@ -124,7 +132,8 @@ struct AgentPaneLayout: Layout {
       placer.avatar(
         at: origin, side: place.side,
         controls: CGSize(width: place.side, height: avatar.under - gap))
-      let leading = avatar.insetX + place.side
+      // The rows start a row's gap from the square, which the conversation's width counted.
+      let leading = avatar.insetX + place.side + PaneLayoutContentMetrics.agentBodySpacing
       let beside = CGRect(
         x: bounds.minX + leading, y: bounds.minY, width: bounds.width - leading,
         height: bounds.height)
@@ -132,27 +141,38 @@ struct AgentPaneLayout: Layout {
     case .top:
       // Under its square, the avatar's line and buttons; beside it, when the pane has no room
       // under it.
-      let beside = bounds.width - 2 * avatar.insetX - place.side - gap
-      let controls =
-        place.compact
-        ? view(.controls, in: subviews)?
+      let others = rows(subviews, width: bounds.width)
+      func band(_ place: AvatarPlace) -> CGFloat {
+        guard place.compact else { return avatar.insetY + place.side + avatar.under }
+        let beside = bounds.width - 2 * avatar.insetX - place.side - gap
+        let controls =
+          view(.controls, in: subviews)?
           .sizeThatFits(ProposedViewSize(width: beside, height: nil)).height ?? 0
-        : 0
-      let band =
-        avatar.insetY + (place.compact ? max(place.side, controls) : place.side + avatar.under)
-      let rows =
-        rows(subviews, width: bounds.width)
-        + [AgentPaneRow(slot: .stage, ideal: band, minimum: band)]
-      placer.column(rows, in: bounds) { band in
+        return avatar.insetY + max(place.side, controls)
+      }
+      func stage(_ place: AvatarPlace) -> [AgentPaneRow] {
+        others + [AgentPaneRow(slot: .stage, ideal: band(place), minimum: band(place))]
+      }
+      // With the task row and the banner above it the avatar may not fit at the size the rule
+      // gave it: it is the smallest, and given up only when even that does not fit.
+      var place = place
+      let spacing = PaneLayoutContentMetrics.agentBodySpacing
+      if !place.compact,
+        !AgentPaneFit.fits(rows: stage(place), available: bounds.height, spacing: spacing)
+      {
+        place = AvatarPlace(dock: .top, side: avatar.smallest, compact: true)
+      }
+      let placed = place
+      placer.column(stage(placed), in: bounds) { band in
         let origin = CGPoint(
-          x: place.compact ? band.minX + avatar.insetX : band.midX - place.side / 2,
+          x: placed.compact ? band.minX + avatar.insetX : band.midX - placed.side / 2,
           y: band.minY + avatar.insetY)
-        let beside = origin.x + place.side + gap
+        let beside = origin.x + placed.side + gap
         placer.avatar(
-          at: origin, side: place.side, beside: place.compact,
-          controls: place.compact
-            ? CGSize(width: band.maxX - avatar.insetX - beside, height: place.side)
-            : CGSize(width: place.side, height: avatar.under - gap))
+          at: origin, side: placed.side, beside: placed.compact,
+          controls: placed.compact
+            ? CGSize(width: band.maxX - avatar.insetX - beside, height: placed.side)
+            : CGSize(width: placed.side, height: avatar.under - gap))
       }
     }
   }

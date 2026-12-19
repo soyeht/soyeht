@@ -55,12 +55,14 @@ public struct AvatarPaneControls: View {
 struct AvatarCaptionText: View {
   let line: (text: String, isNotice: Bool)
   let style: AgentConversationStyle
+  var lines = 2
 
   var body: some View {
     Text(line.text)
       .font(style.captionFont)
       .foregroundStyle(line.isNotice ? style.warning : style.secondary)
-      .lineLimit(2)
+      .lineLimit(lines)
+      .help(line.text)
       .accessibilityIdentifier("avatar-caption")
   }
 }
@@ -93,8 +95,9 @@ struct AvatarVoiceButtons: View {
 }
 
 /// The line and the buttons of an avatar that is docked in a pane: under its square, or beside it
-/// when the pane has no room under it. The line keeps its height when it has nothing to say, so
-/// the conversation does not move when the avatar starts to listen.
+/// when the pane has no room under it. The line is one line, cut where it does not fit (the
+/// whole text is its help), and keeps its height when it has nothing to say, so the layout that
+/// measured it holds and the conversation does not move when the avatar starts to listen.
 struct AvatarDockControls: View {
   let session: AvatarPaneSession
   let style: AgentConversationStyle
@@ -103,7 +106,7 @@ struct AvatarDockControls: View {
   var body: some View {
     VStack(spacing: PaneInteriorMetrics.compactSpacing) {
       if let line = AvatarPaneCaption.line(state: session.state, notice: session.notice) {
-        AvatarCaptionText(line: line, style: style).multilineTextAlignment(.center)
+        AvatarCaptionText(line: line, style: style, lines: 1).multilineTextAlignment(.center)
       } else {
         Text(verbatim: " ").font(style.captionFont).hidden().accessibilityHidden(true)
       }
@@ -146,8 +149,7 @@ public struct AvatarPaneStage: View {
         caption(session.faceCaption)
       }
     }
-    .modifier(AvatarStageFrame(docked: docked))
-    .background(background)
+    .modifier(AvatarStageFrame(docked: docked, background: background))
     .contentShape(Rectangle())
     .onTapGesture { session.interrupt() }
     .accessibilityIdentifier("avatar-stage")
@@ -163,17 +165,21 @@ public struct AvatarPaneStage: View {
 }
 
 /// The frame of the avatar's stage: the full height of a band across the pane, or the whole of
-/// the square the pane's column gives it, cut to the card's rounded corners.
+/// the square the pane's column gives it. The square's background is drawn before the corners are
+/// cut, so that it is rounded too.
 private struct AvatarStageFrame: ViewModifier {
   let docked: Bool
+  let background: Color
 
   func body(content: Content) -> some View {
     if docked {
       content
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(background)
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.card))
     } else {
       content.frame(maxWidth: .infinity).frame(height: DesignTokens.Layout.avatarStageHeight)
+        .background(background)
     }
   }
 }

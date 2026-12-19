@@ -232,12 +232,20 @@
   /// Where the layout puts the avatar's square (red), its line and buttons (green) and the
   /// conversation (blue), read from a rendering of the real layout.
   @MainActor @Suite struct AvatarDockLayoutTests {
-    private func rects(body: CGSize) -> (stage: CGRect?, controls: CGRect?, conversation: CGRect?) {
+    private func rects(body: CGSize, taskAndBanner: Bool = false, conversationMinimum: CGFloat = 0)
+      -> (stage: CGRect?, controls: CGRect?, conversation: CGRect?)
+    {
       let view = AgentPaneLayout(hasAvatar: true, conversationMinimumWidth: 300) {
+        if taskAndBanner {
+          Color(red: 0, green: 1, blue: 1).frame(height: 34)
+            .layoutValue(key: AgentPaneSlotKey.self, value: .task)
+          Color(red: 1, green: 1, blue: 0).frame(height: 40)
+            .layoutValue(key: AgentPaneSlotKey.self, value: .banner)
+        }
         Color(red: 1, green: 0, blue: 0).layoutValue(key: AgentPaneSlotKey.self, value: .stage)
         Color(red: 0, green: 1, blue: 0).frame(height: 40)
           .layoutValue(key: AgentPaneSlotKey.self, value: .controls)
-        Color(red: 0, green: 0, blue: 1).layoutValue(
+        Color(red: 0, green: 0, blue: 1).frame(minHeight: conversationMinimum).layoutValue(
           key: AgentPaneSlotKey.self, value: .conversation)
       }
       .frame(width: body.width, height: body.height)
@@ -259,6 +267,38 @@
       #expect(conversation.minX >= stage.maxX - 1, "the conversation is beside it")
       let controls = try #require(found.controls)
       #expect(controls.minY >= stage.maxY - 1 && abs(controls.midX - stage.midX) < 2)
+    }
+
+    @Test func aPaneWithATaskRowAndABannerKeepsTheAvatarAsTheSmallestBeforeGivingItUp() throws {
+      // The avatar fits above the conversation at 107 points, but not with the two rows above
+      // it: it shrinks to the smallest, which fits.
+      let found = rects(
+        body: CGSize(width: 340, height: 380), taskAndBanner: true, conversationMinimum: 150)
+      let stage = try #require(found.stage)
+      #expect(abs(stage.width - DesignTokens.Layout.avatarStageCollapsedHeight) < 2)
+      // Every height down to where even the smallest does not fit has an avatar.
+      for height in stride(from: 380.0, through: 340.0, by: -4.0) {
+        let shown = rects(
+          body: CGSize(width: 340, height: height), taskAndBanner: true, conversationMinimum: 150)
+        #expect(shown.stage != nil, "height \(height)")
+      }
+    }
+
+    @Test func theDockedSquareIsRoundedWhateverItsBackground() throws {
+      let session = AgentColumnBench.session()
+      let style = AgentConversationStyle.pane(
+        SoyehtThemeColorSet(palette: AgentColumnBench.palette))
+      let view = AvatarPaneStage(
+        session: session, style: style, background: Color(red: 1, green: 0, blue: 0), docked: true)
+      let bitmap = try #require(
+        PaneInteriorRendering.bitmap(view, size: CGSize(width: 200, height: 200)))
+      func isRed(_ x: Int, _ y: Int) -> Bool {
+        guard let color = bitmap.colorAt(x: x, y: y) else { return false }
+        return color.redComponent > 0.9 && color.greenComponent < 0.1 && color.alphaComponent > 0.9
+      }
+      #expect(isRed(200, 60), "the square is filled")
+      #expect(!isRed(1, 1), "its corner is cut, not a sharp square")
+      #expect(!isRed(398, 398))
     }
 
     @Test func aNarrowTallPaneHasTheAvatarAboveTheConversation() throws {
