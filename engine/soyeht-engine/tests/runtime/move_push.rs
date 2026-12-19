@@ -63,19 +63,26 @@ fn a_pane_that_does_not_exist_is_not_pushed() {
 #[test]
 fn a_hook_of_the_repository_does_not_run_and_the_reasons_git_has_stay_what_they_are() {
     let mut pair = pair_to_push("push-hooks");
-    let hook = pair.work.join(".git/hooks/pre-push");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    // The repository names a directory of hooks of its own, and its pre-push hook says it ran.
+    let hooks = pair.work.join("my-hooks");
+    fs::create_dir_all(&hooks).unwrap();
     let ran = pair.work.join("hook-ran");
+    let script = hooks.join("pre-push");
     fs::write(
-        &hook,
+        &script,
         format!("#!/bin/sh\ntouch '{}'\nexit 1\n", ran.display()),
     )
     .unwrap();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(&script)
+        .status()
+        .unwrap();
+    git(
+        &pair.work,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
     let head = git(&pair.work, &["rev-parse", "HEAD"]);
     let pushed = push(&mut pair, "push-hooked");
     assert_eq!(pushed["result"]["head"], head, "{pushed}");

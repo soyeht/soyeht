@@ -8,13 +8,7 @@
 //! no question to a person (the same access as a clone's) and never forced.
 
 use super::{check, refused};
-use crate::{
-    core::Core,
-    dispatch::Outcome,
-    errors::{self, Result},
-    model,
-    offload::Offload,
-};
+use crate::{core::Core, dispatch::Outcome, errors, model, offload::Offload};
 use serde_json::Value;
 use soyeht_protocol::{MovePushParams, MovePushResult, MoveRefusal, method};
 use soyeht_vcs::carry::{self, Rules};
@@ -38,7 +32,7 @@ fn push_key(pane: &str) -> String {
     format!("move-push:{pane}")
 }
 
-pub(super) fn push(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
+pub(super) fn push(core: &mut Core, connection: &str, params: &Value) -> errors::Result<Outcome> {
     let request: MovePushParams = model::typed_params(params)?;
     if let Some(result) = core.repeated_mutation(connection, method::MOVE_PUSH, params)? {
         return Ok(Outcome::Reply(result));
