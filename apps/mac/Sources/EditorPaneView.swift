@@ -539,22 +539,21 @@ private struct EditorReviewCommentSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
       Text("Request a change on line \(identifier: UInt64(line ?? 0) + 1)")
-        .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       Text("The request goes to the agent that authored the pending change.")
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
       TextEditor(text: $comment)
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).scrollContentBackground(.hidden)
-        .padding(MacTheme.Space.x8).frame(minHeight: 120)
-        .paneWell(radius: MacTheme.Radius.control)
+        .floatingField(textArea: true).frame(minHeight: 120)
       HStack {
         Spacer()
-        Button("Cancel") { isPresented = false }.buttonStyle(.paneSecondary)
+        Button("Cancel") { isPresented = false }.buttonStyle(.floatingSecondary)
         Button("Send request", action: submit)
-          .buttonStyle(.panePrimary).disabled(!contentReady)
+          .buttonStyle(.floatingPrimary).disabled(!contentReady)
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.reviewComment)
-    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .foregroundStyle(MacTheme.ink)
   }
 }
 
@@ -576,7 +575,7 @@ private struct EditorDiffSheet: View {
       }
     }
     .padding(MacTheme.Space.x14).macSheetSurface(.editorDiff)
-    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .foregroundStyle(MacTheme.ink)
   }
 
   private var header: some View {
@@ -746,7 +745,7 @@ private struct EditorReferencesSheet: View {
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.editorReferences)
-    .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .foregroundStyle(MacTheme.ink)
   }
 
   private func open(_ location: FileLocation) {
