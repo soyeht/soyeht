@@ -287,7 +287,7 @@ impl Call<'_, '_> {
                 Next::End(Outcome::Paused(Pause::Committing))
             }
             Err(Halt::Failed(error)) if is_lost(&error) => {
-                Next::End(Outcome::Paused(Pause::Cancelling))
+                Next::End(Outcome::Paused(Pause::CancellingHere))
             }
             Err(halt) => Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
         }

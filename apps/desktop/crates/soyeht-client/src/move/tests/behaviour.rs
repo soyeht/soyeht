@@ -153,6 +153,48 @@ fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() 
 }
 
 #[test]
+fn the_person_is_told_what_a_cancel_waits_for_and_when_it_is_over() {
+    let case = json!({
+        "start": {"source": "committing", "target": "arrived"},
+        "faults": [{"on": "source move.cancel", "do": "busy", "times": 2}],
+    });
+    let (rig, scenario) = rig(case);
+    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
+    let report = |report: Report| locked(&told).push(report);
+    let clock = Clock(Arc::clone(&rig.world));
+    let carrier = Carrier::new(
+        Party {
+            machine: &rig.source,
+            peer: MovePeer {
+                engine_id: "a".into(),
+                name: "a".into(),
+            },
+        },
+        Party {
+            machine: &rig.target,
+            peer: MovePeer {
+                engine_id: "b".into(),
+                name: "b".into(),
+            },
+        },
+        &clock,
+        &report,
+    );
+    let outcome = super::vector::act(&carrier, &rig, &scenario, "cancel");
+    assert_eq!(outcome["kind"], "stopped");
+    let told = locked(&told).clone();
+    let waits = told
+        .iter()
+        .filter(|report| **report == Report::Waiting(crate::r#move::End::Source))
+        .count();
+    assert_eq!(waits, 2, "said at each busy answer: {told:?}");
+    assert_eq!(
+        told.last(),
+        Some(&Report::Reached(crate::r#move::End::Source))
+    );
+}
+
+#[test]
 fn the_inbox_keeps_the_updates_of_each_move_in_order_and_the_manifest_of_a_prepared_one() {
     let inbox = Inbox::default();
     let event = |move_id: &str, state: &str| json!({"eventId": "1", "at": "t", "moveId": move_id, "side": "source", "state": state});

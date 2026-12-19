@@ -2258,6 +2258,43 @@
         }
       },
       {
+        "name": "bringing it back leaves the pause that says this computer did not answer when the source is lost after the target cancelled",
+        "section": "8.3",
+        "start": {
+          "source": "committed",
+          "target": "arrived"
+        },
+        "faults": [
+          {
+            "on": "source move.cancel",
+            "do": "disconnect",
+            "times": 99
+          }
+        ],
+        "actions": [
+          "cancel"
+        ],
+        "outcomes": [
+          {
+            "kind": "paused",
+            "at": "cancelling_here"
+          }
+        ],
+        "calls": [
+          "source move.status",
+          "target move.status",
+          "target move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel",
+          "source move.cancel"
+        ],
+        "states": {
+          "source": "committed",
+          "target": "cancelled"
+        }
+      },
+      {
         "name": "bringing it back when the target started leaves the session there",
         "section": "8.3",
         "start": {
