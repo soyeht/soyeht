@@ -81,10 +81,9 @@ impl Call<'_, '_> {
                         && self.time.now_ms().saturating_sub(began)
                             < client_policy::MOVE_COMMIT_WAIT_MS =>
                 {
-                    if !waiting {
-                        (self.report)(Report::Waiting(end));
-                        waiting = true;
-                    }
+                    // Said at every answer: a reconnect in between clears what was said.
+                    (self.report)(Report::Waiting(end));
+                    waiting = true;
                     self.time.pause(RETRY_PAUSE);
                 }
                 answer => {
