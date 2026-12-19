@@ -346,6 +346,7 @@ export const clientPolicy = {
     "moveContinue": "Continue the work",
     "moveWait": "Wait for me",
     "moveStopTurn": "Stop the turn and move",
+    "moveTrustNotice": "This copy will be trusted on {machine}, like the folder it comes from.",
     "moveButton": "Move",
     "moveProgressStopping": "Stopping the agent",
     "moveProgressPacking": "Packing the work",

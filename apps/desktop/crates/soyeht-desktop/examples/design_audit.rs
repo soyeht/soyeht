@@ -6,7 +6,7 @@
 //! `loop:<pane>`, `more:<pane>` (the "..." menu of a pane) or `config:<pane>:<option>`, `avatar` (the avatar screen of the workspace in focus), the tasks surface: `tasks`, `tasks:list`,
 //! `task:<id>` or `new-task`, or a place of the rail: `editor`, `terminal`, `agents`.
 //! `move:<page>` opens the sheet of "Move to..." at one of its pages: `checking`, `ready`, `moving`,
-//! `stopped`, `paused` or `done`. `examples/design_audit_move.json` holds a pane that moves, one that
+//! `refused`, `stopped`, `paused` or `done`. `examples/design_audit_move.json` holds a pane that moves, one that
 //! moved and one that arrived, and a move that did not finish.
 //! The editor scene is the workspace `ws-editor`: `--workspace ws-editor --open editor`.
 //! `examples/design_audit.json` is the fixture the comparisons use.

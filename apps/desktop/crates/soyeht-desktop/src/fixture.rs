@@ -365,7 +365,7 @@ pub(crate) struct Replay {
     panel: Option<Section>,
     destination: Option<Destination>,
     avatar_sheet: Option<String>,
-    move_sheet: Option<crate::move_ui::MoveUi>,
+    move_sheet: Option<soyeht_client::r#move::Held>,
     computers: crate::move_ui::Computers,
     menu: Option<Menu>,
     theme: ThemeName,
@@ -577,7 +577,9 @@ mod tests {
                 Some(&format!("move:{page}")),
             )
         };
-        for page in ["checking", "ready", "moving", "stopped", "paused", "done"] {
+        for page in [
+            "checking", "ready", "moving", "refused", "stopped", "paused", "done",
+        ] {
             assert!(
                 named(page).unwrap().into_setup().move_sheet.is_some(),
                 "{page}"

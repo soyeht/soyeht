@@ -71,7 +71,7 @@ pub(crate) struct Setup {
     pub avatar_sheet: Option<String>,
     /// The sheet of "Move to..." open from the first frame, and the computers the window reaches,
     /// for a replay: the window itself holds none yet (`move_ui`).
-    pub move_sheet: Option<crate::move_ui::MoveUi>,
+    pub move_sheet: Option<soyeht_client::r#move::Held>,
     pub computers: crate::move_ui::Computers,
     /// The web view of the window and the signals its pages raise; none where the system has
     /// no web view (a replay has none either).

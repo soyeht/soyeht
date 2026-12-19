@@ -288,7 +288,7 @@ fn an_engine_refusal_while_moving_ends_the_sheet_with_its_words() {
     let mut sheet = sheet();
     ready(&mut sheet, 0, false);
     sheet.begin();
-    let Ended::Refused(lines) = ended(
+    let Ended::Refused { lines, .. } = ended(
         &mut sheet,
         Outcome::Refused(Refused {
             side: soyeht_protocol::MoveSide::Target,
@@ -328,4 +328,16 @@ fn a_decision_of_the_last_page_carries_what_the_person_chose() {
     sheet.move_id = Some("move-1".to_owned());
     let (_, _, choice, _) = sheet.deciding(Action::CancelMove).unwrap();
     assert_eq!(choice.workspace_id, "two");
+}
+
+#[test]
+fn the_sheet_says_the_copy_is_trusted_and_sends_the_answer_only_with_it_said() {
+    let mut sheet = sheet();
+    assert_eq!(sheet.trust_notice(), None);
+    ready(&mut sheet, 0, false);
+    assert_eq!(
+        sheet.trust_notice().as_deref(),
+        Some("This copy will be trusted on Linux box, like the folder it comes from.")
+    );
+    assert!(sheet.choice().unwrap().1.trust_worktree);
 }

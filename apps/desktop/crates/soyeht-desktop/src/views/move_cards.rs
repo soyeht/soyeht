@@ -9,7 +9,7 @@ use crate::{
 };
 use soyeht_client::r#move::{Action, menu::Entry};
 use soyeht_protocol::{
-    MoveSide, Pane,
+    Pane,
     client_policy::{MOVE_CANCEL_MOVE, MOVE_FINISH, MOVE_MENU},
 };
 
@@ -49,11 +49,14 @@ pub(super) fn move_chip(
     let reopens = wb
         .moving
         .as_ref()
-        .is_some_and(|ui| ui.sheet.pane_id == pane.pane_id);
+        .is_some_and(|held| held.is_of(&pane.pane_id));
     let chip = row()
         .id(id("move-chip", &pane.pane_id))
         .flex_none()
         .max_w(px(desktop::CHIP_MAX_WIDTH))
+        // The header's own gap on each side again: the chip is a word of the header, not part of
+        // the status that follows it.
+        .mx(px(crate::theme::space::X7))
         .gap(px(crate::theme::space::X4))
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(type_scale::SMALL))
@@ -63,7 +66,7 @@ pub(super) fn move_chip(
         .when(reopens, |chip| {
             chip.cursor_pointer().own_press().on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
-                    move_ui::act(this, Act::Show(true), cx);
+                    move_ui::act(this, Act::Reopen, cx);
                 },
             ))
         });
@@ -84,14 +87,8 @@ pub(super) fn unfinished_banner(
         .next()?;
     // The carrier of this window starts from this computer's end of a move; the other end's
     // banner only says which computer to open, and where the other end is not in the window
-    // there is nothing to press.
-    let reachable = open.side == MoveSide::Source
-        && open.peer.as_ref().is_some_and(|peer| {
-            wb.computers
-                .targets()
-                .iter()
-                .any(|other| other.peer.engine_id == peer.engine_id)
-        });
+    // there is nothing to press (the one rule that opens the sheet too).
+    let reachable = wb.computers.holds_other_end(&open).is_some();
     let buttons = reachable.then(|| {
         let (finish, cancel) = (open.move_id.clone(), open.move_id.clone());
         row()

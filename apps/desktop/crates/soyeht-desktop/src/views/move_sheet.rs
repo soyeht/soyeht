@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     move_ui::{self, Act},
-    theme::{Palette, control, menu, pane_interior, space, type_scale},
+    theme::{Palette, control, desktop, menu, pane_interior, space, type_scale},
 };
 use soyeht_client::r#move::{
     Action, Candidate, Ended, Names, Project, Readiness, Sheet, Stage, fill, stays_behind, warning,
@@ -104,7 +104,7 @@ fn choosing_page(
         }
     }
     if let Some(checked) = card.checked() {
-        page.push(facts(checked, palette).into_any_element());
+        page.push(facts(checked, palette, card.trust_notice()).into_any_element());
         page.extend(choices(palette, card, cx));
     }
     page.push(choosing_footer(card, palette, cx));
@@ -209,12 +209,12 @@ fn computer_row(
     .into_any_element()
 }
 
-/// A line that says why a computer cannot take the session, in the warning ink.
+/// A line that says why a computer cannot take the session, or what to look at: the caption's
+/// size and the ink of the text, which reads on every palette (the warning colour of the terminal
+/// does not read on gold).
 fn said(palette: &Palette, text: &str) -> Div {
-    div()
-        .font_weight(FontWeight::NORMAL)
-        .text_size(px(type_scale::CONTROL))
-        .text_color(rgb(palette.warning()))
+    caption(palette)
+        .text_color(rgb(palette.ink))
         .child(SharedString::from(text.to_owned()))
 }
 
@@ -285,7 +285,11 @@ fn same_project_rows(
 }
 
 /// What goes, and what stays: the branch, the files and how the conversation continues.
-fn facts(checked: &soyeht_client::r#move::Checked, palette: &Palette) -> Div {
+fn facts(
+    checked: &soyeht_client::r#move::Checked,
+    palette: &Palette,
+    trust: Option<String>,
+) -> Div {
     let mut lines = column().gap(px(space::X4));
     lines = lines.child(
         row()
@@ -312,7 +316,7 @@ fn facts(checked: &soyeht_client::r#move::Checked, palette: &Palette) -> Div {
     {
         lines = lines.child(said(palette, &line));
     }
-    lines
+    lines.children(trust.map(|line| caption(palette).child(SharedString::from(line))))
 }
 
 /// The switches: stopping a running turn, and what the agent does after the move.
@@ -368,10 +372,10 @@ fn pick_row(
         div()
             .flex_none()
             .size(px(menu::CHECK_SIZE))
-            .rounded(px(space::X4))
+            .rounded(px(desktop::CHECK_BOX_RADIUS))
             .border_1()
             .border_color(rgb(palette.well))
-            .children(on.then(|| icon(Icon::Check, menu::CHECK_SIZE - 2.0, palette.accent)))
+            .children(on.then(|| icon(Icon::Check, desktop::CHECK_BOX_GLYPH, palette.accent)))
     } else {
         menus::check_slot(palette, on)
     };
@@ -434,11 +438,26 @@ fn ended_page(
                 .collect::<Vec<_>>(),
             vec![done_button(palette, true, cx, false)],
         ),
-        Ended::Refused(lines) => (
+        Ended::Refused {
+            lines,
+            turn_running,
+        } => (
             lines.clone(),
+            // Close, then the way on: stopping the turn when that is what refused, else trying
+            // again (the same order as a move that stopped).
             vec![
-                done_button(palette, false, cx, true),
-                done_button(palette, true, cx, false),
+                done_button(palette, false, cx, false),
+                if *turn_running {
+                    button(
+                        palette,
+                        ("move-stop-and-move".into(), MOVE_STOP_TURN),
+                        true,
+                        Act::StopAndMove,
+                        cx,
+                    )
+                } else {
+                    done_button(palette, true, cx, true)
+                },
             ],
         ),
         Ended::Stopped { lines, try_again } => (

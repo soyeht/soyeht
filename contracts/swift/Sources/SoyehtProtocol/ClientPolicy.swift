@@ -205,6 +205,7 @@ public enum ClientPolicy {
     public static let moveContinue = "Continue the work"
     public static let moveWait = "Wait for me"
     public static let moveStopTurn = "Stop the turn and move"
+    public static let moveTrustNotice = "This copy will be trusted on {machine}, like the folder it comes from."
     public static let moveButton = "Move"
     public static let moveProgressStopping = "Stopping the agent"
     public static let moveProgressPacking = "Packing the work"

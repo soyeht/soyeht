@@ -3,44 +3,19 @@
 //! are what the carrier would tell the sheet (`Update`), so the replay draws the reducer's own
 //! output and no engine moves anything.
 
-use crate::move_ui::{Computer, Computers, MoveUi};
+use crate::move_ui::Computers;
 use serde_json::{Value, json};
-use soyeht_client::{
-    Error,
-    attachments::Upload,
-    r#move::{Arrival, Cause, Checked, Machine, Outcome, Pause, Refused, Report, Sheet, Update},
+use soyeht_client::r#move::{
+    Arrival, Cause, Checked, Outcome, Pause, Refused, Report, Sheet, Unreached, Update,
 };
+use soyeht_client::r#move::{Computer, Held};
 use soyeht_protocol::{
-    MoveFinding, MovePeer, MovePhase, MoveRefusal, MoveSide, MoveWarning, MoveWarningKind, Request,
+    MoveFinding, MovePeer, MovePhase, MoveRefusal, MoveSide, MoveWarning, MoveWarningKind,
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 /// What a computer answered to the check of the sheet.
 type Answer = Result<Box<Checked>, Box<Outcome>>;
-
-/// An engine the replay reaches nowhere: it answers every request with a lost connection.
-struct Silent;
-
-impl Machine for Silent {
-    fn call(&self, _: &Request) -> soyeht_client::Result<Value> {
-        Err(Error::Disconnected)
-    }
-    fn upload(&self, _: &Request, _: &Upload) -> soyeht_client::Result<Value> {
-        Err(Error::Disconnected)
-    }
-    fn download(&self, _: &Request) -> soyeht_client::Result<(Value, Vec<u8>)> {
-        Err(Error::Disconnected)
-    }
-    fn capabilities(&self) -> Vec<Value> {
-        vec![json!("session-move")]
-    }
-    fn next_update(&self, _: &str, _: Duration) -> Option<soyeht_protocol::MoveUpdatedEvent> {
-        None
-    }
-    fn prepared_manifest(&self, _: &str) -> Option<soyeht_protocol::MoveManifest> {
-        None
-    }
-}
 
 fn computer(peer: &Value) -> Option<Computer> {
     Some(Computer {
@@ -48,7 +23,7 @@ fn computer(peer: &Value) -> Option<Computer> {
             engine_id: peer["engineId"].as_str()?.to_owned(),
             name: peer["name"].as_str()?.to_owned(),
         },
-        machine: Arc::new(Silent),
+        machine: Arc::new(Unreached(vec![json!("session-move")])),
     })
 }
 
@@ -118,7 +93,7 @@ fn refusal(reason: MoveRefusal) -> Box<Outcome> {
 
 /// The sheet of `page` over three computers: one ready, one that refuses, one that did not answer.
 /// `None` for a page the replay does not know.
-pub(crate) fn sheet(page: &str, pane_name: &str) -> Option<MoveUi> {
+pub(crate) fn sheet(page: &str, pane_name: &str) -> Option<Held> {
     let computers = [
         ("e-studio".to_owned(), "Studio".to_owned()),
         ("e-server".to_owned(), "Server".to_owned()),
@@ -126,7 +101,7 @@ pub(crate) fn sheet(page: &str, pane_name: &str) -> Option<MoveUi> {
     ];
     let mut sheet = Sheet::new("claude", "Claude", &computers);
     if page == "checking" {
-        return Some(MoveUi::shown(sheet, pane_name));
+        return Some(Held::shown(sheet, pane_name));
     }
     let answers: [(usize, Answer); 3] = [
         (
@@ -156,7 +131,7 @@ pub(crate) fn sheet(page: &str, pane_name: &str) -> Option<MoveUi> {
     let ended = |outcome| Update::Ended { index: 0, outcome };
     match page {
         "ready" => sheet.stop_turn = true,
-        "moving" | "stopped" | "paused" | "done" => {
+        "moving" | "refused" | "stopped" | "paused" | "done" => {
             sheet.stop_turn = true;
             sheet.begin();
             sheet.apply(Update::Report {
@@ -173,6 +148,15 @@ pub(crate) fn sheet(page: &str, pane_name: &str) -> Option<MoveUi> {
                 sheet.apply(Update::Report { index: 0, report });
             }
             match page {
+                "refused" => sheet.apply(ended(Outcome::Refused(Refused {
+                    side: MoveSide::Source,
+                    findings: vec![MoveFinding {
+                        reason: MoveRefusal::TurnRunning,
+                        subject: None,
+                        size: None,
+                        limit: None,
+                    }],
+                }))),
                 "stopped" => sheet.apply(ended(Outcome::Stopped {
                     cause: Cause::ChangedSinceCapture,
                     try_again: true,
@@ -191,5 +175,5 @@ pub(crate) fn sheet(page: &str, pane_name: &str) -> Option<MoveUi> {
         }
         _ => return None,
     }
-    Some(MoveUi::shown(sheet, pane_name))
+    Some(Held::shown(sheet, pane_name))
 }

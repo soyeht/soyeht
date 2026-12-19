@@ -645,9 +645,10 @@ words of `moveRefusalOther`, never as a failure to decode.
 ### 9.5 Texts, secret names and client policy
 
 `x-clientPolicy.texts` gains the keys named in this file (`moveMenu` and `moveNoComputers` (the
-menu row and why it is dimmed with no other computer), `moveChecking`, `moveReady` and `moveCheckFailed` (a computer
-the sheet is asking, that can receive the session, or that did not answer), `moveTitle`, `moveSheetMachine`,
-`moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
+menu row, and why it is dimmed with no other computer), `moveChecking`, `moveReady` and
+`moveCheckFailed` (a computer the sheet is asking, one that can receive the session, and one that did
+not answer), `moveTrustNotice` (the line of section 7.1 the sheet says before "Move"), `moveTitle`,
+`moveSheetMachine`, `moveSheetProject`, `moveDataNotice`, `moveContinueAfter`, `moveContinue`, `moveWait`,
 `moveStopTurn`, `moveButton`, `moveProgress<Phase>`, `moveDone`, `moveRecord`, `moveOpenThere`,
 `moveBringBack`, `moveArrived` (and `moveArrivedNoTime`, for an arrival whose time is not known),
 `moveAgoNow` and `moveAgo` (how long before now a record or an arrival happened, `{duration}` being
@@ -775,6 +776,10 @@ and can finish it from the engines' states alone.
   waiting. It never takes the focus of a window that did not start the move.
 - **Tokens.** The sheet's size, the chip and the card use the tokens of `contracts/design-tokens.json`
   (a sheet both clients draw is a token of a shared section); the interior of the pane is flat.
+- **Left for later.** The Windows and Linux app does not yet have the command palette's
+  "Move to..." entry, nor the action beside "Add another computer" (contract 22), and "Bring it back"
+  and "Open there" on the record are drawn dimmed with their reason until the window holds the other
+  computers' panes (contract 22, slice F4), which is also when the window can offer a move at all.
 
 ### 10.3 The phone
 
