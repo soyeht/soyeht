@@ -312,6 +312,18 @@ struct MoveOpenMovesTests {
     #expect(MoveSheetEntry.record(for: "p", in: client) == nil)
   }
 
+  /// The sheet of "Bring it back" over the record of `move-1`, in a window that reaches the Linux box.
+  @MainActor private func bringingBack(_ rig: MoveRig, socket: String) throws -> (
+    EngineClient, MoveSheetModel
+  ) {
+    let client = EngineClient(socket: socket)
+    client.connected = true
+    client.acceptPane(movedPane(id: "move-1"))
+    client.moveRoute = route(rig)
+    let record = try #require(client.openMoves.record(of: movedPane(id: "move-1"), now: Date()))
+    return (client, try #require(MoveSheetEntry.bringingBack(record, in: client)))
+  }
+
   @Test("a paused Bring it back can be closed while the pane is still the record that offers it")
   @MainActor func closingAPausedBringBack() async throws {
     let rig = try scriptedRig(
@@ -319,12 +331,7 @@ struct MoveOpenMovesTests {
       {"start": {"source": "committed", "target": "arrived"},
        "faults": [{"on": "target move.cancel", "do": "disconnect", "times": 99}]}
       """)
-    let client = EngineClient(socket: "/tmp/move-record-close.sock")
-    client.connected = true
-    client.acceptPane(movedPane(id: "move-1"))
-    client.moveRoute = route(rig)
-    let record = try #require(client.openMoves.record(of: movedPane(id: "move-1"), now: Date()))
-    let model = try #require(MoveSheetEntry.bringingBack(record, in: client))
+    let (client, model) = try bringingBack(rig, socket: "/tmp/move-record-close.sock")
     try await waitFor {
       if case .ended(.paused) = model.sheet.stage { true } else { false }
     }
@@ -339,12 +346,7 @@ struct MoveOpenMovesTests {
   @Test("Bring it back asks the target first and releases the source after its answer")
   @MainActor func bringingItBack() async throws {
     let rig = try scriptedRig("{\"start\": {\"source\": \"committed\", \"target\": \"arrived\"}}")
-    let client = EngineClient(socket: "/tmp/move-record-back.sock")
-    client.connected = true
-    client.acceptPane(movedPane(id: "move-1"))
-    client.moveRoute = route(rig)
-    let record = try #require(client.openMoves.record(of: movedPane(id: "move-1"), now: Date()))
-    let model = try #require(MoveSheetEntry.bringingBack(record, in: client))
+    let (_, model) = try bringingBack(rig, socket: "/tmp/move-record-back.sock")
     try await waitFor {
       if case .ended(.stopped(let lines, _)) = model.sheet.stage {
         lines.first == ClientPolicy.moveCancelled
