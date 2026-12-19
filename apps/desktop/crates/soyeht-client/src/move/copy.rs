@@ -110,7 +110,7 @@ impl Call<'_, '_> {
         manifest: &MoveManifest,
         missing: &[MoveMissing],
     ) -> Result<(), Failure> {
-        (self.report)(Report::Phase(MovePhase::Sending));
+        self.tell(Report::Phase(MovePhase::Sending));
         let queue: VecDeque<_> = missing
             .iter()
             .flat_map(|lacking| {
@@ -188,7 +188,7 @@ impl Call<'_, '_> {
             last.is_none_or(|last| now.saturating_sub(last) >= client_policy::MOVE_PROGRESS_MS);
         if due || done >= work.total {
             *last = Some(now);
-            (self.report)(Report::Sent {
+            self.tell(Report::Sent {
                 done,
                 total: work.total,
             });
