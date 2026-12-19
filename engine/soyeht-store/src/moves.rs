@@ -121,6 +121,17 @@ pub fn open(store: &Store) -> Result<Vec<MoveRow>> {
     )
 }
 
+/// The moves of `branch` this engine sent to `engine_id` and that committed, which is how it
+/// knows a session comes back to where it was.
+pub fn sent_to(store: &Store, engine_id: &str, branch: &str) -> Result<Vec<MoveRow>> {
+    rows(
+        store,
+        "WHERE side='source' AND commit_seq IS NOT NULL AND peer_engine_id=?1 AND branch=?2 \
+         ORDER BY created_unix,move_id",
+        &[&engine_id, &branch],
+    )
+}
+
 /// Writes the move, creating it or replacing what the row held.
 pub fn save(change: &Change<'_>, row: &MoveRow) -> Result<()> {
     let manifest = row
