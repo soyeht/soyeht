@@ -1,5 +1,5 @@
 use super::{
-    Changes, handover,
+    Changes,
     state::{Phase, RetiredAgentProcess, State},
     terminals::Terminal,
     transcript,
@@ -179,14 +179,14 @@ impl Core {
                 // The harness went away while it loaded the session a move placed: the next start
                 // opens a new session from the package instead of loading the same one again, as
                 // it does when the harness says the session is not there (contract 26, 6.2).
-                handover::carry_latest_messages(
+                super::responses::record_lost(
                     &self.store,
                     &self.timestamp(),
                     &mut state,
                     &saved,
+                    &mut changes,
+                    reason.into(),
                 )?;
-                state.session_id = None;
-                state.has_finished_turn = false;
             }
             state.client = Default::default();
             state.cancel_at_ms = None;
