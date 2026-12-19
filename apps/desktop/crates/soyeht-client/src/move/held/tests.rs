@@ -253,7 +253,7 @@ fn refused(reason: &str) -> Outcome {
 fn a_sheet_with_no_mover_does_not_go_to_pushing_with_nothing_to_push_with() {
     let mut held = ended_with(refused("too_large"));
     assert!(held.mover.is_none());
-    held.press(Act::Push);
+    held.press(Act::Push, true);
     assert!(
         matches!(held.sheet.stage, Stage::Ended(_)),
         "{:?}",
