@@ -7074,6 +7074,10 @@
         "phrase": {
           "type": "string"
         },
+        "raceId": {
+          "$ref": "#/$defs/Id",
+          "description": "Present on a task made for a race (contract 27): the id the tasks of that race share."
+        },
         "reviewBadge": {
           "$ref": "#/$defs/TaskReviewBadge"
         },
@@ -7151,6 +7155,10 @@
         },
         "dispatch": {
           "type": "boolean"
+        },
+        "raceId": {
+          "$ref": "#/$defs/Id",
+          "description": "The race this task belongs to (contract 27, ADR 0185): the tasks of one race carry the same id, each on its own harness and worktree. The engine only records it."
         },
         "idempotencyKey": {
           "$ref": "#/$defs/Id"
@@ -18313,6 +18321,15 @@
     "crashReports": {
       "folder": "crashes",
       "incomingPrefix": "incoming-"
+    },
+    "race": {
+      "promptChars": 40,
+      "minHarnesses": 2,
+      "maxHarnesses": 4,
+      "labelPrefix": "race: ",
+      "titleSeparator": " · ",
+      "mustNotChange": "Nothing outside what the prompt asks for.",
+      "cancelReason": "Another harness was kept."
     },
     "responseAttachments": {
       "transfers": 4,

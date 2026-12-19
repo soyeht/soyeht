@@ -328,6 +328,8 @@ pub struct NewTask {
     pub dependencies: Vec<String>,
     /// Dispatch it to an agent as soon as it exists.
     pub dispatch: bool,
+    /// The harness race this task belongs to (contract 27), when it was made for one.
+    pub race_id: Option<String>,
 }
 
 pub(crate) fn key() -> String {

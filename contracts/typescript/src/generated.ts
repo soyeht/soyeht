@@ -1990,6 +1990,7 @@ export interface Task {
   "createdBy": string;
   "version": number;
   "phrase": string;
+  "raceId"?: Id;
   "reviewBadge"?: TaskReviewBadge;
   "summary"?: string;
   "contractChanges"?: Array<ContractChange>;
@@ -2008,6 +2009,7 @@ export interface TaskCreateParams {
   "permissionMode"?: Id;
   "dependencies"?: Array<string>;
   "dispatch"?: boolean;
+  "raceId"?: Id;
   "idempotencyKey": Id;
 }
 

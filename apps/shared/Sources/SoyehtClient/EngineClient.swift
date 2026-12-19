@@ -36,7 +36,8 @@ public final class EngineClient {
   public internal(set) var harnessDefaultModes: [String: String?] = [:]
   public internal(set) var agentCatalogues: [String: AgentCatalogue] = [:]
   public internal(set) var agentCatalogueLoadCounts: [String: Int] = [:]
-  public internal(set) var tasks: [TaskRecord] = []
+  public internal(set) var tasks: [TaskRecord] = [] { didSet { raceIndex = .init(tasks) } }
+  var raceIndex = HarnessRace.Index()
   public internal(set) var taskDetails: [String: TaskShowResult] = [:]
   public internal(set) var attentionByWorkspace: [String: [AttentionItem]] = [:]
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
