@@ -226,7 +226,10 @@ impl Held {
             Act::Project(index) => sheet.choose_project(index),
             Act::CloneIt => sheet.choose_clone(),
             Act::Push => {
-                if let (true, Some(mover)) = (sheet.begin_push(), &self.mover) {
+                // A sheet with no mover (a replay) has nothing to push with: it stays as it was.
+                if let Some(mover) = &self.mover
+                    && sheet.begin_push()
+                {
                     mover.push(&sheet.pane_id);
                 }
             }
