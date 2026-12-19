@@ -39,13 +39,27 @@ public struct MoveOpenMoves: Sendable {
   public init() {}
 
   /// The moves the snapshot lists as not final.
-  mutating func load(_ infos: [MoveInfo]) {
-    open = infos.map {
-      Open(moveId: $0.moveId, side: $0.side, state: $0.state, paneId: $0.paneId, peer: $0.peer)
+  mutating func load(_ sections: [String: [JsonValue]]) throws {
+    open = try (sections[SnapshotSection.moves.rawValue] ?? []).map {
+      let info = try $0.decoded(MoveInfo.self)
+      return Open(
+        moveId: info.moveId, side: info.side, state: info.state, paneId: info.paneId,
+        peer: info.peer)
     }
   }
 
-  /// A move changed: it is held while it is not final, and let go of once it is.
+  /// A `move.updated` event changed a move: it is held while it is not final, and let go of once
+  /// it is. An event this build cannot read is not one it can act on.
+  mutating func accept(_ name: EventName, _ params: JsonValue) {
+    guard name == .moveUpdated else { return }
+    do {
+      apply(try params.decoded(MoveUpdatedEvent.self))
+    } catch {
+      // The carrier asks the engine, and the next snapshot lists the move.
+      return
+    }
+  }
+
   mutating func apply(_ event: MoveUpdatedEvent) {
     open.removeAll { $0.moveId == event.moveId }
     guard !Self.isFinal(event.state) else { return }

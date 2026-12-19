@@ -512,7 +512,9 @@ public final class EngineClient {
       .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
-    case .moveUpdated: try applyMoveEvent(eventName, params)
+    case .moveUpdated:
+      moves.accept(eventName, params)
+      openMoves.accept(eventName, params)
     }
   }
 
@@ -574,7 +576,7 @@ public final class EngineClient {
     try applyEditorSnapshot(sections, panes: panes)
     try applyWritingSnapshot(sections, panes: panes)
     try applyProjectTrustSnapshot(sections)
-    try applyMoveSnapshot(sections)
+    try openMoves.load(sections)
     applyWebSnapshot(panes: panes)
     pairRequests = requests
     cursor = UInt64(result.cursor)!

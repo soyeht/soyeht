@@ -27,8 +27,16 @@ private func updated(
 
 private func held(_ infos: [MoveInfo]) -> MoveOpenMoves {
   var moves = MoveOpenMoves()
-  moves.load(infos)
+  do {
+    try moves.load(snapshot(infos))
+  } catch {
+    Issue.record("\(error)")
+  }
   return moves
+}
+
+private func snapshot(_ infos: [MoveInfo]) throws -> [String: [JsonValue]] {
+  [SnapshotSection.moves.rawValue: try infos.map { try JsonValue.encoded($0) }]
 }
 
 @Suite("The banner of a move that did not finish")
@@ -76,9 +84,9 @@ struct MoveOpenMovesTests {
   }
 
   @Test("the snapshot replaces what was held")
-  func snapshot() {
+  func theSnapshotReplaces() throws {
     var moves = held([info("a", .source, .prepared)])
-    moves.load([info("b", .source, .preparing)])
+    try moves.load(snapshot([info("b", .source, .preparing)]))
     #expect(moves.unfinished().map(\.moveId) == ["b"])
   }
 
@@ -108,15 +116,11 @@ struct MoveOpenMovesTests {
   @Test("the client holds the moves of its snapshot and of the events that follow")
   @MainActor func theClient() throws {
     let client = EngineClient(socket: "/tmp/move-open-moves.sock")
-    try client.applyMoveSnapshot([
-      SnapshotSection.moves.rawValue: [
-        try JsonValue.encoded(info("m1", .source, .prepared))
-      ]
-    ])
+    try client.openMoves.load(snapshot([info("m1", .source, .prepared)]))
     #expect(client.openMoves.unfinished().map(\.moveId) == ["m1"])
-    try client.applyMoveEvent(.moveUpdated, try JsonValue.encoded(updated("m1", .released)))
+    client.openMoves.accept(.moveUpdated, try JsonValue.encoded(updated("m1", .released)))
     #expect(client.openMoves.unfinished().isEmpty)
-    try client.applyMoveSnapshot([:])
+    try client.openMoves.load([:])
     #expect(client.openMoves.unfinished().isEmpty)
   }
 
@@ -136,9 +140,7 @@ struct MoveOpenMovesTests {
             party: MoveParty(machine: rig.target, peer: linuxBox))
         ])
     }
-    try client.applyMoveSnapshot([
-      SnapshotSection.moves.rawValue: [try JsonValue.encoded(info("m1", .source, .prepared))]
-    ])
+    try client.openMoves.load(snapshot([info("m1", .source, .prepared)]))
     let banner = try #require(MoveSheetEntry.banner(for: "p", in: client, driving: nil))
     #expect(banner.moveId == "m1")
     #expect(MoveSheetEntry.banner(for: "p", in: client, driving: "m1") == nil)
