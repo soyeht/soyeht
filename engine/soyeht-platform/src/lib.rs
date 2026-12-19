@@ -20,6 +20,8 @@
 //!   files, the file port), for the slow-hold log line.
 //! - [`log`]: one structured, escaped log line on standard error.
 //! - [`shutdown`]: when a stop is requested (the `tokio` feature).
+//! - [`power`]: keeping the computer awake while agents work (macOS, Windows and Linux; the screen
+//!   may still turn off).
 //! - [`process`]: ending a process together with everything it started (a process group on
 //!   Unix, a job object on Windows), the Windows launch of a child into one, and the start of a
 //!   program that outlives its parent (`process::detached`), and `process::end_child`, which kills a
@@ -51,6 +53,7 @@ pub mod library;
 pub mod local;
 pub mod log;
 pub mod net;
+pub mod power;
 pub mod process;
 pub mod program;
 pub mod secret;

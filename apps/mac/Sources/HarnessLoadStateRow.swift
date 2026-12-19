@@ -35,7 +35,7 @@ struct HarnessLoadStateRow: View {
     HStack(spacing: MacTheme.Space.x10) {
       if case .loading = state { ProgressView().controlSize(.small) }
       Text(message)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         .foregroundStyle(MacTheme.secondary)
         .fixedSize(horizontal: false, vertical: true)
       Spacer()
@@ -56,7 +56,7 @@ struct HarnessLoadStateRow: View {
     switch surface {
     case .preference:
       Button("Retry", action: retry)
-        .buttonStyle(NeoPillButtonStyle())
+        .buttonStyle(.floatingSecondary)
         .accessibilityIdentifier("harness-load-retry")
     case .pane:
       Button("Retry", action: retry)
@@ -97,10 +97,10 @@ struct HarnessListLoadRows: View {
 }
 
 extension View {
-  /// The raised strip every row of the Harnesses list sits on.
-  func preferenceRowSurface() -> some View {
-    padding(.horizontal, MacTheme.Space.x16)
-      .frame(height: 58)
-      .neoRaised(radius: MacTheme.Radius.control, elevation: .taskCard)
+  /// The flat row of a Preferences list: 48 high at least, a hairline of `well` under it, no card.
+  func preferenceRowSurface(minHeight: CGFloat = DesignTokens.Sheet.rowHeight) -> some View {
+    padding(.horizontal, MacTheme.Space.x10)
+      .frame(minHeight: minHeight)
+      .overlay(alignment: .bottom) { Rectangle().fill(MacTheme.well).frame(height: 1) }
   }
 }

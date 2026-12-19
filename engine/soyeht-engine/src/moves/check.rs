@@ -316,7 +316,11 @@ fn answer(facts: Facts, inspected: carry::Result<Read>) -> Result<MoveCheckResul
     match inspected {
         Ok(read) => {
             let root = repository_root(&facts.folder, &read.inspection.subfolder);
-            if facts.neighbours.iter().any(|folder| folder.starts_with(root)) {
+            if facts
+                .neighbours
+                .iter()
+                .any(|folder| folder.starts_with(root))
+            {
                 warnings.push(MoveWarning {
                     kind: MoveWarningKind::FolderShared,
                     subject: None,
@@ -351,9 +355,8 @@ mod tests {
             repository_root(Path::new("/work/repo"), Path::new("")),
             Path::new("/work/repo")
         );
-        let shares = |cwd: &str| {
-            works_in(&terminal_in(cwd)).is_some_and(|folder| folder.starts_with(root))
-        };
+        let shares =
+            |cwd: &str| works_in(&terminal_in(cwd)).is_some_and(|folder| folder.starts_with(root));
         assert!(shares("/work/repo"));
         assert!(shares("/work/repo/app"));
         assert!(shares("/work/repo/docs"));

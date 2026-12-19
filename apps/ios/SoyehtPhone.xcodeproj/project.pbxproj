@@ -473,7 +473,7 @@
 			"isa" = "PBXFileReference";
 			"explicitFileType" = "wrapper.application";
 			"includeInIndex" = "0";
-			"path" = "Soyeht Dev.app";
+			"path" = "SoyehtWatch.app";
 			"sourceTree" = "BUILT_PRODUCTS_DIR";
 		};
 		"E10000000000000000000240" = {
@@ -539,7 +539,7 @@
 				"LD_RUNPATH_SEARCH_PATHS" = ( "$(inherited)", "@executable_path/Frameworks", );
 				"MARKETING_VERSION" = "0.1.0";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "$(SOYEHT_APP_BUNDLE_ID).watchkitapp";
-				"PRODUCT_NAME" = "$(SOYEHT_PRODUCT_NAME)";
+				"PRODUCT_NAME" = "SoyehtWatch";
 				"SDKROOT" = "watchos";
 				"SKIP_INSTALL" = "YES";
 				"SOYEHT_APP_BUNDLE_ID" = "com.soyeht.next.dev.ios";
@@ -568,7 +568,7 @@
 				"LD_RUNPATH_SEARCH_PATHS" = ( "$(inherited)", "@executable_path/Frameworks", );
 				"MARKETING_VERSION" = "0.1.0";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "$(SOYEHT_APP_BUNDLE_ID).watchkitapp";
-				"PRODUCT_NAME" = "$(SOYEHT_PRODUCT_NAME)";
+				"PRODUCT_NAME" = "SoyehtWatch";
 				"SDKROOT" = "watchos";
 				"SKIP_INSTALL" = "YES";
 				"SOYEHT_APP_BUNDLE_ID" = "com.soyeht.next.dev.ios";

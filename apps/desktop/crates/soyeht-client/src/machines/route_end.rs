@@ -100,8 +100,12 @@ pub struct Exit<'a> {
     pub greeted: bool,
     /// `ssh` started at all.
     pub spawned: bool,
-    /// Its status, or none when the client ended it (a signal).
+    /// Its status, or none when a signal ended it.
     pub status: Option<i32>,
+    /// The client ended it (no greeting in time, or the application stopped): the status of a
+    /// program that was killed is a signal on Unix and an ordinary code on Windows, so it is not
+    /// read.
+    pub ended_by_client: bool,
     /// What it wrote to standard error before the greeting, up to `bridgeStderrBytes`.
     pub stderr: &'a str,
 }
@@ -114,6 +118,9 @@ impl Exit<'_> {
         }
         if self.greeted {
             return Reason::Ended;
+        }
+        if self.ended_by_client {
+            return Reason::Unreachable;
         }
         match self.status {
             Some(127 | 126) => Reason::NotInstalled,

@@ -7,10 +7,11 @@ use crate::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    Actor, AgentSession, AttentionItem, ConfigValue, Pane, PaneClosedDraft, PaneConfigFailedDraft,
-    PaneCreatedDraft, PaneExperimentCapture, PaneMode, PanePermissionAnswerResult,
-    PanePermissionAnsweredDraft, PaneQueuedDraft, PaneState, PaneTurnEndedDraft, PaneUpdatedDraft,
-    StateSource, TurnStopReason, Workspace, attachment::AttachmentAssembler, event, frame::Frame,
+    Actor, AgentMessageSource, AgentSession, AttentionItem, ConfigValue, Pane, PaneClosedDraft,
+    PaneConfigFailedDraft, PaneCreatedDraft, PaneExperimentCapture, PaneMode,
+    PanePermissionAnswerResult, PanePermissionAnsweredDraft, PaneQueuedDraft, PaneState,
+    PaneTurnEndedDraft, PaneUpdatedDraft, StateSource, TurnStopReason, Workspace,
+    attachment::AttachmentAssembler, event, frame::Frame,
 };
 use std::collections::BTreeMap;
 
@@ -241,11 +242,26 @@ pub fn pane_queued(
     prompt_ids: Vec<String>,
     draft: bool,
 ) -> Result<(String, Value)> {
+    pane_queued_from(pane_id, n, prompt_ids, draft, None)
+}
+
+/// `pane.queued` for a message another pane sent: it also names the sender and the recipient's
+/// own name, so a client can show the message flowing between the two panes (ADR 0188).
+pub fn pane_queued_from(
+    pane_id: &str,
+    n: usize,
+    prompt_ids: Vec<String>,
+    draft: bool,
+    sender: Option<(AgentMessageSource, String)>,
+) -> Result<(String, Value)> {
+    let (agent_message, pane_name) = sender.unzip();
     pending(&PaneQueuedDraft {
         pane_id: pane_id.into(),
         n: u32::try_from(n).map_err(|_| errors::internal("Queue length overflow"))?,
         prompt_ids,
         draft,
+        agent_message,
+        pane_name,
     })
 }
 
