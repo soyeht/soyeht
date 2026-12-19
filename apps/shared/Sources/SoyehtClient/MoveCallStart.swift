@@ -178,12 +178,13 @@ extension MoveCall {
     }
   }
 
-  /// "Cancel the move" for a move that is open: before the commit both engines are cancelled; after
-  /// it, this is "Bring it back" (section 8.3).
+  /// "Cancel the move" for a move that is open: before the commit both engines are cancelled; once
+  /// the commit has begun, this is "Bring it back" (section 8.3), and a commit that is still
+  /// running is waited for by the source's own cancel.
   private func cancelMove(_ moveId: String, _ choice: MoveChoice) async -> MoveOutcome {
     await open(moveId, choice, reach: .cancelling) { run, source, target in
       let next: MoveNext
-      if source?.state == .committed {
+      if source?.state == .committed || source?.state == .committing {
         next = await bringBack(run, moveCancelled())
       } else if let state = source?.state, !isFinal(state) {
         next = await release(run, target != nil ? .both : .source, moveCancelled())

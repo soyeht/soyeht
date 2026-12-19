@@ -232,7 +232,10 @@ extension MoveCall {
   func bringBack(_ run: MoveRun, _ outcome: MoveOutcome) async -> MoveNext {
     let tries = MovePersist.times(UInt64(ClientPolicy.movePartRetries))
     let (method, params) = moveCancelRequest(run.moveId, .target, .plain)
-    let answer: Result<MoveStateResult, MoveHalt> = await ask(.target, method, params, tries)
+    // A target that is still busy with the move (it answers `pane_busy` to a cancel) is waited for
+    // like a source that is still committing.
+    let answer: Result<MoveStateResult, MoveHalt> = await askThroughBusy(
+      .target, method, params, tries)
     switch answer {
     case .success(let result):
       switch result.state {
@@ -244,6 +247,8 @@ extension MoveCall {
     // left, and the person chooses it.
     case .failure(.failed(let failure)) where failure.isNotFound || failure.isLost:
       return .end(.paused(.nowhere))
+    // Still busy after the wait: the target has not undone the move yet.
+    case .failure(.failed(let failure)) where failure.isBusy: return .end(.paused(.cancelling))
     case .failure(let halt): return .end(endedBy(.target, halt, .cancelled))
     }
     let (releaseMethod, releaseParams) = moveCancelRequest(run.moveId, .source, .targetCancelled)
@@ -253,8 +258,8 @@ extension MoveCall {
       .source, releaseMethod, releaseParams, tries)
     switch released {
     case .success: return .end(outcome)
-    case .failure(.failed(let failure)) where failure.isLost || failure.isBusy:
-      return .end(.paused(.cancelling))
+    case .failure(.failed(let failure)) where failure.isBusy: return .end(.paused(.committing))
+    case .failure(.failed(let failure)) where failure.isLost: return .end(.paused(.cancelling))
     case .failure(let halt): return .end(endedBy(.source, halt, .cancelled))
     }
   }
