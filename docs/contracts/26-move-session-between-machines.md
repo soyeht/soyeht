@@ -709,7 +709,7 @@ the prompt "Continue where you stopped" follows it when the person's turn was in
 recorded, or, when the engine stopped before it recorded it, the one the move's own branch is
 checked out in, found by listing only (a worktree is never made to be removed) and removed only when
 it is not the project's own folder (compared as the system names both). A listing that fails, or a
-branch with no worktree, removes nothing and is never `worktree_kept`: that reason always means a
+branch with no worktree, or one checked out in the project's own folder (which `move.worktree.clean` answers as refused), removes nothing and is never `worktree_kept`: that reason always means a
 worktree that stayed. Not in this slice, and not told
 by `arrived.warnings`: `model_not_offered`, `effort_not_offered`, `mode_not_carried` (the pane
 starts in the harness's own model and effort) and `lfs_pointers`.
