@@ -120,7 +120,9 @@ pub(crate) fn plan(core: &Core, move_id: &str, manifest: &MoveManifest, cwd: &st
 /// A placed session: its id, and the layout it was placed by. The folder is the move's until the
 /// agent that loads it is started: a `Placed` that is dropped before that (the start failed, or
 /// the request ran out of time) takes the folder away, so a retry does not meet a session of its
-/// own making.
+/// own making. The drop does IO, so the Core lock never holds one that is armed: the request's last
+/// step gives the removal to a background job (`release`) and the drop that follows does nothing.
+/// An armed one is dropped only by the worker whose result came after its request ended.
 pub(crate) struct Placed {
     pub(crate) session: String,
     layout: Layout,
@@ -141,10 +143,13 @@ impl Placed {
         self.armed.set(false);
     }
 
-    /// Whether dropping this removes the folder: the removal walks the folder, so a caller that
-    /// holds the Core lock hands it to a background job.
-    pub(crate) fn is_armed(&self) -> bool {
-        self.armed.get()
+    /// Takes the removal of the folder from the drop and gives the folder, when it was to be
+    /// removed: the removal walks the folder, so a caller that holds the Core lock hands it to a
+    /// background job.
+    pub(crate) fn release(&self) -> Option<PathBuf> {
+        self.armed
+            .replace(false)
+            .then(|| self.layout.folder_of(&self.session))
     }
 }
 

@@ -161,6 +161,14 @@ impl Runtime {
             "timeout" => return,
             // An adapter that cannot say why a pane's own load failed: an internal error that names
             // nothing, which is no kind of "missing" and no sign-in. The capability probe, which names no MCP server, loads as usual.
+            // An adapter whose process ends while it loads a pane's session.
+            "exiting"
+                if params["mcpServers"]
+                    .as_array()
+                    .is_some_and(|servers| !servers.is_empty()) =>
+            {
+                std::process::exit(3);
+            }
             "failing"
                 if params["mcpServers"]
                     .as_array()

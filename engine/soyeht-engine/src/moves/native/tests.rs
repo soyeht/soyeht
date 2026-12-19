@@ -282,10 +282,19 @@ fn a_placed_session_nobody_started_an_agent_for_takes_its_folder_away() {
     let folder = target.folder_of(&session);
     assert!(folder.is_dir());
     let kept = Placed::new(session.clone(), target.clone());
-    assert!(kept.is_armed());
     kept.keep();
+    assert!(kept.release().is_none());
     drop(kept);
     assert!(folder.is_dir(), "an agent started on it: the harness's now");
+    // The lock's side takes the removal out of the drop and runs it where it may walk the folder.
+    let released = Placed::new(session.clone(), target.clone());
+    assert_eq!(released.release().as_deref(), Some(folder.as_path()));
+    assert!(released.release().is_none());
+    drop(released);
+    assert!(
+        folder.is_dir(),
+        "a released one removes nothing when dropped"
+    );
     let dropped = Placed::new(session, target);
     drop(dropped);
     assert!(!folder.exists());

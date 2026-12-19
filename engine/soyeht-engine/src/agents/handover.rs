@@ -150,12 +150,7 @@ pub(crate) fn queue_move_start(
     let previous = format!("{name} on {from}");
     let carried = if native {
         let note = native_note(from, (&saved.pane.cwd, branch));
-        queue_identified(
-            state,
-            move_prompt_id(engine_continuation::MOVE_NOTE_KIND),
-            note,
-            timestamp,
-        )
+        queue_note(state, note, timestamp)
     } else {
         match package_of(
             store,
@@ -189,6 +184,33 @@ fn native_note(from: &str, (cwd, branch): (&str, &str)) -> String {
          ones that were there, including changes that were not committed, but the working folder \
          is now {cwd}, on the branch {branch}: use this folder in place of any earlier one."
     )
+}
+
+/// Queues the note of a native resume. It is not a package of messages: the replay of the session
+/// the harness loads shows it as the person's turn it was, not as a handover.
+fn queue_note(state: &mut State, note: String, timestamp: &str) -> Carried {
+    let id = move_prompt_id(engine_continuation::MOVE_NOTE_KIND);
+    match state.enqueue_identified(id, note, PromptOrigin::Automatic, timestamp.to_owned()) {
+        Ok(_) => Carried::Package,
+        Err(error) => {
+            soyeht_platform::log::failure("engine.continuation_not_queued", &error);
+            Carried::Failed
+        }
+    }
+}
+
+/// Takes the note of a native resume out of the queue: the session it speaks of is gone.
+fn drop_notes(state: &mut State) -> Result<()> {
+    let notes: Vec<String> = state
+        .queue
+        .iter()
+        .filter(|prompt| engine_continuation::is_move_note(&prompt.prompt_id))
+        .map(|prompt| prompt.prompt_id.clone())
+        .collect();
+    for note in notes {
+        state.remove(&note)?;
+    }
+    Ok(())
 }
 
 fn move_prompt_id(kind: &str) -> String {
@@ -227,15 +249,7 @@ pub(super) fn carry_latest_messages(
         return Ok(Carried::Package);
     }
     // The note of a move says the session it resumed is the one that runs; this one is new.
-    let notes: Vec<String> = state
-        .queue
-        .iter()
-        .filter(|prompt| engine_continuation::is_move_note(&prompt.prompt_id))
-        .map(|prompt| prompt.prompt_id.clone())
-        .collect();
-    for note in notes {
-        state.remove(&note)?;
-    }
+    drop_notes(state)?;
     let name = state.launch.name.clone();
     let Some((package, _)) = package(
         store,
@@ -326,6 +340,34 @@ mod tests {
             CONTINUE_PROMPT,
             "The move interrupted your last turn. Continue where you stopped, if it is clear."
         );
+    }
+
+    #[test]
+    fn a_lost_native_session_gets_its_package_ahead_of_the_prompt_that_says_to_continue() {
+        let mut state = state();
+        queue_note(&mut state, "note".into(), "now");
+        state
+            .enqueue_identified(
+                move_prompt_id(engine_continuation::MOVE_CONTINUE_KIND),
+                CONTINUE_PROMPT.to_owned(),
+                PromptOrigin::Automatic,
+                "now".into(),
+            )
+            .unwrap();
+        // Neither of them carries messages, so neither is a package that waits.
+        assert!(
+            !state
+                .queue
+                .iter()
+                .any(|prompt| engine_continuation::is_waiting_package(&prompt.prompt_id))
+        );
+        drop_notes(&mut state).unwrap();
+        assert_eq!(
+            queue_package(&mut state, "package".into(), "now"),
+            Carried::Package
+        );
+        let texts: Vec<&str> = state.queue.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts, ["package", CONTINUE_PROMPT]);
     }
 
     #[test]

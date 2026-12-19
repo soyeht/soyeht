@@ -57,19 +57,21 @@ pub(super) fn start(core: &mut Core, connection: &str, params: &Value) -> Result
     };
     // Two starts of one move would write the same folder: the second waits for the first.
     let key = start_key(&row.move_id);
-    if !core.background.accepts(&key) {
+    if core.background.is_held(&key) {
         return Err(errors::pane_busy(
             "The session of this move is being placed",
         ));
     }
-    core.background.activate(&key);
+    // Held for twice the deadline at most: a connection that ends drops the request without its
+    // last step, which would never let the move be started again.
+    core.background.hold(&key, PLACE_DEADLINE * 2);
     let (connection, params) = (connection.to_owned(), params.clone());
     Ok(Outcome::Offload(Offload::new(
         "Placing the session of a move timed out",
         PLACE_DEADLINE,
         move || job.run(),
         move |core, placed| {
-            core.background.deactivate(&key);
+            core.background.release(&key);
             let placed: Placed = placed.unwrap_or_else(|error| {
                 soyeht_platform::log::failure("engine.move_native_failed", &error);
                 Err(native::reason::REFUSED)
@@ -96,20 +98,24 @@ fn placed_start(
 }
 
 /// Lets go of a placed session. One that no agent was started for takes its folder away, which
-/// walks it: that is a background job, never done under the lock.
+/// walks it: that is a background job, never done under the lock. The `Placed` itself is let go
+/// of with nothing left to remove, so dropping it does no IO here.
 fn discard(core: &mut Core, key: &str, placed: Placed) {
-    if !matches!(&placed, Ok(placed) if placed.is_armed()) {
+    let Ok(placed) = placed else { return };
+    let Some(folder) = placed.release() else {
         return;
-    }
+    };
     let started = core.spawn_background(
-        format!("{key}:remove"),
+        // A key of its own: a job that is running or cooling down would decline this one.
+        format!("{key}:remove:{}", uuid::Uuid::new_v4()),
         move || {
-            drop(placed);
+            native::remove(&folder);
             Ok(())
         },
         |_, removed| removed,
     );
     if let Err(error) = started {
+        // The folder stays, owner-only and named by the move: the log says the job did not start.
         soyeht_platform::log::failure("engine.move_native_remove_not_started", &error);
     }
 }

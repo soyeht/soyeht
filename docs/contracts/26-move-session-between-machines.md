@@ -341,8 +341,8 @@ If the harness refuses at step 6, the engine does what contract 04 section 6 alr
 lost native session: it opens a new session with the package and says so in the pane
 ("native session lost; continuing with the latest messages"). The result says `package` and why.
 For a session that a move placed, "refuses" is any failure of `session/load` except one that asks
-the person to sign in (which is not about the session), and a load that has not answered within
-`harnessSwitchTimeoutSec`: the pane does not retry a session it was told is there, and the package
+the person to sign in (which is not about the session), a load that has not answered within
+`harnessSwitchTimeoutSec`, and a harness that ends while it loads: the pane does not retry a session it was told is there, and the package
 is queued ahead of the prompt that says to continue, so the new session meets both in that order.
 When the load succeeds, the agent is told first that the conversation was moved and that its folder
 and branch are now the ones of the arrival.

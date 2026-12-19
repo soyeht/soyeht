@@ -151,6 +151,7 @@ impl Settings {
                 | "no-rollout"
                 | "timeout"
                 | "failing"
+                | "exiting"
         ) {
             return Err(Error::UnknownLoadPolicy);
         }
