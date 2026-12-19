@@ -71,9 +71,14 @@ struct MoveOpenMovesTests {
     #expect(moves.unfinished().isEmpty, "a started arrival is final")
   }
 
-  @Test("a target that holds an arrival waits for its start")
+  @Test("a target that holds an arrival waits for its start, and names this computer")
   func arrival() {
-    #expect(held([info("m3", .target, .arrived)]).unfinished().count == 1)
+    let moves = held([info("m3", .target, .arrived)])
+    #expect(moves.unfinished().count == 1)
+    // The peer of an arrival is where the session comes from: the move is to this computer.
+    #expect(moves.unfinished(here: "Mac Studio")[0].text == "A move to Mac Studio didn't finish.")
+    let source = held([info("m4", .source, .prepared)]).unfinished(here: "Mac Studio")[0]
+    #expect(source.text == "A move to Linux box didn't finish.")
   }
 
   @Test("the snapshot replaces what was held")
@@ -108,6 +113,11 @@ struct MoveOpenMovesTests {
     #expect(moves.banner(of: "r", reaching: ["e2"])?.canFinish == false, "the target's end")
     #expect(moves.banner(of: "none", reaching: ["e2"]) == nil)
     #expect(moves.finishable("here", reaching: ["e2"]) && !moves.finishable("here", reaching: []))
+    var committing = held([info("c", .source, .committing, pane: "c")])
+    #expect(committing.banner(of: "c", reaching: ["e2"])?.canFinish == true, "the banner shows it")
+    #expect(!committing.finishable("c", reaching: ["e2"]), "it resolves to a record on its own")
+    committing.apply(updated("c", .prepared, pane: "c"))
+    #expect(committing.finishable("c", reaching: ["e2"]))
     #expect(!moves.finishable("theirs", reaching: ["e2"]))
   }
 

@@ -37,12 +37,13 @@ private func waitFor(_ reached: @MainActor () -> Bool) async throws {
 /// pause of "The session left this computer".
 @MainActor
 private func committedAndPaused(
+  moreFaults: String = "",
   findsAgain: @escaping @MainActor (String) -> Bool = { _ in false }
 ) async throws -> (rig: MoveRig, model: MoveSheetModel) {
   let rig = try scriptedRig(
     """
     {"target": {"withProject": true}, "source": {"statusCommitSeq": "9"},
-     "faults": [{"on": "target move.status", "do": "disconnect", "times": 99}]}
+     "faults": [{"on": "target move.status", "do": "disconnect", "times": 99}\(moreFaults)]}
     """)
   let model = model(over: rig, findsAgain: findsAgain)
   model.check()
@@ -201,16 +202,22 @@ struct MoveSheetModelTests {
             peer: MovePeer(engineId: "engine-server", name: "server")))
       ]
     ])
-    let (_, model) = try await committedAndPaused(findsAgain: {
-      open.finishable($0, reaching: ["engine-server"])
-    })
+    // The source answers the move's own reads (one) and then not: the read Finish starts with never
+    // ends by itself, so the person's cancel is what ends it.
+    let (_, model) = try await committedAndPaused(
+      moreFaults:
+        #", {"on": "source move.status", "do": "disconnect", "after": 1, "times": 100000}"#,
+      findsAgain: { open.finishable($0, reaching: ["engine-server"]) })
     // The person gives up before the source has answered the read that Finish starts with.
     model.decide(.finish)
     model.cancel()
     try await waitFor {
       if case .ended(.paused) = model.sheet.stage { true } else { false }
     }
-    guard case .ended(.paused(_, _, let actions)) = model.sheet.stage else { return }
+    guard case .ended(.paused(_, _, let actions)) = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
     #expect(!actions.contains(.force), "the cancelled read says the pause of a copy")
     #expect(!model.canDismiss, "a committed source is the record: no banner finds it")
   }
