@@ -31,12 +31,19 @@ pub struct Rules {
     pub limits: Limits,
     pub author: Author,
     secrets: SecretNames,
-    /// Whether the machine writes names without regard to case. `None` asks the file system.
+    /// Whether the machine writes names without regard to case, as the caller knows it for the
+    /// folder it makes worktrees in. `None` is the fallback: the module asks the file system, by
+    /// writing and removing a hidden file in the folder above the repository.
     pub fold_case: Option<bool>,
 }
 
 impl Rules {
-    pub fn new<I, S>(limits: Limits, author: Author, secret_names: I) -> Self
+    pub fn new<I, S>(
+        limits: Limits,
+        author: Author,
+        secret_names: I,
+        fold_case: Option<bool>,
+    ) -> Self
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
@@ -45,7 +52,7 @@ impl Rules {
             limits,
             author,
             secrets: SecretNames::new(secret_names),
-            fold_case: None,
+            fold_case,
         }
     }
 

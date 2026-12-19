@@ -41,6 +41,13 @@ state starts every folder `undecided`.
 | `human_device` (iPhone, iPad) | yes |
 | `agent`, `chief` | never (`forbidden_role`): the agent allow-list of the dispatcher does not name the method, and the handler refuses every other role again |
 
+A local person the engine cannot attest as the signed app is refused with `forbidden_role`, and the refusal says
+why in its own words, so a client shows it instead of a generic failure: the engine does not carry the Soyeht
+signature (it was built with `cargo build`, or signed ad hoc or with another identity), or it does and this app is
+not signed with the same certificate. The engine logs each cause once for the process, by its kind only
+(`engine.attestation_unavailable` with the reason `engine_not_signed` or `app_not_attested`); an answer that
+cannot be kept is otherwise asked again at every launch.
+
 `project.trust.set` is a mutation with an idempotency key. It writes the row and the event in one
 transaction, then every language server of that folder follows the new answer (section 4).
 
@@ -53,7 +60,8 @@ transaction, then every language server of that folder follows the new answer (s
 - The first time a workspace whose trust is `undecided` is active, each client asks "Trust this folder?"
   (`projectTrustTitle`, `projectTrustSummary`) with two buttons, `projectTrustTrust` and
   `projectTrustRestrict`, and a dismissal that defers the question until the app starts again (it is not
-  an answer). Restrict is the default button. The Mac, the iPhone and iPad, and the Windows and Linux
+  an answer). A refused answer (the paragraph after the table of section 2) is shown with the engine's sentence and
+  the question stays off until the app starts again, so a refusal cannot loop. Restrict is the default button. The Mac, the iPhone and iPad, and the Windows and Linux
   app all do this from the same replica and policy; a restricted workspace keeps a visible way to open the
   question again (`projectTrustRestrictedNote`).
 - `lsp.status` says what a server is doing: `state: "restricted"` with a `detail` naming the reason when it
