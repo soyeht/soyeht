@@ -14555,7 +14555,8 @@
         "already_moving",
         "already_moved",
         "lease_running",
-        "clone_failed"
+        "clone_failed",
+        "push_failed"
       ]
     },
     "MoveWarningKind": {
@@ -15489,6 +15490,42 @@
       "required": [
         "moveId",
         "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MovePushParams": {
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "MovePushResult": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "The branch that was pushed to `origin`, by the same name."
+        },
+        "head": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The commit the branch was at, and now is on `origin` too."
+        }
+      },
+      "required": [
+        "branch",
+        "head"
       ],
       "additionalProperties": true
     },
@@ -17323,6 +17360,15 @@
       },
       "mutation": true
     },
+    "move.push": {
+      "params": {
+        "$ref": "#/$defs/MovePushParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MovePushResult"
+      },
+      "mutation": true
+    },
     "move.worktree.clean": {
       "params": {
         "$ref": "#/$defs/MoveWorktreeCleanParams"
@@ -17944,6 +17990,7 @@
     "moveFileBytes": "An untracked file over this size (in bytes) stays on the source and is listed.",
     "moveListedFiles": "The file names a manifest, a refusal or the sheet lists; the rest is counted.",
     "moveListedNameBytes": "The longest file name (in bytes) a move lists; a longer one is cut.",
+    "movePushTimeoutSec": "How long `move.push` may take: the engine answers `push_failed` when it has not finished, and a client waits this long and the engine deadline margin for the answer, so it never gives up on a push that is still running.",
     "moveActive": "The moves an engine has open at once, counting both ends.",
     "moveIdleHours": "How long a `receiving` or `received` move waits for a request before the engine cancels it.",
     "moveStageDays": "How long an `arrived` move waits to be started before the engine cancels it.",
@@ -18101,6 +18148,7 @@
     "moveFileBytes": 8388608,
     "moveListedFiles": 200,
     "moveListedNameBytes": 256,
+    "movePushTimeoutSec": 300,
     "moveActive": 2,
     "moveIdleHours": 24,
     "moveStageDays": 7,
@@ -18654,6 +18702,7 @@
       "moveDifferentOrigin": "{machine} has a project with a different origin: {origin}. If it is the same project, choose it.",
       "moveSameProject": "This is the same project",
       "moveCloneIt": "Clone it there",
+      "movePushIt": "Push the branch",
       "moveRefusalEngineTooOld": "{machine} runs a version of Soyeht that can't receive a session. Update it there.",
       "moveRefusalRepositoryNotFound": "{machine} doesn't have this project open. Open it there first, then move.",
       "moveRefusalNoOrigin": "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one.",
@@ -18680,6 +18729,7 @@
       "moveRefusalChangedSincePrepare": "Files changed while the session was moving, so it stayed here. Try again.",
       "moveRefusalAlreadyMoving": "This session is already being moved.",
       "moveRefusalAlreadyMoved": "This session already moved to {machine}.",
+      "moveRefusalPushFailed": "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again.",
       "moveRefusalCloneFailed": "{machine} couldn't clone the project. Check that it can reach the origin with its own access, then move.",
       "moveRefusalLeaseRunning": "It is too soon to release this session by force: {machine} may still be starting it. Try again in a few minutes.",
       "moveRefusalOther": "This session can't be moved right now.",

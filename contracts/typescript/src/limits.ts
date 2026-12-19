@@ -150,6 +150,7 @@ export const limits = {
   "moveFileBytes": 8388608,
   "moveListedFiles": 200,
   "moveListedNameBytes": 256,
+  "movePushTimeoutSec": 300,
   "moveActive": 2,
   "moveIdleHours": 24,
   "moveStageDays": 7,

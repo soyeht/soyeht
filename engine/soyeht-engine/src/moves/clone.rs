@@ -147,7 +147,9 @@ pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
     )
 }
 
-fn protocols(local: bool) -> String {
+/// What git's `GIT_ALLOW_PROTOCOL` takes for a command that reaches the origin of a move: the
+/// clone of a target and the push of a source.
+pub(super) fn protocols(local: bool) -> String {
     if local {
         format!("{PROTOCOLS}:file")
     } else {

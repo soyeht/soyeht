@@ -426,6 +426,12 @@
         "machine": "Linux box"
       },
       "text": "Linux box couldn't clone the project. Check that it can reach the origin with its own access, then move."
+    },
+    {
+      "reason": "push_failed",
+      "key": "moveRefusalPushFailed",
+      "fills": {},
+      "text": "The branch could not be pushed. Check that this computer can reach the origin with its own access, and that origin has not moved the branch elsewhere, then try again."
     }
   ],
   "carrier": {
