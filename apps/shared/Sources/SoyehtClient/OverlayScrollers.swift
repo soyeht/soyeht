@@ -6,9 +6,13 @@ extension View {
   /// when the system scroller preference changes and when a scroll view loses the style, and on
   /// a content update at most once a second, so typing and streaming do no extra work. iOS
   /// scroll indicators already behave this way.
-  public func overlayScrollersWithin() -> some View {
+  ///
+  /// A compact list that scrolls without showing a scroller (the Mac's app rail) names the axes
+  /// it hides: the system setting "Show scroll bars: Always" does not obey `scrollIndicators`,
+  /// so the scroller itself is taken off, kept off by the same looks that keep the style.
+  public func overlayScrollersWithin(hiding hidden: Axis.Set = []) -> some View {
     #if os(macOS)
-      background { OverlayScrollerScope() }
+      background { OverlayScrollerScope(hidden: hidden) }
     #else
       self
     #endif
@@ -23,14 +27,24 @@ extension View {
   /// always-visible scroller with a track when a mouse is attached, so panes opt every scroll
   /// view inside them into the overlay style.
   public enum OverlayScrollers {
-    @MainActor public static func apply(to scrollView: NSScrollView) {
+    @MainActor public static func apply(to scrollView: NSScrollView, hiding hidden: Axis.Set = []) {
       if scrollView.scrollerStyle != .overlay { scrollView.scrollerStyle = .overlay }
       if !scrollView.autohidesScrollers { scrollView.autohidesScrollers = true }
+      if hidden.contains(.vertical), scrollView.hasVerticalScroller {
+        scrollView.hasVerticalScroller = false
+      }
+      if hidden.contains(.horizontal), scrollView.hasHorizontalScroller {
+        scrollView.hasHorizontalScroller = false
+      }
     }
   }
 
   private struct OverlayScrollerScope: NSViewRepresentable {
-    func makeNSView(context: Context) -> OverlayScrollerScopeView { OverlayScrollerScopeView() }
+    let hidden: Axis.Set
+
+    func makeNSView(context: Context) -> OverlayScrollerScopeView {
+      OverlayScrollerScopeView(hidden: hidden)
+    }
     func updateNSView(_ view: OverlayScrollerScopeView, context: Context) {
       view.contentChanged()
     }
@@ -47,6 +61,7 @@ extension View {
     static let retryInterval: TimeInterval = 0.05
     static let findWindow: TimeInterval = 10
 
+    private let hiddenAxes: Axis.Set
     private var observesPreference = false
     private var pending = false
     private var lastLook = Date.distantPast
@@ -55,6 +70,13 @@ extension View {
     /// style back on one at any time, without the system preference having changed.
     private let watched = NSMapTable<NSScrollView, NSKeyValueObservation>(
       keyOptions: .weakMemory, valueOptions: .strongMemory)
+
+    init(hidden: Axis.Set = []) {
+      self.hiddenAxes = hidden
+      super.init(frame: .zero)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -121,7 +143,7 @@ extension View {
         if let scrollView = view as? NSScrollView {
           let frame = scrollView.convert(scrollView.bounds, to: nil)
           if scope.contains(CGPoint(x: frame.midX, y: frame.midY)) {
-            OverlayScrollers.apply(to: scrollView)
+            OverlayScrollers.apply(to: scrollView, hiding: hiddenAxes)
             keep(scrollView)
             found.append(scrollView)
           }

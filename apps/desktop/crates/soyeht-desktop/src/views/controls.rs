@@ -118,6 +118,22 @@ pub fn segment(palette: &Palette, chosen: bool) -> Div {
         .when(chosen, |frame| frame.bg(rgb(palette.hover)))
 }
 
+/// A choice of a segmented control that a click picks: a pointer, the hover fill while it is not
+/// the chosen one, and a press of its own.
+pub fn pickable_segment(
+    palette: &Palette,
+    key: impl Into<ElementId>,
+    chosen: bool,
+) -> gpui::Stateful<Div> {
+    segment(palette, chosen)
+        .id(key)
+        .cursor_pointer()
+        .when(!chosen, |frame| {
+            frame.hover(|style| style.bg(rgb(palette.hover)))
+        })
+        .own_press()
+}
+
 /// A hairline of `well` around nothing, with the control radius: a secondary button.
 pub fn hairline_box(palette: &Palette) -> Div {
     div()

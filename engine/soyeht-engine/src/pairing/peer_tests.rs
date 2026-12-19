@@ -15,7 +15,7 @@ use crate::{
     test_hooks::{FIXTURE_NODE_KEY, FIXTURE_PHONE_NODE, FIXTURE_TAILNET, fixture_identity},
 };
 use ed25519_dalek::Signer as _;
-use soyeht_protocol::{ErrorKind, frame::Frame};
+use soyeht_protocol::{ErrorKind, Role, frame::Frame};
 use soyeht_store::pairing_nodes;
 use std::{
     net::IpAddr,

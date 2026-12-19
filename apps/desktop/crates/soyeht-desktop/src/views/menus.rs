@@ -201,7 +201,7 @@ fn card(
 /// The frame of a row of a menu: `height` tall, rounded, filled with the hover color under the
 /// pointer and with nothing else; the chosen row is told apart by its weight and a check, never by
 /// a fill. `enabled` false draws it dimmed and without hover or a pointer.
-fn row_frame(
+pub(super) fn row_frame(
     palette: &Palette,
     key: &str,
     (height, checked, enabled): (f32, bool, bool),
@@ -226,7 +226,7 @@ fn row_frame(
 
 /// The slot at the trailing edge of a row of a list that has a check: the check in the accent
 /// on the chosen row, empty on the others, so that the values line up.
-fn check_slot(palette: &Palette, checked: bool) -> Div {
+pub(super) fn check_slot(palette: &Palette, checked: bool) -> Div {
     let slot = div().flex_none().size(px(menu::CHECK_SIZE));
     if checked {
         slot.child(icon(Icon::Check, menu::CHECK_SIZE, palette.accent))

@@ -102,6 +102,7 @@ icons! {
     Play => "play",
     Info => "info",
     Coffee => "coffee",
+    Inbox => "inbox",
 }
 
 macro_rules! logo {
