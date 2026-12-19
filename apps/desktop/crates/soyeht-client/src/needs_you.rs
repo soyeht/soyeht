@@ -4,7 +4,7 @@
 //! This is the Mac's `NeedsYouPolicy`. The cases both clients pass are
 //! `contracts/vectors/needs-you.json`.
 
-use crate::agent::AgentView;
+use crate::{agent::AgentView, markdown::plain_line};
 use soyeht_protocol::{
     Pane, PaneMode, PaneState, TranscriptKind, TranscriptMessage, TranscriptRole, TurnStopReason,
     Workspace,
@@ -96,9 +96,9 @@ pub fn line(state: State, source: &LineSource) -> String {
     let reply = last_reply_line(source.messages);
     let title = source.request_title.map(str::trim);
     let order = if matches!(state, State::Working | State::Error) {
-        [title, Some(phrase), reply]
+        [title, Some(phrase), reply.as_deref()]
     } else {
-        [title, reply, Some(phrase)]
+        [title, reply.as_deref(), Some(phrase)]
     };
     let chosen = order
         .into_iter()
@@ -108,8 +108,9 @@ pub fn line(state: State, source: &LineSource) -> String {
     clipped(chosen)
 }
 
-/// The last non-empty line of the newest reply of the agent.
-fn last_reply_line(messages: &[TranscriptMessage]) -> Option<&str> {
+/// The last line of the newest reply of the agent that says something, as plain text: a reply is
+/// Markdown, and the row is a line of it, not its asterisks (`contracts/vectors/plain-line.json`).
+fn last_reply_line(messages: &[TranscriptMessage]) -> Option<String> {
     messages
         .iter()
         .rev()
@@ -120,8 +121,9 @@ fn last_reply_line(messages: &[TranscriptMessage]) -> Option<&str> {
             message
                 .text
                 .lines()
-                .map(str::trim)
-                .rfind(|line| !line.is_empty())
+                .rev()
+                .map(plain_line)
+                .find(|line| !line.is_empty())
         })
 }
 
