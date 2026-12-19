@@ -7,6 +7,7 @@ use tungstenite::{Message, WebSocket, accept};
 pub type Socket = WebSocket<TcpStream>;
 
 /// Runs `script` on the first connection to a loopback port, after the WebSocket handshake.
+#[allow(dead_code)]
 pub fn serve<T: Send + 'static>(
     script: impl FnOnce(Socket) -> T + Send + 'static,
 ) -> (SocketAddr, std::thread::JoinHandle<T>) {
@@ -14,6 +15,13 @@ pub fn serve<T: Send + 'static>(
     let address = listener.local_addr().unwrap();
     let handle = std::thread::spawn(move || script(accept(listener.accept().unwrap().0).unwrap()));
     (address, handle)
+}
+
+/// The WebSocket handshake on a connection that was accepted, or none when it fails. (Only the
+/// engines that take several connections use it.)
+#[allow(dead_code)]
+pub fn accept_socket(stream: TcpStream) -> Option<Socket> {
+    accept(stream).ok()
 }
 
 /// The next JSON message, or none when the connection ended.
