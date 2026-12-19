@@ -16,13 +16,19 @@ use soyeht_protocol::{
 };
 use std::collections::HashMap;
 
-/// What the last event of a move said besides its state.
+/// What the events of a move said besides its state. An event that says nothing of a field keeps
+/// what an earlier one said: the target's `arrived` carries the warnings, and its `started` the
+/// continuation.
 #[derive(Debug, Default)]
 struct Note {
-    /// When the engine wrote it, as the engine spells a time.
+    /// When the engine wrote the last one, as the engine spells a time.
     at: Option<String>,
     continuation: Option<MoveContinuation>,
     warnings: Vec<MoveWarning>,
+    /// The pane a session arrived in and where it came from: the target's `started` event says it
+    /// and is the only place that does, because the engine clears `Pane.move` when the agent starts
+    /// (section 7.2). The transcript keeps its own line, "Moved here from {machine}".
+    arrival: Option<(String, MovePeer)>,
 }
 
 /// What the window keeps of a move that is not final.
@@ -113,12 +119,20 @@ impl State {
     pub(super) fn move_updated(&mut self, params: Value) -> serde_json::Result<()> {
         let event: MoveUpdatedEvent = serde_json::from_value(params)?;
         let held = &mut self.moves;
+        let before = held.notes.remove(&event.move_id).unwrap_or_default();
+        let arrival = match (&event.side, &event.state, &event.pane_id, &event.peer) {
+            (MoveSide::Target, MoveState::Started, Some(pane), Some(peer)) => {
+                Some((pane.clone(), peer.clone()))
+            }
+            _ => before.arrival,
+        };
         held.notes.insert(
             event.move_id.clone(),
             Note {
                 at: Some(event.at.clone()),
-                continuation: event.continuation.clone(),
-                warnings: event.warnings.clone().unwrap_or_default(),
+                continuation: event.continuation.clone().or(before.continuation),
+                warnings: event.warnings.clone().unwrap_or(before.warnings),
+                arrival,
             },
         );
         held.open.retain(|info| info.move_id != event.move_id);
@@ -202,12 +216,12 @@ impl State {
     /// What the arrival of a pane says, when the pane is one. `this_machine` is the name the
     /// warnings of the target call this computer.
     pub fn move_arrival(&self, pane_id: &str, this_machine: &str) -> Option<Arrival> {
-        let held = self
-            .move_of(pane_id)
-            .filter(|held| held.state == MoveState::Started)?;
-        let note = self.moves.notes.get(&held.move_id);
+        let (move_id, note, peer) = self.moves.notes.iter().find_map(|(move_id, note)| {
+            let (pane, peer) = note.arrival.as_ref()?;
+            (pane == pane_id).then_some((move_id, note, peer))
+        })?;
         let mut lines = Vec::new();
-        match note.and_then(|note| note.continuation.as_ref()) {
+        match note.continuation.as_ref() {
             Some(MoveContinuation::Native) => lines.push(MOVE_MEMORY_NATIVE.to_owned()),
             Some(_) => lines.push(words::fill(
                 MOVE_MEMORY_PACKAGE,
@@ -220,14 +234,14 @@ impl State {
             harness: "",
         };
         lines.extend(
-            note.into_iter()
-                .flat_map(|note| &note.warnings)
+            note.warnings
+                .iter()
                 .map(|warning| words::warning(warning, names))
                 .filter(|line| !line.is_empty()),
         );
         Some(Arrival {
-            peer: held.peer.clone(),
-            marker: words::arrived(&held.peer.name, self.when(&held.move_id).as_deref()),
+            peer: peer.clone(),
+            marker: words::arrived(&peer.name, self.when(move_id).as_deref()),
             lines,
         })
     }
