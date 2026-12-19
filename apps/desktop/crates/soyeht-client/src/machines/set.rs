@@ -3,7 +3,7 @@
 //! cursor and reconnect; the set only keeps the client's record of them and answers, before
 //! anything is said to an engine, which engine it is.
 
-use super::{Gate, Held, MachineId, Route, Saved, registry::Registry};
+use super::{Gate, Held, MachineId, Route, Saved, registry::Registry, revoke};
 use crate::{
     autostart::Autostart,
     engine::{CLIENT_NAME, Engine, Holder},
@@ -59,6 +59,17 @@ impl Holders {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What removing a machine left behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    Removed,
+    /// This computer's own engine is not a machine that is removed: nothing was done.
+    NotRemovable,
+    /// A paired machine that could not be asked to revoke this computer: the device stays in
+    /// that machine's list until it is revoked there.
+    StillListed,
 }
 
 pub struct Set {
@@ -131,11 +142,19 @@ impl Set {
         record.id
     }
 
-    /// Forgets a machine: its engine is stopped and nothing is kept for it.
-    pub fn remove(&mut self, id: &MachineId) {
+    /// Forgets a machine: its engine is stopped and nothing is kept for it. A paired machine is
+    /// first asked to revoke this computer's device (contract 22, section 5); one that cannot be
+    /// reached, or that answers with an error, is forgotten all the same, and the answer says
+    /// that this computer stays in that machine's list of devices (`machineRemoveStillListed`).
+    /// It waits for the engine: up to `machineProbeMs` for the answer, and when the connection
+    /// ends with none, for each of up to two new connections too, so a machine that is slow to
+    /// answer can take tens of seconds. It is not for the interface's own thread. The local
+    /// engine is not a machine that is removed ([`Removal::NotRemovable`]).
+    pub fn remove(&mut self, id: &MachineId) -> Removal {
         if id == &MachineId::local() {
-            return;
+            return Removal::NotRemovable;
         }
+        let revoked = self.revoke_own_device(id);
         if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
             self.machines.remove(position).engine.stop();
         }
@@ -143,6 +162,24 @@ impl Set {
         let mut holders = lock(&self.shared.holders);
         holders.live.remove(id);
         holders.pending.remove(id);
+        if revoked {
+            Removal::Removed
+        } else {
+            Removal::StillListed
+        }
+    }
+
+    /// Whether this computer's device is no longer on the paired machine `id`: always so for a
+    /// machine that was not paired.
+    fn revoke_own_device(&self, id: &MachineId) -> bool {
+        let route = lock(&self.shared.registry)
+            .saved()
+            .find(|record| &record.id == id)
+            .map(|record| record.route.clone());
+        let Some(Route::Paired { credential }) = route else {
+            return true;
+        };
+        revoke::own_device(self.machine(id).map(|machine| &machine.engine), &credential)
     }
 
     /// The person confirms the machine that answered `answered` (`machineEngineChangedConfirm`):

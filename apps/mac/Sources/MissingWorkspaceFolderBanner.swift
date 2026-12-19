@@ -12,16 +12,16 @@ struct MissingWorkspaceFolderBanner: View {
   var body: some View {
     HStack(spacing: MacTheme.Space.x12) {
       Text(state.text)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.ink)
         .textSelection(.enabled)
         .lineLimit(2)
       Button(state.closeTitle, action: close)
-        .buttonStyle(.paneSecondary)
+        .buttonStyle(.floatingSecondary)
         .accessibilityIdentifier("missing-folder-close")
     }
     .padding(MacTheme.Space.x14)
-    .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
+    .floatingSurface(.menu)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("missing-folder")
   }

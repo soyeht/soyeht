@@ -26,7 +26,7 @@ struct EditorHistorySheet: View {
       }
       footer
     }
-    .padding(MacTheme.Space.x14).macSheetSurface(.editorHistory).background(MacTheme.canvas)
+    .padding(MacTheme.Space.x14).macSheetSurface(.editorHistory)
     .task(id: file.fileId) { await loadFirstPage() }
   }
 
@@ -40,7 +40,7 @@ struct EditorHistorySheet: View {
           .font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.secondary)
       }
       Spacer()
-      Button("Done", action: { dismiss() }).buttonStyle(.paneSecondary)
+      Button("Done", action: { dismiss() }).buttonStyle(.floatingSecondary)
     }
   }
 
@@ -61,7 +61,7 @@ struct EditorHistorySheet: View {
             if nextCursor != nil {
               Button("Load older versions") { Task { await loadMore() } }
                 .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
-                .buttonStyle(.paneSecondary)
+                .buttonStyle(.floatingSecondary)
             }
           }
         }
@@ -103,7 +103,7 @@ struct EditorHistorySheet: View {
       Spacer()
       Button("Restore this version") { Task { await restore() } }
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-        .buttonStyle(.panePrimary).disabled(selected == nil)
+        .buttonStyle(.floatingPrimary).disabled(selected == nil)
     }
   }
 
@@ -172,7 +172,7 @@ struct EditorConflictSheet: View {
       }
       conflictFooter
     }
-    .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict).background(MacTheme.canvas)
+    .padding(MacTheme.Space.x14).macSheetSurface(.editorConflict)
     .task(id: file.diskRevision) { await load() }
   }
 
@@ -198,10 +198,10 @@ struct EditorConflictSheet: View {
           MacTheme.danger)
       }
       Spacer()
-      Button("Return to editing") { dismiss() }.buttonStyle(.paneSecondary)
+      Button("Return to editing") { dismiss() }.buttonStyle(.floatingSecondary)
       Button("Keep my draft") { Task { await keepDraft() } }
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-        .buttonStyle(.panePrimary).disabled(draft == nil || disk == nil)
+        .buttonStyle(.floatingPrimary).disabled(draft == nil || disk == nil)
     }
   }
 
