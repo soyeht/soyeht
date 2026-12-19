@@ -14,6 +14,10 @@ pub enum SettingError {
 pub const TERMINAL_DEFAULT_COLS: &str = "terminal.defaultCols";
 pub const TERMINAL_DEFAULT_ROWS: &str = "terminal.defaultRows";
 pub const RECORD_DEFAULT: &str = "record.default";
+pub const POWER_KEEP_AWAKE: &str = "power.keepAwake";
+pub const POWER_BATTERY_FLOOR_PERCENT: &str = "power.batteryFloorPercent";
+/// What `power.batteryFloorPercent` may be: the choices a client offers, and the only values stored.
+pub const POWER_BATTERY_FLOOR_PERCENT_CHOICES: &[i64] = &[10, 20, 30, 50, 100];
 pub const HARNESS_PREFERRED_ID: &str = "harness.preferredId";
 pub const HARNESS_DEFAULT_MODE_PREFIX: &str = "harness.defaultMode.";
 
@@ -22,6 +26,8 @@ pub const KEYS: &[&str] = &[
     TERMINAL_DEFAULT_COLS,
     TERMINAL_DEFAULT_ROWS,
     RECORD_DEFAULT,
+    POWER_KEEP_AWAKE,
+    POWER_BATTERY_FLOOR_PERCENT,
     HARNESS_PREFERRED_ID,
 ];
 
@@ -42,6 +48,8 @@ pub fn default_value(key: &str) -> Result<Value, SettingError> {
         TERMINAL_DEFAULT_COLS => Value::from(80),
         TERMINAL_DEFAULT_ROWS => Value::from(24),
         RECORD_DEFAULT => Value::Bool(true),
+        POWER_KEEP_AWAKE => Value::Bool(false),
+        POWER_BATTERY_FLOOR_PERCENT => Value::from(20),
         HARNESS_PREFERRED_ID => Value::String("".into()),
         key if harness_default_mode_key_parameter(key).is_some() => Value::String("".into()),
         _ => return Err(SettingError::Unknown),
@@ -54,6 +62,10 @@ pub fn validate(key: &str, value: &Value) -> Result<(), SettingError> {
         TERMINAL_DEFAULT_COLS => value.as_i64().is_some_and(|n| (1..=1000).contains(&n)),
         TERMINAL_DEFAULT_ROWS => value.as_i64().is_some_and(|n| (1..=1000).contains(&n)),
         RECORD_DEFAULT => value.is_boolean(),
+        POWER_KEEP_AWAKE => value.is_boolean(),
+        POWER_BATTERY_FLOOR_PERCENT => value
+            .as_i64()
+            .is_some_and(|n| [10, 20, 30, 50, 100].contains(&n)),
         HARNESS_PREFERRED_ID => value
             .as_str()
             .is_some_and(|text| text.len() <= 128 && !text.contains('\0')),

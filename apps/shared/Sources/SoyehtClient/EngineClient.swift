@@ -68,6 +68,9 @@ public final class EngineClient {
     AvatarReadEpoch(connection: connectionRevision, replays: agentSessionStarts[paneId] ?? 0)
   }
   public private(set) var credentialRejected = false
+  /// Why the route stopped and waits for the person ("Try again", or confirming a changed engine);
+  /// `nil` while it is connected, connecting, or dialled again by a timer.
+  public internal(set) var routeProblem: ClientFailure?
   public internal(set) var connectionText = ActiveProfile.values.connectingText
   public var problem: String?
   /// How many failures of loads nobody asked for were only logged (`settleUnrequested`).
@@ -104,7 +107,7 @@ public final class EngineClient {
   #if DEBUG
     @ObservationIgnored var requestStub: RequestStub?
   #endif
-  @ObservationIgnored private var lifecycle: Task<Void, Never>?
+  @ObservationIgnored var lifecycle: Task<Void, Never>?
   private var pending: PendingRequests { channel.pending }
   @ObservationIgnored private var snapshot = SnapshotAssembly()
   /// Not observed: positions move with every chunk. A view reads `terminalGapTexts`.
@@ -144,10 +147,16 @@ public final class EngineClient {
   @ObservationIgnored var editorRefreshGeneration: [String: UInt64] = [:]
   @ObservationIgnored var writingRefreshTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var writingRefreshGeneration: [String: UInt64] = [:]
-  @ObservationIgnored private let socket: String
-  @ObservationIgnored private let credential: DeviceCredential?
-  @ObservationIgnored private let webHost: (any WebHostPort)?
-  @ObservationIgnored private var webHostRefused = false
+  @ObservationIgnored let socket: String
+  @ObservationIgnored let credential: DeviceCredential?
+  @ObservationIgnored let webHost: (any WebHostPort)?
+  @ObservationIgnored var webHostRefused = false
+  /// How a remote machine is reached by `ssh`, when it is.
+  @ObservationIgnored let bridge: SSHBridge?
+  /// Decides whether the engine id this connection claims may be used (`EngineGate`).
+  @ObservationIgnored public var identityGate: EngineGate?
+  /// The system woke while the route was waiting to be dialled (`systemWoke`).
+  @ObservationIgnored var wakeRequested = false
   /// True for a paired iPhone or iPad. A paired device is a full remote control of the Mac;
   /// this only selects its transport, handshake and background behavior, never fewer powers.
   public var pairedDevice: Bool { credential != nil }
@@ -157,25 +166,39 @@ public final class EngineClient {
   public init(socket: String = ActiveProfile.socketPath, webHost: (any WebHostPort)? = nil) {
     self.socket = socket
     credential = nil
+    bridge = nil
     self.webHost = webHost
     watchAttention()
   }
   public init(credential: DeviceCredential) {
     self.credential = credential
     socket = ""
+    bridge = nil
+    webHost = nil
+    watchAttention()
+  }
+  /// A remote machine reached through `ssh` (`init(ssh:launcher:)`): no web host, ever.
+  init(bridge: SSHBridge) {
+    self.bridge = bridge
+    socket = ""
+    credential = nil
     webHost = nil
     watchAttention()
   }
   public func start() {
-    guard lifecycle == nil else { return }
+    // A route that stopped for a reason of its own waits for the person's "Try again" and nothing
+    // else dials it (contract 22, section 4.5).
+    guard lifecycle == nil, routeProblem == nil else { return }
     lifecycle = Task { [weak self] in
       var backoff = ReconnectBackoff()
       while !Task.isCancelled {
         guard let self else { return }
+        var stopped = false
         do {
           try await self.session()
           backoff.reset()
         } catch {
+          let error = self.routeFailure(error)
           self.connectionText = error.localizedDescription
           if case ClientFailure.remote(let kind, _, _) = error {
             // Another Mac app already hosts the browser: connect without claiming it.
@@ -188,10 +211,14 @@ public final class EngineClient {
               return
             }
           }
+          stopped = self.stopsRetrying(after: error)
         }
         if Task.isCancelled { break }
         self.disconnect()
-        do { try await Task.sleep(for: backoff.next()) } catch { break }
+        if stopped { return }
+        do {
+          if try await self.rest(for: backoff.next()) { _ = backoff.wake() }
+        } catch { break }
       }
     }
   }
@@ -242,19 +269,36 @@ public final class EngineClient {
     connectionActor = nil
     terminalStreams.removeAll()
     responseAttachments.reset()
+    channel.closeDialling()
     wire?.close()
     channel.attach(nil)
     pending.failAll(ClientFailure.disconnected)
     snapshot = SnapshotAssembly()
   }
   private func session() async throws {
-    let wire = credential.map { Wire(url: $0.address) } ?? Wire(socket: socket)
-    channel.attach(wire)
+    wakeRequested = false
+    let wire = makeWire()
+    channel.dial(wire)
+    // A wire that is not attached yet is still the connection's: it ends with this session, whatever
+    // stopped it, so no `ssh` is left running (contract 22, section 4.5).
+    defer {
+      wire.close()
+      channel.endDial(of: wire)
+    }
+    try Task.checkCancellation()
     try await wire.open()
     let challenge = try await wire.next()
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
     let first = try JSONDecoder().decode(JsonValue.self, from: challenge.payload)
     guard first["method"].eventName == .authChallenge else { throw ClientFailure.invalidFrame }
+    // What the engine says it is is a claim, and the owner of this client may refuse it before
+    // anything is sent (a paired engine proves it in `welcome`).
+    if credential == nil, identityGate != nil { try admit(claim: first["params"]) }
+    // Nothing a caller asks reaches the engine before that verdict: the channel writes to the wire
+    // only once it is attached here.
+    try Task.checkCancellation()
+    channel.attach(wire)
+    channel.endDial(of: wire)
     // The reader runs on no actor; this actor applies what it queues (ADR 0173).
     let queue = IncomingQueue(limitBytes: incomingQueueBytes)
     let pending = pending
@@ -270,9 +314,10 @@ public final class EngineClient {
     let (hello, verification): (HelloParams, EngineVerification?) =
       try credential.map {
         try $0.hello(challenge: first["params"].decoded(AuthChallengeEvent.self))
-      } ?? (.mac(capabilities: webHost == nil || webHostRefused ? nil : [.web_host]), nil)
+      } ?? (helloParams, nil)
     let welcome = try await request(.hello, .encoded(hello), lane: .priority).decoded(Welcome.self)
     try verification?.check(welcome)
+    if let credential { try admit(engineId: credential.engineId) }
     try ProtocolVersion.require(welcome.protocolVersion)
     guard welcome.role == (pairedDevice ? .human_device : .human_local) else {
       throw ClientFailure.invalidFrame
@@ -289,7 +334,7 @@ public final class EngineClient {
     await avatarFace.load(from: self)
     avatarPanes.settle(in: self)
     avatarPackages.settle(in: self, listed: true)
-    if !pairedDevice { try await loadLocalServers() }
+    if route == .local { try await loadLocalServers() }
     try await settleConnection()
     await applier.value
   }
@@ -354,6 +399,14 @@ public final class EngineClient {
     }
     guard method == RequestMethod.webCommand.rawValue, webHostTasks[id] == nil else {
       throw ClientFailure.invalidFrame
+    }
+    // A remote engine is shown, not obeyed: nothing is drawn on its word (contract 22, section 7).
+    guard route == .local else {
+      let activeWire = wire
+      Task { [refusal = WebHostResponder.refusalOnRemote(id: id)] in
+        do { try await activeWire?.send(refusal) } catch { activeWire?.close() }
+      }
+      return true
     }
     let command = try message["params"].decoded(WebCommandParams.self)
     guard webHostTasks.count < ProtocolLimits.webCommandWaiters else {
@@ -444,7 +497,9 @@ public final class EngineClient {
     case .authChallenge, .pairResult, .devicePairTailnetChanged, .engineUpdating, .engineRestarted,
       .ptydReconnected, .ptydLost, .paneConfigChanging, .paneConfigChanged,
       // The carrier of a move (contract 26) reads these; nothing draws them before it exists.
-      .moveUpdated, .moveProgress:
+      .moveUpdated, .moveProgress,
+      // The switch that keeps the computer awake (contract 27) reads this once it exists.
+      .powerChanged:
       break
     case .writingChanged: try applyWritingEvent(params)
     }

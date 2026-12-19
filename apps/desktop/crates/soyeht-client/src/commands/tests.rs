@@ -614,7 +614,32 @@ fn a_trust_request_that_fails_says_so_in_place_and_adds_no_second_banner() {
     let error = crate::Error::Disconnected;
     assert!(matches!(
         command.failure(&error),
-        Some(Event::ProjectTrustFailed)
+        Some(Event::ProjectTrustFailed { refusal: None })
     ));
     assert!(command.failure_is_shown_in_place(&error));
+}
+
+#[test]
+fn a_trust_request_refused_for_the_role_carries_the_engines_sentence() {
+    let command = Command::SetProjectTrust {
+        workspace_id: "w1".into(),
+        trust: ProjectTrustChoice::Trusted,
+    };
+    let refusal = soyeht_protocol::RpcError {
+        code: soyeht_protocol::error_code(&soyeht_protocol::ErrorKind::ForbiddenRole),
+        message: "This engine does not carry the Soyeht signature".into(),
+        data: soyeht_protocol::ErrorData {
+            kind: soyeht_protocol::ErrorKind::ForbiddenRole,
+            detail: None,
+            retry_after_sec: None,
+            move_reason: None,
+            side: None,
+        },
+    };
+    let error = crate::Error::Remote(refusal);
+    assert!(matches!(
+        command.failure(&error),
+        Some(Event::ProjectTrustFailed { refusal: Some(text) })
+            if text == "This engine does not carry the Soyeht signature"
+    ));
 }
