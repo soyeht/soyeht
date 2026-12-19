@@ -98,34 +98,39 @@ fn a_step_that_is_sent_again_carries_the_same_key() {
     );
 }
 
-#[test]
-fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() {
-    let case = json!({"faults": [{"on": "source move.commit", "do": "disconnect", "times": 1}]});
-    let (rig, scenario) = rig(case);
+/// Runs `test` with a carrier between the rig's engines and returns what it said to the person.
+fn told_by<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> (T, Vec<Report>) {
     let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
     let report = |report: Report| locked(&told).push(report);
     let clock = Clock(Arc::clone(&rig.world));
+    let peer = |name: &str| MovePeer {
+        engine_id: name.into(),
+        name: name.into(),
+    };
     let carrier = Carrier::new(
         Party {
             machine: &rig.source,
-            peer: MovePeer {
-                engine_id: "a".into(),
-                name: "a".into(),
-            },
+            peer: peer("a"),
         },
         Party {
             machine: &rig.target,
-            peer: MovePeer {
-                engine_id: "b".into(),
-                name: "b".into(),
-            },
+            peer: peer("b"),
         },
         &clock,
         &report,
     );
+    let outcome = test(&carrier);
+    drop(carrier);
+    let said = locked(&told).clone();
+    (outcome, said)
+}
+
+#[test]
+fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() {
+    let case = json!({"faults": [{"on": "source move.commit", "do": "disconnect", "times": 1}]});
+    let (rig, scenario) = rig(case);
     let choice = super::vector::choice_of(&scenario);
-    carrier.run(&Control::default(), &choice);
-    let told = locked(&told).clone();
+    let (_, told) = told_by(&rig, |carrier| carrier.run(&Control::default(), &choice));
     let phases: Vec<MovePhase> = told
         .iter()
         .filter_map(|report| match report {
@@ -159,30 +164,10 @@ fn the_person_is_told_what_a_cancel_waits_for_and_when_it_is_over() {
         "faults": [{"on": "source move.cancel", "do": "busy", "times": 2}],
     });
     let (rig, scenario) = rig(case);
-    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
-    let report = |report: Report| locked(&told).push(report);
-    let clock = Clock(Arc::clone(&rig.world));
-    let carrier = Carrier::new(
-        Party {
-            machine: &rig.source,
-            peer: MovePeer {
-                engine_id: "a".into(),
-                name: "a".into(),
-            },
-        },
-        Party {
-            machine: &rig.target,
-            peer: MovePeer {
-                engine_id: "b".into(),
-                name: "b".into(),
-            },
-        },
-        &clock,
-        &report,
-    );
-    let outcome = super::vector::act(&carrier, &rig, &scenario, "cancel");
+    let (outcome, told) = told_by(&rig, |carrier| {
+        super::vector::act(carrier, &rig, &scenario, "cancel")
+    });
     assert_eq!(outcome["kind"], "stopped");
-    let told = locked(&told).clone();
     let waits = told
         .iter()
         .filter(|report| **report == Report::Waiting(crate::r#move::End::Source))
