@@ -50,6 +50,25 @@ const AVATAR_MODELS: &str = "test-avatar-models";
 const AVATAR_HOLD: &str = "test-avatar-hold";
 /// Makes the stand-in avatar builder fail the making of the pictures with the kind it holds.
 const AVATAR_FACE_FAIL: &str = "test-avatar-face-fail";
+/// Milliseconds the second read of a move's commit waits before it reads the folder.
+const MOVE_COMMIT_DELAY: &str = "test-move-commit-delay-ms";
+/// Milliseconds the packing of a move waits before it reads the folder.
+const MOVE_PACK_DELAY: &str = "test-move-pack-delay-ms";
+/// Milliseconds the last step of an arrival waits before it writes the work in the worktree.
+const MOVE_FILES_DELAY: &str = "test-move-files-delay-ms";
+/// Written when the last step of an arrival starts to wait, so a test knows what was recorded.
+const MOVE_FILES_REACHED: &str = "test-move-files-reached";
+/// Storing a move's arrival fails while this file exists.
+const FAIL_MOVE_ARRIVAL: &str = "test-fail-move-arrival";
+/// Recording what an arrival's step made fails when this file holds the step's name (`branch` or
+/// `worktree`).
+const FAIL_MOVE_RECORD: &str = "test-fail-move-record";
+/// Seconds a committed move's lease runs before a forced release is allowed.
+const MOVE_LEASE: &str = "test-move-lease-sec";
+/// Seconds a target's `receiving` or `received` move waits for a request before it expires.
+const MOVE_IDLE: &str = "test-move-idle-sec";
+/// Seconds a target's `arrived` move waits to be started before it expires.
+const MOVE_STAGE: &str = "test-move-stage-sec";
 /// Holds the editor's autosaves.
 const PAUSE_EDITOR_AUTOSAVE: &str = "test-pause-editor-autosave";
 /// While this marker exists every local client counts as the signed Mac app.
@@ -163,6 +182,15 @@ impl FileHooks {
     fn marker(&self, name: &str) -> PathBuf {
         self.directory.join(name)
     }
+
+    /// The number the marker `name` holds, if it exists and holds one.
+    fn number(&self, name: &str) -> Option<u64> {
+        let Ok(text) = std::fs::read_to_string(self.marker(name)) else {
+            return None;
+        };
+        // A marker that holds no number is the same as no marker: the hook then does nothing.
+        text.trim().parse().ok()
+    }
 }
 
 impl Hooks for FileHooks {
@@ -244,6 +272,48 @@ impl Hooks for FileHooks {
 
     fn pause_editor_autosave(&self) -> bool {
         self.marker(PAUSE_EDITOR_AUTOSAVE).is_file()
+    }
+
+    fn move_commit_delay(&self) -> std::time::Duration {
+        self.number(MOVE_COMMIT_DELAY)
+            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn move_pack_delay(&self) -> std::time::Duration {
+        self.number(MOVE_PACK_DELAY)
+            .map_or(std::time::Duration::ZERO, std::time::Duration::from_millis)
+    }
+
+    fn move_files_delay(&self) -> std::time::Duration {
+        let Some(millis) = self.number(MOVE_FILES_DELAY) else {
+            return std::time::Duration::ZERO;
+        };
+        // A marker that cannot be written leaves the test waiting for it, which it reports.
+        std::fs::write(self.marker(MOVE_FILES_REACHED), "").unwrap_or_default();
+        std::time::Duration::from_millis(millis)
+    }
+
+    fn fail_move_arrival(&self) -> bool {
+        self.marker(FAIL_MOVE_ARRIVAL).is_file()
+    }
+
+    fn fail_move_record(&self, step: &str) -> bool {
+        std::fs::read_to_string(self.marker(FAIL_MOVE_RECORD)).is_ok_and(|text| text.trim() == step)
+    }
+
+    fn move_lease_sec(&self) -> u64 {
+        self.number(MOVE_LEASE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_LEASE_SEC as u64)
+    }
+
+    fn move_idle_sec(&self) -> u64 {
+        self.number(MOVE_IDLE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_IDLE_HOURS as u64 * 3600)
+    }
+
+    fn move_stage_sec(&self) -> u64 {
+        self.number(MOVE_STAGE)
+            .unwrap_or(soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400)
     }
 
     fn tick_ceiling(&self) -> Option<std::time::Duration> {

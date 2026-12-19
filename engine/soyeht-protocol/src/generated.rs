@@ -7490,6 +7490,8 @@ pub struct MoveWorkspace {
     pub harness: HarnessSetupState,
     #[serde(rename = "origin", skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    #[serde(rename = "arrivesOn", skip_serializing_if = "Option::is_none")]
+    pub arrives_on: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MoveArtifact {
@@ -7586,6 +7588,8 @@ pub struct MoveInfo {
     pub branch: Option<String>,
     #[serde(rename = "continuation", skip_serializing_if = "Option::is_none")]
     pub continuation: Option<MoveContinuation>,
+    #[serde(rename = "manifest", skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<MoveManifest>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneMove {
@@ -7595,6 +7599,8 @@ pub struct PaneMove {
     pub state: MoveState,
     #[serde(rename = "peer")]
     pub peer: MovePeer,
+    #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MoveCheckParams {
@@ -7622,6 +7628,14 @@ pub struct MoveTargetCheckParams {
     pub harness: Id,
     #[serde(rename = "estimatedBytes")]
     pub estimated_bytes: Decimal,
+    #[serde(rename = "branch", skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(rename = "head", skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(rename = "moveId", skip_serializing_if = "Option::is_none")]
+    pub move_id: Option<Id>,
+    #[serde(rename = "sourceEngineId", skip_serializing_if = "Option::is_none")]
+    pub source_engine_id: Option<Id>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MoveTargetCheckResult {
@@ -7633,6 +7647,8 @@ pub struct MoveTargetCheckResult {
     pub workspaces: Vec<MoveWorkspace>,
     #[serde(rename = "otherOrigins")]
     pub other_origins: Vec<MoveWorkspace>,
+    #[serde(rename = "moveBack", skip_serializing_if = "Option::is_none")]
+    pub move_back: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MovePrepareParams {
