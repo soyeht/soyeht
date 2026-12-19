@@ -98,9 +98,6 @@ public struct MoveSheet: Sendable {
   /// The move the last run began, as the carrier reported it.
   public private(set) var moveId: String?
   public private(set) var stage = MoveStage.choosing
-  /// The last pause is one of a move that did not commit: the source holds it prepared, so the
-  /// banner of section 10.5 finds it again.
-  public private(set) var pausedBeforeCommit = false
 
   /// A sheet over the computers `(engine id, name)` the person could move `paneId` to.
   public init(paneId: String, harness: String, computers: [(engineId: String, name: String)]) {
@@ -266,22 +263,14 @@ public struct MoveSheet: Sendable {
     }
   }
 
-  /// Whether the sheet may be closed now. A move that runs is held by this sheet's model, and so
-  /// is one that committed and waits for the person's answer (the session runs nowhere, and no
-  /// banner finds it): closing would lose it, so the sheet closes after the answer. A move that
-  /// stopped before the commit is on the engines, and the banner of section 10.5 reopens it.
+  /// Whether the sheet may be closed now. A move that runs, or that stopped half way and waits for
+  /// the person's answer, is held by this sheet's model: closing would lose it (contract 26,
+  /// section 10.5), so the sheet closes after "Cancel" or after the answer. The model lets a pause
+  /// go when the banner finds the move again (`MoveSheetModel.canDismiss`).
   public var canDismiss: Bool {
     switch stage {
-    case .moving: false
-    case .ended(.paused): pausedBeforeCommit
+    case .moving, .ended(.paused): false
     default: true
-    }
-  }
-
-  private static func leftBeforeTheCommit(_ outcome: MoveOutcome) -> Bool {
-    switch outcome {
-    case .paused(.copying), .paused(.cannotFinish): true
-    default: false
     }
   }
 
@@ -315,9 +304,7 @@ public struct MoveSheet: Sendable {
       guard index == chosen else { return }
       if case .move(let id) = report { moveId = id }
       reported(report)
-    case .ended(let index, let outcome):
-      pausedBeforeCommit = Self.leftBeforeTheCommit(outcome)
-      stage = .ended(ended(index, outcome))
+    case .ended(let index, let outcome): stage = .ended(ended(index, outcome))
     case .pushed(let answer): pushedAnswer(answer)
     }
   }

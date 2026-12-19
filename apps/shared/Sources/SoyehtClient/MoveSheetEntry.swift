@@ -31,18 +31,31 @@ public enum MoveSheetEntry {
     else { return nil }
     let harness = pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     return MoveSheetModel(
-      paneId: paneId, harness: harness, source: route.source, computers: route.targets)
+      paneId: paneId, harness: harness, source: route.source, computers: route.targets,
+      findsAgain: finder(in: client))
   }
 
-  /// The move of the selected pane that the banner of section 10.5 offers to finish, with the
-  /// computers this window reaches; `driving` is the move the window's own sheet runs.
+  /// The banner of section 10.5 for the selected pane. A move this window cannot finish (the other
+  /// end is not one of its computers, or it holds the target's side) is told without buttons.
   @MainActor
-  public static func banner(for paneId: String?, in client: EngineClient, driving: String?)
-    -> UnfinishedMove?
-  {
-    guard let paneId, client.connected, let route = client.moveRoute?() else { return nil }
-    return client.openMoves.banner(
-      of: paneId, reaching: route.targets.map(\.engineId), driving: Set(driving.map { [$0] } ?? []))
+  public static func banner(for paneId: String?, in client: EngineClient) -> MoveBanner? {
+    guard let paneId, client.connected else { return nil }
+    return client.openMoves.banner(of: paneId, reaching: engineIds(in: client))
+  }
+
+  @MainActor
+  private static func engineIds(in client: EngineClient) -> [String] {
+    client.moveRoute?()?.targets.map(\.engineId) ?? []
+  }
+
+  /// Whether the banner offers a move to be finished: what lets a paused sheet be closed.
+  @MainActor
+  private static func finder(in client: EngineClient) -> @MainActor (String) -> Bool {
+    { [weak client] moveId in
+      guard let client else { return false }
+      return client.connected
+        && client.openMoves.finishable(moveId, reaching: engineIds(in: client))
+    }
   }
 
   /// The sheet over `move`, which did not finish, doing what the banner's button asked: it opens on
@@ -58,7 +71,7 @@ public enum MoveSheetEntry {
     let harness = pane?.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
     let model = MoveSheetModel(
       paneId: paneId, harness: harness, source: route.source, computers: route.targets,
-      open: (index, move.moveId))
+      open: (index, move.moveId), findsAgain: finder(in: client))
     model.decide(action)
     return model
   }

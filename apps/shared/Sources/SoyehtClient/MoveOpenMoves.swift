@@ -23,6 +23,13 @@ public struct UnfinishedMove: Sendable {
   }
 }
 
+/// What the banner of a pane says and whether it has the buttons.
+public struct MoveBanner: Sendable {
+  public let move: UnfinishedMove
+  /// Finish and Cancel the move are offered: this window reaches the move's other end.
+  public let canFinish: Bool
+}
+
 /// The moves of this engine's sessions that are not final, as the snapshot lists them and the
 /// `move.updated` events change them (the desktop client's `state::moves`).
 public struct MoveOpenMoves: Sendable {
@@ -88,23 +95,28 @@ public struct MoveOpenMoves: Sendable {
     }
   }
 
-  /// The moves that wait for the person. `driving` are the moves this window's own sheet runs:
-  /// they are in progress, not unfinished, so the banner does not show during a normal move.
-  public func unfinished(driving: Set<String> = []) -> [UnfinishedMove] {
-    open.filter { Self.waits($0) && !driving.contains($0.moveId) }.map {
+  /// The moves that wait for the person. The banner is not drawn while this window's own sheet is
+  /// open, so a move the sheet runs is never shown as unfinished.
+  public func unfinished() -> [UnfinishedMove] {
+    open.filter { Self.waits($0) }.map {
       UnfinishedMove(
         moveId: $0.moveId, paneId: $0.paneId, side: $0.side, state: $0.state, peer: $0.peer,
         text: MoveWords.unfinished(machine: $0.peer?.name ?? ""))
     }
   }
 
-  /// The move of `paneId` the banner offers to finish, when this window can finish it: the one whose
-  /// other end is among `engineIds`.
-  public func banner(
-    of paneId: String, reaching engineIds: [String], driving: Set<String> = []
-  ) -> UnfinishedMove? {
-    unfinished(driving: driving).first {
-      $0.paneId == paneId && $0.otherEnd(among: engineIds) != nil
-    }
+  /// The banner of `paneId`: its unfinished move, preferring one this window can finish (the other
+  /// end is among `engineIds`). Any other is told without buttons, as the desktop client tells it.
+  public func banner(of paneId: String, reaching engineIds: [String]) -> MoveBanner? {
+    let here = unfinished().filter { $0.paneId == paneId }
+    guard
+      let move = here.first(where: { $0.otherEnd(among: engineIds) != nil }) ?? here.first
+    else { return nil }
+    return MoveBanner(move: move, canFinish: move.otherEnd(among: engineIds) != nil)
+  }
+
+  /// Whether the banner of `paneId` offers `moveId` to be finished.
+  public func finishable(_ moveId: String, reaching engineIds: [String]) -> Bool {
+    unfinished().contains { $0.moveId == moveId && $0.otherEnd(among: engineIds) != nil }
   }
 }

@@ -299,24 +299,6 @@ struct MoveSheetTests {
     #expect(sheet.canDismiss)
   }
 
-  @Test("a pause before the commit is let go of: the banner of the unfinished move finds it again")
-  func dismissingAPauseBeforeTheCommit() {
-    var sheet = newSheet()
-    ready(&sheet, 0, checked())
-    for pause in [MovePause.copying, .cannotFinish] {
-      sheet.begin()
-      sheet.apply(.ended(index: 0, .paused(pause)))
-      #expect(sheet.canDismiss, "\(pause)")
-    }
-    for pause in [MovePause.nowhere, .tooSoon, .cancelling] {
-      sheet.begin()
-      sheet.apply(.ended(index: 0, .paused(pause)))
-      #expect(!sheet.canDismiss, "\(pause): the session runs nowhere or the cancel is not done")
-    }
-    sheet.begin()
-    #expect(!sheet.canDismiss)
-  }
-
   @Test("a computer that did not answer is the only one asked again")
   func checkAgain() {
     var sheet = newSheet()

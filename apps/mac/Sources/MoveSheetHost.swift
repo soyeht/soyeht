@@ -35,9 +35,9 @@ struct MoveSheetHost: ViewModifier {
   }
 
   /// The move of the focused pane that did not finish and that this window can finish.
-  private var unfinished: UnfinishedMove? {
+  private var unfinished: MoveBanner? {
     guard agentsPlace, shown == nil else { return nil }
-    return MoveSheetEntry.banner(for: client.selectedPaneId, in: client, driving: nil)
+    return MoveSheetEntry.banner(for: client.selectedPaneId, in: client)
   }
 
   /// Finish or cancel `move`: the sheet opens on it and does what was asked.
@@ -52,8 +52,8 @@ struct MoveSheetHost: ViewModifier {
     content
       .focusedSceneValue(\.moveOffered, offered)
       .overlay(alignment: .top) {
-        if let move = unfinished {
-          MoveUnfinishedBanner(move: move) { reopen(move, $0) }
+        if let banner = unfinished {
+          MoveUnfinishedBanner(banner: banner) { reopen(banner.move, $0) }
             .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
         }
       }
@@ -66,7 +66,7 @@ struct MoveSheetHost: ViewModifier {
       .sheet(
         isPresented: Binding(
           get: { shown != nil },
-          set: { if !$0, shown?.model.sheet.canDismiss != false { shown = nil } })
+          set: { if !$0, shown?.model.canDismiss != false { shown = nil } })
       ) {
         if let shown {
           MoveSheetView(model: shown.model, paneName: shown.paneName) { self.shown = nil }

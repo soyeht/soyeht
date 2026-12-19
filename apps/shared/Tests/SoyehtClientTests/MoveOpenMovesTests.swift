@@ -71,13 +71,6 @@ struct MoveOpenMovesTests {
     #expect(moves.unfinished().isEmpty, "a started arrival is final")
   }
 
-  @Test("the move this window runs is in progress and not unfinished")
-  func driving() {
-    let moves = held([info("m2", .source, .prepared)])
-    #expect(moves.unfinished(driving: ["m2"]).isEmpty)
-    #expect(moves.unfinished(driving: ["m9"]).count == 1)
-  }
-
   @Test("a target that holds an arrival waits for its start")
   func arrival() {
     #expect(held([info("m3", .target, .arrived)]).unfinished().count == 1)
@@ -101,16 +94,21 @@ struct MoveOpenMovesTests {
     #expect(nameless.otherEnd(among: ["e2"]) == nil)
   }
 
-  @Test("the banner of a pane is the move it can finish")
+  @Test("the banner of a pane prefers the move it can finish, and tells another without buttons")
   func bannerOfAPane() {
     let moves = held([
       info("other", .source, .prepared, pane: "q"),
       info("here", .source, .prepared, pane: "p"),
+      info("theirs", .target, .arrived, pane: "r"),
     ])
-    #expect(moves.banner(of: "p", reaching: ["e2"])?.moveId == "here")
-    #expect(moves.banner(of: "p", reaching: ["e9"]) == nil)
-    #expect(moves.banner(of: "p", reaching: ["e2"], driving: ["here"]) == nil)
+    let finishable = moves.banner(of: "p", reaching: ["e2"])
+    #expect(finishable?.move.moveId == "here" && finishable?.canFinish == true)
+    let unreachable = moves.banner(of: "p", reaching: ["e9"])
+    #expect(unreachable?.move.moveId == "here" && unreachable?.canFinish == false)
+    #expect(moves.banner(of: "r", reaching: ["e2"])?.canFinish == false, "the target's end")
     #expect(moves.banner(of: "none", reaching: ["e2"]) == nil)
+    #expect(moves.finishable("here", reaching: ["e2"]) && !moves.finishable("here", reaching: []))
+    #expect(!moves.finishable("theirs", reaching: ["e2"]))
   }
 
   @Test("the client holds the moves of its snapshot and of the events that follow")
@@ -141,19 +139,21 @@ struct MoveOpenMovesTests {
         ])
     }
     try client.openMoves.load(snapshot([info("m1", .source, .prepared)]))
-    let banner = try #require(MoveSheetEntry.banner(for: "p", in: client, driving: nil))
-    #expect(banner.moveId == "m1")
-    #expect(MoveSheetEntry.banner(for: "p", in: client, driving: "m1") == nil)
-    #expect(MoveSheetEntry.banner(for: "other", in: client, driving: nil) == nil)
+    let banner = try #require(MoveSheetEntry.banner(for: "p", in: client))
+    #expect(banner.move.moveId == "m1" && banner.canFinish)
+    #expect(MoveSheetEntry.banner(for: "other", in: client) == nil)
     client.connected = false
-    #expect(MoveSheetEntry.banner(for: "p", in: client, driving: nil) == nil)
-    let model = try #require(MoveSheetEntry.reopening(banner, doing: .cancelMove, in: client))
+    #expect(MoveSheetEntry.banner(for: "p", in: client) == nil)
+    let model = try #require(MoveSheetEntry.reopening(banner.move, doing: .cancelMove, in: client))
     #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
     guard case .moving = model.sheet.stage else {
       Issue.record("\(model.sheet.stage)")
       return
     }
     client.moveRoute = { nil }
-    #expect(MoveSheetEntry.reopening(banner, doing: .finish, in: client) == nil)
+    client.connected = true
+    let told = try #require(MoveSheetEntry.banner(for: "p", in: client))
+    #expect(!told.canFinish, "no computer is reachable: the move is told and not offered")
+    #expect(MoveSheetEntry.reopening(banner.move, doing: .finish, in: client) == nil)
   }
 }

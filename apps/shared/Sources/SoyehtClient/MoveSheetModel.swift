@@ -92,14 +92,19 @@ public final class MoveSheetModel {
   @ObservationIgnored private var checkRounds: [Int]
   @ObservationIgnored private let updates: AsyncStream<MoveTold>.Continuation
   @ObservationIgnored private var consumer: Task<Void, Never>?
+  /// Whether the banner of section 10.5 offers the move again once the sheet is closed.
+  @ObservationIgnored private let findsAgain: @MainActor (String) -> Bool
 
   /// A sheet over `source` and the computers the person could move the pane to; `open` is the
   /// computer (by its place in `computers`) and the id of a move that is already open, which the
   /// banner of section 10.5 finishes.
   public init(
     paneId: String, harness: String, source: MoveParty, computers: [MoveComputer],
-    open: (index: Int, moveId: String)? = nil, time: any MoveTime = MoveSystemTime()
+    open: (index: Int, moveId: String)? = nil,
+    findsAgain: @escaping @MainActor (String) -> Bool = { _ in false },
+    time: any MoveTime = MoveSystemTime()
   ) {
+    self.findsAgain = findsAgain
     let named = computers.map { (engineId: $0.engineId, name: $0.name) }
     sheet =
       open.map {
@@ -171,6 +176,17 @@ public final class MoveSheetModel {
     }
     sheet.checkAgain()
     check(rows: failed)
+  }
+
+  /// Whether the sheet may be closed now. A pause keeps it open, because closing would lose the
+  /// move, unless the banner finds that move again: "the banner finds it" is the only reason to let
+  /// go of a paused move. A move that committed has no banner (the source is the record), and a
+  /// pause that the sheet could not tell from the engines (the person cancelled a read) is judged
+  /// by the engines' states and not by the pause.
+  public var canDismiss: Bool {
+    guard case .ended(.paused(let held, _, _)) = sheet.stage else { return sheet.canDismiss }
+    guard let moveId = held ?? sheet.moveId else { return false }
+    return findsAgain(moveId)
   }
 
   public func choose(_ index: Int) { sheet.choose(index) }

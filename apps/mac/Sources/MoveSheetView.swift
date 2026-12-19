@@ -20,7 +20,7 @@ struct MoveSheetView: View {
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.moveSession)
     .onExitCommand(perform: close)
-    .interactiveDismissDisabled(!sheet.canDismiss)
+    .interactiveDismissDisabled(!model.canDismiss)
     .task { model.check() }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("move-sheet")
@@ -37,7 +37,7 @@ struct MoveSheetView: View {
       Spacer()
       Button(action: close) { Image(systemName: "xmark") }
         .buttonStyle(.plain)
-        .disabled(!sheet.canDismiss)
+        .disabled(!model.canDismiss)
         .foregroundStyle(MacTheme.secondary)
         .help("Close")
         .accessibilityLabel("Close")
@@ -286,8 +286,9 @@ struct MoveSheetView: View {
 
   private func close() {
     // A move that runs, or that waits for the person's answer, is held by this sheet: it closes
-    // after "Cancel" or after the answer, and never while it would lose the move.
-    if sheet.canDismiss { onClose() }
+    // after "Cancel" or after the answer, or when the banner finds the move again, and never
+    // while it would lose the move.
+    if model.canDismiss { onClose() }
   }
 
   // MARK: Parts
