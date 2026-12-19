@@ -12,8 +12,11 @@ struct PairApprovalView: View {
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x12) {
-      Text(PairingCopy.allowQuestion(request.deviceName))
+      Text(PairingCopy.allowQuestion(request.deviceName, kind: request.deviceKind))
         .font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
+      Text(PairingCopy.fullControl).font(MacTheme.ui(MacTheme.TypeScale.caption))
+        .foregroundStyle(MacTheme.secondary).multilineTextAlignment(.center)
+        .accessibilityIdentifier("pair-full-control")
       if let code = request.comparisonCode {
         Text(code).font(MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold))
           .textSelection(.enabled)

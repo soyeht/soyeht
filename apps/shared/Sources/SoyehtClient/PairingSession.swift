@@ -7,11 +7,14 @@ public final class PairingSession {
   public private(set) var fingerprint = ""
   /// The short code to compare with the one the Mac shows (ADR 0152).
   public var comparisonCode: String { PairingCopy.comparisonCode(fingerprint) ?? fingerprint }
-  public private(set) var status = "Connecting to the Mac…"
+  public private(set) var status = PairingCopy.connecting
   @ObservationIgnored private var wire: Wire?
   @ObservationIgnored private var earlyResult: PairResultEvent?
+  /// What this device says it is in `pair.begin`: the engine keeps it with the device and repeats
+  /// it on the approval and in the list of devices (contract 22, section 5).
+  private let deviceKind: DeviceKind
 
-  public init() {}
+  public init(deviceKind: DeviceKind = .thisDevice) { self.deviceKind = deviceKind }
   public func cancel() {
     wire?.close()
     wire = nil
@@ -26,7 +29,8 @@ public final class PairingSession {
     fingerprint = identity.fingerprint
     let begin = PairBeginParams(
       code: link.code, deviceName: deviceName,
-      devicePublicKey: identity.publicKey, idempotencyKey: UUID().uuidString)
+      devicePublicKey: identity.publicKey, idempotencyKey: UUID().uuidString,
+      deviceKind: deviceKind.rawValue)
     var prove: PairProveParams?
     let deadline = Date().addingTimeInterval(TimeInterval(ProtocolLimits.pairingWindowSeconds))
     let watchdog = Task { [weak self] in
@@ -62,7 +66,7 @@ public final class PairingSession {
           signed: Data("soyeht-engine-pair-v1".utf8) + challenge
             + identity.key.publicKey.rawRepresentation + Data(result.requestId.utf8),
           engineKey: link.engineKey,
-          missing: "This Mac cannot prove who it is. Update Soyeht on the Mac, then pair again.")
+          missing: PairingCopy.notProven)
         if prove == nil {
           prove = PairProveParams(
             requestId: result.requestId,
@@ -72,7 +76,7 @@ public final class PairingSession {
         }
         guard prove?.requestId == result.requestId else { throw ClientFailure.invalidFrame }
         _ = try await request(.pairProve, .encoded(prove!))
-        status = PairingCopy.waitingForTheMac
+        status = PairingCopy.waitingForTheComputer
         while earlyResult == nil {
           guard Date() < deadline else { throw ClientFailure.timeout }
           try Task.checkCancellation()
@@ -87,7 +91,7 @@ public final class PairingSession {
         guard paired.requestId == result.requestId else { throw ClientFailure.invalidFrame }
         guard paired.approved, let token = paired.deviceToken, let device = paired.deviceId else {
           throw ClientFailure.remote(
-            "pairing_refused", paired.reason ?? "The Mac did not allow access.")
+            "pairing_refused", paired.reason ?? PairingCopy.notAllowed)
         }
         return DeviceCredential(
           engineId: link.engineId, deviceId: device, address: link.address,
@@ -96,7 +100,7 @@ public final class PairingSession {
         wire.close()
         if Task.isCancelled { throw CancellationError() }
         guard attempt < 4, Date() < deadline else { throw error }
-        status = "Reconnecting to the Mac…"
+        status = PairingCopy.reconnecting
         try await Task.sleep(for: .seconds(1))
       }
     }

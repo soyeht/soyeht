@@ -8,7 +8,7 @@ import SwiftUI
   switch state {
   case .connected: MacTheme.success
   case .connecting, .notReachable: MacTheme.warning
-  case .needsPerson, .changed, .sameEngine: MacTheme.danger
+  case .needsPerson, .changed, .sameEngine, .revoked: MacTheme.danger
   }
 }
 
@@ -179,7 +179,9 @@ struct MachineStrip: View {
       Button("Remove", role: .destructive) { remove() }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Its workspaces keep running on that machine. This window forgets it.")
+      Text(
+        (["Its workspaces keep running on that machine. This window forgets it."]
+          + handle.removalNotes).joined(separator: " "))
     }
   }
 
@@ -221,53 +223,101 @@ struct MachineStrip: View {
   }
 
   private func remove() {
-    do { try machines.remove(handle.id) } catch {
-      handle.client.problem = error.localizedDescription
+    let id = handle.id
+    Task { @MainActor in
+      do {
+        let removal = try await machines.remove(id)
+        // The window shows the engine in view: this machine's, if it could not be removed.
+        if let text = removal.text { machines.active.problem = text }
+      } catch { machines.active.problem = error.localizedDescription }
     }
   }
 }
 
-/// The text a person types to add a machine reached by `ssh` (`[user@]host[:port]`).
+/// How a machine is added: the text of an `ssh` target, or the link another computer shows when it
+/// opens its pairing window (contract 22, sections 4 and 5).
 struct AddMachineSheet: View {
+  private enum Way: String, CaseIterable, Identifiable {
+    case ssh = "SSH"
+    case paired = "Paired"
+    var id: String { rawValue }
+  }
+
   @Bindable var machines: MachineRegistry
   let close: () -> Void
+  @State private var way = Way.ssh
   @State private var target = ""
+  @State private var link = ""
   @State private var name = ""
   @State private var failure: String?
+  @State private var pairing: PairingSession?
+  @State private var task: Task<Void, Never>?
   @FocusState private var focused: Bool
 
-  private var valid: Bool { SSHTarget(parsing: target) != nil }
+  private var valid: Bool {
+    way == .ssh
+      ? SSHTarget(parsing: target) != nil : !link.trimmingCharacters(in: .whitespaces).isEmpty
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       Text("Add machine").font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
-      Text(
-        "A computer you sign in to with SSH. Soyeht runs there and keeps its terminals and agents going when this window closes."
-      )
-      .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
-      field("user@host or a Host of your SSH configuration", text: $target, id: "machine-target")
-        .focused($focused)
+      Picker("", selection: $way) {
+        ForEach(Way.allCases) { Text($0.rawValue).tag($0) }
+      }
+      .pickerStyle(.segmented).labelsHidden().disabled(pairing != nil)
+      .accessibilityIdentifier("machine-way")
+      explanation
+      if way == .ssh {
+        field("user@host or a Host of your SSH configuration", text: $target, id: "machine-target")
+          .focused($focused)
+      } else {
+        field("The link the other computer shows", text: $link, id: "machine-link")
+          .focused($focused).disabled(pairing != nil)
+      }
       field("Name (optional)", text: $name, id: "machine-name")
-      if !target.isEmpty && !valid {
+      if way == .ssh && !target.isEmpty && !valid {
         Text("That is not a host the SSH route can use. Write user@host, host:port or a name.")
           .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.danger)
           .accessibilityIdentifier("machine-target-invalid")
       }
+      if let pairing, !pairing.fingerprint.isEmpty { comparison(pairing) }
       if let failure {
         Text(failure).font(MacTheme.chrome(MacTheme.TypeScale.caption))
-          .foregroundStyle(MacTheme.danger)
+          .foregroundStyle(MacTheme.danger).accessibilityIdentifier("machine-failure")
       }
       HStack {
         Spacer()
-        Button("Cancel", action: close).buttonStyle(.paneSecondary)
+        Button("Cancel", action: cancel).buttonStyle(.paneSecondary)
           .keyboardShortcut(.cancelAction).accessibilityIdentifier("machine-cancel")
-        Button("Add", action: add).buttonStyle(.panePrimary).disabled(!valid)
+        Button("Add", action: add).buttonStyle(.panePrimary).disabled(!valid || pairing != nil)
           .keyboardShortcut(.defaultAction).accessibilityIdentifier("machine-save")
       }
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.addMachine).background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
     .onAppear { focused = true }
+  }
+
+  private var explanation: some View {
+    Text(
+      way == .ssh
+        ? "A computer you sign in to with SSH. Soyeht runs there and keeps its terminals and agents going when this window closes."
+        : "Open the pairing window on the other computer, paste its link here, compare the code and allow this computer there. It will be able to do everything you can do at that computer."
+    )
+    .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+  }
+
+  /// The code the other computer shows: the person compares and allows it there.
+  private func comparison(_ session: PairingSession) -> some View {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x6) {
+      Text(session.comparisonCode).font(
+        MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold)
+      )
+      .accessibilityIdentifier("machine-comparison-code")
+      Text(session.status).font(MacTheme.chrome(MacTheme.TypeScale.caption))
+        .foregroundStyle(MacTheme.secondary)
+    }
   }
 
   private func field(_ prompt: String, text: Binding<String>, id: String) -> some View {
@@ -280,16 +330,46 @@ struct AddMachineSheet: View {
       .accessibilityIdentifier(id)
   }
 
+  private func cancel() {
+    task?.cancel()
+    pairing?.cancel()
+    close()
+  }
+
   private func add() {
+    failure = nil
+    let label = name.trimmingCharacters(in: .whitespaces)
+    if way == .paired { return pair(label) }
     do {
-      let handle = try machines.add(
-        name: name.trimmingCharacters(in: .whitespaces), target: target)
+      let handle = try machines.add(name: label, target: target)
       machines.select(.machine(handle.id))
       close()
     } catch MachineError.notATarget {
       failure = "That is not a host the SSH route can use."
     } catch {
       failure = error.localizedDescription
+    }
+  }
+
+  private func pair(_ label: String) {
+    let session = PairingSession()
+    pairing = session
+    task = Task { @MainActor in
+      defer { pairing = nil }
+      do {
+        // The system's name for this computer may ask the network: not on the main actor.
+        let deviceName = await Task.detached { Host.current().localizedName ?? "Mac" }.value
+        let handle = try await machines.addPaired(
+          name: label, link: link, session: session, deviceName: deviceName)
+        machines.select(.machine(handle.id))
+        close()
+      } catch is CancellationError {
+        // The person cancelled: nothing to say.
+      } catch MachineError.alreadyHere {
+        failure = ClientPolicy.machineSameEngine
+      } catch {
+        failure = error.localizedDescription
+      }
     }
   }
 }

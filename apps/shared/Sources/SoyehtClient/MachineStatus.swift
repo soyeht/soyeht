@@ -15,6 +15,8 @@ public struct MachineStatus: Sendable, Equatable {
     case changed
     /// The engine is already another route of this window.
     case sameEngine
+    /// The paired machine revoked this computer's device: the person pairs again.
+    case revoked
   }
 
   public let state: State
@@ -43,6 +45,9 @@ extension MachineHandle {
       return MachineStatus(state: .sameEngine, text: ClientPolicy.machineSameEngine, command: nil)
     default: break
     }
+    if client.credentialRejected {
+      return MachineStatus(state: .revoked, text: ClientPolicy.machineRevoked, command: nil)
+    }
     if client.connected {
       return MachineStatus(state: .connected, text: displayName, command: nil)
     }
@@ -50,7 +55,11 @@ extension MachineHandle {
       return MachineStatus(
         state: .connecting, text: ActiveProfile.values.connectingText, command: nil)
     }
-    return MachineStatus(state: .notReachable, text: ClientPolicy.machineUnreachable, command: nil)
+    // Another engine at the address is not the paired one; the client keeps trying.
+    let text =
+      client.connectionText == EngineVerification.notYourMacText
+      ? ClientPolicy.machineNotPairedEngine : ClientPolicy.machineUnreachable
+    return MachineStatus(state: .notReachable, text: text, command: nil)
   }
 
   /// The name the person gave the machine; what the machine calls itself is only a hint.

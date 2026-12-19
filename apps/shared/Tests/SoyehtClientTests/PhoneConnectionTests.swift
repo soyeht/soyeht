@@ -4,7 +4,7 @@
   import Testing
   @testable import SoyehtClient
 
-  private func preparePhoneFixture() throws -> (bins: URL, data: URL, output: FileHandle) {
+  func preparePhoneFixture() throws -> (bins: URL, data: URL, output: FileHandle) {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent()
@@ -49,7 +49,7 @@
     return (bins, data, try FileHandle(forWritingTo: log))
   }
 
-  private func launchPhoneProcess(
+  func launchPhoneProcess(
     _ name: String, bins: URL, data: URL, output: FileHandle
   ) throws -> Process {
     let process = Process()
@@ -63,7 +63,7 @@
     return process
   }
 
-  @MainActor private func cleanPhoneFixture(
+  @MainActor func cleanPhoneFixture(
     phone: EngineClient?, local: EngineClient, engine: Process?, supervisor: Process,
     bins: URL, data: URL, output: FileHandle
   ) {
@@ -277,7 +277,7 @@
       local: local, reader: reader, credential: credential, data: fixture.data)
   }
 
-  @MainActor private func phoneWait(
+  @MainActor func phoneWait(
     _ message: String = "condition did not become true", details: @autoclosure () -> String = "",
     _ condition: () -> Bool
   ) async throws {
