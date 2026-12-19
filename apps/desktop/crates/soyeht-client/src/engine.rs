@@ -60,7 +60,7 @@ const COMMAND_QUEUE: usize = 1024;
 #[derive(Default)]
 struct Shared {
     rpc: Mutex<Option<Arc<Rpc>>>,
-    stopped: AtomicBool,
+    stopped: Arc<AtomicBool>,
     /// The browser of this window, which answers the engine's `web.command`; none when the window
     /// has no web view.
     host: Option<Arc<Host>>,
@@ -308,6 +308,15 @@ impl Engine {
         };
         let shared = Arc::clone(&self.shared);
         std::thread::spawn(move || probe(&rpc, &shared));
+    }
+
+    /// One request on the connection that is open, answered within `deadline`; none is open is
+    /// [`Error::Disconnected`]. It waits, so it is not for the interface's own thread.
+    pub fn ask(&self, request: &Request, deadline: Duration) -> Result<serde_json::Value> {
+        self.shared
+            .rpc()
+            .ok_or(Error::Disconnected)?
+            .call_within(request, deadline)
     }
 
     /// The way for the set of machines to close this engine's connection from outside.

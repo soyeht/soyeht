@@ -208,29 +208,28 @@ private struct WritingDocumentCreateSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x16) {
       Text(WritingDisplayText.newDocumentTitle(section))
-        .font(MacTheme.chrome(MacTheme.TypeScale.title, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       TextField("Title", text: $draft.title)
-        .textFieldStyle(.plain).font(MacTheme.chrome(MacTheme.TypeScale.control))
-        .padding(MacTheme.Space.x10).neoWell(radius: MacTheme.Radius.control)
+        .textFieldStyle(.plain).font(MacTheme.ui(MacTheme.TypeScale.control))
+        .floatingField()
         .onSubmit(create)
       TextField("Subfolder (optional)", text: $draft.folder)
         .textFieldStyle(.plain).font(MacTheme.mono(MacTheme.TypeScale.control))
-        .padding(MacTheme.Space.x10).neoWell(radius: MacTheme.Radius.control)
+        .floatingField()
         .onSubmit(create)
       Text(WritingDisplayText.newDocumentNote(section))
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+        .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
       HStack {
-        Button("Cancel") { dismiss() }.buttonStyle(.paneSecondary)
+        Button("Cancel") { dismiss() }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Create") { create() }
-          .buttonStyle(.panePrimary)
+          .buttonStyle(.floatingPrimary)
           .keyboardShortcut(.defaultAction)
           .disabled(draft.submission(creating: creating) == nil)
       }
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.writingCreate)
-    .background(MacTheme.canvas)
   }
 
   private func create() {

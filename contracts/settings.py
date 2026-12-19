@@ -21,7 +21,7 @@ TS_OUTPUT = "contracts/typescript/src/settings.ts"
 KINDS = ("boolean", "integer", "string")
 FIELDS = {
     "boolean": {"type", "default"},
-    "integer": {"type", "default", "minimum", "maximum"},
+    "integer": {"type", "default", "minimum", "maximum", "choices"},
     "string": {"type", "default", "maxLength", "parameter"},
 }
 KEY = re.compile(r"[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)+")
@@ -65,6 +65,16 @@ def validate(settings):
             low, high = rule.get("minimum"), rule.get("maximum")
             if any(type(bound) is not int for bound in (low, high, default)) or not low <= default <= high:
                 raise ValueError(f"x-settings {key} needs whole minimum <= default <= maximum")
+            choices = rule.get("choices")
+            if choices is not None and (
+                not choices
+                or any(type(choice) is not int or not low <= choice <= high for choice in choices)
+                or len(set(choices)) != len(choices)
+                or default not in choices
+            ):
+                raise ValueError(
+                    f"x-settings {key} choices must be distinct whole numbers within the bounds, with the default among them"
+                )
         if kind == "string":
             limit = rule.get("maxLength")
             if type(default) is not str or type(limit) is not int or limit < 1:
@@ -116,6 +126,8 @@ def rust_check(rule, subject):
     if kind == "boolean":
         return f"{subject}.is_boolean()"
     if kind == "integer":
+        if "choices" in rule:
+            return f"{subject}.as_i64().is_some_and(|n| {rule['choices']}.contains(&n))"
         return (
             f"{subject}.as_i64().is_some_and(|n| ({rule['minimum']}..={rule['maximum']}).contains(&n))"
         )
@@ -138,8 +150,11 @@ def render_rust(settings, header):
         "}",
         "",
     ]
-    for key, _ in singles:
+    for key, rule in singles:
         lines.append(f"pub const {rust_name(key)}: &str = {json.dumps(key)};")
+        if "choices" in rule:
+            lines.append(f"/// What `{key}` may be: the choices a client offers, and the only values stored.")
+            lines.append(f"pub const {rust_name(key)}_CHOICES: &[i64] = &{rule['choices']};")
     for prefix, _, _ in families:
         lines.append(f"pub const {rust_name(prefix.rstrip('.'))}_PREFIX: &str = {json.dumps(prefix)};")
     lines += [
@@ -222,9 +237,14 @@ def swift_check(rule):
     if kind == "boolean":
         return ["            if case .bool = value { return true }", "            return false"]
     if kind == "integer":
+        contains = (
+            f"{rule['choices']}.contains(number)"
+            if "choices" in rule
+            else f"({rule['minimum']}...{rule['maximum']}).contains(number)"
+        )
         return [
             "            guard case .integer(let number) = value else { return false }",
-            f"            return ({rule['minimum']}...{rule['maximum']}).contains(number)",
+            f"            return {contains}",
         ]
     return [
         "            guard case .string(let text) = value else { return false }",
@@ -240,8 +260,10 @@ def render_swift(settings, header):
         "/// The settings the engine stores, from `x-settings` in `contracts/protocol.json`.",
         "public enum Setting {",
     ]
-    for key, _ in singles:
+    for key, rule in singles:
         lines.append(f"    public static let {swift_name(key)} = {json.dumps(key)}")
+        if "choices" in rule:
+            lines.append(f"    public static let {swift_name(key)}Choices = {rule['choices']}")
     for prefix, _, _ in families:
         lines.append(f"    public static let {swift_name(prefix.rstrip('.'))}Prefix = {json.dumps(prefix)}")
     lines += [
