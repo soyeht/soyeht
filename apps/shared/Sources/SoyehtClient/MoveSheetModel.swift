@@ -93,14 +93,20 @@ public final class MoveSheetModel {
   @ObservationIgnored private let updates: AsyncStream<MoveTold>.Continuation
   @ObservationIgnored private var consumer: Task<Void, Never>?
 
-  /// A sheet over `source` and the computers the person could move the pane to.
+  /// A sheet over `source` and the computers the person could move the pane to; `open` is the
+  /// computer (by its place in `computers`) and the id of a move that is already open, which the
+  /// banner of section 10.5 finishes.
   public init(
     paneId: String, harness: String, source: MoveParty, computers: [MoveComputer],
-    time: any MoveTime = MoveSystemTime()
+    open: (index: Int, moveId: String)? = nil, time: any MoveTime = MoveSystemTime()
   ) {
-    sheet = MoveSheet(
-      paneId: paneId, harness: harness,
-      computers: computers.map { ($0.engineId, $0.name) })
+    let named = computers.map { (engineId: $0.engineId, name: $0.name) }
+    sheet =
+      open.map {
+        MoveSheet(
+          paneId: paneId, harness: harness, computers: named, chosen: $0.index,
+          moveId: $0.moveId)
+      } ?? MoveSheet(paneId: paneId, harness: harness, computers: named)
     self.source = source
     checkRounds = Array(repeating: 0, count: computers.count)
     let (stream, continuation) = AsyncStream.makeStream(of: MoveTold.self)
@@ -137,6 +143,8 @@ public final class MoveSheetModel {
   /// Asks the computers that are not known yet whether the pane can move to them (step 1 of
   /// section 10.1).
   public func check() {
+    // A sheet over a move that is open has nothing to ask the computers.
+    guard sheet.isChoosing else { return }
     let paneId = sheet.paneId
     for (index, carrier) in carriers.enumerated() {
       guard case .checking = sheet.candidates[index].readiness else { continue }

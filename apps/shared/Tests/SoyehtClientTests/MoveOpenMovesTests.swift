@@ -1,0 +1,122 @@
+import Foundation
+import SoyehtProtocol
+import Testing
+
+@testable import SoyehtClient
+
+/// The banner of "A move to {machine} didn't finish." (contract 26, section 10.5): which moves wait
+/// for the person and which one a window can finish. The cases of `state/moves/tests.rs` of the
+/// Windows and Linux app.
+
+private let linuxBox = MovePeer(engineId: "e2", name: "Linux box")
+
+private func info(
+  _ id: String, _ side: MoveSide, _ state: MoveState, pane: String? = "p",
+  peer: MovePeer? = linuxBox
+) -> MoveInfo {
+  MoveInfo(moveId: id, side: side, state: state, paneId: pane, peer: peer)
+}
+
+private func updated(
+  _ id: String, _ state: MoveState, side: MoveSide = .source, pane: String? = "p"
+) -> MoveUpdatedEvent {
+  MoveUpdatedEvent(
+    eventId: "9", at: "2026-12-17T10:00:00Z", moveId: id, side: side, state: state, paneId: pane,
+    peer: linuxBox)
+}
+
+private func held(_ infos: [MoveInfo]) -> MoveOpenMoves {
+  var moves = MoveOpenMoves()
+  moves.load(infos)
+  return moves
+}
+
+@Suite("The banner of a move that did not finish")
+struct MoveOpenMovesTests {
+  @Test("a committed source is a record and not an unfinished move")
+  func committedSource() {
+    #expect(held([info("m1", .source, .committed)]).unfinished().isEmpty)
+  }
+
+  @Test("a move that waits is unfinished, with its words, until it is final")
+  func untilFinal() {
+    var moves = held([info("m2", .source, .prepared)])
+    let waiting = moves.unfinished()
+    #expect(waiting.count == 1)
+    #expect(waiting[0].text == "A move to Linux box didn't finish.")
+    #expect(waiting[0].paneId == "p")
+    moves.apply(updated("m2", .released))
+    #expect(moves.unfinished().isEmpty)
+  }
+
+  @Test("an event changes a move and a final one is let go of")
+  func events() {
+    var moves = MoveOpenMoves()
+    moves.apply(updated("m5", .preparing))
+    #expect(moves.unfinished().map(\.moveId) == ["m5"])
+    moves.apply(updated("m5", .prepared))
+    #expect(moves.unfinished().count == 1, "the move is held once")
+    moves.apply(updated("m5", .committed))
+    #expect(moves.unfinished().isEmpty, "a committed source is a record")
+    moves.apply(updated("m6", .arrived, side: .target))
+    moves.apply(updated("m6", .started, side: .target))
+    #expect(moves.unfinished().isEmpty, "a started arrival is final")
+  }
+
+  @Test("the move this window runs is in progress and not unfinished")
+  func driving() {
+    let moves = held([info("m2", .source, .prepared)])
+    #expect(moves.unfinished(driving: ["m2"]).isEmpty)
+    #expect(moves.unfinished(driving: ["m9"]).count == 1)
+  }
+
+  @Test("a target that holds an arrival waits for its start")
+  func arrival() {
+    #expect(held([info("m3", .target, .arrived)]).unfinished().count == 1)
+  }
+
+  @Test("the snapshot replaces what was held")
+  func snapshot() {
+    var moves = held([info("a", .source, .prepared)])
+    moves.load([info("b", .source, .preparing)])
+    #expect(moves.unfinished().map(\.moveId) == ["b"])
+  }
+
+  @Test("a window finishes only a source's move whose other end it reaches")
+  func otherEnd() {
+    let source = held([info("m", .source, .prepared)]).unfinished()[0]
+    #expect(source.otherEnd(among: ["e1", "e2", "e3"]) == 1)
+    #expect(source.otherEnd(among: ["e1", "e3"]) == nil)
+    let target = held([info("t", .target, .arrived)]).unfinished()[0]
+    #expect(target.otherEnd(among: ["e2"]) == nil, "the carrier starts from the source's end")
+    let nameless = held([info("n", .source, .prepared, peer: nil)]).unfinished()[0]
+    #expect(nameless.otherEnd(among: ["e2"]) == nil)
+  }
+
+  @Test("the banner of a pane is the move it can finish")
+  func bannerOfAPane() {
+    let moves = held([
+      info("other", .source, .prepared, pane: "q"),
+      info("here", .source, .prepared, pane: "p"),
+    ])
+    #expect(moves.banner(of: "p", reaching: ["e2"])?.moveId == "here")
+    #expect(moves.banner(of: "p", reaching: ["e9"]) == nil)
+    #expect(moves.banner(of: "p", reaching: ["e2"], driving: ["here"]) == nil)
+    #expect(moves.banner(of: "none", reaching: ["e2"]) == nil)
+  }
+
+  @Test("the client holds the moves of its snapshot and of the events that follow")
+  @MainActor func theClient() throws {
+    let client = EngineClient(socket: "/tmp/move-open-moves.sock")
+    try client.applyMoveSnapshot([
+      SnapshotSection.moves.rawValue: [
+        try JsonValue.encoded(info("m1", .source, .prepared))
+      ]
+    ])
+    #expect(client.openMoves.unfinished().map(\.moveId) == ["m1"])
+    try client.applyMoveEvent(.moveUpdated, try JsonValue.encoded(updated("m1", .released)))
+    #expect(client.openMoves.unfinished().isEmpty)
+    try client.applyMoveSnapshot([:])
+    #expect(client.openMoves.unfinished().isEmpty)
+  }
+}

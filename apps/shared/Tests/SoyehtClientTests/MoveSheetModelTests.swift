@@ -9,7 +9,9 @@ import Testing
 
 /// A model over the one computer of a rig.
 @MainActor
-private func model(over rig: MoveRig) -> MoveSheetModel {
+private func model(over rig: MoveRig, open: (index: Int, moveId: String)? = nil)
+  -> MoveSheetModel
+{
   MoveSheetModel(
     paneId: "pane-1", harness: "Claude Code",
     source: MoveParty(
@@ -20,7 +22,7 @@ private func model(over rig: MoveRig) -> MoveSheetModel {
         party: MoveParty(
           machine: rig.target, peer: MovePeer(engineId: "engine-server", name: "server")))
     ],
-    time: MoveClock(world: rig.world))
+    open: open, time: MoveClock(world: rig.world))
 }
 
 /// Waits for a state the model reaches on its own, for at most a few seconds.
@@ -118,5 +120,42 @@ struct MoveSheetModelTests {
     }
     #expect(kept == moveId, "the move the answers name is the one that was held")
     #expect(actions.contains(.cancelMove) && !model.sheet.canDismiss)
+  }
+
+  @Test("a sheet over an open move asks the computers nothing and does what the banner asked")
+  func reopensAMove() async throws {
+    let rig = try scriptedRig("{\"start\": {\"source\": \"prepared\", \"target\": \"arrived\"}}")
+    let model = model(over: rig, open: (0, "move-1"))
+    guard case .moving = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
+    model.check()
+    #expect(asked(rig) == 0)
+    model.decide(.cancelMove)
+    try await waitFor {
+      if case .ended = model.sheet.stage { true } else { false }
+    }
+    guard case .ended(.stopped(let lines, _)) = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
+    #expect(lines.first == ClientPolicy.moveCancelled)
+  }
+
+  @Test("Finish on a committed move whose target is gone leaves it paused for the person")
+  func reopenedAndPaused() async throws {
+    let rig = try scriptedRig(
+      "{\"start\": {\"source\": \"committed\", \"target\": \"cancelled\"}}")
+    let model = model(over: rig, open: (0, "move-1"))
+    model.decide(.finish)
+    try await waitFor {
+      if case .ended = model.sheet.stage { true } else { false }
+    }
+    guard case .ended(.paused(let moveId, _, let actions)) = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
+    #expect(moveId == "move-1" && actions.contains(.force) && !model.sheet.canDismiss)
   }
 }

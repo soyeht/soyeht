@@ -1,0 +1,96 @@
+import Foundation
+import SoyehtProtocol
+
+/// A move that waits for the person (contract 26, section 10.5): the banner of its pane says
+/// "A move to {machine} didn't finish." with Finish and Cancel the move.
+public struct UnfinishedMove: Sendable {
+  public let moveId: String
+  public let paneId: String?
+  public let side: MoveSide
+  public let state: MoveState
+  /// The other computer, as it said it was.
+  public let peer: MovePeer?
+  /// "A move to {machine} didn't finish."
+  public let text: String
+
+  /// Where the other end of the move is among `engineIds`, when this window can finish it: the
+  /// carrier starts from this computer's end of a move, so the move must be the source's here and
+  /// the computer it went to one the window reaches. The banner shows its buttons by this and the
+  /// sheet opens by it: one rule.
+  public func otherEnd(among engineIds: [String]) -> Int? {
+    guard side == .source, let peer else { return nil }
+    return engineIds.firstIndex(of: peer.engineId)
+  }
+}
+
+/// The moves of this engine's sessions that are not final, as the snapshot lists them and the
+/// `move.updated` events change them (the desktop client's `state::moves`).
+public struct MoveOpenMoves: Sendable {
+  private struct Open: Sendable {
+    let moveId: String
+    let side: MoveSide
+    let state: MoveState
+    let paneId: String?
+    let peer: MovePeer?
+  }
+
+  private var open: [Open] = []
+
+  public init() {}
+
+  /// The moves the snapshot lists as not final.
+  mutating func load(_ infos: [MoveInfo]) {
+    open = infos.map {
+      Open(moveId: $0.moveId, side: $0.side, state: $0.state, paneId: $0.paneId, peer: $0.peer)
+    }
+  }
+
+  /// A move changed: it is held while it is not final, and let go of once it is.
+  mutating func apply(_ event: MoveUpdatedEvent) {
+    open.removeAll { $0.moveId == event.moveId }
+    guard !Self.isFinal(event.state) else { return }
+    open.append(
+      Open(
+        moveId: event.moveId, side: event.side, state: event.state, paneId: event.paneId,
+        peer: event.peer))
+  }
+
+  private static func isFinal(_ state: MoveState) -> Bool {
+    switch state {
+    case .released, .cancelled, .started: true
+    default: false
+    }
+  }
+
+  /// A move whose carrier has not finished with it: not the record a committed source is.
+  private static func waits(_ move: Open) -> Bool {
+    switch move.side {
+    case .source:
+      switch move.state {
+      case .preparing, .prepared, .committing: true
+      default: false
+      }
+    case .target: !isFinal(move.state)
+    }
+  }
+
+  /// The moves that wait for the person. `driving` are the moves this window's own sheet runs:
+  /// they are in progress, not unfinished, so the banner does not show during a normal move.
+  public func unfinished(driving: Set<String> = []) -> [UnfinishedMove] {
+    open.filter { Self.waits($0) && !driving.contains($0.moveId) }.map {
+      UnfinishedMove(
+        moveId: $0.moveId, paneId: $0.paneId, side: $0.side, state: $0.state, peer: $0.peer,
+        text: MoveWords.unfinished(machine: $0.peer?.name ?? ""))
+    }
+  }
+
+  /// The move of `paneId` the banner offers to finish, when this window can finish it: the one whose
+  /// other end is among `engineIds`.
+  public func banner(
+    of paneId: String, reaching engineIds: [String], driving: Set<String> = []
+  ) -> UnfinishedMove? {
+    unfinished(driving: driving).first {
+      $0.paneId == paneId && $0.otherEnd(among: engineIds) != nil
+    }
+  }
+}

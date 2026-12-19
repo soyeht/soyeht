@@ -33,4 +33,33 @@ public enum MoveSheetEntry {
     return MoveSheetModel(
       paneId: paneId, harness: harness, source: route.source, computers: route.targets)
   }
+
+  /// The move of the selected pane that the banner of section 10.5 offers to finish, with the
+  /// computers this window reaches; `driving` is the move the window's own sheet runs.
+  @MainActor
+  public static func banner(for paneId: String?, in client: EngineClient, driving: String?)
+    -> UnfinishedMove?
+  {
+    guard let paneId, client.connected, let route = client.moveRoute?() else { return nil }
+    return client.openMoves.banner(
+      of: paneId, reaching: route.targets.map(\.engineId), driving: Set(driving.map { [$0] } ?? []))
+  }
+
+  /// The sheet over `move`, which did not finish, doing what the banner's button asked: it opens on
+  /// the move, over the computer that holds its other end, and finishes it or cancels it.
+  @MainActor
+  public static func reopening(
+    _ move: UnfinishedMove, doing action: MoveAction, in client: EngineClient
+  ) -> MoveSheetModel? {
+    guard let paneId = move.paneId, client.pane(paneId) != nil, let route = client.moveRoute?(),
+      let index = move.otherEnd(among: route.targets.map(\.engineId))
+    else { return nil }
+    let pane = client.pane(paneId)
+    let harness = pane?.agent.flatMap { client.harness(id: $0.harness)?.name } ?? ""
+    let model = MoveSheetModel(
+      paneId: paneId, harness: harness, source: route.source, computers: route.targets,
+      open: (index, move.moveId))
+    model.decide(action)
+    return model
+  }
 }

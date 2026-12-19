@@ -34,9 +34,29 @@ struct MoveSheetHost: ViewModifier {
       mode: pane.mode, computers: client.moveRoute?()?.targets.count ?? 0)
   }
 
+  /// The move of the focused pane that did not finish and that this window can finish.
+  private var unfinished: UnfinishedMove? {
+    guard agentsPlace, shown == nil else { return nil }
+    return MoveSheetEntry.banner(for: client.selectedPaneId, in: client, driving: nil)
+  }
+
+  /// Finish or cancel `move`: the sheet opens on it and does what was asked.
+  private func reopen(_ move: UnfinishedMove, _ action: MoveAction) {
+    guard shown == nil, let paneId = move.paneId,
+      let model = MoveSheetEntry.reopening(move, doing: action, in: client)
+    else { return }
+    shown = (model, client.pane(paneId)?.name ?? "")
+  }
+
   func body(content: Content) -> some View {
     content
       .focusedSceneValue(\.moveOffered, offered)
+      .overlay(alignment: .top) {
+        if let move = unfinished {
+          MoveUnfinishedBanner(move: move) { reopen(move, $0) }
+            .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
+        }
+      }
       .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPane)) { _ in
         guard agentsPlace, shown == nil, let paneId = client.selectedPaneId,
           let model = MoveSheetEntry.model(for: paneId, in: client)
