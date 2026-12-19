@@ -16,16 +16,16 @@ public final class PowerReplica: ClientReplica {
   /// The value of `power.keepAwake` the person asked for while the engine, which answers after the
   /// system took or let go of the lock, has not answered.
   public internal(set) var pendingKeepAwake: Bool?
-  /// Whether this computer's helper for a closed lid waits for the person's approval. The Mac's
-  /// helper slice (ADR 0193) sets it; nothing else does, so it stays `false` until that exists.
-  public var helperNeedsApproval = false
-  /// What turning keep-awake on does for the Mac's helper: the helper slice fills it in with the
-  /// registration of the helper, which then sets `helperNeedsApproval`. Nothing registers before
-  /// the person turns the switch on.
-  @ObservationIgnored public var registerHelper: @MainActor () -> Void = {}
-  /// What the "approve" button does. The Mac's helper slice fills it in: it opens the place where
-  /// the person approves the helper.
-  @ObservationIgnored public var requestHelperApproval: @MainActor () -> Void = {}
+  /// Whether this computer's helper for a closed lid waits for the person's approval, as the
+  /// system says it after the helper was registered. The engine's own word, the state
+  /// `needs_approval`, reads the same way for the views; this one is the faster of the two.
+  public private(set) var helperNeedsApproval = false
+  /// The Mac's registration of the helper: the Mac app gives it, and nothing registers or opens
+  /// Settings without it (a test gives a fake, and iOS none).
+  @ObservationIgnored public var helper: PowerHelperRegistration?
+  /// Whether the helper was registered since the switch was last turned on, so that the engine
+  /// saying `needs_approval` every minute does not ask the system again.
+  @ObservationIgnored private var helperAsked = false
 
   /// The value the setting has until someone changes it, from the contract.
   nonisolated static let defaultBatteryFloorPercent: Int =
@@ -35,16 +35,44 @@ public final class PowerReplica: ClientReplica {
   /// before the latest of them is older than what the replica holds and is dropped.
   private(set) var eventsApplied: UInt64 = 0
 
+  /// Registers the helper with the system, when the person turns the switch on and when the engine
+  /// says the lid waits for the helper's approval and it was not asked since. Registering is the
+  /// system's own: it shows its notice of a background item, and the person approves in System
+  /// Settings, which only the person's click on the approval button opens (`requestHelperApproval`).
+  public func registerHelper() {
+    guard let helper else { return }
+    helperAsked = true
+    helperNeedsApproval = helper.register() == .requiresApproval
+  }
+
+  /// What the "approve" button does: opens the place where the person approves the helper.
+  public func requestHelperApproval() {
+    helper?.openApprovalSettings()
+  }
+
+  /// What the helper does with the engine's word: a wish that went off or a lid that is covered
+  /// leaves nothing to approve, and the state `needs_approval` registers the helper once.
+  private func helperFollows(_ status: PowerStatus) {
+    guard status.keepAwake, !status.lidCovered else {
+      helperAsked = false
+      helperNeedsApproval = false
+      return
+    }
+    if status.state == .needs_approval, !helperAsked { registerHelper() }
+  }
+
   /// The status an event brought: the engine's newest word.
   func apply(_ status: PowerStatus) {
     eventsApplied &+= 1
     self.status = status
+    helperFollows(status)
   }
 
   /// The reply to `power.status` asked for when `eventsApplied` was `askedAt`.
   func applyReply(_ status: PowerStatus, askedAt: UInt64) {
     guard eventsApplied == askedAt else { return }
     self.status = status
+    helperFollows(status)
   }
 
   /// `power.keepAwake` changed (a `settings.changed`, or the engine's answer to our own change):
@@ -53,6 +81,7 @@ public final class PowerReplica: ClientReplica {
     guard case .bool(let wish) = value, var status else { return }
     status.keepAwake = wish
     self.status = status
+    helperFollows(status)
   }
 
   /// A value the contract does not offer is not shown as a choice.
@@ -82,6 +111,8 @@ public final class PowerReplica: ClientReplica {
 
   func reset() {
     status = nil
+    helperNeedsApproval = false
+    helperAsked = false
     batteryFloorPercent = Self.defaultBatteryFloorPercent
     pendingKeepAwake = nil
   }

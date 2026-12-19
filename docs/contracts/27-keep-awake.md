@@ -58,7 +58,7 @@ What a client says comes from `x-clientPolicy.texts` (`keepAwakeTitle`, `keepAwa
 `keepAwakeLidNote`, `keepAwakeBatteryNote`, `keepAwakePausedFloor` with `{percent}`,
 `keepAwakePausedBatteryOnly`, `keepAwakeBatteryFloorTitle`, `keepAwakeBatteryFloorOnly`,
 `keepAwakeUnsupported`, `keepAwakeFailed`, `keepAwakeNeedsApproval`, `keepAwakeApprove`). The
-button in the window reads on only while the state is `held`. A `paused` one shows the reason
+button in the window reads on while the state is `held` or `needs_approval`. A `paused` one shows the reason
 ("Paused: battery at 20%.", the floor the person chose), a `failed` or `unsupported` one the
 matching text, and `keepAwakeLidNote` is shown while `held` and `lidCovered` is false. The popover
 of the button and Preferences show the same two settings. The switch inside them shows what the
@@ -66,12 +66,15 @@ person asked for (`keepAwake`), not what the engine did, so a paused or failed r
 turned off, and it is pending until the engine answers. The floor picker offers exactly the choices
 of the contract and names the largest one `keepAwakeBatteryFloorOnly`.
 
-On the Mac, while the helper of section 4 waits for the person's approval and the switch is on,
-the popover shows `keepAwakeNeedsApproval` with a button, `keepAwakeApprove`, that opens the place
-where it is approved. Until the helper slice lands, that state is the Mac's own (the helper's
-registration, `PowerReplica.helperNeedsApproval`), not a field of `PowerStatus`; turning the switch
-on calls `PowerReplica.registerHelper`, and only a click on the button calls
-`PowerReplica.requestHelperApproval`.
+On the Mac, while the lid waits for the helper of section 4 and the switch is on, the popover shows
+`keepAwakeNeedsApproval` with a button, `keepAwakeApprove`, that opens the place where it is
+approved. The state is the engine's `needs_approval`, or `held` while the Mac's own registration
+(`PowerReplica.helperNeedsApproval`) already says the helper waits, which is the faster word. Turning
+the switch on calls `PowerReplica.registerHelper`, which registers the helper with the system
+through `PowerHelperRegistration`, and so does the first `needs_approval` the engine reports after
+that, once; the system shows its own notice when it registers. Only a click on the button calls
+`PowerReplica.requestHelperApproval`, which opens System Settings at Login Items. Nothing registers
+at launch, and a client with no registration (the phone) never registers or opens anything.
 
 ## 3. The battery
 
