@@ -73,6 +73,7 @@ impl Call<'_, '_> {
         persist: Persist,
     ) -> Result<T, Halt> {
         let began = self.time.now_ms();
+        let mut waiting = false;
         loop {
             match self.ask(end, request, persist) {
                 Err(Halt::Failed(error))
@@ -80,9 +81,18 @@ impl Call<'_, '_> {
                         && self.time.now_ms().saturating_sub(began)
                             < client_policy::MOVE_COMMIT_WAIT_MS =>
                 {
+                    if !waiting {
+                        (self.report)(Report::Waiting(end));
+                        waiting = true;
+                    }
                     self.time.pause(RETRY_PAUSE);
                 }
-                answer => return answer,
+                answer => {
+                    if waiting {
+                        (self.report)(Report::Reached(end));
+                    }
+                    return answer;
+                }
             }
         }
     }

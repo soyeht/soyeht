@@ -47,6 +47,7 @@ fn describe(outcome: &Outcome) -> Value {
                 Pause::CannotFinish => "cannot_finish",
                 Pause::TooSoon => "too_soon",
                 Pause::Cancelling => "cancelling",
+                Pause::Committing => "committing",
             },
         }),
     }
