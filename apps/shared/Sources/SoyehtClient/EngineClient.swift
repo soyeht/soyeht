@@ -136,7 +136,7 @@ public final class EngineClient {
     })
   @ObservationIgnored private var resizeTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var resizeGenerations: [String: UInt64] = [:]
-  @ObservationIgnored private var webHostTasks: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored var webHostTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored var responseAttachments = ResponseAttachmentAssembly()
   /// Panes the engine closed since the last snapshot; a late event about one never brings it back.
   @ObservationIgnored var closedPaneIds: Set<String> = []
@@ -399,35 +399,6 @@ public final class EngineClient {
       }
     }
     throw ClientFailure.disconnected
-  }
-  private func acceptWebHostRequest(_ message: JsonValue) throws -> Bool {
-    guard let method = message["method"].string, let id = message["id"].string else {
-      return false
-    }
-    guard method == RequestMethod.webCommand.rawValue, webHostTasks[id] == nil else {
-      throw ClientFailure.invalidFrame
-    }
-    // A remote engine is shown, not obeyed: nothing is drawn on its word (contract 22, section 7).
-    guard route == .local else {
-      let activeWire = wire
-      Task { [refusal = WebHostResponder.refusalOnRemote(id: id)] in
-        do { try await activeWire?.send(refusal) } catch { activeWire?.close() }
-      }
-      return true
-    }
-    let command = try message["params"].decoded(WebCommandParams.self)
-    guard webHostTasks.count < ProtocolLimits.webCommandWaiters else {
-      throw ClientFailure.invalidFrame
-    }
-    let activeWire = wire
-    let host = webHost
-    webHostTasks[id] = Task { [weak self] in
-      let response = await WebHostResponder.response(id: id, command: command, host: host)
-      guard let self, self.wire === activeWire else { return }
-      do { try await activeWire?.send(response) } catch { activeWire?.close() }
-      self.webHostTasks.removeValue(forKey: id)
-    }
-    return true
   }
   func receive(message: JsonValue) throws {
     guard message["jsonrpc"].string == "2.0" else { throw ClientFailure.invalidFrame }

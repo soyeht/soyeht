@@ -109,6 +109,36 @@ extension EngineClient {
 
 // The route the connection takes, how it ends, and what wakes it (contract 22).
 extension EngineClient {
+  /// A web pane's command the engine asks of the client, which the web host draws.
+  func acceptWebHostRequest(_ message: JsonValue) throws -> Bool {
+    guard let method = message["method"].string, let id = message["id"].string else {
+      return false
+    }
+    guard method == RequestMethod.webCommand.rawValue, webHostTasks[id] == nil else {
+      throw ClientFailure.invalidFrame
+    }
+    // A remote engine is shown, not obeyed: nothing is drawn on its word (contract 22, section 7).
+    guard route == .local else {
+      let activeWire = wire
+      Task { [refusal = WebHostResponder.refusalOnRemote(id: id)] in
+        do { try await activeWire?.send(refusal) } catch { activeWire?.close() }
+      }
+      return true
+    }
+    let command = try message["params"].decoded(WebCommandParams.self)
+    guard webHostTasks.count < ProtocolLimits.webCommandWaiters else {
+      throw ClientFailure.invalidFrame
+    }
+    let activeWire = wire
+    let host = webHost
+    webHostTasks[id] = Task { [weak self] in
+      let response = await WebHostResponder.response(id: id, command: command, host: host)
+      guard let self, self.wire === activeWire else { return }
+      do { try await activeWire?.send(response) } catch { activeWire?.close() }
+      self.webHostTasks.removeValue(forKey: id)
+    }
+    return true
+  }
   public var route: EngineRouteKind { pairedDevice ? .paired : bridge == nil ? .local : .ssh }
 
   /// A web view, a file of this computer and a program of this computer belong to the local engine
