@@ -501,6 +501,7 @@ in the `moves` section of the snapshot) and finishes it by this table.
 | `move.materialize` fails | `prepared` | `cancelled` | `move.cancel` on the source | nothing |
 | The carrier or its machine crashes anywhere before `committed` | `prepared` | `receiving`, `received` or `arrived` | the next client that connects shows "A move didn't finish" and the person chooses Finish or Cancel the move (section 10.5) | nothing |
 | The folder changed after the capture | `prepared` | `arrived` | `move.updated` says `prepared` with `changed_since_prepare`; the carrier cancels the target, then the source, and offers "Try again" (a new move) | nothing |
+| The person cancels before the commit and the target does not answer (after `x-clientPolicy.move.partRetries` tries) | `prepared` | unknown | `move.cancel` on the source alone: `released`. The source never starts an uncommitted move, and the target's own cleanup (`moveIdleHours`, `moveStageDays`) drops what it holds | nothing |
 | The source cannot be reached for the commit | `prepared` | `arrived` | waits for it, shows "{source} isn't answering. The session hasn't moved." and keeps asking. The person can cancel (the target is cancelled first) | nothing |
 | The source committed, the target does not answer the start | `committed` | `arrived` | keeps trying. The person can **Bring it back**: the carrier sends `move.cancel` to the **target** and releases the source only after the target's own answer is `cancelled`. If the answer is `started`, the move is done and the person is told; to go back they move it again | nothing; the session runs nowhere until one of them is chosen |
 | The target started, the carrier lost its answer | `committed` | `started` | reads `move.status` of the target (`started`) and takes it as done | nothing |
@@ -824,6 +825,11 @@ the pane and in the list of the machine, `moveUnfinished`: "A move to {machine} 
 with **Finish** (the carrier continues from the state, section 8.3, reading the manifest from
 `move.status`) and **Cancel the move**. The
 engines never finish a move on their own, except the target's `moveStageDays` cleanup.
+
+When the person cancels the wait of a client that is reading the move, the move stays where it was
+and the client shows the pause that says so: a move the source holds only `preparing` or `prepared`
+(or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
+the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
 receive the source's `move.updated` event `prepared` (it connected after it, and the event cursor
