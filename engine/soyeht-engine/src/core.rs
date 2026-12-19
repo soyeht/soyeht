@@ -117,6 +117,8 @@ pub struct Core {
     pub(crate) host: crate::machine::Host,
     pub push: crate::push::Notifier,
     task_notices: crate::tasks::notices::TaskNotices,
+    /// When each move last told the clients how far it had come (`moves::Progress`).
+    move_progress: crate::moves::Progress,
 }
 
 /// Removes export temporaries a crashed engine left behind and logs the outcome.
@@ -255,6 +257,7 @@ impl Core {
             host: crate::machine::Host::new(hooks.keep_awake_port(), directory),
             push: crate::push::Notifier::disabled(),
             task_notices: Default::default(),
+            move_progress: Default::default(),
         };
         // The event streams of the file followers raise the tick, which sleeps until a deadline.
         let kick = core.background.kicker();
@@ -281,51 +284,9 @@ impl Core {
         // A build that was running when the engine stopped is failed now, so `building` only ever
         // names a build that is running.
         crate::avatars::interrupt_builds(&mut core);
+        // A commit that was reading the folder when the engine stopped is asked for again.
+        crate::moves::reconcile(&mut core);
         Ok(core)
-    }
-
-    pub(crate) fn restore_agent(
-        &mut self,
-        stored: &StoredPane,
-    ) -> Result<crate::agents::state::State> {
-        let pane = &stored.pane.pane_id;
-        let mut state: crate::agents::state::State = self
-            .store
-            .agent_runtime(pane)
-            .map_err(errors::storage)?
-            .ok_or_else(|| errors::internal("Agent pane has no checkpoint"))?;
-        // Older checkpoints encoded sign-in solely in the phase.
-        let repaired_auth =
-            state.phase == crate::agents::state::Phase::NeedsLogin && !state.auth_required;
-        state.auth_required |= repaired_auth;
-        // A pane saved under an older pin of a locked adapter starts the catalogue's now (the
-        // saved package would be started through `npx`, unlocked), and saves it.
-        let moved = crate::agents::launch_refresh::refreshed_launch(&self.directory, &state.launch);
-        let refreshed = moved.is_some();
-        if let Some(launch) = moved {
-            log::event("engine.agent_launch_refreshed", &[("harness", &launch.id)]);
-            state.launch = launch;
-        }
-        if state.ensure_binding()? || repaired_auth || refreshed {
-            StorePort::mutate(
-                &mut self.store,
-                "engine-agent",
-                &Uuid::new_v4().to_string(),
-                "agent.binding.repair",
-                |change| {
-                    soyeht_store::agents::save_runtime(
-                        change,
-                        pane,
-                        stored.pane.generation,
-                        &state,
-                    )?;
-                    Ok((json!({}), Vec::new()))
-                },
-            )
-            .map_err(errors::storage)?;
-        }
-        state.restore_queue(self.store.agent_queue(pane).map_err(errors::storage)?);
-        Ok(state)
     }
 
     pub(crate) fn system_event(&mut self, method: &str, params: Value) -> Result<()> {
@@ -356,6 +317,10 @@ impl Core {
             client.outbox.send(frame.clone());
         }
         Ok(())
+    }
+
+    pub(crate) fn move_progress(&mut self) -> &mut crate::moves::Progress {
+        &mut self.move_progress
     }
 
     pub(crate) fn task_notices(&self) -> &crate::tasks::notices::TaskNotices {
@@ -721,6 +686,7 @@ impl Core {
         self.isolated("task_dispatches", Self::advance_task_dispatches);
         self.isolated("task_loops", Self::advance_task_loops);
         self.isolated("task_notices", crate::tasks::notices::advance);
+        self.isolated("moves", crate::moves::advance);
         drained
     }
 

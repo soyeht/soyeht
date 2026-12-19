@@ -14868,7 +14868,7 @@
         "reason": {
           "type": "string",
           "maxLength": 256,
-          "description": "A value of `MoveRefusal`, or `forced` or `expired`."
+          "description": "A value of `MoveRefusal`, or `forced`, `expired`, `cancelled`, `failed` or `commit_failed`."
         },
         "commitSeq": {
           "$ref": "#/$defs/Decimal"
@@ -14879,6 +14879,10 @@
         },
         "continuation": {
           "$ref": "#/$defs/MoveContinuation"
+        },
+        "manifest": {
+          "$ref": "#/$defs/MoveManifest",
+          "description": "In `move.status`, while the move is open on the source and the manifest exists (from `prepared`): a carrier that missed the `prepared` event reads it here. The `moves` section of the snapshot leaves it out."
         }
       },
       "required": [
@@ -15368,7 +15372,7 @@
         "reason": {
           "type": "string",
           "maxLength": 256,
-          "description": "A value of `MoveRefusal`, or `forced` or `expired`."
+          "description": "A value of `MoveRefusal`, or `forced`, `expired`, `cancelled`, `failed` or `commit_failed`."
         },
         "manifest": {
           "$ref": "#/$defs/MoveManifest",

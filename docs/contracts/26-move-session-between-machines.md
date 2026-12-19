@@ -616,6 +616,15 @@ message travels as its description only (name, type, size and a thumbnail within
 `promptAttachmentThumbnailBytes`); its bytes stay on the source, and the imported message says
 "attachment not carried".
 
+The transcript artifact is one JSON document, `{"version": 1, "messages": [...], "queue": [...]}`,
+and the git artifact is the bundle file `soyeht-vcs` writes (section 5.1); the commit ids of the
+staged and the work-tree snapshots are in the bundle's refs, so the manifest does not repeat them.
+The draft the pane holds is only a flag on the pane (`pane.draft` carries no text), so the transcript
+has no draft text. Two answers the table above leaves implicit: a `committed` source no longer counts
+toward `moveActive`, which limits the moves that are still being made, and `move.status` with a
+`moveId` also answers for a move that is final, so a carrier that lost the answer to `move.cancel`
+can still read `released`.
+
 A part is read and written by index, so the carrier can resume: the target says what is `missing`.
 `move.part.put` is idempotent by `(moveId, artifact, index)` and refuses a part whose hash differs
 from the manifest's. An unknown `moveId`, or one the engine already finished, is `not_found`.
@@ -689,7 +698,11 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   that `move.check` or `move.target.check` found is a `MoveFinding`: the reason, and the `subject`,
   `size` and `limit` that fill `{operation}`, `{folder}`, `{name}`, `{size}` and `{limit}` in its
   words. `move.updated` and the `moves` section give `reason` as text: a `MoveRefusal`, or `forced`
-  or `expired`.
+  or `expired`, and from the source engine also `cancelled` (a `move.cancel` of a move that had not
+  committed, or of a committed one after the target cancelled), `failed` (the packing failed for
+  a reason of the engine's own) and `commit_failed` (the second read of a commit failed, so the move
+  is `prepared` again). A refusal found while packing carries only its value: the sizes of a
+  `too_large` are in the `move.check` finding.
 - **A warning** is a `MoveWarning`: a `MoveWarningKind` and the values that fill its words. The
   kinds are `folder_shared` (section 7.2), `model_not_offered` and `effort_not_offered` (6.3),
   `mode_not_carried` (6.3, `subject` is the mode that applies), `worktree_untrusted` (7.1),
@@ -704,7 +717,9 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   of the response and `move.part.put` takes the frames before the request, so `move.part.put` is a
   method that takes attachments (`method_family::ATTACHMENTS`).
 - **`MoveInfo`** is a move as `move.status` and the `moves` section list it, and `PaneMove` is
-  `Pane.move`. `SnapshotSection` is now an open enum, so a client that reads a snapshot keeps the
+  `Pane.move`. `move.status` also carries the `manifest` of a move that is open on the source, from
+  `prepared`, so a carrier that missed `move.updated` can read it and finish the copy; the `moves`
+  section leaves it out, to keep a snapshot small. `SnapshotSection` is now an open enum, so a client that reads a snapshot keeps the
   pages of a section it does not know instead of failing, which lets an engine add the `moves`
   section.
 - **The secret names** are `x-moveSecretNames`; `soyeht_protocol::move_rules::SECRET_NAMES` is the
@@ -792,7 +807,8 @@ sent to it by the person is refused with "This session is moving to {machine}."
 
 When a client connects (or a machine comes back) and finds a move that is not final, it shows, on
 the pane and in the list of the machine, `moveUnfinished`: "A move to {machine} didn't finish."
-with **Finish** (the carrier continues from the state, section 8.3) and **Cancel the move**. The
+with **Finish** (the carrier continues from the state, section 8.3, reading the manifest from
+`move.status`) and **Cancel the move**. The
 engines never finish a move on their own, except the target's `moveStageDays` cleanup.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not

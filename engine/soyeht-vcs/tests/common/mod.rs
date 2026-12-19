@@ -194,6 +194,17 @@ pub struct Arrival {
     pub worktree: PathBuf,
 }
 
+/// The capture of `pair`'s source folder as it is now, its bundle beside the lab.
+pub fn capture_now(pair: &Pair) -> Capture {
+    let bundle = pair.lab.path("move.bundle");
+    let request = CaptureRequest {
+        folder: &pair.source,
+        move_id: MOVE_ID,
+        bundle: &bundle,
+    };
+    capture(&request, &rules()).unwrap()
+}
+
 /// The whole git side of a move, step by step, ending with the arrival's worktree.
 pub fn carry_over(pair: &Pair, rules: &Rules) -> Arrival {
     let bundle = pair.lab.path("move.bundle");

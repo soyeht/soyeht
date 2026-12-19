@@ -99,16 +99,6 @@ fn a_branch_that_is_behind_and_checked_out_nowhere_moves_to_the_head() {
     );
 }
 
-fn capture_now(pair: &Pair) -> carry::Capture {
-    let bundle = pair.lab.path("move.bundle");
-    let request = CaptureRequest {
-        folder: &pair.source,
-        move_id: MOVE_ID,
-        bundle: &bundle,
-    };
-    capture(&request, &rules()).unwrap()
-}
-
 #[test]
 fn a_branch_checked_out_in_the_targets_own_checkout_is_never_touched() {
     let pair = pair();

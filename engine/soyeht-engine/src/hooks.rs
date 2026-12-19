@@ -63,6 +63,26 @@ pub trait Hooks: Send + Sync {
         None
     }
 
+    /// How long the second read of a move's commit waits before it reads the folder, so a test can
+    /// change the folder in between (contract 26, section 5.1) or restart the engine while the
+    /// commit is reading. `Duration::ZERO` is the shipped engine's.
+    fn move_commit_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// How long the packing of a move waits before it reads the folder, so a test can act while a
+    /// move is `preparing` (contract 26, section 8.2). `Duration::ZERO` is the shipped engine's.
+    fn move_pack_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    /// The seconds a committed move's lease runs before the person may release it by force
+    /// (contract 26, section 8.3). A test shortens it so the forced release does not wait five
+    /// minutes.
+    fn move_lease_sec(&self) -> u64 {
+        soyeht_protocol::limits::MOVE_LEASE_SEC as u64
+    }
+
     /// Whether the editor holds its autosaves.
     fn pause_editor_autosave(&self) -> bool {
         false

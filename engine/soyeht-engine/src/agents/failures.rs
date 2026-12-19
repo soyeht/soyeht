@@ -16,6 +16,18 @@ use soyeht_protocol::{
     AttentionItem, PaneState, StateSource, TranscriptKind, TranscriptRole, TurnStopReason, limits,
 };
 
+/// What a move adds to the commit that stops the agent it fences.
+pub(crate) struct Fence<'a> {
+    /// What the pane says while the agent is gone.
+    pub reason: String,
+    pub row: soyeht_store::moves::MoveRow,
+    pub moving: soyeht_protocol::PaneMove,
+    pub events: Vec<(String, serde_json::Value)>,
+    /// The request that caused the fence, whose result the commit records.
+    pub user: Option<(&'a str, &'a str, &'a serde_json::Value)>,
+    pub result: serde_json::Value,
+}
+
 /// How long a cancel that the agent has not answered waits before it is sent again.
 const CANCEL_RESEND_MS: i64 = 1000;
 
@@ -95,11 +107,34 @@ impl Core {
     }
 
     fn stop_agent(&mut self, pane: &str, reason: &str, setup_unaffected: bool) -> Result<()> {
+        self.stop_agent_for(pane, reason, setup_unaffected, None)
+    }
+
+    /// Stops the agent of a pane that a move fences (contract 26, section 8.1): the same stop as
+    /// a failure, with the move's row, events and `Pane.move` in the commit, so the fence is
+    /// durable before anything else reads the folder. No attention item is raised and no message
+    /// is added to the transcript: nothing has failed, the session is leaving.
+    pub(crate) fn fence_agent(&mut self, pane: &str, fence: Fence<'_>) -> Result<()> {
+        let reason = fence.reason.clone();
+        self.stop_agent_for(pane, &reason, true, Some(fence))
+    }
+
+    fn stop_agent_for(
+        &mut self,
+        pane: &str,
+        reason: &str,
+        setup_unaffected: bool,
+        fence: Option<Fence<'_>>,
+    ) -> Result<()> {
         let mut state = self.agent_state(pane)?;
-        if state.phase == Phase::Faulted {
+        if state.phase == Phase::Faulted && fence.is_none() {
             return self.close_agent_processes(pane);
         }
-        let task_owner_loss = self.task_owner_loss(pane, "returned: the pane closed")?;
+        let task_owner_loss = if fence.is_none() {
+            self.task_owner_loss(pane, "returned: the pane closed")?
+        } else {
+            None
+        };
         let reason = soyeht_protocol::text::bounded(reason, REASON_BYTES);
         let mut saved = self.pane(pane)?.stored.clone();
         let mut changes = Changes {
@@ -109,41 +144,57 @@ impl Core {
             setup_unaffected,
             ..Changes::default()
         };
-        super::questions::decide_open_as_system(
-            &self.store,
-            pane,
-            &mut state,
-            &mut changes,
-            &self.timestamp(),
-        )?;
-        changes.outgoing.clear();
-        transcript::close(&self.store, pane, &mut state, &mut changes)?;
-        changes.messages.push(transcript::new_message(
-            &mut state,
-            saved.pane.generation,
-            TranscriptRole::System,
-            TranscriptKind::System,
-            reason.into(),
-            true,
-        )?);
-        fail_work_in_flight(&mut state, &mut changes, pane, reason)?;
-        state.client = Default::default();
-        state.cancel_at_ms = None;
-        state.cancelled_for_ceiling = false;
-        state.release_held_updates();
-        state.phase = Phase::Faulted;
-        saved.pane.state = PaneState::Dead;
-        saved.pane.source = StateSource::Protocol;
-        saved.pane.confidence = 1.0;
-        saved.pane.phrase = reason.into();
-        changes.attention.push(AttentionItem {
-            attention_id: format!("{pane}:stopped"),
-            pane_id: pane.into(),
-            request_id: None,
-            message: format!("Agent stopped: {reason}"),
-            created_at: self.timestamp(),
-        });
-        self.commit_agent(saved, state, changes, None, json!({}))?;
+        let (user, result) = match fence {
+            Some(fence) => {
+                saved.pane.r#move = Some(fence.moving);
+                changes.moves = Some(fence.row);
+                changes.events = fence.events;
+                (fence.user, fence.result)
+            }
+            None => (None, json!({})),
+        };
+        let fenced = changes.moves.is_some();
+        if state.phase != Phase::Faulted {
+            super::questions::decide_open_as_system(
+                &self.store,
+                pane,
+                &mut state,
+                &mut changes,
+                &self.timestamp(),
+            )?;
+            changes.outgoing.clear();
+            transcript::close(&self.store, pane, &mut state, &mut changes)?;
+            if !fenced {
+                changes.messages.push(transcript::new_message(
+                    &mut state,
+                    saved.pane.generation,
+                    TranscriptRole::System,
+                    TranscriptKind::System,
+                    reason.into(),
+                    true,
+                )?);
+            }
+            fail_work_in_flight(&mut state, &mut changes, pane, reason)?;
+            state.client = Default::default();
+            state.cancel_at_ms = None;
+            state.cancelled_for_ceiling = false;
+            state.release_held_updates();
+            state.phase = Phase::Faulted;
+            saved.pane.state = PaneState::Dead;
+            saved.pane.source = StateSource::Protocol;
+            saved.pane.confidence = 1.0;
+            saved.pane.phrase = reason.into();
+            if !fenced {
+                changes.attention.push(AttentionItem {
+                    attention_id: format!("{pane}:stopped"),
+                    pane_id: pane.into(),
+                    request_id: None,
+                    message: format!("Agent stopped: {reason}"),
+                    created_at: self.timestamp(),
+                });
+            }
+        }
+        self.commit_agent(saved, state, changes, user, result)?;
         self.close_agent_processes(pane)
     }
 

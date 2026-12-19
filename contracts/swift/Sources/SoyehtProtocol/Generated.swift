@@ -9288,7 +9288,8 @@ public struct MoveInfo: Codable, Sendable {
     public var `commitSeq`: Decimal?
     public var `branch`: String?
     public var `continuation`: MoveContinuation?
-    public init(`moveId`: Id, `side`: MoveSide, `state`: MoveState, `paneId`: Id? = nil, `workspaceId`: Id? = nil, `peer`: MovePeer? = nil, `reason`: String? = nil, `commitSeq`: Decimal? = nil, `branch`: String? = nil, `continuation`: MoveContinuation? = nil) {
+    public var `manifest`: MoveManifest?
+    public init(`moveId`: Id, `side`: MoveSide, `state`: MoveState, `paneId`: Id? = nil, `workspaceId`: Id? = nil, `peer`: MovePeer? = nil, `reason`: String? = nil, `commitSeq`: Decimal? = nil, `branch`: String? = nil, `continuation`: MoveContinuation? = nil, `manifest`: MoveManifest? = nil) {
         self.`moveId` = `moveId`
         self.`side` = `side`
         self.`state` = `state`
@@ -9299,6 +9300,7 @@ public struct MoveInfo: Codable, Sendable {
         self.`commitSeq` = `commitSeq`
         self.`branch` = `branch`
         self.`continuation` = `continuation`
+        self.`manifest` = `manifest`
     }
 }
 
