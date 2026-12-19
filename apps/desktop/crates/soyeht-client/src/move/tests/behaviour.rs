@@ -98,10 +98,12 @@ fn a_step_that_is_sent_again_carries_the_same_key() {
     );
 }
 
-/// Runs `test` with a carrier between the rig's engines and returns what it said to the person.
-fn told_by<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> (T, Vec<Report>) {
-    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
-    let report = |report: Report| locked(&told).push(report);
+/// Runs `test` with a carrier between the rig's engines that tells `report` what it says.
+fn carrying<T>(
+    rig: &Rig,
+    report: &(dyn Fn(Report) + Sync),
+    test: impl FnOnce(&Carrier<'_>) -> T,
+) -> T {
     let clock = Clock(Arc::clone(&rig.world));
     let peer = |name: &str| MovePeer {
         engine_id: name.into(),
@@ -117,10 +119,15 @@ fn told_by<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> (T, Vec<Report
             peer: peer("b"),
         },
         &clock,
-        &report,
+        report,
     );
-    let outcome = test(&carrier);
-    drop(carrier);
+    test(&carrier)
+}
+
+/// [`carrying`], and what the carrier said to the person.
+fn told_by<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> (T, Vec<Report>) {
+    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
+    let outcome = carrying(rig, &|report| locked(&told).push(report), test);
     let said = locked(&told).clone();
     (outcome, said)
 }
@@ -263,14 +270,16 @@ fn a_force_made_while_the_run_is_starting_the_target_stops_the_run_and_the_targe
         &report,
     );
     let choice = super::vector::choice_of(&scenario);
-    let (run, forced) = std::thread::scope(|scope| {
-        let runner = scope.spawn(|| carrier.run(&Control::default(), &choice));
-        hear.recv().unwrap();
-        // The source's lease runs out, on its own clock.
-        rig.world.clock.fetch_add(300_000, Ordering::SeqCst);
-        let forced = carrier.finish(&Control::default(), "move-1", &choice, Decision::Force);
-        go.send(()).unwrap();
-        (runner.join().unwrap(), forced)
+    let (run, forced) = carrying(&rig, &report, |carrier| {
+        std::thread::scope(|scope| {
+            let runner = scope.spawn(|| carrier.run(&Control::default(), &choice));
+            hear.recv().unwrap();
+            // The source's lease runs out, on its own clock.
+            rig.world.clock.fetch_add(300_000, Ordering::SeqCst);
+            let forced = carrier.finish(&Control::default(), "move-1", &choice, Decision::Force);
+            go.send(()).unwrap();
+            (runner.join().unwrap(), forced)
+        })
     });
     let stopped = Outcome::Stopped {
         cause: Cause::Forced,
