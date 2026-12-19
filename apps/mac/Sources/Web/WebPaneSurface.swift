@@ -203,7 +203,11 @@ private struct WebNavigationBar: View {
         switch control {
         case .viewport: Menu("Viewport") { viewportItems }
         case .zoom: Menu("Zoom (\(session.zoomPercent)%)") { zoomItems }
-        case .find: Button("Find in page") { findPresented = true }
+        case .find:
+          Button("Find in page") {
+            session.noteHumanInput()
+            findPresented = true
+          }
         case .pick:
           Button(session.elementPicker.isActive ? "Stop picking" : "Pick element") {
             session.noteHumanInput()
@@ -211,11 +215,16 @@ private struct WebNavigationBar: View {
           }
         case .inspector:
           Button("Web Inspector") {
+            session.noteHumanInput()
             session.webView.isInspectable = true
             inspectorPresented = true
           }
         case .screenshot: Menu("Screenshot") { screenshotItems }
-        case .openExternally: Button("Open in system browser") { openExternally() }
+        case .openExternally:
+          Button("Open in system browser") {
+            session.noteHumanInput()
+            openExternally()
+          }
         }
       }
     } label: {

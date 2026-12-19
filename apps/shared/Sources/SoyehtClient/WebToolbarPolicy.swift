@@ -20,20 +20,21 @@ public struct WebToolbarPlan: Equatable, Sendable {
 /// gives way for it. The pick control drops its label first; then the controls leave the bar for
 /// the "…" menu, the least used first (`menuOrder`).
 public enum WebToolbarPolicy {
-  /// The least room the address field is given, with its lock and the start of the address.
-  public static let addressMinimum = 200.0
+  /// The least room the address field is given, with its lock and the start of the address. What
+  /// the pane's floor leaves it, with the controls in the "…" menu.
+  public static let addressMinimum = Double(DesignTokens.PaneLayout.webAddressMinimum)
   /// The room the address needs to also name the local server.
-  static let addressWithServerLabel = 320.0
+  static let addressWithServerLabel = Double(DesignTokens.PaneLayout.webAddressWithServerLabel)
   /// The padding at each end of the bar, and the gap between its controls.
-  static let sidePadding = 10.0
-  static let gap = 8.0
+  static let sidePadding = Double(DesignTokens.Space.x10)
+  static let gap = Double(DesignTokens.Space.x8)
   /// Widths of what the bar draws: a control of one icon, the zoom percentage, the pick control
   /// with and without its label, and the "…" menu. A little more than they measure, so the bar
   /// never draws wider than the plan believes.
-  static let iconWidth = 20.0
-  static let zoomWidth = 40.0
-  static let pickWithLabelWidth = 120.0
-  static let pickIconWidth = 34.0
+  static let iconWidth = Double(DesignTokens.PaneLayout.webBarControlWidth)
+  static let zoomWidth = Double(DesignTokens.PaneLayout.webBarZoomWidth)
+  static let pickWithLabelWidth = Double(DesignTokens.PaneLayout.webBarPickLabelWidth)
+  static let pickIconWidth = Double(DesignTokens.PaneLayout.webBarPickIconWidth)
   /// Back, forward and reload.
   static let alwaysOnBar = 3
 
@@ -82,19 +83,19 @@ public enum WebStatusSegment: CaseIterable, Equatable, Sendable {
 /// The rule of a narrow status bar: the segments that fit stay, and the others are dropped, the
 /// least useful first, instead of the text wrapping onto a second line.
 public enum WebStatusPolicy {
-  /// What a character of the bar's small type is given, and the gap between segments and the
-  /// padding at each end of the bar.
-  static let characterWidth = 6.6
-  static let gap = 14.0
-  static let sidePadding = 12.0
+  /// What a character of the bar's small type is given, and the gap between segments.
+  static let characterWidth = Double(DesignTokens.PaneLayout.webStatusCharacterWidth)
+  static let gap = Double(DesignTokens.Space.x14)
   /// The console icon and the space after it.
-  static let consoleIconWidth = 18.0
+  static let consoleIconWidth = Double(DesignTokens.PaneLayout.webStatusIconWidth)
 
   /// The segments dropped first, first first. The console count is the one worth keeping.
   static let dropOrder: [WebStatusSegment] = [.localServer, .viewport, .session]
 
-  /// The segments to draw in a bar `width` wide, in their order; `characters` is the length of
-  /// each segment's text, and a segment with none is not drawn.
+  /// The segments to draw in a bar whose room is `width` (the bar's padding already taken off), in
+  /// their order; `characters` is the length of each segment's text, and a segment with none is
+  /// not drawn. The bar's spacer between the left segments and the console is a cell as well, so
+  /// it counts one gap.
   public static func shown(
     width: Double, characters: [WebStatusSegment: Int]
   ) -> [WebStatusSegment] {
@@ -104,7 +105,7 @@ public enum WebStatusPolicy {
         sum + Double(characters[segment] ?? 0) * characterWidth
           + (segment == .console ? consoleIconWidth : 0)
       }
-      return 2 * sidePadding + text + gap * Double(max(0, kept.count - 1))
+      return text + gap * Double(kept.count)
     }
     for segment in dropOrder where needed() > width { kept.removeAll { $0 == segment } }
     return kept
