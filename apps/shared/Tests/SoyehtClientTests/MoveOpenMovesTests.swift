@@ -39,6 +39,26 @@ private func snapshot(_ infos: [MoveInfo]) throws -> [String: [JsonValue]] {
   [SnapshotSection.moves.rawValue: try infos.map { try JsonValue.encoded($0) }]
 }
 
+/// The route of a window that reaches the Linux box and is itself the Mac.
+private func route(_ rig: MoveRig) -> @MainActor () -> MoveRoute? {
+  {
+    MoveRoute(
+      source: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+      targets: [
+        MoveComputer(
+          engineId: "e2", name: "Linux box",
+          party: MoveParty(machine: rig.target, peer: linuxBox))
+      ])
+  }
+}
+
+@MainActor private func expectMoving(_ model: MoveSheetModel) {
+  guard case .moving = model.sheet.stage else {
+    Issue.record("\(model.sheet.stage)")
+    return
+  }
+}
+
 @Suite("The banner of a move that did not finish")
 struct MoveOpenMovesTests {
   @Test("a committed source is a record and not an unfinished move")
@@ -138,16 +158,7 @@ struct MoveOpenMovesTests {
     let client = EngineClient(socket: "/tmp/move-banner-entry.sock")
     client.connected = true
     client.acceptPane(PaneLayoutFixture.pane("p", workspace: "w", mode: .agent))
-    client.moveRoute = {
-      MoveRoute(
-        source: MoveParty(
-          machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
-        targets: [
-          MoveComputer(
-            engineId: "e2", name: "Linux box",
-            party: MoveParty(machine: rig.target, peer: linuxBox))
-        ])
-    }
+    client.moveRoute = route(rig)
     try client.openMoves.load(snapshot([info("m1", .source, .prepared)]))
     let banner = try #require(MoveSheetEntry.banner(for: "p", in: client))
     #expect(banner.move.moveId == "m1" && banner.canFinish)
@@ -156,10 +167,7 @@ struct MoveOpenMovesTests {
     #expect(MoveSheetEntry.banner(for: "p", in: client) == nil)
     let model = try #require(MoveSheetEntry.reopening(banner.move, doing: .cancelMove, in: client))
     #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
-    guard case .moving = model.sheet.stage else {
-      Issue.record("\(model.sheet.stage)")
-      return
-    }
+    expectMoving(model)
     client.moveRoute = { nil }
     client.connected = true
     let told = try #require(MoveSheetEntry.banner(for: "p", in: client))
@@ -232,15 +240,7 @@ struct MoveOpenMovesTests {
     let card = try #require(MoveSheetEntry.record(for: "p", in: client))
     #expect(card.bringBackReason?.contains("Linux box") == true)
     #expect(card.openThereReason.contains("Linux box"))
-    client.moveRoute = {
-      MoveRoute(
-        source: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
-        targets: [
-          MoveComputer(
-            engineId: "e2", name: "Linux box",
-            party: MoveParty(machine: rig.target, peer: linuxBox))
-        ])
-    }
+    client.moveRoute = route(rig)
     let reachable = try #require(MoveSheetEntry.record(for: "p", in: client))
     #expect(reachable.canBringBack && reachable.bringBackReason == nil)
     client.connected = false
@@ -248,10 +248,7 @@ struct MoveOpenMovesTests {
     #expect(MoveSheetEntry.record(for: "none", in: client) == nil)
     let model = try #require(MoveSheetEntry.bringingBack(reachable.record, in: client))
     #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
-    guard case .moving = model.sheet.stage else {
-      Issue.record("\(model.sheet.stage)")
-      return
-    }
+    expectMoving(model)
   }
 
   @Test("Bring it back asks the target first and releases the source after its answer")
@@ -260,26 +257,16 @@ struct MoveOpenMovesTests {
     let client = EngineClient(socket: "/tmp/move-record-back.sock")
     client.connected = true
     client.acceptPane(movedPane(id: "move-1"))
-    client.moveRoute = {
-      MoveRoute(
-        source: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
-        targets: [
-          MoveComputer(
-            engineId: "e2", name: "Linux box",
-            party: MoveParty(machine: rig.target, peer: linuxBox))
-        ])
-    }
+    client.moveRoute = route(rig)
     let record = try #require(client.openMoves.record(of: movedPane(id: "move-1"), now: Date()))
     let model = try #require(MoveSheetEntry.bringingBack(record, in: client))
-    for _ in 0..<400 {
-      if case .ended = model.sheet.stage { break }
-      try await Task.sleep(for: .milliseconds(10))
+    try await waitFor {
+      if case .ended(.stopped(let lines, _)) = model.sheet.stage {
+        lines.first == ClientPolicy.moveCancelled
+      } else {
+        false
+      }
     }
-    guard case .ended(.stopped(let lines, _)) = model.sheet.stage else {
-      Issue.record("\(model.sheet.stage)")
-      return
-    }
-    #expect(lines.first == ClientPolicy.moveCancelled)
     #expect(
       sent(rig, "target move.cancel").count == 1 && sent(rig, "source move.cancel").count == 1)
   }

@@ -28,7 +28,7 @@ private func model(
 
 /// Waits for a state the model reaches on its own, for at most a few seconds.
 @MainActor
-private func waitFor(_ reached: @MainActor () -> Bool) async throws {
+func waitFor(_ reached: @MainActor () -> Bool) async throws {
   for _ in 0..<400 where !reached() { try await Task.sleep(for: .milliseconds(10)) }
   #expect(reached())
 }
