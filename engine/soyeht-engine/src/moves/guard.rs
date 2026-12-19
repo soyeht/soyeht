@@ -90,6 +90,7 @@ mod tests {
                 engine_id: "e".into(),
                 name: "Studio".into(),
             },
+            at: None,
         });
         pane
     }

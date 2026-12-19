@@ -146,7 +146,19 @@ fn finish_read(core: &mut Core, move_id: &str, unchanged: Result<bool>) -> Resul
 /// A commit that was reading the folder when the engine stopped asks for nothing now: the carrier
 /// is told it is `prepared` again and asks again.
 pub(super) fn reconcile(core: &mut Core) -> Result<()> {
-    for mut row in moves::open(&core.store).map_err(errors::storage)? {
+    let open = moves::open(&core.store).map_err(errors::storage)?;
+    let held = open.iter().map(|row| row.move_id.clone()).collect();
+    let data = core.directory.clone();
+    let before = std::time::SystemTime::now();
+    core.spawn_background(
+        "move-sweep".to_owned(),
+        move || {
+            artifacts::sweep(&data, &held, before);
+            Ok(())
+        },
+        |_, done: Result<()>| done,
+    )?;
+    for mut row in open {
         if row.side == MoveSide::Source && row.state == MoveState::Committing {
             row.state = MoveState::Prepared;
             row.updated_unix = core.now_unix();
