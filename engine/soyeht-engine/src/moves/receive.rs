@@ -45,19 +45,47 @@ pub(super) fn receive(core: &mut Core, connection: &str, params: &Value) -> Resu
             "Too many moves are open",
         ));
     }
-    let workspace = model::workspace(&core.store, &request.workspace_id)?;
-    let candidate = target::candidate_of(core, workspace)?;
+    // The project the session arrives in: one this machine has open, or one it clones.
+    let candidate = match (&request.workspace_id, request.clone.unwrap_or(false)) {
+        (Some(id), false) => Some(target::candidate_of(
+            core,
+            model::workspace(&core.store, id)?,
+        )?),
+        (None, true) => {
+            let origin = &request.manifest.origin;
+            if !super::clone::remote(origin, core.hooks.clone_local_origins()) {
+                return Err(refused_by_target(
+                    MoveRefusal::RepositoryNotFound,
+                    "The project cannot be cloned here",
+                ));
+            }
+            None
+        }
+        _ => {
+            return Err(errors::invalid(
+                "A move names the project it arrives in or asks to clone it, not both or neither",
+            ));
+        }
+    };
     let data = core.directory.clone();
     let (connection, params) = (connection.to_owned(), params.clone());
-    let probed = candidate.clone();
+    let probed: Vec<_> = candidate.iter().cloned().collect();
     let harness = request.manifest.pane.harness.clone();
     Ok(Outcome::Offload(Offload::new(
         "Receiving the move timed out",
         DEADLINE,
-        move || target::probe(std::slice::from_ref(&probed), &data, &harness, None),
+        move || target::probe(&probed, &data, &harness, None),
         move |core, probe| {
             let probe = probe?;
-            begin(core, &connection, &params, request, &candidate, &probe).map(Outcome::Reply)
+            begin(
+                core,
+                &connection,
+                &params,
+                request,
+                candidate.as_ref(),
+                &probe,
+            )
+            .map(Outcome::Reply)
         },
     )))
 }
@@ -68,7 +96,7 @@ fn begin(
     connection: &str,
     params: &Value,
     request: MoveReceiveParams,
-    candidate: &Candidate,
+    candidate: Option<&Candidate>,
     probe: &target::Probe,
 ) -> Result<Value> {
     // Another request for the same move may have come in while the repository was being read.
@@ -93,25 +121,28 @@ fn begin(
         .filter_map(|row| row.manifest.as_ref())
         .map(manifest::total_bytes)
         .sum();
-    target::receive_refusal(
-        candidate,
-        probe,
-        (&request.manifest.repo_key, same),
-        manifest::total_bytes(&request.manifest).saturating_add(held),
-    )?;
+    let total = manifest::total_bytes(&request.manifest).saturating_add(held);
+    match candidate {
+        Some(candidate) => {
+            target::receive_refusal(candidate, probe, (&request.manifest.repo_key, same), total)?;
+        }
+        None => target::clone_refusal(probe, total)?,
+    }
     let now = core.now_unix();
     let row = MoveRow {
         move_id: request.move_id.clone(),
         side: MoveSide::Target,
         state: MoveState::Receiving,
         pane_id: None,
-        workspace_id: Some(request.workspace_id.clone()),
+        workspace_id: request.workspace_id.clone(),
         peer: MovePeer {
             engine_id: request.peer.engine_id.clone(),
             name: crate::text_reduction::name(&request.peer.name),
         },
         reason: None,
         branch: Some(request.manifest.branch.clone()),
+        repository: None,
+        worktree: None,
         head: Some(request.manifest.head.clone()),
         manifest: Some(request.manifest.clone()),
         commit_seq: None,

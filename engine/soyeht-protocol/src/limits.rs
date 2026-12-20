@@ -199,6 +199,8 @@ pub const MOVE_FILE_BYTES: usize = 8388608;
 pub const MOVE_LISTED_FILES: usize = 200;
 /// The longest file name (in bytes) a move lists; a longer one is cut.
 pub const MOVE_LISTED_NAME_BYTES: usize = 256;
+/// How long `move.push` may take: the engine answers `push_failed` when it has not finished, and a client waits this long and the engine deadline margin for the answer, so it never gives up on a push that is still running.
+pub const MOVE_PUSH_TIMEOUT_SEC: usize = 300;
 /// The moves an engine has open at once, counting both ends.
 pub const MOVE_ACTIVE: usize = 2;
 /// How long a `receiving` or `received` move waits for a request before the engine cancels it.
