@@ -225,56 +225,298 @@
     #expect(reader.panes.isEmpty)
   }
 
-  @MainActor @Test func phonePairsByConsentReadsFreshStateAndLosesRevokedAccess() async throws {
-    let fixture = try preparePhoneFixture()
-    let supervisor = try launchPhoneProcess(
-      "soyeht-ptyd", bins: fixture.bins, data: fixture.data, output: fixture.output)
-    var engine: Process?
-    let local = EngineClient(socket: fixture.data.appendingPathComponent("engine.sock").path)
-    var phone: EngineClient?
-    defer {
+  /// What a client's terminal sink has been given: the bytes since the last reset, and how many
+  /// resets came. A reset is the client telling the screen to start again from a snapshot.
+  @MainActor private final class ScreenCapture {
+    private(set) var data = Data()
+    private(set) var resets = 0
+    var text: String { String(decoding: data, as: UTF8.self) }
+
+    func attach(to client: EngineClient) {
+      client.terminalOutput = { [self] bytes, reset in
+        if reset {
+          data.removeAll()
+          resets += 1
+        }
+        data.append(bytes)
+      }
+    }
+
+    /// Where each marker first shows, in the order they were given. Nil when one is missing.
+    func order(of markers: [String]) -> [String]? {
+      let positions = markers.compactMap { marker in
+        text.range(of: marker).map {
+          (marker, text.distance(from: text.startIndex, to: $0.lowerBound))
+        }
+      }
+      return positions.count == markers.count ? positions.sorted { $0.1 < $1.1 }.map(\.0) : nil
+    }
+  }
+
+  /// A running supervisor and engine with a Mac client and a terminal pane, and a paired phone
+  /// client that has not connected yet. Both clients keep a capture of the pane's screen.
+  @MainActor private final class PhoneRig {
+    let fixture: (bins: URL, data: URL, output: FileHandle)
+    let supervisor: Process
+    private(set) var engine: Process?
+    let local: EngineClient
+    private(set) var phone: EngineClient?
+    let macScreen = ScreenCapture()
+    let phoneScreen = ScreenCapture()
+    private(set) var credential: DeviceCredential?
+
+    private init(fixture: (bins: URL, data: URL, output: FileHandle), supervisor: Process) {
+      self.fixture = fixture
+      self.supervisor = supervisor
+      local = EngineClient(socket: fixture.data.appendingPathComponent("engine.sock").path)
+    }
+
+    static func start() async throws -> PhoneRig {
+      let fixture = try preparePhoneFixture()
+      let supervisor = try launchPhoneProcess(
+        "soyeht-ptyd", bins: fixture.bins, data: fixture.data, output: fixture.output)
+      let rig = PhoneRig(fixture: fixture, supervisor: supervisor)
+      do {
+        try await rig.boot()
+      } catch {
+        rig.cleanup()
+        throw error
+      }
+      return rig
+    }
+
+    private func boot() async throws {
+      try await phoneWait {
+        FileManager.default.fileExists(
+          atPath: fixture.data.appendingPathComponent("ptyd.sock").path)
+      }
+      engine = try launchPhoneProcess(
+        "soyeht-engine-test", bins: fixture.bins, data: fixture.data, output: fixture.output)
+      local.start()
+      try await phoneWait("local client did not connect") { local.connected }
+      _ = try await local.createTerminalPane(directory: fixture.data)
+      try await phoneWait("local terminal pane has no pid") { local.selectedPane?.pid != nil }
+      credential = try await pairCredential(local)
+    }
+
+    /// Connects the paired phone and waits for its screen to show the shell's prompt.
+    func connectPhone() async throws -> EngineClient {
+      let credential = try #require(credential)
+      let reader = EngineClient(credential: credential)
+      phone = reader
+      phoneScreen.attach(to: reader)
+      reader.start()
+      try await phoneWait("phone did not connect with panes") {
+        reader.connected && !reader.panes.isEmpty
+      }
+      try await phoneWait("phone screen has no prompt") {
+        phoneScreen.text.contains("PHONE_READY>")
+      }
+      return reader
+    }
+
+    /// The phone connected and the Mac's own screen showing the pane too.
+    func connectBoth() async throws -> EngineClient {
+      let reader = try await connectPhone()
+      try await attachMacScreen()
+      return reader
+    }
+
+    var screens: [(String, ScreenCapture)] { [("Mac", macScreen), ("phone", phoneScreen)] }
+
+    /// The Mac's own terminal shows the pane too, like a Mac window with the pane in front.
+    func attachMacScreen() async throws {
+      macScreen.attach(to: local)
+      local.refreshTerminal()
+      try await phoneWait("Mac screen has no prompt") { macScreen.text.contains("PHONE_READY>") }
+    }
+
+    func cleanup() {
       cleanPhoneFixture(
         phone: phone, local: local, engine: engine, supervisor: supervisor,
         bins: fixture.bins, data: fixture.data, output: fixture.output)
     }
-    try await phoneWait {
-      FileManager.default.fileExists(atPath: fixture.data.appendingPathComponent("ptyd.sock").path)
-    }
-    engine = try launchPhoneProcess(
-      "soyeht-engine-test", bins: fixture.bins, data: fixture.data, output: fixture.output)
-    local.start()
-    try await phoneWait("local client did not connect") { local.connected }
-    _ = try await local.createTerminalPane(directory: fixture.data)
-    try await phoneWait("local terminal pane has no pid") { local.selectedPane?.pid != nil }
-    let credential = try await pairCredential(local)
-    let reader = EngineClient(credential: credential)
-    phone = reader
-    var screen = Data()
-    reader.terminalOutput = { bytes, reset in
-      if reset { screen.removeAll() }
-      screen.append(bytes)
-    }
-    reader.start()
-    try await phoneWait("phone did not connect with panes") {
-      reader.connected && !reader.panes.isEmpty
-    }
+  }
+
+  @MainActor @Test func phonePairsByConsentReadsFreshStateAndLosesRevokedAccess() async throws {
+    let rig = try await PhoneRig.start()
+    defer { rig.cleanup() }
+    let (local, screen) = (rig.local, rig.phoneScreen)
+    let reader = try await rig.connectBoth()
     #expect(reader.pairedDevice)
     #expect(reader.selectedPane?.pid == local.selectedPane?.pid)
-    try await phoneWait("phone screen has no prompt") {
-      String(decoding: screen, as: UTF8.self).contains("PHONE_READY>")
-    }
     local.input(Data("printf 'PHONE_READER_%s\\n' OK\r".utf8))
     try await phoneWait("phone screen has no reader output") {
-      String(decoding: screen, as: UTF8.self).contains("PHONE_READER_OK")
+      screen.text.contains("PHONE_READER_OK")
     }
     // The paired device types through the same pane.input path as the Mac.
     reader.input(Data("printf 'PHONE_WRITER_%s\\n' OK\r".utf8))
     try await phoneWait("phone screen has no writer output") {
-      String(decoding: screen, as: UTF8.self).contains("PHONE_WRITER_OK")
+      screen.text.contains("PHONE_WRITER_OK")
     }
-    try await exerciseAgentPane(local: local, reader: reader, data: fixture.data)
+    // What the phone typed runs in the Mac's pane, so the Mac's own screen shows it too.
+    try await phoneWait("Mac screen has no writer output") {
+      rig.macScreen.text.contains("PHONE_WRITER_OK")
+    }
+    try await exerciseAgentPane(local: local, reader: reader, data: rig.fixture.data)
     try await reconnectAndRevoke(
-      local: local, reader: reader, credential: credential, data: fixture.data)
+      local: local, reader: reader, credential: try #require(rig.credential),
+      data: rig.fixture.data)
+  }
+
+  /// Types a line that prints `tag` (the command's own text never holds the tag, only the
+  /// output does) from `client`.
+  @MainActor private func type(tag: String, from client: EngineClient) {
+    client.input(Data("printf 'MIRROR_%s\\n' \(tag)\r".utf8))
+  }
+
+  @MainActor private func waitForTags(
+    _ tags: [String], on screens: [(String, ScreenCapture)]
+  ) async throws {
+    for (name, screen) in screens {
+      try await phoneWait(
+        "\(name) screen is missing output",
+        details: "wanted \(tags), has \(screen.text.debugDescription.suffix(200))"
+      ) {
+        tags.allSatisfy { screen.text.contains("MIRROR_\($0)") }
+      }
+    }
+  }
+
+  /// Runs `body` with the phone and the Mac both connected and showing the pane.
+  @MainActor private func withMirroredPhone(
+    _ body: (PhoneRig, EngineClient) async throws -> Void
+  ) async throws {
+    let rig = try await PhoneRig.start()
+    defer { rig.cleanup() }
+    try await body(rig, try await rig.connectBoth())
+  }
+
+  @MainActor @Test func macAndPhoneMirrorEachOtherLiveWhileBothAreSubscribed() async throws {
+    try await withMirroredPhone { rig, reader in
+      let (local, macScreen, phoneScreen) = (rig.local, rig.macScreen, rig.phoneScreen)
+      let both = rig.screens
+
+      // One line at a time, alternating sides: each side's line is on both screens before the next.
+      var sequence: [String] = []
+      for turn in 0..<6 {
+        let tag = "T\(turn)\(turn.isMultiple(of: 2) ? "M" : "P")"
+        type(tag: tag, from: turn.isMultiple(of: 2) ? local : reader)
+        sequence.append(tag)
+        try await waitForTags([tag], on: both)
+      }
+      // A burst from both sides with no wait between lines: every line arrives on both screens,
+      // and the two screens agree on the order the shell ran them in.
+      let burst = ["B0M", "B1P", "B2M", "B3P", "B4M", "B5P"]
+      for (index, tag) in burst.enumerated() {
+        type(tag: tag, from: index.isMultiple(of: 2) ? local : reader)
+      }
+      try await waitForTags(burst, on: both)
+      sequence += burst
+      let marked = sequence.map { "MIRROR_\($0)" }
+      #expect(macScreen.order(of: marked) != nil)
+      #expect(macScreen.order(of: marked) == phoneScreen.order(of: marked))
+      // The alternating lines ran in the order they were typed.
+      let alternating = Array(marked.prefix(6))
+      #expect(macScreen.order(of: alternating) == alternating)
+      #expect(phoneScreen.order(of: alternating) == alternating)
+
+      // One line shared by two people: the Mac types the start, the phone sees it, and finishes it.
+      local.input(Data("printf 'SHARED_%s\\n' ".utf8))
+      try await phoneWait("phone screen did not show what the Mac typed") {
+        phoneScreen.text.contains("SHARED_%s")
+      }
+      reader.input(Data("LINE\r".utf8))
+      try await phoneWait("the line the two typed did not run") {
+        macScreen.text.contains("SHARED_LINE") && phoneScreen.text.contains("SHARED_LINE")
+      }
+    }
+  }
+
+  @MainActor @Test func reconnectedPhoneGetsTheCurrentScreenAndKeepsTyping() async throws {
+    try await withMirroredPhone { rig, reader in
+      let (local, macScreen, phoneScreen) = (rig.local, rig.macScreen, rig.phoneScreen)
+      type(tag: "BEFORE", from: local)
+      try await waitForTags(["BEFORE"], on: rig.screens)
+      let resetsBefore = phoneScreen.resets
+
+      reader.stop()
+      // The phone is away and the Mac keeps working in the same pane.
+      type(tag: "AWAY", from: local)
+      try await waitForTags(["AWAY"], on: [("Mac", macScreen)])
+      let macResets = macScreen.resets
+
+      reader.start()
+      try await phoneWait("phone did not connect again") {
+        reader.connected && reader.selectedPane?.mode == .terminal
+      }
+      // The screen starts again from a snapshot that holds what happened before and while away.
+      try await phoneWait(
+        "phone screen was not rebuilt after the reconnect",
+        details:
+          "resets=\(phoneScreen.resets), screen=\(phoneScreen.text.debugDescription.suffix(200))"
+      ) {
+        phoneScreen.resets > resetsBefore && phoneScreen.text.contains("MIRROR_AWAY")
+      }
+      #expect(
+        phoneScreen.order(of: ["MIRROR_BEFORE", "MIRROR_AWAY"]) == ["MIRROR_BEFORE", "MIRROR_AWAY"])
+      #expect(phoneScreen.text.contains("PHONE_READY>"))
+      // The Mac's screen did not restart: only the phone's connection did.
+      #expect(macScreen.resets == macResets)
+
+      type(tag: "AFTER", from: reader)
+      try await waitForTags(["AFTER"], on: rig.screens)
+      type(tag: "BACK", from: local)
+      try await waitForTags(["BACK"], on: rig.screens)
+      #expect(
+        phoneScreen.order(of: ["MIRROR_BEFORE", "MIRROR_AWAY", "MIRROR_AFTER", "MIRROR_BACK"])
+          == ["MIRROR_BEFORE", "MIRROR_AWAY", "MIRROR_AFTER", "MIRROR_BACK"])
+    }
+  }
+
+  /// The bytes a phone sends for a key of the row above its keyboard, or for the keys its
+  /// software or hardware keyboard sends (Return is a carriage return, Backspace is DEL).
+  @MainActor private func press(_ id: String, on client: EngineClient) throws {
+    let key = try #require(PhoneTerminalKey.all.first { $0.id == id })
+    client.input(Data(try #require(key.sentBytes(applicationCursor: false))))
+  }
+
+  @MainActor @Test func phoneKeysEditAndInterruptTheShellLikeTheMacKeyboard() async throws {
+    let rig = try await PhoneRig.start()
+    defer { rig.cleanup() }
+    let screen = rig.phoneScreen
+    let reader = try await rig.connectPhone()
+    let (backspace, enter) = (Data([0x7f]), Data("\r".utf8))
+
+    // Left arrow edits inside the line: "AC" with B typed before the C.
+    reader.input(Data("printf 'KEY_%s\\n' AC".utf8))
+    try press("left", on: reader)
+    reader.input(Data("B".utf8))
+    reader.input(enter)
+    try await phoneWait("Left arrow did not edit the line", details: screen.text.debugDescription) {
+      screen.text.contains("KEY_ABC\r\n")
+    }
+    // Up arrow recalls that line, Backspace deletes its last character, Return runs it.
+    try press("up", on: reader)
+    reader.input(backspace)
+    reader.input(enter)
+    try await phoneWait("Up arrow and Backspace did not edit the recalled line") {
+      screen.text.contains("KEY_AB\r\n")
+    }
+    // Control-C (what the Ctrl key then C sends) stops a running command and returns the prompt.
+    reader.input(Data("printf 'KEY_%s\\n' RUNNING; sleep 30\r".utf8))
+    try await phoneWait("the long command did not start") {
+      screen.text.contains("KEY_RUNNING\r\n")
+    }
+    let prompts = screen.text.components(separatedBy: "PHONE_READY>").count
+    reader.input(Data([0x03]))
+    try await phoneWait("Control-C did not return the prompt") {
+      screen.text.components(separatedBy: "PHONE_READY>").count > prompts
+    }
+    reader.input(Data("printf 'KEY_%s\\n' DONE\r".utf8))
+    try await phoneWait("the shell did not take input after Control-C") {
+      screen.text.contains("KEY_DONE\r\n")
+    }
   }
 
   @MainActor private func phoneWait(
