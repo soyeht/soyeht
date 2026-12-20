@@ -5,6 +5,20 @@ use super::*;
 
 const SESSION: &str = "0190aaaa-bbbb-cccc-dddd-eeeeffff0001";
 
+/// The folder the engine looks for records in, in place of the person's home, and the record of
+/// `SESSION` in it (its folder made).
+fn record_in_home(rig: &Rig) -> (PathBuf, PathBuf) {
+    let home = rig.path.join("record-home");
+    fs::write(
+        rig.path.join("test-record-home"),
+        home.to_string_lossy().as_bytes(),
+    )
+    .unwrap();
+    let record = home.join(format!(".claude/projects/-work/{SESSION}.jsonl"));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    (home, record)
+}
+
 fn line(id: &str, role: &str, text: &str) -> String {
     format!(
         "{{\"type\":\"{role}\",\"uuid\":\"{id}\",\"message\":{{\"role\":\"{role}\",\"content\":\"{text}\"}}}}\n"
@@ -37,14 +51,7 @@ fn a_terminal_harness_is_read_from_the_record_its_session_id_names() {
     rig.kill_engine();
     rig.install_terminal_harness_session(&pane, &terminal, &"c".repeat(64));
     rig.set_record_session(&pane, SESSION);
-    let home = rig.path.join("record-home");
-    fs::write(
-        rig.path.join("test-record-home"),
-        home.to_string_lossy().as_bytes(),
-    )
-    .unwrap();
-    let record = home.join(format!(".claude/projects/-work/{SESSION}.jsonl"));
-    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let (home, record) = record_in_home(&rig);
     // Another session's record, newer than ours, is not ours.
     fs::write(
         home.join(".claude/projects/-work/other.jsonl"),
@@ -96,14 +103,7 @@ fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pan
         "unbound"
     );
 
-    let home = rig.path.join("record-home");
-    fs::write(
-        rig.path.join("test-record-home"),
-        home.to_string_lossy().as_bytes(),
-    )
-    .unwrap();
-    let record = home.join(format!(".claude/projects/-work/{SESSION}.jsonl"));
-    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let (_, record) = record_in_home(&rig);
     fs::write(&record, line("u1", "user", "hello")).unwrap();
 
     // The hook's payload, as the harness gives it: the session and the path of its record.

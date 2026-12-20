@@ -16,7 +16,8 @@ use super::Binding;
 use crate::{
     core::Core,
     errors::{self, Result},
-    model,
+    model::{self, TerminalInstance},
+    pane_binding::require_current,
 };
 use serde_json::Value;
 use soyeht_platform::fs::canonicalize;
@@ -34,8 +35,7 @@ pub(super) struct Bound {
     harness: &'static Harness,
     session: String,
     reported: Option<PathBuf>,
-    instance_key: String,
-    generation: u32,
+    terminal: TerminalInstance,
 }
 
 impl Bound {
@@ -43,8 +43,7 @@ impl Bound {
         self.harness.id == other.harness.id
             && self.session == other.session
             && self.reported == other.reported
-            && self.instance_key == other.instance_key
-            && self.generation == other.generation
+            && self.terminal == other.terminal
     }
 }
 
@@ -77,8 +76,7 @@ pub(crate) fn bind(core: &mut Core, connection: &str, params: &Value) -> Result<
         harness,
         session: told.session_id,
         reported,
-        instance_key: terminal.instance_key,
-        generation: terminal.generation,
+        terminal: terminal.clone(),
     };
     let service = core.rendered_views_mut();
     let changed = service
@@ -106,7 +104,7 @@ pub(crate) fn bind(core: &mut Core, connection: &str, params: &Value) -> Result<
 /// What `pane_id`'s harness told the engine, while the pane runs the process that told it.
 pub(super) fn told(core: &Core, pane_id: &str) -> Option<Binding> {
     let bound = core.rendered_views().bound.get(pane_id)?;
-    current(core, pane_id, bound).then(|| Binding {
+    current(core, bound).then(|| Binding {
         harness: bound.harness,
         session: bound.session.clone(),
         reported: bound.reported.clone(),
@@ -119,7 +117,7 @@ pub(super) fn forget_stale(core: &mut Core) {
         .rendered_views()
         .bound
         .iter()
-        .filter(|(pane, bound)| !current(core, pane, bound))
+        .filter(|(_, bound)| !current(core, bound))
         .map(|(pane, _)| pane.clone())
         .collect();
     for pane in stale {
@@ -127,13 +125,8 @@ pub(super) fn forget_stale(core: &mut Core) {
     }
 }
 
-fn current(core: &Core, pane_id: &str, bound: &Bound) -> bool {
-    core.panes.get(pane_id).is_some_and(|running| {
-        let pane = &running.stored;
-        !pane.closed
-            && pane.instance_key == bound.instance_key
-            && pane.pane.generation == bound.generation
-    })
+fn current(core: &Core, bound: &Bound) -> bool {
+    require_current(&core.panes, &bound.terminal).is_ok()
 }
 
 /// Whether the path the harness reported is not the record the engine found by the session's name.

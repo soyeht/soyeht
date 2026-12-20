@@ -33,7 +33,7 @@ use serde_json::Value;
 use soyeht_platform::log::{self, Failure as _};
 use soyeht_protocol::{
     PaneMode, PaneViewChangedEvent, PaneViewPage, PaneViewReadParams, RenderedViewState, event,
-    limits::{RENDERED_VIEW_POLL_MS, RENDERED_VIEW_WATCH_SEC},
+    limits::{RENDERED_VIEW_IDLE_POLL_MS, RENDERED_VIEW_POLL_MS, RENDERED_VIEW_WATCH_SEC},
 };
 use soyeht_transcript::{Harness, Step, Tail, View};
 use std::{collections::BTreeMap, io, path::PathBuf, time::Duration};
@@ -69,6 +69,9 @@ struct Entry {
     failure: Option<String>,
     last_read_ms: i64,
     next_step_ms: i64,
+    /// How many steps in a row found nothing new: the look is spaced further apart for each,
+    /// up to the idle interval, and a step that finds something starts it again.
+    quiet: u32,
     busy: bool,
     /// The record that was being read went away: what its next reading finds starts the view again.
     restart: bool,
@@ -87,6 +90,7 @@ impl Entry {
             failure: None,
             last_read_ms: now,
             next_step_ms: now,
+            quiet: 0,
             busy: false,
             restart: false,
         }
@@ -206,6 +210,14 @@ fn record_binding(core: &Core, pane_id: &str) -> Option<Binding> {
     })
 }
 
+/// The time between two looks at a record that gave nothing new `quiet` times in a row: the poll
+/// interval, doubled for each, up to the idle interval. A record that is not there is looked for
+/// as slowly.
+fn poll_ms(quiet: u32) -> i64 {
+    let interval = (RENDERED_VIEW_POLL_MS << quiet.min(2)).min(RENDERED_VIEW_IDLE_POLL_MS);
+    interval as i64
+}
+
 /// Takes the work of the next step of `pane_id`'s record, and marks the entry busy.
 fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
     let home = record_home(core);
@@ -215,7 +227,7 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
         return None;
     }
     entry.busy = true;
-    entry.next_step_ms = now.saturating_add(RENDERED_VIEW_POLL_MS as i64);
+    entry.next_step_ms = now.saturating_add(poll_ms(entry.quiet));
     Some(Work {
         harness: entry.harness,
         session: entry.session.clone(),
@@ -249,8 +261,12 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
     entry.path = done.path;
     entry.tail = done.tail;
     match done.found {
-        Found::Nothing => entry.state = RenderedViewState::Pending,
+        Found::Nothing => {
+            entry.quiet = entry.quiet.saturating_add(1);
+            entry.state = RenderedViewState::Pending;
+        }
         Found::Failed(error) => {
+            entry.quiet = entry.quiet.saturating_add(1);
             entry.state = RenderedViewState::Unreadable;
             let kind = error.failure_kind();
             if entry.failure.as_deref() != Some(kind.as_str()) {
@@ -265,6 +281,12 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
                 entry.next_step_ms = now;
             }
             let reset = step.reset || std::mem::take(&mut entry.restart);
+            let nothing = step.drafts.is_empty() && step.ignored == 0 && !reset;
+            entry.quiet = if nothing {
+                entry.quiet.saturating_add(1)
+            } else {
+                0
+            };
             entry
                 .view
                 .apply(step.drafts, step.ignored, reset, step.earlier);

@@ -18226,6 +18226,7 @@
     "renderedViewLineBytes": "The longest line (in bytes) of a harness's record the engine decodes; a longer line is skipped and counted in `ignoredRecords`.",
     "renderedViewReadBytes": "The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.",
     "renderedViewPollMs": "How often the engine looks for new lines in a record a client is reading, in milliseconds.",
+    "renderedViewIdlePollMs": "How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.",
     "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record."
   },
   "x-limits": {
@@ -18392,6 +18393,7 @@
     "renderedViewLineBytes": 2097152,
     "renderedViewReadBytes": 4194304,
     "renderedViewPollMs": 500,
+    "renderedViewIdlePollMs": 2000,
     "renderedViewWatchSec": 30
   },
   "x-settings": {

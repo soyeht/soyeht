@@ -110,6 +110,14 @@ no wire handling. Alternatives:
 - A newer harness that writes a new kind of line shows in `ignoredRecords` before it shows as a
   missing item; the decoder learns the kind in one place.
 
+- **Cadence.** A record that gave nothing new is looked at less often: the poll interval doubles for
+  each empty step up to `renderedViewIdlePollMs`, and the first step that finds something takes it
+  back. A source that costs a process per look (a served one, such as OpenCode's) rides on the same
+  rule and must also name the program the engine launched for the pane by its absolute path, never
+  by a lookup on `PATH`, and must not be stepped once the pane's harness process is gone, so a
+  look can never start the person's background service again. The first such source states this in
+  its own change.
+
 ## Slices
 
 1. This change: the contract, the wire, `soyeht-transcript` with Claude Code and Codex, the

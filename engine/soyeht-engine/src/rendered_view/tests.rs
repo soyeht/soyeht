@@ -463,3 +463,29 @@ fn what_a_pane_was_told_ends_with_the_process_that_told_it() {
     assert_eq!(rig.read(None).unwrap()["state"], "unbound");
     assert!(rig.core.rendered_views().bound.is_empty());
 }
+
+#[test]
+fn a_record_that_gives_nothing_is_looked_at_less_often_until_it_gives_something() {
+    let mut rig = Rig::read_once();
+    let step = |rig: &mut Rig| {
+        let before = rig.core.now_ms();
+        rig.advance(RENDERED_VIEW_IDLE_POLL_MS as i64);
+        advance(&mut rig.core).unwrap();
+        let entry = &rig.core.rendered_views().entries[&rig.pane];
+        entry.next_step_ms - before - RENDERED_VIEW_IDLE_POLL_MS as i64
+    };
+    let gaps: Vec<i64> = (0..5).map(|_| step(&mut rig)).collect();
+    // 500 ms at first, then each look that found nothing doubles it, up to the idle interval.
+    assert_eq!(gaps, [500, 1000, 2000, 2000, 2000]);
+
+    // The first new line takes it back to the poll interval.
+    rig.append(&user_line("b"));
+    advance_until_read(&mut rig);
+    assert_eq!(rig.core.rendered_views().entries[&rig.pane].quiet, 0);
+    assert_eq!(poll_ms(0), RENDERED_VIEW_POLL_MS as i64);
+}
+
+fn advance_until_read(rig: &mut Rig) {
+    rig.advance(RENDERED_VIEW_IDLE_POLL_MS as i64);
+    advance(&mut rig.core).unwrap();
+}

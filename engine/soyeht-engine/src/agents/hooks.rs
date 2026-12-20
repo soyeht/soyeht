@@ -73,18 +73,7 @@ pub(crate) fn terminal_hook_settings(
     data_directory: &Path,
     binding: &super::state::Binding,
 ) -> Result<Value> {
-    let executable = super::mcp::sibling_executable("soyeht")?;
-    let handler = json!({
-        "type":"command",
-        "command":path_text(&executable)?,
-        "args":[
-            "--data-dir",
-            path_text(data_directory)?,
-            "__experiment-hook",
-            binding.expose()
-        ],
-        "timeout":HOOK_TIMEOUT_SECONDS
-    });
+    let handler = hook_handler(data_directory, ["__experiment-hook", binding.expose()])?;
     let group = |handler: &Value| json!([{"hooks":[handler]}]);
     Ok(json!({
         "hooks":{
@@ -102,20 +91,20 @@ pub(crate) fn terminal_hook_settings(
 /// speaks for the pane by the binding in its environment, so a harness in an agent pane, which has
 /// none, does not get it.
 pub(crate) fn add_session_hook(settings: &mut Value, data_directory: &Path) -> Result<()> {
-    let executable = super::mcp::sibling_executable("soyeht")?;
-    let handler = json!({
-        "type":"command",
-        "command":path_text(&executable)?,
-        "args":[
-            "--data-dir",
-            path_text(data_directory)?,
-            "__session-hook",
-            CLAUDE_HARNESS_ID
-        ],
-        "timeout":HOOK_TIMEOUT_SECONDS
-    });
+    let handler = hook_handler(data_directory, ["__session-hook", CLAUDE_HARNESS_ID])?;
     settings["hooks"]["SessionStart"] = json!([{"hooks":[handler]}]);
     Ok(())
+}
+
+/// A command hook that runs `soyeht --data-dir DIRECTORY` with `command` after it.
+fn hook_handler(data_directory: &Path, command: [&str; 2]) -> Result<Value> {
+    let executable = super::mcp::sibling_executable("soyeht")?;
+    Ok(json!({
+        "type":"command",
+        "command":path_text(&executable)?,
+        "args":["--data-dir", path_text(data_directory)?, command[0], command[1]],
+        "timeout":HOOK_TIMEOUT_SECONDS
+    }))
 }
 
 fn path_text(path: &Path) -> Result<String> {
