@@ -131,7 +131,10 @@ fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pan
         let quiet = hook(&rig, binding, &payload);
         assert!(quiet.status.success(), "{}", stderr(&quiet));
         assert_eq!(stdout_json(&quiet), json!({}));
-        assert!(quiet.stderr.is_empty(), "{}", stderr(&quiet));
+        // What it says of it is one log line, not an error report.
+        let said = stderr(&quiet);
+        assert!(said.contains("cli.session_hook_ended"), "{said}");
+        assert!(!said.contains("\"error\""), "{said}");
     }
 }
 

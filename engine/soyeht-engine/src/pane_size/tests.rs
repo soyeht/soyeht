@@ -6,7 +6,7 @@ use crate::{
     test_panes::{self, insert_terminal_pane},
 };
 use serde_json::json;
-use soyeht_protocol::{ErrorKind, Role};
+use soyeht_protocol::{ErrorKind, Role, event};
 use soyeht_ptyd::wire::{Request, Response};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -18,17 +18,17 @@ struct Rig {
     core: Core,
     pane: String,
     local: String,
+    /// What the computer is told: it hears every event.
+    watcher: crate::outbox::Receiver,
     sizes: Arc<Mutex<Vec<(u16, u16)>>>,
-    _folder: crate::test_paths::Folder,
+    folder: crate::test_paths::Folder,
 }
 
 impl Rig {
-    /// A terminal pane of 120 by 40, the computer, and two paired devices that are not connected.
+    /// A terminal pane of 120 by 40 in a workspace, the computer, and two paired devices that are
+    /// not connected.
     fn new() -> Self {
-        let directory = std::env::temp_dir().join(format!("soyeht-size-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let mut core = Core::open(&directory).unwrap();
-        core.background = crate::offload::Background::inline();
+        let (mut core, directory) = test_panes::core_with_workspace("workspace");
         let sizes = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&sizes);
         core.link_supervisor(Box::new(test_panes::Answering(move |request| {
@@ -38,6 +38,12 @@ impl Rig {
             Ok(Response::Ok)
         })));
         let pane = insert_terminal_pane(&mut core, &directory, "shell", false);
+        let saved = core.panes[&pane].stored.clone();
+        StorePort::mutate(&mut core.store, "test", "pane", "seed-pane", |change| {
+            crate::panes::persist_new_pane(change, &saved, None)?;
+            Ok((json!({}), vec![]))
+        })
+        .unwrap();
         for (device, name) in [(PHONE, "Phone"), (TABLET, "Tablet")] {
             core.store
                 .mutate("test", device, device, |change| {
@@ -53,15 +59,30 @@ impl Rig {
                 })
                 .unwrap();
         }
+        let (sender, watcher) = crate::outbox::channel();
+        let computer = core.connect(true, true, sender).unwrap();
         let mut rig = Self {
             core,
             pane,
-            local: String::new(),
+            local: computer,
+            watcher,
             sizes,
-            _folder: crate::test_paths::Folder::new(directory),
+            folder: crate::test_paths::Folder::new(directory),
         };
-        rig.local = rig.connect(Role::HumanLocal, None);
+        rig.core.clients.get_mut(&rig.local).unwrap().events = true;
+        let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+            "client":"test","clientVersion":"1","protocolVersion":1}});
+        rig.core.dispatch(&rig.local, hello).unwrap();
         rig
+    }
+
+    /// The panes the computer was told changed since the last call.
+    fn updated(&mut self) -> Vec<Value> {
+        test_panes::notifications(&mut self.watcher)
+            .into_iter()
+            .filter(|(name, _)| name == event::PANE_UPDATED)
+            .map(|(_, params)| params["pane"].clone())
+            .collect()
     }
 
     fn connect(&mut self, role: Role, device: Option<&str>) -> String {
@@ -244,7 +265,87 @@ fn a_restart_leaves_no_pane_sized_by_a_device_that_is_not_there() {
     let mut rig = Rig::new();
     let phone = rig.connect(Role::HumanDevice, Some(PHONE));
     rig.claim(&phone, 48, 22).unwrap();
-    settle_after_restart(&mut rig.core);
-    assert_eq!(rig.size(), (120, 40));
+    // The claim is durable: the engine that is stopped leaves it in the store.
+    let Rig { core, folder, .. } = rig;
+    drop(core);
+    let mut reopened = Core::open(&folder).unwrap();
+    let pane = &reopened.panes["shell-pane"].stored.pane;
+    assert!(pane.sized_by.is_none());
+    assert_eq!((pane.cols, pane.rows), (120, 40));
+    // And what a client that connects reads from the store says the same.
+    let snapshot = reopened.store.snapshot().unwrap();
+    let panes = snapshot
+        .sections
+        .iter()
+        .find(|(name, _)| name == "panes")
+        .unwrap();
+    assert!(panes.1[0]["sizedBy"].is_null());
+    drop(reopened);
+}
+
+#[test]
+fn a_closed_pane_keeps_no_claim_and_a_device_that_leaves_changes_nothing_of_it() {
+    let mut rig = Rig::new();
+    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
+    let local = rig.local.clone();
+    rig.claim(&phone, 48, 22).unwrap();
+    rig.call(&local, method::PANE_CLOSE, json!({})).unwrap();
     assert!(rig.pane().sized_by.is_none());
+    let (told, _) = (rig.told(), rig.updated());
+    rig.core.disconnect(&phone).unwrap();
+    // No pane.updated for a pane that is gone, and no size sent for its process.
+    assert!(rig.updated().is_empty());
+    assert_eq!(rig.told(), told);
+    // The same when a workspace closes with the pane held.
+    let mut rig = Rig::new();
+    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
+    rig.claim(&phone, 48, 22).unwrap();
+    let local = rig.local.clone();
+    let closed = json!({"jsonrpc":"2.0","id":1,"method":"workspace.close","params":{
+        "workspaceId":"workspace","idempotencyKey":"close-workspace"}});
+    rig.core.dispatch_inline(&local, closed).unwrap();
+    assert!(rig.pane().sized_by.is_none());
+    let (told, _) = (rig.told(), rig.updated());
+    rig.core.disconnect(&phone).unwrap();
+    assert!(rig.updated().is_empty());
+    assert_eq!(rig.told(), told);
+}
+
+#[test]
+fn focusing_the_pane_from_the_computer_takes_it_back_but_the_holder_focusing_does_not() {
+    let mut rig = Rig::new();
+    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
+    let local = rig.local.clone();
+    rig.claim(&phone, 48, 22).unwrap();
+    rig.call(&phone, method::PANE_FOCUS, json!({})).unwrap();
+    assert_eq!(rig.size(), (48, 22));
+    rig.call(&local, method::PANE_FOCUS, json!({})).unwrap();
+    rig.assert_back();
+}
+
+#[test]
+fn taking_back_works_on_a_pane_a_move_fenced_but_a_new_claim_is_refused() {
+    let mut rig = Rig::new();
+    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
+    let local = rig.local.clone();
+    rig.claim(&phone, 48, 22).unwrap();
+    rig.core
+        .panes
+        .get_mut(&rig.pane)
+        .unwrap()
+        .stored
+        .pane
+        .r#move = Some(soyeht_protocol::PaneMove {
+        move_id: "move-1".into(),
+        state: soyeht_protocol::MoveState::Committed,
+        peer: serde_json::from_value(json!({"engineId":"engine-2","name":"Other"})).unwrap(),
+        at: None,
+    });
+    rig.call(&local, method::PANE_SIZE_RELEASE, json!({}))
+        .unwrap();
+    assert!(rig.pane().sized_by.is_none());
+    assert_eq!(
+        kind(rig.claim(&phone, 48, 22).unwrap_err()),
+        ErrorKind::PaneBusy
+    );
 }

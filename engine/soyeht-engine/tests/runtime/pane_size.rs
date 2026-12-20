@@ -83,11 +83,11 @@ fn a_phone_sizes_a_pane_to_itself_and_the_pane_goes_back_when_it_lets_go_or_is_g
     // Letting go gives it back at once.
     let mut phone = connected_device(&paired);
     claim(&mut phone, &pane, (48, 20), "claim-2");
-    let busy = phone.request(
+    let released = phone.request(
         "pane.size.release",
         json!({"paneId":pane,"idempotencyKey":"release-1"}),
     );
-    assert_eq!(busy["result"]["cols"], 90, "{busy}");
+    assert_eq!(released["result"]["cols"], 90, "{released}");
     assert!(local.pane(&pane)["sizedBy"].is_null());
 
     // The person typing on the computer takes it back too.

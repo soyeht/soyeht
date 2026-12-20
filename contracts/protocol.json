@@ -18195,7 +18195,9 @@
     "renderedViewReadBytes": "The most bytes the engine reads from a harness's record at one time: its newest bytes when the view starts, and each step after it.",
     "renderedViewPollMs": "How often the engine looks for new lines in a record a client is reading, in milliseconds.",
     "renderedViewIdlePollMs": "How often it looks once a record has given nothing new for a few looks, in milliseconds; the first new line takes it back to `renderedViewPollMs`.",
-    "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record."
+    "renderedViewWatchSec": "How long after its last `pane.view.read` the engine keeps looking for new lines in a pane's record.",
+    "paneMaxCells": "The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).",
+    "paneSizedByNameChars": "The most characters of a device's name that `sizedBy` of a pane carries."
   },
   "x-limits": {
     "jsonBytes": 1048576,
@@ -18362,7 +18364,9 @@
     "renderedViewReadBytes": 4194304,
     "renderedViewPollMs": 500,
     "renderedViewIdlePollMs": 2000,
-    "renderedViewWatchSec": 30
+    "renderedViewWatchSec": 30,
+    "paneMaxCells": 1000,
+    "paneSizedByNameChars": 64
   },
   "x-settings": {
     "terminal.defaultCols": {

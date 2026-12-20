@@ -12,12 +12,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    Device, Pane, PaneMode, PaneSizeClaimResult, PaneSizeReleaseResult, PaneSizedBy, method,
+    Device, Pane, PaneMode, PaneSizeClaimResult, PaneSizeReleaseResult, PaneSizedBy, limits, method,
 };
-
-/// The most a clip of a device's name keeps, as `PaneSizedBy.name` allows.
-const NAME_CHARS: usize = 64;
-const MOST_CELLS: u64 = 1000;
 
 /// `pane.resize` of a pane: while a device holds the size, anyone else's size is the one to go
 /// back to, and the pane keeps the holder's. The answer is the size the pane has.
@@ -27,10 +23,7 @@ pub(crate) fn resize(
     pane: &mut Pane,
     params: &Value,
 ) -> Result<Value> {
-    let cols = u32::try_from(errors::param_u64(params, "cols")?)
-        .map_err(|_| errors::invalid("Pane columns exceed the supported range"))?;
-    let rows = u32::try_from(errors::param_u64(params, "rows")?)
-        .map_err(|_| errors::invalid("Pane rows exceed the supported range"))?;
+    let (cols, rows) = (cells(params, "cols")?, cells(params, "rows")?);
     let asker = device_of(core, connection);
     match pane.sized_by.as_mut() {
         Some(held) if asker.as_deref() != Some(held.device_id.as_str()) => {
@@ -58,9 +51,10 @@ fn released(saved: &mut StoredPane) -> bool {
     true
 }
 
+/// The columns or rows `name` of a request: a size a pane can have.
 fn cells(params: &Value, name: &str) -> Result<u32> {
     let value = errors::param_u64(params, name)?;
-    if !(1..=MOST_CELLS).contains(&value) {
+    if !(1..=limits::PANE_MAX_CELLS as u64).contains(&value) {
         return Err(errors::invalid("The size is outside the supported range"));
     }
     u32::try_from(value).map_err(|_| errors::invalid("The size is outside the supported range"))
@@ -94,8 +88,9 @@ pub(crate) fn request(
     if saved.pane.mode != PaneMode::Terminal {
         return Err(errors::invalid("Only a terminal pane has a size to hold"));
     }
-    crate::moves::refuse_busy(&saved.pane)?;
     let result = if method == method::PANE_SIZE_CLAIM {
+        // A pane fenced by a move takes no new claim; taking one back always works.
+        crate::moves::refuse_busy(&saved.pane)?;
         claim(core, connection, params, &mut saved)?
     } else {
         let held = released(&mut saved);
@@ -158,12 +153,16 @@ fn claim(core: &Core, connection: &str, params: &Value, saved: &mut StoredPane) 
 fn device_name(core: &Core, device: &str) -> Result<String> {
     let record: Option<Device> = StorePort::device(&core.store, device).map_err(errors::storage)?;
     let record = record.ok_or_else(|| errors::unauthorized("Unknown or revoked device"))?;
-    Ok(record.name.chars().take(NAME_CHARS).collect())
+    Ok(record
+        .name
+        .chars()
+        .take(limits::PANE_SIZED_BY_NAME_CHARS)
+        .collect())
 }
 
 /// Gives a pane its size back on the engine's own account: the engine, not a client, decided to.
 fn restore(core: &mut Core, id: &str, operation: &str) -> Result<()> {
-    let Some(running) = core.panes.get(id) else {
+    let Some(running) = core.panes.get(id).filter(|running| !running.stored.closed) else {
         return Ok(());
     };
     let mut saved = running.stored.clone();
@@ -235,12 +234,13 @@ fn sized_by(core: &Core, device: Option<&str>) -> Vec<String> {
     core.panes
         .iter()
         .filter(|(_, running)| {
-            running
-                .stored
-                .pane
-                .sized_by
-                .as_ref()
-                .is_some_and(|held| device.is_none_or(|device| held.device_id == device))
+            !running.stored.closed
+                && running
+                    .stored
+                    .pane
+                    .sized_by
+                    .as_ref()
+                    .is_some_and(|held| device.is_none_or(|device| held.device_id == device))
         })
         .map(|(id, _)| id.clone())
         .collect()

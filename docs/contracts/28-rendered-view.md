@@ -184,10 +184,13 @@ the pane (`PaneSizedBy`), carried by the snapshot and by `pane.updated`:
 - one record per pane. A second device that asks while the first holds the size is refused
   (`pane_busy`) until the first lets go or is taken back from. The same device asking again changes
   the size and keeps what the pane goes back to;
-- only a paired device holds a size, and only on a terminal pane.
+- only a paired device holds a size, and only on a terminal pane that no move has fenced; taking
+  the size back always works, and a pane that closes holds no one's size.
 
 `pane.size.claim {paneId, cols, rows, idempotencyKey}` sizes the pane to the phone (columns and rows
-from 1 to 1000) and answers the size and the record. `pane.size.release {paneId, idempotencyKey}`
+from 1 to 1000) and answers the size and the record. An answer replayed for a repeated request may carry a `sizedBy`
+that has since ended: a client trusts the pane it has from `pane.updated` and the snapshot, not the
+answer it was given before. `pane.size.release {paneId, idempotencyKey}`
 gives the size back and answers it; it is also what **take back** on the computer calls, so any
 human client may release, and releasing a pane nobody holds changes nothing.
 

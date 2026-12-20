@@ -503,3 +503,28 @@ pub(crate) fn connect_as(core: &mut Core, role: Role, device: Option<&str>) -> S
     });
     connection
 }
+
+/// The notifications (the method and the params of each) a connection was sent, until it has been
+/// quiet for a moment.
+pub(crate) fn notifications(receiver: &mut outbox::Receiver) -> Vec<(String, serde_json::Value)> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let mut found = Vec::new();
+    loop {
+        let next = runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_millis(20), receiver.next()).await
+        });
+        let Ok(Ok(Some(packet))) = next else {
+            return found;
+        };
+        if let soyeht_protocol::frame::Frame::Json(bytes) = packet.frame {
+            let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            found.push((
+                message["method"].as_str().unwrap_or("").to_owned(),
+                message["params"].clone(),
+            ));
+        }
+    }
+}

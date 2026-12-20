@@ -418,6 +418,8 @@ impl Core {
         events: &mut Vec<(String, Value)>,
     ) -> Result<Option<soyeht_protocol::Workspace>> {
         saved.closed = true;
+        // A closed pane holds no one's size.
+        saved.pane.sized_by = None;
         let workspace =
             self.workspace_after_closing_pane(&saved.pane.workspace_id, &saved.pane.pane_id)?;
         events.push(model::pane_closed(
