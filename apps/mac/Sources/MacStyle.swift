@@ -327,8 +327,10 @@ struct MacSheetSurface<SheetContent: View>: View {
   @ViewBuilder let content: (MacSheetLayoutPlan) -> SheetContent
 
   var body: some View {
+    // The first frame, before the window's size has been read, is already cut to the window the
+    // sheet hangs from: a sheet that starts taller than its parent makes AppKit move the parent.
     let plan = MacSheetLayoutPolicy().plan(
-      for: kind, available: windowAvailableSize ?? availableSize)
+      for: kind, available: windowAvailableSize ?? availableSize ?? Self.parentWindowSize)
     content(plan).frame(
       width: CGFloat(plan.width),
       height: plan.height.map { CGFloat($0) }
@@ -340,6 +342,15 @@ struct MacSheetSurface<SheetContent: View>: View {
       }
       .frame(width: 0, height: 0)
     }
+  }
+}
+
+extension MacSheetSurface {
+  /// What the window a sheet hangs from offers it, read when the sheet is made.
+  fileprivate static var parentWindowSize: PaneLayoutSize? {
+    guard let window = NSApp.mainWindow ?? NSApp.keyWindow else { return nil }
+    let size = window.contentLayoutRect.size
+    return PaneLayoutSize(width: size.width, height: size.height)
   }
 }
 
