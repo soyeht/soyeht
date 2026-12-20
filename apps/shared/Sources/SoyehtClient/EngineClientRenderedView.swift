@@ -50,12 +50,22 @@ extension EngineClient {
         // The view says it could not be read; nothing nobody asked for becomes an alert, and the
         // beat asks again.
         if !absorbMissingPane(paneId, error) {
-          renderedViews.noteFailure(of: paneId)
+          if Self.isRefused(error) {
+            renderedViews.noteRefused(paneId)
+          } else {
+            renderedViews.noteFailure(of: paneId)
+          }
           ClientDiagnostics.reportOnce(
             "rendered_view_read_failed", key: paneId, error: error)
         }
       }
     }
+  }
+
+  /// The engine answers a pane that is not a terminal pane, or not a pane, with `invalid_params`.
+  private static func isRefused(_ error: Error) -> Bool {
+    guard case ClientFailure.remote(let kind, _, _) = error else { return false }
+    return kind == ErrorKind.invalid_params.rawValue
   }
 
   /// Reads pages until the view holds what the engine did.
@@ -64,9 +74,9 @@ extension EngineClient {
     while let params = renderedViews.nextRead(of: paneId) {
       let page = try await request(.paneViewRead, .encoded(params)).decoded(PaneViewPage.self)
       guard page.paneId == paneId else { throw ClientFailure.invalidFrame }
-      switch try renderedViews.apply(page) {
+      switch try renderedViews.apply(page, answering: params) {
       case .more: continue
-      case .restart:
+      case .restart, .stale:
         restarts += 1
         if restarts > Self.renderedViewRestarts { return }
       case .done, .dropped: return

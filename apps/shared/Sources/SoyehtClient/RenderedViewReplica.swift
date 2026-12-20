@@ -82,6 +82,10 @@ enum RenderedViewStep: Equatable {
   case restart
   /// Nobody reads this pane's view any more: the page was dropped.
   case dropped
+  /// The page answered a read sent with a cursor the view no longer has (the view was shown again,
+  /// or the pane was forgotten, while the read was in flight): the page was dropped, and the next
+  /// read goes from the cursor the view has now.
+  case stale
 }
 
 /// The rendered views of the terminal panes a client shows, and the rules that keep each one in
@@ -172,12 +176,17 @@ public final class RenderedViewReplica: ClientReplica {
       limit: UInt32(ProtocolLimits.renderedViewPageItems))
   }
 
-  /// Takes the engine's page. A page that does not follow the cursor it was read with starts the
-  /// view over instead of being merged into it.
-  func apply(_ page: PaneViewPage) throws -> RenderedViewStep {
+  /// Takes the engine's page, the answer to `read`. A page of a read sent with a cursor that is
+  /// not the view's now is dropped, and a page that does not follow the cursor it was read with
+  /// starts the view over instead of being merged into it.
+  func apply(_ page: PaneViewPage, answering read: PaneViewReadParams) throws -> RenderedViewStep {
     guard var view = views[page.paneId], isShown(page.paneId) else { return .dropped }
+    guard read.afterSeq == view.cursor.map({ String($0.afterSeq) }),
+      read.epoch == view.cursor?.epoch
+    else { return .stale }
     let incoming = try Self.versions(of: page)
     guard let lastSeq = UInt64(page.lastSeq) else { throw ClientFailure.invalidFrame }
+    let previous = page.reset ? nil : view.cursor?.afterSeq
     let foreign = view.cursor.map { $0.epoch != page.epoch } ?? false
     if foreign && !page.reset {
       // Items above an `afterSeq` of another view are not the rest of this one.
@@ -197,8 +206,11 @@ public final class RenderedViewReplica: ClientReplica {
     // not: `lastSeq` would skip what the page left out.
     var step = RenderedViewStep.done
     if page.hasMore, let last = incoming.last {
-      view.cursor = .init(afterSeq: last.seq, epoch: page.epoch)
-      step = .more
+      // A page that goes no further than the cursor it was read after would be read again for ever.
+      if previous.map({ last.seq > $0 }) ?? true {
+        view.cursor = .init(afterSeq: last.seq, epoch: page.epoch)
+        step = .more
+      }
     } else {
       view.cursor = .init(afterSeq: lastSeq, epoch: page.epoch)
     }
@@ -216,6 +228,13 @@ public final class RenderedViewReplica: ClientReplica {
       views[event.paneId] = view
     }
     return changed
+  }
+
+  /// The engine refused to read `paneId`'s view (it has none: not a terminal pane, or not a pane).
+  /// Asking again would be refused again: the beat ends, and a change or a connection reads again.
+  func noteRefused(_ paneId: String) {
+    noteFailure(of: paneId)
+    beats.removeValue(forKey: paneId)?.cancel()
   }
 
   /// The read of `paneId` failed: what was held stays, marked.

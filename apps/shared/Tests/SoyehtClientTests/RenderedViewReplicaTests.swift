@@ -138,6 +138,30 @@ private typealias Fixture = RenderedViewFixture
   #expect(replica.view(of: "p").items.isEmpty)
 }
 
+@MainActor @Test func aPageThatGoesNoFurtherThanItsCursorDoesNotKeepTheReaderLooping() throws {
+  let (replica, _) = shown()
+  _ = try replica.apply(Fixture.page(items: [Fixture.item("a", seq: 4)]))
+  let backwards = Fixture.page(items: [Fixture.item("b", seq: 3)], lastSeq: 9, hasMore: true)
+  #expect(try replica.apply(backwards) == .done)
+  #expect(try #require(replica.nextRead(of: "p")).afterSeq == "4", "the cursor did not move back")
+}
+
+@MainActor @Test func aPageOfAReadSentWithAnotherCursorIsDroppedAndTheViewKeepsItsOwn() throws {
+  let (replica, owner) = shown()
+  _ = try replica.apply(Fixture.page(items: [Fixture.item("a", seq: 3)]))
+  let sent = try #require(replica.nextRead(of: "p"))
+  #expect(sent.afterSeq == "3")
+
+  // The view is shown again while that read is in flight: an empty view with no cursor.
+  #expect(replica.detach(owner, paneId: "p"))
+  #expect(replica.attach(owner, paneId: "p"))
+  let tail = Fixture.page(items: [Fixture.item("d", seq: 4)])
+  #expect(try replica.apply(tail, answering: sent) == .stale)
+  let view = replica.view(of: "p")
+  #expect(view.items.isEmpty && view.status == .loading, "a tail is not the view")
+  #expect(try #require(replica.nextRead(of: "p")).afterSeq == nil)
+}
+
 // MARK: The bound
 
 @MainActor @Test func theViewHoldsNoMoreItemsThanTheEngineWindowAndLetsTheOldestGo() throws {

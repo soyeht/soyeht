@@ -51,3 +51,10 @@ enum RenderedViewFixture {
 
 /// Stands for a view that shows a pane.
 @MainActor final class RenderedViewOwner {}
+
+extension RenderedViewReplica {
+  /// The page answers the read the view would send now.
+  func apply(_ page: PaneViewPage) throws -> RenderedViewStep {
+    try apply(page, answering: nextRead(of: page.paneId) ?? PaneViewReadParams(paneId: page.paneId))
+  }
+}

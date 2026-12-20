@@ -44,10 +44,11 @@ private typealias Fixture = RenderedViewFixture
 
 /// A client whose view of `p` is shown, after the engine was asked `reads` times and the reads
 /// that followed have settled.
-@MainActor private func showing(_ engine: ViewEngine, reads: Int) async -> (
-  EngineClient, RenderedViewOwner
-) {
+@MainActor private func showing(
+  _ engine: ViewEngine, reads: Int, beat: Duration = .seconds(3600)
+) async -> (EngineClient, RenderedViewOwner) {
   let shown = client(engine)
+  shown.renderedViews.beatInterval = beat
   let owner = RenderedViewOwner()
   shown.showRenderedView("p", owner: owner)
   await until { engine.asked.count == reads }
@@ -215,14 +216,66 @@ private typealias Fixture = RenderedViewFixture
   client.hideRenderedView("p", owner: owner)
 }
 
-@MainActor @Test func aPaneTheEngineDoesNotHoldLeavesWithItsViewAndRaisesNothing() async {
+@MainActor @Test func aPaneTheEngineRefusesIsAskedNoMoreByTheBeatAndRaisesNothing() async {
   let engine = ViewEngine()
-  engine.answer { _ in throw ClientFailure.remote(ErrorKind.not_found.rawValue, "No such pane") }
-  let client = client(engine)
+  // What the engine answers for a pane that is not a terminal pane, or not a pane.
+  engine.answer { _ in
+    throw ClientFailure.remote(ErrorKind.invalid_params.rawValue, "Unknown pane")
+  }
+  let (client, owner) = await showing(engine, reads: 1, beat: .milliseconds(15))
+  #expect(client.renderedViews.view(of: "p").status == .unavailable)
+  #expect(client.problem == nil)
+  #expect(engine.asked.count == 1, "the beat does not ask a view that has none again")
+  client.hideRenderedView("p", owner: owner)
+}
+
+/// Holds the answer of a read until the test lets it go.
+@MainActor private final class Gate {
+  var isOpen = false
+  func wait() async { while !isOpen { try? await Task.sleep(for: .milliseconds(5)) } }
+}
+
+/// The view holds items 1 to 3, a read after them is in flight, `leave` ends the view while it is,
+/// and the view is shown again before the read's answer comes: the answer is a tail that is not the
+/// new view, and the view is read from the start.
+@MainActor private func expectNoTailMergedAfter(
+  _ leave: @MainActor (EngineClient, RenderedViewOwner) -> Void
+) async {
+  let engine = ViewEngine()
+  let gate = Gate()
+  let upTo = { (last: UInt64) in (1...last).map { Fixture.item("i\($0)", seq: $0) } }
+  engine.answer(Fixture.page(items: upTo(3), lastSeq: 3))
+  engine.answer { _ in
+    await gate.wait()
+    return Fixture.page(items: [Fixture.item("i4", seq: 4)], lastSeq: 4)
+  }
+  // The read the dropped tail makes, then the one that waited for the first.
+  engine.answer(Fixture.page(items: upTo(4), lastSeq: 4))
+  engine.answer(Fixture.page(items: [], lastSeq: 4))
+  let (client, first) = await showing(engine, reads: 1)
+
+  try? client.receive(message: Fixture.changed(lastSeq: 4))
+  await until { engine.asked.count == 2 }
+  #expect(engine.asked[1].afterSeq == "3")
+  leave(client, first)
   client.showRenderedView("p", owner: RenderedViewOwner())
-  await until { client.pane("p") == nil }
-  #expect(client.pane("p") == nil && client.problem == nil)
-  #expect(client.renderedViews.shownPaneIds.isEmpty)
+  gate.isOpen = true
+  await until { engine.asked.count == 4 }
+  await quiet()
+
+  #expect(engine.asked[2].afterSeq == nil, "the view read from the start: a tail is not the view")
+  #expect(engine.asked[3].afterSeq == "4")
+  #expect(Fixture.ids(client.renderedViews.view(of: "p")) == ["i1", "i2", "i3", "i4"])
+}
+
+@MainActor @Test func aPageOfAReadSentBeforeTheViewWasShownAgainIsNotMergedIntoTheNewView() async {
+  await expectNoTailMergedAfter { client, owner in client.hideRenderedView("p", owner: owner) }
+}
+
+@MainActor @Test func aPageOfAReadSentBeforeThePaneWasForgottenIsNotMergedIntoTheViewShownAfter()
+  async
+{
+  await expectNoTailMergedAfter { client, _ in client.removePane("p") }
 }
 
 @MainActor @Test func aClosedPaneForgetsItsView() async {
