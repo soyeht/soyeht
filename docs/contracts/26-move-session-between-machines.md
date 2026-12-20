@@ -180,7 +180,8 @@ At `move.materialize`, the target:
    never trusts the manifest's, and the bundle is verified against the target's repository, which
    requires every commit it builds on to be there already (step 2). A bundle that builds on nothing
    (a full history) is not accepted for a repository the target already has; a repository the
-   engine does not have open is `repository_not_found` (cloning is a later slice, section 13).
+   engine does not have open is `repository_not_found`, unless the person chose "Clone it there": a
+   `move.receive` with `clone: true` and no `workspaceId` (section 5.6).
 2. Makes sure it has the commits the bundle builds on, from the bundle or, for commits the bundle
    left out, from its own `origin` with its own credentials. The head must be reachable from a
    commit the target's repository already held or fetched itself. If it cannot be, the move is
@@ -265,6 +266,44 @@ The old copy is yours to remove."
    row in the store. The reference is a note for the person's sheets (section 5.3), not a rule that
    resets anything. A move with nothing uncommitted has no commit of the work and writes no note.
 
+### 5.6 Cloning on the target
+
+A target that has no workspace of the repository can be asked to clone it. `move.target.check` says
+`cloneable` when the manifest's origin is the address of a remote repository (`https://`, `ssh://`,
+`git://` or the `user@host:path` form) and never a path on the target, a `file:` address or a
+transport that runs a program. The client then offers "Clone it there" in place of "Open it there
+first", and sends `move.receive` with `clone: true` and no `workspaceId`; a `clone` with a
+`workspaceId`, or neither, is `invalid_params`.
+
+Nothing is cloned by `move.receive`. `move.materialize` does it, first, and only when the person
+trusts the worktree (`trustWorktree`, section 7.1): the folder is the person's to trust, and the
+project would be trusted with it. The target clones with **its own credentials and its own
+configuration** through `soyeht_process::run` (a deadline, a bounded output, never under the Core
+lock): `git clone` with no hooks from a template, no tags, no submodules, and only the protocols of
+an address of a remote repository, and never a question to a person: no terminal prompt, no
+credential manager window (`GCM_INTERACTIVE=never`), no ssh passphrase or host question (ssh runs in
+batch mode), so a clone that needs one fails. Setting `GIT_SSH_COMMAND` replaces the person's
+`core.sshCommand` for this command; ssh keeps its own configuration and agent. The progress phase is
+`cloning`. The clone is made in a folder of the move's own beside the projects
+(`projects/.soyeht-clone-<moveId>`), which is **recorded on the move's row** before git starts, and
+it runs on a thread of its own, not one of the shared workers, because it may take as long as its
+deadline. The folder takes the project's name (named from the repository's name by the rules of
+`project.folder.create`: a number added when taken, the Windows device names, the length cap of
+`projectFolderNameChars`) only when the clone is whole, by one rename in the same change that makes
+the project, so a name is never free while a git that outlived an engine may still write under it.
+A move that ends while its row names a folder no workspace owns (the move is `cancelled`, or the
+engine stopped in the middle of the clone and its next start cancelled it as interrupted) removes
+that folder, off the lock, so no stop leaves a half project behind. The new project is a workspace
+of the target, trusted as the person decided, and the arrival goes on exactly as in section 5.2.
+
+`move.cancel` does not end a move that is cloning (it answers that the move is working): the clone
+ends by its own deadline, and a person who does not want it waits for that or stops the engine. The
+room check of `move.target.check` covers the bytes of the move and not the size of the clone.
+
+A clone that fails (no access, no network, the deadline, a folder that cannot be made) ends the move
+as `cancelled` with the reason `clone_failed` ("{machine} couldn't clone the project. Check that it
+can reach the origin with its own access, then move."), and leaves no folder behind.
+
 ## 6. The conversation
 
 ### 6.1 The two ways to continue
@@ -315,6 +354,49 @@ is decided by the target's own adapter, not by the manifest.
 If the harness refuses at step 6, the engine does what contract 04 section 6 already does for a
 lost native session: it opens a new session with the package and says so in the pane
 ("native session lost; continuing with the latest messages"). The result says `package` and why.
+For a session that a move placed, "refuses" is any failure of `session/load` except one that asks
+the person to sign in (which is not about the session), a load that has not answered within
+`harnessSwitchTimeoutSec`, and a harness that ends while it loads: the pane does not retry a session it was told is there, and the package
+is queued ahead of the prompt that says to continue, so the new session meets both in that order.
+When the load succeeds, the agent is told first that the conversation was moved and that its folder
+and branch are now the ones of the arrival.
+
+The version of the target's harness is the one reported by the last pane that started the same
+program here (the launch and the digest of its file, as `harness.list` tells builds apart). Until a
+pane of the harness has started on this machine the version is not known, and the move is `package`
+with `native_version`. The placing of two starts of one move never runs at once, and files placed
+for an agent that was not started (the start failed or ran out of time) are removed.
+
+**The adapter's declaration** (`Layout` in the engine) is the folder that holds one folder for each
+session of the harness, the files of a session folder by name (each `required` or not, and whether it
+`grants`: can hold permission grants), what to fix in a file for the folder the session runs in now,
+and the rule that says whether the target's version reads what the source's wrote. The only rule
+today is that the two versions are the same text: no knowledge of how a harness numbers its releases
+is needed, and a version that is not known on both sides is never accepted. The first harness is
+Cursor (`registry.cursor`): `~/.cursor/acp-sessions/<session id>/` with `meta.json` (whose `cwd` is
+rewritten), `store.db` and `store.db-wal`; its permission grants live in `cli-config.json`, outside
+the session's folder, so no listed file holds them. Each further harness is one more declaration.
+
+**The artifact** is the line `SOYEHT-NATIVE 1`, a line of JSON naming the adapter, the session id and
+each file with its size, and the bytes of the files one after the other. The source packs only the
+declared names of the session's own folder, opened without following a link, refusing a file with
+another name or hard link, and leaves the artifact out (the move is `package`, `move.check` says
+`nativeLikely` false) when a required file is missing or the files exceed `moveNativeBytes`. The
+target reads the header against its own declaration: an adapter, session id, name, count, size or
+duplicate that is not the declaration's refuses the artifact whole. It writes the files in a folder
+of the move's own beside the sessions (`.soyeht-move-<moveId>`, owner-only), fixes what depends on
+the folder, and renames the folder into place as the last step, so a session is there whole or not at
+all. A session of that id that the target has is never replaced, and a harness with no folder of
+sessions here is not given one. All of it runs off the Core lock.
+
+**What the result says.** `move.start` places the files and then starts the agent with the placed
+session's id, so the harness loads it as it does after any restart. The `started` event says
+`native` when it was placed, and `package` with `reason` otherwise: `native_unsupported` (no
+declaration for the harness here, or no native artifact), `native_version` (the version does not
+read it), or `native_refused` (the artifact or the placing was refused). A harness that then cannot
+load the session opens a new one, which the pane says; the move's row then carries the reason
+`native_lost` and its continuation reads `package`, so no one is told the conversation has its own
+memory when it has not.
 
 ### 6.3 Model, effort and permission mode
 
@@ -363,7 +445,7 @@ and `{harness}` are filled by the client from the saved machine's name and the h
 |---|---|---|---|---|
 | The target is reachable. Both machines are paired or reachable over `ssh` (contract 22), and the carrier holds a live connection to each | the client's own state of each saved machine | none: the machine is listed but cannot be chosen | "{machine} can't be reached right now. Soyeht keeps trying." (`machineUnreachable`) | the machine's own state words of contract 22 |
 | The target's engine offers this contract | `welcome`, the `capabilities` of the engine (`session-move`) | `engine_too_old` | "{machine} runs a version of Soyeht that can't receive a session. Update it there." | none |
-| The same repository is there | `move.target.check`: the open workspaces of the target whose folder has this `repoKey`, and apart those over another origin | `repository_not_found` | "{machine} doesn't have this project open. Open it there first, then move." When a workspace there has another origin: "{machine} has a project with a different origin: {origin}. If it is the same project, choose it." | list the target's workspaces; for a different origin, "This is the same project" (`confirmSameRepository`; git still proves it, section 5.2); "Open on {machine}" |
+| The same repository is there | `move.target.check`: the open workspaces of the target whose folder has this `repoKey`, and apart those over another origin | `repository_not_found` | "{machine} doesn't have this project open. Open it there first, then move." When a workspace there has another origin: "{machine} has a project with a different origin: {origin}. If it is the same project, choose it." | list the target's workspaces; for a different origin, "This is the same project" (`confirmSameRepository`; git still proves it, section 5.2); "Open on {machine}"; when `cloneable`, "Clone it there" (section 5.6) |
 | The source has an `origin` remote to compare | `move.check` | `no_origin` | "This project has no origin remote, so Soyeht can't tell whether {machine} has the same one." | none |
 | The commits the branch builds on can be had there | `move.materialize` (the target tries its own origin) | `base_missing` | "{machine} can't get the commits this branch is built on. Push the branch from this computer, then move." | "Try again" |
 | The harness is installed there | `move.target.check`, from the target's `harness.list` (`setupState`) | `harness_not_installed` | "{harness} isn't installed on {machine}. Set it up there, then move." | "Open {machine}" |
@@ -380,8 +462,9 @@ agent will be run in them. This is the one place where an answer is carried to a
 (contract 18, section 1 points here), and it is **a parameter, not a side effect**:
 `move.materialize` takes `trustWorktree`, which the sheet sets only after it said "This copy will be
 trusted on {machine}, like the folder it comes from". The engine records the answer for the
-worktree as the person's decision, with `project.trust_changed` as for `project.trust.set`, only
-when `trustWorktree` is true, the repository folder is `trusted`, and the role of the request may
+worktree as the person's decision, with `project.trust_changed` as for `project.trust.set` (it names
+the workspaces that are open on the worktree's folder, which the arrival's own, on the repository,
+is not, and no event is sent when none is), only when `trustWorktree` is true, the repository folder is `trusted`, and the role of the request may
 decide trust (`human_device`, or `human_local` where the system can tell the person from another
 program, contract 18, section 2). Otherwise it ignores the parameter. On a Mac reached by `ssh` the
 carrier is not that role: the worktree is left `undecided` like any new folder, the arrival says
@@ -482,7 +565,7 @@ Target: `receiving` → `received` → `arrived` → `started`, or `cancelled`.
 | `received` | the artifacts are held | `move.materialize` → `arrived`; `cancelled` after `moveIdleHours` with no request |
 | `arrived` | the worktree, the carried state and the pane exist; the agent is not running. It is listed as "arriving" to other clients, not as a live pane | `move.start` → `started`; `move.cancel` → `cancelled`; `moveStageDays` with no start → `cancelled` |
 | `started` | the agent is running here. Final: no `move.cancel` | final |
-| `cancelled` | the staging, the worktree and the pane the move made are removed (a worktree with changes in it is kept and the person is told, section 9.2, `move.worktree.clean`). The references `refs/soyeht/move/<moveId>/` stay for `moveKeepDays`. Reason `expired` when the engine did it | final |
+| `cancelled` | the staging, the worktree and the pane the move made are removed (a worktree with changes in it is kept and the person is told, section 9.2, `move.worktree.clean`; the branch it made stays). The references `refs/soyeht/move/<moveId>/` stay for `moveKeepDays`. Reason `expired` when the engine did it | final |
 
 A failure of any step before `committed` is, for the source, `released` with the reason, and for
 the target `cancelled`. The carrier asks each engine for the other's end of it.
@@ -599,7 +682,7 @@ carrier may be wrong or lying, and nothing is decided by it. The name is cleaned
 | `move.target.check` | target | `repoKey`, `origin`, `harness`, `estimatedBytes` | `{ready, refusals, workspaces, otherOrigins, moveBack?}`: each candidate workspace with its display folder, its trust, and the harness's state there; and those over another origin, with the origin. With `branch` (and `head`, and `moveId` for the name of a move branch) in the request, each workspace over the project also has `arrivesOn`: the branch the session would arrive on, which is a move branch when the branch is checked out there (an estimate while the target does not have `head`; the `branch` of `arrived` holds). With `branch` and `sourceEngineId`, `moveBack` is true when this engine sent a session of this repository and branch to that engine before, so the sheet can say "on a move back" |
 | `move.prepare` | source | `paneId`, `moveId`, `peer`, `stopTurn?`, `idempotencyKey` | `{moveId, state: "preparing"}`. Ends with `move.updated` (`prepared`, with the **manifest**) |
 | `move.part.get` | source | `moveId`, `artifact`, `index` | `{index, bytes, sha256, data}`; `data` is a response attachment of one part |
-| `move.receive` | target | `moveId`, `manifest`, `peer`, `workspaceId`, `confirmSameRepository?`, `idempotencyKey` | `{state: "receiving", missing}`: the parts it lacks |
+| `move.receive` | target | `moveId`, `manifest`, `peer`, `workspaceId` or `clone: true`, `confirmSameRepository?`, `idempotencyKey` | `{state: "receiving", missing}`: the parts it lacks |
 | `move.part.put` | target | `moveId`, `artifact`, `index`, `sha256`, `data`, `idempotencyKey` | `{received, missing}` |
 | `move.materialize` | target | `moveId`, `trustWorktree?`, `idempotencyKey` | `{state: "materializing"}`. Ends with `move.updated` (`arrived`, with `paneId`, `workspaceId`, the branch it is on and `warnings`) |
 | `move.commit` | source | `moveId`, `idempotencyKey` | `{state: "committing"}`. The folder is read again off the Core lock; ends with `move.updated` (`committed`, with `commitSeq`) or, when the folder changed, `prepared` with `changed_since_prepare` |
@@ -653,12 +736,51 @@ session of it has opened on that machine) is `harness_needs_login`, or `harness_
 size or hash is not the one way of writing it, or whose `subfolder` is not a path under the project, is
 refused before anything is held (`invalid_params`, or `unsafe_path` for a path).
 
+`move.materialize` answers `materializing` at once and the work (the bundle read, the paths checked,
+the branch made, the worktree through `WorktreePort`, the work written into it) runs off the Core
+lock; the event `arrived` carries the `paneId`, the `workspaceId`, the `branch` and the `warnings`,
+or the move is `cancelled` with the reason the refusal gave (`unsafe_path`, `base_missing`,
+`too_large`, or `failed`), and what the work made is taken away: the worktree, unless it holds
+changes (it is then kept and the person is told), and the pane; the branch stays, as
+`WorktreePort::clean` leaves every branch. Each step records what it made on the move's row when
+it made it (the repository's folder, the branch the arrival is on, the worktree), and every removal
+reads the row and nothing else: the cancel of the person, the failure of a step, the failure to
+store the arrival and the recovery of a target that stopped all remove the same things whatever
+became of the pane or the workspace. A step that cannot record what it made ends the move the same
+way. One window is left: an engine that stops between the program making the worktree and the
+record of it leaves a worktree the row does not name, and the removal then finds it by the branch
+the first step recorded (it never removes the project's own folder). Closing the arrival's workspace or pane is the
+person's and is not refused, and the move can still be cancelled afterwards. A target that stopped
+while it was materializing cancels the move with the reason `interrupted`. The arrival is a pane that
+nothing runs in: its `Pane.move` is `arrived`, its prompts, input, configuration and agent messages
+are refused with "This session is arriving from {machine}", its conversation is the imported
+transcript followed by a note that it moved here, and the prompts that were queued on the source are
+queued paused. Warnings are `branch_in_use` (the arrival is on a move branch) and `worktree_untrusted`
+(`trustWorktree` was not given, or the caller may not decide it). A pane never arrives in
+`full_access`, nor in a mode its harness announces no kind for. `move.start` is asked after the
+source committed, with its `commitSeq`; it answers `starting`, and the event `started` says the
+`continuation`: `native` when the source sent the harness's session files and this machine placed
+them (section 6.2), `package` otherwise, with the `reason` of section 6.2. A move that continued
+native and whose harness could not load the session becomes `package` with the reason
+`native_lost` (a `move.updated` of the final row). The handover prompt is `prompts/move-session.en.md`, queued ahead of everything else, and
+the prompt "Continue where you stopped" follows it when the person's turn was interrupted
+(`continue`). Cancelling an arrival closes its pane and removes its worktree through
+`WorktreePort::clean`, which refuses one with changes: the worktree stays and the move's reason is
+`worktree_kept`; `move.worktree.clean` removes it later, by name. The worktree is the one the move
+recorded, or, when the engine stopped before it recorded it, the one the move's own branch is
+checked out in, found by listing only (a worktree is never made to be removed) and removed only when
+it is not the project's own folder (compared as the system names both). A listing that fails, or a
+branch with no worktree, or one checked out in the project's own folder (which `move.worktree.clean` answers as refused), removes nothing and is never `worktree_kept`: that reason always means a
+worktree that stayed. Not in this slice, and not told
+by `arrived.warnings`: `model_not_offered`, `effort_not_offered`, `mode_not_carried` (the pane
+starts in the harness's own model and effort) and `lfs_pointers`.
+
 ### 9.3 Events
 
 | Event | Durable | Carries |
 |---|---|---|
 | `move.updated` | yes | `moveId`, `side` (`source` or `target`), `state`, `paneId` (this engine's), `reason?`, `manifest?` (on `prepared`), `warnings?`, `continuation?` (`native` or `package`), and `peer`: the one the engine stored from the carrier (a claim), so the record and the arrival can say it |
-| `move.progress` | no | `moveId`, `phase` (`stopping`, `packing`, `sending`, `unpacking`, `starting`), `done` and `total` in bytes. Sent by the engine that does the work, at most every `x-clientPolicy.move.progressMs`. The carrier's own `sending` count is what it draws; the engine's is for the other clients watching |
+| `move.progress` | no | `moveId`, `phase` (`stopping`, `packing`, `sending`, `cloning`, `unpacking`, `starting`), `done` and `total` in bytes. Sent by the engine that does the work, at most every `x-clientPolicy.move.progressMs`. The carrier's own `sending` count is what it draws; the engine's is for the other clients watching |
 
 The pane carries the move into the snapshot: `Pane.move` is `{moveId, state, peer, at?}` while a move is
 open or finished on this pane (`at` is when it committed, on the source, or arrived, on the target, by that engine's clock, so a client that reconnects can still say "Moved to {machine} at {time}"), which is how the record, a fenced pane and an arrival are drawn by a
@@ -718,7 +840,7 @@ The schema names what sections 7 and 9 describe, and where it had to choose it c
   `MoveSide`, `MoveRefusal`, `MoveWarningKind`, `MoveArtifactKind`, `MovePhase` and
   `MoveContinuation` are the other enums; every one but `MoveSide` is open, so a client keeps a
   value a later engine adds and shows `moveRefusalOther` for a reason it does not know.
-- **`MoveRefusal`** holds the reasons of sections 7.1 and 7.2 and `lease_running` (section 8.3).
+- **`MoveRefusal`** holds the reasons of sections 7.1 and 7.2, `clone_failed` (section 5.6) and `lease_running` (section 8.3).
   `ErrorData` gains `moveReason` (a `MoveRefusal`; the name says which refusal it is, so a later kind of error can have its own) and `side`, which `move_refused` fills. A refusal
   that `move.check` or `move.target.check` found is a `MoveFinding`: the reason, and the `subject`,
   `size` and `limit` that fill `{operation}`, `{folder}`, `{name}`, `{size}` and `{limit}` in its
@@ -897,7 +1019,7 @@ disposable pair of services:
 ## 12. Outside this version, and open decisions
 
 Moving a pane that owns a task or has helpers; moving a whole workspace in one gesture; a terminal
-pane; moving several panes at once; cloning the repository on the target (section 13); a move
+pane; moving several panes at once; cloning more than the one repository of the move; a move
 without the carrier, engine to engine, or through a relay; resuming the harness's native session for
 every harness (the first adapters are in section 13, the rest are slices of their own); moving more
 than `moveBytes`; carrying credentials, logins or the permission mode `full_access`; keeping the old

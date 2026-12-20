@@ -8860,9 +8860,10 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
     case `already_moving`
     case `already_moved`
     case `lease_running`
+    case `clone_failed`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`no_commits`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`]
+    public static let allCases: [MoveRefusal] = [.`engine_too_old`, .`repository_not_found`, .`no_origin`, .`base_missing`, .`harness_not_installed`, .`harness_needs_login`, .`folder_not_trusted`, .`no_space`, .`unsafe_path`, .`too_many_moves`, .`not_an_agent_pane`, .`no_repository`, .`detached_head`, .`no_commits`, .`git_busy`, .`conflicts`, .`nested_repository`, .`submodule_unpushed`, .`lfs_unpushed`, .`too_large`, .`turn_running`, .`owns_task`, .`has_helpers`, .`changed_since_prepare`, .`already_moving`, .`already_moved`, .`lease_running`, .`clone_failed`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
@@ -8893,6 +8894,7 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case "already_moving": self = .`already_moving`
         case "already_moved": self = .`already_moved`
         case "lease_running": self = .`lease_running`
+        case "clone_failed": self = .`clone_failed`
         default: self = .unknown(rawValue)
         }
     }
@@ -8925,6 +8927,7 @@ public enum MoveRefusal: RawRepresentable, Codable, Hashable, Sendable, CaseIter
         case .`already_moving`: "already_moving"
         case .`already_moved`: "already_moved"
         case .`lease_running`: "lease_running"
+        case .`clone_failed`: "clone_failed"
         case .unknown(let value): value
         }
     }
@@ -9022,17 +9025,19 @@ public enum MovePhase: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
     case `stopping`
     case `packing`
     case `sending`
+    case `cloning`
     case `unpacking`
     case `starting`
     /// A value a later engine sends: shown as it comes, never an error.
     case unknown(String)
-    public static let allCases: [MovePhase] = [.`stopping`, .`packing`, .`sending`, .`unpacking`, .`starting`]
+    public static let allCases: [MovePhase] = [.`stopping`, .`packing`, .`sending`, .`cloning`, .`unpacking`, .`starting`]
     /// Never fails: a value this build does not know is `unknown`.
     public init?(rawValue: String) {
         switch rawValue {
         case "stopping": self = .`stopping`
         case "packing": self = .`packing`
         case "sending": self = .`sending`
+        case "cloning": self = .`cloning`
         case "unpacking": self = .`unpacking`
         case "starting": self = .`starting`
         default: self = .unknown(rawValue)
@@ -9043,6 +9048,7 @@ public enum MovePhase: RawRepresentable, Codable, Hashable, Sendable, CaseIterab
         case .`stopping`: "stopping"
         case .`packing`: "packing"
         case .`sending`: "sending"
+        case .`cloning`: "cloning"
         case .`unpacking`: "unpacking"
         case .`starting`: "starting"
         case .unknown(let value): value
@@ -9366,12 +9372,14 @@ public struct MoveTargetCheckResult: Codable, Sendable {
     public var `workspaces`: [MoveWorkspace]
     public var `otherOrigins`: [MoveWorkspace]
     public var `moveBack`: Bool?
-    public init(`ready`: Bool, `refusals`: [MoveFinding], `workspaces`: [MoveWorkspace], `otherOrigins`: [MoveWorkspace], `moveBack`: Bool? = nil) {
+    public var `cloneable`: Bool?
+    public init(`ready`: Bool, `refusals`: [MoveFinding], `workspaces`: [MoveWorkspace], `otherOrigins`: [MoveWorkspace], `moveBack`: Bool? = nil, `cloneable`: Bool? = nil) {
         self.`ready` = `ready`
         self.`refusals` = `refusals`
         self.`workspaces` = `workspaces`
         self.`otherOrigins` = `otherOrigins`
         self.`moveBack` = `moveBack`
+        self.`cloneable` = `cloneable`
     }
 }
 
@@ -9414,14 +9422,16 @@ public struct MoveReceiveParams: Codable, Sendable {
     public var `moveId`: Id
     public var `manifest`: MoveManifest
     public var `peer`: MovePeer
-    public var `workspaceId`: Id
+    public var `workspaceId`: Id?
+    public var `clone`: Bool?
     public var `confirmSameRepository`: Bool?
     public var `idempotencyKey`: Id
-    public init(`moveId`: Id, `manifest`: MoveManifest, `peer`: MovePeer, `workspaceId`: Id, `confirmSameRepository`: Bool? = nil, `idempotencyKey`: Id) {
+    public init(`moveId`: Id, `manifest`: MoveManifest, `peer`: MovePeer, `workspaceId`: Id? = nil, `clone`: Bool? = nil, `confirmSameRepository`: Bool? = nil, `idempotencyKey`: Id) {
         self.`moveId` = `moveId`
         self.`manifest` = `manifest`
         self.`peer` = `peer`
         self.`workspaceId` = `workspaceId`
+        self.`clone` = `clone`
         self.`confirmSameRepository` = `confirmSameRepository`
         self.`idempotencyKey` = `idempotencyKey`
     }

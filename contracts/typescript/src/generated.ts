@@ -3970,13 +3970,13 @@ export type MoveState = "preparing" | "prepared" | "committing" | "committed" | 
 
 export type MoveSide = "source" | "target";
 
-export type MoveRefusal = "engine_too_old" | "repository_not_found" | "no_origin" | "base_missing" | "harness_not_installed" | "harness_needs_login" | "folder_not_trusted" | "no_space" | "unsafe_path" | "too_many_moves" | "not_an_agent_pane" | "no_repository" | "detached_head" | "no_commits" | "git_busy" | "conflicts" | "nested_repository" | "submodule_unpushed" | "lfs_unpushed" | "too_large" | "turn_running" | "owns_task" | "has_helpers" | "changed_since_prepare" | "already_moving" | "already_moved" | "lease_running" | (string & {});
+export type MoveRefusal = "engine_too_old" | "repository_not_found" | "no_origin" | "base_missing" | "harness_not_installed" | "harness_needs_login" | "folder_not_trusted" | "no_space" | "unsafe_path" | "too_many_moves" | "not_an_agent_pane" | "no_repository" | "detached_head" | "no_commits" | "git_busy" | "conflicts" | "nested_repository" | "submodule_unpushed" | "lfs_unpushed" | "too_large" | "turn_running" | "owns_task" | "has_helpers" | "changed_since_prepare" | "already_moving" | "already_moved" | "lease_running" | "clone_failed" | (string & {});
 
 export type MoveWarningKind = "folder_shared" | "model_not_offered" | "effort_not_offered" | "mode_not_carried" | "worktree_untrusted" | "branch_in_use" | "lfs_pointers" | (string & {});
 
 export type MoveArtifactKind = "git" | "transcript" | "native" | (string & {});
 
-export type MovePhase = "stopping" | "packing" | "sending" | "unpacking" | "starting" | (string & {});
+export type MovePhase = "stopping" | "packing" | "sending" | "cloning" | "unpacking" | "starting" | (string & {});
 
 export type MoveContinuation = "native" | "package" | (string & {});
 
@@ -4130,6 +4130,7 @@ export interface MoveTargetCheckResult {
   "workspaces": Array<MoveWorkspace>;
   "otherOrigins": Array<MoveWorkspace>;
   "moveBack"?: boolean;
+  "cloneable"?: boolean;
 }
 
 export interface MovePrepareParams {
@@ -4155,7 +4156,8 @@ export interface MoveReceiveParams {
   "moveId": Id;
   "manifest": MoveManifest;
   "peer": MovePeer;
-  "workspaceId": Id;
+  "workspaceId"?: Id;
+  "clone"?: boolean;
   "confirmSameRepository"?: boolean;
   "idempotencyKey": Id;
 }
