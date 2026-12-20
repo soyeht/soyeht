@@ -44,6 +44,10 @@ the listing does not follow from the last one (a rewind, or more new messages th
 holds). It reads the page `{"data": [...]}` of the server's message route, never the database, so no
 SQL is needed outside the store. A harness read this way is a `Served` entry, not a `Harness`: it has
 no record file to find.
+`opencode api` talks to the person's background service and starts it when it is not running, so
+the binding slice must stop following when the pane's harness process is gone, and must run the
+absolute path of the program the engine launched. A page too big for the byte budget is asked again
+for half as many messages (30, 15, ... 1) and the smaller number is kept.
 
 **The wire is one read and one hint.** `pane.view.read` returns a page of `RenderedItem` after a
 `seq` (the version of an item: a call that ends comes again with a higher `seq`, replaced by

@@ -1,5 +1,6 @@
 {
   "data": [
+    {"id": "msg_0010", "time": {"created": 1790000010000}, "type": "location-switched", "location": {"directory": "/work/app"}},
     {"id": "msg_0009", "time": {"created": 1790000009000}, "type": "model-switched", "model": {"id": "model-b", "providerID": "provider-a"}},
     {"id": "msg_0008", "time": {"created": 1790000008000}, "type": "future-kind", "detail": "a kind the decoder was not taught"},
     {"id": "msg_0007", "time": {"created": 1790000007000}, "type": "idle", "outcome": "interrupted"},

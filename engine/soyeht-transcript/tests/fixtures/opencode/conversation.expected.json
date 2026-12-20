@@ -33,7 +33,7 @@
       "localId": "msg_0002",
       "order": "5",
       "seq": "5",
-      "stopReason": "end_turn"
+      "stopReason": "error"
     },
     {
       "kind": "user_message",

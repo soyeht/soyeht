@@ -7,7 +7,10 @@
 //!   `id`, a `name` and a `state` whose `status` goes `streaming`, `running`, then `completed` or
 //!   `error` (a call the person refused is an `error` of type `permission.rejected`);
 //! - `idle`: the harness stopped, with an `outcome` of `succeeded`, `failed` or `interrupted`;
-//! - bookkeeping: `system`, `synthetic`, `compaction` and the switches of agent and model.
+//! - bookkeeping: `system`, `synthetic`, `compaction` and the switches of agent, model and location.
+//!
+//! Not drawn yet: the `skill` and `shell` messages (the output of a shell the person ran) are
+//! counted as unknown; `shell` is content for a later slice.
 //!
 //! A question about a tool is not a message of the listing: it is an event of the server, which a
 //! later source reads (contract 28, section 3).
@@ -31,20 +34,18 @@ const BOOKKEEPING: &[&str] = &[
     "compaction",
     "agent-switched",
     "model-switched",
+    "location-switched",
 ];
 
 /// Fields of a tool's input that say what it does, the first one present first.
 const SUMMARY_FIELDS: &[&str] = &["command", "pattern", "filePath", "path", "description"];
 
-/// The program's arguments that print the newest messages of `session`.
-fn request(session: &str) -> Vec<String> {
+/// The program's arguments that print the newest `limit` messages of `session`, the newest first.
+fn request(session: &str, limit: usize) -> Vec<String> {
     vec![
         "api".to_owned(),
         "GET".to_owned(),
-        format!(
-            "/api/session/{session}/message?limit={}",
-            crate::listing::NEWEST_MESSAGES
-        ),
+        format!("/api/session/{session}/message?limit={limit}&order=desc"),
     ]
 }
 
@@ -67,6 +68,7 @@ impl Decoder for OpenCode {
                 at: None,
                 reason: match record["outcome"].as_str() {
                     Some("interrupted") => TurnStopReason::Cancelled,
+                    Some("failed") => TurnStopReason::Error,
                     _ => TurnStopReason::EndTurn,
                 },
             }),

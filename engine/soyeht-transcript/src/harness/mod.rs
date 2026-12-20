@@ -49,8 +49,8 @@ pub struct Served {
     pub id: &'static str,
     /// The name of the folder of its fixtures.
     pub slug: &'static str,
-    /// The arguments of its program that print the newest messages of the session `session`.
-    args: fn(session: &str) -> Vec<String>,
+    /// The arguments of its program that print the newest `limit` messages of the session `session`.
+    args: fn(session: &str, limit: usize) -> Vec<String>,
     /// A decoder that starts at the oldest message it is given.
     pub decoder: fn() -> Box<dyn Decoder>,
 }
@@ -59,7 +59,7 @@ impl Served {
     /// The follower of the session `session`, run with `program`, the harness's own program as the
     /// engine found it. A session id that could not stand in a request path has none.
     pub fn listing(&self, program: PathBuf, session: &str) -> Option<Listing> {
-        is_session_id(session).then(|| Listing::new(program, (self.args)(session), self.decoder))
+        is_session_id(session).then(|| Listing::new(program, session, self.args, self.decoder))
     }
 }
 

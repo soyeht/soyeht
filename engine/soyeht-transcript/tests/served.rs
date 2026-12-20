@@ -170,11 +170,18 @@ fn a_message_that_went_away_or_a_window_that_moved_past_everything_starts_the_vi
 }
 
 #[test]
-fn what_is_not_a_listing_is_counted_and_nothing_is_decoded() {
+fn what_is_not_a_listing_is_counted_once_until_a_listing_comes() {
     let mut source = listing("unused");
     for body in ["not json", "{\"data\": 3}", "{}"] {
-        let step = source.read(body.as_bytes());
-        assert!(step.drafts.is_empty() && step.ignored == 1);
+        // Counted when the answers turn bad, not at every poll after it.
+        let first = source.read(body.as_bytes());
+        assert!(first.drafts.is_empty() && first.ignored <= 1);
+        let again = source.read(body.as_bytes());
+        assert!(again.drafts.is_empty() && again.ignored == 0);
+        // A listing ends the condition, and the next bad answer is counted again.
+        source.read(&page(&[user("msg_1", "Hello")]));
+        assert_eq!(source.read(body.as_bytes()).ignored, 1);
+        source.read(&page(&[user("msg_1", "Hello")]));
     }
 }
 
@@ -186,9 +193,10 @@ fn a_session_id_that_could_name_a_path_has_no_listing() {
     }
 }
 
+/// A program that is a shell script: `script` runs with the arguments the listing gave, which it
+/// also writes to the file `args` of the returned folder, beside a `page.json` of one message.
 #[cfg(unix)]
-#[test]
-fn poll_runs_the_program_and_reads_its_output() {
+fn fake_program(script: &str) -> (PathBuf, PathBuf) {
     use std::{
         os::unix::fs::PermissionsExt,
         sync::atomic::{AtomicU32, Ordering},
@@ -200,19 +208,18 @@ fn poll_runs_the_program_and_reads_its_output() {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&folder).unwrap();
-    let body = folder.join("page.json");
-    fs::write(&body, page(&[user("msg_1", "Hello")])).unwrap();
     let program = folder.join("fake-harness");
-    fs::write(
-        &program,
-        format!(
-            "#!/bin/sh\nprintf '%s' \"$*\" > '{}'\ncat '{}'\n",
-            folder.join("args").display(),
-            body.display()
-        ),
-    )
-    .unwrap();
+    let record = format!("printf '%s' \"$*\" > '{}'\n", folder.join("args").display());
+    fs::write(&program, format!("#!/bin/sh\n{record}{script}\n")).unwrap();
+    fs::write(folder.join("page.json"), page(&[user("msg_1", "Hello")])).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    (folder, program)
+}
+
+#[cfg(unix)]
+#[test]
+fn poll_runs_the_program_and_reads_its_output() {
+    let (folder, program) = fake_program("cat \"$(dirname \"$0\")/page.json\"");
 
     let mut source = listing(program.to_str().unwrap());
     let step = source.poll().unwrap();
@@ -220,7 +227,7 @@ fn poll_runs_the_program_and_reads_its_output() {
     let args = fs::read_to_string(folder.join("args")).unwrap();
     assert_eq!(
         args,
-        format!("api GET /api/session/{SESSION}/message?limit=30")
+        format!("api GET /api/session/{SESSION}/message?limit=30&order=desc")
     );
 
     // A program that is not there is not an error to report, it is a record that is not there.
@@ -229,8 +236,52 @@ fn poll_runs_the_program_and_reads_its_output() {
         .unwrap_err();
     assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
     // A program that fails is one the caller reports.
-    fs::write(&program, "#!/bin/sh\nexit 3\n").unwrap();
-    assert!(listing(program.to_str().unwrap()).poll().is_err());
+    let (_, failing) = fake_program("exit 3");
+    assert!(listing(failing.to_str().unwrap()).poll().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_page_too_big_is_asked_again_for_half_as_many_messages_and_the_smaller_number_is_kept() {
+    // Pages of 30 and 15 messages are over the budget; 7 fit.
+    let (folder, program) = fake_program(
+        "case \"$*\" in *limit=30*|*limit=15*) head -c 5000000 /dev/zero | tr '\\0' x;; \
+         *) cat \"$(dirname \"$0\")/page.json\";; esac",
+    );
+    let mut source = listing(program.to_str().unwrap());
+    let step = source.poll().unwrap();
+    assert_eq!(step.drafts.len(), 1);
+    assert!(step.earlier);
+    let args = fs::read_to_string(folder.join("args")).unwrap();
+    assert!(args.contains("limit=7&"), "{args}");
+    // The smaller number is kept: the next poll asks for 7 at once.
+    source.poll().unwrap();
+    assert!(
+        fs::read_to_string(folder.join("args"))
+            .unwrap()
+            .contains("limit=7&")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_that_answers_with_an_error_is_told_apart_by_its_http_status() {
+    let answer = |status: &str| {
+        let (_, program) = fake_program(&format!("echo 'HTTP {status}' >&2; echo '{{}}'; exit 1"));
+        listing(program.to_str().unwrap()).poll()
+    };
+    // Not there yet: the pane has no conversation until the harness makes it.
+    assert_eq!(
+        answer("404 Not Found").unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    // Not ready now (the service is starting): nothing new, and the next tick asks again.
+    for status in ["503 Service Unavailable", "429 Too Many Requests"] {
+        let step = answer(status).unwrap();
+        assert!(step.drafts.is_empty() && step.ignored == 0 && !step.reset);
+    }
+    // Anything else is one the caller reports.
+    assert!(answer("401 Unauthorized").is_err());
 }
 
 #[test]

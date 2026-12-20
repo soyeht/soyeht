@@ -3,14 +3,16 @@
 //! The harness's own program prints the listing (`soyeht_process::run`: a deadline and a byte
 //! budget, and never under the Core lock). Each step reads the newest messages again, so a message
 //! that grew (a call that ended) is seen again; only a message that changed since the last step is
-//! decoded. The listing is the server's page: `{"data": [...]}`, the newest message first.
+//! decoded. The listing is the server's page: `{"data": [...]}`, the newest message first. A page
+//! too big for the byte budget is asked again for half as many messages, and the smaller number is
+//! kept.
 
 use crate::{
     draft::Decoder,
     tail::{Source, Step},
 };
 use serde_json::Value;
-use soyeht_process::{Limits, Output};
+use soyeht_process::{Error, Limits, Output};
 use soyeht_protocol::limits::RENDERED_VIEW_READ_BYTES;
 use std::{
     collections::{BTreeMap, hash_map::DefaultHasher},
@@ -18,52 +20,82 @@ use std::{
     io,
     path::PathBuf,
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The most messages one step reads: the newest.
-pub(crate) const NEWEST_MESSAGES: usize = 30;
-/// A listing the program does not print within this is a failed step, tried again at the next tick.
+const NEWEST_MESSAGES: usize = 30;
+/// A listing the program does not print within this (all the tries of a step together) is a failed
+/// step, tried again at the next tick.
 const DEADLINE: Duration = Duration::from_secs(8);
 
 /// One conversation being followed through a command. It owns the decoder, so it moves to the
 /// thread that steps it and comes back, as a [`Tail`](crate::Tail) does.
 pub struct Listing {
     program: PathBuf,
-    args: Vec<String>,
+    session: String,
+    /// The program's arguments that print the newest `limit` messages of `session`.
+    args: fn(session: &str, limit: usize) -> Vec<String>,
+    /// How many of the newest messages a step asks for: halved when a page is too big.
+    limit: usize,
     make: fn() -> Box<dyn Decoder>,
     decoder: Box<dyn Decoder>,
     /// The id and a fingerprint of each message of the last step, oldest first.
     seen: Vec<(String, u64)>,
+    /// The last body was not a listing, and the step said so: it is said once, not at every poll.
+    malformed: bool,
 }
 
 impl Listing {
-    pub(crate) fn new(program: PathBuf, args: Vec<String>, make: fn() -> Box<dyn Decoder>) -> Self {
+    pub(crate) fn new(
+        program: PathBuf,
+        session: &str,
+        args: fn(session: &str, limit: usize) -> Vec<String>,
+        make: fn() -> Box<dyn Decoder>,
+    ) -> Self {
         Self {
             program,
+            session: session.to_owned(),
             args,
+            limit: NEWEST_MESSAGES,
             make,
             decoder: make(),
             seen: Vec::new(),
+            malformed: false,
         }
     }
 
-    /// Runs the command and decodes what changed. A program that is not there is
-    /// `io::ErrorKind::NotFound`, as a record that is not there is; any other failure is the
-    /// caller's to report.
+    /// Runs the command and decodes what changed. A program that is not there, and a session the
+    /// server does not know yet (HTTP 404), are `io::ErrorKind::NotFound`, as a record that is not
+    /// there is. A server that cannot answer now (HTTP 429 or 5xx, as while it starts) gives an
+    /// empty step, so the view keeps what it held and the next tick asks again. Any other failure
+    /// is the caller's to report.
     pub fn poll(&mut self) -> io::Result<Step> {
-        let mut command = Command::new(&self.program);
-        command.args(&self.args);
-        let limits = Limits::new(DEADLINE, RENDERED_VIEW_READ_BYTES);
-        let Output { status, stdout, .. } =
-            soyeht_process::run(command, limits).map_err(|error| match error {
-                soyeht_process::Error::Spawn { source, .. } => source,
-                other => io::Error::other(other),
-            })?;
-        if !status.success() {
-            return Err(io::Error::other(format!("the listing ended with {status}")));
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            let mut command = Command::new(&self.program);
+            command.args((self.args)(&self.session, self.limit));
+            let left = deadline.saturating_duration_since(Instant::now());
+            let limits = Limits::new(left, RENDERED_VIEW_READ_BYTES);
+            match soyeht_process::run(command, limits) {
+                Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                }) => {
+                    if status.success() {
+                        let mut step = self.read(&stdout);
+                        step.earlier |= self.limit < NEWEST_MESSAGES;
+                        return Ok(step);
+                    }
+                    return failed(&status.to_string(), &stderr);
+                }
+                // The page is too big for the budget: ask for half as many messages, and keep that.
+                Err(Error::OutputTooLarge { .. }) if self.limit > 1 => self.limit /= 2,
+                Err(Error::Spawn { source, .. }) => return Err(source),
+                Err(other) => return Err(io::Error::other(other)),
+            }
         }
-        Ok(self.read(&stdout))
     }
 
     /// What a listing says that the last one did not: the messages that are new or changed. A
@@ -73,14 +105,13 @@ impl Listing {
     pub fn read(&mut self, body: &[u8]) -> Step {
         let mut step = Step::default();
         let Ok(page) = serde_json::from_slice::<Value>(body) else {
-            step.ignored = 1;
-            return step;
+            return self.not_a_listing(step);
         };
         let Some(newest_first) = page["data"].as_array() else {
-            step.ignored = 1;
-            return step;
+            return self.not_a_listing(step);
         };
-        let messages: Vec<&Value> = newest_first.iter().take(NEWEST_MESSAGES).rev().collect();
+        self.malformed = false;
+        let messages: Vec<&Value> = newest_first.iter().take(self.limit).rev().collect();
         let listed: Vec<(String, u64)> = messages
             .iter()
             .map(|message| {
@@ -94,7 +125,7 @@ impl Listing {
             self.seen.clear();
         }
         if self.seen.is_empty() {
-            step.earlier = messages.len() >= NEWEST_MESSAGES;
+            step.earlier = messages.len() >= self.limit;
         }
         let known: BTreeMap<&str, u64> = self
             .seen
@@ -114,9 +145,36 @@ impl Listing {
     }
 }
 
+impl Listing {
+    /// An answer that is not a listing. It is counted once for as long as the answers are not
+    /// listings, not at every poll.
+    fn not_a_listing(&mut self, mut step: Step) -> Step {
+        step.ignored = u32::from(!self.malformed);
+        self.malformed = true;
+        step
+    }
+}
+
 impl Source for Listing {
     fn poll(&mut self) -> io::Result<Step> {
         Listing::poll(self)
+    }
+}
+
+/// A program that ended with a failure: what its error output says of the HTTP answer (the first
+/// line is `HTTP <code> <reason>`) tells a session that is not there yet and a server that cannot
+/// answer now from a failure to report.
+fn failed(status: &str, stderr: &[u8]) -> io::Result<Step> {
+    let text = String::from_utf8_lossy(stderr);
+    let code = text
+        .lines()
+        .find_map(|line| line.strip_prefix("HTTP "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|code| code.parse::<u16>().ok());
+    match code {
+        Some(404) => Err(io::ErrorKind::NotFound.into()),
+        Some(429 | 500..=599) => Ok(Step::default()),
+        _ => Err(io::Error::other(format!("the listing ended with {status}"))),
     }
 }
 
