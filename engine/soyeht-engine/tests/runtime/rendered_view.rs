@@ -95,7 +95,7 @@ fn a_terminal_harness_is_read_from_the_record_its_session_id_names() {
 #[cfg(unix)]
 #[test]
 fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pane() {
-    use super::terminal_sender::{create_terminal, pane_binding, soyeht, stderr};
+    use super::terminal_sender::{create_terminal, pane_binding, stderr};
     let rig = Rig::new();
     let mut client = rig.client();
     let workspace = create_workspace(&mut client, "Bind", &rig.path, "bind-workspace");
@@ -116,30 +116,45 @@ fn a_harness_the_person_started_tells_its_session_through_the_command_in_its_pan
         "session_id": SESSION,
         "transcript_path": fs::canonicalize(&record).unwrap(),
     });
-    let said = soyeht(
-        &rig,
-        Some(&binding),
-        &[
-            "__session-hook",
-            "registry.claude-acp",
-            &payload.to_string(),
-        ],
-    );
+    // The hook command takes the payload on standard input, as the hook Soyeht installs does.
+    let said = hook(&rig, Some(&binding), &payload);
     assert!(said.status.success(), "{}", stderr(&said));
+    assert_eq!(stdout_json(&said), json!({}));
 
     wait_until("the record of the session it told was not read", || {
         let page = client.call("pane.view.read", json!({"paneId":pane}));
         page["state"] == "live" && page["items"][0]["text"] == "hello"
     });
-    // Outside a pane the command has no binding, so it says nothing for any pane.
-    let outside = soyeht(
-        &rig,
-        None,
-        &[
-            "__session-hook",
-            "registry.claude-acp",
-            &payload.to_string(),
-        ],
-    );
-    assert!(!outside.status.success());
+    // Where there is no usable binding the command ends quietly, so the harness shows no hook
+    // error: outside a pane, and with a binding of a process that is not the pane's any more.
+    for binding in [None, Some("not-a-binding")] {
+        let quiet = hook(&rig, binding, &payload);
+        assert!(quiet.status.success(), "{}", stderr(&quiet));
+        assert_eq!(stdout_json(&quiet), json!({}));
+        assert!(quiet.stderr.is_empty(), "{}", stderr(&quiet));
+    }
+}
+
+/// Runs `soyeht __session-hook` with `payload` on its standard input.
+#[cfg(unix)]
+fn hook(rig: &Rig, binding: Option<&str>, payload: &Value) -> std::process::Output {
+    use super::terminal_sender::soyeht_command;
+    let mut child = soyeht_command(rig, binding, &["__session-hook", "registry.claude-acp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+fn stdout_json(output: &std::process::Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap()
 }

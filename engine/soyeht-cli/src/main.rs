@@ -133,6 +133,10 @@ fn main() {
     });
     match printed {
         Ok(output) => println!("{output}"),
+        Err(error) if session_hook::is_running() => {
+            session_hook::ended_quietly(&error);
+            println!("{{}}");
+        }
         Err(error) => {
             eprintln!("{}", error.report());
             std::process::exit(1);

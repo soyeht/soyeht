@@ -495,7 +495,13 @@ fn a_record_that_gives_nothing_is_looked_at_less_often_until_it_gives_something(
     // The first new line takes it back to the poll interval.
     rig.append(&user_line("b"));
     advance_until_read(&mut rig);
-    assert_eq!(rig.core.rendered_views().entries[&rig.pane].quiet, 0);
+    let entry = &rig.core.rendered_views().entries[&rig.pane];
+    assert_eq!(entry.quiet, 0);
+    // The next look is due in a poll interval, not in the idle one it was waiting for.
+    assert_eq!(
+        entry.next_step_ms,
+        rig.core.now_ms() + RENDERED_VIEW_POLL_MS as i64
+    );
     assert_eq!(poll_ms(0), RENDERED_VIEW_POLL_MS as i64);
 }
 
@@ -533,4 +539,63 @@ fn a_cursor_from_another_view_of_the_pane_takes_the_page_whole_whatever_its_numb
     let again = rig.read_with(Some("100"), Some(&epoch)).unwrap();
     assert_eq!(again["reset"], true);
     assert_ne!(again["epoch"], epoch);
+}
+
+#[test]
+fn only_a_terminal_panes_own_process_binds_never_an_agent_or_a_path_too_long() {
+    let mut rig = Rig::new(false);
+    // An agent pane's binding (the MCP one) speaks for messaging and tasks, not for a pane's view.
+    let (sender, _receiver) = outbox::channel();
+    let agent = rig.core.connect(true, true, sender).unwrap();
+    rig.core.clients.get_mut(&agent).unwrap().actor = Some(soyeht_protocol::Actor {
+        role: soyeht_protocol::Role::Agent,
+        client: "mcp".into(),
+        device_id: None,
+        pane_id: None,
+    });
+    let refused = rig
+        .bind(&agent, "registry.claude-acp", SESSION)
+        .unwrap_err();
+    assert_eq!(
+        errors::kind(&refused),
+        soyeht_protocol::ErrorKind::ForbiddenRole
+    );
+    assert!(rig.core.rendered_views().bound.is_empty());
+    // The schema's bound on the reported path is enforced before the engine looks at it.
+    let hook = rig.pane_connection();
+    let long = format!("/{}", "a".repeat(1024));
+    let error = rig
+        .call_as(
+            &hook,
+            "pane.view.bind",
+            json!({"harness": "registry.claude-acp", "sessionId": SESSION, "transcriptPath": long}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        errors::kind(&error),
+        soyeht_protocol::ErrorKind::InvalidParams
+    );
+}
+
+#[test]
+fn a_step_that_comes_back_to_an_entry_made_again_is_let_go() {
+    let mut rig = Rig::read_once();
+    rig.advance(interval());
+    let work = begin_step(&mut rig.core, &rig.pane).unwrap();
+    let epoch = work.epoch.clone();
+    // The pane is bound to another record while the step runs: the entry is made again.
+    let hook = rig.pane_connection();
+    rig.bind(
+        &hook,
+        "registry.claude-acp",
+        "0190aaaa-bbbb-cccc-dddd-eeeeffff0002",
+    )
+    .unwrap();
+    rig.read(None).unwrap();
+    let again = rig.core.rendered_views().entries[&rig.pane].epoch.clone();
+    assert_ne!(again, epoch);
+    finish_step(&mut rig.core, &rig.pane.clone(), &epoch, work.run()).unwrap();
+    // Nothing of the old step's path or tail reached the new entry.
+    let entry = &rig.core.rendered_views().entries[&rig.pane];
+    assert!(entry.path.is_none() && entry.tail.is_none());
 }

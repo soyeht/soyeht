@@ -104,6 +104,8 @@ impl Entry {
 struct Work {
     harness: &'static Harness,
     session: String,
+    /// The view the step is for: a step whose entry was made again meanwhile is let go.
+    epoch: String,
     reported: Option<PathBuf>,
     home: Option<PathBuf>,
     path: Option<PathBuf>,
@@ -234,6 +236,7 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
     Some(Work {
         harness: entry.harness,
         session: entry.session.clone(),
+        epoch: entry.epoch.clone(),
         reported: entry.reported.clone(),
         home,
         path: entry.path.clone(),
@@ -243,13 +246,13 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
 
 /// Puts a step's findings into the pane's view, and tells the clients when what they show
 /// changed.
-fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>) -> Result<()> {
+fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) -> Result<()> {
     let now = core.now_ms();
     let Some(entry) = core
         .rendered_views_mut()
         .entries
         .get_mut(pane_id)
-        .filter(|entry| entry.session == session)
+        .filter(|entry| entry.epoch == epoch)
     else {
         return Ok(());
     };
@@ -285,11 +288,16 @@ fn finish_step(core: &mut Core, pane_id: &str, session: &str, done: Result<Done>
             }
             let reset = step.reset || std::mem::take(&mut entry.restart);
             let nothing = step.drafts.is_empty() && step.ignored == 0 && !reset;
-            entry.quiet = if nothing {
-                entry.quiet.saturating_add(1)
+            if nothing {
+                entry.quiet = entry.quiet.saturating_add(1);
             } else {
-                0
-            };
+                // The first thing new after a quiet stretch brings the next look back to the
+                // poll interval, not the idle one it was already waiting for.
+                entry.quiet = 0;
+                entry.next_step_ms = entry
+                    .next_step_ms
+                    .min(now.saturating_add(RENDERED_VIEW_POLL_MS as i64));
+            }
             entry
                 .view
                 .apply(step.drafts, step.ignored, reset, step.earlier);
@@ -334,12 +342,12 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
             && core.background.accepts(&key)
             && let Some(work) = begin_step(core, &id)
         {
-            let session = work.session.clone();
+            let epoch = work.epoch.clone();
             let pane_id = id.clone();
             let spawned = core.spawn_background(
                 key,
                 move || work.run(),
-                move |core, done| finish_step(core, &pane_id, &session, done),
+                move |core, done| finish_step(core, &pane_id, &epoch, done),
             );
             if let Err(error) = spawned {
                 // The step never ran: the entry is free to be stepped again.
@@ -434,14 +442,14 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
     let Some(work) = work else {
         return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
     };
-    let (pane_id, session) = (read.pane_id, work.session.clone());
+    let (pane_id, epoch) = (read.pane_id, work.epoch.clone());
     Ok(Outcome::Offload(
         Offload::new(
             "Reading the harness record timed out",
             STEP_TIMEOUT,
             move || work.run(),
             move |core, done| {
-                finish_step(core, &pane_id, &session, done)?;
+                finish_step(core, &pane_id, &epoch, done)?;
                 Ok(Outcome::Reply(view_page(core, &pane_id, ask)?))
             },
         )

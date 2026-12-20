@@ -8,8 +8,9 @@
 
 use crate::args::{invalid, rpc};
 use serde_json::{Value, json};
-use soyeht_cli::{Client, Result};
-use soyeht_protocol::{PaneViewBindResult, method};
+use soyeht_cli::{Client, Error, Result};
+use soyeht_platform::log;
+use soyeht_protocol::{PaneViewBindParams, PaneViewBindResult, method};
 use std::io::{self, Read};
 
 /// The most a hook's payload may be.
@@ -48,24 +49,48 @@ pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) 
     let Some(told) = told(harness, &payload) else {
         return Ok(json!({}));
     };
-    rpc::<PaneViewBindResult>(client, method::PANE_VIEW_BIND, told)?;
+    rpc::<PaneViewBindResult>(client, method::PANE_VIEW_BIND, serde_json::to_value(told)?)?;
     // Command hooks read an empty JSON object as "no change to the turn".
     Ok(json!({}))
 }
 
+/// Whether this run is the hook command: its name is the command, after at most the program's two
+/// flags with their values.
+pub fn is_running() -> bool {
+    std::env::args()
+        .skip(1)
+        .take(5)
+        .any(|argument| argument == "__session-hook")
+}
+
+/// What a hook that cannot say its session does: it logs the kind of what stopped it and ends
+/// quietly, because a harness shows its person an error for a hook that fails, at every start,
+/// resume and clear, and a pane with no usable binding (a program of no pane, a process that is
+/// not the pane's current one, an engine that is not there or does not take it) is not theirs to fix.
+pub fn ended_quietly(error: &Error) {
+    let kind = match error {
+        Error::MissingPaneBinding => "no_binding",
+        Error::PaneBindingNotCurrent => "binding_not_current",
+        Error::Remote(_) => "refused",
+        Error::EngineUnavailable(_) => "engine_unavailable",
+        _ => "failed",
+    };
+    log::event("cli.session_hook_ended", &[("kind", kind)]);
+}
+
 /// The parameters of `pane.view.bind` a hook's payload gives, when it names a session.
-fn told(harness: &str, payload: &Value) -> Option<Value> {
+fn told(harness: &str, payload: &Value) -> Option<PaneViewBindParams> {
     let text = |keys: &[&str]| {
         keys.iter()
             .find_map(|key| payload[*key].as_str())
             .filter(|text| !text.is_empty())
     };
     let session = text(SESSION_KEYS)?;
-    let mut told = json!({"harness": harness, "sessionId": session});
-    if let Some(path) = text(PATH_KEYS) {
-        told["transcriptPath"] = json!(path);
-    }
-    Some(told)
+    Some(PaneViewBindParams {
+        harness: harness.to_owned(),
+        session_id: session.to_owned(),
+        transcript_path: text(PATH_KEYS).map(str::to_owned),
+    })
 }
 
 #[cfg(test)]
@@ -87,14 +112,17 @@ mod tests {
             (json!({"sessionId": "x"}), "x"),
         ] {
             let told = told("registry.some", &payload).unwrap();
-            assert_eq!(told["sessionId"], session);
-            assert_eq!(told["harness"], "registry.some");
+            assert_eq!(told.session_id, session);
+            assert_eq!(told.harness, "registry.some");
         }
         let with_path = told(
             "h",
             &json!({"session_id": "s1", "transcript_path": "/r/s1.jsonl"}),
         );
-        assert_eq!(with_path.unwrap()["transcriptPath"], "/r/s1.jsonl");
+        assert_eq!(
+            with_path.unwrap().transcript_path.as_deref(),
+            Some("/r/s1.jsonl")
+        );
     }
 
     #[test]
