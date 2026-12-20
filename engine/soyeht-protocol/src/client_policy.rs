@@ -435,6 +435,7 @@ pub const MOVE_PARTS_IN_FLIGHT: u64 = 2;
 pub const MOVE_PART_RETRIES: u64 = 3;
 pub const MOVE_PROGRESS_MS: u64 = 250;
 pub const MOVE_FORCE_RELEASE_AFTER_MS: u64 = 120000;
+pub const MOVE_COMMIT_WAIT_MS: u64 = 30000;
 /// Image types that claude-agent-acp and codex-acp forward as model input and that both
 /// providers accept; any other image is linked.
 pub const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
