@@ -269,7 +269,9 @@ impl Call<'_, '_> {
     pub(super) fn bring_back(&self, run: &Run, outcome: Outcome) -> Next {
         let request = cancel_request(&run.move_id, End::Target, Cancel::Plain);
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
-        let answer = self.ask::<MoveStateResult>(End::Target, &request, tries);
+        // A target that is still busy with the move (it answers `pane_busy` to a cancel) is waited
+        // for like a source that is still committing.
+        let answer = self.ask_through_busy::<MoveStateResult>(End::Target, &request, tries);
         match answer.map(|answer| answer.state) {
             Ok(MoveState::Cancelled) => {}
             Ok(MoveState::Started) => return Next::End(self.arrived_started(run)),
@@ -282,13 +284,22 @@ impl Call<'_, '_> {
             Err(Halt::Failed(error)) if is_lost(&error) => {
                 return Next::End(Outcome::Paused(Pause::Nowhere));
             }
+            // Still busy after the wait: the target has not undone the move yet.
+            Err(Halt::Failed(error)) if is_busy(&error) => {
+                return Next::End(Outcome::Paused(Pause::Cancelling));
+            }
             Err(halt) => return Next::End(self.ended_by(End::Target, halt, Cause::Cancelled)),
         }
         let released = cancel_request(&run.move_id, End::Source, Cancel::TargetCancelled);
-        match self.ask::<MoveStateResult>(End::Source, &released, tries) {
+        // A source that is still `committing` waits for the commit before it takes the cancel
+        // (section 8.1): it answers `pane_busy` until then.
+        match self.ask_through_busy::<MoveStateResult>(End::Source, &released, tries) {
             Ok(_) => Next::End(outcome),
+            Err(Halt::Failed(error)) if is_busy(&error) => {
+                Next::End(Outcome::Paused(Pause::Committing))
+            }
             Err(Halt::Failed(error)) if is_lost(&error) => {
-                Next::End(Outcome::Paused(Pause::Cancelling))
+                Next::End(Outcome::Paused(Pause::CancellingHere))
             }
             Err(halt) => Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
         }
@@ -308,11 +319,16 @@ impl Call<'_, '_> {
         }
     }
 
-    /// Cancels what a failed step left, the target first, and ends with `outcome`.
+    /// Cancels what a failed step left, the target first, and ends with `outcome`. A target that
+    /// does not answer its cancel is given up on when the source is cancelled too, as it is when
+    /// the person cancels a move that has not committed (section 8.3): the source, which never
+    /// started the move on the target, is released alone, so it is not left fenced; what the
+    /// target holds ends with its own cleanup.
     pub(super) fn release(&self, run: &Run, undo: Undo, outcome: Outcome) -> Next {
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         if undo != Undo::Source
             && let Err(failure) = self.cancel(End::Target, run, tries)
+            && !(undo == Undo::Both && matches!(&failure, Halt::Failed(error) if is_lost(error)))
         {
             return Next::End(self.ended_by(End::Target, failure, Cause::Cancelled));
         }
@@ -406,6 +422,10 @@ enum Commit {
     Committed(Option<String>),
     Changed,
     Released(Outcome),
+}
+
+pub(super) fn is_busy(error: &crate::Error) -> bool {
+    matches!(error, crate::Error::Remote(remote) if remote.data.kind == ErrorKind::PaneBusy)
 }
 
 fn is_not_found(error: &crate::Error) -> bool {

@@ -584,12 +584,22 @@ in the `moves` section of the snapshot) and finishes it by this table.
 | `move.materialize` fails | `prepared` | `cancelled` | `move.cancel` on the source | nothing |
 | The carrier or its machine crashes anywhere before `committed` | `prepared` | `receiving`, `received` or `arrived` | the next client that connects shows "A move didn't finish" and the person chooses Finish or Cancel the move (section 10.5) | nothing |
 | The folder changed after the capture | `prepared` | `arrived` | `move.updated` says `prepared` with `changed_since_prepare`; the carrier cancels the target, then the source, and offers "Try again" (a new move) | nothing |
+| The person cancels, or a step fails, before the commit, and the target does not answer (after `x-clientPolicy.move.partRetries` tries) | `prepared` | unknown | `move.cancel` on the source alone: `released`. The source never starts an uncommitted move, and the target's own cleanup (`moveIdleHours`, `moveStageDays`) drops what it holds | nothing |
 | The source cannot be reached for the commit | `prepared` | `arrived` | waits for it, shows "{source} isn't answering. The session hasn't moved." and keeps asking. The person can cancel (the target is cancelled first) | nothing |
 | The source committed, the target does not answer the start | `committed` | `arrived` | keeps trying. The person can **Bring it back**: the carrier sends `move.cancel` to the **target** and releases the source only after the target's own answer is `cancelled`. If the answer is `started`, the move is done and the person is told; to go back they move it again | nothing; the session runs nowhere until one of them is chosen |
 | The target started, the carrier lost its answer | `committed` | `started` | reads `move.status` of the target (`started`) and takes it as done | nothing |
 | The target is unreachable and the person forces the source's release | `committed` → `released` (forced) | `arrived` | sends `move.cancel` with `force`; the carrier first looks at the target (a target that runs the session is not forced against; one that holds no move, `not_found` or `cancelled`, leaves only the force and the carrier waits for nothing), and otherwise waits `forceReleaseAfterMs` after its last failed try (or its first, for a carrier that has just started); the **source engine** refuses it until `moveLeaseSec` has passed on its own clock since the commit; never sends `move.start` for that move; when the target is next reached, cancels the move there; says "If {machine} had started the session, it is still running there." | nothing on the source; a target that had started keeps its work |
 | The harness refuses the native resume | `committed` | `started` as `package` | none: the session continues from the package and the pane says so | the harness's own memory; the last messages come through the package |
 | Anyone sends `move.cancel` on the source of a `committed` move | `committed` | any | the engine refuses it unless it says `targetCancelled` (which the carrier sets only from the target's own `move.cancel` answer `cancelled`) or `force` (below) | nothing |
+
+A source that is still `committing` answers a `move.cancel` with `pane_busy` until the commit ends
+(section 8.1), and a target that is still busy with the move can answer its cancel the same way. The
+carrier treats a `committing` source as a committed one for "Cancel the move": it asks the target to
+cancel first, and then asks the source again for `x-clientPolicy.move.commitWaitMs`, since the
+answer changes by itself. While it waits the sheet says so ("Waiting for this computer to finish
+the move"). When the source is still busy after that, the pause says this computer is still
+finishing the move, the target is already cancelled, and "Cancel the move" asks the source again;
+a target still busy after the wait leaves the pause that says the cancel is not done there yet. A source that does not answer the cancel after the target was cancelled leaves the pause that says this computer did not answer.
 
 The source cannot check `targetCancelled`, because it does not know the target; it records it with
 the client in the move's events. It is a rule for the carrier and a record for the review, not a
@@ -795,8 +805,9 @@ words of `moveRefusalOther`, never as a failure to decode.
 `moveBringBack`, `moveArrived`, `moveUnfinished`, `moveFinish`, `moveCancelled`, `moveNothingLost`,
 `moveRefusal<Reason>`, and the ones section 9.6 adds: `moveWarning<Kind>`, `moveCancelMove`,
 `moveDifferentOrigin` and `moveSameProject`), and `x-clientPolicy.move` holds the rules both carriers share:
-`partsInFlight` (2), `partRetries` (3), `progressMs` (250) and `forceReleaseAfterMs` (120000: the
-wait before the person may force a release), with the state of the carrier's steps in
+`partsInFlight` (2), `partRetries` (3), `progressMs` (250), `forceReleaseAfterMs` (120000: the
+wait before the person may force a release) and `commitWaitMs` (30000: how long a cancel waits for a
+source that is still `committing`), with the state of the carrier's steps in
 `contracts/vectors/move.json`. The texts with `{machine}`, `{harness}`, `{size}` and `{limit}` are
 filled by one shared function, tested by the vector, so the Mac, the Windows and Linux app and the
 phone say the same sentence.
@@ -946,6 +957,11 @@ the pane and in the list of the machine, `moveUnfinished`: "A move to {machine} 
 with **Finish** (the carrier continues from the state, section 8.3, reading the manifest from
 `move.status`) and **Cancel the move**. The
 engines never finish a move on their own, except the target's `moveStageDays` cleanup.
+
+When the person cancels the wait of a client that is reading the move, the move stays where it was
+and the client shows the pause that says so: a move the source holds only `preparing` or `prepared`
+(or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
+the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
 
 Known gap (slice M4 closes it): until `move.status` carries the manifest, a client that did not
 receive the source's `move.updated` event `prepared` (it connected after it, and the event cursor
