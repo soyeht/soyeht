@@ -62,6 +62,23 @@ fn codex_is_found_in_its_dated_folders_by_the_thread_id() {
     assert!((codex.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000").is_none());
 }
 
+#[test]
+fn cursor_is_found_in_the_folder_of_its_chat_by_the_chat_id() {
+    let home = folder("cursor");
+    let chat = home
+        .join(".cursor")
+        .join("projects")
+        .join("work-app")
+        .join("agent-transcripts")
+        .join(SESSION);
+    write(&chat.join(format!("{SESSION}.jsonl")), "{}\n");
+    write(&chat.join("notes.jsonl"), "{}\n");
+    let cursor = harness("registry.cursor").unwrap();
+    let found = (cursor.locate)(&home, SESSION).unwrap();
+    assert!(found.ends_with(format!("{SESSION}/{SESSION}.jsonl")));
+    assert!((cursor.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000").is_none());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_record_that_is_a_link_out_of_the_harness_folder_is_not_read() {
