@@ -19,7 +19,7 @@
 use serde_json::Value;
 use std::{
     fs::File,
-    io::{BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
 };
 
@@ -60,24 +60,25 @@ const ARGUMENTS: &[&str] = &[
 /// The record of `session`: the file the harness names with the first 8 characters of the id, whose
 /// header then says the whole id. Two sessions that share the 8 characters give none, not the
 /// wrong one.
-fn find(home: &Path, session: &str) -> Option<PathBuf> {
+fn find(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
     let short: String = session.chars().take(8).collect();
     let suffix = format!("-{short}.jsonl");
     let tmp = home.join(".gemini").join("tmp");
     // The project folder, then `chats`.
-    let found = locate::find(&tmp, session, 2, |file| {
+    let Some(found) = locate::find(&tmp, session, 2, |file| {
         file.starts_with("session-") && file.ends_with(&suffix)
-    })?;
-    let Ok(file) = File::open(&found) else {
-        return None;
+    })?
+    else {
+        return Ok(None);
     };
     let mut header = String::new();
-    let mut reader = BufReader::new(file.take(RENDERED_VIEW_LINE_BYTES as u64));
-    if reader.read_line(&mut header).is_err() {
-        return None;
-    }
-    let header: Value = serde_json::from_str(&header).ok()?;
-    (header["sessionId"].as_str() == Some(session)).then_some(found)
+    BufReader::new(File::open(&found)?.take(RENDERED_VIEW_LINE_BYTES as u64))
+        .read_line(&mut header)?;
+    // A header that is not JSON names no session: not this one.
+    let Ok(header) = serde_json::from_str::<Value>(&header) else {
+        return Ok(None);
+    };
+    Ok((header["sessionId"].as_str() == Some(session)).then_some(found))
 }
 
 /// A message the decoder has read, and the ids of the items it gave the view.
