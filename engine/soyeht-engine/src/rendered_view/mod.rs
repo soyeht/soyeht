@@ -17,6 +17,10 @@
 //! on that interval, and tells the clients (`pane.view.changed`) when there is more. A record
 //! nobody reads is not followed.
 
+mod bind;
+
+pub(crate) use bind::bind;
+
 use crate::{
     core::Core,
     dispatch::Outcome,
@@ -43,12 +47,18 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(crate) struct Service {
     entries: BTreeMap<String, Entry>,
+    /// The sessions the harnesses of panes told the engine of (`pane.view.bind`). They are kept in
+    /// memory: the harness tells again at its next hook.
+    bound: BTreeMap<String, bind::Bound>,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.
 struct Entry {
     harness: &'static Harness,
     session: String,
+    /// The path the harness said its record has, which the file found by the session's name must
+    /// be (`pane.view.bind`).
+    reported: Option<PathBuf>,
     /// The record, once it is found.
     path: Option<PathBuf>,
     /// The follower of the record. It is away while a step runs.
@@ -68,10 +78,11 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(harness: &'static Harness, session: String, now: i64) -> Self {
+    fn new(binding: Binding, now: i64) -> Self {
         Self {
-            harness,
-            session,
+            harness: binding.harness,
+            session: binding.session,
+            reported: binding.reported,
             path: None,
             tail: None,
             view: View::default(),
@@ -90,6 +101,7 @@ impl Entry {
 struct Work {
     harness: &'static Harness,
     session: String,
+    reported: Option<PathBuf>,
     home: Option<PathBuf>,
     path: Option<PathBuf>,
     tail: Option<Tail>,
@@ -135,7 +147,13 @@ impl Work {
                 return Ok(Done::nothing());
             };
             match (self.harness.locate)(home, &self.session) {
-                Ok(path) => self.path = path,
+                Ok(path) => {
+                    if let Some(error) = bind::disagreement(self.reported.as_deref(), path.as_deref())
+                    {
+                        return Ok(Done::failed(error));
+                    }
+                    self.path = path;
+                }
                 // A folder of the harness that cannot be read: said, and tried again.
                 Err(error) => return Ok(Done::failed(error)),
             }
@@ -168,11 +186,27 @@ fn record_home(core: &Core) -> Option<PathBuf> {
         .filter(|home| home.is_absolute())
 }
 
-/// The harness and the session id a terminal pane was started with, when Soyeht chose them.
-fn record_binding(core: &Core, pane_id: &str) -> Option<(&'static Harness, String)> {
+/// What a pane's rendered view reads: the harness, the id of its session and the path it said.
+#[derive(Clone)]
+struct Binding {
+    harness: &'static Harness,
+    session: String,
+    reported: Option<PathBuf>,
+}
+
+/// The record `pane_id` is bound to: what its harness told the engine of the session it runs
+/// now (while it is the process that told), else the session id Soyeht started it with.
+fn record_binding(core: &Core, pane_id: &str) -> Option<Binding> {
+    if let Some(told) = bind::told(core, pane_id) {
+        return Some(told);
+    }
     let session = core.terminal_harnesses.get(pane_id)?;
     let harness = soyeht_transcript::harness(session.harness.id()?)?;
-    Some((harness, session.record_session()?.to_owned()))
+    Some(Binding {
+        harness,
+        session: session.record_session()?.to_owned(),
+        reported: None,
+    })
 }
 
 /// Takes the work of the next step of `pane_id`'s record, and marks the entry busy.
@@ -188,6 +222,7 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
     Some(Work {
         harness: entry.harness,
         session: entry.session.clone(),
+        reported: entry.reported.clone(),
         home,
         path: entry.path.clone(),
         tail: entry.tail.take(),
@@ -256,14 +291,20 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
     let now = core.now_ms();
     let live: Vec<String> = core.rendered_views().entries.keys().cloned().collect();
     for id in live {
-        let current = record_binding(core, &id).map(|(_, session)| session);
+        let current = record_binding(core, &id);
         let open = core.panes.get(&id).is_some_and(|pane| !pane.stored.closed);
         let keep = open
             && core
                 .rendered_views()
                 .entries
                 .get(&id)
-                .is_some_and(|entry| current.as_deref() == Some(entry.session.as_str()));
+                .is_some_and(|entry| {
+                    current.as_ref().is_some_and(|binding| {
+                        binding.session == entry.session
+                            && binding.harness.id == entry.harness.id
+                            && binding.reported == entry.reported
+                    })
+                });
         if !keep {
             core.rendered_views_mut().entries.remove(&id);
             continue;
@@ -344,7 +385,7 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         })
         .transpose()?;
     let limit = read.limit.map(|limit| limit as usize);
-    let Some((harness, session)) = record_binding(core, &read.pane_id) else {
+    let Some(binding) = record_binding(core, &read.pane_id) else {
         core.rendered_views_mut().entries.remove(&read.pane_id);
         return Ok(Outcome::Reply(view_page(
             core,
@@ -358,9 +399,12 @@ pub(crate) fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         .rendered_views_mut()
         .entries
         .entry(read.pane_id.clone())
-        .or_insert_with(|| Entry::new(harness, session.clone(), now));
-    if entry.session != session {
-        *entry = Entry::new(harness, session, now);
+        .or_insert_with(|| Entry::new(binding.clone(), now));
+    if entry.session != binding.session
+        || entry.harness.id != binding.harness.id
+        || entry.reported != binding.reported
+    {
+        *entry = Entry::new(binding, now);
     }
     entry.last_read_ms = now;
     let stale = std::mem::take(&mut entry.fresh) && after.is_some();

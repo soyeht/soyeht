@@ -632,6 +632,17 @@ export interface PaneViewReadParams {
   "limit"?: number;
 }
 
+export interface PaneViewBindParams {
+  "harness": string;
+  "sessionId": string;
+  "transcriptPath"?: string;
+}
+
+export interface PaneViewBindResult {
+  "paneId": Id;
+  "harness": string;
+}
+
 export interface PaneViewPage {
   "paneId": Id;
   "harness"?: string;
@@ -4345,6 +4356,7 @@ export interface Methods {
   "power.status": { params: PowerStatusParams; result: PowerStatus };
   "pane.prompt": { params: PanePromptParams; result: PanePromptResult };
   "pane.view.read": { params: PaneViewReadParams; result: PaneViewPage };
+  "pane.view.bind": { params: PaneViewBindParams; result: PaneViewBindResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
   "agent.report_problem": { params: AgentReportProblemParams; result: AgentReportProblemResult };
