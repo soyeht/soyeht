@@ -79,6 +79,24 @@ impl Rig {
         }
     }
 
+    /// A bound pane whose record holds one message, read once by a client and with the events of
+    /// that read taken: the state most of the follow cases start from.
+    fn read_once() -> Self {
+        let mut rig = Self::new(true);
+        rig.append(&user_line("a"));
+        rig.advance(interval());
+        rig.read(None).unwrap();
+        rig.changes();
+        rig
+    }
+
+    /// How many items a whole read holds, the pane being live.
+    fn live_items(&mut self) -> usize {
+        let page = self.read(None).unwrap();
+        assert_eq!(page["state"], "live");
+        page["items"].as_array().map_or(0, Vec::len)
+    }
+
     fn record(&self) -> PathBuf {
         self.home
             .join(format!(".claude/projects/-work/{SESSION}.jsonl"))
@@ -176,8 +194,7 @@ fn a_bound_pane_waits_for_its_record_and_then_shows_it() {
     rig.append(&(user_line("a") + &user_line("b")));
     rig.advance(interval());
     let page = rig.read(None).unwrap();
-    assert_eq!(page["state"], "live");
-    assert_eq!(page["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(rig.live_items(), 2);
     assert_eq!(page["lastSeq"], "2");
     assert_eq!(page["ignoredRecords"], 0);
     // The clients were told the state and the newest `seq` changed.
@@ -189,10 +206,7 @@ fn a_bound_pane_waits_for_its_record_and_then_shows_it() {
 
 #[test]
 fn a_read_before_the_interval_does_not_read_the_record_again() {
-    let mut rig = Rig::new(true);
-    rig.append(&user_line("a"));
-    rig.advance(interval());
-    rig.read(None).unwrap();
+    let mut rig = Rig::read_once();
     rig.append(&user_line("b"));
     // Not due yet: the page is what the engine holds.
     let page = rig.read(Some("1")).unwrap();
@@ -205,11 +219,7 @@ fn a_read_before_the_interval_does_not_read_the_record_again() {
 
 #[test]
 fn the_tick_follows_a_record_a_client_reads_and_tells_the_clients() {
-    let mut rig = Rig::new(true);
-    rig.append(&user_line("a"));
-    rig.advance(interval());
-    rig.read(None).unwrap();
-    rig.changes();
+    let mut rig = Rig::read_once();
 
     rig.append(&user_line("b"));
     rig.advance(interval());
@@ -225,11 +235,7 @@ fn the_tick_follows_a_record_a_client_reads_and_tells_the_clients() {
 
 #[test]
 fn a_record_nobody_reads_any_more_is_not_followed() {
-    let mut rig = Rig::new(true);
-    rig.append(&user_line("a"));
-    rig.advance(interval());
-    rig.read(None).unwrap();
-    rig.changes();
+    let mut rig = Rig::read_once();
     rig.append(&user_line("b"));
     rig.advance(RENDERED_VIEW_WATCH_SEC as i64 * 1000 + 1);
     advance(&mut rig.core).unwrap();
@@ -254,9 +260,7 @@ fn a_record_that_goes_away_is_pending_again_and_found_by_its_name_when_it_comes_
     assert_eq!(rig.read(None).unwrap()["state"], "pending");
     rig.append(&user_line("c"));
     rig.advance(interval());
-    let page = rig.read(None).unwrap();
-    assert_eq!(page["state"], "live");
-    assert_eq!(page["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(rig.live_items(), 2);
 }
 
 #[test]

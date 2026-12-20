@@ -23,6 +23,7 @@ use crate::{
     errors::{self, Result},
     model,
     offload::Offload,
+    tick_due::Next,
 };
 use serde_json::Value;
 use soyeht_platform::log::{self, Failure as _};
@@ -272,7 +273,7 @@ fn due(core: &Core, id: &str, now: i64) -> bool {
 }
 
 /// When the tick must run for the records: the soonest step of a record a client reads.
-pub(crate) fn dues(core: &Core, next: &mut crate::tick_due::Next, now: i64) {
+pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
     for entry in core.rendered_views().entries.values() {
         if !entry.busy && now - entry.last_read_ms < (RENDERED_VIEW_WATCH_SEC as i64) * 1000 {
             next.at_ms(now, entry.next_step_ms);
