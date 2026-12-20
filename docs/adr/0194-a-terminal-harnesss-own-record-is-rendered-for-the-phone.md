@@ -36,8 +36,14 @@ id, how a session id finds the record, a `Decoder`), a `Draft` the decoder gives
 version. A new harness is one file in `harness/`, one line in the list and its fixtures; the fixture
 test runs every listed harness, so a decoder without fixtures fails. Claude Code and Codex are in;
 Antigravity, Cursor Agent and Gemini CLI are line files of the same kind and follow; OpenCode keeps
-its conversation in a server and a database, so its source is a second kind of `Tail` (a poll of the
-server's API) behind the same `Draft`s.
+its conversation in a server and a database, so its source is a second kind of source behind the
+same `Source` trait and the same `Draft`s: a `Listing`, which runs the harness's own program through
+the bounded runner (`soyeht_process::run`, off the Core lock) to print the newest messages of the
+session, decodes only the messages that changed since the last step, and starts the view again when
+the listing does not follow from the last one (a rewind, or more new messages than one listing
+holds). It reads the page `{"data": [...]}` of the server's message route, never the database, so no
+SQL is needed outside the store. A harness read this way is a `Served` entry, not a `Harness`: it has
+no record file to find.
 
 **The wire is one read and one hint.** `pane.view.read` returns a page of `RenderedItem` after a
 `seq` (the version of an item: a call that ends comes again with a higher `seq`, replaced by

@@ -1,0 +1,74 @@
+{
+  "data": [
+    {"id": "msg_0009", "time": {"created": 1790000009000}, "type": "model-switched", "model": {"id": "model-b", "providerID": "provider-a"}},
+    {"id": "msg_0008", "time": {"created": 1790000008000}, "type": "future-kind", "detail": "a kind the decoder was not taught"},
+    {"id": "msg_0007", "time": {"created": 1790000007000}, "type": "idle", "outcome": "interrupted"},
+    {
+      "id": "msg_0006",
+      "time": {"created": 1790000006000, "streamed": 1790000006500},
+      "type": "assistant",
+      "agent": "build",
+      "model": {"id": "model-a", "providerID": "provider-a"},
+      "content": [
+        {
+          "type": "tool", "id": "call_search", "name": "grep", "executed": false,
+          "state": {"status": "running", "input": {"pattern": "TODO", "path": "src"}, "metadata": {}},
+          "time": {"created": 1790000006100}
+        },
+        {
+          "type": "tool", "id": "call_read", "name": "read", "executed": false,
+          "state": {"status": "streaming", "input": "{\"filePath\": \"src/ma"},
+          "time": {"created": 1790000006200}
+        }
+      ]
+    },
+    {"id": "msg_0005", "time": {"created": 1790000005000}, "type": "idle", "outcome": "succeeded"},
+    {
+      "id": "msg_0004",
+      "time": {"created": 1790000004000, "streamed": 1790000004500, "completed": 1790000004900},
+      "type": "assistant",
+      "agent": "build",
+      "model": {"id": "model-a", "providerID": "provider-a"},
+      "finish": "stop",
+      "content": [
+        {
+          "type": "tool", "id": "call_edit", "name": "edit", "executed": false,
+          "state": {
+            "status": "error",
+            "input": {"filePath": "src/main.rs", "oldString": "a", "newString": "b"},
+            "error": {"type": "permission.rejected", "message": "The person refused this call"}
+          },
+          "time": {"created": 1790000004100, "ran": 1790000004200}
+        },
+        {"type": "text", "text": "Understood, I will leave it as it is."}
+      ]
+    },
+    {"id": "msg_0003", "time": {"created": 1790000003000}, "type": "user", "text": "Change the entry point", "files": []},
+    {"id": "msg_0002", "time": {"created": 1790000002000}, "type": "idle", "outcome": "failed", "error": {"type": "provider", "message": "rate limited", "status": 429}},
+    {
+      "id": "msg_0001",
+      "time": {"created": 1790000001000, "streamed": 1790000001500, "completed": 1790000001900},
+      "type": "assistant",
+      "agent": "build",
+      "model": {"id": "model-a", "providerID": "provider-a"},
+      "finish": "tool-calls",
+      "content": [
+        {"type": "reasoning", "text": "The person wants the files.", "time": {"created": 1790000001100}},
+        {"type": "text", "text": "I will list the files."},
+        {
+          "type": "tool", "id": "call_list", "name": "bash", "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {"command": "ls -la", "workdir": "/work/app", "timeout": 120000},
+            "content": [{"type": "text", "text": "total 0"}],
+            "metadata": {"exit": 0, "truncated": false}
+          },
+          "time": {"created": 1790000001200, "ran": 1790000001300}
+        }
+      ]
+    },
+    {"id": "msg_0000b", "time": {"created": 1790000000500}, "type": "system", "text": "Instructions the harness gave itself", "metadata": {}},
+    {"id": "msg_0000a", "time": {"created": 1790000000000}, "type": "user", "text": "List the files in this folder", "files": [{"name": "notes.txt", "mime": "text/plain", "data": "ZGF0YQ==", "source": {}}]}
+  ],
+  "cursor": {"previous": "opaque-previous", "next": "opaque-next"}
+}

@@ -1,0 +1,239 @@
+//! A harness that keeps its conversation in a server is read through a listing of its newest
+//! messages: the decoder gives what the fixtures say, and a listing read again gives only what
+//! changed.
+//!
+//! A fixture is `tests/fixtures/<slug>/<name>.json` (a synthetic page, no real conversation) and
+//! `<name>.expected.json`: `{"ignored": N, "items": [...]}`. Run with `UPDATE_FIXTURES=1` to write
+//! the expected files, and read the diff.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use serde_json::{Value, json};
+use soyeht_protocol::{RenderedItemKind, ToolStatus};
+use soyeht_transcript::{Listing, SERVED, View, served};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const SESSION: &str = "ses_0190aaaabbbbccccddddeeeeff";
+
+fn listing(program: &str) -> Listing {
+    served("registry.opencode")
+        .unwrap()
+        .listing(PathBuf::from(program), SESSION)
+        .unwrap()
+}
+
+/// A page of the server: the messages given oldest first, listed newest first.
+fn page(oldest_first: &[Value]) -> Vec<u8> {
+    let newest_first: Vec<&Value> = oldest_first.iter().rev().collect();
+    serde_json::to_vec(&json!({"data": newest_first, "cursor": {}})).unwrap()
+}
+
+fn user(id: &str, text: &str) -> Value {
+    json!({"id": id, "type": "user", "text": text, "files": [], "time": {"created": 1}})
+}
+
+fn reply(id: &str, status: &str) -> Value {
+    json!({"id": id, "type": "assistant", "time": {"created": 2}, "content": [
+        {"type": "text", "text": "Working on it."},
+        {"type": "tool", "id": "call_one", "name": "bash",
+         "state": {"status": status, "input": {"command": "ls"}}}
+    ]})
+}
+
+/// Compares `got` with the `.expected.json` beside the fixture, which `UPDATE_FIXTURES` writes first.
+fn says_what_the_fixture_expects(body: &Path, got: &Value) {
+    let expected_path = body.with_extension("expected.json");
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        let text = format!("{}\n", serde_json::to_string_pretty(got).unwrap());
+        fs::write(&expected_path, text).unwrap();
+    }
+    let text = fs::read_to_string(&expected_path)
+        .unwrap_or_else(|_| panic!("{} has no expected file", body.display()));
+    let expected = serde_json::from_str::<Value>(&text).unwrap();
+    assert_eq!(*got, expected, "{}", body.display());
+}
+
+/// What the view holds after the steps, as the local ids and the status of each call.
+fn held(view: &View) -> Vec<(String, Option<ToolStatus>)> {
+    view.page(None, None)
+        .items
+        .into_iter()
+        .map(|item| (item.local_id, item.tool.map(|tool| tool.status)))
+        .collect()
+}
+
+#[test]
+fn the_fixtures_of_every_served_harness_give_what_they_say() {
+    for harness in SERVED {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(harness.slug);
+        let mut bodies: Vec<PathBuf> = fs::read_dir(&folder)
+            .unwrap_or_else(|_| panic!("harness `{}` has no fixtures folder", harness.slug))
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+                    && !path.to_string_lossy().ends_with(".expected.json")
+            })
+            .collect();
+        bodies.sort();
+        assert!(
+            !bodies.is_empty(),
+            "harness `{}` has no fixture",
+            harness.slug
+        );
+        for body in bodies {
+            let mut source = harness.listing(PathBuf::from("unused"), SESSION).unwrap();
+            let step = source.read(&fs::read(&body).unwrap());
+            assert!(!step.reset && !step.more);
+            let mut view = View::default();
+            view.apply(step.drafts, step.ignored, step.reset, step.earlier);
+            let page = view.page(None, None);
+            let got = json!({"ignored": page.ignored, "items": page.items});
+            says_what_the_fixture_expects(&body, &got);
+        }
+    }
+}
+
+#[test]
+fn a_listing_read_again_decodes_only_the_messages_that_changed() {
+    let mut source = listing("unused");
+    let mut view = View::default();
+    let mut messages = vec![user("msg_1", "Run it"), reply("msg_2", "running")];
+    let first = source.read(&page(&messages));
+    assert_eq!(first.drafts.len(), 3);
+    view.apply(first.drafts, first.ignored, first.reset, first.earlier);
+    assert_eq!(held(&view).len(), 3);
+    let seq = view.last_seq();
+
+    // Nothing changed: nothing to apply, and no version moves.
+    let same = source.read(&page(&messages));
+    assert!(same.drafts.is_empty() && same.ignored == 0 && !same.reset);
+
+    // The call ended and a message was added: the reply and the new message are decoded, the first
+    // message is not.
+    messages[1] = reply("msg_2", "completed");
+    messages.push(user("msg_3", "Thanks"));
+    let next = source.read(&page(&messages));
+    assert!(!next.reset);
+    let ids: Vec<&str> = next
+        .drafts
+        .iter()
+        .filter_map(|draft| match draft {
+            soyeht_transcript::Draft::User { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, ["msg_3"]);
+    view.apply(next.drafts, next.ignored, next.reset, next.earlier);
+    assert!(view.last_seq() > seq);
+    let held = held(&view);
+    assert_eq!(
+        held[2],
+        ("call_one".to_owned(), Some(ToolStatus::Completed))
+    );
+    assert_eq!(held.len(), 4);
+    assert_eq!(
+        view.page(None, None).items[3].kind,
+        RenderedItemKind::UserMessage
+    );
+}
+
+#[test]
+fn a_message_that_went_away_or_a_window_that_moved_past_everything_starts_the_view_again() {
+    let mut source = listing("unused");
+    let messages = vec![
+        user("msg_1", "One"),
+        user("msg_2", "Two"),
+        user("msg_3", "Three"),
+    ];
+    assert!(!source.read(&page(&messages)).reset);
+
+    // The conversation was rewound to before the second message and went on another way.
+    let rewound = vec![messages[0].clone(), user("msg_4", "Four")];
+    let step = source.read(&page(&rewound));
+    assert!(step.reset);
+    assert_eq!(step.drafts.len(), 2);
+
+    // More messages than one window held arrived between two steps: no message is in common.
+    let far: Vec<Value> = (10..10 + 31)
+        .map(|number| user(&format!("msg_{number}"), "later"))
+        .collect();
+    let step = source.read(&page(&far));
+    assert!(step.reset && step.earlier);
+    assert_eq!(step.drafts.len(), 30);
+}
+
+#[test]
+fn what_is_not_a_listing_is_counted_and_nothing_is_decoded() {
+    let mut source = listing("unused");
+    for body in ["not json", "{\"data\": 3}", "{}"] {
+        let step = source.read(body.as_bytes());
+        assert!(step.drafts.is_empty() && step.ignored == 1);
+    }
+}
+
+#[test]
+fn a_session_id_that_could_name_a_path_has_no_listing() {
+    let opencode = served("registry.opencode").unwrap();
+    for bad in ["", "../etc", "ses/1", "ses 1", "ses?limit=9"] {
+        assert!(opencode.listing(PathBuf::from("unused"), bad).is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn poll_runs_the_program_and_reads_its_output() {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::atomic::{AtomicU32, Ordering},
+    };
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let folder = std::env::temp_dir().join(format!(
+        "soyeht-transcript-served-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&folder).unwrap();
+    let body = folder.join("page.json");
+    fs::write(&body, page(&[user("msg_1", "Hello")])).unwrap();
+    let program = folder.join("fake-harness");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$*\" > '{}'\ncat '{}'\n",
+            folder.join("args").display(),
+            body.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut source = listing(program.to_str().unwrap());
+    let step = source.poll().unwrap();
+    assert_eq!(step.drafts.len(), 1);
+    let args = fs::read_to_string(folder.join("args")).unwrap();
+    assert_eq!(
+        args,
+        format!("api GET /api/session/{SESSION}/message?limit=30")
+    );
+
+    // A program that is not there is not an error to report, it is a record that is not there.
+    let missing = listing(folder.join("absent").to_str().unwrap())
+        .poll()
+        .unwrap_err();
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    // A program that fails is one the caller reports.
+    fs::write(&program, "#!/bin/sh\nexit 3\n").unwrap();
+    assert!(listing(program.to_str().unwrap()).poll().is_err());
+}
+
+#[test]
+fn a_session_id_of_the_server_is_a_session_id() {
+    assert!(soyeht_transcript::is_session_id(SESSION));
+}

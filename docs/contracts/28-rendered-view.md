@@ -91,7 +91,7 @@ engine looks for nothing.
 | Antigravity | `registry.antigravity-acp` | `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl` | the conversation id | next |
 | Cursor Agent | `registry.cursor` | a line file per chat in the harness's own folder of the working directory | the chat id | next |
 | Gemini CLI | `registry.gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | the session id | next |
-| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | next (the reader gets a second kind of source) |
+| OpenCode | `registry.opencode` | the server's API and its database, not a line file | the server's session id | done: a listing of the newest messages read through the harness's own program (`opencode api`), not a file; binding needs the engine to start the harness with a session id it chose |
 
 The ids are the harness registry's own. A harness that is added
 follows `engine/soyeht-transcript/src/harness/mod.rs`: one file, one line in the list, fixtures.
