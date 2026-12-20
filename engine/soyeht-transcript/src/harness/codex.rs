@@ -7,7 +7,10 @@
 
 use serde_json::Value;
 use soyeht_protocol::TurnStopReason;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use super::Harness;
 use crate::{
@@ -62,7 +65,7 @@ const INJECTED: &[&str] = &[
     "# AGENTS.md instructions",
 ];
 
-fn find(home: &Path, session: &str) -> Option<PathBuf> {
+fn find(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
     let suffix = format!("-{session}.jsonl");
     // Year, month and day folders.
     locate::find(&home.join(".codex").join("sessions"), session, 3, |file| {

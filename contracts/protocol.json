@@ -2228,7 +2228,7 @@
       "additionalProperties": true
     },
     "PaneViewPage": {
-      "description": "The rendered view of a terminal pane (contract 28): the items whose `seq` is above `afterSeq` (all the engine holds when absent), oldest `seq` first, at most `limit`. `harness` is the registry id of the harness whose record is read; `state` says why there may be no items: `unbound` (the engine does not know which record is this pane's, and never guesses), `pending` (it knows, and the harness has not written it yet), `live`, `unreadable` (the record is gone or is not where the harness keeps its records). `lastSeq` is the newest `seq` the engine holds; `hasMore` is true when the page stopped at `limit` and a read after the last item returns more. `earlier` is true when the record has history before the first item the engine holds. `reset` is true when the engine started the view again since `afterSeq` (the record was replaced or rewritten): a client drops what it holds and takes this page whole. `ignoredRecords` counts the records of the record the engine read and did not understand, so a client can say the view may be incomplete.",
+      "description": "The rendered view of a terminal pane (contract 28): the items whose `seq` is above `afterSeq` (all the engine holds when absent), oldest `seq` first, at most `limit`. `harness` is the registry id of the harness whose record is read; `state` says why there may be no items: `unbound` (the engine does not know which record is this pane's, and never guesses), `pending` (it knows, and the harness has not written it yet), `live`, `unreadable` (the record is gone or is not where the harness keeps its records). `lastSeq` is the newest `seq` the engine holds; `hasMore` is true when the page stopped at `limit` or at the page's byte budget and more items are above it: the next read's `afterSeq` is then the `seq` of the last item of this page, not `lastSeq`, which would skip what the page left out; with no `hasMore`, `lastSeq` is the cursor. `earlier` is true when the record has history before the first item the engine holds. `reset` is true when the engine started the view again since `afterSeq` (the record was replaced or rewritten): a client drops what it holds and takes this page whole. `ignoredRecords` counts the records of the record the engine read and did not understand, so a client can say the view may be incomplete.",
       "type": "object",
       "properties": {
         "paneId": {
@@ -17985,6 +17985,7 @@
     "moveLeaseSec": "How long after the commit a source refuses a forced release, by its own clock.",
     "moveKeepDays": "How long the references of a move stay in the source's repository.",
     "renderedViewPageItems": "The most items one `pane.view.read` answers with; the `maximum` of `limit`.",
+    "renderedViewPageBytes": "The most bytes of items one `pane.view.read` answers with (each item as it is sent); the page stops before an item that would pass it and says `hasMore`. A page holds at least one item.",
     "renderedViewWindowItems": "The items of a terminal pane's rendered view the engine holds; the oldest are let go first, and `earlier` says so.",
     "renderedViewItemBytes": "The longest text (in UTF-8 bytes) of one rendered item; a longer one is cut at a character and marked `truncated`.",
     "renderedViewLineBytes": "The longest line (in bytes) of a harness's record the engine decodes; a longer line is skipped and counted in `ignoredRecords`.",
@@ -18150,6 +18151,7 @@
     "moveLeaseSec": 300,
     "moveKeepDays": 30,
     "renderedViewPageItems": 200,
+    "renderedViewPageBytes": 524288,
     "renderedViewWindowItems": 2000,
     "renderedViewItemBytes": 65536,
     "renderedViewLineBytes": 2097152,
