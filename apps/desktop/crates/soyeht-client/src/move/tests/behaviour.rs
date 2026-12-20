@@ -98,34 +98,46 @@ fn a_step_that_is_sent_again_carries_the_same_key() {
     );
 }
 
+/// Runs `test` with a carrier between the rig's engines that tells `report` what it says.
+fn carrying<T>(
+    rig: &Rig,
+    report: &(dyn Fn(Report) + Sync),
+    test: impl FnOnce(&Carrier<'_>) -> T,
+) -> T {
+    let clock = Clock(Arc::clone(&rig.world));
+    let peer = |name: &str| MovePeer {
+        engine_id: name.into(),
+        name: name.into(),
+    };
+    let carrier = Carrier::new(
+        Party {
+            machine: &rig.source,
+            peer: peer("a"),
+        },
+        Party {
+            machine: &rig.target,
+            peer: peer("b"),
+        },
+        &clock,
+        report,
+    );
+    test(&carrier)
+}
+
+/// [`carrying`], and what the carrier said to the person.
+fn told_by<T>(rig: &Rig, test: impl FnOnce(&Carrier<'_>) -> T) -> (T, Vec<Report>) {
+    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
+    let outcome = carrying(rig, &|report| locked(&told).push(report), test);
+    let said = locked(&told).clone();
+    (outcome, said)
+}
+
 #[test]
 fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() {
     let case = json!({"faults": [{"on": "source move.commit", "do": "disconnect", "times": 1}]});
     let (rig, scenario) = rig(case);
-    let told: Mutex<Vec<Report>> = Mutex::new(Vec::new());
-    let report = |report: Report| locked(&told).push(report);
-    let clock = Clock(Arc::clone(&rig.world));
-    let carrier = Carrier::new(
-        Party {
-            machine: &rig.source,
-            peer: MovePeer {
-                engine_id: "a".into(),
-                name: "a".into(),
-            },
-        },
-        Party {
-            machine: &rig.target,
-            peer: MovePeer {
-                engine_id: "b".into(),
-                name: "b".into(),
-            },
-        },
-        &clock,
-        &report,
-    );
     let choice = super::vector::choice_of(&scenario);
-    carrier.run(&Control::default(), &choice);
-    let told = locked(&told).clone();
+    let (_, told) = told_by(&rig, |carrier| carrier.run(&Control::default(), &choice));
     let phases: Vec<MovePhase> = told
         .iter()
         .filter_map(|report| match report {
@@ -150,6 +162,28 @@ fn the_person_is_told_each_phase_the_bytes_and_an_engine_that_does_not_answer() 
     assert_eq!(last_sent.map(|(done, total)| done >= total), Some(true));
     assert!(told.contains(&Report::Unreachable(crate::r#move::End::Source)));
     assert!(told.contains(&Report::Reached(crate::r#move::End::Source)));
+}
+
+#[test]
+fn the_person_is_told_what_a_cancel_waits_for_and_when_it_is_over() {
+    let case = json!({
+        "start": {"source": "committing", "target": "arrived"},
+        "faults": [{"on": "source move.cancel", "do": "busy", "times": 2}],
+    });
+    let (rig, scenario) = rig(case);
+    let (outcome, told) = told_by(&rig, |carrier| {
+        super::vector::act(carrier, &rig, &scenario, "cancel")
+    });
+    assert_eq!(outcome["kind"], "stopped");
+    let waits = told
+        .iter()
+        .filter(|report| **report == Report::Waiting(crate::r#move::End::Source))
+        .count();
+    assert_eq!(waits, 2, "said at each busy answer: {told:?}");
+    assert_eq!(
+        told.last(),
+        Some(&Report::Reached(crate::r#move::End::Source))
+    );
 }
 
 #[test]
@@ -218,32 +252,17 @@ fn a_force_made_while_the_run_is_starting_the_target_stops_the_run_and_the_targe
             wait.lock().unwrap().recv().unwrap();
         }
     };
-    let clock = Clock(Arc::clone(&rig.world));
-    let peer = |name: &str| MovePeer {
-        engine_id: name.into(),
-        name: name.into(),
-    };
-    let carrier = Carrier::new(
-        Party {
-            machine: &rig.source,
-            peer: peer("a"),
-        },
-        Party {
-            machine: &rig.target,
-            peer: peer("b"),
-        },
-        &clock,
-        &report,
-    );
     let choice = super::vector::choice_of(&scenario);
-    let (run, forced) = std::thread::scope(|scope| {
-        let runner = scope.spawn(|| carrier.run(&Control::default(), &choice));
-        hear.recv().unwrap();
-        // The source's lease runs out, on its own clock.
-        rig.world.clock.fetch_add(300_000, Ordering::SeqCst);
-        let forced = carrier.finish(&Control::default(), "move-1", &choice, Decision::Force);
-        go.send(()).unwrap();
-        (runner.join().unwrap(), forced)
+    let (run, forced) = carrying(&rig, &report, |carrier| {
+        std::thread::scope(|scope| {
+            let runner = scope.spawn(|| carrier.run(&Control::default(), &choice));
+            hear.recv().unwrap();
+            // The source's lease runs out, on its own clock.
+            rig.world.clock.fetch_add(300_000, Ordering::SeqCst);
+            let forced = carrier.finish(&Control::default(), "move-1", &choice, Decision::Force);
+            go.send(()).unwrap();
+            (runner.join().unwrap(), forced)
+        })
     });
     let stopped = Outcome::Stopped {
         cause: Cause::Forced,
