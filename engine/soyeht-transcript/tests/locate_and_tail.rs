@@ -84,9 +84,9 @@ fn cursor_is_found_in_the_folder_of_its_chat_by_the_chat_id() {
     write(&chat.join(format!("{SESSION}.jsonl")), "{}\n");
     write(&chat.join("notes.jsonl"), "{}\n");
     let cursor = harness("registry.cursor").unwrap();
-    let found = (cursor.locate)(&home, SESSION).unwrap();
+    let found = (cursor.locate)(&home, SESSION).unwrap().unwrap();
     assert!(found.ends_with(format!("{SESSION}/{SESSION}.jsonl")));
-    assert!((cursor.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000").is_none());
+    assert!((cursor.locate)(&home, "0190aaaa-bbbb-cccc-dddd-000000000000").unwrap().is_none());
 }
 
 #[cfg(unix)]

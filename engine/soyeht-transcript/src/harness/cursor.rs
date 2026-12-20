@@ -10,7 +10,10 @@
 
 use serde_json::Value;
 use soyeht_protocol::TurnStopReason;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use crate::draft::{Decoder, Draft};
 use crate::locate;
@@ -34,7 +37,7 @@ const INJECTED: &str = "<manually_attached_skills";
 /// The status of a turn that ran to its end.
 const SUCCESS: &str = "success";
 
-fn find_chat(home: &Path, session: &str) -> Option<PathBuf> {
+fn find_chat(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
     let name = format!("{session}.jsonl");
     // The folder of the working directory, `agent-transcripts`, and the folder of the chat.
     locate::find(&home.join(".cursor").join("projects"), session, 3, |file| {
