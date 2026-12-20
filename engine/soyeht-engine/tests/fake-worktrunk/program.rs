@@ -6,11 +6,43 @@
 use serde_json::json;
 use std::{
     env, fs,
+    io::Write as _,
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
+    thread,
+    time::Duration,
 };
 
 const BRANCH_FILE: &str = ".soyeht-test-branch";
+
+/// What git prints for `arguments` in `folder`, when it succeeds: a worktree the stand-in made
+/// of a real repository (a move's arrival) is read from git, not from a marker file.
+fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// The path a real worktree is reported by: as the system names it, which is how the command
+/// prints the worktree of a repository.
+fn shown(path: &Path) -> PathBuf {
+    if is_checkout(path) {
+        soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+    } else {
+        path.to_owned()
+    }
+}
+
+fn is_checkout(path: &Path) -> bool {
+    path.join(".git").exists()
+}
 
 fn list(repository: &Path) {
     let mut paths: Vec<PathBuf> = fs::read_dir(repository.join(".test-worktrees"))
@@ -23,14 +55,25 @@ fn list(repository: &Path) {
     let items: Vec<_> = paths
         .iter()
         .map(|path| {
+            let checkout = is_checkout(path);
+            let branch = if checkout {
+                git(path, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default()
+            } else {
+                fs::read_to_string(path.join(BRANCH_FILE)).unwrap_or_default()
+            };
+            let changed = if checkout {
+                git(path, &["status", "--porcelain"]).is_some_and(|status| !status.is_empty())
+            } else {
+                path.join(".dirty").exists()
+            };
             let mut item = json!({
-                "branch": fs::read_to_string(path.join(BRANCH_FILE)).unwrap_or_default(),
+                "branch": branch,
                 "head": {"sha": "abc"},
                 "worktree": {
-                    "path": path,
+                    "path": shown(path),
                     "changes": {
                         "staged": false,
-                        "modified": path.join(".dirty").exists(),
+                        "modified": changed,
                         "untracked": false,
                         "renamed": false,
                         "deleted": false,
@@ -46,12 +89,31 @@ fn list(repository: &Path) {
     println!("{}", json!({"schema": 2, "items": items}));
 }
 
+/// A file of the test's, in the repository's own git folder so that it never shows as a change.
+fn marker(repository: &Path, name: &str) -> PathBuf {
+    repository.join(".git").join(name)
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let (Some(repository), Some(command)) = (arguments.get(1), arguments.get(2)) else {
         return ExitCode::from(2);
     };
     let repository = Path::new(repository);
+    // Every command is written down, so a test sees what the engine asked.
+    if let Ok(mut calls) = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(marker(repository, "test-wt-calls"))
+    {
+        writeln!(calls, "{command}").unwrap();
+    }
+    // The commands the test made to fail, named in a file.
+    let failing = fs::read_to_string(marker(repository, "test-wt-fail")).unwrap_or_default();
+    if failing.lines().any(|name| name == command) {
+        eprintln!("wt {command}: failed on purpose");
+        return ExitCode::from(1);
+    }
     if command == "list" {
         list(repository);
         return ExitCode::SUCCESS;
@@ -62,15 +124,37 @@ fn main() -> ExitCode {
         .join(branch.replace('/', "-"));
     match command.as_str() {
         "switch" => {
-            fs::create_dir_all(&path).unwrap();
-            fs::write(path.join(BRANCH_FILE), &branch).unwrap();
-            println!("{}", json!({"path": path, "branch": branch}));
+            let known = format!("refs/heads/{branch}");
+            if git(repository, &["rev-parse", "--verify", "-q", &known]).is_some() {
+                // A branch the repository has: a real worktree on it, as the command makes.
+                if !is_checkout(&path) {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    let at = path.to_string_lossy().into_owned();
+                    git(repository, &["worktree", "add", &at, &branch]).unwrap();
+                }
+            } else {
+                fs::create_dir_all(&path).unwrap();
+                fs::write(path.join(BRANCH_FILE), &branch).unwrap();
+            }
+            // The worktree is made; the answer takes as long as the test says.
+            if let Some(millis) = fs::read_to_string(marker(repository, "test-wt-delay-ms"))
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                thread::sleep(Duration::from_millis(millis));
+            }
+            println!("{}", json!({"path": shown(&path), "branch": branch}));
         }
         "remove" => {
+            let reported = shown(&path);
+            if is_checkout(&path) {
+                let at = path.to_string_lossy().into_owned();
+                git(repository, &["worktree", "remove", "--force", &at]);
+            }
             let _ = fs::remove_dir_all(&path);
             println!(
                 "{}",
-                json!({"kind": "worktree", "branch": branch, "path": path,
+                json!({"kind": "worktree", "branch": branch, "path": reported,
                     "branch_outcome": "not_attempted"})
             );
         }

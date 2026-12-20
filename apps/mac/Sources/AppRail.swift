@@ -14,6 +14,8 @@ struct AppRail: View {
   /// How far the list is scrolled: an item that scrolled out of it draws no raised surface.
   @State private var scrollOffset: CGFloat = 0
   @State private var position = ScrollPosition()
+  /// The one place that knows which usage ring's details are open.
+  @State private var usageHover = UsageHoverController()
   private var shadowReach: CGFloat {
     AppRailScrollMetrics.shadowReach(of: AppRailScrollMetrics.activeElevation)
   }
@@ -70,7 +72,7 @@ struct AppRail: View {
           )
           .padding(.vertical, CGFloat(AppRailScrollMetrics.dividerPadding))
         ForEach(client.usage.readings, id: \.provider) { reading in
-          UsageRing(reading: reading, onDetails: onUsageDetails)
+          UsageRing(reading: reading, hover: usageHover, onDetails: onUsageDetails)
         }
       }
       AppRailButton(

@@ -117,6 +117,19 @@ impl Call<'_> {
         self
     }
 
+    /// The command talks to a remote on the person's behalf, with the credentials their own git has
+    /// and never a question to a person: no terminal prompt, no credential manager window, no ssh
+    /// passphrase or host question (a command that needs one fails). `protocols` is what git's
+    /// `GIT_ALLOW_PROTOCOL` takes, so a program-backed transport (`ext::`) is never spoken.
+    /// `GIT_SSH_COMMAND` replaces the person's `core.sshCommand`: ssh keeps its own configuration
+    /// and agent, and only its questions are gone. One place for every command that reaches a
+    /// remote: the clone of a target and the push of a source.
+    pub(super) fn remote_access(self, protocols: &str) -> Self {
+        self.env("GIT_ALLOW_PROTOCOL", protocols)
+            .env("GCM_INTERACTIVE", "never")
+            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    }
+
     /// A deadline of its own, for the one command that waits on a network.
     pub(super) fn within(mut self, limits: Limits) -> Self {
         self.limits = limits;
