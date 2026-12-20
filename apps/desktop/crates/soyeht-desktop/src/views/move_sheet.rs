@@ -411,6 +411,8 @@ fn moving_page(
     ];
     page.extend(
         card.silent()
+            .into_iter()
+            .chain(card.waiting())
             .map(|text| said(palette, &text).into_any_element()),
     );
     page.push(footer(

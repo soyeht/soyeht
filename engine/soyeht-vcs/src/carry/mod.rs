@@ -13,12 +13,14 @@
 //! names and links of every carried tree, the head included, are read and checked before any
 //! file is written.
 //!
-//! Nothing here pushes: the branch reaches the target in a bundle that the carrier passes on.
+//! A move pushes nothing by itself: the branch reaches the target in a bundle that the carrier
+//! passes on. [`push`] is the person's own step, "Push the branch", with their own credentials.
 
 mod apply;
 mod branch;
 mod bundle;
 mod capture;
+mod clone;
 mod error;
 mod git;
 mod identify;
@@ -26,6 +28,7 @@ mod inspect;
 mod lfs;
 mod paths;
 mod plan;
+mod push;
 mod receive;
 mod rules;
 mod source;
@@ -34,11 +37,13 @@ mod submodule;
 pub use apply::apply;
 pub use branch::{BranchKind, BranchPlan, expect_branch, plan_branch};
 pub use capture::{Capture, CaptureRequest, Manifest, capture, expire};
+pub use clone::clone;
 pub use error::{Error, Operation, Refusal, Result};
 pub use git::{is_move_id, is_object_id};
 pub use identify::{Identity, identify};
 pub use inspect::{Inspection, inspect};
 pub use paths::check_paths;
 pub use plan::LeftBehind;
+pub use push::{Pushed, push};
 pub use receive::{Received, carried_work, receive};
 pub use rules::{Author, Limits, Listing, Rules};
