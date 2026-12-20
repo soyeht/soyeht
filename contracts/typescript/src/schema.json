@@ -2216,6 +2216,11 @@
         "afterSeq": {
           "$ref": "#/$defs/Decimal"
         },
+        "epoch": {
+          "description": "The `epoch` of the page `afterSeq` came from. A cursor is the pair, and a client keeps the two together without reading either; an `afterSeq` with no `epoch`, or with another one, is a cursor of a view the engine no longer has.",
+          "type": "string",
+          "maxLength": 32
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,
@@ -2268,7 +2273,7 @@
       "additionalProperties": true
     },
     "PaneViewPage": {
-      "description": "The rendered view of a terminal pane (contract 28): the items whose `seq` is above `afterSeq` (all the engine holds when absent), oldest `seq` first, at most `limit`. `harness` is the registry id of the harness whose record is read; `state` says why there may be no items: `unbound` (the engine does not know which record is this pane's, and never guesses), `pending` (it knows, and the harness has not written it yet), `live`, `unreadable` (the record is gone or is not where the harness keeps its records). `lastSeq` is the newest `seq` the engine holds; `hasMore` is true when the page stopped at `limit` or at the page's byte budget and more items are above it: the next read's `afterSeq` is then the `seq` of the last item of this page, not `lastSeq`, which would skip what the page left out; with no `hasMore`, `lastSeq` is the cursor. `earlier` is true when the record has history before the first item the engine holds. `reset` is true when the engine started the view again since `afterSeq` (the record was replaced or rewritten): a client drops what it holds and takes this page whole. `ignoredRecords` counts the records of the record the engine read and did not understand, so a client can say the view may be incomplete.",
+      "description": "The rendered view of a terminal pane (contract 28): the items whose `seq` is above `afterSeq` (all the engine holds when absent), oldest `seq` first, at most `limit`. A cursor is the pair `epoch` and `seq`: `epoch` names the instance of the view that numbered the items (it changes when the engine starts the view anew: a restart, a rebinding, a record let go), and a client sends back the `epoch` of the page it holds the `afterSeq` of. A read whose cursor is from another epoch, or from none, or above the newest `seq`, gets `reset` and the page from the start. `harness` is the registry id of the harness whose record is read; `state` says why there may be no items: `unbound` (the engine does not know which record is this pane's, and never guesses), `pending` (it knows, and the harness has not written it yet), `live`, `unreadable` (the record is gone or is not where the harness keeps its records). `lastSeq` is the newest `seq` the engine holds; `hasMore` is true when the page stopped at `limit` or at the page's byte budget and more items are above it: the next read's `afterSeq` is then the `seq` of the last item of this page, not `lastSeq`, which would skip what the page left out; with no `hasMore`, `lastSeq` is the cursor. `earlier` is true when the record has history before the first item the engine holds. `reset` is true when the engine started the view again since `afterSeq` (the record was replaced or rewritten): a client drops what it holds and takes this page whole. `ignoredRecords` counts the records of the record the engine read and did not understand, so a client can say the view may be incomplete.",
       "type": "object",
       "properties": {
         "paneId": {
@@ -2286,6 +2291,10 @@
           "items": {
             "$ref": "#/$defs/RenderedItem"
           }
+        },
+        "epoch": {
+          "type": "string",
+          "maxLength": 32
         },
         "lastSeq": {
           "$ref": "#/$defs/Decimal"
@@ -2309,6 +2318,7 @@
         "paneId",
         "state",
         "items",
+        "epoch",
         "lastSeq",
         "hasMore",
         "earlier",

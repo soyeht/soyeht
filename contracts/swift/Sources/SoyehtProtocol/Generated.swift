@@ -1713,10 +1713,12 @@ public struct RenderedItem: Codable, Sendable {
 public struct PaneViewReadParams: Codable, Sendable {
     public var `paneId`: Id
     public var `afterSeq`: Decimal?
+    public var `epoch`: String?
     public var `limit`: UInt32?
-    public init(`paneId`: Id, `afterSeq`: Decimal? = nil, `limit`: UInt32? = nil) {
+    public init(`paneId`: Id, `afterSeq`: Decimal? = nil, `epoch`: String? = nil, `limit`: UInt32? = nil) {
         self.`paneId` = `paneId`
         self.`afterSeq` = `afterSeq`
+        self.`epoch` = `epoch`
         self.`limit` = `limit`
     }
 }
@@ -1746,16 +1748,18 @@ public struct PaneViewPage: Codable, Sendable {
     public var `harness`: String?
     public var `state`: RenderedViewState
     public var `items`: [RenderedItem]
+    public var `epoch`: String
     public var `lastSeq`: Decimal
     public var `hasMore`: Bool
     public var `earlier`: Bool
     public var `reset`: Bool
     public var `ignoredRecords`: UInt32
-    public init(`paneId`: Id, `harness`: String? = nil, `state`: RenderedViewState, `items`: [RenderedItem], `lastSeq`: Decimal, `hasMore`: Bool, `earlier`: Bool, `reset`: Bool, `ignoredRecords`: UInt32) {
+    public init(`paneId`: Id, `harness`: String? = nil, `state`: RenderedViewState, `items`: [RenderedItem], `epoch`: String, `lastSeq`: Decimal, `hasMore`: Bool, `earlier`: Bool, `reset`: Bool, `ignoredRecords`: UInt32) {
         self.`paneId` = `paneId`
         self.`harness` = `harness`
         self.`state` = `state`
         self.`items` = `items`
+        self.`epoch` = `epoch`
         self.`lastSeq` = `lastSeq`
         self.`hasMore` = `hasMore`
         self.`earlier` = `earlier`

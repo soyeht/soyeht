@@ -1255,6 +1255,8 @@ pub struct PaneViewReadParams {
     pub pane_id: Id,
     #[serde(rename = "afterSeq", skip_serializing_if = "Option::is_none")]
     pub after_seq: Option<Decimal>,
+    #[serde(rename = "epoch", skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<String>,
     #[serde(rename = "limit", skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }
@@ -1284,6 +1286,8 @@ pub struct PaneViewPage {
     pub state: RenderedViewState,
     #[serde(rename = "items")]
     pub items: Vec<RenderedItem>,
+    #[serde(rename = "epoch")]
+    pub epoch: String,
     #[serde(rename = "lastSeq")]
     pub last_seq: Decimal,
     #[serde(rename = "hasMore")]

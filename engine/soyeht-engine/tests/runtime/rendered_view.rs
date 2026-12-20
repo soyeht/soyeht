@@ -78,12 +78,16 @@ fn a_terminal_harness_is_read_from_the_record_its_session_id_names() {
     assert_eq!(page["items"][0]["kind"], "user_message");
     assert_eq!(page["items"][0]["text"], "hello");
     let seen = page["lastSeq"].as_str().unwrap().to_owned();
+    let epoch = page["epoch"].as_str().unwrap().to_owned();
 
     let mut file = fs::OpenOptions::new().append(true).open(&record).unwrap();
     file.write_all(line("u2", "user", "again").as_bytes())
         .unwrap();
     wait_until("the new line was not followed", || {
-        let page = client.call("pane.view.read", json!({"paneId":pane,"afterSeq":seen}));
+        let page = client.call(
+            "pane.view.read",
+            json!({"paneId":pane,"afterSeq":seen,"epoch":epoch}),
+        );
         page["items"][0]["text"] == "again"
     });
 }

@@ -629,6 +629,7 @@ export interface RenderedItem {
 export interface PaneViewReadParams {
   "paneId": Id;
   "afterSeq"?: Decimal;
+  "epoch"?: string;
   "limit"?: number;
 }
 
@@ -648,6 +649,7 @@ export interface PaneViewPage {
   "harness"?: string;
   "state": RenderedViewState;
   "items": Array<RenderedItem>;
+  "epoch": string;
   "lastSeq": Decimal;
   "hasMore": boolean;
   "earlier": boolean;
